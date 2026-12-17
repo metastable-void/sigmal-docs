@@ -106,6 +106,7 @@ impl Checker<'_> {
         let name = match ty {
             NAT => "Nat",
             U8 => "U8",
+            U16 => "U16",
             U32 => "U32",
             U64 => "U64",
             FLOAT32 => "Float32",

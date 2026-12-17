@@ -75,6 +75,19 @@ pub unsafe fn sample_or(elf: &[u8]) -> *const u8 {
     unsafe { runtime::install(12, code(elf, b"sampleOr\0")) }
 }
 
+pub unsafe fn add_pair(elf: &[u8]) {
+    type Add = unsafe extern "C" fn(u16, u8, u8) -> u16;
+    let add: Add = unsafe { transmute(runtime::install(17, code(elf, b"addPair\0"))) };
+    for pair in 0..=u16::MAX {
+        let [hi, lo] = pair.to_be_bytes();
+        for acc in [0, 0x8000, u16::MAX] {
+            let sum = u32::from(acc) + u32::from(pair);
+            let expected = (sum & 0xffff) + (sum >> 16);
+            assert_eq!(unsafe { add(acc, hi, lo) }, expected as u16);
+        }
+    }
+}
+
 pub unsafe fn sat_add8(elf: &[u8]) {
     type Add = unsafe extern "C" fn(u8, u8) -> u8;
     let add: Add = unsafe { transmute(runtime::install(16, code(elf, b"satAdd8\0"))) };

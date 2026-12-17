@@ -10,6 +10,133 @@ fn check(source: &str) -> Checked {
 }
 
 #[test]
+fn halfwords_are_distinct_and_literals_must_fit_after_scaling() {
+    for literal in [
+        "0xffff",
+        "0o177777",
+        "0b1111_1111_1111_1111",
+        "655350e-1",
+        "6.5535e4",
+    ] {
+        let value = check(&format!("x : .machine.U16 = {literal}; x"));
+        assert_eq!(value.as_u16(), Some(65535));
+        assert_eq!(value.as_u8(), None);
+        assert_eq!(value.as_u32(), None);
+    }
+    for literal in ["65536", "0x1_0000", "6553.6e1", "65534.9"] {
+        let src = format!("x : .machine.U16 = {literal}; x");
+        let e = Compiler::new().check(src.as_bytes()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid);
+        assert_eq!(&src[e.span], literal);
+    }
+    assert_eq!(check(".machine.low16 0x1234_abcd").as_u16(), Some(0xabcd));
+    assert_eq!(check(".machine.widen16 0xffff").as_u32(), Some(65535));
+    let src = r"&{ ... } = .machine; _ (U16) = 42; wrapAdd16 _ 3";
+    assert_eq!(check(src).as_u16(), Some(45));
+    let eq = r"&{ ... } = .machine;
+        Eq = \ (x : U16) (y : U16) -> $ { 0 } = #{ Refl : Eq x x; };
+        same : Eq 0 (wrapAdd16 65535 1) = Eq.Refl 0; same";
+    check(eq);
+    for bad in [
+        eq.replace("65535", "65534"),
+        "x : .machine.U16 = .machine.lowByte 42; x".into(),
+        ".machine.widen16 (.machine.lowWord 1)".into(),
+        ".machine.wrapAdd16 1 (.machine.lowByte 2)".into(),
+    ] {
+        assert_eq!(
+            Compiler::new().check(bad.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+    }
+}
+
+#[test]
+fn narrow_arithmetic_and_shifts_use_the_operand_width() {
+    for bits in [8u32, 16] {
+        let mask = (1u32 << bits) - 1;
+        for (x, y) in [
+            (0, 1),
+            (1, bits),
+            (3, bits + 1),
+            (mask, mask),
+            (mask, 1),
+            (mask / 2 + 1, bits - 1),
+        ] {
+            for (name, result) in [
+                ("wrapAdd", x + y),
+                ("wrapSub", x.wrapping_sub(y)),
+                ("wrapMul", x * y),
+                ("bitAnd", x & y),
+                ("bitOr", x | y),
+                ("bitXor", x ^ y),
+                ("shiftLeft", x << (y % bits)),
+                ("shiftRight", x >> (y % bits)),
+            ] {
+                let src = format!(".machine.{name}{bits} {x} {y}");
+                let unit = check(&src);
+                let got = if bits == 8 {
+                    unit.as_u8().map(u32::from)
+                } else {
+                    unit.as_u16().map(u32::from)
+                };
+                assert_eq!(got, Some(result & mask), "{src}");
+            }
+            for (name, expected) in [("eqWord", x == y), ("ltWord", x < y)] {
+                let src = format!("^ .machine.{name}{bits} {x} {y} {{ True => 1; False => 0; }}");
+                assert_eq!(check(&src).as_nat(), Some(u128::from(expected)), "{src}");
+            }
+        }
+    }
+}
+
+#[test]
+fn network_pairs_fold_the_carry_into_the_low_bit() {
+    let source = include_str!("../../book/src/examples/add-pair.sigmal");
+    let unit = check(source);
+    let export = Export::new("addPair", 3);
+    let ir = export
+        .with_scalars(&[U16, U8, U8], U16)
+        .unwrap()
+        .llvm_ir(&unit)
+        .unwrap();
+    assert!(ir.contains(
+        "define zeroext i16 @addPair(i16 zeroext %arg0, i8 zeroext %arg1, i8 zeroext %arg2)"
+    ));
+    assert!(ir.contains("select i1 ") && ir.contains("ret i16 "));
+    for (params, result) in [
+        ([U8, U8, U8], U16),
+        ([U16, U8, U8], U32),
+        ([U16, U8, U16], U16),
+    ] {
+        let wrong = export.with_scalars(&params, result).unwrap();
+        assert_eq!(
+            wrong.llvm_ir(&unit).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+    }
+    let mut compiler = Compiler::new();
+    compiler.add_unit("pair", source.as_bytes()).unwrap();
+    for (args, expected) in [
+        ("0 1 2", 0x0102),
+        ("65535 0 0", 65535),
+        ("65535 0 1", 1),
+        ("32768 128 0", 1),
+        ("65535 255 255", 65535),
+        (
+            "(.pair (.pair (.pair 0 0 1) 0xf2 3) 0xf4 0xf5) 0xf6 0xf7",
+            0xddf2,
+        ),
+    ] {
+        let src = format!(".pair {args}");
+        assert_eq!(
+            compiler.check(src.as_bytes()).unwrap().as_u16(),
+            Some(expected),
+            "{src}"
+        );
+    }
+}
+
+#[test]
 fn byte_exports_extend_only_at_the_abi_boundary() {
     let src = include_str!("../../book/src/examples/saturating-add8.sigmal");
     let unit = check(src);

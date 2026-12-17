@@ -53,7 +53,7 @@ unsafe fn set_page(address: usize, value: usize) {
 pub unsafe fn install(slot: usize, code: &[u8]) -> *const u8 {
     #[repr(align(4096))]
     struct Code([u8; PAGE]);
-    static mut CODE: [Code; 17] = [const { Code([0; PAGE]) }; 17];
+    static mut CODE: [Code; 18] = [const { Code([0; PAGE]) }; 18];
     assert!(!code.is_empty() && code.len() <= PAGE);
     unsafe {
         let p = (&raw mut CODE[slot].0).cast::<u8>();

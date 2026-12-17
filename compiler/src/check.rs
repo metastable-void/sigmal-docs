@@ -197,6 +197,7 @@ impl<'a> Checker<'a> {
             ("U32", U32),
             ("U64", U64),
             ("U8", U8),
+            ("U16", U16),
             ("Float32", FLOAT32),
             ("Float64", FLOAT64),
         ] {
@@ -206,6 +207,8 @@ impl<'a> Checker<'a> {
         for (name, source, dest) in [
             ("widen", U8, U32),
             ("lowByte", U32, U8),
+            ("widen16", U16, U32),
+            ("low16", U32, U16),
             ("widenWord", U32, U64),
             ("lowWord", U64, U32),
             ("toBits", FLOAT32, U32),
@@ -217,7 +220,7 @@ impl<'a> Checker<'a> {
             let ty = k.arrows(&[source], dest)?;
             fields.push((name.into(), Item { value, ty }));
         }
-        for (input, suffix) in [(U32, ""), (U64, "64")] {
+        for (input, suffix) in [(U8, "8"), (U16, "16"), (U32, ""), (U64, "64")] {
             let arithmetic = k.arrows(&[input, input], input)?;
             let comparison = k.arrows(&[input, input], BOOL)?;
             for (name, kind) in [

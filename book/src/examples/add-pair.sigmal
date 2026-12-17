@@ -1,0 +1,11 @@
+&{ U8; U16; widen; low16; bitOr16; shiftLeft16; wrapAdd16; ltWord16; } = .machine;
+
+\ (acc : U16) (hi : U8) (lo : U8) -> U16 = {
+    high = shiftLeft16 (low16 (widen hi)) 8;
+    pair = bitOr16 high (low16 (widen lo));
+    sum = wrapAdd16 acc pair;
+    ^ ltWord16 sum acc {
+        True => wrapAdd16 sum 1;
+        False => sum;
+    }
+}

@@ -6,6 +6,15 @@ extern uint64_t binary64_bits(double);
 extern double binary64_from_bits(uint64_t);
 
 extern uint8_t satAdd8(uint8_t, uint8_t);
+extern uint8_t wrapAdd8(uint8_t, uint8_t);
+extern uint8_t shiftLeft8(uint8_t, uint8_t);
+extern uint8_t shiftRight8(uint8_t, uint8_t);
+extern uint16_t addPair(uint16_t, uint8_t, uint8_t);
+extern uint16_t wrapMul16(uint16_t, uint16_t);
+extern uint16_t shiftLeft16(uint16_t, uint16_t);
+extern uint16_t shiftRight16(uint16_t, uint16_t);
+extern uint16_t low16(uint32_t);
+extern uint32_t widen16(uint16_t);
 extern uint64_t wrapAdd64(uint64_t, uint64_t);
 extern uint64_t wrapSub64(uint64_t, uint64_t);
 extern uint64_t wrapMul64(uint64_t, uint64_t);
@@ -65,6 +74,18 @@ uint32_t checkScalars(void) {
         for (unsigned b = 0; b <= UINT8_MAX; ++b) {
             unsigned sum = a + b;
             if (satAdd8(a, b) != (sum > UINT8_MAX ? UINT8_MAX : sum)) return 10;
+            if (wrapAdd8(a, b) != (uint8_t)sum ||
+                shiftLeft8(a, b) != (uint8_t)(a << (b & 7)) ||
+                shiftRight8(a, b) != (a >> (b & 7))) return 11;
+
+            uint32_t pair = (a << 8) | b;
+            uint32_t acc = UINT16_MAX - ((b << 8) | a);
+            uint32_t total = pair + acc;
+            if (addPair(acc, a, b) != ((total & UINT16_MAX) + (total >> 16))) return 12;
+            if (widen16(pair) != pair || low16(0xabcd0000u | pair) != pair) return 13;
+            if (wrapMul16(pair, acc) != (uint16_t)(pair * acc) ||
+                shiftLeft16(pair, acc) != (uint16_t)(pair << (acc & 15)) ||
+                shiftRight16(pair, acc) != (pair >> (acc & 15))) return 14;
         }
     }
     return 42;

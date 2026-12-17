@@ -69,7 +69,7 @@ impl Checker<'_> {
             });
         }
         let rational = match (self.int, self.rat) {
-            _ if matches!(ty, NAT | U8 | U32 | U64) => None,
+            _ if matches!(ty, NAT | U8 | U16 | U32 | U64) => None,
             (Some(int), _) if self.kernel.equal(int, ty, 0)? => None,
             (_, Some((rat, proof))) if self.kernel.equal(rat, ty, 0)? => Some((rat, proof)),
             _ => return Err(Diagnostic::new(0..0, "expected type cannot take a numeral")),
@@ -78,7 +78,7 @@ impl Checker<'_> {
         if rational.is_none() && number.shift < 0 {
             return Err(Diagnostic::new(0..0, "fractional value at an integer type"));
         }
-        if matches!(ty, U8 | U32 | U64) {
+        if matches!(ty, U8 | U16 | U32 | U64) {
             let value = number.word(ty)?;
             return Ok(Item {
                 value: self.kernel.put(value)?,
@@ -213,6 +213,7 @@ impl Numeral {
                 0..0,
                 match ty {
                     U8 => "literal exceeds U8",
+                    U16 => "literal exceeds U16",
                     U32 => "literal exceeds U32",
                     U64 => "literal exceeds U64",
                     _ => unreachable!(),
@@ -227,6 +228,7 @@ impl Numeral {
             .ok_or_else(overflow)?;
         Ok(match ty {
             U8 => Node::Byte(value.try_into().map_err(|_| overflow())?),
+            U16 => Node::Word16(value.try_into().map_err(|_| overflow())?),
             U32 => Node::Word(value.try_into().map_err(|_| overflow())?),
             U64 => Node::Word64(value),
             _ => unreachable!(),

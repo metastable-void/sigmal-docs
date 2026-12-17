@@ -3,8 +3,8 @@
 use crate::{
     Checked, Diagnostic, Result, Scalar, Target,
     kernel::{
-        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Id, Item, Kernel, MEMORY, Node, Op, U8, U32,
-        U64, WordOp, bool_index,
+        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Id, Item, Kernel, MEMORY, Node, Op, U8, U16,
+        U32, U64, WordOp, bool_index,
     },
 };
 use alloc::{
@@ -43,6 +43,7 @@ impl Scalar {
     fn ty(self) -> Id {
         match self {
             Self::U8 => U8,
+            Self::U16 => U16,
             Self::U32 => U32,
             Self::U64 => U64,
             Self::Float32 => FLOAT32,
@@ -53,11 +54,16 @@ impl Scalar {
     fn abi(self) -> &'static str {
         match self {
             Self::U8 => "i8",
+            Self::U16 => "i16",
             Self::U32 => "i32",
             Self::U64 => "i64",
             Self::Float32 => "float",
             Self::Float64 => "double",
         }
+    }
+
+    fn zero_extend(self) -> bool {
+        matches!(self, Self::U8 | Self::U16)
     }
 
     fn bit_width(self) -> Option<&'static str> {
@@ -209,6 +215,7 @@ fn emit_value(
                     name.clone()
                 }
                 Node::Word(n) if ty == U32 => n.to_string(),
+                Node::Word16(n) if ty == U16 => n.to_string(),
                 Node::Word64(n) if ty == U64 => n.to_string(),
                 Node::Byte(n) if ty == U8 => n.to_string(),
                 // The body keeps floats in integer registers. Only the
@@ -222,6 +229,8 @@ fn emit_value(
                     let task = match (source, ty) {
                         (U8, U32) => Cast("zext i8", x, "i32"),
                         (U32, U8) => Cast("trunc i32", x, "i8"),
+                        (U16, U32) => Cast("zext i16", x, "i32"),
+                        (U32, U16) => Cast("trunc i32", x, "i16"),
                         (U32, U64) => Cast("zext i32", x, "i64"),
                         (U64, U32) => Cast("trunc i64", x, "i32"),
                         // Both views of a float already share an integer register.
@@ -328,6 +337,7 @@ fn emit_value(
                 let ty = match ty {
                     BOOL => "i1",
                     U8 => "i8",
+                    U16 => "i16",
                     U32 | FLOAT32 => "i32",
                     U64 | FLOAT64 => "i64",
                     _ => unreachable!(),
@@ -448,6 +458,7 @@ impl Choice {
                 | Node::Word(_)
                 | Node::Word64(_)
                 | Node::Byte(_)
+                | Node::Word16(_)
                 | Node::Float32(_)
                 | Node::Float64(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),

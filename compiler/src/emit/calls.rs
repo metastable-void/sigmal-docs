@@ -116,9 +116,9 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         ir.push_str(") nobuiltin\n");
     }
     // LLVM puts the ABI attribute before a result type and after a parameter
-    // type. The byte stays i8 inside the function, including at ret.
+    // type. The body and ret use the original integer width.
     ir.push_str("define ");
-    if bound.result == Scalar::U8 {
+    if bound.result.zero_extend() {
         ir.push_str("zeroext ");
     }
     write!(ir, "{} @{}(", bound.result.abi(), export.name).unwrap();
@@ -133,7 +133,7 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
             ir.push_str(", ");
         }
         ir.push_str(param.abi());
-        if *param == Scalar::U8 {
+        if param.zero_extend() {
             ir.push_str(" zeroext");
         }
         write!(ir, " %arg{i}").unwrap();

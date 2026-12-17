@@ -15,6 +15,27 @@ scalar_pair() {
     wasm-validate "$wasm"
 }
 
+check_add_pair() (
+    scalar_pair addPair 'U16,U8,U8->U16' book/src/examples/add-pair.sigmal "$@"
+    for words in '0 0 0 0' '0 1 2 258' '65535 0 0 65535' '65535 0 1 1' '65535 255 255 65535' '32768 128 0 1'; do
+        set -- $words
+        actual=$(wasm-interp "$wasm" -r addPair -a "i32:$1" -a "i32:$2" -a "i32:$3")
+        test "$actual" = "addPair(i32:$1, i32:$2, i32:$3) => i32:$4"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -x c - -x none "$elf" -o "$work/test-pair" <<'EOF'
+#include <stdint.h>
+extern uint16_t addPair(uint16_t, uint8_t, uint8_t);
+int main(void) {
+    uint16_t acc = addPair(0, 0, 1);
+    acc = addPair(acc, 0xf2, 3);
+    acc = addPair(acc, 0xf4, 0xf5);
+    acc = addPair(acc, 0xf6, 0xf7);
+    return acc != 0xddf2;
+}
+EOF
+    "$work/test-pair"
+)
+
 check_sat_add8() (
     scalar_pair satAdd8 'U8,U8->U8' book/src/examples/saturating-add8.sigmal "$@"
     for triple in '0 0 0' '40 2 42' '127 1 128' '128 127 255' '128 128 255' '255 255 255'; do
@@ -92,7 +113,18 @@ check_scalar_bits() (
         printf '%s\n' .machine.toBits64 | "$cli" "$t-object" binary64_bits 'Float64->U64' > "$work/a64.o"
         printf '%s\n' .machine.fromBits64 | "$cli" "$t-object" binary64_from_bits 'U64->Float64' > "$work/b64.o"
         "$cli" "$t-object" satAdd8 'U8,U8->U8' < book/src/examples/saturating-add8.sigmal > "$work/sat8.o"
-        set -- --object "sat8=$work/sat8.o"
+        "$cli" "$t-object" addPair 'U16,U8,U8->U16' < book/src/examples/add-pair.sigmal > "$work/pair.o"
+        set -- --object "sat8=$work/sat8.o" --object "pair=$work/pair.o"
+        for op in wrapMul16 shiftLeft16 shiftRight16 widen16 low16 wrapAdd8 shiftLeft8 shiftRight8; do
+            case $op in
+                widen16) signature='U16->U32' ;;
+                low16) signature='U32->U16' ;;
+                *8) signature='U8,U8->U8' ;;
+                *) signature='U16,U16->U16' ;;
+            esac
+            printf '%s\n' ".machine.$op" | "$cli" "$t-object" "$op" "$signature" > "$work/$op.o"
+            set -- "$@" --object "$op=$work/$op.o"
+        done
         for op in wrapAdd64 wrapSub64 wrapMul64 bitAnd64 bitOr64 bitXor64 shiftLeft64 shiftRight64 \
             widenWord lowWord compare64; do
             src=.machine.$op

@@ -321,21 +321,24 @@ static void test_scalars(int32_t operation, int32_t target) {
     }
     sigmal_artifact_release(slot);
 
-    request.source = B(".machine.lowByte");
     output = (sigmal_delivery){&slot, NULL, report, &obs};
-    tags[0] = SIGMAL_U32;
-    tags[1] = SIGMAL_U8;
-    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
-    assert(slot);
-    sigmal_artifact_release(slot);
-    tags[0] = SIGMAL_U8;
-    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_REQUEST_FAILED);
-    assert(!slot);
-    request.source = B(".machine.widen");
-    tags[1] = SIGMAL_U32;
-    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
-    assert(slot);
-    sigmal_artifact_release(slot);
+    for (int wide = 0; wide <= 1; ++wide) {
+        uint8_t narrow = wide ? SIGMAL_U16 : SIGMAL_U8;
+        request.source = wide ? B(".machine.low16") : B(".machine.lowByte");
+        tags[0] = SIGMAL_U32;
+        tags[1] = narrow;
+        assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
+        assert(slot);
+        sigmal_artifact_release(slot);
+        tags[0] = narrow;
+        assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_REQUEST_FAILED);
+        assert(!slot);
+        request.source = wide ? B(".machine.widen16") : B(".machine.widen");
+        tags[1] = SIGMAL_U32;
+        assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
+        assert(slot);
+        sigmal_artifact_release(slot);
+    }
 }
 
 #ifdef TEST_LLVM

@@ -369,57 +369,99 @@ fn transfer(compiler: &Compiler, target: Target, tag: i32) {
     write(port, &image);
 }
 
-fn sat_add8(compiler: &Compiler, target: Target) {
-    let source = include_bytes!("../../../book/src/examples/saturating-add8.sigmal");
+fn link_scalar(
+    compiler: &Compiler,
+    target: Target,
+    source: &[u8],
+    name: &str,
+    parameters: &[Scalar],
+    result: Scalar,
+) -> sigmal::Artifact {
     let unit = compiler.check(source).unwrap();
-    let binding = Export::new("satAdd8", 2)
-        .with_scalars(&[Scalar::U8, Scalar::U8], Scalar::U8)
+    let binding = Export::new(name, parameters.len())
+        .with_scalars(parameters, result)
         .unwrap();
     // The only object comes from the embedded compiler.
-    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    unsafe { binding.link_artifact(&unit, target, &[]) }.unwrap()
+}
+
+fn add_pair(compiler: &Compiler, target: Target) {
+    use Scalar::{U8, U16};
+    let source = include_bytes!("../../../book/src/examples/add-pair.sigmal");
+    let artifact = link_scalar(compiler, target, source, "addPair", &[U16, U8, U8], U16);
+    if target == Target::X86_64 {
+        // This trusted leaf takes a U16 and two U8s and returns a U16.
+        unsafe { native::add_pair(artifact.as_bytes()) };
+        write(
+            0xe9,
+            b"Native addPair folded every byte pair at three starting sums\n",
+        );
+        write(0x55e, artifact.as_bytes());
+    } else {
+        write(0x55f, artifact.as_bytes());
+    }
+}
+
+fn sat_add8(compiler: &Compiler, target: Target) {
+    let source = include_bytes!("../../../book/src/examples/saturating-add8.sigmal");
+    let artifact = link_scalar(
+        compiler,
+        target,
+        source,
+        "satAdd8",
+        &[Scalar::U8, Scalar::U8],
+        Scalar::U8,
+    );
+    let image = artifact.as_bytes();
     if target == Target::X86_64 {
         // This trusted leaf takes two bytes and returns one byte.
-        unsafe { native::sat_add8(&image) };
+        unsafe { native::sat_add8(image) };
         write(0xe9, b"Native satAdd8 matched Rust for all 65536 pairs\n");
-        write(0x55c, &image);
+        write(0x55c, image);
     } else {
-        write(0x55d, &image);
+        write(0x55d, image);
     }
 }
 
 fn sat_add(compiler: &Compiler, target: Target) {
     let source = include_bytes!("../../../book/src/examples/saturating-add64.sigmal");
-    let unit = compiler.check(source).unwrap();
-    let binding = Export::new("satAdd64", 2)
-        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
-        .unwrap();
-    // The only object comes from the embedded compiler.
-    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    let artifact = link_scalar(
+        compiler,
+        target,
+        source,
+        "satAdd64",
+        &[Scalar::U64, Scalar::U64],
+        Scalar::U64,
+    );
+    let image = artifact.as_bytes();
     if target == Target::X86_64 {
         // This trusted leaf takes two U64s and returns one U64.
-        unsafe { native::sat_add(&image) };
+        unsafe { native::sat_add(image) };
         write(0xe9, b"Native satAdd64 matched Rust for 64 pairs\n");
-        write(0x556, &image);
+        write(0x556, image);
     } else {
-        write(0x557, &image);
+        write(0x557, image);
     }
 }
 
 fn scalar(compiler: &Compiler, target: Target, tag: i32) {
     use Scalar::*;
     let source = include_bytes!("../../../book/src/examples/sample-or.sigmal");
-    let unit = compiler.check(source).unwrap();
-    let binding = Export::new("sampleOr", 3)
-        .with_scalars(&[U32, U64, Float64], Float64)
-        .unwrap();
-    // The only object comes from the embedded compiler.
-    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    let artifact = link_scalar(
+        compiler,
+        target,
+        source,
+        "sampleOr",
+        &[U32, U64, Float64],
+        Float64,
+    );
+    let image = artifact.as_bytes();
     let entry = match target {
         Target::Wasm32 => ptr::null(),
         // This trusted leaf takes two integers and a double and returns a double.
-        Target::X86_64 => unsafe { native::sample_or(&image) },
+        Target::X86_64 => unsafe { native::sample_or(image) },
     };
-    let cases = [source.as_slice(), &image].map(|data| Bytes {
+    let cases = [source.as_slice(), image].map(|data| Bytes {
         ptr: data.as_ptr(),
         len: data.len(),
     });
@@ -431,7 +473,7 @@ fn scalar(compiler: &Compiler, target: Target, tag: i32) {
         } else {
             0x554
         },
-        &image,
+        image,
     );
 }
 
@@ -900,6 +942,7 @@ pub extern "C" fn main() -> i32 {
             write(0x553, &abs);
         }
         scalar(&compiler, target, tag);
+        add_pair(&compiler, target);
         sat_add8(&compiler, target);
         sat_add(&compiler, target);
         external(&compiler, target, tag);

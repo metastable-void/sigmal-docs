@@ -303,7 +303,7 @@ fn reduction_checks_large_numerators_denominators_and_coprimality() {
 
 #[test]
 fn bounds_distinguish_machine_overflow_from_resource_exhaustion() {
-    for ty in ["U8", "U32"] {
+    for ty in ["U8", "U16", "U32", "U64"] {
         for value in [
             "1e9999999999999999999999",
             "0x1_0000_0000_0000_0000_0000_0000_0000_0000",

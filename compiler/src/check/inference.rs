@@ -482,6 +482,7 @@ fn candidate_type(
             NAT
         }
         Node::Byte(_) => U8,
+        Node::Word16(_) => U16,
         Node::Word(_) => U32,
         Node::Word64(_) => U64,
         Node::Cast(source, dest) => k.arrows(&[source], dest)?,

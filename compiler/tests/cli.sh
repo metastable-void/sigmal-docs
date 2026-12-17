@@ -16,6 +16,13 @@ test ! -s "$tmp/err"
 grep -q 'define .*@answer(' "$tmp/out"
 test ! -s "$tmp/err"
 
+pair=book/src/examples/add-pair.sigmal
+"$cli" ir addPair 'U16,U8,U8->U16' < "$pair" > "$tmp/out"
+grep -Fq 'define zeroext i16 @addPair(i16 zeroext %arg0, i8 zeroext %arg1, i8 zeroext %arg2)' "$tmp/out"
+if "$cli" ir addPair 'U8,U16,U8->U16' < "$pair" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'parameter 1 must have type U8' "$tmp/err"
+
 byte=book/src/examples/saturating-add8.sigmal
 "$cli" ir satAdd8 'U8,U8->U8' < "$byte" > "$tmp/out"
 grep -Fq 'define zeroext i8 @satAdd8(i8 zeroext %arg0, i8 zeroext %arg1)' "$tmp/out"

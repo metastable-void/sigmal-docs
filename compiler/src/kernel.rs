@@ -58,6 +58,8 @@ pub struct WordOp {
 impl WordOp {
     pub fn bits(self) -> u32 {
         match self.input {
+            U8 => 8,
+            U16 => 16,
             U32 => 32,
             U64 => 64,
             _ => unreachable!("invalid word type"),
@@ -71,8 +73,8 @@ impl WordOp {
         }
     }
 
-    // Zero extension preserves unsigned order. For arithmetic, truncating
-    // the low 32 bits after a 64-bit wrap gives the same result as a u32 wrap.
+    // Zero extension preserves unsigned order. Keeping the low n bits of a
+    // wrapped u64 result gives the same low n bits as exact arithmetic.
     fn eval(self, a: u64, b: u64) -> Node {
         let value = match self.kind {
             Op::Eq => return Node::Constructor(BOOL, bool_index(a == b)),
@@ -87,6 +89,8 @@ impl WordOp {
             Op::Shr => a >> (b as u32 & (self.bits() - 1)),
         };
         match self.input {
+            U8 => Node::Byte(value as u8),
+            U16 => Node::Word16(value as u16),
             U32 => Node::Word(value as u32),
             U64 => Node::Word64(value),
             _ => unreachable!("invalid word type"),
@@ -151,6 +155,7 @@ pub enum Node {
     Natural(Nat),
     U32,
     Byte(u8),
+    Word16(u16),
     Word(u32),
     Word64(u64),
     // Source and destination are fixed scalar types.
@@ -195,6 +200,7 @@ pub const FOLD_BYTES: Id = 22;
 pub const FLOAT32: Id = 23;
 pub const FLOAT64: Id = 24;
 pub const U64: Id = 25;
+pub const U16: Id = 26;
 
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
@@ -278,6 +284,7 @@ impl Kernel {
             FLOAT32,
             FLOAT64,
             U64,
+            U16,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
@@ -287,9 +294,8 @@ impl Kernel {
     // Qualified constants need the same types even when no local names them.
     pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
         match value {
-            U32 | U8 | U64 | FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | BYTE_STRING | C_STRING => {
-                Ok(TYPE)
-            }
+            U8 | U16 | U32 | U64 | FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | BYTE_STRING
+            | C_STRING => Ok(TYPE),
             TEXT_SYM => self.arrows(&[TEXT], SYM),
             NAT_SYM => self.arrows(&[NAT], SYM),
             BYTES_SYM => self.arrows(&[BYTE_STRING], SYM),
@@ -339,8 +345,8 @@ impl Kernel {
         };
         match node {
             Var => slots.push(self.terms.len()),
-            Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word(_) | Word64(_)
-            | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
+            Atom | LocalSymbol | Literal(_) | Natural(_) | U32 | Byte(_) | Word16(_) | Word(_)
+            | Word64(_) | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
             Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
             Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
@@ -536,6 +542,8 @@ impl Kernel {
             Node::Cast(source, dest) => match (source, dest, self.get(arg)) {
                 (U8, U32, Node::Byte(n)) => self.put(Node::Word(u32::from(*n))),
                 (U32, U8, Node::Word(n)) => self.put(Node::Byte(*n as u8)),
+                (U16, U32, Node::Word16(n)) => self.put(Node::Word(u32::from(*n))),
+                (U32, U16, Node::Word(n)) => self.put(Node::Word16(*n as u16)),
                 (U32, U64, Node::Word(n)) => self.put(Node::Word64(u64::from(*n))),
                 (U64, U32, Node::Word64(n)) => self.put(Node::Word(*n as u32)),
                 (FLOAT32, U32, Node::Float32(n)) => self.put(Node::Word(*n)),
@@ -591,6 +599,10 @@ impl Kernel {
 
     fn binary(&mut self, op: WordOp, a: Id, b: Id) -> Result<Id> {
         match (op.input, self.get(a), self.get(b)) {
+            (U8, Node::Byte(x), Node::Byte(y)) => self.put(op.eval(u64::from(*x), u64::from(*y))),
+            (U16, Node::Word16(x), Node::Word16(y)) => {
+                self.put(op.eval(u64::from(*x), u64::from(*y)))
+            }
             (U32, Node::Word(x), Node::Word(y)) => self.put(op.eval(u64::from(*x), u64::from(*y))),
             (U64, Node::Word64(x), Node::Word64(y)) => self.put(op.eval(*x, *y)),
             _ => self.put(Node::Binary(op, a, b)),
@@ -1164,6 +1176,7 @@ impl Kernel {
             | Node::Literal(_)
             | Node::Natural(_)
             | Node::Byte(_)
+            | Node::Word16(_)
             | Node::Word(_)
             | Node::Word64(_)
             | Node::Cast(..)
@@ -1432,6 +1445,7 @@ impl Kernel {
             (Family(x), Family(y)) => self.equal_families(&x, &y, d)?,
             (Constructor(p, i), Constructor(q, j)) => i == j && self.equal(p, q, d)?,
             (Byte(x), Byte(y)) => x == y,
+            (Word16(x), Word16(y)) => x == y,
             (Word(x), Word(y)) | (Float32(x), Float32(y)) => x == y,
             (Word64(x), Word64(y)) | (Float64(x), Float64(y)) => x == y,
             (Cast(x, u), Cast(y, v)) => x == y && u == v,

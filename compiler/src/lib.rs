@@ -291,6 +291,8 @@ pub enum Scalar {
     Float64,
     /// C `uint8_t`. A Wasm caller must supply a zero-extended `i32`.
     U8,
+    /// C `uint16_t`. A Wasm caller must supply a zero-extended `i32`.
+    U16,
 }
 
 /// Host binding for an exported function of `arity` machine words.
@@ -533,6 +535,13 @@ impl Checked {
     pub fn as_u8(&self) -> Option<u8> {
         match self.kernel.get(self.result.value) {
             kernel::Node::Byte(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub fn as_u16(&self) -> Option<u16> {
+        match self.kernel.get(self.result.value) {
+            kernel::Node::Word16(n) => Some(*n),
             _ => None,
         }
     }
