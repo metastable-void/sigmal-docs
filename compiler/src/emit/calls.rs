@@ -221,6 +221,74 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
     }))
 }
 
+fn direct<'a>(k: &mut Kernel, imports: &Imports<'a>, action: Id) -> Result<Option<Request<'a>>> {
+    let (head, args) = k.spine(action)?;
+    request(imports, head, args)
+}
+
+// Walk the two request chains without substituting replies or emitting IR.
+// An application and a lambda both point to older arena entries. If one
+// continuation is newer, only that chain can still reach the other one.
+struct Join {
+    lengths: [usize; 2],
+    next: Id,
+    // If both paths end in the same request, issue it once after the join.
+    shared_request: bool,
+}
+
+fn common_tail(k: &mut Kernel, imports: &Imports<'_>, mut arms: [Id; 2]) -> Result<Option<Join>> {
+    let Some(left) = direct(k, imports, arms[0])? else {
+        return Ok(None);
+    };
+    let Some(right) = direct(k, imports, arms[1])? else {
+        return Ok(None);
+    };
+    let mut ops = [left, right];
+    let mut lengths = [0; 2];
+    let mut crossed = Vec::new();
+    while ops[0].continuation != ops[1].continuation {
+        let i = usize::from(ops[0].continuation < ops[1].continuation);
+        let Node::Lam { var, body } = *k.get(ops[i].continuation) else {
+            return Ok(None);
+        };
+        let Some(next) = direct(k, imports, body)? else {
+            return Ok(None);
+        };
+        crossed.push(var);
+        lengths[i] += 1;
+        arms[i] = body;
+        ops[i] = next;
+    }
+    let [left, right] = ops;
+    // The same unannotated lambda can ignore arguments of different types.
+    if left.reply_type() != right.reply_type() {
+        return Ok(None);
+    }
+    let mut shared_request = left.name == right.name && left.args == right.args;
+    for var in crossed {
+        // Reusing a lambda can give two different replies the same binder
+        // in the original term. Neither reply exists outside its branch.
+        if k.mentions(left.continuation, var)? {
+            return Ok(None);
+        }
+        if shared_request && k.mentions(arms[0], var)? {
+            shared_request = false;
+        }
+    }
+    let next = if shared_request {
+        arms[0]
+    } else {
+        lengths[0] += 1;
+        lengths[1] += 1;
+        left.continuation
+    };
+    Ok(Some(Join {
+        lengths,
+        next,
+        shared_request,
+    }))
+}
+
 // Each reply gets a fresh slot that no sibling branch can name.
 impl Body<'_> {
     fn issue(&mut self, k: &mut Kernel, op: Request<'_>) -> Result<Reply> {
@@ -295,6 +363,35 @@ impl Body<'_> {
         k.apply(continuation, value, 0)
     }
 
+    fn charge_output(&mut self, k: &mut Kernel) -> Result<()> {
+        k.spend(self.ir.len() - self.charged)?;
+        self.charged = self.ir.len();
+        Ok(())
+    }
+
+    // Instantiate each intermediate binder with a fresh reply, exactly as
+    // for an unconditional request. Only the last reply can reach the phi.
+    fn issue_chain(
+        &mut self,
+        k: &mut Kernel,
+        imports: &Imports<'_>,
+        mut action: Id,
+        count: usize,
+    ) -> Result<Reply> {
+        for remaining in (0..count).rev() {
+            let op = direct(k, imports, action)?
+                .ok_or_else(|| Diagnostic::unsupported("expected a request before the join"))?;
+            let continuation = op.continuation;
+            let reply = self.issue(k, op)?;
+            if remaining == 0 {
+                return Ok(reply);
+            }
+            self.charge_output(k)?;
+            action = self.resume(k, continuation, reply)?;
+        }
+        Ok(Reply::Unit)
+    }
+
     // A shared continuation runs outside either branch's assumptions.
     // Stores pass the sole Unit value, so they need no phi.
     fn shared(
@@ -305,32 +402,27 @@ impl Body<'_> {
         yes: Id,
         no: Id,
     ) -> Result<Option<Id>> {
-        let (head, args) = k.spine(yes)?;
-        let Some(left) = request(imports, head, args)? else {
+        let Some(join) = common_tail(k, imports, [yes, no])? else {
             return Ok(None);
         };
-        let (head, args) = k.spine(no)?;
-        let Some(right) = request(imports, head, args)? else {
-            return Ok(None);
-        };
-        let cont = left.continuation;
-        // An unused lambda argument may have different types at two
-        // specializations that share the same unannotated core lambda.
-        if cont != right.continuation || left.reply_type() != right.reply_type() {
-            return Ok(None);
+        if join.lengths == [0, 0] {
+            return Ok(Some(join.next));
         }
         let n = self.calls;
         writeln!(self.ir, "  br i1 {test}, label %yes{n}, label %no{n}").unwrap();
         self.label(format!("yes{n}"));
-        let a = self.issue(k, left)?;
+        let a = self.issue_chain(k, imports, yes, join.lengths[0])?;
         // A fold ends in a different block from the one that started it.
         let a_exit = self.block.clone();
         writeln!(self.ir, "  br label %join{n}").unwrap();
         self.label(format!("no{n}"));
-        let b = self.issue(k, right)?;
+        let b = self.issue_chain(k, imports, no, join.lengths[1])?;
         let b_exit = self.block.clone();
         writeln!(self.ir, "  br label %join{n}").unwrap();
         self.label(format!("join{n}"));
+        if join.shared_request {
+            return Ok(Some(join.next));
+        }
         let reply = match (a, b) {
             (Reply::Unit, Reply::Unit) => Reply::Unit,
             (Reply::Scalar(ty, a), Reply::Scalar(t, b)) if ty == t => {
@@ -346,7 +438,7 @@ impl Body<'_> {
             // Defend against a future mismatch between issue and reply_type.
             _ => return Err(Diagnostic::unsupported("inconsistent operation results")),
         };
-        self.resume(k, cont, reply).map(Some)
+        self.resume(k, join.next, reply).map(Some)
     }
 
     pub(super) fn emit(
@@ -359,7 +451,7 @@ impl Body<'_> {
     ) -> Result<()> {
         let mut path = Vec::new();
         let mut work = vec![(None, entry)];
-        let mut charged = self.ir.len();
+        self.charged = self.ir.len();
         while let Some((scope, mut action)) = work.pop() {
             if let Some(block) = scope {
                 self.label(format!("b{block}"));
@@ -368,8 +460,7 @@ impl Body<'_> {
                 // Distinct continuations and selected folds can duplicate
                 // code. Charge for expansion as well as kernel work.
                 if budget_output {
-                    k.spend(self.ir.len() - charged)?;
-                    charged = self.ir.len();
+                    self.charge_output(k)?;
                 }
                 k.step(0)?;
                 let (head, args) = k.spine(action)?;
@@ -456,7 +547,7 @@ impl Body<'_> {
             }
         }
         if budget_output {
-            k.spend(self.ir.len() - charged)?;
+            self.charge_output(k)?;
         }
         Ok(())
     }

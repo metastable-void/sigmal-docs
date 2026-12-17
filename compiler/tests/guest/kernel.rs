@@ -110,6 +110,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("entries", example!("indexed-entry")),
         ("stack", example!("typed-stack")),
         ("transfer", example!("port-transfer")),
+        ("countdown", example!("countdown")),
         ("delta", example!("store-delta")),
         ("patch", example!("fold-patch")),
         ("second", example!("read-second")),
@@ -341,6 +342,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         b"Bounded vector lookup proved and both positions checked\n",
     );
     compiler.check(example!("port-proof")).unwrap();
+    compiler.check(example!("countdown-proof")).unwrap();
+    write(0xe9, b"Countdown proved both call counts for every reset value\n");
     compiler.check(example!("machine-proof")).unwrap();
     compiler.check(example!("fold-patch-proof")).unwrap();
     compiler.check(example!("word-proof")).unwrap();
@@ -489,6 +492,32 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
         write(0x54f, &patched);
         write(0x542, &delta);
         write(0x543, &second);
+    }
+}
+
+fn countdown(compiler: &Compiler, target: Target) {
+    let unit = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/countdown.sigmal"
+        ))
+        .unwrap();
+    let binding = Export::new("countdown", 1)
+        .with_operations(&[
+            ("nextWord", Operation::CallbackU32(0)),
+            ("mix", Operation::CallbackU32(2)),
+        ])
+        .unwrap();
+    // Both callback addresses and counters come from the caller.
+    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    if target == Target::X86_64 {
+        unsafe { native::countdown(&image) };
+        write(
+            0xe9,
+            b"Native countdown matched both callback counts for 256 inputs\n",
+        );
+        write(0x566, &image);
+    } else {
+        write(0x567, &image);
     }
 }
 
@@ -1164,6 +1193,7 @@ pub extern "C" fn main() -> i32 {
         sat_add(&compiler, target);
         external(&compiler, target, tag);
         transfer(&compiler, target, tag);
+        countdown(&compiler, target);
         machine(&compiler, target, tag);
         checksum(&compiler, target, tag);
         option(&compiler, target);

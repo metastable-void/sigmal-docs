@@ -1,0 +1,13 @@
+&{ U32; wrapSub; wrapAdd; } = .machine;
+:: The final word, the number of resets and the number of subtractions.
+Totals = #{ End : U32 -> U32 -> U32 -> Totals; };
+Run = U32 -> U32 -> Totals;
+run = \ (resetValue : U32) -> U32 -> Run = .countdown Run Totals.End (&{
+    nextWord = \ (k : U32 -> Run) (resets : U32) -> U32 -> Totals = k resetValue (wrapAdd resets 1);
+    mix = \ (a : U32) (b : U32) (k : U32 -> Run) (resets : U32) (subtractions : U32) -> Totals =
+        k (wrapSub a b) resets (wrapAdd subtractions 1);
+});
+Eq = \ (x : Totals) (y : Totals) -> $ { 0 } = #{ Refl : Eq x x; };
+reset = \ (v : U32) -> Eq (run v 69 0 0) (Totals.End v 1 46) = Eq.Refl (run v 69 0 0);
+zero = \ (v : U32) -> Eq (run v 72 0 0) (Totals.End 0 0 48) = Eq.Refl (run v 72 0 0);
+&{ reset = reset; zero = zero; }

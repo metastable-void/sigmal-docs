@@ -104,6 +104,49 @@ fn a_common_continuation_joins_the_actual_loop_exit_blocks() {
     assert_eq!(ir.matches("load i8").count(), 3);
 }
 
+#[test]
+fn a_branch_local_reply_can_feed_the_last_fold_or_store() {
+    let src = CHOICE.replace(
+        "ops.read 0 n add seed finish",
+        r"ops.fetch n \ (len : U32) -> R = ops.read 0 len add seed finish",
+    );
+    let binding = Export::new("mix", 3)
+        .with_operations(&[("read", FoldU8), ("fetch", CallbackU32(1))])
+        .unwrap();
+    let unit = Compiler::new().check(src.as_bytes()).unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("%len1 = zext i32 %import to i64"));
+    assert!(ir.contains("phi i32 [ %acc1, %done1 ], [ %import2, %no0 ]"));
+    assert_eq!(ir.matches("ret i32").count(), 1);
+
+    let src = br"&{ U8; U32; eqWord; } = .machine;
+        Unit = .std.core.Unit;
+        \ (R : $ { 0 }) (done : U32 -> R) (io : &{
+            get : U32 -> (U8 -> R) -> R;
+            put : U32 -> U8 -> (Unit -> R) -> R;
+        }) (x : U32) -> R = {
+            finish = \ (_ : Unit) -> R = done x;
+            ^ eqWord x 0 {
+                True => io.get 1 \ (b : U8) -> R = io.put 2 b finish;
+                False => io.put 3 4 finish;
+            }
+        }";
+    let ops = Export::new("write", 1)
+        .with_operations(&[("get", LoadU8), ("put", StoreU8)])
+        .unwrap();
+    let stores = Compiler::new().check(src).unwrap();
+    let ir = ops.llvm_ir(&stores).unwrap();
+    assert!(ir.contains("store i8 %import, ptr %addr1"));
+    assert!(ir.contains("store i8 4, ptr %addr2"));
+    assert_eq!(ir.matches("ret i32").count(), 1);
+    assert!(!ir.contains("phi "));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        binding.object(&unit, target).unwrap();
+        ops.object(&stores, target).unwrap();
+    }
+}
+
 const VISIT: &str = include_str!("../../book/src/examples/visit-byte.sigmal");
 
 #[test]

@@ -158,6 +158,38 @@ unsafe extern "C" fn consume(position: *mut u32) -> u32 {
     }
 }
 
+pub unsafe fn countdown(elf: &[u8]) {
+    type Next = unsafe extern "C" fn(*mut u32) -> u32;
+    type Mix = unsafe extern "C" fn(*mut u32, u32, u32) -> u32;
+    type Run = unsafe extern "C" fn(Next, *mut u32, Mix, *mut u32, u32) -> u32;
+    unsafe extern "C" fn next(calls: *mut u32) -> u32 {
+        unsafe { *calls += 1 };
+        7
+    }
+    unsafe extern "C" fn mix(calls: *mut u32, x: u32, y: u32) -> u32 {
+        unsafe { *calls += 1 };
+        x.wrapping_sub(y)
+    }
+
+    let run: Run = unsafe { transmute(runtime::install(21, code(elf, b"countdown\0"))) };
+    for start in 0..256u32 {
+        let mut resets = 0;
+        let mut subtractions = 0;
+        let result = unsafe { run(next, &mut resets, mix, &mut subtractions, start) };
+        let mut n = start;
+        let mut zeros = 0;
+        for _ in 0..24 {
+            if n == 0 {
+                n = 7;
+                zeros += 1;
+            } else {
+                n = n.wrapping_sub(3);
+            }
+        }
+        assert_eq!((result, resets, subtractions), (n, zeros, 2 * (24 - zeros)));
+    }
+}
+
 pub unsafe fn machine(ram: &[u8], device: &[u8]) {
     type Delta = unsafe extern "C" fn(*const u8, *mut u8) -> u32;
     type Read = unsafe extern "C" fn(unsafe extern "C" fn(*mut u32) -> u32, *mut u32) -> u32;

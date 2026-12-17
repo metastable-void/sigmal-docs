@@ -583,6 +583,7 @@ struct Body<'a> {
     block: String,
     next: usize,
     calls: usize,
+    charged: usize,
 }
 
 impl<'a> Body<'a> {
@@ -594,6 +595,7 @@ impl<'a> Body<'a> {
             block: "entry".into(),
             next: 0,
             calls: 0,
+            charged: 0,
         }
     }
 

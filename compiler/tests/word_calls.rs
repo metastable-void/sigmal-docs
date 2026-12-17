@@ -30,8 +30,13 @@ fn the_same_program_accepts_a_pure_model_and_a_foreign_handler() {
         after.matches("call i32 @sendWord(i32 %arg0, i32 ").count(),
         1
     );
-    assert_eq!(after.matches("call i32 @finishTransfer()").count(), 2);
-    assert_eq!(after.matches("ret i32").count(), 2);
+    assert_eq!(after.matches("call i32 @finishTransfer()").count(), 1);
+    assert_eq!(after.matches("ret i32").count(), 1);
+    let (branches, tail) = after.split_once("\njoin1:").unwrap();
+    assert!(branches.contains("call i32 @sendWord("));
+    assert!(!branches.contains("@finishTransfer"));
+    assert!(tail.contains("call i32 @finishTransfer()"));
+    assert!(!tail.contains("phi "));
     let mut reversed = IMPORTS;
     reversed.reverse();
     assert_eq!(
@@ -184,6 +189,55 @@ fn a_common_continuation_is_emitted_once() {
         .replace("eqWord;", "eqWord; wrapAdd;");
     let unit = Compiler::new().check(distinct.as_bytes()).unwrap();
     assert_eq!(binding.llvm_ir(&unit).unwrap_err().kind, ErrorKind::Limit);
+}
+
+#[test]
+fn unequally_long_call_sequences_share_the_rest_of_the_program() {
+    let source = include_str!("../../book/src/examples/countdown.sigmal");
+    let binding = Export::new("countdown", 1)
+        .with_calls(&[("nextWord", 0), ("mix", 2)])
+        .unwrap();
+    for (a, b) in [("True", "False"), ("False", "True")] {
+        let src = source
+            .replace("True =>", &format!("{a} =>"))
+            .replace("False => ops.mix", &format!("{b} => ops.mix"));
+        let unit = Compiler::new().check(src.as_bytes()).unwrap();
+        let ir = binding.llvm_ir(&unit).unwrap();
+        assert_eq!(ir.matches("call i32 @nextWord(").count(), 24);
+        assert_eq!(ir.matches("call i32 @mix(").count(), 48);
+        assert_eq!(ir.matches(" = phi i32 ").count(), 24);
+        assert_eq!(ir.matches("ret i32").count(), 1);
+        #[cfg(feature = "llvm")]
+        for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+            binding.object(&unit, target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_reused_lambda_does_not_make_its_replies_interchangeable() {
+    let binding = Export::new("probe", 1).with_calls(&PAIR).unwrap();
+    let template = r"{
+        sequence = \ (v : U32) (a : U32) -> R =
+            ops.mix v a \ (b : U32) -> R = LAST;
+        ^ eqWord x 0 { True => ops.read (sequence 1); False => ops.read (sequence 2); }
+    }";
+    // Both specializations use the same source binder for a. The first
+    // tail captures it, the second can run after either path.
+    for (tail, mixes, returns) in [("ops.mix a x done", 4, 2), ("ops.mix x x done", 3, 1)] {
+        let body = template.replace("LAST", tail);
+        let unit = Compiler::new()
+            .check(format!("{PREFIX}{body}").as_bytes())
+            .unwrap();
+        let ir = binding.llvm_ir(&unit).unwrap();
+        assert_eq!(ir.matches("call i32 @read(").count(), 2);
+        assert_eq!(ir.matches("call i32 @mix(").count(), mixes);
+        assert_eq!(ir.matches("ret i32").count(), returns);
+        #[cfg(feature = "llvm")]
+        for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+            binding.object(&unit, target).unwrap();
+        }
+    }
 }
 
 #[test]

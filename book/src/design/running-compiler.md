@@ -1511,6 +1511,36 @@ The [integration test](https://github.com/metastable-void/sigmal-docs/blob/main/
 
 A second provider records which function ran at each step. For 256 inputs, the native test compares the call count, the order of all 24 calls and the final word with a C loop. This catches a skipped or repeated call even when the final word happens to agree.
 
+### Resuming after different numbers of calls
+
+Each step of the [countdown](../examples/countdown.sigmal) makes one call if the counter is zero and two otherwise. In the second branch, the first reply supplies the next call’s argument. Both branches pass their last reply to `k`.
+
+```sigmal
+{{#include ../examples/countdown.sigmal}}
+```
+
+The test supplies two callbacks. `nextWord` returns 7. `mix a b` subtracts `b` from `a` with 32-bit unsigned wraparound. Starting at 69, the first 23 steps each subtract 1 and then 2. The last step sees zero and calls `nextWord`, so the result is 7. Starting at 72, the last step takes the counter from 3 to 0. There is no further step to reset it.
+
+```sh
+target/release/sigmalc ir countdown 1 --callback-u32 nextWord/0 --callback-u32 mix/2 \
+    < book/src/examples/countdown.sigmal
+```
+
+The output has 24 branches, 24 `phi` instructions and one return. At each join the compiler emits the rest of the program once. The first `mix` reply stays in its branch. Moving either `mix` call before the test would make a callback observable even on a reset.
+
+The compiler follows a sequence of requests as long as each intermediate continuation is a lambda whose body starts with another request. It can join the paths when the last requests pass the same type of reply to the same continuation in the checked term. That continuation must work without any earlier reply local to either path. If both paths also end with the same operation and the same independent arguments, the operation itself can run after the join. In the [port example](#calling-foreign-functions-in-sequence), `finishTransfer` runs once after the optional `sendWord`. The acknowledgement stays in the write branch.
+
+The [proof](../examples/countdown-proof.sigmal) replaces the callbacks with a pure handler. It counts resets and subtractions separately and allows any `U32` as the reset value. Starting at 69, the result must be that value after one reset and 46 subtractions. Starting at 72, the result must be zero after 48 subtractions and no resets.
+
+```sh
+target/release/sigmalc check --unit countdown=book/src/examples/countdown.sigmal \
+    < book/src/examples/countdown-proof.sigmal
+```
+
+Try changing the second arm to `False => ops.mix n 3 k;`. The counter still reaches the same values at the end of each step, but the proof fails because the handler observes one subtraction instead of two.
+
+The [native test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/machine.sh) checks the order and arguments of every callback for starting values 0 through 255. The [Wasm caller](../examples/check-machine.wast) checks the result and the number of calls to each callback, including the case where the first subtraction leaves zero and the second wraps.
+
 ### Supplying the operations from memory
 
 In Rust, pass the pairs to `Export::with_calls`. The returned binding supports `llvm_ir`, `object` and `link` with the same inputs as [the single-call adapter](#linking-buffers-with-rust-and-c).
@@ -2137,7 +2167,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls 21 x86-64 functions it compiles during the run. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
+The kernel calls 22 x86-64 functions it compiles during the run. It checks the [countdown proof](#resuming-after-different-numbers-of-calls) for starts of 69 and 72. For every starting value from 0 through 255, it then compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
 The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
@@ -2179,7 +2209,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 50 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 52 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 

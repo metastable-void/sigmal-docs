@@ -1,0 +1,14 @@
+&{ U32; eqWord; } = .machine;
+\ (R : $ { 0 }) (done : U32 -> R) (ops : &{
+    nextWord : (U32 -> R) -> R;
+    mix : U32 -> U32 -> (U32 -> R) -> R;
+}) (x : U32) -> R = {
+    step = \ (k : U32 -> R) (n : U32) -> R = ^ (eqWord n 0) {
+        True => ops.nextWord k;
+        False => ops.mix n 1 \ (m : U32) -> R = ops.mix m 2 k;
+    };
+    twice = \ (k : U32 -> R) -> U32 -> R = step (step k);
+    four = \ (k : U32 -> R) -> U32 -> R = twice (twice k);
+    eight = \ (k : U32 -> R) -> U32 -> R = four (four k);
+    eight (eight (eight done)) x
+}

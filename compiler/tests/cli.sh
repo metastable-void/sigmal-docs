@@ -221,6 +221,17 @@ for name in other answer; do
     test ! -s "$tmp/out"
 done
 
+src=book/src/examples/countdown.sigmal
+proof=book/src/examples/countdown-proof.sigmal
+"$cli" check --unit "countdown=$src" < "$proof"
+# Combining both subtractions gives the right number but the wrong trace.
+sed 's/False => ops.mix .*/False => ops.mix n 3 k;/' "$src" > "$tmp/combined.sigmal"
+"$cli" check < "$tmp/combined.sigmal"
+if "$cli" check --unit "countdown=$tmp/combined.sigmal" < "$proof" > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+grep -Fq 'expression does not have the expected type' "$tmp/err"
+
 src=book/src/examples/port-transfer.sigmal
 "$cli" check --unit "transfer=$src" < book/src/examples/port-proof.sigmal
 set -- ir transfer 2 --call-u32 finishTransfer/0 --call-u32 sendWord/2 --call-u32 samplePort/1
