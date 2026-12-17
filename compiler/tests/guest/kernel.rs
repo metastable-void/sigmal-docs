@@ -163,14 +163,24 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ptr: b.as_ptr(),
         len: b.len(),
     };
-    let source = example!("closed-identity");
-    let generated = compiler.check(source).unwrap().into_proof_package().unwrap();
-    compiler.replay(&generated, claim).unwrap();
-    assert_eq!(
-        unsafe { check_producer(range(source), range(&generated), range(claim)) },
-        1
+    for (source, request) in [
+        (example!("closed-identity").as_slice(), claim.as_slice()),
+        (
+            example!("captured-list").as_slice(),
+            example!("captured-list-claim").as_slice(),
+        ),
+    ] {
+        let generated = compiler.check(source).unwrap().into_proof_package().unwrap();
+        compiler.replay(&generated, request).unwrap();
+        assert_eq!(
+            unsafe { check_producer(range(source), range(&generated), range(request)) },
+            1
+        );
+    }
+    write(
+        0xe9,
+        b"Rust and C produced and replayed the identity and captured list proofs\n",
     );
-    write(0xe9, b"Rust and C produced and replayed the same closed proof\n");
     let client = include_bytes!("../../../book/src/examples/identity-client.cbor");
     let library = include_bytes!("../../../book/src/examples/identity-library.cbor");
     compiler
@@ -1058,6 +1068,15 @@ pub extern "C" fn main() -> i32 {
             "../../../book/src/examples/read-packet.sigmal"
         ))
         .unwrap();
+    compiler
+        .add_unit(
+            "copy",
+            include_bytes!("../../../book/src/examples/captured-list.sigmal"),
+        )
+        .unwrap();
+    let copied = compiler
+        .check(include_bytes!("../../../book/src/examples/captured-list-client.sigmal"))
+        .unwrap();
     let listed = compiler
         .check(include_bytes!(
             "../../../book/src/examples/list-add-two.sigmal"
@@ -1091,6 +1110,7 @@ pub extern "C" fn main() -> i32 {
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, listed.link("addTwo", 1, target).unwrap());
+        assert_eq!(bytes, copied.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, injected.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, checked.link("addTwo", 1, target).unwrap());
         assert_eq!(bytes, resolved.link("addTwo", 1, target).unwrap());

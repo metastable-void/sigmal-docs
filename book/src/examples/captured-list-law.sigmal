@@ -1,0 +1,16 @@
+List = \ (A : $ { 0 }) -> $ { 0 } = #{
+    Empty;
+    More(x : A)(rest : List A);
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+cong = \ (A : $ { 0 }) (f : A -> A)
+    (x : A) (y : A) (e : Eq A x y) -> Eq A (f x) (f y) =
+    ^ e : (\ (z : A) (_ : Eq A x z) -> $ { 0 } = Eq A (f x) (f z)) {
+        Refl => Eq.Refl A (f x);
+    };
+same = \ (A : $ { 0 }) (xs : List A) -> Eq (List A) (.copy A xs) xs = ^ xs {
+    Empty => Eq.Refl (List A) (List.Empty A);
+    More(x, rest) => cong (List A) (List.More A x)
+        (.copy A rest) rest (same A rest);
+};
+same

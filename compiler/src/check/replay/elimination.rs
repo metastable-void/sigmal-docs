@@ -89,40 +89,10 @@ pub(super) fn branch_type(
     let children = k.children(ctor.ty, index, &fields, 0)?;
     let recursive = !children.is_empty();
     for (_, tree) in children {
-        binders.push((k.put(Node::Var)?, hypothesis(k, motive, tree, 0)?));
+        binders.push((
+            k.put(Node::Var)?,
+            tree.hypothesis(k, &|k, child, d| k.apply_motive(motive, child, d), 0)?,
+        ));
     }
     Ok((k.products(&binders, result)?, recursive))
-}
-
-// Follow exactly the child paths that reduction will use. If a record
-// supplies only one recursive answer the arm receives that answer directly.
-fn hypothesis(k: &mut Kernel, motive: Id, tree: Children, d: usize) -> Result<Id> {
-    k.step(d)?;
-    match tree {
-        Children::Leaf(child) => k.apply_motive(motive, child, d),
-        Children::Function(var, domain, body) => {
-            let result = hypothesis(k, motive, *body, d + 1)?;
-            k.put(Node::Pi {
-                var,
-                domain,
-                result,
-            })
-        }
-        Children::Record(fields) => {
-            let mut row = Vec::new();
-            for (name, tree) in fields {
-                let ty = hypothesis(k, motive, tree, d + 1)?;
-                row.push(Field {
-                    name,
-                    var: k.put(Node::Var)?,
-                    ty,
-                });
-            }
-            if let [only] = row.as_slice() {
-                Ok(only.ty)
-            } else {
-                k.put(Node::Row(row))
-            }
-        }
-    }
 }

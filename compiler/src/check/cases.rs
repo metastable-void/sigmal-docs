@@ -416,7 +416,17 @@ impl Checker<'_> {
                     for (root, children) in
                         self.kernel.children(input.ty, index, &pattern.vars, 0)?
                     {
-                        let var = self.kernel.put(Node::Var)?;
+                        // A local declaration may depend on a recursive answer.
+                        // Give that answer the same type as the replayed arm.
+                        let ty = children.hypothesis(
+                            self.kernel,
+                            &|k, child, d| match motive {
+                                Some(m) => k.apply_motive(m, child, d),
+                                None => Ok(f.result),
+                            },
+                            0,
+                        )?;
+                        let var = scope.fresh_binder(self.kernel, ty)?;
                         answers.push(Hypothesis {
                             root,
                             children,

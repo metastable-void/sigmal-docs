@@ -18,6 +18,25 @@ theorem=book/src/examples/closed-identity.sigmal
 printf '.theorem\n' | "$cli" prove --unit "theorem=$theorem" > "$tmp/other"
 cmp "$tmp/proof" "$tmp/other"
 "$cli" replay "$claim" < "$tmp/proof"
+copy=book/src/examples/captured-list.sigmal
+"$cli" prove < "$copy" > "$tmp/copy"
+"$cli" replay book/src/examples/captured-list-claim.sigmal < "$tmp/copy"
+if "$cli" replay "$claim" < "$tmp/copy" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+"$cli" ir addTwo 1 --unit "copy=$copy" < book/src/examples/captured-list-client.sigmal > "$tmp/copied"
+"$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/direct"
+cmp "$tmp/copied" "$tmp/direct"
+
+law=book/src/examples/captured-list-law-claim.sigmal
+"$cli" prove --unit "copy=$copy" < book/src/examples/captured-list-law.sigmal > "$tmp/law"
+"$cli" replay "$law" --unit "copy=$copy" < "$tmp/law"
+# Keeping just the first element passes the type check but changes the claim.
+sed 's/(copy A rest)/((make A).Empty)/' "$copy" > "$tmp/drop"
+printf 'copy : .signature = .drop; copy\n' | "$cli" check \
+    --unit signature=book/src/examples/captured-list-claim.sigmal --unit "drop=$tmp/drop"
+if "$cli" replay "$law" --unit "copy=$tmp/drop" < "$tmp/law" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+
 if printf '42\n' | "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 test -s "$tmp/err"

@@ -9,6 +9,46 @@ pub enum Children {
     Record(Vec<(Symbol, Children)>),
 }
 
+impl Children {
+    // Follow exactly the child paths that reduction will use. If a record
+    // supplies only one recursive answer the arm receives that answer directly.
+    pub fn hypothesis(
+        &self,
+        k: &mut Kernel,
+        leaf: &impl Fn(&mut Kernel, Item, usize) -> Result<Id>,
+        d: usize,
+    ) -> Result<Id> {
+        k.step(d)?;
+        match self {
+            Children::Leaf(child) => leaf(k, *child, d),
+            Children::Function(var, domain, body) => {
+                let result = body.hypothesis(k, leaf, d + 1)?;
+                k.put(Node::Pi {
+                    var: *var,
+                    domain: *domain,
+                    result,
+                })
+            }
+            Children::Record(fields) => {
+                let mut row = Vec::new();
+                for (name, tree) in fields {
+                    let ty = tree.hypothesis(k, leaf, d + 1)?;
+                    row.push(Field {
+                        name: name.clone(),
+                        var: k.put(Node::Var)?,
+                        ty,
+                    });
+                }
+                if let [only] = row.as_slice() {
+                    Ok(only.ty)
+                } else {
+                    k.put(Node::Row(row))
+                }
+            }
+        }
+    }
+}
+
 impl Kernel {
     // Classify children in the declaration, before substitution can make an
     // ordinary field's type look like the family being eliminated.

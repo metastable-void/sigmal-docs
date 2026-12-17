@@ -1,0 +1,6 @@
+List = \ (A : $ { 0 }) -> $ { 0 } = #{
+    Empty;
+    More(x : A)(rest : List A);
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+\ (A : $ { 0 }) (xs : List A) -> Eq (List A) (.copy A xs) xs

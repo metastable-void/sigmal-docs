@@ -116,7 +116,62 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. When a constructor has a recursive field, the corresponding arm must bind the induction hypothesis. A plain match that binds only the field can check in source but fail to export.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally. A proof that still mentions the standard `Nat` type needs a [verified brand](core/kernel.md#recognizing-an-imported-natural-number-type). The writer reports that case as unsupported. It also cannot yet export a family declaration that captures an outer variable or a result that contains machine operations.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally. A proof that still mentions the standard `Nat` type needs a [verified brand](core/kernel.md#recognizing-an-imported-natural-number-type). The writer reports this case as unsupported, along with results that still contain machine operations.
+
+### Exporting a local family
+
+Here `make` defines a list inside a block. The constructor `More` takes its element type `A` from the enclosing function. The [producer](../examples/captured-list.sigmal) returns a recursive function that copies such a list.
+
+```sigmal
+{{#include ../examples/captured-list.sigmal}}
+```
+
+The compiler [turns the captured type into a parameter](checked-interfaces.md#returning-a-locally-defined-type). It passes `A` to the family in both the result of `More` and the type of `rest`. The [consumer](../examples/captured-list-claim.sigmal) can therefore write the family directly, without knowing the producer’s name for it.
+
+```sigmal
+{{#include ../examples/captured-list-claim.sigmal}}
+```
+
+```sh
+examples=book/src/examples
+target/release/sigmalc prove < "$examples/captured-list.sigmal" |
+    target/release/sigmalc replay "$examples/captured-list-claim.sigmal"
+```
+
+The prototype emits the same 231 bytes as it does for `copy` written with the consumer’s `List`. Replay checks that `copy` takes and returns a list of the same element type. [Preserving every element](#proving-that-the-copy-preserves-every-element) requires a stronger claim.
+
+A [second consumer](../examples/captured-list-client.sigmal) imports the source under the key `copy`. It builds a list of two ones, copies it and adds its elements to the caller’s word.
+
+```sigmal
+{{#include ../examples/captured-list-client.sigmal}}
+```
+
+```sh
+examples=book/src/examples
+target/release/sigmalc ir addTwo 1 --unit "copy=$examples/captured-list.sigmal" \
+    < "$examples/captured-list-client.sigmal"
+```
+
+The compiler evaluates the list operations during checking. The resulting LLVM IR matches [the direct addition example](../examples/add-two.sigmal).
+
+### Proving that the copy preserves every element
+
+A function that keeps only the first element also has type `List A -> List A`. To distinguish it from `copy`, the [stronger claim](../examples/captured-list-law-claim.sigmal) asks for equality with the input on every list.
+
+```sigmal
+{{#include ../examples/captured-list-law-claim.sigmal}}
+```
+
+The [proof](../examples/captured-list-law.sigmal) proceeds by induction. Copying `Empty` reduces to `Empty`. In the `More` arm, the induction hypothesis says that copying `rest` preserves it. Applying `List.More A x` to both sides proves the claim for the whole list.
+
+```sh
+examples=book/src/examples
+copy="$examples/captured-list.sigmal"
+target/release/sigmalc prove --unit "copy=$copy" < "$examples/captured-list-law.sigmal" |
+    target/release/sigmalc replay "$examples/captured-list-law-claim.sigmal" --unit "copy=$copy"
+```
+
+The second process uses its own binding for `.copy` to state the claim. Try replacing `(copy A rest)` with `((make A).Empty)` in that binding alone. The implementation still passes the type check, but the original proof no longer establishes the requested claim.
 
 ## Replaying a proof from bytes
 
@@ -2039,7 +2094,9 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel [exports a proof from source](#exporting-a-proof-from-source) through Rust and C, compares the bytes and replays them. It also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
+The kernel exports the [identity proof](#exporting-a-proof-from-source) and the [list copy function](#exporting-a-local-family) through both Rust and C. For each example it compares the bytes and replays the package against a separate claim.
+
+The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
 The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
 
@@ -2049,7 +2106,7 @@ The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-
 
 It then checks [the block hash](#combining-hashes-of-fixed-size-blocks) and compiles `joinBlock` for both targets. It compares the native function with the checker on two input words and with a direct scan of bytes 0 through 255 from four starting values.
 
-The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes with versions using [map and fold](#checking-lengths-and-universe-levels), a [list converted to a vector and back](#converting-between-lists-and-vectors), a [pure handler for two requests](#interpreting-two-requests), a [computed name](#computing-a-local-name) and a [typed stack](#a-stack-whose-type-records-each-element). The guest also checks both conversion proofs, the fold law and the [symbol search](collections.md#searching-a-list-by-a-symbol-value). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
+The Rust caller then requests a missing unit. It registers the [generic addition example](#selecting-a-local-addition-function) from the boot image under the key `加算`, checks `⊕ = .加算; ⊕` and exports the function as `addTwo`. For each target, Rust compares the linked bytes with versions using [map and fold](#checking-lengths-and-universe-levels), a [list converted to a vector and back](#converting-between-lists-and-vectors), an [imported list copy function](#exporting-a-local-family), a [pure handler for two requests](#interpreting-two-requests), a [computed name](#computing-a-local-name) and a [typed stack](#a-stack-whose-type-records-each-element). The guest also checks both conversion proofs, the fold law and the [symbol search](collections.md#searching-a-list-by-a-symbol-value). A C caller uses `sigmal_compile` to check a missing dependency and retry with the generic addition source under the key `addTwo`. It compares its Wasm module and ELF shared object with Rust’s output.
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use alloc::boxed::Box;
+use alloc::{boxed::Box, collections::BTreeSet};
 
 pub(super) struct Header {
     pub(super) binders: Vec<(Id, Id)>,
@@ -84,6 +84,64 @@ impl Header {
     }
 }
 
+// Close the checked declaration before any caller can specialize it. The
+// extra parameters precede the existing telescope, including a brand if
+// present. The caller sees the original kind after supplying that prefix.
+fn close_family(k: &mut Kernel, head: Id, env: &Env) -> Result<Id> {
+    let mut needed: BTreeSet<_> = k.free_variables(head)?.iter().copied().collect();
+    if needed.is_empty() {
+        return Ok(head);
+    }
+
+    // A binder's type can only mention earlier binders. Walking backwards
+    // finds its dependencies even when their names have since been shadowed.
+    let mut captures = Vec::new();
+    for &item in env.binders.iter().rev() {
+        k.step(0)?;
+        if needed.remove(&item.value) {
+            needed.extend(k.free_variables(item.ty)?);
+            captures.push(item);
+            if needed.is_empty() {
+                break;
+            }
+        }
+    }
+    if !needed.is_empty() {
+        return Err(Diagnostic::new(
+            0..0,
+            "a local family refers to an unfinished definition",
+        ));
+    }
+
+    let mut map = BTreeMap::new();
+    let mut binders = Vec::new();
+    let mut arguments = Vec::new();
+    let mut def = k.family(head)?.clone();
+    let fresh = k.put(Node::Var)?;
+    let mut instance = fresh;
+    for Item { value, ty } in captures.into_iter().rev() {
+        let domain = k.rewrite(ty, &map, 0)?;
+        let var = k.put(Node::Var)?;
+        binders.push((var, domain));
+        arguments.push(value);
+        map.insert(value, var);
+        instance = k.apply(instance, var, 0)?;
+    }
+    let ty = k.rewrite(def.head_type, &map, 0)?;
+    def.head_type = k.products(&binders, ty)?;
+    def.parameters += binders.len();
+    // Replace self at both the result and every positive child, including
+    // children reached through a function or a record.
+    map.insert(def.self_var, instance);
+    def.self_var = fresh;
+    for (_, sig) in &mut def.constructors {
+        let body = k.rewrite(*sig, &map, 0)?;
+        *sig = k.products(&binders, body)?;
+    }
+    let closed = k.put(Node::Family(Box::new(def)))?;
+    k.specialize(closed, &arguments, 0)
+}
+
 impl Checker<'_> {
     pub(super) fn inductive(
         &mut self,
@@ -133,8 +191,8 @@ impl Checker<'_> {
                     ));
                 }
             }
-            let var = self.kernel.put(Node::Var)?;
             let sym = self.kernel.key_profile()?.sym;
+            let var = scope.fresh_binder(self.kernel, sym)?;
             binders.insert(0, (var, sym));
             names.insert(0, None);
             let ty = self.kernel.put(Node::Pi {
@@ -151,7 +209,7 @@ impl Checker<'_> {
             self_var,
             level,
         };
-        let mut keys = alloc::collections::BTreeSet::new();
+        let mut keys = BTreeSet::new();
         let mut labels = Vec::with_capacity(signatures.len());
         for (key, _) in signatures {
             let label = self.key(key, &mut scope, depth)?;
@@ -168,6 +226,10 @@ impl Checker<'_> {
         if let Some(key) = name
             && !names.iter().flatten().any(|param| param == key)
         {
+            scope.binders.push(Item {
+                value: self_var,
+                ty: head_type,
+            });
             scope.names.insert(
                 key.clone(),
                 Item {
@@ -225,6 +287,7 @@ impl Checker<'_> {
             }
         }
         let value = header.finish(self.kernel, head_type, prefix, constructors)?;
+        let value = close_family(self.kernel, value, env)?;
         let value = match brand {
             Some(key) => self.kernel.apply(value, key, 0)?,
             None => value,

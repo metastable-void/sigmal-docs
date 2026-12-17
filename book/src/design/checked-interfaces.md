@@ -27,6 +27,10 @@ The result is `7 : Nat`. Both calls to `.boxes` reach the same anonymous brand s
 
 To close a result, substitute transparent local bindings into its type where needed and retain a checked declaration for each local family the result still references. Abstract the free enclosing variables required by that declaration or its interface, together with the variables needed by their types, in dependency order. Apply the captured arguments to the declaration and to its constructor and eliminator references. Here `Small.Wrap` already carries the brand and `A = Nat`, so its only source argument is the payload. The consumer needs the resulting declarations and dependencies for [separate checking](#checking-a-separately-supplied-value). It needs no access to the producer's lexical scope. Any runtime borrow captured by a returned value still has to satisfy its [ownership contract](ownership.md#ownership-at-a-compile-unit-boundary).
 
+The Rust prototype closes a local family before specializing it. It keeps the captured parameters in the order of their enclosing binders, ahead of any brand, written parameters and indices. For example, if a field has type `P x` with `x : A` and `P : A -> $ { 0 }`, the declaration also needs `A` to type its two arguments. A later binding with the same name cannot replace that `A`.
+
+The [list example](running-compiler.md#exporting-a-local-family) shows how this affects structural comparison. A local list that captures `A` compares equal to `List A` with an explicit parameter. The prototype can export this structural family. Exporting the anonymous brand in `makeBox` still requires evidence of the defining site.
+
 ### Passing a nominal type through a record
 
 A producer can return a record containing a type and the operations available on it. Suppose `.idOps` supplies this record type, with `Nat` in scope.

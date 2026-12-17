@@ -259,7 +259,7 @@ impl Writer<'_> {
         self.k.step(d)?;
         if !self.k.free_variables(id)?.is_empty() {
             return Err(Diagnostic::unsupported(
-                "a local family captures an enclosing binder",
+                "proof export needs a closed family declaration",
             ));
         }
         let def = self.k.family(id)?;

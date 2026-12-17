@@ -1,0 +1,5 @@
+List = \ (A : $ { 0 }) -> $ { 0 } = #{
+    Empty;
+    More(x : A)(rest : List A);
+};
+\ (A : $ { 0 }) -> List A -> List A

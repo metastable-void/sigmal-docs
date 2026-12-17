@@ -144,6 +144,31 @@ fn families_compare_under_distinct_self_binders() {
 }
 
 #[test]
+fn a_consumer_can_use_the_lifted_list_and_reject_a_different_payload() {
+    let mut c = Compiler::new();
+    c.add_unit("copy", example!("captured-list").as_bytes())
+        .unwrap();
+    let client = example!("captured-list-client");
+    let source = format!("f = {{ {client} }}; f 40");
+    assert_eq!(c.check(source.as_bytes()).unwrap().as_u32(), Some(42));
+    let wrong = client.replace(".copy U32 ones", ".copy (.std.core.Nat) ones");
+    assert_eq!(
+        c.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn a_local_header_can_capture_its_universe_without_storing_a_field() {
+    let source = r"N = .std.core.Nat;
+        make = \ (n : N) -> $ { n } = { D : $ { n } = #{ K; }; D };
+        Explicit = \ (u : N) -> $ { u } = #{ K; };
+        x : Explicit 2 = (make 2).K; x";
+    check(source);
+    rejects(&source.replace("Explicit 2", "Explicit 1"));
+}
+
+#[test]
 fn stored_fields_are_bound_in_order_after_uniform_parameters() {
     let src = r"N = .std.core.Nat;
         Pair = \ (A : $ { 0 }) -> $ { 0 } = #{ Make(left : A)(right : A); };

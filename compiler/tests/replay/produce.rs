@@ -126,13 +126,119 @@ fn levels_and_natural_keys_keep_every_bit() {
 }
 
 #[test]
+fn a_local_list_and_an_explicit_list_export_the_same_recursor() {
+    let source = include_str!("../../../book/src/examples/captured-list.sigmal");
+    let claim = include_str!("../../../book/src/examples/captured-list-claim.sigmal");
+    let proof = round_trip(source, claim);
+    // The local declaration becomes a single family with A as its parameter.
+    let mut packet = decode(&proof).unwrap();
+    assert_eq!(list(edit(&mut packet, &[4])).unwrap().len(), 1);
+    assert_eq!(*edit(&mut packet, &[4, 0, 0]), a![universe(0)]);
+    let explicit = r"List = \ (A : $ { 0 }) -> $ { 0 } = #{
+        More(x : A)(rest : List A);
+        Empty;
+    };
+    copy = \ (A : $ { 0 }) (xs : List A) -> List A = ^ xs {
+        More(x, rest) => (List A).More x (copy A rest);
+        Empty => (List A).Empty;
+    };
+    copy";
+    assert_eq!(proof, round_trip(explicit, claim));
+    let wrong = claim.replace("Empty;", "Other;");
+    reject(
+        &packet,
+        wrong.as_bytes(),
+        ErrorKind::Invalid,
+        "requested type",
+    );
+}
+
+#[test]
+fn captures_include_type_dependencies_and_exclude_shadowing_names() {
+    let bytes = round_trip(
+        r"\ (A : $ { 0 }) (x : A) (P : A -> $ { 0 }) (A : $ { 0 }) -> $ { 0 } = {
+            T = #{ Box(v : P x); }; T
+        }",
+        r"\ (A : $ { 0 }) -> A -> (A -> $ { 0 }) -> $ { 0 } -> $ { 0 }",
+    );
+    // P x needs the original A through the domains of P and x.
+    let mut p = decode(&bytes).unwrap();
+    assert_eq!(
+        *edit(&mut p, &[4, 0, 0]),
+        a![universe(0), var(0), pi(var(1), universe(0))]
+    );
+    assert_eq!(*edit(&mut p, &[4, 0, 2, 0, 1, 0]), app(var(0), var(1)));
+    round_trip(
+        r"make = \ (A : $ { 0 }) -> $ { 0 } = { X = #{ Pack; }; X };
+          \ (A : $ { 0 }) -> make A = (make A).Pack",
+        r"G = #{ Pack; }; $ { 0 } -> G",
+    );
+}
+
+#[test]
+fn captured_parameters_precede_an_index_and_reach_the_constructor() {
+    round_trip(
+        r"make = \ (A : $ { 0 }) (x : A) -> (A -> $ { 0 }) = {
+            At = \ (i : A) -> $ { 0 } = #{ Here : At x; }; At
+        };
+        mk = \ (A : $ { 0 }) (x : A) -> make A x x = (make A x).Here;
+        mk",
+        r"At = \ (A : $ { 0 }) (x : A) (i : A) -> $ { 0 } = #{ Here : At A x x; };
+        \ (A : $ { 0 }) (x : A) -> At A x x",
+    );
+}
+
+#[test]
+fn records_and_patterns_can_supply_the_captured_variable() {
+    round_trip(
+        r"\ (A : $ { 0 }) (x : A) -> &{ T : $ { 0 }; value : T; } = {
+            T = #{ Pack(x : A); };
+            &{ T = T; value = T.Pack x; }
+        }",
+        r"\ (A : $ { 0 }) -> A -> &{ T : $ { 0 }; value : T; }",
+    );
+    round_trip(
+        r"Wrap : $ { 1 } = #{ P(A : $ { 0 }); };
+        unpack = \ (r : Wrap) -> $ { 0 } = ^ r { P(B) => { X = #{ Store(x : B); }; X }; };
+        unpack",
+        r"C : $ { 1 } = #{ P(U : $ { 0 }); }; C -> $ { 0 }",
+    );
+    round_trip(
+        r"R = &{ A : $ { 0 }; x : A; T : #{ K(x : A); }; }; R",
+        r"$ { 1 }",
+    );
+}
+
+#[test]
+fn a_local_family_can_capture_a_recursive_answer() {
+    round_trip(
+        r"N = #{ Z; S(x : N); };
+        f = \ (n : N) -> $ { 0 } = ^ n {
+            Z => N;
+            S(k) => { T = #{ Put(x : f k); }; T };
+        };
+        f",
+        r"N = #{ Z; S(x : N); }; N -> $ { 0 }",
+    );
+    round_trip(
+        r"T = #{ Leaf; Put(d : &{ x : T; run : &{} -> T; }); };
+        go = \ (t : T) -> $ { 0 } = ^ t {
+           Leaf => T;
+           Put(d) => { C = #{ Pair(l : go d.x)(r : go (d.run (&{}))); }; C };
+        };
+        go",
+        r"T = #{ Leaf; Put(d : &{ x : T; run : &{} -> T; }); }; T -> $ { 0 }",
+    );
+}
+
+#[test]
 fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
     let mut c = Compiler::new();
     for source in [
         "42",
         "x : .machine.U32 = 1; x",
         "k = @{}; &{ @{ k } = &{}; }",
-        r"\ (A : $ { 0 }) -> $ { 0 } = { Box = #{ Mk(x : A); }; Box }",
+        r"\ (A : $ { 0 }) -> $ { 0 } = { Box = #@{} { Mk(x : A); }; Box }",
     ] {
         let e = c
             .check(source.as_bytes())

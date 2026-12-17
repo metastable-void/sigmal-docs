@@ -346,6 +346,20 @@ fn a_header_parameter_survives_even_when_no_field_uses_it() {
 }
 
 #[test]
+fn closing_a_family_preserves_both_the_capture_and_the_brand() {
+    let src = r#"&{ ... } = .std.core.prelude;
+        make = \ (A : $ { 0 }) -> $ { 0 } = {
+            Local = #@ Box { Wrap(x : A); }; Local
+        };
+        Raw = \ (B : $ { 0 }) (key : Sym) -> $ { 0 } = #{ Wrap(x : B); };
+        box : Raw Nat (TextSym "Box") = (make Nat).Wrap 42;
+        Wrap(n) = box; n"#;
+    assert_eq!(check(src).as_nat(), Some(42));
+    reject(&src.replace("Raw Nat", "Raw Bool"));
+    reject(&src.replace("TextSym \"Box\"", "TextSym \"Other\""));
+}
+
+#[test]
 fn an_indexed_enum_matches_a_family_with_a_leading_key_parameter() {
     let src = r#"&{ ... } = .std.core.prelude;
         D = \ (n : Nat) -> $ { 0 } = #@ Marker {
