@@ -233,6 +233,12 @@ EOF
             "$work/sample" ;;
     esac
 
+    nested=book/src/examples/nested-reading.sigmal
+    sh compiler/run-guest.sh "$format" readMode 2 "$work/kernel" < "$nested" > "$work/mode.$ext"
+    sed 's/value = /value : .machine.U8 = /; s/keep _/keep (.machine.U8)/g' "$nested" |
+        "$cli" "$format" readMode 2 > "$work/reference"
+    cmp "$work/reference" "$work/mode.$ext"
+
     sh compiler/run-guest.sh "$format" checkedByte 'I64->U16' "$work/kernel" \
         < book/src/examples/checked-byte.sigmal > "$work/boot"
     cmp "$work/guest-convert.$ext" "$work/boot"

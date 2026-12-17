@@ -305,6 +305,24 @@ When both arms return numerals, [numeric fallback](core/lexical-defaults.md#nume
 
 A typed arm can also tell the checker which nominal record a sibling literal must construct. When every arm returns a bare record literal, each literal [infers its own concrete fields](core/syntax.md#inferring-a-record-values-type). Annotate the binding that holds the match result if the records need a shared field type.
 
+### A match inside another arm
+
+The [two-mode reader](../examples/nested-reading.sigmal) lets the caller choose the value for a missing reading. Mode zero selects 42. Any other mode selects zero. When a reading is present, both modes return its low byte.
+
+```sigmal
+{{#include ../examples/nested-reading.sigmal}}
+```
+
+The inner match contains only numerals and a call to `keep`. Its result has to agree with `keep _ (lowByte word)` in the other arm of the outer match. That call fixes the type of both numerals as `U8`. Try changing 42 to 256. The checker rejects it even if the caller always supplies a nonzero word.
+
+After [building the small kernel](#booting-the-compiler-without-a-c-runtime), compile this reader inside QEMU.
+
+```sh
+sh compiler/run-guest.sh ir readMode 2 < book/src/examples/nested-reading.sigmal
+```
+
+Look for two `select` instructions with `i8` operands, followed by a single extension to `i32`. The [guest with LLVM and LLD](#booting-a-rust-kernel-in-qemu) also compiles the reader. Its test compares the Wasm and ELF output with a host build that gives `value` and both calls to `keep` an explicit byte type.
+
 ## Checking a choice after an index changes
 
 The [choice example](../examples/refined-defaults.sigmal) takes vectors `xs` and `ys` of lengths `n` and `m` and a proof that the lengths agree. Before the match, a default for length `n` selects `xs`. Inside the `Refl` arm, both registered vectors have the required length. A local registration selects `ys` there. Remove that registration and the checker reports the ambiguity at the second hole.

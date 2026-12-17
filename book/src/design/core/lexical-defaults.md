@@ -153,6 +153,8 @@ With no defaults in scope, `identity 0 _ 1` leaves the type of `1` open after or
 
 For a function `same` taking a type and two arguments of that type, `same _ 1 0.5` and `same _ 0.5 1` both choose `Rat` when the shared type is otherwise unconstrained. `same _ 1 2` chooses `Nat`. With `_ ($ { 0 }) = U8;` in scope, `same _ 1 0.5` selects `U8` first and fails at `0.5`. Fallback cannot retry a call whose selected type rejected an argument.
 
+When an ordinary match supplies an argument, its arms share the type of that parameter. Let `keep` be the identity function with an explicit type argument. In `same _ 0.5 (^ b { True => keep _ 7; False => 2; })`, all three literals share one type. With no defaults in scope, the decimal selects `Rat` even when `b` is already known. A [local definition](#inference-at-a-local-definition) settles its own type before the next expression. [A nested match in the compiler](../running-compiler.md#a-match-inside-another-arm)
+
 With `_ ($ { 0 }) = U8;` in scope, the following cases distinguish a requested type default from numeral fallback.
 
 | Source | Outcome |

@@ -94,12 +94,13 @@ fn annotations_survive_reordered_fields_projections_and_constructor_arguments() 
 fn a_shared_match_type_replays_with_the_same_open_arm_bodies() {
     let types = "V = #{ Off; On; }; T = #{ Absent; Here(x : V); };";
     let claim = format!("{types} V -> T -> V");
+    let choice = "^ t { Absent => keep _ _; Here(x) => keep _ x; }";
     let source = format!(
         r"{types}
         keep = \ (A : $ {{ 0 }}) (x : A) -> A = x;
         \ (fallback : V) (t : T) -> V = {{
             _ (V) = fallback;
-            v = ^ t {{ Absent => keep _ _; Here(x) => keep _ x; }};
+            v = {choice};
             v
         }}"
     );
@@ -113,6 +114,8 @@ fn a_shared_match_type_replays_with_the_same_open_arm_bodies() {
         "Here(x) => keep _ x; Absent => keep _ _;",
     );
     assert_eq!(round_trip(&swapped, &claim), expected);
+    let nested = source.replace(choice, &format!("keep _ ({choice})"));
+    assert_eq!(round_trip(&nested, &claim), expected);
     assert_ne!(
         round_trip(&source.replace("_ (V) = fallback", "_ (V) = V.Off"), &claim),
         expected

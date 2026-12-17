@@ -1,0 +1,13 @@
+&{ U32; eqWord; lowByte; widen; } = .machine;
+keep = \ (A : $ { 0 }) (x : A) -> A = x;
+
+\ (word : U32) (mode : U32) -> U32 = {
+    value = ^ eqWord word 0 {
+        True => ^ eqWord mode 0 {
+            True => keep _ 42;
+            False => 0;
+        };
+        False => keep _ (lowByte word);
+    };
+    widen value
+}

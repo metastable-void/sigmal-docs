@@ -23,21 +23,50 @@ pub(super) struct Pattern {
     constructor: Item,
 }
 
+pub(super) struct DeferredMatch {
+    pub(super) family: Instance,
+    pub(super) coverage: Coverage,
+    pub(super) arms: Vec<(Pattern, Id)>,
+}
+
 struct Fold {
     fixed: usize,
     inferred: Option<Id>,
     trailing: Vec<(Id, Id)>,
 }
 
-struct Branches<'a> {
+struct Branches<'a, 's> {
     family: &'a Instance,
     subject: &'a Expr,
-    ordered: Vec<Option<&'a Arm>>,
+    ordered: Vec<Option<&'s Arm>>,
     coverage: Coverage,
     definition: Option<&'a Definition>,
     env: &'a Env,
     expected: Option<Id>,
     depth: usize,
+}
+
+impl<'s> Branches<'_, 's> {
+    fn inference_order(&self) -> Result<(usize, Vec<(usize, &'s Arm)>)> {
+        let mut arms: Vec<_> = self
+            .ordered
+            .iter()
+            .enumerate()
+            .filter_map(|(i, arm)| arm.map(|a| (i, a)))
+            .collect();
+        let (first, _) = arms
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (_, a))| (inference::Outcome::of(&a.body), a.body.span.start))
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    self.subject.span.clone(),
+                    "an empty match requires an expected type",
+                )
+            })?;
+        arms.swap(0, first);
+        Ok((first, arms))
+    }
 }
 
 impl Checker<'_> {
@@ -286,14 +315,12 @@ impl Checker<'_> {
         self.transport_arm(extra, scope, indices)
     }
 
-    pub(super) fn cases(
+    fn match_layout<'s>(
         &mut self,
-        expr: &Expr,
+        expr: &'s Expr,
         env: &mut Env,
-        expected: Option<Id>,
         depth: usize,
-        mut definition: Option<(Definition, &[Id])>,
-    ) -> Result<(Item, usize)> {
+    ) -> Result<(Instance, Vec<Option<&'s Arm>>, Coverage)> {
         let Form::Match(subject, motive, arms) = &expr.kind else {
             unreachable!()
         };
@@ -320,6 +347,57 @@ impl Checker<'_> {
                 explicit_motive: motive.is_some(),
             },
         )?;
+        Ok((family, ordered, coverage))
+    }
+
+    // The enclosing call has an open result type. Each arm contributes
+    // one argument at that type, checked in its own pattern scope.
+    pub(super) fn defer_match<'s>(
+        &mut self,
+        expr: &'s Expr,
+        env: &mut Env,
+        depth: usize,
+        mut defer: impl FnMut(&mut Self, &'s Expr, Env) -> Result<Id>,
+    ) -> Result<DeferredMatch> {
+        let (family, ordered, coverage) = self.match_layout(expr, env, depth)?;
+        let plan = Branches {
+            family: &family,
+            subject: expr,
+            ordered,
+            coverage,
+            definition: None,
+            env,
+            expected: None,
+            depth,
+        };
+        let (first, ordered) = plan.inference_order()?;
+        let mut arms = Vec::new();
+        for (i, arm) in ordered {
+            let (mut scope, pattern) = self.arm_scope(&plan, i, arm, 0)?;
+            self.refine_arm(&family, &pattern, &mut scope, &mut [])?;
+            let slot = defer(self, &arm.body, scope)?;
+            arms.push((pattern, slot));
+        }
+        arms.swap(0, first);
+        Ok(DeferredMatch {
+            coverage: plan.coverage,
+            family,
+            arms,
+        })
+    }
+
+    pub(super) fn cases(
+        &mut self,
+        expr: &Expr,
+        env: &mut Env,
+        expected: Option<Id>,
+        depth: usize,
+        mut definition: Option<(Definition, &[Id])>,
+    ) -> Result<(Item, usize)> {
+        let Form::Match(subject, motive, _) = &expr.kind else {
+            unreachable!()
+        };
+        let (family, ordered, coverage) = self.match_layout(expr, env, depth)?;
         let motive = motive
             .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
@@ -435,7 +513,7 @@ impl Checker<'_> {
 
     fn arm_scope(
         &mut self,
-        plan: &Branches<'_>,
+        plan: &Branches<'_, '_>,
         index: usize,
         arm: &Arm,
         trailing: usize,
@@ -461,24 +539,8 @@ impl Checker<'_> {
     // A match with neither a motive nor an expected type must find one
     // result type outside all its patterns. Start with the most informative
     // arm, then restore constructor order for coverage and reduction.
-    fn infer_arms(&mut self, plan: &Branches<'_>) -> Result<Item> {
-        let mut arms: Vec<_> = plan
-            .ordered
-            .iter()
-            .enumerate()
-            .filter_map(|(i, arm)| arm.map(|a| (i, a)))
-            .collect();
-        let (first, _) = arms
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, (_, a))| (inference::Outcome::of(&a.body), a.body.span.start))
-            .ok_or_else(|| {
-                Diagnostic::new(
-                    plan.subject.span.clone(),
-                    "an empty match requires an expected type",
-                )
-            })?;
-        arms.swap(0, first);
+    fn infer_arms(&mut self, plan: &Branches<'_, '_>) -> Result<Item> {
+        let (first, arms) = plan.inference_order()?;
         let mut results = inference::ArmResults::default();
         for (i, arm) in arms {
             let (mut scope, pattern) = self.arm_scope(plan, i, arm, 0)?;
@@ -492,7 +554,7 @@ impl Checker<'_> {
 
     fn check_arms(
         &mut self,
-        plan: &Branches<'_>,
+        plan: &Branches<'_, '_>,
         motive: Option<Id>,
         fold: Option<&Fold>,
         called: &mut bool,

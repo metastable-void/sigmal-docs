@@ -29,6 +29,9 @@ pub(super) struct Call<'a> {
     solved: BTreeMap<Id, Id>,
     comparing: Vec<Id>,
     scopes: Vec<Env>,
+    // Pattern binders visible to only some of the pending arguments.
+    private: BTreeSet<Id>,
+    matches: BTreeMap<Id, cases::DeferredMatch>,
     blocks: BTreeMap<Id, (block::Eliminations, Option<Id>)>,
 }
 
@@ -58,7 +61,7 @@ pub(super) fn field_call(expr: &Expr) -> bool {
 fn needs_scope(expr: &Expr) -> bool {
     matches!(
         expr.kind,
-        Form::Record(_) | Form::Block(..) | Form::Match(..) | Form::Project(..)
+        Form::Record(_) | Form::Block(..) | Form::Match(..) | Form::Project(..) | Form::Apply(..)
     )
 }
 
@@ -374,6 +377,7 @@ impl<'a> Call<'a> {
                 {
                     None
                 }
+                Form::Block(..) if Outcome::of(x) == Outcome::Call => None,
                 Form::Apply(..) if has_hole(x) => Some(
                     self.collect(c, x, env, d + 1, None, None)?
                         .finish(c.kernel)?,
@@ -424,16 +428,15 @@ impl<'a> Call<'a> {
         self.pending.retain(|p| p.var != var);
     }
 
-    fn check_delayed(
-        &mut self,
+    fn argument_scope<'e>(
+        &self,
         c: &mut Checker<'_>,
-        env: &mut Env,
-        scopes: &mut [Env],
+        env: &'e mut Env,
+        scopes: &'e mut [Env],
         i: usize,
-        expected: Option<Id>,
-    ) -> Result<()> {
+    ) -> Result<&'e mut Env> {
         let p = self.pending[i];
-        let local = if let Some(scope) = scopes.get_mut(p.scope) {
+        if let Some(scope) = scopes.get_mut(p.scope) {
             // Substitution can reveal the type of an earlier field. Keep
             // names that entered scope after this literal out of its lookup.
             for item in scope.names.values_mut() {
@@ -447,24 +450,30 @@ impl<'a> Call<'a> {
                     }
                 }
             }
-            scope
+            Ok(scope)
         } else {
-            env
-        };
-        self.pending[i].supplied = Some(c.term(p.source, local, expected, p.depth)?);
-        Ok(())
+            Ok(env)
+        }
     }
 
     fn solve(&mut self, c: &mut Checker<'_>, env: &mut Env, equations: &[(Id, Id)]) -> Result<()> {
         let mut scopes = core::mem::take(&mut self.scopes);
+        // A later expansion can append scopes. Keep the enclosing scope
+        // distinct from all of them, including the first one appended.
+        for p in &mut self.pending {
+            if p.scope == scopes.len() {
+                p.scope = usize::MAX;
+            }
+        }
         // Equal holes share a solution, but each occurrence can still
         // supply a default from its own scope.
-        let requests: Vec<_> = self
+        let mut requests: Vec<_> = self
             .pending
             .iter()
             .copied()
             .filter(|p| matches!(p.source.kind, Form::Hole))
             .collect();
+        requests.sort_by_key(|p| p.source.span.start);
         'again: while !self.pending.is_empty() {
             let k = &mut *c.kernel;
             for &(got, want) in equations {
@@ -478,6 +487,24 @@ impl<'a> Call<'a> {
             for i in 0..self.pending.len() {
                 let p = self.pending[i];
                 let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
+                if let Some(m) = self.matches.get(&p.var) {
+                    c.kernel.spend(m.arms.len())?;
+                    if !m
+                        .arms
+                        .iter()
+                        .all(|(_, slot)| self.solved.contains_key(slot))
+                    {
+                        continue;
+                    }
+                    let mut m = self.matches.remove(&p.var).unwrap();
+                    for (pattern, slot) in &mut m.arms {
+                        c.closed_result(domain, pattern, p.source)?;
+                        *slot = self.solved[slot];
+                    }
+                    let item = c.covered_result(&m.family, &m.coverage, domain, None, m.arms)?;
+                    self.pending[i].supplied = Some(item);
+                    continue 'again;
+                }
                 if let Some(item) = p.supplied {
                     // A result constraint may just have fixed the index
                     // required of a previously synthesized name.
@@ -532,23 +559,40 @@ impl<'a> Call<'a> {
                 }
             }
 
-            if let Some((i, domain)) = delayed {
-                self.check_delayed(c, env, &mut scopes, i, Some(domain))?;
-                continue;
-            }
             // Only synthesize a structural type if neither an argument
             // nor an expected result supplied a nominal one.
-            if let Some(i) = self.pending.iter().position(|p| {
-                let domain = self.solved.get(&p.domain).unwrap_or(&p.domain);
-                p.supplied.is_none()
-                    && needs_scope(p.source)
-                    && match p.outcome {
-                        Outcome::Whole | Outcome::Decimal | Outcome::Empty => false,
-                        Outcome::Record => !self.declared.contains(domain),
-                        _ => true,
-                    }
+            if let Some((i, expected)) = delayed.map(|(i, ty)| (i, Some(ty))).or_else(|| {
+                self.pending
+                    .iter()
+                    .position(|p| {
+                        let domain = self.solved.get(&p.domain).unwrap_or(&p.domain);
+                        p.supplied.is_none()
+                            && !self.matches.contains_key(&p.var)
+                            && needs_scope(p.source)
+                            && match p.outcome {
+                                Outcome::Whole | Outcome::Decimal | Outcome::Empty => false,
+                                Outcome::Record => !self.declared.contains(domain),
+                                _ => true,
+                            }
+                    })
+                    .map(|i| (i, None))
             }) {
-                self.check_delayed(c, env, &mut scopes, i, None)?;
+                let p = self.pending[i];
+                let scope = self.argument_scope(c, env, &mut scopes, i)?;
+                if expected.is_none() && p.outcome == Outcome::Call {
+                    let local = scope.clone();
+                    let start = self.pending.len();
+                    self.expand(c, p.source, local, p.depth, &mut scopes, Some(i))?;
+                    requests.extend(
+                        self.pending[start..]
+                            .iter()
+                            .copied()
+                            .filter(|q| matches!(q.source.kind, Form::Hole)),
+                    );
+                    requests.sort_by_key(|q| q.source.span.start);
+                } else {
+                    self.pending[i].supplied = Some(c.term(p.source, scope, expected, p.depth)?);
+                }
                 continue;
             }
             for p in &requests {
@@ -602,6 +646,22 @@ impl<'a> Call<'a> {
                 ));
             }
             return Err(c.missing_argument(env, domain, &p.source.span));
+        }
+        // A shared solution must be in scope at every hole, including
+        // erased arguments. Descendant arms can use their outer binders.
+        if !self.private.is_empty() {
+            for p in requests {
+                let scope = scopes.get(p.scope).unwrap_or(env);
+                for var in c.kernel.free_variables(self.solved[&p.var])? {
+                    if self.private.contains(var) && !scope.known_binders().any(|x| x.value == *var)
+                    {
+                        return Err(Diagnostic::new(
+                            p.source.span.clone(),
+                            "inferred argument needs a field from another match arm",
+                        ));
+                    }
+                }
+            }
         }
         Ok(())
     }

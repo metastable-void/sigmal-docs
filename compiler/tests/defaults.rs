@@ -203,6 +203,90 @@ fn generic_arms_keep_their_own_arguments_and_share_only_the_result_type() {
 }
 
 #[test]
+fn matches_share_constraints_with_the_call_and_with_other_matches() {
+    let choice = "^ Bool.True { True => identity 0 _ 7; False => 2; }";
+    for expression in [
+        format!("same _ 0.5 ({choice})"),
+        format!("same _ ({choice}) 1e0"),
+        format!("same _ 0.5 {{ x = 1; {choice} }}"),
+        format!("^ Bool.True {{ True => {choice}; False => 0.5; }}"),
+        format!("^ Bool.True {{ True => 1.0; False => {choice}; }}"),
+        format!("same _ ({choice}) (^ Bool.False {{ True => identity 0 _ 2; False => 1.5; }})"),
+    ] {
+        check(&format!("x = {expression}; y : Rat = x; y"));
+    }
+    let two = format!(
+        "n : U32 = 9; same _ ({choice}) ({})",
+        choice.replace("_ 7", "_ n")
+    );
+    assert_eq!(check(&two).as_u32(), Some(7));
+    assert_eq!(check(&two.replace("_ 7", "_ 7.0")).as_u32(), Some(7));
+    reject(&two.replace("_ 7", "_ 7.5"));
+    // The second operand is erased, but all of its arms must still check.
+    reject(&two.replace("_ n; False => 2;", "_ n; False => 0.5;"));
+    reject(&two.replace("_ n; False => 2;", "_ n;"));
+    let local = format!("same _ 0.5 {{ local = {choice}; local }}");
+    reject(&local);
+}
+
+#[test]
+fn nested_defaults_follow_source_order_and_the_scope_of_each_hole() {
+    let choice = "^ Bool.True { True => { _ ($ { 0 }) = Nat; identity 0 _ 7 }; False => 2; }";
+    let outer = format!("_ ($ {{ 0 }}) = U32; same _ ({choice}) 1");
+    assert_eq!(check(&outer).as_u32(), Some(7));
+    reject(&outer.replace(") 1", ") 0.5"));
+    let inner = format!("same _ ({choice}) 1");
+    assert_eq!(check(&inner).as_nat(), Some(7));
+    assert_eq!(check(&inner.replace("= Nat;", "= U32;")).as_u32(), Some(7));
+    let nested = r"T = #{ A(x : U32); B; };
+        same _ (^ T.A 42 {
+            A(x) => ^ Bool.True {
+                True => { _ (U32) = x; identity 0 _ _ };
+                False => 1;
+            };
+            B => { z : U32 = 3; identity 0 _ z };
+        }) 0";
+    assert_eq!(check(nested).as_u32(), Some(42));
+    reject(&nested.replace("0 _ z", "0 _ _"));
+    reject(&nested.replace("0 _ z", "0 _ x"));
+}
+
+#[test]
+fn a_deferred_match_still_checks_coverage_at_the_subject_index() {
+    let read = r"Vec = .std.core.Vec;
+        get = \ (n : Nat) (xs : Vec U32 (S n)) -> U32 = {
+            v = same _ (^ xs { Cons(_, x, _) => identity 0 _ x; }) 0;
+            v
+        };
+        get 0 (Vec.Cons U32 0 42 (Vec.Nil U32))";
+    assert_eq!(check(read).as_u32(), Some(42));
+    let unknown = read.replace("(S n)", "n").replace("get 0", "get 1");
+    assert!(reject(&unknown).contains("Nil"));
+}
+
+#[test]
+fn a_nested_match_uses_the_outer_samples_byte_type() {
+    let source = concat!(
+        "{ ",
+        include_str!("../../book/src/examples/nested-reading.sigmal"),
+        " }"
+    );
+    let explicit = source
+        .replace("value = ^", "value : .machine.U8 = ^")
+        .replace("keep _", "keep (.machine.U8)");
+    let ir = |s: &str| check(s).llvm_ir("readMode", 2).unwrap();
+    assert_eq!(ir(source), ir(&explicit));
+    for (word, mode, expected) in [(0, 0, 42), (0, 1, 0), (256, 0, 0), (511, 1, 255)] {
+        assert_eq!(
+            check(&format!("{source} {word} {mode}")).as_u32(),
+            Some(expected)
+        );
+    }
+    reject(&source.replace("keep _ 42", "keep _ 256"));
+    reject(&source.replace("keep _ 42", "keep _ 0.5"));
+}
+
+#[test]
 fn defaults_in_arms_follow_source_order_and_keep_local_values_private() {
     let first = "True => { _ ($ { 0 }) = U32; identity 0 _ 7 };";
     let second = "False => { _ ($ { 0 }) = Nat; identity 0 _ 1 };";

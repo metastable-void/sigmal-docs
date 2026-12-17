@@ -41,6 +41,9 @@ cmp "$image.ll" "$image.left.ll"
 sh compiler/run-guest.sh ir readSample 1 < book/src/examples/inferred-reading.sigmal > "$image.sample.ll"
 grep -Fq 'trunc i32 %arg0 to i8' "$image.sample.ll"
 grep -Fq 'select i1 ' "$image.sample.ll"
+sh compiler/run-guest.sh ir readMode 2 < book/src/examples/nested-reading.sigmal > "$image.mode.ll"
+test "$(grep -c 'select i1 .*i8 ' "$image.mode.ll")" -eq 2
+grep -Fq 'zext i8 ' "$image.mode.ll"
 sh compiler/run-guest.sh ir sumTree 1 < book/src/examples/shared-tree.sigmal > "$image.tree.ll"
 test "$(grep -c ' = add i32 ' "$image.tree.ll")" -eq 30
 sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal > "$image.ll"
@@ -59,6 +62,8 @@ reject_boot() {
     grep -Fq "$expected" "$image.error" || { cat "$image.error" >&2; exit 1; }
 }
 
+sed 's/keep _ 42/keep _ 256/' book/src/examples/nested-reading.sigmal |
+    reject_boot 'literal exceeds U8' readMode 2
 printf '%4096s' '.machine.wrapAdd 7' > "$image.unit"
 printf '%4097s' '.machine.wrapAdd 7' > "$image.big"
 # An empty unit is valid. The resolver must leave the oversized one unread.
