@@ -4,8 +4,10 @@
 set -eu
 
 usage() {
-    echo 'usage: sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object [EXPORT ARITY] [kernel]
-        [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...
+    echo 'usage: sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
+        [EXPORT ARITY] [kernel] [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...]
+        [--object KEY=PATH]... [--max-link-bytes N]
+Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
 Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2
 }
@@ -13,7 +15,7 @@ Only supply relocatable objects from trusted toolchains on final links.' >&2
 root=${CARGO_TARGET_DIR:-target}
 bare=x86_64-unknown-none/release
 case ${1-} in
-    ir)
+    ir|wasm32-ir|x86_64-ir)
         ram=16
         image=$root/minimal/$bare/sigmal-kernel ;;
     wasm32|x86_64|wasm32-object|x86_64-object)
@@ -57,6 +59,7 @@ copy_source() {
 
 # Pass only generated ASCII names to QEMU. Each item starts with its
 # UTF-8 key and a NUL, followed by the original source bytes.
+: > "$work/options"
 left=$#
 slot=0
 while [ "$left" -gt 0 ]; do
@@ -69,6 +72,9 @@ while [ "$left" -gt 0 ]; do
         --import-u32)
             [ -z "$import" ] && [ -n "$value" ] || usage
             import=$value
+            continue ;;
+        --call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes)
+            printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;
         --unit) kind=unit ;;
         --object)
@@ -93,6 +99,7 @@ while [ "$left" -gt 0 ]; do
 done
 
 printf '%s\000%s\000%s' "$symbol" "$arity" "$import" > "$work/binding"
+cat "$work/options" >> "$work/binding"
 copy_source > "$work/source"
 if [ ! -s "$work/source" ]; then
     echo 'empty boot source' >&2

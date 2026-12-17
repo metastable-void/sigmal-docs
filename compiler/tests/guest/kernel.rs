@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! A single-core test kernel. Boot and syscall entry live in boot.S.
 #![no_std]
-extern crate alloc;
 extern crate sigmal_c_api as _;
 mod input;
 mod native;
 mod runtime;
 
-use alloc::vec::Vec;
 use core::{
     arch::asm,
     ptr,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
 use sigmal::{
-    BoundExport, Checked, Compiler, Diagnostic, Export, LinkInput, LinkOptions, Lookup, Operation,
-    ProviderError, ProviderResult, Scalar, Target, link_objects,
+    Compiler, Export, LinkInput, LinkOptions, Lookup, Operation, ProviderError, Scalar, Target,
+    link_objects,
 };
 
 #[repr(C)]
@@ -1177,42 +1175,12 @@ fn option(compiler: &Compiler, target: Target) {
     }
 }
 
-fn emit_boot(
-    unit: &Checked,
-    export: &BoundExport<'_>,
-    target: Target,
-    output: input::Output,
-    objects: input::Objects,
-) -> Result<Vec<u8>, Diagnostic> {
-    if let input::Output::Object = output {
-        return export.object(unit, target);
-    }
-    let plan: Vec<_> = objects
-        .iter()
-        .map(|(key, _)| LinkInput { key, bytes: None })
-        .collect();
-    let mut next = objects.iter();
-    let mut provide = |key: &str, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
-        let (_, item) = next
-            .next()
-            .filter(|(k, _)| k == key)
-            .ok_or(ProviderError::Failed)?;
-        item.send(offer)
-    };
-    let options = LinkOptions {
-        provider: Some(&mut provide),
-        ..Default::default()
-    };
-    // The boot host supplies trusted relocatable objects, just as for sigmalc.
-    unsafe { options.link(export, unit, target, &plan) }.map(sigmal::Artifact::into_vec)
-}
-
 // The static runtime calls main after setting up TLS and C++ constructors.
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
     write(0xe9, b"Sigmal kernel ready\n");
     runtime::start_compilation();
-    if input::run(Some(emit_boot)) {
+    if input::run() {
         return 0;
     }
     let before = LIVE_ALLOCATIONS.load(Relaxed);

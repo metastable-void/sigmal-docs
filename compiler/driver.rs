@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+//! Export options shared by sigmalc and the freestanding test kernels.
+//! The host supplies ordered object inputs and keeps its own storage handles.
+extern crate alloc;
+
+use self::alloc::{boxed::Box, vec::Vec};
+use core::error::Error;
+use sigmal::{BoundExport, Checked, Diagnostic, Export, Operation, ProviderResult, Scalar, Target};
+
+fn scalar(name: &str) -> Result<Scalar, &'static str> {
+    match name {
+        "U8" => Ok(Scalar::U8),
+        "U16" => Ok(Scalar::U16),
+        "U32" => Ok(Scalar::U32),
+        "U64" => Ok(Scalar::U64),
+        "I8" => Ok(Scalar::I8),
+        "I16" => Ok(Scalar::I16),
+        "I32" => Ok(Scalar::I32),
+        "I64" => Ok(Scalar::I64),
+        "Float32" => Ok(Scalar::Float32),
+        "Float64" => Ok(Scalar::Float64),
+        _ => Err(
+            "expected U8, U16, U32, U64, I8, I16, I32, I64, Float32 or Float64 in scalar signature",
+        ),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Format {
+    Ir,
+    SliceIr(Target),
+    Object(Target),
+    Link(Target),
+}
+
+impl Format {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "ir" => Self::Ir,
+            "wasm32-ir" => Self::SliceIr(Target::Wasm32),
+            "x86_64-ir" => Self::SliceIr(Target::X86_64),
+            "wasm32-object" => Self::Object(Target::Wasm32),
+            "x86_64-object" => Self::Object(Target::X86_64),
+            "wasm32" => Self::Link(Target::Wasm32),
+            "x86_64" => Self::Link(Target::X86_64),
+            _ => return None,
+        })
+    }
+}
+
+enum Binding<'a> {
+    Function(BoundExport<'a>),
+    Slice(Export<'a>),
+}
+
+pub struct Build<'a> {
+    format: Format,
+    binding: Binding<'a>,
+    output_bytes: usize,
+}
+
+fn digits(text: &str, error: &'static str) -> Result<usize, &'static str> {
+    if !text.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(error);
+    }
+    text.parse().map_err(|_| error)
+}
+
+fn operation<'a>(option: &str, value: &'a str) -> Result<(&'a str, Operation), &'static str> {
+    Ok(match option {
+        "--load-u8" => (value, Operation::LoadU8),
+        "--fold-u8" => (value, Operation::FoldU8),
+        "--store-u8" => (value, Operation::StoreU8),
+        "--call-u32" | "--callback-u32" => {
+            let (name, count) = value.rsplit_once('/').ok_or("expected NAME/ARITY")?;
+            let arity = digits(count, "invalid call arity")?;
+            let op = if option == "--call-u32" {
+                Operation::CallU32(arity)
+            } else {
+                Operation::CallbackU32(arity)
+            };
+            (name, op)
+        }
+        _ => return Err("unknown operation binding"),
+    })
+}
+
+impl<'a> Build<'a> {
+    pub fn parse(
+        format: Format,
+        name: &'a str,
+        spec: &str,
+        options: &[(&str, &'a str)],
+        has_objects: bool,
+        usage: &'static str,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut limit = None;
+        let mut import = None;
+        let mut operations = Vec::new();
+        let slice = spec == "bytes" || spec.starts_with("bytes/");
+        let signature = spec.split_once("->");
+        if has_objects && (slice || !matches!(format, Format::Link(_))) {
+            return Err(usage.into());
+        }
+        for &(option, value) in options {
+            if option == "--max-link-bytes" {
+                if limit.is_some() || !matches!(format, Format::Link(_)) {
+                    return Err("expected one --max-link-bytes N on a link request".into());
+                }
+                limit = Some(digits(value, "invalid link size limit")?);
+            } else if slice {
+                return Err(usage.into());
+            } else if signature.is_some() {
+                return Err("a scalar signature cannot have operation bindings".into());
+            } else if option == "--import-u32" {
+                if import.replace(value).is_some() {
+                    return Err("duplicate --import-u32".into());
+                }
+            } else {
+                operations.push(operation(option, value)?);
+            }
+        }
+        let binding = if slice {
+            if matches!(format, Format::Ir) {
+                return Err("a byte fold needs a target-specific IR format".into());
+            }
+            let n = digits(
+                spec.strip_prefix("bytes/").unwrap_or("0"),
+                "invalid byte fold arity",
+            )?;
+            let export = Export::new(name, n);
+            export.validate_byte_fold()?;
+            Binding::Slice(export)
+        } else {
+            if matches!(format, Format::SliceIr(_)) {
+                return Err(usage.into());
+            }
+            let export = if let Some((parameters, result)) = signature {
+                let mut types = Vec::new();
+                if !parameters.is_empty() {
+                    for parameter in parameters.split(',') {
+                        types.push(scalar(parameter)?);
+                        if types.len() > 64 {
+                            return Err("export arity exceeds 64".into());
+                        }
+                    }
+                }
+                Export::new(name, types.len()).with_scalars(&types, scalar(result)?)?
+            } else {
+                let mut export = Export::new(name, spec.parse().map_err(|_| "invalid arity")?);
+                export.import_u32 = import;
+                export.with_operations(&operations)?
+            };
+            Binding::Function(export)
+        };
+        if let Format::Object(t) | Format::Link(t) = format {
+            t.require_backend()?;
+        }
+        Ok(Self {
+            format,
+            binding,
+            output_bytes: limit.unwrap_or(usize::MAX),
+        })
+    }
+
+    /// # Safety
+    /// Every object returned by the reader must come from a trusted toolchain.
+    pub unsafe fn emit<K: AsRef<str>, T>(
+        &self,
+        unit: &Checked,
+        objects: &[(K, T)],
+        read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Vec<u8>, Diagnostic> {
+        use Binding::{Function, Slice};
+        match (self.format, &self.binding) {
+            (Format::Ir, Function(f)) => return Ok(f.llvm_ir(unit)?.into_bytes()),
+            (Format::SliceIr(t), Slice(f)) => return Ok(f.byte_fold_ir(unit, t)?.into_bytes()),
+            _ => {}
+        }
+        #[cfg(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86"))]
+        {
+            use sigmal::{LinkInput, LinkOptions, ProviderError};
+            let target = match self.format {
+                Format::Object(t) => {
+                    return match &self.binding {
+                        Function(f) => f.object(unit, t),
+                        Slice(f) => f.byte_fold_object(unit, t),
+                    };
+                }
+                Format::Link(t) => t,
+                _ => unreachable!(),
+            };
+            // Repeated keys can supply different objects. Read in link order.
+            let mut next = objects.iter();
+            let mut provide = |key: &str, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
+                let (_, handle) = next
+                    .next()
+                    .filter(|(k, _)| k.as_ref() == key)
+                    .ok_or(ProviderError::Failed)?;
+                read(handle, offer)
+            };
+            let link = LinkOptions {
+                provider: Some(&mut provide),
+                output_bytes: self.output_bytes,
+                ..Default::default()
+            };
+            let image = match &self.binding {
+                Slice(f) => link.link_byte_fold(*f, unit, target)?,
+                Function(f) => {
+                    let plan: Vec<_> = objects
+                        .iter()
+                        .map(|(key, _)| LinkInput {
+                            key: key.as_ref(),
+                            bytes: None,
+                        })
+                        .collect();
+                    // The caller vouches for each input in this plan.
+                    unsafe { link.link(f, unit, target, &plan) }?
+                }
+            };
+            Ok(image.into_vec())
+        }
+        #[cfg(not(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86")))]
+        {
+            let _ = (objects, read, self.output_bytes);
+            unreachable!("require_backend rejected all native formats")
+        }
+    }
+}

@@ -52,7 +52,7 @@ RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static"
 cli=$target_dir/$host/release/sigmalc
 cargo build --locked --offline --release --target "$bare" --workspace --features "$backend" --lib
 WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
-    -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
+    --cfg "feature=\"$backend\"" -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
     --extern "sigmal=$target_dir/$bare/release/libsigmal.rlib" \
     --extern "sigmal_c_api=$target_dir/$bare/release/libsigmal_c_api.rlib" \
     "$guest/kernel.rs" -o "$work/kernel.a"
@@ -193,6 +193,46 @@ for format in wasm32 x86_64; do
         --unit naturals=book/src/examples/naturals.sigmal \
         < book/src/examples/counted-add.sigmal > "$work/units.$format"
     cmp "$work/reference" "$work/units.$format"
+
+    # Match the built-in Rust and C examples using only boot inputs.
+    case $format in
+        wasm32) ext=wasm; port=wasm ;;
+        x86_64) ext=so; port=elf ;;
+    esac
+    sh compiler/run-guest.sh "$format" checkedByte 'I64->U16' "$work/kernel" \
+        < book/src/examples/checked-byte.sigmal > "$work/boot"
+    cmp "$work/guest-convert.$ext" "$work/boot"
+
+    update=book/src/examples/crc32-update.sigmal
+    sh compiler/run-guest.sh "$format-object" crcUpdate bytes/1 "$work/kernel" \
+        < "$update" > "$work/boot.o"
+    "$cli" "$format-object" crcUpdate bytes/1 < "$update" > "$work/reference"
+    cmp "$work/reference" "$work/boot.o"
+    "$cli" "$format" crcUpdate bytes/1 < "$update" > "$work/reference"
+    limit=$(wc -c < "$work/reference" | tr -d ' ')
+    sh compiler/run-guest.sh "$format" crcUpdate bytes/1 "$work/kernel" \
+        --max-link-bytes "$limit" < "$update" > "$work/boot"
+    cmp "$work/reference" "$work/boot"
+    if sh compiler/run-guest.sh "$format" crcUpdate bytes/1 "$work/kernel" \
+        --max-link-bytes "$((limit - 1))" < "$update" > "$work/bad" 2> "$work/rejected"; then
+        exit 1
+    fi
+    test ! -s "$work/bad"
+    grep -Fq 'output byte limit' "$work/rejected"
+
+    if [ "$selected" = both ]; then
+        cmp "$work/guest-update.$ext" "$work/boot"
+        sh compiler/run-guest.sh "$format" readWord 4 "$work/kernel" \
+            --load-u8 load --callback-u32 fail/1 < book/src/examples/read-word.sigmal > "$work/boot"
+        cmp "$work/guest-reader.$ext" "$work/boot"
+        sh compiler/run-guest.sh "$format" patchDelta 3 "$work/kernel" \
+            --fold-u8 scan --store-u8 store < book/src/examples/fold-patch.sigmal > "$work/boot"
+        cmp "$work/guest-patch.$ext" "$work/boot"
+        sh compiler/run-guest.sh "$format" transfer 2 "$work/kernel" \
+            --call-u32 samplePort/1 --call-u32 sendWord/2 --call-u32 finishTransfer/0 \
+            --object "ports=$work/ports.$port.o" < book/src/examples/port-transfer.sigmal > "$work/boot"
+        cmp "$work/guest-transfer.$ext" "$work/boot"
+    fi
 
     # Each object comes from a separate boot. Equal keys still identify
     # separate occurrences in the link plan.

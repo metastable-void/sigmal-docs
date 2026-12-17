@@ -66,6 +66,11 @@ grep -Fq 'define i32 @answer()' "$image.import.ll"
 grep -Fq 'call i32 @other()' "$image.import.ll"
 reject_boot 'import and export names must differ' irx 0 --import-u32 irx < "$image.unit"
 reject_boot 'export arity exceeds 64' foo 65 < "$image.unit"
+reject_boot 'a scalar signature cannot have operation bindings' foo 'I64->U16' --load-u8 load < "$image.unit"
+reject_boot 'expected NAME/ARITY' foo 0 --callback-u32 fail < "$image.unit"
+reject_boot 'invalid boot export binding' foo bytes --store-u8 store < "$image.unit"
+reject_boot 'cannot mix operations and import_u32' foo 0 --import-u32 other --load-u8 load < "$image.unit"
+reject_boot 'boot binding exceeds 4096 bytes' foo 0 --load-u8 "$(printf '%4096s' x)" < "$image.unit"
 reject_boot 'boot source exceeds 4096 bytes' < "$image.big"
 printf '.big' | reject_boot 'big: boot source exceeds 4096 bytes' --unit "big=$image.big"
 printf 'missing' | reject_boot 'unbound name "missing"'
@@ -76,3 +81,25 @@ printf '.a' | reject_boot 'dependency cycle: a -> b -> a' --unit "a=$image.unit"
 printf '.a' | reject_boot 'duplicate resolver key' --unit "a=$image.unit" --unit "a=$image.other"
 printf '.a' | reject_boot 'reserved resolver key' --unit "std=$image.unit"
 echo 'Boot units resolved on demand. Invalid requests and cycles returned no IR.'
+
+# These requests all use the original 8 MiB heap. Checking the integer
+# conversion library needs space released by earlier temporary values.
+sh compiler/run-guest.sh ir checkedByte 'I64->U16' \
+    < book/src/examples/checked-byte.sigmal > "$image.ll"
+grep -Fq 'define zeroext i16 @checkedByte(i64 %arg0)' "$image.ll"
+grep -Fq 'icmp slt i64 %arg0, 0' "$image.ll"
+sh compiler/run-guest.sh ir sampleOr 'U32,U64,Float64->Float64' \
+    < book/src/examples/sample-or.sigmal > "$image.ll"
+grep -Fq 'define double @sampleOr(i32 %arg0, i64 %arg1, double %arg2)' "$image.ll"
+sh compiler/run-guest.sh ir readWord 4 --load-u8 load --callback-u32 fail/1 \
+    < book/src/examples/read-word.sigmal > "$image.ll"
+grep -Fq 'call i32 %ptr1(ptr %ptr2, i32 1)' "$image.ll"
+for format in wasm32 x86_64; do
+    width=i32
+    if [ "$format" = x86_64 ]; then width=i64; fi
+    sh compiler/run-guest.sh "$format-ir" sum bytes \
+        --unit checksumInputs=book/src/examples/checksum-inputs.sigmal \
+        < book/src/examples/checksum.sigmal > "$image.ll"
+    grep -Fq "define i32 @sum(ptr %data, $width %len)" "$image.ll"
+done
+echo 'Typed exports, callbacks and both slice lengths compiled in 16 MiB.'

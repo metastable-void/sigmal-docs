@@ -9,10 +9,10 @@ use self::alloc::{
 };
 use crate::{exit, write};
 use core::arch::asm;
-use sigmal::{
-    BoundExport, Checked, Compiler, Diagnostic, Export, Lookup, ProviderError, ProviderResult,
-    Target,
-};
+#[path = "../../driver.rs"]
+mod driver;
+use driver::{Build, Format};
+use sigmal::{Compiler, Lookup, ProviderError, ProviderResult};
 
 // The only CPU runs with interrupts disabled throughout each transfer.
 // https://www.qemu.org/docs/master/specs/fw_cfg.html
@@ -34,7 +34,7 @@ fn fail(message: &str) -> ! {
 
 const LIMIT: usize = 4096;
 
-pub struct Item {
+struct Item {
     selector: u16,
     skip: usize,
     size: usize,
@@ -69,7 +69,7 @@ impl Item {
 
     // Selecting an item resets its cursor. Skip its validated key. Each
     // offer borrows a chunk until it returns, so we can reuse the buffer.
-    pub fn send(&self, offer: &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult {
+    fn send(&self, offer: &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult {
         let mut buf = [0; LIMIT + 1];
         select(self.selector);
         read(&mut buf[..self.skip]);
@@ -84,40 +84,29 @@ impl Item {
     }
 }
 
-fn binding(bytes: &[u8]) -> BoundExport<'_> {
+fn binding(format: Format, bytes: &[u8], objects: bool) -> Build<'_> {
+    const INVALID: &str = "invalid boot export binding";
     let mut fields = core::str::from_utf8(bytes)
-        .unwrap_or_else(|_| fail("invalid boot export binding"))
+        .unwrap_or_else(|_| fail(INVALID))
         .split('\0');
     let name = fields.next().unwrap();
-    let arity = fields
-        .next()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| fail("invalid export arity"));
-    let import_u32 = match (fields.next(), fields.next()) {
-        (Some(""), None) => None,
-        (Some(name), None) => Some(name),
-        _ => fail("invalid boot export binding"),
-    };
-    Export {
-        name,
-        arity,
-        import_u32,
+    let spec = fields.next().unwrap_or_else(|| fail(INVALID));
+    // The original header has a third field for a single nullary import.
+    let mut options = Vec::new();
+    match fields.next() {
+        Some("") => {}
+        Some(symbol) => options.push(("--import-u32", symbol)),
+        None => fail(INVALID),
     }
-    .with_calls(&[])
-    .unwrap_or_else(|error| fail(&error.to_string()))
+    while let Some(option) = fields.next() {
+        options.push((option, fields.next().unwrap_or_else(|| fail(INVALID))));
+    }
+    Build::parse(format, name, spec, &options, objects, INVALID)
+        .unwrap_or_else(|error| fail(&error.to_string()))
 }
-
-pub enum Output {
-    Object,
-    Link,
-}
-
-pub type Objects = Vec<(String, Item)>;
-type Backend =
-    fn(&Checked, &BoundExport<'_>, Target, Output, Objects) -> Result<Vec<u8>, Diagnostic>;
 
 // With no request, let the kernel run its built-in tests.
-pub fn run(backend: Option<Backend>) -> bool {
+pub fn run() -> bool {
     select(0);
     let mut word = [0; 4];
     read(&mut word);
@@ -147,18 +136,16 @@ pub fn run(backend: Option<Backend>) -> bool {
         let Some(name) = name.strip_prefix(b"opt/sigmal/") else {
             continue;
         };
-        let target = match name {
-            b"ir" => None,
-            b"wasm32" => Some((Target::Wasm32, Output::Link)),
-            b"x86_64" => Some((Target::X86_64, Output::Link)),
-            b"wasm32-object" => Some((Target::Wasm32, Output::Object)),
-            b"x86_64-object" => Some((Target::X86_64, Output::Object)),
+        match name {
             b"binding" => {
                 settings = Some(item);
-                continue;
             }
             _ => {
-                if name.starts_with(b"unit/") {
+                if let Some(format) = core::str::from_utf8(name).ok().and_then(Format::parse) {
+                    if request.replace((item, format)).is_some() {
+                        fail("multiple boot entries");
+                    }
+                } else if name.starts_with(b"unit/") {
                     units.push(item);
                 } else if let Some(slot) = name.strip_prefix(b"object/") {
                     // The firmware directory need not follow link order.
@@ -170,27 +157,28 @@ pub fn run(backend: Option<Backend>) -> bool {
                         fail("duplicate object slot");
                     }
                 }
-                continue;
             }
-        };
-        if request.replace((item, target)).is_some() {
-            fail("multiple boot entries");
         }
     }
-    let Some((entry, target)) = request else {
+    let Some((entry, format)) = request else {
         return false;
     };
-    if let Some((t, _)) = &target {
-        t.require_backend()
-            .unwrap_or_else(|error| fail(&error.to_string()));
-    }
-    if !objects.is_empty() && !matches!(target, Some((_, Output::Link))) {
-        fail("object inputs require a final link");
-    }
     let mut args = [0; LIMIT];
-    let export = match settings {
-        Some(item) => binding(item.load(&mut args, "boot binding exceeds 4096 bytes")),
-        None => Export::new("apply", 1).with_calls(&[]).unwrap(),
+    let build = match settings {
+        Some(item) => binding(
+            format,
+            item.load(&mut args, "boot binding exceeds 4096 bytes"),
+            !objects.is_empty(),
+        ),
+        None => Build::parse(
+            format,
+            "apply",
+            "1",
+            &[],
+            !objects.is_empty(),
+            "invalid boot export binding",
+        )
+        .unwrap_or_else(|error| fail(&error.to_string())),
     };
     let mut index = BTreeMap::new();
     for item in units {
@@ -217,13 +205,10 @@ pub fn run(backend: Option<Backend>) -> bool {
             }
             _ => Err(ProviderError::Missing),
         })
-        .and_then(|unit| match target {
-            None => export.llvm_ir(&unit).map(|s| s.into_bytes()),
-            Some((t, mode)) => {
-                let emit = backend.unwrap_or_else(|| fail("this kernel only emits IR"));
-                let inputs = objects.into_values().map(Item::named).collect();
-                emit(&unit, &export, t, mode, inputs)
-            }
+        .and_then(|unit| {
+            let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
+            // The boot host selects trusted toolchain outputs for the link.
+            unsafe { build.emit(&unit, &inputs, |item, offer| item.send(offer)) }
         });
     match result {
         Ok(bytes) => write(0x580, &bytes),
