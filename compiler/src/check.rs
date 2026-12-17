@@ -612,7 +612,7 @@ impl<'a> Checker<'a> {
                     format!("unexpected field {name}"),
                 ));
             };
-            ordered.push(field);
+            ordered.push((field, expr));
             // Until source order diverges from declaration order, all
             // dependencies are available. Rename outstanding slots to test
             // whether a reordered field still depends on any of them.
@@ -632,7 +632,7 @@ impl<'a> Checker<'a> {
             // initializer. Give the earlier call the first chance to fill it.
             let mut defer = false;
             if ready && blocked && inference::field_call(expr) {
-                for prior in &ordered[..i] {
+                for (prior, _) in &ordered[..i] {
                     if !known.contains_key(&prior.var)
                         && self.kernel.mentions(prior.ty, field.var)?
                     {
@@ -689,11 +689,11 @@ impl<'a> Checker<'a> {
             partial.names.remove(&name);
         }
         if blocked {
-            self.finish_fields(&ordered, fields, &mut checked, known, env, d)?;
+            self.finish_fields(&ordered, &unavailable, &mut checked, known, env, d)?;
         }
         let values = ordered
             .into_iter()
-            .map(|field| (field.name.clone(), checked[&field.var].value))
+            .map(|(field, _)| (field.name.clone(), checked[&field.var].value))
             .collect();
         Ok(Item {
             value: self.kernel.put(Node::Record(values))?,

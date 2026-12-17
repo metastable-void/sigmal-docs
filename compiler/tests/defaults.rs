@@ -360,8 +360,77 @@ fn the_subject_of_a_constructor_binding_can_await_an_earlier_default() {
             x = { Cons(_, head, _) = xs; _ (U32) = head; identity 0 _ _ };
             A = { _ ($ { 0 }) = U32; identity 1 ($ { 0 }) _ };
         }; r.x";
-    assert_eq!(check(src).as_u32(), Some(42));
-    reject(&src.replace("Vec.Cons U32 0 42 (Vec.Nil U32)", "Vec.Nil U32"));
+    for input in [
+        src.to_string(),
+        src.replace("identity 0 (Vec U32 1) _", "identity 0 _ _"),
+    ] {
+        assert_eq!(check(&input).as_u32(), Some(42));
+        reject(&input.replace("Vec.Cons U32 0 42 (Vec.Nil U32)", "Vec.Nil U32"));
+    }
+}
+
+#[test]
+fn a_declared_vector_keeps_its_shape_while_the_element_and_length_are_unknown() {
+    let src = include_str!("../../book/src/examples/inferred-subject.sigmal");
+    let c = Compiler::new();
+    let no_defaults = src
+        .replace("_ ($ { 0 }) = T;", "")
+        .replace("_ (Nat) = m;", "");
+    for input in [
+        src.to_string(),
+        src.replace("identity _ _", "identity (Vec T (Nat.S m)) values"),
+        no_defaults.replace("xs; tail", "xs; t : Vec T m = tail; t"),
+        no_defaults.replace("xs; tail", "xs; _ (Vec T m) = tail; identity _ _"),
+    ] {
+        let checked = c.check(input.as_bytes()).unwrap();
+        assert_eq!(checked.as_u32(), Some(42));
+    }
+    for (input, message) in [
+        (src.replace("xs : Vec A (Nat.S n)", "xs : Vec A n"), "Nil"),
+        (
+            src.replace("xs; tail", "xs; Cons(_, _, _) = tail; tail"),
+            "Nil",
+        ),
+        (
+            src.replace("xs; tail", "xs; identity (Vec A n) tail"),
+            "unbound name",
+        ),
+        (
+            src.replace("xs; tail", "xs; _ (Nat) = tail; tail"),
+            "expected type",
+        ),
+        (
+            src.replace("xs; tail", "xs; ignored : Vec T m = tail; tail")
+                .replace("carrier _", "carrier Nat"),
+            "expected type",
+        ),
+        (
+            src.replace("identity _ _", "identity _ Nat.Zero")
+                .replace("row.rest", "^ values { Cons(_, _, tail) => tail; }"),
+            "expected type",
+        ),
+    ] {
+        let err = c.check(input.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert!(err.message.contains(message), "{err}");
+    }
+}
+
+#[test]
+fn opening_a_field_uses_the_brand_of_the_expected_literal() {
+    let src = r"Box = \ (T : $ { 0 }) -> $ { 0 } = &@{} { value : T; };
+        R = &{ A : $ { 0 }; box : Box A; x : A; };
+        r : R = &{
+            box = &{ value = 42; };
+            x = { &{ value; } = box; value };
+            A = { _ ($ { 0 }) = U32; identity 1 ($ { 0 }) _ };
+        }; r.x";
+    for value in ["&{ value = 42; }", "identity 0 _ { &{ value = 42; } }"] {
+        let input = src.replace("&{ value = 42; }", value);
+        assert_eq!(check(&input).as_u32(), Some(42));
+        reject(&input.replace("42;", "42; extra = 0;"));
+    }
+    reject(&src.replace("&{ value = 42; }", "{ local = &{ value = 42; }; local }"));
 }
 
 #[test]

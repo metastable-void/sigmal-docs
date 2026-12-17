@@ -1298,6 +1298,35 @@ The proof compares the two readers at an arbitrary length before the final call 
 target/release/sigmalc ir answer 0 < book/src/examples/constructor-default.sigmal
 ```
 
+### Reading a vector before its element type and length are known
+
+This [reader](../examples/inferred-subject.sigmal) drops the first element of a nonempty vector. It binds the vector and its tail before supplying the element type and tail length.
+
+```sigmal
+{{#include ../examples/inferred-subject.sigmal}}
+```
+
+The declaration of `xs` tells the checker two things immediately. The first hole in `identity _ _` must be a vector type, so the local type default `Nat` cannot fill it. The length is a successor, so `Cons` is the only possible constructor. The checker can give `tail` the type `Vec A n` while it waits for `A` and `n`.
+
+The last two initializers supply `T` and `m`. The second hole in `identity _ _` now asks for a `Vec T (Nat.S m)` and finds `values`. The checker verifies the whole record and the proof that `read` agrees with the explicit match for every `T` and `m`. The example drops `7` from the pair and returns `42`.
+
+```sh
+target/release/sigmalc ir answer 0 < book/src/examples/inferred-subject.sigmal
+```
+
+To pass the two words at runtime, replace the last two lines starting at `pair =` with this function.
+
+```sigmal
+\ (first : U32) (second : U32) -> U32 = {
+    pair = Vec.Cons U32 1 first (Vec.Cons U32 0 second (Vec.Nil U32));
+    ^ read U32 1 pair { Cons(_, x, _) => x; }
+}
+```
+
+Run `target/release/sigmalc ir second 2` with the revised source on standard input. The body reduces to `ret i32 %arg1`. The vector, record and proof require no storage at runtime.
+
+Try a second binding `Cons(_, x, _) = tail;` inside `rest`. The length `n` could be zero, so coverage fails. The final call with two elements cannot justify that binding in the generic reader. Likewise, writing `identity (Vec A n) tail` there would fail name lookup. The field declarations constrain the types, and the written order of the initializers determines which names are in scope. [Shared field constraints](core/syntax.md#when-several-initializers-share-a-type)
+
 ## Building the embedded backends
 
 The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with the selected targets enabled, and matching LLD headers and static archives. To build both, install the archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. For one backend, omit the other target from that command. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
@@ -2420,7 +2449,7 @@ The kernel exports the [identity proof](#exporting-a-proof-from-source), the [pr
 
 The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
-For each enabled target the kernel compiles [the three explicit conversions](#converting-copies-of-standard-types), [the vector reader with a local default](#inferring-a-type-across-a-constructor-binding) and [a direct computation of 42](../examples/answer.sigmal). All three must produce identical object files. It also checks that a value of the copied natural-number type fails as a universe level.
+For each enabled target, the kernel compiles [a direct computation of 42](../examples/answer.sigmal). It compares that object file byte for byte with the versions that use [explicit conversions](#converting-copies-of-standard-types), [the vector head](#inferring-a-type-across-a-constructor-binding) and [the vector tail](#reading-a-vector-before-its-element-type-and-length-are-known). It also checks that a value of the copied natural-number type fails as a universe level.
 
 The kernel checks the [vector reversal proof](#reversing-a-vector-onto-another-vector) and compares the linked bytes for the reversed and direct digit examples on each enabled target. It also [infers the starting offset](#inferring-a-starting-offset) after 4,096 steps and checks that it is `42`.
 

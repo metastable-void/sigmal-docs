@@ -110,8 +110,22 @@ cmp "$tmp/symbol-choice.ll" "$tmp/choice.ll"
 "$cli" check < book/src/examples/byte-tag.sigmal
 "$cli" ir answer 0 < book/src/examples/byte-packet.sigmal > "$tmp/packet-answer.ll"
 cmp "$tmp/out" "$tmp/packet-answer.ll"
-"$cli" ir answer 0 < book/src/examples/constructor-default.sigmal > "$tmp/head.ll"
-cmp "$tmp/out" "$tmp/head.ll"
+for reader in constructor-default inferred-subject; do
+    "$cli" ir answer 0 < "book/src/examples/$reader.sigmal" > "$tmp/reader.ll"
+    cmp "$tmp/out" "$tmp/reader.ll"
+done
+
+sed '/^pair = /,$d' book/src/examples/inferred-subject.sigmal > "$tmp/second.sigmal"
+cat >> "$tmp/second.sigmal" <<'EOF'
+\ (first : U32) (second : U32) -> U32 = {
+    pair = Vec.Cons U32 1 first (Vec.Cons U32 0 second (Vec.Nil U32));
+    ^ read U32 1 pair { Cons(_, x, _) => x; }
+}
+EOF
+"$cli" ir second 2 < "$tmp/second.sigmal" > "$tmp/second.ll"
+printf '%s\n' '\ (x : .machine.U32) (y : .machine.U32) -> .machine.U32 = y' |
+    "$cli" ir second 2 > "$tmp/direct.ll"
+cmp "$tmp/direct.ll" "$tmp/second.ll"
 
 pair=book/src/examples/add-pair.sigmal
 "$cli" ir addPair 'U16,U8,U8->U16' < "$pair" > "$tmp/out"

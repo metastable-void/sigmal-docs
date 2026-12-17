@@ -15,7 +15,7 @@ impl Checker<'_> {
             unreachable!()
         };
         let mut scope = env.clone();
-        let pending = self.block_bindings(bindings, &mut scope, d)?;
+        let pending = self.block_bindings(bindings, &mut scope, d, None)?;
         let tail = match result {
             Some(last) => self.term(last, &mut scope, expected, d),
             None => Ok(Item {
@@ -45,20 +45,30 @@ impl Checker<'_> {
         Ok(tail)
     }
 
-    pub(super) fn block_bindings(
+    pub(super) fn block_bindings<'a>(
         &mut self,
-        bindings: &[Binding],
+        bindings: &'a [Binding],
         scope: &mut Env,
         d: usize,
+        mut call: Option<&mut inference::Call<'a>>,
     ) -> Result<Eliminations> {
         let mut defined = alloc::collections::BTreeSet::new();
         let mut pending = Vec::new();
         let base = scope.defaults.len();
+        let mut initializer =
+            |c: &mut Self, scope: &mut Env, expr: &'a Expr, ty, name: Option<&Symbol>| {
+                if let (Some(call), Some(ty), Form::Var(_)) = (call.as_deref_mut(), ty, &expr.kind)
+                {
+                    call.checked_name(c, expr, scope, ty, d)
+                } else {
+                    c.named_term(expr, scope, ty, d, name)
+                }
+            };
         for binding in bindings {
             match binding {
                 Binding::Register(span, ty, expr) => {
                     let ty = self.type_of(ty, scope, d)?.0;
-                    let item = self.term(expr, scope, Some(ty), d)?;
+                    let item = initializer(self, scope, expr, Some(ty), None)?;
                     self.register(scope, base, item, span)?;
                 }
                 Binding::Define(name, ann, expr) => {
@@ -67,7 +77,7 @@ impl Checker<'_> {
                         .as_ref()
                         .map(|a| self.type_of(a, scope, d).map(|(t, _)| t))
                         .transpose()?;
-                    let item = self.named_term(expr, scope, ty, d, symbol.as_ref())?;
+                    let item = initializer(self, scope, expr, ty, symbol.as_ref())?;
                     if let (Some(key), Some(name)) = (symbol, name) {
                         define(scope, &mut defined, &key, item, &name.span)?;
                     }

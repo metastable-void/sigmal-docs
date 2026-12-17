@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
+use alloc::collections::BTreeSet;
 
 // Each temporary stands for one argument. Even an erased argument must
 // check before a call can leave the elaborator.
@@ -14,10 +15,13 @@ struct Pending<'a> {
 }
 
 #[derive(Default)]
-struct Call<'a> {
+pub(super) struct Call<'a> {
     pending: Vec<Pending<'a>>,
     // The carrier of a delayed field is inferred, never defaulted on its own.
     carriers: BTreeMap<Id, Id>,
+    // A later field may occur in a known family before its value is available.
+    slots: BTreeMap<Id, Id>,
+    declared: BTreeSet<Id>,
     solved: BTreeMap<Id, Id>,
     comparing: Vec<Id>,
     scopes: Vec<Env>,
@@ -34,11 +38,15 @@ pub(super) fn has_hole(mut e: &Expr) -> bool {
     false
 }
 
-pub(super) fn field_call(mut expr: &Expr) -> bool {
+fn block_tail(mut expr: &Expr) -> &Form {
     while let Form::Block(_, Some(tail)) = &expr.kind {
         expr = tail;
     }
-    matches!(expr.kind, Form::Apply(..))
+    &expr.kind
+}
+
+pub(super) fn field_call(expr: &Expr) -> bool {
+    matches!(block_tail(expr), Form::Apply(..))
 }
 
 // A numeral can be read directly once its type is known. These forms can
@@ -50,24 +58,13 @@ fn needs_scope(expr: &Expr) -> bool {
     )
 }
 
-// A block passed as an argument can also end in a numeral.
-fn numeral_tail(mut expr: &Expr) -> Option<&str> {
-    while let Form::Block(_, Some(tail)) = &expr.kind {
-        expr = tail;
-    }
-    match &expr.kind {
-        Form::Number(text) => Some(text),
-        _ => None,
-    }
-}
-
 impl Checker<'_> {
     // Labels and independent initializers have already checked. Keep the
     // source scope distinct from the substitution for the expected row.
     pub(super) fn finish_fields(
         &mut self,
-        ordered: &[&Field],
-        fields: &[(Key, Expr)],
+        ordered: &[(&Field, &Expr)],
+        unavailable: &BTreeMap<Id, Id>,
         checked: &mut BTreeMap<Id, Item>,
         mut values: BTreeMap<Id, Id>,
         env: &Env,
@@ -79,12 +76,12 @@ impl Checker<'_> {
         let mut deferred = Vec::new();
         let mut row = ordered
             .iter()
-            .map(|f| Item {
+            .map(|(f, _)| Item {
                 value: f.var,
                 ty: f.ty,
             })
             .collect();
-        for (&field, (_, expr)) in ordered.iter().zip(fields) {
+        for &(field, expr) in ordered {
             if let Some(&item) = checked.get(&field.var) {
                 bind_field(&mut scope, &field.name, item);
                 // A symbol used in a computed label still owes a type check.
@@ -96,20 +93,20 @@ impl Checker<'_> {
             let mut local = scope.clone();
             let mut tail = expr;
             let mut depth = d;
+            let start = call.pending.len();
             let mut blocks = Vec::new();
             while let Form::Block(bindings, Some(result)) = &tail.kind {
                 self.source_step(depth)?;
                 depth += 1;
-                blocks.extend(self.block_bindings(bindings, &mut local, depth)?);
+                blocks.extend(self.block_bindings(bindings, &mut local, depth, Some(&mut call))?);
                 tail = result;
             }
-            let start = call.pending.len();
             let mut item = if matches!(tail.kind, Form::Apply(..)) {
                 call.collect(self, tail, &mut local, depth + 1, None, None)?
             } else {
                 let want = self.kernel.rewrite(field.ty, &values, 0)?;
                 let mut ready = !call.open(self.kernel, want)?;
-                for later in ordered {
+                for (later, _) in ordered {
                     if !values.contains_key(&later.var) && self.kernel.mentions(want, later.var)? {
                         ready = false;
                         break;
@@ -162,6 +159,23 @@ impl Checker<'_> {
             } else {
                 item = self.close_block(expr, item, &blocks)?;
             }
+            if call.hole(item.ty).is_some() {
+                // Use the declared family for coverage, but keep the subject
+                // neutral until its actual type agrees with the declaration.
+                let want = self.kernel.rewrite(field.ty, &values, 0)?;
+                let (head, _) = self.kernel.spine(want)?;
+                if matches!(self.kernel.get(head), Node::Family(_) | Node::Row(_)) {
+                    for &var in self.kernel.free_variables(want)? {
+                        if let Some(&slot) = unavailable.get(&var) {
+                            call.slots.insert(var, slot);
+                        }
+                    }
+                    let ty = self.kernel.rewrite(want, &call.slots, 0)?;
+                    call.declared.insert(item.ty);
+                    let value = call.delay(self.kernel, expr, ty, Some(item), d)?;
+                    item = Item { value, ty };
+                }
+            }
             if call.pending.len() > start {
                 // Keep names only for expressions we still have to check.
                 if !call.pending[start..]
@@ -177,6 +191,21 @@ impl Checker<'_> {
             checked.insert(field.var, item);
             deferred.push((field, expr));
         }
+        // Connect each temporary to the actual initializer. Compound terms
+        // can still contain argument holes, so wait for their substitution.
+        for &(field, expr) in &deferred {
+            if let Some(&slot) = call.slots.get(&field.var) {
+                let item = checked[&field.var];
+                let value =
+                    if call.hole(item.value).is_some() || !call.open(self.kernel, item.value)? {
+                        item.value
+                    } else {
+                        call.delay(self.kernel, expr, item.ty, Some(item), d)?
+                    };
+                call.bind(slot, value);
+            }
+        }
+        call.slots.clear();
         for kind in call.carriers.values_mut() {
             *kind = self.kernel.rewrite(*kind, &values, 0)?;
         }
@@ -239,6 +268,24 @@ impl<'a> Call<'a> {
         Ok(var)
     }
 
+    pub(super) fn checked_name(
+        &mut self,
+        c: &mut Checker<'_>,
+        expr: &'a Expr,
+        env: &mut Env,
+        ty: Id,
+        d: usize,
+    ) -> Result<Item> {
+        let item = c.term(expr, env, None, d)?;
+        let item = c.local_at(env, item, Some(ty))?;
+        if self.open(c.kernel, item.ty)? || self.open(c.kernel, ty)? {
+            let value = self.delay(c.kernel, expr, ty, Some(item), d)?;
+            Ok(Item { value, ty })
+        } else {
+            c.expect_type(expr, item, ty)
+        }
+    }
+
     fn collect(
         &mut self,
         c: &mut Checker<'_>,
@@ -283,7 +330,7 @@ impl<'a> Call<'a> {
                 }
                 _ if !self.scopes.is_empty() && needs_scope(x) => None,
                 _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d)?),
-                Form::Number(_) | Form::Record(_) => None,
+                _ if matches!(block_tail(x), Form::Number(_) | Form::Record(_)) => None,
                 Form::Apply(..) if has_hole(x) => {
                     Some(self.collect(c, x, env, d + 1, None, None)?)
                 }
@@ -307,6 +354,7 @@ impl<'a> Call<'a> {
             .iter()
             .map(|p| p.var)
             .chain(self.carriers.keys().copied())
+            .chain(self.slots.values().copied())
         {
             k.step(0)?;
             if k.mentions(term, var)? {
@@ -323,6 +371,9 @@ impl<'a> Call<'a> {
             if *v == var {
                 *v = value;
             }
+        }
+        if self.declared.remove(&var) && self.hole(value).is_some() {
+            self.declared.insert(value);
         }
         self.carriers.remove(&var);
         self.solved.insert(var, value);
@@ -437,7 +488,14 @@ impl<'a> Call<'a> {
             // Only synthesize a structural type if neither an argument
             // nor an expected result supplied a nominal one.
             if let Some(i) = self.pending.iter().position(|p| {
-                p.supplied.is_none() && needs_scope(p.source) && numeral_tail(p.source).is_none()
+                let domain = self.solved.get(&p.domain).unwrap_or(&p.domain);
+                p.supplied.is_none()
+                    && needs_scope(p.source)
+                    && match block_tail(p.source) {
+                        Form::Number(_) => false,
+                        Form::Record(_) => !self.declared.contains(domain),
+                        _ => true,
+                    }
             }) {
                 self.check_delayed(c, env, i, None)?;
                 continue;
@@ -445,7 +503,9 @@ impl<'a> Call<'a> {
             for p in &requests {
                 c.kernel.step(0)?;
                 let var = self.solved.get(&p.var).copied().unwrap_or(p.var);
-                if self.hole(var).is_none() {
+                // A declared family already determines the type constructor,
+                // even if a parameter still needs its own default.
+                if self.hole(var).is_none() || self.declared.contains(&var) {
                     continue;
                 }
                 let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
@@ -467,7 +527,7 @@ impl<'a> Call<'a> {
             }
             let mut numbers = BTreeMap::<Id, bool>::new();
             for p in &self.pending {
-                if let Some(text) = numeral_tail(p.source) {
+                if let Form::Number(text) = block_tail(p.source) {
                     let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
                     *numbers.entry(domain).or_default() |= numeral::decimal(text);
                 }

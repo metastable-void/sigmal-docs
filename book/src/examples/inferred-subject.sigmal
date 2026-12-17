@@ -1,0 +1,28 @@
+&{ Nat; Vec; } = .std.core;
+identity = \ (T : $ { 0 }) (x : T) -> T = x;
+carrier = \ (T : $ { 0 }) -> $ { 0 } = T;
+Row = &{ A : $ { 0 }; n : Nat; xs : Vec A (Nat.S n); rest : Vec A n; };
+
+read = \ (T : $ { 0 }) (m : Nat) (values : Vec T (Nat.S m)) -> Vec T m = {
+    row : Row = &{
+        xs = {
+            _ ($ { 0 }) = Nat;
+            _ (Vec T (Nat.S m)) = values;
+            identity _ _
+        };
+        rest = { Cons(_, _, tail) = xs; tail };
+        A = { _ ($ { 0 }) = T; carrier _ };
+        n = { _ (Nat) = m; identity Nat _ };
+    };
+    row.rest
+};
+
+explicit = \ (T : $ { 0 }) (m : Nat) (values : Vec T (Nat.S m)) -> Vec T m =
+    ^ values { Cons(_, _, tail) => tail; };
+Eq = \ (A : $ { 1 }) (x : A) (y : A) -> $ { 1 } = #{ Refl : Eq A x x; };
+Read = \ (T : $ { 0 }) (m : Nat) -> Vec T (Nat.S m) -> Vec T m;
+proof : Eq Read read explicit = Eq.Refl Read read;
+
+U32 = .machine.U32;
+pair = Vec.Cons U32 1 7 (Vec.Cons U32 0 42 (Vec.Nil U32));
+^ read U32 1 pair { Cons(_, x, _) => x; }
