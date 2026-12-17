@@ -366,6 +366,22 @@ check_real_part 1 2 3 4 4294967291
 check_real_part 4294967295 2147483648 2 1 2147483646
 "$cli" x86_64 complexReal 4 "$@" < "$src" > "$work/libcomplex.so"
 
+ex=book/src/examples
+set -- --unit "Add=$ex/add-dictionary.sigmal" --unit "complexArithmetic=$ex/complex-arithmetic.sigmal" \
+    --unit "integers=$ex/signed-arithmetic.sigmal" --unit "rationalOps=$ex/rational-operations.sigmal" \
+    --unit "divide=$ex/complex-division.sigmal"
+src=$ex/complex-coordinate.sigmal
+"$cli" wasm32 coordinate 2 "$@" < "$src" > "$work/coordinate.wasm"
+wasm-validate "$work/coordinate.wasm"
+for inputs in 40:1:42 0:2147483648:0 4294967295:2:3; do
+    a=${inputs%%:*}
+    rest=${inputs#*:}
+    b=${rest%:*}
+    result=$(wasm-interp "$work/coordinate.wasm" -r coordinate -a "i32:$a" -a "i32:$b")
+    test "$result" = "coordinate(i32:$a, i32:$b) => i32:${rest#*:}"
+done
+"$cli" x86_64 coordinate 2 "$@" < "$src" > "$work/libcoordinate.so"
+
 set -- --unit vector=book/src/examples/vector-family.sigmal --unit left=book/src/examples/fold-left.sigmal
 "$cli" wasm32 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/digits.wasm"
 wasm-validate "$work/digits.wasm"
@@ -400,7 +416,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/list-add-two.sigma
         test "$result" = "addTwo(i32:$input) => i32:$output"
     done
     "$cli" x86_64 addTwo 1 "$@" < "$src" > "$work/libadd.so"
-    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -lpacket -llookup -o "$work/call"
+    "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -lcoordinate -lpacket -llookup -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done
 echo 'Rust, C, Wasm and x86-64 ELF checks passed.'

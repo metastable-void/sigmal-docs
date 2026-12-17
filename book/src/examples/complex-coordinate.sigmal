@@ -1,0 +1,33 @@
+&{ Nat; Rat; Result; Unit; } = .std.core;
+&{ U32; wrapAdd; wrapSub; wrapMul; } = .machine;
+mul = .rationalOps.mul;
+C = .complexArithmetic.Complex 0 Rat;
+one : C = &{ re = 1; im = 0; };
+z : C = &{ re = 1; im = 2; };
+
+Outcome = Result C Unit;
+Payload = \ (r : Outcome) -> $ { 0 } = ^ r { Ok(_) => C; Err(_) => Unit; };
+payload = \ (r : Outcome) -> Payload r = ^ r : Payload {
+    Ok(x) => x;
+    Err(e) => e;
+};
+v : C = payload (.divide one z);
+
+Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
+word = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S(k) => wrapAdd (word k) 1;
+};
+den = \ (r : Rat) -> Nat = ^ r { Make(_, d, _) => d; };
+coefficient = \ (r : Rat) (_ : Eq (den r) 1) -> U32 = {
+    Make(p, _, _) = r;
+    ^ p {
+        Nonnegative(n) => word n;
+        NegativeStep(n) => wrapSub 0 (word (Nat.S n));
+    }
+};
+
+:: The real coordinate of (5a + 5bi) / (1 + 2i), modulo 2^32.
+x = coefficient (mul 5 v.re) (Eq.Refl 1);
+y = coefficient (mul 5 v.im) (Eq.Refl 1);
+\ (a : U32) (b : U32) -> U32 = wrapSub (wrapMul x a) (wrapMul y b)

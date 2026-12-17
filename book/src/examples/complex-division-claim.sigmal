@@ -1,0 +1,8 @@
+&{ Nat; Bool; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Part = &{ negative : Bool; magnitude : Nat; denominator : Nat; };
+Answer = #{ ZeroDivisor; Pair : Part -> Part -> Answer; };
+expected = Answer.Pair
+    (&{ negative = Bool.False; magnitude = 1; denominator = 5; })
+    (&{ negative = Bool.True; magnitude = 2; denominator = 5; });
+&{ result : Answer; exact : Eq Answer result expected; }

@@ -56,6 +56,8 @@ For example, `z : Complex 0 Rat = &{ re = 0.5; im = 0.25; };` stores one half an
 | `Rat`, exact arithmetic | (½, ¼) and (2, 4) | (0, 5⁄2) |
 | `Float32`, binary32 arithmetic rounded to nearest, ties to even at each operation | (1 + 2⁻²³, 1) and (1 − 2⁻²³, 1) | (+0, 2) |
 
+The [Sigmal proof](../../examples/complex-division-proof.sigmal) checks the first two rows with the same `multiply` function. [Run the proof](../running-compiler.md#dividing-complex-numbers-exactly) to check both products and the division examples below.
+
 Here `Float32` names the profile’s binary32 carrier. In the last row the exact first product is 1 − 2⁻⁴⁶. It rounds to 1 before the subtraction. Fusing that first product with the subtraction of 1 would give −2⁻⁴⁶ and change the real component. The compiler must preserve the selected operations, including their rounding and exceptional results. A library can offer a separate complex multiplication function if it needs fused arithmetic or special handling of infinities. [Laws and optimization](../typeclasses.md#laws-and-optimization)
 
 The squared magnitude of 1 + *i* is the integer 2, while its magnitude is √2. The library can compute a [correctly rounded binary32 magnitude](complex-magnitude.md) even when squaring the components in binary32 would overflow. Passing the pair through an FFI requires a [declared layout](../ffi.md#foreign-record-layout).
@@ -83,6 +85,16 @@ Write the dividend as *a + bi* and the divisor as *c + di*. Multiplying both by 
 The Agda fixture implements the scalar operations over the existing canonical rational representation. It models `Err unit` as `nothing` and `Ok q` as `just q`. It proves for every input that division succeeds exactly when at least one divisor component has a nonzero numerator. It also computes the example quotients and multiplies ⅕ − ⅖*i* by 1 + 2*i* to recover 1. [Checked division fixture](../../examples/ComplexDivision.agda)
 
 Floating-point division needs its own contract for rounding, intermediate overflow, and exceptional values.
+
+#### Computing the reduced pair
+
+The [executable rational library](../../examples/rational-operations.sigmal) uses [signed arithmetic](../../examples/signed-arithmetic.sigmal) to form a numerator `p` and a positive denominator `q`. For example, adding 1/2 and 1/2 first gives 4/4. Dividing both magnitudes by `gcd 4 4` gives 1/1. The same calculation reduces zero over any positive denominator to 0/1.
+
+To divide a multiple by a positive factor `S k`, the library starts a counter at `k`. Each step at zero completes a group and resets the counter to `k`. Every other step subtracts one. After `n` complete groups the count is `n` and the counter is back at `k`. The [grouping proof](../../examples/RationalGroups.agda) establishes this equation by induction. It then uses the [greatest common divisor proof](well-founded-recursion.md#why-the-result-is-a-greatest-common-divisor) to show that the two counts are coprime and the denominator count is positive.
+
+The private helper `pack` tests the pair before calling [`Rat.Make`](kernel-literals.md#checking-the-rational-constructor). Its motive turns the Boolean result into the equality witness the constructor needs. On a failed test the helper returns the integer `p/1`. The Agda model proves that this branch is unreachable for the reduced pair and for the swapped pair in a successful reciprocal. The only public division error comes from inspecting a zero numerator before taking the reciprocal.
+
+[Run the Sigmal calculation and replay its result](../running-compiler.md#dividing-complex-numbers-exactly). The compiler evaluates these examples during checking. The group counter takes one step per unit of the input magnitude, so large inputs can exhaust the checking budget.
 
 ## Implementing math in Sigmal
 

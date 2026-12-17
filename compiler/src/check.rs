@@ -229,6 +229,8 @@ impl<'a> Checker<'a> {
                 .and_then(|source| self.term(&source, &mut exports, None, 0))
                 .map_err(numeral::profile_error)?;
             fields.push(("prelude".into(), prelude));
+            let gcd = self.kernel.gcd.expect("checked numeric profile");
+            fields.push(("gcd".into(), gcd));
             self.foundation = Some(fields);
         }
         Ok(self.foundation.as_deref().unwrap())

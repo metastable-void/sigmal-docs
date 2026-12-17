@@ -41,7 +41,7 @@ impl Checker<'_> {
         let naturals = self.record(alloc::vec![("Nat".into(), nat)])?;
         self.profile.insert("naturals".into(), naturals);
         let gcd = self.unit(EUCLID, Origin::Profile, 0)?;
-        self.kernel.gcd = Some(gcd.value);
+        self.kernel.gcd = Some(gcd);
         let arithmetic = self.record(alloc::vec![
             ("Nat".into(), nat),
             ("Int".into(), int),

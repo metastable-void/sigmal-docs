@@ -992,6 +992,8 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/rational-add.sigmal
 
 The resulting function contains two word additions. Try changing `0.016` to `0.008`. The reduced fraction becomes 1/125, so the function adds one.
 
+The prototype exposes the same [checked Euclidean algorithm](#computing-a-bound-before-code-generation) as `.std.core.gcd : Nat -> Nat -> Nat`. Its name stays outside the thirteen-field prelude. On two closed naturals the compiler can compute this function [directly on the digits](implementation-gaps.md#k1-a-checkable-core). An alias keeps this behavior. A separately supplied `.gcd` runs its own definition.
+
 ### Using a natural larger than a machine word
 
 The [wide natural example](../examples/wide-naturals.sigmal) computes 2¹²⁸ by taking the successor of 2¹²⁸ − 1. It uses that value as a universe level and as a field key.
@@ -1487,6 +1489,56 @@ target/release/sigmalc ir complexReal 4 \
 ```
 
 For inputs `7 2 8 7`, the result is `7 × 8 − 2 × 7 = 42`. For `1 2 3 4`, the result wraps to `4294967291`. The emitted function takes four words. Only two multiplications and one subtraction remain after specialization and projection.
+
+### Dividing complex numbers exactly
+
+The [division function](core/numbers.md#exact-division-with-rational-components) computes `1 / (1 + 2i)` as `1/5 − 2i/5`. It uses the same `Complex` declaration as the product above. Two more compile units supply [signed integer arithmetic](../examples/signed-arithmetic.sigmal) and [rational arithmetic](../examples/rational-operations.sigmal).
+
+Run these commands together from the repository root. The first command builds the CLI with the checker and IR generator.
+
+```sh
+cargo build --locked --offline --release -p sigmal --features cli
+cli=target/release/sigmalc
+ex=book/src/examples
+set -- --unit "Add=$ex/add-dictionary.sigmal" --unit "complexArithmetic=$ex/complex-arithmetic.sigmal" \
+    --unit "integers=$ex/signed-arithmetic.sigmal" --unit "rationalOps=$ex/rational-operations.sigmal" \
+    --unit "divide=$ex/complex-division.sigmal"
+claim=$ex/complex-division-claim.sigmal
+"$cli" prove "$@" --unit "claim=$claim" < "$ex/complex-division-proof.sigmal" > fifths.cbor
+"$cli" replay "$claim" < fifths.cbor
+"$cli" ir coordinate 2 "$@" < "$ex/complex-coordinate.sigmal"
+```
+
+The [source proof](../examples/complex-division-proof.sigmal) multiplies the quotient by the divisor to recover 1. It also checks the two other quotients in the [examples](core/numbers.md#exact-division-with-rational-components), a negative reciprocal and division by zero. In `(-0.4)` the local binding `- = sub 0;` subtracts the exact decimal from zero.
+
+The package carries the first quotient and a proof that it matches the [requested pair](../examples/complex-division-claim.sigmal). Each component gives a sign, a natural magnitude and a positive denominator. This representation lets a fresh checker verify the two fractions without importing the arithmetic units or the local brand of `Complex`. Replay checks that result. Run `prove` again to check the calculations that produced it. Both [QEMU kernels](#checking-a-proof-across-boots) reject a request for the opposite imaginary sign.
+
+After [building the small kernel](#booting-the-compiler-without-a-c-runtime), keep the same shell variables and unit arguments to check the proof in QEMU. A second boot can verify it with just the claim and the package.
+
+```sh
+sh compiler/run-guest.sh prove "$@" --unit "claim=$claim" < "$ex/complex-division-proof.sigmal" > guest.cbor
+cmp fifths.cbor guest.cbor
+sh compiler/run-guest.sh replay "$claim" < guest.cbor
+```
+
+### Using an exact quotient in machine code
+
+The [coordinate function](../examples/complex-coordinate.sigmal) computes the real part of `(5a + 5bi) / (1 + 2i)` for two machine words. The input words can arrive at runtime. The divisor is known during checking.
+
+```sigmal
+{{#include ../examples/complex-coordinate.sigmal}}
+```
+
+The type of `payload` depends on the result of division. It returns a complex value on success and `unit` on error. The annotation `v : C` therefore rules out a zero divisor. Each call to `coefficient` also needs a proof that scaling by five left a denominator of one. Replacing the first `mul 5` with `mul 4` leaves 4/5 and fails at `Eq.Refl 1`.
+
+The IR uses the coefficients 1 and −2. Subtracting the second product gives `a + 2b` modulo 2³². For `40` and `1` the result is `42`. No division runs on the target. The [backend tests](#choosing-an-output-target) call the function from C on x86-64 and from a Wasm interpreter.
+
+With the [kernel that embeds LLVM and LLD](#booting-a-rust-kernel-in-qemu), compile the function inside QEMU and run its Wasm output on the host. Use the same five unit arguments as above.
+
+```sh
+sh compiler/run-guest.sh wasm32 coordinate 2 "$@" < "$ex/complex-coordinate.sigmal" > coordinate.wasm
+wasm-interp coordinate.wasm -r coordinate -a i32:40 -a i32:1
+```
 
 ## Checking string and symbol values
 
@@ -3575,7 +3627,7 @@ These limits describe this implementation. The [language specification](index.md
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic, conversion and low-bit libraries. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
-| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or fixed-width integer type if the value fits. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
+| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. The [complex division example](#dividing-complex-numbers-exactly) uses exact rational operations written in Sigmal. Integral decimals also work at an expected `Nat`, `Int` or fixed-width integer type if the value fits. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
 | Low bits | [`.std.low.bits`](#extracting-the-low-bits-of-an-integer) extracts a positive number of bits from an `Int`, returns a bounded position and provides a byte adapter at width eight. |
 | Integer conversions | [Explicit conversions](#converting-between-integer-types) between machine integers, `Nat` and `Int` preserve the value or report a range error. |
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |

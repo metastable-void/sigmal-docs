@@ -74,6 +74,24 @@ sed 's/_0002;/_0003;/' "$offset" > "$work/wrong-offset"
 reject 'proof claim differs' replay "$work/wrong-offset" "$kernel" < "$work/offset"
 echo 'Replayed a three-byte stride above 2^128 and rejected the next offset.'
 
+# Check the rational arithmetic here and replay only the two signed fractions.
+(
+    host=${2-}
+    claim=$examples/complex-division-claim.sigmal
+    set -- --unit "Add=$examples/add-dictionary.sigmal" --unit "complexArithmetic=$examples/complex-arithmetic.sigmal" \
+        --unit "integers=$examples/signed-arithmetic.sigmal" --unit "rationalOps=$examples/rational-operations.sigmal" \
+        --unit "divide=$examples/complex-division.sigmal" --unit "claim=$claim"
+    sh compiler/run-guest.sh prove "$kernel" "$@" < "$examples/complex-division-proof.sigmal" > "$work/fifths"
+    if [ -n "$host" ]; then
+        "$host" prove "$@" < "$examples/complex-division-proof.sigmal" > "$work/host"
+        cmp "$work/fifths" "$work/host"
+    fi
+    sh compiler/run-guest.sh replay "$claim" "$kernel" < "$work/fifths"
+    sed 's/negative = Bool.True/negative = Bool.False/' "$claim" > "$work/conjugate"
+    reject 'proof claim differs' replay "$work/conjugate" "$kernel" < "$work/fifths"
+)
+echo 'Replayed 1/5 - 2i/5 and rejected the opposite imaginary sign.'
+
 # The caller supplies the fold implementations again on replay.
 (
     host=${2-}

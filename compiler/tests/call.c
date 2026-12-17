@@ -7,6 +7,7 @@ extern uint32_t readPacket(uint32_t);
 extern uint32_t compare(uint32_t, uint32_t);
 extern uint32_t lookupWord(uint32_t, uint32_t, uint32_t);
 extern uint32_t append(uint32_t, uint32_t);
+extern uint32_t coordinate(uint32_t, uint32_t);
 extern uint32_t complexReal(uint32_t, uint32_t, uint32_t, uint32_t);
 
 int main(void) {
@@ -26,6 +27,7 @@ int main(void) {
     for (unsigned i = 0; i < sizeof words / sizeof *words; ++i) {
         for (unsigned j = 0; j < sizeof words / sizeof *words; ++j) {
             uint32_t a = words[i], b = words[j];
+            assert(coordinate(a, b) == a + 2u * b);
             assert(lookupWord(0, a, b) == a);
             assert(lookupWord(1, a, b) == b);
             assert(lookupWord(UINT32_MAX, a, b) == b);

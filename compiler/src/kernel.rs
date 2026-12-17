@@ -314,8 +314,8 @@ pub struct Kernel {
     delayed_arms: BTreeMap<(Id, Id, Id), Id>,
     max_nodes: usize,
     remaining: usize,
-    // Only the closed, checked prelude definition can take this shortcut.
-    pub(crate) gcd: Option<Id>,
+    // Only the closed, checked definition from the numeric profile can take this shortcut.
+    pub(crate) gcd: Option<Item>,
     pub(crate) distance_step: Option<Id>,
     bits: Option<bits::BitProfile>,
     pub(crate) symbols: Option<Box<SymbolProfile>>,
@@ -734,7 +734,7 @@ impl Kernel {
                 let partial = self.unfold_binary(f, depth + 1)?;
                 self.apply(partial, arg, depth + 1)
             }
-            Node::App(head, a) if Some(head) == self.gcd => {
+            Node::App(head, a) if self.is_gcd(head) => {
                 if let (Node::Natural(x), Node::Natural(y)) = (self.get(a), self.get(arg)) {
                     let (x, y) = (x.clone(), y.clone());
                     let gcd = x.gcd(self, &y, depth)?;
@@ -759,9 +759,13 @@ impl Kernel {
         }
     }
 
+    fn is_gcd(&self, id: Id) -> bool {
+        self.gcd.is_some_and(|gcd| gcd.value == id)
+    }
+
     // Conversion can compare a suspended call with the ordinary recursor.
     fn delayed_binary(&self, f: Id) -> bool {
-        Some(f) == self.gcd || self.bits.is_some_and(|p| p.residue == f || p.value == f)
+        self.is_gcd(f) || self.bits.is_some_and(|p| p.residue == f || p.value == f)
     }
 
     fn unfold_binary(&mut self, term: Id, depth: usize) -> Result<Id> {
@@ -1177,7 +1181,7 @@ impl Kernel {
                 v
             } else if let Some(v) = self.cached(term, &map, memo)? {
                 v
-            } else if self.gcd == Some(term) || self.can_skip_substitution(term, &map)? {
+            } else if self.is_gcd(term) || self.can_skip_substitution(term, &map)? {
                 term
             } else {
                 match *self.get(term) {
@@ -2043,7 +2047,7 @@ mod tests {
     #[test]
     fn repeated_arms_reuse_the_comparison_before_unfolding_gcd() -> Result<()> {
         let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
-        let gcd = k.gcd.unwrap();
+        let gcd = k.gcd.unwrap().value;
         let x = k.put(Node::Var)?;
         let d = k.put(Node::Var)?;
         let test = k.put(Node::Var)?;
@@ -2076,7 +2080,7 @@ mod tests {
     #[test]
     fn comparing_suspended_calls_still_charges_unfolding_depth() -> Result<()> {
         let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
-        let gcd = k.gcd.unwrap();
+        let gcd = k.gcd.unwrap().value;
         let a = k.put(Node::Var)?;
         let b = k.put(Node::Var)?;
         let mut x = b;
@@ -2706,7 +2710,7 @@ mod tests {
     #[test]
     fn accelerated_gcd_agrees_with_the_checked_recursor() -> Result<()> {
         let profile = crate::Compiler::new().check(b"0.5")?.kernel;
-        let gcd = profile.gcd.unwrap();
+        let gcd = profile.gcd.unwrap().value;
         let grid = (0..=10).flat_map(|a| (0..=10).map(move |b| (a, b)));
         for (a, b) in grid.chain([(13, 8), (8, 13), (21, 13), (21, 1), (21, 2)]) {
             let mut k = profile.clone();
@@ -2722,7 +2726,7 @@ mod tests {
     #[test]
     fn gcd_suspensions_convert_and_resume_after_substitution() -> Result<()> {
         let mut k = crate::Compiler::new().check(b"0.5")?.kernel;
-        let gcd = k.gcd.unwrap();
+        let gcd = k.gcd.unwrap().value;
         let a = k.put(Node::Var)?;
         let b = k.put(Node::Var)?;
         let successor = k.next(b)?;
@@ -2730,11 +2734,11 @@ mod tests {
         let suspended = k.apply(partial, b, 0)?;
         let duplicate = k.specialize(gcd, &[a, b], 0)?;
         let step = k.apply(partial, successor, 0)?;
-        k.gcd = None;
+        let profile = k.gcd.take();
         let slow = k.apply(gcd, a, 0)?;
         let original = k.apply(slow, b, 0)?;
         let slow_step = k.apply(slow, successor, 0)?;
-        k.gcd = Some(gcd);
+        k.gcd = profile;
         assert!(k.equal(partial, slow, 0)?);
         assert!(k.equal(original, suspended, 0)?);
         assert!(k.equal(suspended, duplicate, 0)?);
