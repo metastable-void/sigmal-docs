@@ -85,6 +85,51 @@ struct Checker<'a> {
     rat: Option<(Id, Item)>,
 }
 
+// Check domains in order, but keep the arguments together until we need
+// the call's value. The type of the next argument needs only the product.
+struct Application {
+    head: Id,
+    ty: Id,
+    args: Vec<Id>,
+}
+
+impl Application {
+    fn new(f: Item) -> Self {
+        Self {
+            head: f.value,
+            ty: f.ty,
+            args: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, c: &mut Checker<'_>, var: Id, result: Id, arg: Id) -> Result<()> {
+        let k = &mut *c.kernel;
+        if let Some(bytes) = c.byte_vector
+            && let Node::Literal(Literal::Bytes(xs)) = k.get(arg)
+        {
+            // This adapter computes the vector and its dependent length
+            // together. Expose the actual function before testing its identity.
+            let len = xs.len();
+            self.head = k.apply_arguments(self.head, &self.args, 0)?;
+            self.args.clear();
+            if let Some(item) = bytes.evaluate(k, self.head, arg, len)? {
+                *self = Self::new(item);
+                return Ok(());
+            }
+        }
+        self.ty = k.replace(result, var, arg, 0)?;
+        self.args.push(arg);
+        Ok(())
+    }
+
+    fn finish(self, k: &mut Kernel) -> Result<Item> {
+        Ok(Item {
+            value: k.apply_arguments(self.head, &self.args, 0)?,
+            ty: self.ty,
+        })
+    }
+}
+
 pub(crate) fn check(
     compiler: &Compiler,
     source: &[u8],
@@ -550,7 +595,7 @@ impl<'a> Checker<'a> {
         let (head, args) = functions::split_call(e);
         // The caller already charged the outermost application.
         self.kernel.spend(args.len() - 1)?;
-        let mut f = self.term(head, env, None, d)?;
+        let mut f = Application::new(self.term(head, env, None, d)?);
         for (operator, operand) in args {
             let Node::Pi {
                 var,
@@ -564,22 +609,9 @@ impl<'a> Checker<'a> {
                 ));
             };
             let x = self.argument(operand, env, domain, d)?.value;
-            f = self.apply_argument(f.value, var, result, x)?;
+            f.push(self, var, result, x)?;
         }
-        Ok(f)
-    }
-
-    fn apply_argument(&mut self, f: Id, var: Id, result: Id, arg: Id) -> Result<Item> {
-        if let Some(bytes) = self.byte_vector
-            && let Node::Literal(Literal::Bytes(xs)) = self.kernel.get(arg)
-            && let Some(item) = bytes.evaluate(self.kernel, f, arg, xs.len())?
-        {
-            return Ok(item);
-        }
-        Ok(Item {
-            value: self.kernel.apply(f, arg, 0)?,
-            ty: self.kernel.replace(result, var, arg, 0)?,
-        })
+        f.finish(self.kernel)
     }
 
     fn field_key(

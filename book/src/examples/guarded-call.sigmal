@@ -1,0 +1,18 @@
+&{ Nat; Bool; } = .std.core.prelude;
+&{ U32; wrapAdd; } = .machine;
+
+advance = \ (n : Nat) -> Nat = ^ n {
+    Zero => 1;
+    S(k) => Nat.S (advance k);
+};
+choose = \ (n : Nat) (skip : Bool) -> Nat = ^ skip {
+    True => 0;
+    False => advance n;
+};
+
+_ (Bool) = Bool.True;
+amount : U32 = ^ choose 340282366920938463463374607431768211455 _ {
+    Zero => 2;
+    S(_) => 7;
+};
+wrapAdd amount

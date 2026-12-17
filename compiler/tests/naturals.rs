@@ -109,6 +109,51 @@ fn a_later_field_can_skip_an_expensive_step_in_an_earlier_field() {
 }
 
 #[test]
+fn curried_arguments_can_select_a_branch_before_recursing() {
+    let src = include_str!("../../book/src/examples/guarded-call.sigmal");
+    let (prefix, _) = src.split_once("_ (Bool)").unwrap();
+    let max = u128::MAX;
+    let call = format!("choose {max} Bool.True");
+    for f in [
+        prefix.to_owned(),
+        prefix.replace(
+            "(n : Nat) (skip : Bool) -> Nat",
+            r"(n : Nat) -> Bool -> Nat = \ (skip : Bool) -> Nat",
+        ),
+    ] {
+        assert_eq!(check(&format!("{f} {call}")).as_nat(), Some(0));
+        assert_eq!(
+            check(&format!("{f} choose 41 Bool.False")).as_nat(),
+            Some(42)
+        );
+        error(&format!("{f} choose {max} Bool.False"), ErrorKind::Limit);
+        error(&format!("{f} choose {max} 1"), ErrorKind::Invalid);
+        error(
+            &format!("{f} choose Bool.False Bool.True"),
+            ErrorKind::Invalid,
+        );
+        error(&format!("{f} choose {max} _"), ErrorKind::Invalid);
+    }
+    let expected = check(".machine.wrapAdd 2").llvm_ir("apply", 1).unwrap();
+    assert_eq!(check(src).llvm_ir("apply", 1).unwrap(), expected);
+    error(&src.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
+    error(
+        &src.replace("advance n", "advance skip"),
+        ErrorKind::Invalid,
+    );
+
+    // A leading pair of closed arguments can leave an open suffix.
+    let open = format!(
+        r"{prefix}
+        pass = \ (n : Nat) (skip : Bool) (x : Nat) -> Nat =
+            ^ skip {{ True => x; False => advance n; }};
+        run = \ (x : Nat) -> Nat = pass {max} Bool.True x;
+        run 42"
+    );
+    assert_eq!(check(&open).as_nat(), Some(42));
+}
+
+#[test]
 fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     let wrapped = r"&{ Nat; Bool; } = .std.core.prelude;
         advance = \ (n : Nat) -> Nat = ^ n { Zero => 1; S(k) => Nat.S (advance k); };

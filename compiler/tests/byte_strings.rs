@@ -16,6 +16,18 @@ fn reject(c: &Compiler, src: &str) {
 }
 
 #[test]
+fn a_byte_literal_preserves_the_solution_of_a_preceding_hole() {
+    let source = format!(
+        r#"{PRE}
+        keep = \ (n : Nat) (data : ByteString) -> Nat = n;
+        _ (Nat) = 42;
+        keep _ b"x""#
+    );
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(unit.as_nat(), Some(42));
+}
+
+#[test]
 fn compact_and_constructed_strings_agree_across_units() {
     let mut c = Compiler::new();
     c.add_unit("literal", br#"b"\x00\x01""#).unwrap();

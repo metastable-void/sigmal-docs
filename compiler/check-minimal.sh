@@ -32,6 +32,8 @@ grep -Fxq 'Payload sum is 42' "$image.log"
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
 grep -Fq 'define i32 @apply(i32 %arg0)' "$image.ll"
 grep -Fq 'add i32 1, %arg0' "$image.ll"
+sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal > "$image.ll"
+grep -Fq 'add i32 2, %arg0' "$image.ll"
 printf '%4096s' '.machine.wrapAdd 7' | sh compiler/run-guest.sh ir > "$image.ll"
 grep -Fq 'add i32 7, %arg0' "$image.ll"
 if printf '%4097s' '.machine.wrapAdd 7' | sh compiler/run-guest.sh ir > "$image.bad" 2> "$image.error"; then

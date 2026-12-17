@@ -103,6 +103,7 @@ impl Checker<'_> {
             }
             let mut item = if matches!(tail.kind, Form::Apply(..)) {
                 call.collect(self, tail, &mut local, depth + 1, None, None)?
+                    .finish(self.kernel)?
             } else {
                 let want = self.kernel.rewrite(field.ty, &values, 0)?;
                 let mut ready = !call.open(self.kernel, want)?;
@@ -243,13 +244,20 @@ impl Checker<'_> {
         recursive_head: Option<Item>,
     ) -> Result<Item> {
         let mut call = Call::default();
-        let item = call.collect(self, expr, env, d, expected, recursive_head)?;
+        let mut item = call.collect(self, expr, env, d, expected, recursive_head)?;
         let equation = expected.map(|want| (item.ty, want));
         call.solve(self, env, equation.as_slice())?;
-        Ok(Item {
-            value: self.kernel.rewrite(item.value, &call.solved, 0)?,
-            ty: self.kernel.rewrite(item.ty, &call.solved, 0)?,
-        })
+        if !call.solved.is_empty() {
+            // A byte adapter may already have consumed part of the call.
+            // Its head can still mention one of the solved arguments.
+            for id in [&mut item.head, &mut item.ty]
+                .into_iter()
+                .chain(&mut item.args)
+            {
+                *id = self.kernel.rewrite(*id, &call.solved, 0)?;
+            }
+        }
+        item.finish(self.kernel)
     }
 }
 
@@ -314,12 +322,12 @@ impl<'a> Call<'a> {
         d: usize,
         expected: Option<Id>,
         recursive_head: Option<Item>,
-    ) -> Result<Item> {
+    ) -> Result<Application> {
         let (head, args) = functions::split_call(expr);
         c.kernel.spend(args.len() - 1)?;
         // Resolve an injected call head once. Only a reference to the actual
         // recursive binding can stand for the answer on a smaller argument.
-        let mut f = if let Some(marker) = recursive_head {
+        let f = if let Some(marker) = recursive_head {
             marker
         } else if !c.recursion.is_empty()
             && let Form::Var(key) = &head.kind
@@ -327,12 +335,15 @@ impl<'a> Call<'a> {
             c.source_step(d)?;
             let item = c.lexical(key, env, d + 1)?;
             if let Some(index) = c.recursive_marker(item) {
-                return c.recursive_call(index, expr, env, expected, d);
+                return c
+                    .recursive_call(index, expr, env, expected, d)
+                    .map(Application::new);
             }
             item
         } else {
             c.term(head, env, None, d)?
         };
+        let mut f = Application::new(f);
         for (_, x) in args {
             let Node::Pi {
                 var,
@@ -345,15 +356,17 @@ impl<'a> Call<'a> {
             let supplied = match &x.kind {
                 Form::Hole => None,
                 Form::Var(_) if !self.scopes.is_empty() => Some(c.term(x, env, None, d)?),
-                Form::Apply(..) if !self.scopes.is_empty() => {
-                    Some(self.collect(c, x, env, d + 1, None, None)?)
-                }
+                Form::Apply(..) if !self.scopes.is_empty() => Some(
+                    self.collect(c, x, env, d + 1, None, None)?
+                        .finish(c.kernel)?,
+                ),
                 _ if !self.scopes.is_empty() && needs_scope(x) => None,
                 _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d)?),
                 _ if matches!(block_tail(x), Form::Number(_) | Form::Record(_)) => None,
-                Form::Apply(..) if has_hole(x) => {
-                    Some(self.collect(c, x, env, d + 1, None, None)?)
-                }
+                Form::Apply(..) if has_hole(x) => Some(
+                    self.collect(c, x, env, d + 1, None, None)?
+                        .finish(c.kernel)?,
+                ),
                 _ => Some(c.term(x, env, None, d)?),
             };
             let value = if let Some(item) = supplied
@@ -363,7 +376,7 @@ impl<'a> Call<'a> {
             } else {
                 self.delay(c.kernel, x, domain, supplied, d)?
             };
-            f = c.apply_argument(f.value, var, result, value)?;
+            f.push(c, var, result, value)?;
         }
         Ok(f)
     }

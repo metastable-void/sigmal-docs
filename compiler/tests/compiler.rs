@@ -498,6 +498,29 @@ fn later_initializers_determine_earlier_field_types() {
 }
 
 #[test]
+fn later_calls_can_compute_the_domain_of_an_empty_record_argument() {
+    let prefix = r"g = \ (A : $ { 0 }) -> $ { 0 } = A;
+        f = \ (A : $ { 0 }) (x : A) -> $ { 0 } = A;
+        fromBox = \ (box : &{ A : $ { 0 }; }) (x : box.A) -> $ { 0 } = box.A;";
+    for fields in [
+        "r : &{ T : $ { 0 }; i : T; U : $ { 0 }; V : $ { 0 }; } =
+            &{ U = &{}; i = &{}; V = g U; T = f V i; };",
+        "r : &{ T : $ { 0 }; i : T; U : &{ A : $ { 0 }; }; V : $ { 0 }; } =
+            &{ U = &{ A = &{}; }; i = &{}; V = U.A; T = f V i; };",
+        "r : &{ T : $ { 0 }; i : T; } =
+            &{ i = &{}; T = fromBox &{ A = &{}; } i; };",
+    ] {
+        let src = format!("{prefix} {fields} x : &{{}} = r.i; x");
+        check(&src);
+        rejects(&src.replace("i = &{}", "i = $ { 0 }"));
+        rejects(
+            &src.replace("U = &{}", "U = .std.core.Nat")
+                .replace("A = &{}", "A = .std.core.Nat"),
+        );
+    }
+}
+
+#[test]
 fn later_fields_do_not_extend_lexical_scope_backwards() {
     let src = r"&{ Nat; } = .std.core.prelude;
         A = 3;

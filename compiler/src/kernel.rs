@@ -953,12 +953,41 @@ impl Kernel {
             return self.put(Node::Cases { subject, elim });
         };
         let arm = self.force_arm(elim.arm(index)?, depth)?;
-        match self.prepare_fields(arm, &fields, &BTreeMap::new(), depth + 1)? {
+        self.apply_fields(arm, &fields, depth + 1)
+    }
+
+    fn apply_fields(&mut self, f: Id, args: &[Id], depth: usize) -> Result<Id> {
+        match self.prepare_fields(f, args, &BTreeMap::new(), depth)? {
             Evaluation::Value(value) => Ok(value),
             Evaluation::Body(body, map) => {
-                self.rebuild(body, &map, &mut RewriteMemo::new(), depth + 2)
+                self.rebuild(body, &map, &mut RewriteMemo::new(), depth + 1)
             }
         }
+    }
+
+    // A closed argument can select a branch that skips work on earlier inputs.
+    // FAILED(2026-12-17): Substituting the final open argument with the rest -> the countdown grew from 72 branches to 210. Now: apply the open suffix separately to share continuations.
+    pub fn apply_arguments(&mut self, f: Id, args: &[Id], depth: usize) -> Result<Id> {
+        let mut body = f;
+        let mut count = 0;
+        for (i, &arg) in args.iter().enumerate() {
+            let Some((_, next)) = self.lambda(body) else {
+                break;
+            };
+            // Literal adapters have a dedicated reduction in apply().
+            if matches!(self.get(arg), Node::Literal(_)) {
+                break;
+            }
+            if self.free[arg].is_empty() {
+                count = i + 1;
+            }
+            body = next;
+        }
+        if count < 2 {
+            return self.specialize(f, args, depth);
+        }
+        let value = self.apply_fields(f, &args[..count], depth)?;
+        self.specialize(value, &args[count..], depth)
     }
 
     pub fn project(&mut self, obj: Id, key: &Symbol) -> Result<Id> {
@@ -2374,6 +2403,7 @@ mod tests {
             // The first field is free y. The second field binds a slot
             // with the same name. Substituting the latter must leave y free.
             for (branch, expected) in [(first, y), (shadow, ZERO)] {
+                assert_eq!(k.apply_arguments(branch, &[y, ZERO], 0)?, expected);
                 let mut map = BTreeMap::new();
                 let term = open_match(&mut k, NAT, branch, &[y, ZERO], &mut map)?;
                 assert_eq!(k.rewrite(term, &map, 0)?, expected);

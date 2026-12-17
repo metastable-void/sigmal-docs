@@ -1124,7 +1124,25 @@ The [test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tes
 
 Two matches can share a calculation even when they use different names for their fields. The checker records which values it substituted. Before reusing a result under a different substitution, it checks that every free variable in the calculation still has the same value. The [regression test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/machine.rs) doubles `1` through 23 pairs of matches and gets `8,388,608`.
 
-Ordinary curried calls still take one argument at a time. A function taking `n` first and `b` second can exhaust its step budget while processing the first argument, before it receives `Bool.True`.
+## Using a later argument to select a branch
+
+The [same calculation with two parameters](../examples/guarded-call.sigmal) works without a pair. The local default supplies `Bool.True` at the call to `choose`. The checker can return zero without running `advance` on 2¹²⁸ − 1.
+
+```sigmal
+{{#include ../examples/guarded-call.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir apply 1 < book/src/examples/guarded-call.sigmal
+```
+
+The generated function adds two to its input. In the [16 MiB kernel](#supplying-source-at-boot), run `sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal` to see the same IR.
+
+The checker still checks the arguments from left to right. It substitutes each argument into the remaining parameter types as it goes. For the value of the call, it can substitute several arguments into consecutive lambda bodies together. It uses the same operation as a [constructor arm](#binding-constructor-fields-together). A trailing argument that still refers to a local variable is applied separately so that [shared continuations](#resuming-after-a-nested-decision) can reuse their code.
+
+Try replacing the `_` argument to `choose` with `Bool.False`. The selected branch now needs the full recursion and the checker reports its step limit. Pass `1` for that flag and the checker reports a type error at the argument. Both branches of `choose` must type-check in every case.
+
+A separate binding such as `partial = choose 340282366920938463463374607431768211455;` can still exhaust the budget. At that binding there is no flag to select a branch. The checker also has to compute any part of the result type needed to check the next argument.
 
 ## Recursing through fields and functions
 
