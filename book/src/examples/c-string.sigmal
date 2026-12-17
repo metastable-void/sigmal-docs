@@ -1,0 +1,45 @@
+&{ CString; ByteString; Fin; List; Option; } = .std.core;
+Octet = Fin 256;
+Split = &@{} { value : CString; rest : ByteString; };
+found = \ (s : CString) (suffix : ByteString) -> Option Split =
+    Option.Some Split (&{ value = s; rest = suffix; });
+
+prepend = \ (i : Fin 255) (result : Option Split) -> Option Split = ^ result {
+    None => Option.None Split;
+    Some(p) => found (CString.More i p.value) p.rest;
+};
+read = \ (xs : List Octet) -> Option Split = ^ xs {
+    Nil => Option.None Split;
+    Cons(x, tail) => ^ x {
+        First(_) => found CString.End (&{ octets = tail; });
+        Next(_, i) => prepend i (read tail);
+    };
+};
+scan = \ (input : ByteString) -> Option Split = read input.octets;
+finish = \ (result : Option Split) -> Option CString = ^ result {
+    None => Option.None CString;
+    Some(p) => ^ p.rest.octets {
+        Nil => Option.Some CString p.value;
+        Cons(_, _) => Option.None CString;
+    };
+};
+replay = \ (input : ByteString) -> Option CString = finish (scan input);
+
+prefix = \ (suffix : ByteString) (s : CString) -> ByteString = ^ s {
+    End => &{ octets = List.Cons Octet (Fin.First 255) suffix.octets; };
+    More(i, tail) => &{
+        octets = List.Cons Octet (Fin.Next 255 i) (prefix suffix tail).octets;
+    };
+};
+encode = \ (s : CString) -> ByteString = prefix b"" s;
+
+&{
+    Split = Split;
+    scan = scan;
+    replay = replay;
+    encode = encode;
+    prefix = prefix;
+    finish = finish;
+    found = found;
+    prepend = prepend;
+}

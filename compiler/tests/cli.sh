@@ -16,6 +16,11 @@ test ! -s "$tmp/err"
 grep -q 'define .*@answer(' "$tmp/out"
 test ! -s "$tmp/err"
 
+wire=book/src/examples/c-string.sigmal
+"$cli" check --unit "wire=$wire" < book/src/examples/c-string-proof.sigmal
+"$cli" ir chooseByte 1 --unit "wire=$wire" < book/src/examples/c-string-choice.sigmal > "$tmp/c-choice.ll"
+"$cli" ir chooseByte 1 < book/src/examples/byte-choice.sigmal > "$tmp/choice.ll"
+cmp "$tmp/c-choice.ll" "$tmp/choice.ll"
 "$cli" check < book/src/examples/byte-string-proof.sigmal
 "$cli" check < book/src/examples/byte-tag.sigmal
 "$cli" ir answer 0 < book/src/examples/byte-packet.sigmal > "$tmp/packet-answer.ll"

@@ -49,6 +49,22 @@ A constant motive returning `A` loses the connection between the two bounds. In 
 
 The [checked equations](../../examples/VectorLookup.agda) give `x` at `First k` and `rest prev` at `Next k prev`, with arbitrary `x`, `tail`, and `prev`. They also check lookup on a two-element vector using the result of signed low-bit extraction.
 
+### Proving a property of one byte
+
+The [C string reconstruction proof](../../examples/c-string-proof.sigmal) needs a result that depends on the position itself. For `b : Fin (Nat.S k)`, let `F` assign a type to each position. Given a proof of `F (Fin.First k)` and a function taking any `i : Fin k` to a proof of `F (Fin.Next k i)`, the caller can obtain a proof of `F b`.
+
+```sigmal
+{{#include ../../examples/c-string-proof.sigmal:54:66}}
+```
+
+The motive `Cases` covers every bound. At zero, no constructor needs a branch, so the definition can choose `$ { 0 }` as a type in `$ { 1 }`. At a positive bound, `cases` selects the appropriate proof. The caller fixes the bound at 256 and takes `F b` to mean that a successful scan of the list starting with byte `b` preserves all its bytes.
+
+```sigmal
+{{#include ../../examples/c-string-proof.sigmal:67:74}}
+```
+
+For zero, the scan returns an empty string and the untouched tail. Encoding that string puts the zero back. For a nonzero byte, `extend` uses the induction hypothesis for the tail and prepends the same byte to each side of the equality. [Running the decoder](../running-compiler.md#reading-a-terminated-c-string)
+
 ### Returning a tail at a refined index
 
 The following source function uses both disjointness of constructors and injectivity of successor. Its result mentions the caller's `n`.

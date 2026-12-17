@@ -411,6 +411,7 @@ impl<'a> Call<'a> {
             return Ok(true);
         }
         use Node::*;
+        let (a, b) = k.constructor_forms(a, b)?;
         match (k.get(a).clone(), k.get(b).clone()) {
             (Sort(x), Sort(y)) | (Next(x), Next(y)) => self.constrain(k, env, x, y, d),
             (Next(x), Natural(n)) | (Natural(n), Next(x)) if !matches!(n, Nat::Small(0)) => {
@@ -518,9 +519,9 @@ fn candidate_type(
         }
         Node::LocalSymbol => SYM,
         Node::Literal(ref l) => match l {
-            Literal::Bytes(_) => k.byte_string_type()?,
+            Literal::Bytes(_) => k.byte_profile()?.byte_string,
             Literal::Text(_) => TEXT,
-            Literal::CString(_) => C_STRING,
+            Literal::CString(_) => k.byte_profile()?.c_string,
         },
         Node::Sort(n) => {
             if candidate_type(k, env, n, local, d)? != Some(NAT) {

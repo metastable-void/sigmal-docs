@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn crcUpdate(data: *const u8, len: usize, previous: u32) -> u32;
     fn byteDigest(data: *const u8, len: usize, factor: u32, seed: u32) -> u32;
     fn chooseByte(flag: u32) -> u32;
+    fn cStringStatus(data: *const u8, len: usize) -> u32;
     fn readWordAt(index: u32, x: u32, y: u32, fallback: u32) -> u32;
     fn shiftWord(op: u32, x: u32, n: u32) -> u32;
 }
@@ -171,6 +172,38 @@ fn joins() {
     }
 }
 
+fn c_strings() {
+    let bytes = b"A\0B\0\xff\0\0\x80";
+    for start in 0..=bytes.len() {
+        for end in start..=bytes.len() {
+            let data = &bytes[start..end];
+            let expected = if core::ffi::CStr::from_bytes_with_nul(data).is_ok() {
+                1
+            } else if data.contains(&0) {
+                2
+            } else {
+                0
+            };
+            let ptr = if data.is_empty() {
+                core::ptr::null()
+            } else {
+                data.as_ptr()
+            };
+            assert_eq!(
+                unsafe { cStringStatus(ptr, data.len()) },
+                expected,
+                "{start}..{end}"
+            );
+            let offset = 65536 - bytes.len() + start;
+            println!(
+                "(assert_return (invoke $terminated \"cStringStatus\" (i32.const {offset}) \
+                (i32.const {})) (i32.const {expected}))",
+                data.len()
+            );
+        }
+    }
+}
+
 fn lookups() {
     for index in [0, 1, 2, 3, 1 << 31, u32::MAX] {
         let first = if index == 0 { 255 } else { 42 };
@@ -190,6 +223,7 @@ fn lookups() {
 }
 
 fn main() {
+    c_strings();
     lookups();
     joins();
     chunks();

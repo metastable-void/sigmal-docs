@@ -567,26 +567,23 @@ At the source boundary, the literal decoder supplies the payload bytes after pro
 
 Replaying `FF` as a complete C string fails because the required final zero is missing. Replaying `FF 00 00` fails because the first zero has a byte after it. Appending a missing terminator or dropping bytes after the first zero would accept malformed interfaces. Each sequence is a valid `ByteString`, whose carrier preserves every supplied byte.
 
-A profile can select the type returned by this compile unit as its `CString` carrier. The unit uses the library’s [bounded natural numbers](../collections.md#indexing-a-vector-with-a-bounded-natural).
+The reference compiler checks this [nominal declaration](../../examples/sequence-types.sigmal) with the same [bounded natural numbers](../collections.md#indexing-a-vector-with-a-bounded-natural) that it uses for byte strings.
 
 ```sigmal
-CString = #@{} { End; More : Fin 255 -> CString -> CString; };
-CString
+{{#include ../../examples/sequence-types.sigmal:12:12}}
 ```
 
 `End` encodes the single byte `00`. `More i tail` stores the first payload byte minus one. It prepends the octet `Fin.Next 255 i` to the encoding of `tail`. The 255 possible indices encode bytes `01` through `FF`. Only `End` supplies a zero, even when a caller constructs the value directly.
 
-With this profile and the ordinary `Fin` and `Eq` bindings in scope, a client can check the order of two different bytes by reflexivity.
+With the ordinary `Fin` and `Eq` bindings in scope, a [client](../../examples/c-string-proof.sigmal) can check the order of two different bytes by reflexivity.
 
 ```sigmal
-C = .std.core.prelude.CString;
-one = C.More (Fin.First 254) C.End;
-pair = C.More (Fin.Next 254 (Fin.First 253)) one;
-proof : Eq C c"\x02\x01" pair = Eq.Refl C pair;
-proof
+{{#include ../../examples/c-string-proof.sigmal:24:27}}
 ```
 
 `Fin.First 254` represents zero at bound 255, so `one` encodes as `01 00`. The outer `More` stores index one, giving `02 01 00` for `pair`. The proof uses the profile’s designated carrier through the prelude. Copying its declaration into another logical unit gives the copy a different nominal identity. [Identity of standard types](../compile-units.md#identity-of-standard-structs-and-enums)
+
+The compiler keeps source literals compact until a match or constructor comparison needs the expansion. For each nonzero byte, it reuses the argument `i` of the last `Fin.Next 255 i` in the [byte expansion](#replaying-text-and-byte-strings). Starting with `End`, it adds one `More` for each payload byte in reverse order. The [Sigmal decoder and proofs](../running-compiler.md#reading-a-terminated-c-string) exercise the same rule on ordinary byte strings.
 
 An implementation can append one zero to the source payload and run the interface decoder. This gives exactly the source decoder’s result, including rejection. Replaying the encoding of any constructed string recovers that string, and re-encoding any successful replay recovers the supplied bytes in order. At a foreign boundary the caller can ask for the first terminated string in a larger readable buffer. Requiring that scan to consume the entire buffer recovers the interface replay rule. [Checked equations and round trips](../../examples/CStringLiteral.agda) · [Bounded foreign buffer](../ffi.md#reading-a-c-string-from-a-bounded-buffer)
 

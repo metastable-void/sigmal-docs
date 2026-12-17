@@ -233,22 +233,21 @@ pub const BOOL: Id = 7;
 pub const NAT: Id = 11;
 pub const SYM: Id = 12;
 pub const TEXT: Id = 13;
-pub const C_STRING: Id = 14;
-pub const TEXT_SYM: Id = 15;
-pub const NAT_SYM: Id = 16;
-pub const BYTES_SYM: Id = 17;
-pub const U8: Id = 18;
-pub const BYTES: Id = 19;
-pub const MEMORY: Id = 20;
-pub const FOLD_BYTES: Id = 21;
-pub const FLOAT32: Id = 22;
-pub const FLOAT64: Id = 23;
-pub const U64: Id = 24;
-pub const U16: Id = 25;
-pub const I8: Id = 26;
-pub const I16: Id = 27;
-pub const I32: Id = 28;
-pub const I64: Id = 29;
+pub const TEXT_SYM: Id = 14;
+pub const NAT_SYM: Id = 15;
+pub const BYTES_SYM: Id = 16;
+pub const U8: Id = 17;
+pub const BYTES: Id = 18;
+pub const MEMORY: Id = 19;
+pub const FOLD_BYTES: Id = 20;
+pub const FLOAT32: Id = 21;
+pub const FLOAT64: Id = 22;
+pub const U64: Id = 23;
+pub const U16: Id = 24;
+pub const I8: Id = 25;
+pub const I16: Id = 26;
+pub const I32: Id = 27;
+pub const I64: Id = 28;
 
 // Constructor slots follow the same sorted key order as user families.
 const NAT_SUCCESSOR: usize = 0;
@@ -320,8 +319,8 @@ impl Kernel {
         })))?;
         assert_eq!(nat, NAT);
         for id in [
-            SYM, TEXT, C_STRING, TEXT_SYM, NAT_SYM, BYTES_SYM, U8, BYTES, MEMORY, FOLD_BYTES,
-            FLOAT32, FLOAT64, U64, U16, I8, I16, I32, I64,
+            SYM, TEXT, TEXT_SYM, NAT_SYM, BYTES_SYM, U8, BYTES, MEMORY, FOLD_BYTES, FLOAT32,
+            FLOAT64, U64, U16, I8, I16, I32, I64,
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
@@ -332,10 +331,10 @@ impl Kernel {
     pub fn primitive_type(&mut self, value: Id) -> Result<Id> {
         match value {
             _ if word_type(value).is_some() => Ok(TYPE),
-            FLOAT32 | FLOAT64 | BYTES | SYM | TEXT | C_STRING => Ok(TYPE),
+            FLOAT32 | FLOAT64 | BYTES | SYM | TEXT => Ok(TYPE),
             TEXT_SYM => self.arrows(&[TEXT], SYM),
             NAT_SYM => self.arrows(&[NAT], SYM),
-            BYTES_SYM => self.arrows(&[self.byte_string_type()?], SYM),
+            BYTES_SYM => self.arrows(&[self.byte_profile()?.byte_string], SYM),
             MEMORY => self.arrows(&[TYPE], TYPE),
             FOLD_BYTES => {
                 let step = self.arrows(&[U32, U8], U32)?;
@@ -1306,12 +1305,7 @@ impl Kernel {
                 let d = depth + 1;
                 let a = self.unfold_gcd(left, d)?;
                 let b = self.unfold_gcd(right, d)?;
-                // A compact literal can also be spelled with ByteString.Wrap.
-                let (a, b) = match (self.get(a), self.get(b)) {
-                    (Node::Literal(Literal::Bytes(_)), Node::App(..)) => (self.expand_bytes(a)?, b),
-                    (Node::App(..), Node::Literal(Literal::Bytes(_))) => (a, self.expand_bytes(b)?),
-                    _ => (a, b),
-                };
+                let (a, b) = self.constructor_forms(a, b)?;
                 // Structural descent uses the worklist. Unfolding code
                 // still consumes depth even if it exposes another match.
                 let level = if (a, b) == (left, right) { depth } else { d };

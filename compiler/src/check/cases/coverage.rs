@@ -269,7 +269,7 @@ impl Indices {
                     k.get(pair.b),
                     Node::Natural(_)
                         | Node::Constructor(BOOL, _)
-                        | Node::Literal(Literal::Bytes(_))
+                        | Node::Literal(Literal::Bytes(_) | Literal::CString(_))
                 )
             {
                 continue;

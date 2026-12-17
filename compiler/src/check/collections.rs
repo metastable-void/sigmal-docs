@@ -14,12 +14,12 @@ fn standard_scope() -> Env {
 }
 
 impl Checker<'_> {
-    // The prelude needs these three declarations, but no collection algorithms.
-    pub(super) fn byte_string_type(&mut self) -> Result<Id> {
+    // Both string types use the same Fin as the collection algorithms.
+    pub(super) fn byte_profile(&mut self) -> Result<&ByteProfile> {
         if self.sequences.is_none() {
             self.sequences = Some(self.check_sequences().map_err(numeral::profile_error)?);
         }
-        self.kernel.byte_string_type()
+        self.kernel.byte_profile()
     }
 
     fn check_sequences(&mut self) -> Result<Item> {
@@ -33,6 +33,16 @@ impl Checker<'_> {
         let first = self.field(fin, &"First".into())?;
         let next = self.field(fin, &"Next".into())?;
         let list = self.field(types, &"List".into())?;
+        let c = self.field(types, &"CString".into())?;
+        let end = self.field(c, &"End".into())?;
+        let more = self.field(c, &"More".into())?;
+        // Checking End alone cannot detect a wrong bound on More.
+        let bound = self.kernel.natural(Nat::Small(255))?;
+        let index = self.kernel.apply(fin.value, bound, 0)?;
+        let signature = self.kernel.arrows(&[index, c.value], c.value)?;
+        if !self.kernel.equal(end.ty, c.value, 0)? || !self.kernel.equal(more.ty, signature, 0)? {
+            return Err(Diagnostic::new(0..0, "invalid CString constructors"));
+        }
         let n = self.kernel.natural(Nat::Small(256))?;
         let octet = self.kernel.apply(fin.value, n, 0)?;
         let cells = Item {
@@ -41,14 +51,18 @@ impl Checker<'_> {
         };
         let nil = self.field(cells, &"Nil".into())?;
         let cons = self.field(cells, &"Cons".into())?;
-        self.kernel.bytes = Some(ByteProfile::new(
-            string.value,
-            wrap.value,
-            nil.value,
-            cons.value,
-            first.value,
-            next.value,
-        ));
+        self.kernel.bytes = Some(ByteProfile {
+            byte_string: string.value,
+            c_string: c.value,
+            end: end.value,
+            more: more.value,
+            wrap: wrap.value,
+            nil: nil.value,
+            cons: cons.value,
+            first: first.value,
+            next: next.value,
+            cache: Default::default(),
+        });
         Ok(types)
     }
 
@@ -83,7 +97,7 @@ impl Checker<'_> {
         let nil = self.kernel.apply(nil.value, U8, 0)?;
         let cons = self.kernel.apply(cons.value, U8, 0)?;
         let family = self.kernel.apply(vector.value, U8, 0)?;
-        let string = self.kernel.byte_string_type()?;
+        let string = self.kernel.byte_profile()?.byte_string;
         if !matches!(self.kernel.get(length.ty),
             Node::Pi { domain, result: NAT, .. } if *domain == string)
         {

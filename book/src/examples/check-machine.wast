@@ -1,4 +1,4 @@
-;; The harness registers the linked modules as "ram", "device", "visit", "reader" and "shifts".
+;; The harness registers each linked module under its test name.
 (module $caller
   (import "ram" "store_delta" (func $delta (param i32 i32) (result i32)))
   (import "ram" "memory" (memory 1))
@@ -65,6 +65,11 @@
 (module
   (import "digest" "memory" (memory 1 1))
   (data (i32.const 65529) "\00\80\ff\01\02\03\04"))
+
+;; The C string tests read each subrange, including an empty one at 65536.
+(module
+  (import "terminated" "memory" (memory 1 1))
+  (data (i32.const 65528) "A\00B\00\ff\00\00\80"))
 
 ;; Put the last byte of the test buffer at the end of linear memory.
 (module $patcher

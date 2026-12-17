@@ -124,6 +124,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("addTwo", example!("map-add-two")),
         ("io", example!("write-types")),
         ("writes", example!("short-writes")),
+        ("wire", example!("c-string")),
     ];
     let mut compiler = Compiler::new();
     for &(key, source) in units {
@@ -194,12 +195,15 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         compiler.check(example!("byte-tag")).unwrap().as_nat(),
         Some(42)
     );
+    compiler.check(example!("c-string-proof")).unwrap();
+    let decoded = compiler.check(example!("c-string-choice")).unwrap();
     let choose = compiler.check(example!("byte-choice")).unwrap();
     for target in [Target::Wasm32, Target::X86_64] {
         if target.require_backend().is_err() {
             continue;
         }
-        let image = choose.link("chooseByte", 1, target).unwrap();
+        let image = decoded.link("chooseByte", 1, target).unwrap();
+        assert_eq!(image, choose.link("chooseByte", 1, target).unwrap());
         if target == Target::X86_64 {
             unsafe { native::choose_byte(&image) };
             write(0x562, &image);
@@ -208,6 +212,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
     }
     write(0xe9, b"Byte string proofs checked and chooseByte linked\n");
+    write(
+        0xe9,
+        b"C string round trips proved and chooseByte matched\n",
+    );
     let read_at = compiler.check(example!("vector-read-word")).unwrap();
     if Target::X86_64.require_backend().is_ok() {
         let image = read_at.link("readWordAt", 4, Target::X86_64).unwrap();
@@ -707,6 +715,20 @@ fn checksum(compiler: &Compiler, target: Target, tag: i32) {
         },
         &incremental,
     );
+    let status = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/c-string-status.sigmal"
+        ))
+        .unwrap()
+        .link_byte_fold("cStringStatus", target)
+        .unwrap();
+    if target == Target::X86_64 {
+        unsafe { native::c_string_status(&status) };
+        write(0xe9, b"Native cStringStatus checked all 65536 byte pairs\n");
+        write(0x564, &status);
+    } else {
+        write(0x565, &status);
+    }
     let digest = include_bytes!("../../../book/src/examples/byte-digest.sigmal");
     let selected = Export::new("byteDigest", 2)
         .link_byte_fold(&compiler.check(digest).unwrap(), target)

@@ -1,0 +1,17 @@
+&{ bytes; list; } = .std.core;
+&{ U8; U32; widen; eqWord; } = .machine;
+&{ replay; encode; } = .wire;
+
+\ (flag : U32) -> U32 = {
+    input = ^ eqWord flag 0 {
+        True => b"\xff\0";
+        False => b"A\0B\0";
+    };
+    ^ replay input {
+        None => 42;
+        Some(s) => ^ list.head U8 (list.fromVec U8 _ (bytes.toVec (encode s))) {
+            None => 0;
+            Some(x) => widen x;
+        };
+    }
+}

@@ -1,0 +1,7 @@
+&{ Bytes; M; U8; U32; eqWord; foldBytes; widen; } = .machine;
+:: 0 means no zero seen, 1 a final zero, 2 extra bytes after a zero.
+step = \ (state : U32) (byte : U8) -> U32 = ^ eqWord state 0 {
+    True => ^ eqWord (widen byte) 0 { True => 1; False => 0; };
+    False => 2;
+};
+\ (input : Bytes) -> M U32 = foldBytes step 0 input

@@ -1,0 +1,83 @@
+&{ Nat; Unit; unit; CString; ByteString; Fin; List; Option; } = .std.core;
+&{ Split; scan; replay; prefix; encode; found; finish; prepend; } = .wire;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+cong = \ (A : $ { 0 }) (B : $ { 0 }) (f : A -> B)
+    (x : A) (y : A) (e : Eq A x y) -> Eq B (f x) (f y) =
+    ^ e : (\ (z : A) (_ : Eq A x z) -> $ { 0 } = Eq B (f x) (f z)) {
+        Refl => Eq.Refl B (f x);
+    };
+
+Octet = Fin 256;
+pack = \ (xs : List Octet) -> ByteString = &{ octets = xs; };
+ScanResult = Option Split;
+roundTrip = \ (xs : List Octet) (s : CString) ->
+    Eq ScanResult (scan (prefix (pack xs) s)) (found s (pack xs)) = ^ s {
+    End => Eq.Refl ScanResult (found CString.End (pack xs));
+    More(i, tail) => cong ScanResult ScanResult (prepend i)
+        (scan (prefix (pack xs) tail)) (found tail (pack xs)) (roundTrip xs tail);
+};
+exact = \ (s : CString) ->
+    Eq (Option CString) (replay (encode s)) (Option.Some CString s) =
+    cong ScanResult (Option CString) finish
+        (scan (encode s)) (found s b"") (roundTrip (List.Nil Octet) s);
+
+C = .std.core.prelude.CString;
+one = C.More (Fin.First 254) C.End;
+pair = C.More (Fin.Next 254 (Fin.First 253)) one;
+proof : Eq C c"\x02\x01" pair = Eq.Refl C pair;
+split : Eq ScanResult (scan b"A\0B\0") (found c"A" b"B\0") =
+    Eq.Refl ScanResult (found c"A" b"B\0");
+extra : Eq (Option C) (replay b"A\0B\0") (Option.None C) =
+    Eq.Refl (Option C) (Option.None C);
+
+:: A successful scan accounts for every octet, including the suffix.
+Octets = List Octet;
+add = List.Cons Octet;
+next = Fin.Next 255;
+Correct = \ (xs : Octets) (r : ScanResult) -> $ { 0 } = ^ r {
+    None => Unit;
+    Some(p) => Eq Octets (prefix p.rest p.value).octets xs;
+};
+extend = \ (i : Fin 255) (xs : Octets) (r : ScanResult) ->
+    Correct xs r -> Correct (add (next i) xs) (prepend i r) =
+    ^ r : (\ (q : ScanResult) -> $ { 0 } =
+        Correct xs q -> Correct (add (next i) xs) (prepend i q)) {
+        None => \ (_ : Unit) -> Unit = unit;
+        Some(p) => {
+            ys = (prefix p.rest p.value).octets;
+            cong Octets Octets (add (next i)) ys xs
+        };
+    };
+law = \ (xs : Octets) -> $ { 0 } = Correct xs (scan (pack xs));
+
+:: Choose a proof for First or for Next at a positive bound.
+Cases = \ (n : Nat) -> Fin n -> $ { 1 } =
+    ^ n : (\ (k : Nat) -> $ { 2 } = Fin k -> $ { 1 }) {
+        Zero => \ (_ : Fin 0) -> $ { 1 } = $ { 0 };
+        S(k) => \ (b : Fin (Nat.S k)) -> $ { 1 } =
+            \ (F : Fin (Nat.S k) -> $ { 0 }) ->
+                F (Fin.First k) -> (\ (i : Fin k) -> F (Fin.Next k i)) -> F b;
+    };
+cases = \ (n : Nat) (b : Fin n) -> Cases n b = ^ b : Cases {
+    First(k) => \ (F : Fin (Nat.S k) -> $ { 0 }) (f : F (Fin.First k))
+        (_ : \ (i : Fin k) -> F (Fin.Next k i)) -> F (Fin.First k) = f;
+    Next(k, i) => \ (F : Fin (Nat.S k) -> $ { 0 }) (_ : F (Fin.First k))
+        (g : \ (j : Fin k) -> F (Fin.Next k j)) -> F (Fin.Next k i) = g i;
+};
+step = \ (xs : Octets) (ih : law xs) (b : Octet) -> law (add b xs) =
+    cases 256 b (\ (x : Octet) -> $ { 0 } = law (add x xs))
+        (Eq.Refl Octets (add (Fin.First 255) xs))
+        (\ (i : Fin 255) -> law (add (next i) xs) = extend i xs (scan (pack xs)) ih);
+reconstruct = \ (xs : Octets) -> law xs = ^ xs {
+    Nil => unit;
+    Cons(b, tail) => step tail (reconstruct tail) b;
+};
+
+&{
+    roundTrip = roundTrip;
+    exact = exact;
+    reconstruct = reconstruct;
+    pair = proof;
+    split = split;
+    extra = extra;
+}

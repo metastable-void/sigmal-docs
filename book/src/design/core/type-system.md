@@ -26,6 +26,8 @@ The argument can also determine an expression whose value is still unknown. Supp
 
 A constructor payload may need an expected type. For example, suppose `At` takes a `ByteString` index and `read` expects `(s : ByteString)` followed by `At s`. Both `read _ (At.Key b"\0")` and `read _ (At.Key (ByteString.Wrap (&{ octets = b"\0".octets; })))` determine the same index. The checker uses the constructor declaration that checked the payload. It still checks the scope of every free variable in the application. A field whose value depends on a fresh comparison binder cannot escape the comparison.
 
+A [C string literal](kernel-literals.md#the-terminator-in-a-c-string) can also determine part of an index. This time let `At` take a `CString` index. Suppose `read` expects `(i : Fin 255)`, `(t : CString)` and a value of type `At (CString.More i t)`. In `read _ _ (At.Key c"\xffA")` the first byte determines index 254 and the tail is `c"A"`. Both solutions take precedence over defaults. With `c""` the constructor is `End`, so no arguments to `More` can satisfy the constraint.
+
 Now suppose `pairs` takes `(n : Nat)` followed by `(xs : Vec Nat (double n))`, and `six : Vec Nat 6`. Let `double` recurse on its input, with `double 0` reducing to `0` and `double (S k)` reducing to `S (S (double k))`. In `pairs _ six`, reduction of `double n` needs to know the constructor of `n`. If nothing else determines `n` and there is no `Nat` default, the checker reports the unresolved argument. Both `pairs 3 six` and `pairs _ six` with `_ (Nat) = 3;` pass because `double 3` reduces to `6`. With `_ (Nat) = 2;` the latter call fails because `double 2` reduces to `4`.
 
 ### Functions over finite universe levels

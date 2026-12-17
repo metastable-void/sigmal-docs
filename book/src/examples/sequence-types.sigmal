@@ -9,5 +9,6 @@ List = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
     Cons(x : A)(xs : List A);
 };
 ByteString = &@{} { octets : List (Fin 256); };
+CString = #@{} { End; More : Fin 255 -> CString -> CString; };
 
-&{ Fin = Fin; List = List; ByteString = ByteString; }
+&{ Fin = Fin; List = List; ByteString = ByteString; CString = CString; }

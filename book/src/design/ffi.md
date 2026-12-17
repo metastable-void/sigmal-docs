@@ -29,6 +29,8 @@ To read the first C string, scan the reported range up to its first zero. To rec
 | `FF 00` | `c"\xff"`, empty remainder | Accept |
 | `41 00 42 00` | `c"A"`, followed by `42 00` | Reject |
 
+The [Sigmal example](running-compiler.md#reading-a-terminated-c-string) implements both operations on an immutable byte string. It proves that a successful scan preserves all the input bytes when the caller keeps the suffix. A [separate fold](running-compiler.md#checking-the-terminator-in-a-borrowed-slice) checks the terminator directly in borrowed memory. Its result distinguishes a missing terminator from trailing bytes.
+
 In the [Agda value model](../examples/CStringLiteral.agda), scanning an encoded string followed by any suffix recovers both. Conversely, encoding a successful result and appending its suffix reconstructs the input. The scan fails exactly when the input contains no zero. Requiring an empty suffix gives the same result as checked literal replay for every input.
 
 A binding must interpret the count according to the actual foreign function. For example, C’s `snprintf` returns the payload length it would have written with sufficient capacity. The count excludes the final terminator. A negative return reports failure. To receive the complete output, require a nonnegative return smaller than the capacity, then take that many bytes plus the terminator. Formatting the three octets `41 00 42` into two bytes leaves `41 00` and returns 3. A scan alone would accept `c"A"` and lose the truncation. With capacity four the same call writes all four bytes in the last table row. [C11 draft, §7.21.6.5](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=343)

@@ -237,6 +237,21 @@ pub unsafe fn update(elf: &[u8]) {
     }
 }
 
+pub unsafe fn c_string_status(elf: &[u8]) {
+    type Status = unsafe extern "C" fn(*const u8, usize) -> u32;
+    let status: Status = unsafe { transmute(runtime::install(20, code(elf, b"cStringStatus\0"))) };
+    assert_eq!(unsafe { status(core::ptr::null(), 0) }, 0);
+    for bits in 0..=u16::MAX {
+        let data = bits.to_le_bytes();
+        let expected = match data {
+            [0, _] => 2,
+            [_, 0] => 1,
+            _ => 0,
+        };
+        assert_eq!(unsafe { status(data.as_ptr(), data.len()) }, expected);
+    }
+}
+
 pub unsafe fn choose_byte(elf: &[u8]) {
     type Choose = unsafe extern "C" fn(u32) -> u32;
     let choose: Choose = unsafe { transmute(runtime::install(19, code(elf, b"chooseByte\0"))) };
