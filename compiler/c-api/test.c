@@ -298,6 +298,10 @@ int main(void) {
     assert(sigmal_compile(B(".absent"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_INPUT_MISSING);
     assert(sigmal_compile(B("x = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
     assert(sigmal_compile(B("x : .std.core.Int = 1.5; x"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
+    r.has_ir = 0;
+    assert(sigmal_compile(B(".machine.toBits 5.9e-44"), 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);
+    assert(r.has_ir);
+    assert(sigmal_compile(B("x : .machine.Float64 = 1e309; x"), 0, 0, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(sigmal_compile(B("1e-39"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
     assert(sigmal_compile(B("1e-9999999999999999999999"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_CHECK_INCOMPLETE);
     r.has_ir = 0;

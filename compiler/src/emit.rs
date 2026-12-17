@@ -3,8 +3,8 @@
 use crate::{
     Checked, Diagnostic, Result, Target,
     kernel::{
-        BOOL, BYTES, FOLD_BYTES, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op, U8, U32, WIDEN,
-        bool_index,
+        BOOL, BYTES, FLOAT32, FOLD_BYTES, FROM_BITS, Id, Item, Kernel, LOW_BYTE, MEMORY, Node, Op,
+        TO_BITS, U8, U32, WIDEN, bool_index,
     },
 };
 use alloc::{
@@ -162,6 +162,16 @@ fn emit_value(
                 }
                 Node::Word(n) if ty == U32 => n.to_string(),
                 Node::Byte(n) if ty == U8 => n.to_string(),
+                // Keep binary32 in an i32 through selects and both bit views.
+                Node::Float32(n) if ty == FLOAT32 => n.to_string(),
+                Node::App(TO_BITS, x) if ty == U32 => {
+                    stack.extend([(slot, ty, Alias(x, None)), ((scope, x), FLOAT32, Visit)]);
+                    continue;
+                }
+                Node::App(FROM_BITS, x) if ty == FLOAT32 => {
+                    stack.extend([(slot, ty, Alias(x, None)), ((scope, x), U32, Visit)]);
+                    continue;
+                }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(false) => {
                     "false".into()
                 }
@@ -268,7 +278,7 @@ fn emit_value(
                 let ty = match ty {
                     BOOL => "i1",
                     U8 => "i8",
-                    U32 => "i32",
+                    U32 | FLOAT32 => "i32",
                     _ => unreachable!(),
                 };
                 let reg = register();
@@ -383,9 +393,9 @@ impl Choice {
             }
             k.step(0)?;
             match *k.get(id) {
-                Node::Var | Node::Word(_) | Node::Byte(_) => {}
+                Node::Var | Node::Word(_) | Node::Byte(_) | Node::Float32(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),
-                Node::App(WIDEN | LOW_BYTE, x) => work.push(x),
+                Node::App(WIDEN | LOW_BYTE | FROM_BITS | TO_BITS, x) => work.push(x),
                 _ => return Ok(Some(id)),
             }
         }

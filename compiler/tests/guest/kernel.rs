@@ -674,6 +674,18 @@ pub extern "C" fn main() -> i32 {
             "../../../book/src/examples/read-packet.sigmal"
         ))
         .unwrap();
+    let floats = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/float-literals.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        compiler
+            .check(b"x : .machine.Float64 = 3e-324; x")
+            .unwrap()
+            .as_f64_bits(),
+        Some(1)
+    );
     for (target, port) in [(Target::Wasm32, 0xe8), (Target::X86_64, 0xe7)] {
         let bytes = stacked.link("addTwo", 1, target).unwrap();
         assert_eq!(bytes, mapped.link("addTwo", 1, target).unwrap());
@@ -707,6 +719,18 @@ pub extern "C" fn main() -> i32 {
             write(0xeb, &reader);
         }
         write(port, &bytes);
+        let abs = floats.link("absBits", 1, target).unwrap();
+        if target == Target::X86_64 {
+            // This trusted leaf takes and returns one U32.
+            unsafe { native::abs_bits(&abs) };
+            write(
+                0xe9,
+                b"Native absBits cleared signs and preserved NaN payloads\n",
+            );
+            write(0x552, &abs);
+        } else {
+            write(0x553, &abs);
+        }
         external(&compiler, target, tag);
         transfer(&compiler, target, tag);
         machine(&compiler, target, tag);

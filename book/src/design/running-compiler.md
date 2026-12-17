@@ -392,6 +392,26 @@ The checker stores small naturals inline and shares the bytes of larger values. 
 
 For a closed natural, Rust’s `Checked::nat_le_bytes()` returns its shortest unsigned little-endian encoding. Zero gives `Some(vec![])`. A result of another type gives `None`. The convenience method `as_nat()` returns `Some(n)` only for naturals that fit in a `u128`.
 
+## Rounding a literal to a floating-point format
+
+Give a numeral an expected type to choose its format. For example, `x : .machine.Float64 = 0.1;` rounds one tenth to binary64. Written alone, `0.1` still gives the exact rational 1/10. The prototype supplies `Float32` and `Float64` in `.machine`. Neither name comes from `.std.core.prelude`.
+
+The [example](../examples/float-literals.sigmal) checks two decimal spellings that differ only in the last digit. The first is exactly halfway between 1 and the next binary32 value. The second rounds up. Rounding to binary64 first would lose the difference.
+
+```sigmal
+{{#include ../examples/float-literals.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir absBits 1 < book/src/examples/float-literals.sigmal
+```
+
+The proofs disappear during checking. The exported function takes and returns a `U32`. Its body clears the sign bit with one integer `and`. For instance, `0xff80_1234` becomes `0x7f80_1234`, preserving the NaN payload. The prototype’s `toBits` and `fromBits` expose the two views of a binary32 value. The checker compares the [format and every bit](core/kernel-literals.md#floating-point-conversion), so positive and negative zero remain distinct.
+
+Rust callers can read a closed result with `Checked::as_f32_bits()` or `Checked::as_f64_bits()`. Each returns `None` for a different type. At binary64, `3e-324` gives `Some(1)`, the smallest positive subnormal, and `1e-324` gives `Some(0)`. A literal that rounds to infinity, such as `1e309`, fails at its source span. The [rounding tests](core/decimal-rounding.md#rounding-at-the-limits-of-a-format) cover both formats.
+
+The compiler currently supports binary64 only during checking. Floating-point arithmetic and direct floating-point arguments and results at the export boundary remain open.
+
 ## Folding a vector of runtime arguments
 
 The [two-word example](../examples/fold-digits.sigmal) builds a vector of length two and combines its entries from left to right. It imports the [left fold](../examples/fold-left.sigmal) and the [vector family](../examples/vector-family.sigmal) as separate compile units.
@@ -1338,7 +1358,9 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls eleven x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel calls twelve x86-64 functions it compiles during the run. It checks the stack equations and the [entry proofs and repeated-index reader](#checking-several-indices-together). It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+
+The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change.
 
 For the [RAM and callback examples](#passing-ram-and-callbacks-to-a-function), the kernel checks the pure model and supplies the actual memory and function pointers. It calls `store_delta` on adjacent and overlapping views and observes differences of 0 and 25. It then passes a Rust callback and cursor to `read_second`. The function returns 42 and leaves the cursor at 2. The guest’s C interface also relinks the saved callback entry on both targets.
 
@@ -1366,7 +1388,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 30 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 32 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest sends the stack implementation and the CLI uses the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting the verified image again
 
@@ -1409,8 +1431,8 @@ These limits describe this implementation. The [language specification](index.md
 | Keys | Record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc` and `wfRec` alongside [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). Opening `.std.core.prelude` leaves `Acc` and `wfRec` qualified. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
-| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. |
-| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. Arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
+| Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int`, `U8` or `U32`. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
+| Machine operations | The `.machine` record supplies `U8`, `U32`, `widen`, `lowByte`, `wrapAdd`, `wrapSub`, `wrapMul`, `bitAnd`, `bitOr`, `bitXor`, [`shiftLeft` and `shiftRight`](#shifting-a-word), `eqWord` and `ltWord`. It also supplies `Float32`, `Float64` and the binary32 conversions `toBits` and `fromBits`. Word arithmetic wraps modulo 2³². `widen` preserves the byte value. `lowByte` explicitly [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a word. Runtime matches on standard `Bool` can select `U8`, `U32`, `Float32` or `Bool` results, including those obtained by [using a selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function taking up to 64 `U32` arguments and returning `U32`, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 

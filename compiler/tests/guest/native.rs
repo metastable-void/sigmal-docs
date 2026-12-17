@@ -71,6 +71,15 @@ pub unsafe fn check(add: &[u8], packet: &[u8]) {
     }
 }
 
+pub unsafe fn abs_bits(elf: &[u8]) {
+    type Unary = unsafe extern "C" fn(u32) -> u32;
+    let abs: Unary = unsafe { transmute(runtime::install(11, code(elf, b"absBits\0"))) };
+    for bits in [0, 1, 0x3f80_0000, 0x7f80_0000, 0x7f80_1234, 0x7fc0_5678] {
+        assert_eq!(unsafe { abs(bits) }, bits);
+        assert_eq!(unsafe { abs(bits | 0x8000_0000) }, bits);
+    }
+}
+
 pub unsafe fn checksum(elf: &[u8]) {
     type Sum = unsafe extern "C" fn(*const u8, usize) -> u32;
     let sum: Sum = unsafe { transmute(runtime::install(2, code(elf, b"checksum\0"))) };

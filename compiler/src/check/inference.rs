@@ -483,6 +483,8 @@ fn candidate_type(
         }
         Node::Byte(_) => U8,
         Node::Word(_) => U32,
+        Node::Float32(_) => FLOAT32,
+        Node::Float64(_) => FLOAT64,
         Node::U32 | Node::Atom => k.primitive_type(term)?,
         Node::Builtin(op) => k.arrows(&[U32, U32], op.result())?,
         Node::LocalSymbol => SYM,

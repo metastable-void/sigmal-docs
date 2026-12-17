@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod float;
 use super::*;
 
 const EUCLID: &[u8] = include_bytes!("../../../book/src/examples/bounded-euclid.sigmal");
@@ -60,6 +61,13 @@ impl Checker<'_> {
             None if decimal(text) => self.ensure_numbers()?.1,
             None => NAT,
         };
+        if matches!(ty, FLOAT32 | FLOAT64) {
+            let value = Numeral::parse(text).float(self.kernel, ty)?;
+            return Ok(Item {
+                value: self.kernel.put(value)?,
+                ty,
+            });
+        }
         let rational = match (self.int, self.rat) {
             _ if matches!(ty, NAT | U8 | U32) => None,
             (Some(int), _) if self.kernel.equal(int, ty, 0)? => None,

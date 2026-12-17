@@ -158,6 +158,10 @@ impl<'a> Checker<'a> {
             ("foldBytes", FOLD_BYTES),
             ("U32", U32),
             ("U8", U8),
+            ("Float32", FLOAT32),
+            ("Float64", FLOAT64),
+            ("toBits", TO_BITS),
+            ("fromBits", FROM_BITS),
             ("widen", WIDEN),
             ("lowByte", LOW_BYTE),
         ] {

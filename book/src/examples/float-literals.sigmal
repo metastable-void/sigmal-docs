@@ -1,0 +1,13 @@
+&{ Float32; Float64; U32; toBits; fromBits; bitAnd; } = .machine;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+tie : Eq Float32 1.000000059604644775390625 1 = Eq.Refl Float32 1;
+above : Eq U32 (toBits 1.000000059604644775390626) 0x3f80_0001 =
+    Eq.Refl U32 0x3f80_0001;
+tiny : Eq U32 (toBits 5.9e-44) 42 = Eq.Refl U32 42;
+wide : Eq Float64 9007199254740993 9007199254740992 =
+    Eq.Refl Float64 9007199254740992;
+
+abs32 = \ (x : Float32) -> Float32 =
+    fromBits (bitAnd (toBits x) 0x7fff_ffff);
+\ (bits : U32) -> U32 = toBits (abs32 (fromBits bits))

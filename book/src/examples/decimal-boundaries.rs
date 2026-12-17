@@ -194,7 +194,7 @@ impl Format {
         (low != self.limit_bits()).then_some(low)
     }
 
-    fn generate(&self, around_one: bool) {
+    fn generate(&self, around_one: bool, emit: &mut impl FnMut(&str, &str, Option<u64>)) {
         let p = self.precision as i32;
         let normal = 1u64 << (p - 1);
         let one = u64::from(self.bias()) << (p - 1);
@@ -238,9 +238,9 @@ impl Format {
                 }
                 assert_eq!(self.round(&text), expected, "{} {text}", self.name);
 
-                let (bits, width) = match self.precision {
-                    24 => (u64::from(text.parse::<f32>().unwrap().to_bits()), 8),
-                    53 => (text.parse::<f64>().unwrap().to_bits(), 16),
+                let bits = match self.precision {
+                    24 => u64::from(text.parse::<f32>().unwrap().to_bits()),
+                    53 => text.parse::<f64>().unwrap().to_bits(),
                     _ => unreachable!(),
                 };
                 assert_eq!(
@@ -249,12 +249,15 @@ impl Format {
                     "{} {text}",
                     self.name
                 );
-                let answer =
-                    expected.map_or_else(|| "overflow".into(), |b| format!("{b:0width$x}"));
-                println!("{}\t{answer}\t{text}", self.name);
+                emit(self.name, &text, expected);
             }
         }
     }
+}
+
+pub fn cases(around_one: bool, mut emit: impl FnMut(&str, &str, Option<u64>)) {
+    BINARY32.generate(around_one, &mut emit);
+    BINARY64.generate(around_one, &mut emit);
 }
 
 fn main() {
@@ -267,8 +270,11 @@ fn main() {
             std::process::exit(2);
         }
     };
-    BINARY32.generate(around_one);
-    BINARY64.generate(around_one);
+    cases(around_one, |format, text, expected| {
+        let width = if format == "binary32" { 8 } else { 16 };
+        let answer = expected.map_or_else(|| "overflow".into(), |b| format!("{b:0width$x}"));
+        println!("{format}\t{answer}\t{text}");
+    });
 }
 
 #[test]

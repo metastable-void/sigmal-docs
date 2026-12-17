@@ -2,6 +2,8 @@
 
 When a Sigmal literal has an expected binary32 or binary64 type, the frontend must round its exact value once. For example, the exact midpoint `1.000000059604644775390625` rounds to 1 at binary32. Increasing its last digit by one selects the next binary32 value. A frontend can choose the result bits using only integer arithmetic. [Source literal rules](source-literals.md#exact-decimals-and-floating-point-rounding)
 
+The [reference compiler](../running-compiler.md#rounding-a-literal-to-a-floating-point-format) searches the target encodings by comparing integers. For a retained prefix with value *n/d* and a midpoint *m* × 2<sup>*e*</sup>, it compares *n* with *d* × *m* × 2<sup>*e*</sup>. When *e* is negative it shifts *n* left by −*e* instead. The same code runs in the [freestanding Rust kernel](../running-compiler.md#booting-a-rust-kernel-in-qemu).
+
 ## Exponents beyond a machine word
 
 The exponent in `1e18446744073709551616` is 2⁶⁴. It fits the source grammar on a 32-bit or 64-bit host. At expected binary32 or binary64, this literal overflows. The spelling `1e-18446744073709551616` rounds to positive zero at either format. At `Nat` the positive-exponent spelling denotes an integer, and the negative-exponent spelling fails the integrality check. At `Rat` both denote positive, nonzero rationals. Materializing an enormous exact value can exhaust a checker's resources. That outcome is an incomplete check. [Checking a whole number](source-literals.md#checking-a-whole-number)
@@ -56,6 +58,8 @@ At 1 the spacing changes. The predecessor is `1 − 2^(−p)` and the successor 
 | `1 + 3 × 2^(−p)` | `W + 1` | `W + 2` | `W + 2` |
 
 Run `./decimal-boundaries --around-one` to write these 18 additional cases in the same tab-separated format. The fixture checks both groups with the integer search and Rust’s direct parser for the selected floating-point type. Its unit test also visits every finite encoding and every rounding boundary of a small format with three significand bits and three exponent bits. Run it with `rustc --edition=2024 --test decimal-boundaries.rs -o test-rounding` followed by `./test-rounding`. The small format belongs to the fixture. [Rounding fixture](../../examples/decimal-boundaries.rs)
+
+From the repository root, run `cargo test --locked -p sigmal --test floats` to check all 36 generated cases through the compiler. The test supplies a Sigmal type annotation for each numeral and checks the resulting bits or the overflow diagnostic and its source span.
 
 ## How many decimal digits must rounding retain?
 

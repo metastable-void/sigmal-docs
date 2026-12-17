@@ -505,6 +505,22 @@ impl Checked {
         }
     }
 
+    /// The IEEE binary32 bits of a closed Float32 value.
+    pub fn as_f32_bits(&self) -> Option<u32> {
+        match self.kernel.get(self.result.value) {
+            kernel::Node::Float32(bits) => Some(*bits),
+            _ => None,
+        }
+    }
+
+    /// The IEEE binary64 bits of a closed Float64 value.
+    pub fn as_f64_bits(&self) -> Option<u64> {
+        match self.kernel.get(self.result.value) {
+            kernel::Node::Float64(bits) => Some(*bits),
+            _ => None,
+        }
+    }
+
     /// A closed natural that fits in u128. Use [Self::nat_le_bytes] for larger values.
     pub fn as_nat(&self) -> Option<u128> {
         match self.kernel.get(self.result.value) {

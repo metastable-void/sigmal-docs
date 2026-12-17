@@ -99,6 +99,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=patchwasm,path=$work/guest-patch.wasm" -device isa-debugcon,iobase=0x54f,chardev=patchwasm \
     -chardev "file,id=joinelf,path=$work/guest-join.so" -device isa-debugcon,iobase=0x550,chardev=joinelf \
     -chardev "file,id=joinwasm,path=$work/guest-join.wasm" -device isa-debugcon,iobase=0x551,chardev=joinwasm \
+    -chardev "file,id=abself,path=$work/guest-abs.so" -device isa-debugcon,iobase=0x552,chardev=abself \
+    -chardev "file,id=abswasm,path=$work/guest-abs.wasm" -device isa-debugcon,iobase=0x553,chardev=abswasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -142,6 +144,18 @@ grep -Fxq 'Rust and C compiled checksum for Wasm and ELF' "$work/log"
 sh book/src/examples/check-checksum.sh --compiler "$cli" "$work/checksum.wasm" "$work/libchecksum.so"
 grep -Fxq 'Checked the Option proof and linked the two-byte codec' "$work/log"
 check_option "$work/guest-option.so" "$work/guest-option.wasm"
+grep -Fxq 'Native absBits cleared signs and preserved NaN payloads' "$work/log"
+src=book/src/examples/float-literals.sigmal
+"$cli" wasm32 absBits 1 < "$src" > "$work/abs.wasm"
+"$cli" x86_64 absBits 1 < "$src" > "$work/abs.so"
+cmp "$work/abs.wasm" "$work/guest-abs.wasm"
+cmp "$work/abs.so" "$work/guest-abs.so"
+wasm-validate "$work/guest-abs.wasm"
+for bits in 0 1 1065353216 2139095040 2139099700 2143311480; do
+    input=$((bits + 2147483648))
+    result=$(wasm-interp "$work/guest-abs.wasm" -r absBits -a "i32:$input")
+    test "$result" = "absBits(i32:$input) => i32:$bits"
+done
 src=book/src/examples/add-two.sigmal
 "$cli" wasm32 addTwo 1 < "$src" > "$work/reference.wasm"
 "$cli" x86_64 addTwo 1 < "$src" > "$work/reference.so"
@@ -159,13 +173,15 @@ cmp "$work/wasm32.result" "$work/answer.wasm"
 cmp "$work/x86_64.result" "$work/libanswer.so"
 wasm-validate "$work/answer.wasm"
 test "$(wasm-interp "$work/answer.wasm" -r answer)" = 'answer() => i32:42'
-"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -x none "$work/guest-packet.so" -o "$work/observe" <<'EOF'
+"$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -ladd -lanswer -x none "$work/guest-packet.so" "$work/guest-abs.so" -o "$work/observe" <<'EOF'
 #include <stdint.h>
 extern uint32_t addTwo(uint32_t);
 extern uint32_t answer(void);
 extern uint32_t readPacket(uint32_t);
+extern uint32_t absBits(uint32_t);
 int main(void) {
-    return answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1 ||
+    return absBits(0x80000000) != 0 || absBits(0xff801234) != 0x7f801234 ||
+           answer() != 42 || addTwo(40) != 42 || addTwo(UINT32_MAX) != 1 ||
            readPacket(298) != 42 || readPacket(512) != 513 || readPacket(UINT32_MAX) != 0;
 }
 EOF
