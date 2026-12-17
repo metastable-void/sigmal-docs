@@ -1759,7 +1759,7 @@ assert_eq!(unit.as_nat(), Some(1));
 
 The returned `Checked` value also offers `as_u8`, `as_u16`, `as_u32`, `as_u64`, the corresponding [signed accessors](#adding-signed-bytes), [floating-point bit accessors](#rounding-a-literal-to-a-floating-point-format) and `llvm_ir`. With [an embedded backend](#choosing-an-output-target), `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.
 
-For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none`, define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. Use [owned delivery](#keeping-or-borrowing-an-artifact) to keep the compiler’s output allocation after the call.
+For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none` and [UEFI](#calling-the-compiler-from-c-in-uefi), define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. Use [owned delivery](#keeping-or-borrowing-an-artifact) to keep the compiler’s output allocation after the call.
 
 LLD writes directly into the [final Rust buffer](compiler-library.md#returning-a-complete-artifact). The library finds an aligned range inside the allocation, even when a byte vector starts at an odd address. A custom allocator need only provide the alignment it receives. Its hooks can run under the backend lock, so they must never call back into the compiler.
 
@@ -3419,6 +3419,33 @@ test "$status" -eq 85
 ```
 
 The script also checks the signatures of the [Boolean exports](#passing-a-boolean-or-checking-a-word). It boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
+
+## Calling the compiler from C in UEFI
+
+An EFI application can use Sigmal’s checker before it hands control to a kernel. Build the C archive for the firmware target and define `SIGMAL_FREESTANDING` before including `sigmal.h`. The application supplies `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. The library uses Rust’s `core` and `alloc` and needs no Rust startup code.
+
+```sh
+cargo build --locked --offline --release --target x86_64-unknown-uefi -p sigmal-c-api
+```
+
+The [C test application](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/firmware.c) links `target/x86_64-unknown-uefi/release/libsigmal_c_api.a` into its own image. It makes four calls from the firmware entry point.
+
+1. `sigmal_compile` checks `Eq.Refl (Nat.S 41)` and delivers a proof. The receiver copies the bytes before returning.
+2. `sigmal_replay` accepts the proof at `Eq 42 42`.
+3. `sigmal_replay` rejects the same bytes at `Eq 42 43` and reports a diagnostic.
+4. `sigmal_compile` turns `.machine.wrapAdd 2` into LLVM IR for `plusTwo`. The receiver writes the IR to QEMU’s debug port.
+
+The application reuses a 4 MiB arena. It checks the count of outstanding allocations after each call and resets the arena only when the count reaches zero. The proof copy lives outside the arena.
+
+To run the test, install the Rust target `x86_64-unknown-uefi`, a Clang with x86-64 COFF support, `llvm-config`, `llvm-ar`, `llvm-readobj`, `llvm-as`, `qemu-system-x86_64` and `timeout`. Set `OVMF_CODE` and `OVMF_VARS` to [matching firmware images](operating-systems.md#replaying-the-parent-and-child-in-qemu) that allow an unsigned application. Use `CLANG`, `LLVM_CONFIG` or `RUST_LLD` to select the tools.
+
+```sh
+sh compiler/check-firmware.sh
+```
+
+The script uses Rust’s bundled linker to build the test application without a platform SDK. It checks the archive for Rust’s standard library and the EFI image for imports. QEMU boots the application from a temporary volume. All compiler inputs and outputs stay in memory. Look for `Firmware accepted Eq 42 42 and rejected Eq 42 43` followed by the IR for `plusTwo`. The host runs `llvm-as` on the received function.
+
+This example embeds the compiler front end. For in-memory LLVM code generation and linking after leaving firmware services, use the [larger compiler kernel](#booting-the-compiler-through-uefi).
 
 ## Booting the compiler through UEFI
 

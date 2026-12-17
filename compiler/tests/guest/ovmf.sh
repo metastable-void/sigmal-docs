@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 # The caller owns a fresh work directory and cleans it up after QEMU.
-ovmf_prepare() {
+ovmf_images() {
     : "${work:?create a scratch directory for OVMF}"
     : "${OVMF_CODE:?select a matching OVMF firmware image}"
     : "${OVMF_VARS:?select its variable store template}"
-    : "${R_EFI_DIR:?point to the unpacked r-efi 5.3.0 crate}"
     mkdir -p "$work/boot/EFI/BOOT"
     cp "$OVMF_CODE" "$work/code.fd"
     cp "$OVMF_VARS" "$work/template.fd"
+}
+
+ovmf_prepare() {
+    : "${R_EFI_DIR:?point to the unpacked r-efi 5.3.0 crate}"
+    ovmf_images
     rustc --edition=2018 --target x86_64-unknown-uefi --crate-name r_efi \
         --crate-type rlib "$R_EFI_DIR/src/lib.rs" -o "$work/libr_efi.rlib"
 }

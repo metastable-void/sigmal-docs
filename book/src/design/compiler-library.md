@@ -301,6 +301,8 @@ Repeat with the logical object present but defining an unrelated symbol. Expect 
 
 The [Rust kernel test](running-compiler.md#booting-a-rust-kernel-in-qemu) runs this case from Sigmal source through both interfaces. It builds `other` in the guest, compares the results of both link routes and checks recovery after each failure. The separate [backend tests](embedded-backend-tests.md) start with LLVM IR and cover additional input formats.
 
+The [C firmware test](running-compiler.md#calling-the-compiler-from-c-in-uefi) exercises the front end directly in a UEFI application. The application supplies the allocator and keeps a copy of a proof across calls. It checks that all temporary allocations have been released before resetting its arena. A caller that keeps an [owned artifact](#taking-ownership-of-an-artifact) must also keep its backing storage alive until release.
+
 - <span id="what-the-backend-tests-cover"></span>[The hosted fixture](embedded-backend-tests.md#what-the-backend-tests-cover) checks the provider, retries after failed links, and runs the returned artifacts.
 - <span id="running-the-backends-in-a-guest-without-a-filesystem"></span>[The diskless guest](embedded-backend-tests.md#running-the-backends-in-a-guest-without-a-filesystem) calls both backends from C and Rust and measures heap and stack use.
 - <span id="including-only-the-wasm-target"></span>[The Wasm-only build](embedded-backend-tests.md#including-only-the-wasm-target) measures how much space the guest saves by omitting other code generators.

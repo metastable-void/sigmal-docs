@@ -6,8 +6,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* A freestanding C host supplies these functions. Return fresh, disjoint
-   storage aligned to alignment (a power of two), or null on failure.
+/* Bare-metal and UEFI builds require these hooks from the C host.
+   Return fresh, disjoint storage aligned to alignment (a power of two),
+   or null on failure.
    Deallocation receives the original pointer, size and alignment. These
    hooks can run under the backend lock. They must never reenter the compiler
    or unwind.

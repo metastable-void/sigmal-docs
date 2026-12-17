@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-#![cfg_attr(target_os = "none", no_std)]
+#![cfg_attr(any(target_os = "none", target_os = "uefi"), no_std)]
 
 extern crate alloc;
 mod artifact;
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", target_os = "uefi"))]
 mod freestanding;
 mod resolver;
 use resolver::Resolver;
@@ -11,7 +11,7 @@ use resolver::Resolver;
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
 use sigmal::{Artifact, Operation, Scalar};
-#[cfg(not(target_os = "none"))]
+#[cfg(not(any(target_os = "none", target_os = "uefi")))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[repr(C)]
@@ -856,9 +856,9 @@ unsafe fn respond(
     ctx: *mut c_void,
     request: impl FnOnce() -> Result<(), Failure>,
 ) -> i32 {
-    #[cfg(target_os = "none")]
+    #[cfg(any(target_os = "none", target_os = "uefi"))]
     let result = request();
-    #[cfg(not(target_os = "none"))]
+    #[cfg(not(any(target_os = "none", target_os = "uefi")))]
     let result = catch_unwind(AssertUnwindSafe(request))
         .unwrap_or_else(|_| Err((5, "compiler panic".into(), None, 0, 0)));
     match result {
