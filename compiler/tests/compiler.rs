@@ -286,9 +286,12 @@ fn resource_failures_are_distinct_from_bad_source() {
         Some(3)
     );
     assert_eq!(
-        c.check(br"F = \ (k : .std.core.Sym) -> $ { 0 } = #@ @{ k } { A; }; F")
-            .unwrap_err()
-            .kind,
+        c.check(
+            br"&{ Nat; NatSym; } = .std.core.prelude;
+            F = \ (n : Nat) -> $ { 0 } = #@ @{ NatSym n } { A : F 0; }; F"
+        )
+        .unwrap_err()
+        .kind,
         ErrorKind::Unsupported
     );
     for src in ["(".repeat(70) + "0" + &")".repeat(70), "1 ".repeat(32769)] {

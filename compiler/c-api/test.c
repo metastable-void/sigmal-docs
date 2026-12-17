@@ -882,7 +882,11 @@ int main(void) {
     assert(sigmal_compile(B("key = 1; @{ .std.core.TextSym \"key\" } = 2; key"),
                           units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);
     assert(r.start == 9 && r.end == 9 + sizeof("@{ .std.core.TextSym \"key\" }") - 1);
-    assert(sigmal_compile(B("F = \\ (k : .std.core.Sym) -> $ { 0 } = #@ @{ k } { A; }; F"),
+    assert(sigmal_compile(B("F = \\ (k : .std.core.Sym) -> $ { 0 } = #@ @{ k } { A; };"
+                            "tag = @{}; x : F tag = F.A tag; x"),
+                          units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_compile(B("&{ Nat; NatSym; } = .std.core.prelude;"
+                            "F = \\ (i : Nat) -> $ { 0 } = #@ @{ NatSym i } { A : F 0; }; F"),
                           units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
     units[0].source = B("\xef\xbb\xbfU = #{ Z; };\r\n\xe2\x80\x83U.Bad");
     assert(sigmal_compile(B(".test"), units, 1, SIGMAL_CHECK, empty, 0, 0, receive, &r) == SIGMAL_REJECTED);

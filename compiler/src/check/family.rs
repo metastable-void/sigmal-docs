@@ -184,11 +184,12 @@ impl Checker<'_> {
         // its key. Inside each signature self takes the bound key instead.
         let (brand, head_type, public_self) = if let Some(identity) = identity {
             let key = self.identity(identity, &mut scope, depth)?;
-            for &(var, _) in &binders {
+            // Bind through the last parameter needed to compute the key.
+            // A fixed key leaves the ordinary partial application intact.
+            let mut needed = 0;
+            for (i, &(var, _)) in binders.iter().enumerate() {
                 if self.kernel.mentions(key, var)? {
-                    return Err(Diagnostic::unsupported(
-                        "a nominal family key cannot yet depend on its header parameters",
-                    ));
+                    needed = i + 1;
                 }
             }
             let sym = self.kernel.key_profile()?.sym;
@@ -200,7 +201,11 @@ impl Checker<'_> {
                 domain: sym,
                 result: public_type,
             })?;
-            (Some(key), ty, self.kernel.apply(self_var, var, 0)?)
+            (
+                Some((key, needed)),
+                ty,
+                self.kernel.apply(self_var, var, 0)?,
+            )
         } else {
             (None, public_type, self_var)
         };
@@ -255,6 +260,16 @@ impl Checker<'_> {
             constructors.push((key, sig));
         }
 
+        // The first uniform slot is the brand itself. A changing index
+        // cannot supply a single brand for the whole recursive family.
+        if let Some((_, needed)) = brand
+            && needed >= prefix
+        {
+            return Err(Diagnostic::unsupported(
+                "a nominal family key depends on an index",
+            ));
+        }
+
         // Re-read the original signatures with the index names unavailable.
         // Removing a binding here must never reveal a same-named outer value.
         if prefix < header.binders.len() {
@@ -292,13 +307,72 @@ impl Checker<'_> {
         let value = header.finish(self.kernel, head_type, prefix, constructors)?;
         let value = close_family(self.kernel, value, env)?;
         let value = match brand {
-            Some(key) => self.kernel.apply(value, key, 0)?,
+            Some((key, needed)) => {
+                let params = &header.binders[1..1 + needed];
+                let mut body = self.kernel.apply(value, key, 0)?;
+                for &(var, _) in params {
+                    body = self.kernel.apply(body, var, 0)?;
+                }
+                self.kernel.lambdas(params, body)?
+            }
             None => value,
         };
         Ok(Item {
             value,
             ty: public_type,
         })
+    }
+
+    // A parameterized brand expands to a lambda whose body forwards
+    // its parameters to the family after the brand. Qualify the same
+    // application under the binders, retaining their public order.
+    pub(super) fn qualified_constructor(
+        &mut self,
+        mut obj: Item,
+        key: &Symbol,
+    ) -> Result<Option<Item>> {
+        let k = &mut *self.kernel;
+        let mut params = Vec::new();
+        while let Node::Lam { var, body } = *k.get(obj.value) {
+            k.step(0)?;
+            let Node::Pi {
+                var: formal,
+                domain,
+                result,
+            } = *k.get(obj.ty)
+            else {
+                return Ok(None);
+            };
+            params.push((var, domain));
+            obj.value = body;
+            obj.ty = if formal == var {
+                result
+            } else {
+                k.replace(result, formal, var, 0)?
+            };
+        }
+        let (head, args) = k.spine(obj.value)?;
+        let Node::Family(def) = k.get(head) else {
+            return Ok(None);
+        };
+        if k.is_symbol_type(head) {
+            return Err(Diagnostic::new(0..0, "symbol constructors are private"));
+        }
+        if params.len() > args.len()
+            || params
+                .iter()
+                .rev()
+                .zip(args.iter().rev())
+                .any(|((var, _), arg)| var != arg)
+        {
+            return Ok(None);
+        }
+        let index = def.index(key)?;
+        let ctor = k.constructor(head, index, &args)?;
+        Ok(Some(Item {
+            value: k.lambdas(&params, ctor.value)?,
+            ty: k.products(&params, ctor.ty)?,
+        }))
     }
 
     fn signature(

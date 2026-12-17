@@ -274,12 +274,13 @@ fn a_nominal_enum_and_its_full_structural_expansion_agree() {
         y : Y = X.B 7; ^ y { A => 0; B(n) => n; }";
     assert_eq!(check(reused).as_nat(), Some(7));
     reject(&reused.replace("Y = #@ @{ k }", "Y = #@ k"));
-    let shadowed = r"Sym = .std.core.Sym; k = @{};
-        X = \ (k : Sym) -> $ { 0 } = #@ @{ k } { A; }; X";
-    assert_eq!(
-        Compiler::new().check(shadowed.as_bytes()).unwrap_err().kind,
-        ErrorKind::Unsupported
-    );
+    let shadowed = r"Sym = .std.core.Sym; k = @{}; j = @{};
+        X = \ (k : Sym) -> $ { 0 } = #@ @{ k } { A; };
+        Raw = \ (brand : Sym) (tag : Sym) -> $ { 0 } = #{ A; };
+        x : Raw j j = X.A j; x";
+    check(shadowed);
+    reject(&shadowed.replace("Raw j j", "Raw k j"));
+    reject(&shadowed.replace("Raw j j", "Raw j k"));
 }
 
 #[test]
@@ -441,4 +442,117 @@ fn copied_base_profiles_need_explicit_conversions() {
         src.split_once("answer :").unwrap().0
     );
     c.check(level.as_bytes()).unwrap();
+}
+
+#[test]
+fn the_tag_and_source_parameter_both_survive_a_computed_brand() {
+    let src = r#"&{ Nat; Sym; NatSym; } = .std.core.prelude;
+        D = \ (n : Nat) (A : $ { 0 }) -> $ { 0 } = #@ @{ NatSym n } { Pack(v : A); };
+        Raw = \ (brand : Sym) (n : Nat) (A : $ { 0 }) -> $ { 0 } = #{ Pack(v : A); };
+        x : Raw (NatSym 1) 1 Nat = D.Pack 1 Nat 42;
+        y : D 1 Nat = Raw.Pack (NatSym 1) 1 Nat 41;
+        ^ x { Pack(i) => i; }"#;
+    assert_eq!(check(src).as_nat(), Some(42));
+    check(&src.replace("D.Pack 1 Nat", "D.Pack _ _"));
+    reject(&src.replace("Raw (NatSym 1) 1", "Raw (NatSym 2) 1"));
+    reject(&src.replace("Raw (NatSym 1) 1", "Raw (NatSym 1) 2"));
+    reject(&src.replace("Raw.Pack (NatSym 1)", "Raw.Pack (NatSym 2)"));
+
+    let via = src.replace(
+        "x : Raw",
+        r"next = \ (i : Nat) -> $ { 0 } -> $ { 0 } = D (Nat.S i);
+        x : Raw",
+    );
+    check(&via.replace("D.Pack 1", "(next 0).Pack"));
+    reject(&via.replace("D.Pack 1", "next.Pack 0"));
+}
+
+#[test]
+fn a_recursive_family_keeps_its_tag_while_the_index_changes() {
+    let src = r#"&{ Nat; Sym; TextSym; } = .std.core.prelude;
+        Tree = \ (tag : Sym) (n : Nat) -> $ { 0 } = #@ @{ tag } {
+          Leaf : Tree tag 0;
+          More : \ (k : Nat) -> Tree tag k -> Tree tag (Nat.S k);
+        };
+        size = \ (tag : Sym) (n : Nat) (tree : Tree tag n) -> Nat = ^ tree {
+          Leaf => 0;
+          More(k, child) => Nat.S (size tag k child);
+        };
+        t = TextSym "tree";
+        size t 1 (Tree.More t 0 ((Tree t).Leaf))"#;
+    assert_eq!(check(src).as_nat(), Some(1));
+    reject(&src.replace("(Tree t).Leaf", "(Tree t 0).Leaf"));
+    reject(&src.replace("(Tree t).Leaf", r#"(Tree (TextSym "other")).Leaf"#));
+
+    let indexed = r#"&{ Nat; NatSym; } = .std.core.prelude;
+        D = \ (i : Nat) -> $ { 0 } = #@ @{ NatSym i } { Z : D 0; };
+        D"#;
+    let err = Compiler::new().check(indexed.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+    assert!(err.message.contains("key depends on an index"));
+    let child = indexed.replace("Z : D 0;", "Next : D 0 -> D i;");
+    let err = Compiler::new().check(child.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported);
+    assert!(err.message.contains("key depends on an index"));
+    check(&indexed.replace("NatSym i", r"(\ (_ : Nat) -> .std.core.Sym = NatSym 0) i"));
+}
+
+#[test]
+fn constructor_aliases_keep_dependent_parameters_and_captures() {
+    let src = r#"&{ Nat; Sym; NatSym; } = .std.core.prelude;
+        D = \ (A : $ { 0 }) (x : A) (tag : A -> Sym) -> $ { 0 } = #@ @{ tag x } { Pack(v : A); };
+        Alias : \ (B : $ { 0 }) (y : B) (f : B -> Sym) -> $ { 0 } = D;
+        a : D Nat 1 NatSym = Alias.Pack Nat 1 NatSym 42;
+        b : D Nat 1 NatSym = (Alias Nat).Pack 1 NatSym 42;
+        ^ b { Pack(x) => x; }"#;
+    assert_eq!(check(src).as_nat(), Some(42));
+    reject(&src.replace("Alias.Pack Nat 1", "Alias.Pack Nat 2"));
+    check(
+        r"&{ Nat; Sym; NatSym; } = .std.core.prelude;
+        D = \ (l : Nat) (T : $ { l }) (tag : Sym) -> $ { l } = #@ @{ tag } { Put(x : T); };
+        a : D 1 ($ { 0 }) (NatSym 3) = D.Put 1 ($ { 0 }) (NatSym 3) Nat;
+        r : $ { 0 } = ^ a { Put(x) => x; }; r",
+    );
+    let captured = r#"&{ Nat; Sym; TextSym; } = .std.core.prelude;
+        factory = \ (A : $ { 0 }) -> Sym -> $ { 0 } = {
+            D = \ (key : Sym) -> $ { 0 } = #@ @{ key } { Store(x : A); };
+            D
+        };
+        k = TextSym "item";
+        T = factory Nat;
+        a : T k = T.Store k 42;
+        ^ a { Store(x) => x; }"#;
+    assert_eq!(check(captured).as_nat(), Some(42));
+    reject(&captured.replace("T.Store k", "(factory Sym).Store k"));
+
+    // The type of the result alone cannot supply a constructor.
+    reject(r"N = .std.core.Nat; f = \ (_ : N) -> $ { 0 } = N; f.Zero");
+    reject(r"N = .std.core.Nat; f = \ (T : N -> $ { 0 }) -> N = T.Make 1; f");
+}
+
+#[test]
+fn imported_packet_tags_disappear_from_the_exported_function() {
+    let mut c = Compiler::new();
+    let source = include_str!("../../book/src/examples/packet-tag.sigmal");
+    let (defs, client) = source.split_once("rx =").unwrap();
+    let unit = format!("{defs} &{{ Packet = Packet; advance = advance; }}");
+    c.add_unit("api", unit.as_bytes()).unwrap();
+    let client =
+        format!("&{{ ... }} = .api; U32 = .machine.U32; TextSym = .std.core.TextSym; rx ={client}");
+    for (arg, answer) in [(40, 42), (u32::MAX, 1)] {
+        let call = format!("({{ {client} }}) {arg}");
+        assert_eq!(c.check(call.as_bytes()).unwrap().as_u32(), Some(answer));
+    }
+    let ir = c
+        .check(client.as_bytes())
+        .unwrap()
+        .llvm_ir("apply", 1)
+        .unwrap();
+    let direct = check(include_str!("../../book/src/examples/add-two.sigmal"));
+    assert_eq!(ir, direct.llvm_ir("apply", 1).unwrap());
+    let wrong = client.replace("advance rx (make", r#"advance (TextSym "send") (make"#);
+    assert_eq!(
+        c.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
 }

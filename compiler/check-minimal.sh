@@ -49,6 +49,8 @@ grep -q 'call signext i16 %ptr0(ptr %ptr1, i16 zeroext' "$image.log-sample.ll"
 
 # The host can supply another program without rebuilding this image.
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
+sh compiler/run-guest.sh ir < book/src/examples/packet-tag.sigmal > "$image.tagged.ll"
+cmp "$image.ll" "$image.tagged.ll"
 grep -Fq 'define i32 @apply(i32 %arg0)' "$image.ll"
 grep -Fq 'add i32 1, %arg0' "$image.ll"
 sh compiler/run-guest.sh ir --unit naturals=book/src/examples/naturals.sigmal \

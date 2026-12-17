@@ -1327,6 +1327,28 @@ A selective binding such as `&{ value = a; value = b; } = short;` gives both nam
 
 An enum keeps its declared parameters even when its constructors store no data. For example, `F = \ (A : $ { 0 }) -> $ { 0 } = #@{} { K; };` gives distinct types `F Nat` and `F Bool`. If the body is instead `{ X = #@{} { K; }; X }`, the inner family `X` has no parameters and uses nothing from `A`. Both calls then return the same type. [Family parameters](core/kernel-inductives.md#inferring-the-parameter-prefix)
 
+### Choosing a nominal identity with a parameter
+
+A driver can use a different packet type for each channel. In this [example](../examples/packet-tag.sigmal), `advance` accepts a packet for any channel and returns a packet for that same channel. A caller that expects a receive packet cannot pass a send packet, even though both carry a single `U32`.
+
+```sigmal
+{{#include ../examples/packet-tag.sigmal}}
+```
+
+`Packet.Data rx U32` and `(Packet rx).Data U32` construct the same kind of packet. Try replacing `advance rx (make x)` with `advance (TextSym "send") (make x)`. The checker rejects the call because `make` uses `TextSym "receive"`.
+
+The prototype uses the [ordinary nominal expansion](core/kernel-inductives.md#expansion-of-a-nominal-family). Imagine writing the underlying family with parameters `brand : Sym`, `key : Sym` and `A : $ { 0 }`. The type `Packet rx U32` supplies `rx` twice, once for the hidden brand and once for the declared parameter. The two arguments can differ in other examples. For a numeric parameter `n` and identity `@{ NatSym n }`, they are `NatSym n` and `n`.
+
+The compiler can select a constructor before it has all the arguments if the function exposes the family and forwards its parameters unchanged. For example, if `next n` returns `D (Nat.S n)`, apply `next` first and write `(next 0).Pack`. The prototype cannot resolve `next.Pack 0` because the argument to `D` is computed.
+
+A key can depend on [uniform parameters](core/kernel-inductives.md#inferring-the-parameter-prefix). If a constructor changes an index, the checker still requires the same brand for the parent and its recursive children. The prototype reports an unsupported declaration when the normalized key still depends on an index.
+
+```sh
+target/release/sigmalc ir apply 1 < book/src/examples/packet-tag.sigmal
+```
+
+The result for 40 is 42. Only two wrapping additions remain in the IR. The [small kernel test](#booting-the-compiler-without-a-c-runtime) compares this IR with the output for two direct additions. The [compiler kernel test](#booting-a-rust-kernel-in-qemu) compares the linked Wasm and ELF bytes as well.
+
 ## Compiling a complex product
 
 The [generic multiplication function](core/numbers.md#complex-numbers-over-a-component-type) takes its scalar operations as arguments. This client uses wrapping `U32` arithmetic and returns the real part of the product.
@@ -3320,4 +3342,4 @@ When embedding the checker, account for temporary allocations as well as the ret
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. To [distinguish two byte strings](core/indexed-elimination.md#comparing-indices-through-a-record-field), the checker can follow a record field inside a constructor payload. It can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. [Long successor prefixes](#proving-a-lower-bound-from-an-open-expression) consume steps and nodes. The checker can handle thousands of predecessors without a nested call for each one. For `Nat`, the [induction proof](core/indexed-elimination.md#when-a-number-would-equal-its-own-successor) covers a term and any fixed positive number of successors of that same term. For other small inductive types, the checker can [follow a path through recursive fields](core/indexed-elimination.md#when-a-tree-would-contain-itself) and reduce the contradiction to the same induction. It stops at function fields and still needs help with comparisons that require transporting a field to a different type.
 
-Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a length computed from another vector](#when-the-second-length-depends-on-the-first-vector). A [record can travel as one argument](#carrying-a-record-through-a-match) so its projected fields stay related. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A [computed `#@` key](#choosing-a-nominal-identity-with-a-parameter) can use uniform parameters. The checker still cannot use a key that depends on a varying index. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a length computed from another vector](#when-the-second-length-depends-on-the-first-vector). A [record can travel as one argument](#carrying-a-record-through-a-match) so its projected fields stay related. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

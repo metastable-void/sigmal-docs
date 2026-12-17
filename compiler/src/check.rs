@@ -584,13 +584,8 @@ impl<'a> Checker<'a> {
     }
 
     fn field(&mut self, obj: Item, key: &Symbol) -> Result<Item> {
-        let (head, args) = self.kernel.spine(obj.value)?;
-        if self.kernel.is_symbol_type(head) {
-            return Err(Diagnostic::new(0..0, "symbol constructors are private"));
-        }
-        if let Node::Family(def) = self.kernel.get(head) {
-            let index = def.index(key)?;
-            return self.kernel.constructor(head, index, &args);
+        if let Some(ctor) = self.qualified_constructor(obj, key)? {
+            return Ok(ctor);
         }
         let obj = self.payload(obj)?;
         let Node::Row(row) = self.kernel.get(obj.ty).clone() else {

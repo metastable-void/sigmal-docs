@@ -194,6 +194,8 @@ for format in wasm32 x86_64; do
     sh compiler/run-guest.sh "$format" "$work/kernel" < "$boot_source" > "$work/apply.$format"
     "$cli" "$format" apply 1 < "$boot_source" > "$work/reference"
     cmp "$work/reference" "$work/apply.$format"
+    sh compiler/run-guest.sh "$format" "$work/kernel" < book/src/examples/packet-tag.sigmal > "$work/tagged.$format"
+    cmp "$work/reference" "$work/tagged.$format"
     sh compiler/run-guest.sh "$format" "$work/kernel" --unit gcd=book/src/examples/bounded-euclid.sigmal \
         --unit naturals=book/src/examples/naturals.sigmal \
         < book/src/examples/counted-add.sigmal > "$work/units.$format"
