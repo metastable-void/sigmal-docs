@@ -581,3 +581,70 @@ fn a_typo_before_the_first_call_does_not_disappear_behind_the_base_case() {
     assert!(err.message.contains("typo"));
     assert_eq!(err.message.lines().count(), 1);
 }
+
+#[test]
+fn moving_a_parameter_into_the_answer_preserves_lexical_scope() {
+    let src = r"N = .std.core.Nat;
+        f = \ (n : N) (x : N) -> N = ^ n {
+            Zero => x;
+            S(x) => f x (N.S x);
+        };
+        f 4 99";
+    // The pattern x shadows the accumulator. The final call is f 0 1.
+    assert_eq!(nat(src), 1);
+    let renamed = src.replace("S(x) => f x", "S(k) => f k");
+    assert_eq!(nat(&renamed), 103);
+    let alias = renamed.replace("f k (N.S x)", "{ k2 = k; g = f k2; g (N.S x) }");
+    assert_eq!(nat(&alias), 103);
+    reject(&renamed.replace("f k (N.S x)", "{ _ = f n x; f k (N.S x) }"));
+    reject(&renamed.replace("f k (N.S x)", "{ _ = f; f k (N.S x) }"));
+    assert_eq!(
+        nat(&renamed.replace("f k (N.S x)", "{ f = \\ (x : N) -> N = x; f x }")),
+        99
+    );
+}
+
+#[test]
+fn the_motive_level_includes_every_trailing_domain() {
+    let valid = r"N = .std.core.Nat;
+        f = \ (n : N) (A : $ { 0 }) (x : A) -> N = ^ n {
+            Zero => 42;
+            S(k) => f k N k;
+        }; f 2 N 7";
+    assert_eq!(nat(valid), 42);
+    let varying = valid.replace("$ { 0 }", "$ { n }").replace("f 2 N 7", "f");
+    let e = Compiler::new().check(varying.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    // Removing the self-call leaves an ordinary match at the original type.
+    Compiler::new()
+        .check(varying.replace("f k N k", "k").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn infer_a_length_after_a_long_run_of_successors() {
+    let src = include_str!("../../book/src/examples/infer-offset.sigmal");
+    assert_eq!(nat(src), 42);
+    assert_eq!(nat(&src.replace("4138", "4096")), 0);
+    reject(&src.replace("4138", "4095"));
+    let wide = src.replace("4138", "340282366920938463463374607431768211456");
+    assert_eq!(nat(&wide), u128::MAX - 4095);
+    let doubled = src
+        .replace("Nat.S m", "Nat.S (Nat.S m)")
+        .replace("4138", "8234");
+    assert_eq!(nat(&doubled), 42);
+    let at = src.split_once("start _").unwrap().0;
+    let open = r"Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ R : Eq x x; };
+    \ (k : Nat) -> Eq (start _ (At.Mark (advance 4100 k))) (advance 4 k) =
+        Eq.R (advance 4 k)";
+    let proof = [at, open].concat();
+    Compiler::new().check(proof.as_bytes()).unwrap();
+    reject(&proof.replace("4100", "4099"));
+    reject(&proof.replace("4100", "4095"));
+    let mut limited = Compiler::new();
+    limited.limits.nodes = 4096;
+    assert_eq!(
+        limited.check(src.as_bytes()).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}

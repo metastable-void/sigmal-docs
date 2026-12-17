@@ -149,7 +149,7 @@ fn exposed(k: &Kernel, id: Id) -> Option<(Id, bool)> {
     match *k.get(id) {
         Node::Constructor(BOOL, i) => Some((BOOL, i == bool_index(true))),
         Node::Natural(ref n) => Some((NAT, !matches!(n, Nat::Small(0)))),
-        Node::Next(_) => Some((NAT, true)),
+        Node::Next { .. } => Some((NAT, true)),
         _ => None,
     }
 }
@@ -325,7 +325,7 @@ impl Indices {
                 // Two known heads are compared through their fields. Never
                 // cross-compare every pair of nodes in a closed index.
                 // Peeling a common successor can still expose a variable.
-                let known_head = fixed && !matches!(k.get(b), Node::Next(_));
+                let known_head = fixed && !matches!(k.get(b), Node::Next { .. });
                 let extra = if known_head { &[][..] } else { &known[..] };
                 for other in neutral.iter().chain(extra) {
                     if !k.equal(other.ty, ty, 0)? {

@@ -143,8 +143,12 @@ impl Checker<'_> {
         };
         let mut scope = env.clone();
         let mut binders = Vec::with_capacity(parameters.len());
+        let mut levels = Vec::new();
         for (param, domain) in parameters {
-            let (ty, _) = self.type_of(domain, &mut scope, depth)?;
+            let (ty, level) = self.type_of(domain, &mut scope, depth)?;
+            if name.is_some() && matches!(body.kind, Form::Match(..)) {
+                levels.push(level);
+            }
             let var = scope.fresh_binder(self.kernel, ty)?;
             if let Some(key) = self.binder(param, &mut scope, depth)? {
                 if name == Some(&key) {
@@ -180,7 +184,17 @@ impl Checker<'_> {
                 result,
                 level,
             };
-            let item = self.cases(body, &mut scope, Some(result), depth, Some(definition))?;
+            let (item, trailing) = self.cases(
+                body,
+                &mut scope,
+                Some(result),
+                depth,
+                Some((definition, &levels)),
+            )?;
+            // The recursor already returns the function of these arguments.
+            let outer = binders.len() - trailing;
+            let result = self.kernel.products(&binders[outer..], result)?;
+            binders.truncate(outer);
             if !self.kernel.equal(item.ty, result, 0)? {
                 return Err(Diagnostic::new(
                     body.span.clone(),
@@ -218,14 +232,14 @@ impl Checker<'_> {
             return Err(Diagnostic {
                 span: expr.span.clone(),
                 ..Diagnostic::unsupported(
-                    "recursive calls need a match on the final parameter, with its indices just before it and a uniform motive",
+                    "recursive calls need a match on a parameter with its indices just before it and a uniform motive",
                 )
             });
         };
         if args.len() < call.definition.binders.len() {
             return Err(Diagnostic::new(
                 expr.span.clone(),
-                "recursive call needs every parameter",
+                "recursive call needs every parameter through the matched value",
             ));
         }
         // Use the ordinary argument checker, keeping the defining name

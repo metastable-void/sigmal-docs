@@ -406,7 +406,7 @@ impl<'a> Checker<'a> {
                 e.span.clone(),
                 "unexpected constructor result",
             )),
-            Form::Match(..) => self.cases(e, env, expected, d, None),
+            Form::Match(..) => self.cases(e, env, expected, d, None).map(|(item, _)| item),
             Form::Row(identity, fields) => {
                 let brand = identity
                     .as_ref()

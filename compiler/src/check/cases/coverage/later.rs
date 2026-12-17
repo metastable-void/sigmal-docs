@@ -20,17 +20,12 @@ impl Later {
         } else {
             pair.to
         };
-        let (base, mut tail, low, high) = if matches!(k.get(pair.a), Node::Next(_)) {
+        let (base, tail, low, high) = if matches!(k.get(pair.a), Node::Next { .. }) {
             (pair.b, pair.a, right, pair.from)
         } else {
             (pair.a, pair.b, pair.from, right)
         };
-        let mut distance = 0;
-        while let Node::Next(prev) = *k.get(tail) {
-            k.step(0)?;
-            tail = prev;
-            distance += 1;
-        }
+        let (tail, distance) = k.open_successors(tail);
         Ok((distance > 0 && k.equal(base, tail, 0)?).then_some(Self {
             low,
             high,

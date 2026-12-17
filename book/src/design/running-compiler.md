@@ -927,6 +927,47 @@ For inputs `4` and `2`, the accumulator starts at `0`, becomes `4` and ends at `
 
 Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(_, x, tail)` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
 
+### Reversing a vector onto another vector
+
+Suppose the input contains `2` followed by `4`, and the accumulator already contains `7`. Prepending each input element in turn gives `4, 2, 7`. Each step shortens the input by one and lengthens the accumulator by one.
+
+```sigmal
+{{#include ../examples/vector-reverse.sigmal}}
+```
+
+The input `xs` determines when recursion stops. The parameters after it, `m` and `acc`, become arguments of the [function returned by the recursor](core/indexed-elimination.md#an-accumulator-with-a-dependent-type). In the `Cons` arm, `revInto A k tail` accepts any new length and a vector of that length. Passing `m` with the longer vector fails the type check. Passing `n xs` in place of `k tail` fails the termination check.
+
+The [proof of element order](../examples/vector-reverse-proof.sigmal) compares the result with a list fold for every element type, input and accumulator. At `Nil`, both sides return the accumulator’s elements. At `Cons`, both prepend `x`. The induction hypothesis applies to the tail with this longer accumulator.
+
+```sh
+target/release/sigmalc check \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit revInto=book/src/examples/vector-reverse.sigmal \
+    < book/src/examples/vector-reverse-proof.sigmal
+```
+
+The [digit example](../examples/reverse-digits.sigmal) stores `y` before `x`, reverses the pair and folds it. Its LLVM IR matches the [direct fold](#folding-a-vector-of-runtime-arguments). Both compute `10 * x + y` modulo 2³².
+
+```sh
+target/release/sigmalc ir append 2 \
+    --unit vector=book/src/examples/vector-family.sigmal \
+    --unit revInto=book/src/examples/vector-reverse.sigmal \
+    --unit left=book/src/examples/fold-left.sigmal \
+    < book/src/examples/reverse-digits.sigmal
+```
+
+### Inferring a starting offset
+
+The same `advance` function can tell the checker how far a position has moved. In the last line, the checker must find a starting offset `m` such that `advance 4096 m` equals `4138`.
+
+```sigmal
+{{#include ../examples/infer-offset.sigmal}}
+```
+
+Run `target/release/sigmalc check < book/src/examples/infer-offset.sigmal`. With `m` still unknown, the checker sees 4,096 successors of `m`. It cancels those successors against the numeral and checks the call with `42`. Changing `4138` to `4095` leaves no natural number that can fill the hole.
+
+The evaluator stores the length and base of an open successor chain along with its immediate predecessor. When a step applies `λ m. Sⁱ m` to `S m` under the same binder, it can extend the existing chain by one node. A different base requires ordinary substitution.
+
 ## Binding constructor fields together
 
 The following match needs both fields of `Mk`. The flag tells the checker whether to run `advance`, which visits every predecessor of `n` to compute its successor.
@@ -2233,6 +2274,8 @@ The kernel also embeds the [195-byte package and request](#replaying-a-proof-fro
 
 The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
 
+The kernel checks the [vector reversal proof](#reversing-a-vector-onto-another-vector) and compares the linked bytes for the reversed and direct digit examples on each enabled target. It also [infers the starting offset](#inferring-a-starting-offset) after 4,096 steps and checks that it is `42`.
+
 The kernel checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element), [recovers position 2,047 at bound 2,048](#checking-a-position-before-lookup) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
 The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-expression) for an unknown starting offset and for the two literal indices 4,096 and 4,097. It [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The caller supplies the last element of the first vector after the checker has built the rest. The kernel also [compares two function types](#checking-a-shared-function-type) built in 4,096 steps, [proves equality of two trees](#comparing-shared-records-by-key) of the same depth and [counts 4,096 requests](#resuming-a-match-after-a-reply) by applying the function in each request.
@@ -2351,7 +2394,7 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or constant function can supply an earlier field’s expected type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
-| Recursion | A named function can match on its last parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). Any indices must be distinct parameters immediately before the value, in family order. Earlier parameters stay fixed. The checker infers the motive from the declared result, including its dependence on the indices and the matched parameter. The result universe must stay fixed. A step may return a function. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
+| Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. With an inferred motive, [later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer. The resulting function type must live in a fixed universe. With an explicit motive, put the matched parameter last and return a function from each arm if needed. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core.Nat` or `.std.core.prelude` can skip checking the collection algorithms and recursion library. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |

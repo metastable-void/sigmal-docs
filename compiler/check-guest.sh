@@ -150,6 +150,7 @@ cat "$work/log"
 test "$status" -eq 85
 grep -Fxq 'Verified standard brands and explicit conversions' "$work/log"
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
+grep -Fxq 'Vector reversal proved and linked digits matched' "$work/log"
 grep -Fxq 'List and vector round trips and fold order proved' "$work/log"
 grep -Fxq 'Runtime list selection matched vector lookup' "$work/log"
 grep -Fxq 'Byte string proofs checked and chooseByte linked' "$work/log"

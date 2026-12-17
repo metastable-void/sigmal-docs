@@ -324,6 +324,12 @@ for pair in 4:42 0:2 4294967295:4294967288; do
     test "$result" = "append(i32:$input, i32:2) => i32:$output"
 done
 "$cli" x86_64 append 2 "$@" < book/src/examples/fold-digits.sigmal > "$work/libdigits.so"
+set -- "$@" --unit revInto=book/src/examples/vector-reverse.sigmal
+"$cli" check "$@" < book/src/examples/vector-reverse-proof.sigmal
+"$cli" wasm32 append 2 "$@" < book/src/examples/reverse-digits.sigmal > "$work/reversed.wasm"
+"$cli" x86_64 append 2 "$@" < book/src/examples/reverse-digits.sigmal > "$work/reversed.so"
+cmp "$work/digits.wasm" "$work/reversed.wasm"
+cmp "$work/libdigits.so" "$work/reversed.so"
 
 for src in book/src/examples/add-two.sigmal book/src/examples/list-add-two.sigmal book/src/examples/default-add.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal book/src/examples/injected-name.sigmal book/src/examples/rational-add.sigmal book/src/examples/tree-change.sigmal book/src/examples/stack-add-two.sigmal; do
     set --

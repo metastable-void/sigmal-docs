@@ -1,0 +1,15 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+Vec = .vector;
+
+advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
+    Zero => m;
+    S(k) => advance k (S m);
+};
+
+revInto = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n)
+            (m : Nat) (acc : Vec A m) -> Vec A (advance n m) = ^ xs {
+    Nil => acc;
+    Cons(k, x, tail) => revInto A k tail (S m) (Vec.Cons A m x acc);
+};
+revInto

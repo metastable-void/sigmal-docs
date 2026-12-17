@@ -209,7 +209,9 @@ pub enum Node {
     Constructor(Id, usize),
     Cases { subject: Id, elim: Box<Eliminator> },
     Sort(Id),
-    Next(Id),
+    // An open successor keeps its predecessor for matching and the base
+    // and length of the same chain for substitution.
+    Next { prev: Id, base: Id, len: usize },
     Max(Id, Id),
     Bound(Id, Id),
     Pi { var: Id, domain: Id, result: Id },
@@ -410,7 +412,7 @@ impl Kernel {
             Var => slots.push(self.terms.len()),
             Atom | Parameter(_) | Count(_) | Literal(_) | Natural(_) | Word(..) | Cast(..)
             | Float32(_) | Float64(_) | Builtin(_) => {}
-            Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
+            Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
             Bound(x, t) | Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
                 add(*l, None)?;
@@ -513,7 +515,9 @@ impl Kernel {
             !matches!(node, Node::Word(ty, bits) if bits > word_type(ty).unwrap().mask())
         );
         debug_assert!(!matches!(node, Node::Constructor(NAT, NAT_ZERO)));
-        debug_assert!(!matches!(node, Node::Next(x) if matches!(self.get(x), Node::Natural(_))));
+        debug_assert!(
+            !matches!(node, Node::Next { prev: x, .. } if matches!(self.get(x), Node::Natural(_)))
+        );
         if let Node::Natural(Nat::Large(n)) | Node::Count(Nat::Large(n)) = &node {
             self.spend(n.bytes().len())?;
         }
@@ -545,12 +549,26 @@ impl Kernel {
         }
     }
 
+    // A closed numeral uses its magnitude. Only successors of a neutral
+    // expression contribute to this count.
+    pub fn open_successors(&self, value: Id) -> (Id, usize) {
+        match *self.get(value) {
+            Node::Next { base, len, .. } => (base, len),
+            _ => (value, 0),
+        }
+    }
+
     pub fn next(&mut self, a: Id) -> Result<Id> {
         if let Node::Natural(n) = self.get(a) {
             let next = n.clone().successor(self)?;
             self.natural(next)
         } else {
-            self.put(Node::Next(a))
+            let (base, len) = self.open_successors(a);
+            self.put(Node::Next {
+                prev: a,
+                base,
+                len: len + 1,
+            })
         }
     }
 
@@ -607,6 +625,21 @@ impl Kernel {
             if body < var {
                 return Ok(Evaluation::Value(body));
             }
+            // A fold can apply its previous answer to S x under the same
+            // binder x. For (S^i x)[x := S^j x], extend the longer chain.
+            // A different base, even one mentioning x, needs substitution.
+            let (base, len) = self.open_successors(body);
+            if base == var && len > 0 {
+                let (other, count) = self.open_successors(arg);
+                if other == var && count < len {
+                    self.spend(count)?;
+                    let mut value = body;
+                    for _ in 0..count {
+                        value = self.next(value)?;
+                    }
+                    return Ok(Evaluation::Value(value));
+                }
+            }
             let map = Substitution::new(BTreeMap::from([(var, arg)]));
             return Ok(Evaluation::Body(body, map));
         }
@@ -655,7 +688,7 @@ impl Kernel {
                 // The checked definition recurses on the second argument.
                 // If it exposes a constructor, unfold even for an unknown
                 // dividend. Otherwise keep the call for later substitution.
-                if matches!(self.get(arg), Node::Natural(_) | Node::Next(_)) {
+                if matches!(self.get(arg), Node::Natural(_) | Node::Next { .. }) {
                     let partial = self.unfold_gcd(f, depth + 1)?;
                     return self.apply(partial, arg, depth + 1);
                 }
@@ -706,7 +739,7 @@ impl Kernel {
         let (index, fields) = match *self.get(subject) {
             Node::Natural(Nat::Small(0)) => (NAT_ZERO, Vec::new()),
             Node::Natural(ref n) => (NAT_SUCCESSOR, alloc::vec![self.predecessor(n.clone())?]),
-            Node::Next(x) => (NAT_SUCCESSOR, alloc::vec![x]),
+            Node::Next { prev: x, .. } => (NAT_SUCCESSOR, alloc::vec![x]),
             Node::Count(ref n) => {
                 let previous = n.clone().remove(self, 1)?;
                 (
@@ -1031,7 +1064,7 @@ impl Kernel {
                         term = a;
                         continue;
                     }
-                    Node::Next(n) => {
+                    Node::Next { prev: n, .. } => {
                         pending.push(Pending::Successor(term));
                         term = n;
                         continue;
@@ -1128,7 +1161,7 @@ impl Kernel {
                     }
                     Pending::Successor(parent) => {
                         value = match *self.get(parent) {
-                            Node::Next(old) if old == value => parent,
+                            Node::Next { prev: old, .. } if old == value => parent,
                             _ => self.next(value)?,
                         };
                         parent
@@ -1373,7 +1406,7 @@ impl Kernel {
             | Node::Max(..)
             | Node::Projection(..)
             | Node::Binary(..)
-            | Node::Next(_)
+            | Node::Next { .. }
             | Node::Cases { .. } => unreachable!("handled by the operand stack"),
             Node::Sort(n) => {
                 let n = self.rebuild(n, map, memo, d)?;
@@ -1502,7 +1535,9 @@ impl Kernel {
                         pending.push(Task::Terms(*x, *y, level));
                         pending.push(Task::Terms(*u, *v, level));
                     }
-                    (Node::Next(u), Node::Next(v)) => pending.push(Task::Terms(*u, *v, level)),
+                    (Node::Next { prev: u, .. }, Node::Next { prev: v, .. }) => {
+                        pending.push(Task::Terms(*u, *v, level))
+                    }
                     (Node::Row(xs), Node::Row(ys)) => {
                         if xs.len() != ys.len() {
                             return Ok(false);
@@ -1635,7 +1670,7 @@ impl Kernel {
             | (Record(..), Record(..))
             | (App(..), App(..))
             | (Max(..), Max(..))
-            | (Next(_), Next(_))
+            | (Next { .. }, Next { .. })
             | (Projection(..), Projection(..))
             | (Binary(..), Binary(..))
             | (Cases { .. }, Cases { .. }) => {
@@ -1680,6 +1715,40 @@ mod tests {
         kind: Op::Sub,
         input: U32,
     };
+
+    #[test]
+    fn successor_composition_agrees_with_substitution() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let f = k.put(Node::Var)?;
+        let fx = k.apply(f, x, 0)?;
+        for (base, input) in [(x, x), (x, y), (x, fx), (fx, x), (y, x), (x, ZERO)] {
+            let mut body = base;
+            for _ in 0..8 {
+                let lambda = k.put(Node::Lam { var: x, body })?;
+                let mut arg = input;
+                for _ in 0..8 {
+                    let actual = k.apply(lambda, arg, 0)?;
+                    let ordinary = k.replace(body, x, arg, 0)?;
+                    assert!(k.equal(actual, ordinary, 0)?);
+                    let (root, len) = k.open_successors(actual);
+                    let mut cursor = actual;
+                    for _ in 0..len {
+                        let Node::Next { prev, .. } = *k.get(cursor) else {
+                            panic!("successor count exceeds the chain");
+                        };
+                        cursor = prev;
+                    }
+                    assert_eq!(cursor, root);
+                    assert!(!matches!(k.get(root), Node::Next { .. }));
+                    arg = k.next(arg)?;
+                }
+                body = k.next(body)?;
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn shared_word_comparisons_visit_each_pair_once_and_keep_operand_order() -> Result<()> {

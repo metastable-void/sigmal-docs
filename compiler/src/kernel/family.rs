@@ -114,7 +114,9 @@ impl Kernel {
             }
             // Two successor levels compare exactly as their predecessors.
             // Peel them together before comparing the remaining terms.
-            if let (Node::Next(a), Node::Next(b)) = (self.get(level), self.get(bound)) {
+            if let (Node::Next { prev: a, .. }, Node::Next { prev: b, .. }) =
+                (self.get(level), self.get(bound))
+            {
                 (level, bound) = (*a, *b);
                 continue;
             }
@@ -133,11 +135,11 @@ impl Kernel {
                     let (a, b) = (*a, *b);
                     return Ok(self.fits(level, a, d)? || self.fits(level, b, d)?);
                 }
-                (Node::Natural(n), Node::Next(b)) => {
+                (Node::Natural(n), Node::Next { prev: b, .. }) => {
                     bound = *b;
                     level = self.predecessor(n.clone())?;
                 }
-                (_, Node::Next(b)) => bound = *b,
+                (_, Node::Next { prev: b, .. }) => bound = *b,
                 _ => return Ok(false),
             }
         }
@@ -267,7 +269,9 @@ impl Kernel {
             match self.get(id) {
                 Var | Atom | Parameter(_) | Count(_) | Literal(_) | Natural(_) | Word(..)
                 | Cast(..) | Float32(_) | Float64(_) | Builtin(_) => {}
-                Next(t) | Sort(t) | Projection(t, _) | Constructor(t, _) => work.push(*t),
+                Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => {
+                    work.push(*t)
+                }
                 Bound(x, t) | Lam { var: x, body: t } => {
                     if *x != var {
                         work.push(*t);

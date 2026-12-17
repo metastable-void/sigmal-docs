@@ -212,6 +212,10 @@ The motive is `λ n xs. B -> B`, so the hypothesis for `tail` has type `B -> B`.
 
 A function result can also take an accumulator whose type changes with its length. The [vector reversal derivation](indexed-elimination.md#an-accumulator-with-a-dependent-type) checks this case with the same recursor.
 
+The [Rust compiler](../running-compiler.md#reversing-a-vector-onto-another-vector) also accepts the accumulator parameters in the function header after the matched value. For a recursive definition with an inferred motive, it moves those parameters into the result product in order. Each branch receives them after the constructor fields and recursive hypotheses, at the types determined by that constructor. A pattern binder still shadows a parameter with the same name. The universe of the entire product must stay fixed as the indices and subject vary.
+
+In a call, the arguments through the matched value select the recursive hypothesis. Any remaining arguments apply to that hypothesis. For example, `revInto A k tail` names the function that can accept the new length and accumulator. Both spellings elaborate to the same recursor. An ordinary match without a recursive call keeps its original scope and result type.
+
 ## Conversion and proofs
 
 Definitional equality uses reduction and structural comparison. Applying a lambda substitutes its argument into the body. Projecting a field of a record literal selects its value. Matching a known constructor selects its branch. At const-required positions the checker compares normalized values.

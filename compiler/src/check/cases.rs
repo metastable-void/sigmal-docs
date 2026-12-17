@@ -25,6 +25,7 @@ pub(super) struct Pattern {
 struct Fold {
     fixed: usize,
     inferred: Option<Id>,
+    trailing: Vec<(Id, Id)>,
 }
 
 struct Branches<'a> {
@@ -170,37 +171,57 @@ impl Checker<'_> {
         Ok(Item { value, ty })
     }
 
-    // The last parameters of a fold are exactly the index variables followed
-    // by the value. The family parameters and motive stay fixed as we descend.
+    // Split the header into fixed arguments, indices, subject and the
+    // arguments accepted by each recursive answer.
     fn fold_header(
         &mut self,
-        f: &Definition,
+        f: &mut Definition,
+        levels: &[Id],
         family: &Instance,
         motive: Option<Id>,
     ) -> Result<Option<Fold>> {
         let (params, indices) = family.args.split_at(family.parameters);
-        let Some((subject, prefix)) = f.binders.split_last() else {
+        let Some(subject) = f
+            .binders
+            .iter()
+            .position(|&(var, _)| var == family.input.value)
+        else {
             return Ok(None);
         };
-        let Some(fixed) = prefix.len().checked_sub(indices.len()) else {
+        let Some(fixed) = subject.checked_sub(indices.len()) else {
             return Ok(None);
         };
-        if subject.0 != family.input.value
-            || !prefix[fixed..].iter().map(|(var, _)| var).eq(indices)
+        if !f.binders[fixed..subject]
+            .iter()
+            .map(|(var, _)| var)
+            .eq(indices)
         {
             return Ok(None);
         }
-        let varying = &f.binders[fixed..];
-        let mut dependent = false;
+        let arity = subject + 1;
+        let trailing = &f.binders[arity..];
+        if !trailing.is_empty() && motive.is_some() {
+            return Ok(None);
+        }
+        // A changing accumulator may itself be a type. Close the universe
+        // of the entire product just as for an explicit function result.
+        let mut level = f.level;
+        for (&(var, _), &domain) in trailing.iter().zip(&levels[arity..]).rev() {
+            let bound = self.kernel.bound(var, level)?;
+            level = self.kernel.max(domain, bound)?;
+        }
+        let result = self.kernel.products(trailing, f.result)?;
+        let varying = &f.binders[fixed..arity];
+        let mut abstract_result = !trailing.is_empty();
         for &(var, _) in varying {
-            if self.kernel.mentions(f.level, var)? {
+            if self.kernel.mentions(level, var)? {
                 return Ok(None);
             }
-            if self.kernel.mentions(motive.unwrap_or(f.result), var)? {
+            if self.kernel.mentions(motive.unwrap_or(result), var)? {
                 if motive.is_some() {
                     return Ok(None);
                 }
-                dependent = true;
+                abstract_result = true;
             }
         }
         for &index in indices {
@@ -213,12 +234,18 @@ impl Checker<'_> {
                 }
             }
         }
-        let inferred = if dependent {
-            Some(self.kernel.lambdas(varying, f.result)?)
+        let inferred = if abstract_result {
+            Some(self.kernel.lambdas(varying, result)?)
         } else {
             None
         };
-        Ok(Some(Fold { fixed, inferred }))
+        let trailing = f.binders.split_off(arity);
+        f.result = result;
+        Ok(Some(Fold {
+            fixed,
+            inferred,
+            trailing,
+        }))
     }
 
     // Keep index equations local to the arm. Static key lookup also
@@ -261,8 +288,8 @@ impl Checker<'_> {
         env: &mut Env,
         expected: Option<Id>,
         depth: usize,
-        definition: Option<Definition>,
-    ) -> Result<Item> {
+        mut definition: Option<(Definition, &[Id])>,
+    ) -> Result<(Item, usize)> {
         let Form::Match(subject, motive, arms) = &expr.kind else {
             unreachable!()
         };
@@ -293,9 +320,9 @@ impl Checker<'_> {
             .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
             .transpose()?;
-        let fold = match &definition {
-            Some(f) if matches!(subject.kind, Form::Var(_)) => {
-                self.fold_header(f, &family, motive)?
+        let fold = match &mut definition {
+            Some((f, levels)) if matches!(subject.kind, Form::Var(_)) => {
+                self.fold_header(f, levels, &family, motive)?
             }
             _ => None,
         };
@@ -304,21 +331,28 @@ impl Checker<'_> {
             subject,
             ordered,
             coverage,
-            definition: definition.as_ref(),
+            definition: definition.as_ref().map(|(f, _)| f),
             env,
             expected,
             depth,
         };
-        let fixed = fold.as_ref().map(|f| f.fixed);
         let mut called = false;
-        let Some(inferred) = fold.and_then(|f| f.inferred) else {
-            return self.check_arms(&plan, motive, fixed, &mut called);
+        let Some(
+            fold @ Fold {
+                inferred: Some(inferred),
+                ..
+            },
+        ) = fold.as_ref()
+        else {
+            return self
+                .check_arms(&plan, motive, fold.as_ref(), &mut called)
+                .map(|item| (item, 0));
         };
 
         // An ordinary match keeps the enclosing result fixed. A branch
         // can fail before the first recursive call, even in a valid fold.
         let original = match self.check_arms(&plan, None, None, &mut called) {
-            Ok(item) => return Ok(item),
+            Ok(item) => return Ok((item, 0)),
             Err(e) => e,
         };
         let retryable = |e: &Diagnostic| {
@@ -331,11 +365,11 @@ impl Checker<'_> {
         // Only a call resolved to this definition justifies the inferred
         // motive. A shadowing binder can have exactly the same spelling.
         let mut recursive_call = false;
-        match self.check_arms(&plan, Some(inferred), fixed, &mut recursive_call) {
+        match self.check_arms(&plan, Some(*inferred), Some(fold), &mut recursive_call) {
             // Preserve failures in dependencies and interrupted lookups
             // even if only the second check reaches that unit.
             Err(e) if called || !retryable(&e) => Err(e),
-            result if recursive_call => result,
+            result if recursive_call => result.map(|item| (item, fold.trailing.len())),
             // Both checks may fail before reaching the first self-call.
             // Keep the ordinary diagnostic and identify the other failure
             // without copying a stack of nested alternative diagnostics.
@@ -360,11 +394,46 @@ impl Checker<'_> {
         }
     }
 
+    // Open the specialized product after the fields and hypotheses. Use the
+    // original binder identities so a pattern that shadows a name wins.
+    fn arm_arguments(
+        &mut self,
+        scope: &mut Env,
+        trailing: &[(Id, Id)],
+        mut target: Id,
+    ) -> Result<(Vec<(Id, Id)>, Id)> {
+        let mut names = BTreeMap::new();
+        let mut args = Vec::with_capacity(trailing.len());
+        for &(old, _) in trailing {
+            let Node::Pi {
+                var,
+                domain,
+                result,
+            } = *self.kernel.get(target)
+            else {
+                return Err(Diagnostic::new(
+                    0..0,
+                    "expected a function-valued recursive answer",
+                ));
+            };
+            let value = scope.fresh_binder(self.kernel, domain)?;
+            names.insert(old, Item { value, ty: domain });
+            args.push((value, domain));
+            target = self.kernel.replace(result, var, value, 0)?;
+        }
+        for item in scope.names.values_mut() {
+            if let Some(&arg) = names.get(&item.value) {
+                *item = arg;
+            }
+        }
+        Ok((args, target))
+    }
+
     fn check_arms(
         &mut self,
         plan: &Branches<'_>,
         motive: Option<Id>,
-        fixed: Option<usize>,
+        fold: Option<&Fold>,
         called: &mut bool,
     ) -> Result<Item> {
         let Branches {
@@ -378,6 +447,8 @@ impl Checker<'_> {
             depth,
         } = *plan;
         let input = family.input;
+        let fixed = fold.map(|f| f.fixed);
+        let trailing = fold.map_or(&[][..], |f| f.trailing.as_slice());
         let mut result = match motive {
             Some(m) => Some(self.kernel.apply_motive(m, input, 0)?),
             None => expected,
@@ -392,6 +463,7 @@ impl Checker<'_> {
             let Some(arm) = arm else { continue };
             let mut scope = env.clone();
             let names = self.pattern_names(&arm.binders, &mut scope, depth)?;
+            scope.binders.truncate(scope.binders.len() - trailing.len());
             if let Some(f) = definition {
                 scope.names.insert(f.name.clone(), f.marker);
             }
@@ -411,29 +483,36 @@ impl Checker<'_> {
             self.transport_arm(&mut extra, &mut scope, &pattern)?;
             let keys = self.refine_arm(family, &pattern, &mut scope)?;
             let mut answers = Vec::new();
-            if let Some(f) = definition {
-                if fixed.is_some() {
-                    for (root, children) in
-                        self.kernel.children(input.ty, index, &pattern.vars, 0)?
-                    {
-                        // A local declaration may depend on a recursive answer.
-                        // Give that answer the same type as the replayed arm.
-                        let ty = children.hypothesis(
-                            self.kernel,
-                            &|k, child, d| match motive {
-                                Some(m) => k.apply_motive(m, child, d),
-                                None => Ok(f.result),
-                            },
-                            0,
-                        )?;
-                        let var = scope.fresh_binder(self.kernel, ty)?;
-                        answers.push(Hypothesis {
-                            root,
-                            children,
-                            var,
-                        });
-                    }
+            if let Some(f) = definition
+                && fixed.is_some()
+            {
+                for (root, children) in self.kernel.children(input.ty, index, &pattern.vars, 0)? {
+                    // A local declaration may depend on a recursive answer.
+                    // Give that answer the same type as the replayed arm.
+                    let ty = children.hypothesis(
+                        self.kernel,
+                        &|k, child, d| match motive {
+                            Some(m) => k.apply_motive(m, child, d),
+                            None => Ok(f.result),
+                        },
+                        0,
+                    )?;
+                    let var = scope.fresh_binder(self.kernel, ty)?;
+                    answers.push(Hypothesis {
+                        root,
+                        children,
+                        var,
+                    });
                 }
+            }
+            let (accumulators, target) = match target {
+                Some(ty) if !trailing.is_empty() => {
+                    let (args, body) = self.arm_arguments(&mut scope, trailing, ty)?;
+                    (args, Some(body))
+                }
+                _ => (Vec::new(), target),
+            };
+            if let Some(f) = definition {
                 self.recursion.push(Recursion {
                     definition: f.clone(),
                     fixed,
@@ -475,7 +554,8 @@ impl Checker<'_> {
                 }
                 result = Some(item.ty);
             }
-            checked.push((pattern, slots, item.value));
+            let body = self.kernel.lambdas(&accumulators, item.value)?;
+            checked.push((pattern, slots, body));
         }
         let mut values = Vec::with_capacity(checked.len());
         for (mut pattern, slots, mut body) in checked {

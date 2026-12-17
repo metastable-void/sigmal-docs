@@ -1,0 +1,9 @@
+Nat = .std.core.Nat;
+advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
+    Zero => m;
+    S(k) => advance k (Nat.S m);
+};
+
+At = \ (offset : Nat) -> $ { 0 } = #{ Mark; };
+start = \ (m : Nat) (_ : At (advance 4096 m)) -> Nat = m;
+start _ (At.Mark 4138)

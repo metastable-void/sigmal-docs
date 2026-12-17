@@ -1,0 +1,7 @@
+Vec = .vector;
+&{ U32; wrapAdd; wrapMul; } = .machine;
+append = \ (a : U32) (b : U32) -> U32 = wrapAdd (wrapMul 10 a) b;
+cons = Vec.Cons U32;
+nil = Vec.Nil U32;
+\ (x : U32) (y : U32) -> U32 =
+    .left U32 U32 append 2 (.revInto U32 2 (cons 1 y (cons 0 x nil)) 0 nil) 0

@@ -1,0 +1,20 @@
+&{ Nat; List; list; } = .std.core;
+Vec = .vector;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+elements = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> List A = ^ xs {
+    Nil => List.Nil A;
+    Cons(k, x, tail) => List.Cons A x (elements A k tail);
+};
+prepend = \ (A : $ { 0 }) (acc : List A) (x : A) -> List A = List.Cons A x acc;
+
+law = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) (m : Nat) (acc : Vec A m) -> $ { 0 } =
+    Eq (List A) (elements A _ (.revInto A n xs m acc))
+        (list.foldLeft A (List A) (prepend A) (elements A m acc) (elements A n xs));
+
+sameOrder = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n)
+              (m : Nat) (acc : Vec A m) -> law A n xs m acc = ^ xs {
+    Nil => Eq.Refl (List A) (elements A m acc);
+    Cons(k, x, tail) => sameOrder A k tail (Nat.S m) (Vec.Cons A m x acc);
+};
+sameOrder

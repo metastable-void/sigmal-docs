@@ -232,7 +232,7 @@ cons     = λ k x tail ih m acc. ih (S m) (Vec.Cons A m x acc)
 revInto  = λ n xs. elim Vec 0 [A] P {Nil ↦ nil, Cons ↦ cons} [n] xs
 ```
 
-In the cons branch, `ih` accepts any length and an accumulator of that length. Prepending `x` gives it a vector of length `S m`. The result has length `advance k (S m)`, which converts to the required `advance (S k) m` by the defining equation. For input elements `a` then `b`, reduction yields `Vec.Cons A (S m) b (Vec.Cons A m a acc)`. This holds for an unknown original accumulator. The input tail supplies the recursive hypothesis while the accumulator grows. [Source rule for function-valued results](type-system.md#a-recursive-call-with-a-changing-accumulator)
+In the cons branch, `ih` accepts any length and an accumulator of that length. Prepending `x` gives it a vector of length `S m`. The result has length `advance k (S m)`, which converts to the required `advance (S k) m` by the defining equation. For input elements `a` then `b`, reduction yields `Vec.Cons A (S m) b (Vec.Cons A m a acc)`. This holds for an unknown original accumulator. The input tail supplies the recursive hypothesis while the accumulator grows. [Source rule for function-valued results](type-system.md#a-recursive-call-with-a-changing-accumulator) · [Run the reversal and its proof of element order](../running-compiler.md#reversing-a-vector-onto-another-vector)
 
 ## Eliminating at two dependent indices
 

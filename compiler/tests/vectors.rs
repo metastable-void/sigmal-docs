@@ -336,3 +336,118 @@ fn a_hole_cannot_bypass_the_termination_check() {
             .replace("seed k _", "seed n _"),
     );
 }
+
+const REVERSE: &str = include_str!("../../book/src/examples/vector-reverse.sigmal");
+
+#[test]
+fn reverse_grows_the_accumulator_and_keeps_the_tail_as_the_child() {
+    let mut c = vectors();
+    c.add_unit("revInto", REVERSE.as_bytes()).unwrap();
+    let proof = include_str!("../../book/src/examples/vector-reverse-proof.sigmal");
+    c.check(proof.as_bytes()).unwrap();
+    // Dropping the previous accumulator is well typed but loses the suffix.
+    let wrong = proof.replace("List.Cons A x acc;", "List.Cons A x (List.Nil A);");
+    assert_eq!(
+        c.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+
+    let reverse = include_bytes!("../../book/src/examples/reverse-digits.sigmal");
+    let original = c
+        .check(DIGITS.as_bytes())
+        .unwrap()
+        .llvm_ir("append", 2)
+        .unwrap();
+    assert_eq!(
+        c.check(reverse).unwrap().llvm_ir("append", 2).unwrap(),
+        original
+    );
+    let call = "revInto A k tail (S m) (Vec.Cons A m x acc)";
+    for bad in [
+        "revInto A n xs (S m) (Vec.Cons A m x acc)",
+        "revInto A k tail m (Vec.Cons A m x acc)",
+        "revInto A k tail (S m) acc",
+        "revInto A k tail m acc",
+        "revInto A m acc (S k) (Vec.Cons A k x tail)",
+        "{ _ = revInto A k; revInto A k tail (S m) (Vec.Cons A m x acc) }",
+    ] {
+        reject(&REVERSE.replace(call, bad));
+    }
+    let inferred = REVERSE.replace("revInto A k tail (S m)", "revInto _ _ tail _");
+    c.check(inferred.as_bytes()).unwrap();
+    let partial = REVERSE.replace(
+        "revInto A k tail (S m) (Vec.Cons A m x acc)",
+        "{ go = revInto A k tail; go (S m) (Vec.Cons A m x acc) }",
+    );
+    c.check(partial.as_bytes()).unwrap();
+}
+
+#[test]
+fn a_second_vector_is_specialized_at_the_first_vectors_length() {
+    let zip = r"N = .std.core.Nat;
+V = .vector;
+zip = \ (n : N) (xs : V N n) (ys : V N n) -> N = ^ xs {
+    Nil => 0;
+    Cons(k, _, rest) => {
+        Cons(_, y, tail) = ys;
+        ^ y { Zero => zip k rest tail; S(_) => y; }
+    };
+};
+nil = V.Nil N;
+cons = V.Cons N;
+zip 2 (cons 1 1 (cons 0 2 nil)) (cons 1 0 (cons 0 42 nil))";
+    assert_eq!(vectors().check(zip.as_bytes()).unwrap().as_nat(), Some(42));
+    reject(&zip.replace("zip k rest tail", "zip k tail rest"));
+    reject(&zip.replace("zip k rest tail", "zip k rest ys"));
+    reject(&zip.replace("zip k rest tail", "zip n xs ys"));
+}
+
+#[test]
+fn grouped_and_explicit_accumulators_export_the_same_open_proof() {
+    // Structural families let the independent reader check every binder
+    // without needing evidence about the standard library's brand.
+    let header = r"Nat = #{ Zero; S : Nat -> Nat; };
+S = Nat.S;
+Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #{
+    Nil : Vec A Nat.Zero;
+    Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (S k);
+};
+";
+    let direct = REVERSE.replace("Nat = .std.core.Nat;\nS = Nat.S;\nVec = .vector;", header);
+    let explicit = r"advance = \ (n : Nat) -> Nat -> Nat = ^ n {
+    Zero => \ (m : Nat) -> Nat = m;
+    S(k) => \ (m : Nat) -> Nat = advance k (S m);
+};
+
+revInto = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n)
+            -> \ (m : Nat) -> Vec A m -> Vec A (advance n m) = ^ xs {
+    Nil => \ (m : Nat) (acc : Vec A m) -> Vec A m = acc;
+    Cons(k, x, tail) => \ (m : Nat) (acc : Vec A m) -> Vec A (advance k (S m)) =
+        revInto A k tail (S m) (Vec.Cons A m x acc);
+};
+revInto";
+    let claim = r"advance = \ (n : Nat) -> Nat -> Nat = ^ n {
+        Zero => \ (m : Nat) -> Nat = m;
+        S(k) => \ (m : Nat) -> Nat = advance k (S m);
+    };
+    \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) (m : Nat) -> Vec A m -> Vec A (advance n m)";
+    let package = |s: &str| {
+        Compiler::new()
+            .check(s.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let proof = package(&direct);
+    assert_eq!(proof, package(&[header, explicit].concat()));
+    let claim = [header, claim].concat();
+    Compiler::new().replay(&proof, claim.as_bytes()).unwrap();
+    let wrong = claim.replace("advance n m", "advance m n");
+    assert_eq!(
+        Compiler::new()
+            .replay(&proof, wrong.as_bytes())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+}

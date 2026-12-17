@@ -127,6 +127,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("join", example!("join-block")),
         ("left", example!("fold-left")),
         ("append", example!("fold-digits")),
+        ("revInto", example!("vector-reverse")),
+        ("reverseDigits", example!("reverse-digits")),
         ("map", example!("vector-map")),
         ("addTwo", example!("map-add-two")),
         ("io", example!("write-types")),
@@ -219,6 +221,28 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     assert_eq!(result.as_u32(), Some(42));
     assert_eq!(compiler.check(b".addTwo 40").unwrap().as_u32(), Some(42));
     write(0xe9, b"Vector proof checked, fold and map returned 42\n");
+    assert_eq!(
+        compiler.check(example!("infer-offset")).unwrap().as_nat(),
+        Some(42)
+    );
+    compiler.check(example!("vector-reverse-proof")).unwrap();
+    assert_eq!(
+        compiler.check(b".reverseDigits 4 2").unwrap().as_u32(),
+        Some(42)
+    );
+    {
+        let append = compiler.check(b".append").unwrap();
+        let reversed = compiler.check(b".reverseDigits").unwrap();
+        for target in [Target::Wasm32, Target::X86_64] {
+            if target.require_backend().is_ok() {
+                assert_eq!(
+                    reversed.link("append", 2, target).unwrap(),
+                    append.link("append", 2, target).unwrap()
+                );
+            }
+        }
+    }
+    write(0xe9, b"Vector reversal proved and linked digits matched\n");
     compiler.check(example!("shared-arrows")).unwrap();
     write(0xe9, b"Checked 4096 levels of shared function types\n");
     compiler.check(example!("shared-records")).unwrap();

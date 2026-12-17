@@ -409,10 +409,22 @@ impl<'a> Call<'a> {
         use Node::*;
         let (a, b) = k.constructor_forms(a, b)?;
         match (k.get(a).clone(), k.get(b).clone()) {
-            (Sort(x), Sort(y)) | (Next(x), Next(y)) => self.constrain(k, env, x, y, d),
-            (Next(x), Natural(n)) | (Natural(n), Next(x)) if !matches!(n, Nat::Small(0)) => {
-                let y = k.predecessor(n)?;
+            (Sort(x), Sort(y)) => self.constrain(k, env, x, y, d),
+            (Next { .. }, Next { .. }) => {
+                let (mut x, mut y) = (a, b);
+                while let (Next { prev: u, .. }, Next { prev: v, .. }) = (k.get(x), k.get(y)) {
+                    (x, y) = (*u, *v);
+                    k.step(d)?;
+                }
                 self.constrain(k, env, x, y, d)
+            }
+            (Next { base, len, .. }, Natural(n)) | (Natural(n), Next { base, len, .. }) => {
+                if n < Nat::Small(len as u128) {
+                    return Ok(false);
+                }
+                let rest = n.remove(k, len)?;
+                let y = k.natural(rest)?;
+                self.constrain(k, env, base, y, d)
             }
             (
                 Pi {
@@ -480,8 +492,8 @@ pub(super) fn candidate_type(
     let d = d + 1;
     let ty = match *k.get(term) {
         Node::Natural(_) => NAT,
-        Node::Next(x) => {
-            if candidate_type(k, env, x, local, d)? != Some(NAT) {
+        Node::Next { base, .. } => {
+            if candidate_type(k, env, base, local, d)? != Some(NAT) {
                 return Ok(None);
             }
             NAT

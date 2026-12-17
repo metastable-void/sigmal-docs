@@ -121,7 +121,7 @@ fn finite(k: &mut Kernel, level: Id, depth: usize) -> Result<bool> {
     k.step(depth)?;
     Ok(match *k.get(level) {
         Node::Bound(..) => false,
-        Node::Next(l) => finite(k, l, depth + 1)?,
+        Node::Next { base, .. } => finite(k, base, depth + 1)?,
         Node::Max(a, b) => finite(k, a, depth + 1)? && finite(k, b, depth + 1)?,
         _ => true,
     })
