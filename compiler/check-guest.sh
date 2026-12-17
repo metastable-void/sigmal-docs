@@ -338,6 +338,31 @@ save_kernel() {
 
 . ./compiler/tests/scalars.sh
 if [ "$selected" != wasm32 ]; then
+    # Boot the output as a kernel in its own right. Only the Sigmal function
+    # changes between boots. The same startup code calls it with 40.
+    "$cc" -c "$guest/program.S" -o "$work/start.o"
+    printf '.machine.wrapAdd 3\n' > "$work/plus3"
+    for answer in 42 43; do
+        program=book/src/examples/add-two.sigmal
+        if [ "$answer" = 43 ]; then program=$work/plus3; fi
+        sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" --object "entry=$work/start.o" \
+            < "$program" > "$work/program"
+        "$cli" x86_64-exe addTwo 1 --object "entry=$work/start.o" < "$program" > "$work/ref"
+        cmp "$work/program" "$work/ref"
+        status=0
+        timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+            -nodefaults -nic none -display none -no-reboot -kernel "$work/program" \
+            -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+        test "$status" -eq "$((answer * 2 + 1))"
+    done
+    printf '%s\n' '.section .interp,"a",@progbits' '.asciz "/unwanted"' |
+        "$cc" -c -x assembler - -o "$work/interp.o"
+    if sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" \
+        --object "entry=$work/start.o" --object "interp=$work/interp.o" \
+        < "$program" > "$work/bad" 2> "$work/rejected"; then exit 1; fi
+    test ! -s "$work/bad"
+    grep -Fq 'static executable cannot use an interpreter' "$work/rejected"
+    echo 'Booted two ELF executables built in the guest. Sigmal returned 42 and 43.'
     check_record_exports x86_64 "$work/kernel"
     check_sample_calls x86_64 "$work/kernel"
     grep -Fxq 'Native logSample preserved both replies across typed callbacks' "$work/log"

@@ -50,6 +50,13 @@ if [ "$musl" = yes ]; then
 fi
 bin=$bin/$profile
 cli=$bin/sigmalc
+if [ "$llvm" = yes ]; then
+    "$cc" -c book/src/examples/linux-entry.S -o "$work/linux-entry.o"
+    write_fixture linux_entry "$work/linux-entry.o" >> "$work/identity-fixture.h"
+    printf '%s\n' '.section .interp,"a",@progbits' '.asciz "/unwanted"' |
+        "$cc" -c -x assembler - -o "$work/interp.o"
+    write_fixture interpreter_request "$work/interp.o" >> "$work/identity-fixture.h"
+fi
 
 check_c() {
     # LDFLAGS and the remaining arguments supply the host link libraries.
@@ -162,6 +169,7 @@ else
         fi
     done
 fi
+sh compiler/tests/executable.sh "$cli" "$work"
 sh book/src/examples/check-checksum.sh --compiler "$cli"
 . ./compiler/tests/option.sh
 option_objects

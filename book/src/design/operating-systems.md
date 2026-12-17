@@ -87,19 +87,30 @@ The executable exits with status zero when the two process IDs agree. The adapte
 
 ## A static x86-64 Linux executable
 
-A Linux process starts with an argument count on the stack. A pure function can use that count without depending on Linux. Suppose `.countInputs` supplies `U64`, `U32`, and exact word comparison `sameCount : U64 -> U64 -> Bool`. This complete unit returns 42 when called with one and 43 for any other count.
+A Linux process starts with an argument count on the stack. A pure function can use that count without depending on Linux. This [compile unit](../examples/process-status.sigmal) returns 42 when called with one and 43 for any other count.
 
 ```sigmal
-&{ ... } = .countInputs;
-\ (count : U64) -> U32 = ^ (sameCount count 1) {
-    True => 42;
-    False => 43;
-}
+{{#include ../examples/process-status.sigmal}}
 ```
 
 For a standalone Linux executable, the build supplies an entry adapter. On entry the x86-64 System V LP64 ABI gives the process a 16-byte-aligned stack with the count in its first eight bytes. The adapter reads that word, calls the selected function, and passes its result to the Linux exit service. The fixture starts only one thread, so the raw `exit` system call terminates the process. Returning from an ordinary foreign call and terminating a process have different calling contracts. [AMD64 process initialization](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) · [Linux x86-64 syscall table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) · [Linux system call convention](https://man7.org/linux/man-pages/man2/syscall.2.html)
 
-The [entry adapter](../examples/process-entry.s) and [LLVM function](../examples/process-status.ll) build as separate relocatable objects. In a directory containing both files, the following commands produce a static executable.
+After [building the CLI with LLVM](running-compiler.md#choosing-an-output-target), compile the [entry adapter](../examples/process-entry.s) and supply it to the embedded linker. Run these commands from the repository root on x86-64 Linux. The count includes the name of the program.
+
+```sh
+cc -c book/src/examples/process-entry.s -o entry.o
+target/release/sigmalc x86_64-exe status_for_count 'U64->U32' --object entry=entry.o \
+    < book/src/examples/process-status.sigmal > probe
+chmod +x probe
+status=0
+./probe || status=$?
+test "$status" -eq 42
+status=0
+./probe x || status=$?
+test "$status" -eq 43
+```
+
+The same entry adapter also works with a [handwritten LLVM function](../examples/process-status.ll). In a directory containing both files, the following commands build the comparison executable.
 
 ```sh
 llvm-mc -triple=x86_64-unknown-linux-musl -filetype=obj process-entry.s -o entry.o
@@ -107,7 +118,7 @@ llc -O=2 -filetype=obj process-status.ll -o status.o
 ld.lld -static -e _start -o probe entry.o status.o
 ```
 
-On x86-64 Linux, invoking `./probe` from a shell gave status 42. Invoking `./probe x` gave 43. The linked ELF image had no interpreter or shared-library dependency. Tracing the second invocation showed only the launch and the exit system call. Omitting `status.o` failed to link at the unresolved function. A Sigmal backend can supply that object once it implements the function’s scalar ABI. The entry adapter makes no use of the filesystem, environment strings, or a C runtime.
+On x86-64 Linux, invoking `./probe` from a shell gave status 42. Invoking `./probe x` gave 43. The linked ELF image had no interpreter or shared-library dependency. Tracing the second invocation showed only the launch and the exit system call. Omitting `status.o` failed to link at the unresolved function. The [compiler test](running-compiler.md#linking-a-static-executable) checks both exit statuses with the Sigmal implementation. The entry adapter makes no use of the filesystem, environment strings, or a C runtime.
 
 ## An x86-64 Windows console executable
 

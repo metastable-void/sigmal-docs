@@ -14,6 +14,8 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Object/ELF.h>
+#include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/FileOutputBuffer.h>
 #include <llvm/Support/FileSystem.h>
@@ -132,7 +134,7 @@ struct LinkRequest {
   void *context;
   Allocate allocate;
   bool requested = false;
-  bool committed = false;
+  llvm::StringRef committed;
 
   LinkRequest(void *context, Allocate allocate) : context(context), allocate(allocate) {}
 };
@@ -155,7 +157,7 @@ public:
   size_t getBufferSize() const override { return size; }
 
   llvm::Error commit() override {
-    request.committed = true;
+    request.committed = llvm::StringRef(reinterpret_cast<const char *>(bytes), size);
     return llvm::Error::success();
   }
 };
@@ -206,7 +208,7 @@ extern "C" std::error_code sigmal_lld_probe_output(llvm::StringRef name) {
 
 extern "C" void sigmal_lld_remove(llvm::StringRef name) {
   if (active && name == outputName)
-    active->committed = false;
+    active->committed = llvm::StringRef();
 }
 
 static_assert(std::is_convertible_v<decltype(&sigmal_lld_getenv), decltype(&std::getenv)>);
@@ -226,7 +228,8 @@ struct CallTarget {
 };
 using Calls = llvm::StringMap<CallTarget>;
 
-static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &calls) {
+static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &calls,
+                                bool executable) {
   using Symbol = llvm::object::SymbolRef;
   for (const auto &symbol : obj.symbols()) {
     auto flags = symbol.getFlags();
@@ -246,6 +249,18 @@ static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &call
     // Assembly can omit .type. Every candidate, including a weak one,
     // must supply executable code so the check need not repeat resolution.
     auto &target = calls[*name];
+    if (executable && *name == "_start") {
+      if (target.defined || (*flags & Symbol::SF_Weak) || *section == obj.section_end())
+        return llvm::createStringError("expected one strong _start definition");
+      llvm::object::ELFSectionRef code(**section);
+      auto offset = symbol.getValue();
+      if (!offset)
+        return offset.takeError();
+      constexpr auto mask = llvm::ELF::SHF_ALLOC | llvm::ELF::SHF_EXECINSTR;
+      if ((code.getFlags() & mask) != mask || code.getType() != llvm::ELF::SHT_PROGBITS ||
+          *offset >= code.getSize())
+        return llvm::createStringError("_start must point inside executable code");
+    }
     target.defined = true;
     if ((*type != Symbol::ST_Function && *type != Symbol::ST_Unknown) ||
         *section == obj.section_end() || !(*section)->isText())
@@ -274,7 +289,7 @@ static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &call
 }
 
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
-                                  bool wasm, llvm::ArrayRef<ObjectBuffer> entries,
+                                  bool wasm, bool executable, llvm::ArrayRef<ObjectBuffer> entries,
                                   Calls &calls, bool &callbacks) {
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
@@ -287,7 +302,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   if (!obj.isRelocatableObject() || !matches)
     return llvm::createStringError("expected a relocatable object for the link target");
   if (!wasm) {
-    if (auto error = collectCalls(obj, calls))
+    if (auto error = collectCalls(obj, calls, executable))
       return error;
   }
   if (entries.empty())
@@ -337,7 +352,32 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   return llvm::Error::success();
 }
 
-extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
+// Input sections can supply an interpreter even with --no-dynamic-linker.
+// Check the load contract on LLD's final buffer before handing it back.
+static llvm::Error validateExecutable(llvm::StringRef bytes) {
+  auto file = llvm::object::ELF64LEFile::create(bytes);
+  if (!file)
+    return file.takeError();
+  const auto &header = file->getHeader();
+  if (header.e_type != llvm::ELF::ET_EXEC || header.e_machine != llvm::ELF::EM_X86_64)
+    return llvm::createStringError("expected an x86-64 executable");
+  auto segments = file->program_headers();
+  if (!segments)
+    return segments.takeError();
+  bool hasEntry = false;
+  for (const auto &segment : *segments) {
+    if (segment.p_type == llvm::ELF::PT_INTERP || segment.p_type == llvm::ELF::PT_DYNAMIC)
+      return llvm::createStringError("static executable cannot use an interpreter or dynamic segment");
+    if (segment.p_type == llvm::ELF::PT_LOAD && (segment.p_flags & llvm::ELF::PF_X) &&
+        header.e_entry >= segment.p_vaddr && header.e_entry - segment.p_vaddr < segment.p_filesz)
+      hasEntry = true;
+  }
+  if (!hasEntry)
+    return llvm::createStringError("_start is outside the executable load segments");
+  return llvm::Error::success();
+}
+
+extern "C" bool sigmal_link_objects(bool wasm, bool byteFold, bool executable,
                                     const ObjectBuffer *objects, size_t count,
                                     const ObjectBuffer *symbols, size_t symbolCount, size_t *failed,
                                     void *context, Receive receive, Allocate allocate) noexcept {
@@ -345,6 +385,8 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   Destination dest{context, receive};
   LinkRequest request(context, allocate);
   Calls calls;
+  if (executable)
+    calls["_start"].required = true;
   bool callbacks = false;
   llvm::ArrayRef<ObjectBuffer> exports(symbols, symbolCount);
   llvm::SmallVector<const char *, 9> args{
@@ -355,7 +397,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
     auto entry = i == 0 ? exports : llvm::ArrayRef<ObjectBuffer>();
-    if (auto error = validateObject(bytes, name, wasm, entry, calls, callbacks)) {
+    if (auto error = validateObject(bytes, name, wasm, executable, entry, calls, callbacks)) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }
@@ -380,6 +422,9 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
     if (byteFold)
       args.append({"--export-memory", "-z", "stack-size=16384", "--initial-memory=65536",
                    "--max-memory=65536"});
+  } else if (executable) {
+    args.append({"-static", "--entry=_start", "--no-dynamic-linker", "--no-undefined",
+                 "--no-dependent-libraries", "--fatal-warnings", "-z", "noexecstack"});
   } else {
     args.append({"-shared", "--no-undefined", "--no-dependent-libraries"});
   }
@@ -404,7 +449,11 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
     lld::exitLld(result.retCode ? result.retCode : 1);
   if (result.retCode != 0)
     return dest.error(diagnostic.empty() ? "LLD link failed" : diagnostic);
-  if (!request.committed)
+  if (request.committed.empty())
     return dest.error("LLD returned no output");
+  if (executable) {
+    if (auto error = validateExecutable(request.committed))
+      return dest.error(llvm::toString(std::move(error)));
+  }
   return true;
 }

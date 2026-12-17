@@ -1620,7 +1620,7 @@ An x86-64 host can produce bare Wasm without embedding an x86 code generator. Ch
 | Cargo feature | Output | LLD archives |
 | --- | --- | --- |
 | `llvm-wasm` | wasm32 objects and modules | `liblldWasm.a`, `liblldCommon.a` |
-| `llvm-x86` | x86-64 ELF objects and shared libraries | `liblldELF.a`, `liblldCommon.a` |
+| `llvm-x86` | x86-64 ELF objects, shared libraries and [static executables](#linking-a-static-executable) | `liblldELF.a`, `liblldCommon.a` |
 | `llvm` | Both | All three |
 
 For example, build the CLI and C archive for Wasm output in a separate directory.
@@ -1783,6 +1783,40 @@ wasm-interp answer.wasm -r answer
 The last command prints `answer() => i32:42`. Use `x86_64-object` and `x86_64` for an ELF build. The CLI opens `other.o` when the compiler requests `provider` after emitting the entry object. The library receives the logical key and the bytes. Supply additional `--object KEY=PATH` arguments in link order.
 
 This binding supports one external function with the C signature `uint32_t other(void)` or the Wasm signature `() -> i32`. The exported function calls it once per invocation, even if the Sigmal function ignores the result or uses it twice. The export arity counts the remaining `U32` parameters. The names must differ and follow the [export restrictions](#what-the-prototype-accepts). The binding author must check the external signature. An ELF symbol alone cannot establish the C prototype. The hosted test uses a C function that increments a counter on each call. Both a continuation that adds the word to itself and one that always returns `7` must advance the counter exactly once.
+
+### Linking a static executable
+
+Use `x86_64` for a shared library and `x86_64-exe` for a static ELF executable. Both use the same x86-64 object code. An executable needs a startup object that defines `_start`. The adapter decides how to call the Sigmal function and what to do with its result.
+
+On x86-64 Linux, the [startup code](../examples/linux-entry.S) passes 40 to `addTwo` and uses the returned 42 as the process exit status.
+
+```sh
+cc -c book/src/examples/linux-entry.S -o start.o
+target/release/sigmalc x86_64-exe addTwo 1 --object entry=start.o \
+    < book/src/examples/add-two.sigmal > add-two
+chmod +x add-two
+status=0
+./add-two || status=$?
+test "$status" -eq 42
+```
+
+Only the adapter depends on Linux. The same Sigmal source can [boot on QEMU](#booting-an-executable-built-by-the-guest) with a different adapter. A [second Linux example](operating-systems.md#a-static-x86-64-linux-executable) passes the process argument count to a function with signature `U64->U32`.
+
+Supply trusted x86-64 relocatable objects in link order. The linker expects one strong global `_start` definition pointing inside executable code. It rejects missing, weak, duplicate and data definitions. It adds no runtime or libraries. Before returning the image it checks that the ELF entry lies in a file-backed executable segment and rejects interpreter and dynamic segments. The adapter must satisfy the platform’s entry contract and the ABI of every function it calls. Checking the symbol cannot establish either property.
+
+In Rust, pass the startup object and any other dependencies through [the same buffer interface](#reading-objects-on-demand) as for shared libraries. Here `startup` borrows the bytes of `start.o` and `checked` holds the result of checking `add-two.sigmal`.
+
+```rust,ignore
+use sigmal::{ExecutableExports, Export, LinkInput, LinkOptions};
+let add = Export::new("addTwo", 1).with_calls(&[])?;
+let objects = [LinkInput { key: "entry", bytes: Some(startup) }];
+// The startup object comes from the matching trusted assembler and calls addTwo as U32 -> U32.
+let image = unsafe {
+    LinkOptions::default().link_executable(ExecutableExports::Function(&add), &checked, &objects)?
+};
+```
+
+Use `ExecutableExports::Record` for a selection of fields or `ExecutableExports::ByteFold` for a byte fold. With saved objects, call `LinkOptions::link_executable_objects` with the function names and the complete input list. The first object must define those functions. In C, select `SIGMAL_X86_64_EXE` on a `SIGMAL_LINK`, `SIGMAL_BYTES_LINK` or `SIGMAL_LINK_OBJECTS` request. Both APIs accept [object providers and output size limits](#reading-objects-on-demand).
 
 ### Linking buffers with Rust and C
 
@@ -2974,7 +3008,7 @@ wasm-interp answer.wasm -r answer
 
 The call returns `42`. For an ELF shared library use `x86_64-object` and `x86_64` in the two commands. Rebuild the provider for that target. You can also inspect the call with the small kernel by running `sh compiler/run-guest.sh ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal`.
 
-Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. Only final links of word or scalar functions accept this option. A [byte fold](#passing-words-to-a-byte-fold) uses a separate link request with no additional objects.
+Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. For a Wasm module or ELF shared library, only final links of individual word or scalar functions accept this option. A [static executable](#linking-a-static-executable) always needs startup code, including when the entry object contains several exports or a byte fold.
 
 ## Booting a Rust kernel in QEMU
 
@@ -3066,6 +3100,23 @@ The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compi
 
 For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
+### Booting an executable built by the guest
+
+Build the [Rust compiler kernel](#booting-a-rust-kernel-in-qemu) with the x86-64 backend. The first boot runs the compiler. It reads the Sigmal source and a startup object built from `compiler/tests/guest/program.S`, compiles the function and links an executable in memory. The host saves the returned bytes for QEMU. The second boot runs that executable on its own in 16 MiB.
+
+```sh
+cc -c compiler/tests/guest/program.S -o boot.o
+sh compiler/run-guest.sh x86_64-exe addTwo 1 --object entry=boot.o \
+    < book/src/examples/add-two.sigmal > program.elf
+status=0
+qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+    -nodefaults -nic none -display none -no-reboot -kernel program.elf \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+test "$status" -eq 85
+```
+
+The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with `.machine.wrapAdd 3` as the entire source. The same adapter then receives 43 and QEMU returns 87. The test also compares both executable images byte for byte with the static CLI’s output.
+
 ### Booting with one output target
 
 Set `SIGMAL_GUEST_TARGET` to select the output format. The guest CPU is x86-64 in both runs.
@@ -3140,6 +3191,7 @@ These limits describe this implementation. The [language specification](index.md
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
+| Linked outputs | A bare Wasm module, an x86-64 ELF shared library or a [static x86-64 executable](#linking-a-static-executable) with caller-supplied startup code. |
 | Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.

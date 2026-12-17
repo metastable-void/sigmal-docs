@@ -353,8 +353,16 @@ unsafe fn run(
     const PROVE: i32 = 8;
     let checking = matches!(operation, 0 | PROVE);
     let target_required = matches!(operation, 2..=BYTES_LINK);
-    if !matches!(operation, 0..=PROVE) || (target_required && !matches!(target, 0 | 1)) {
+    let executable = target == 2 && matches!(operation, 3 | 4 | BYTES_LINK);
+    if !matches!(operation, 0..=PROVE)
+        || (target_required && !matches!(target, 0 | 1) && !executable)
+    {
         return Err(invalid("invalid operation or target"));
+    }
+    if executable && object_count == 0 {
+        return Err(invalid(
+            "an executable needs a startup object defining _start",
+        ));
     }
     if let Some((ref kind, count)) = bindings {
         let fields = matches!(kind, Bindings::Exports(_));
@@ -364,7 +372,11 @@ unsafe fn run(
         {
             return Err(invalid("invalid request for a binding table"));
         }
-        if fields && (export_name.len != 0 || arity != 0 || (operation != 4 && object_count != 0)) {
+        if fields
+            && (export_name.len != 0
+                || arity != 0
+                || (operation != 4 && !executable && object_count != 0))
+        {
             return Err(invalid(
                 "record exports take their names and signatures only from the field table",
             ));
@@ -375,10 +387,12 @@ unsafe fn run(
             "linking saved objects takes no source, import or arity",
         ));
     }
-    if matches!(operation, BYTES_IR..=BYTES_LINK) && (import_u32.len != 0 || object_count != 0) {
+    if matches!(operation, BYTES_IR..=BYTES_LINK)
+        && (import_u32.len != 0 || (!executable && object_count != 0))
+    {
         return Err(invalid("byte folds take no import or additional objects"));
     }
-    if !matches!(operation, 3 | 4) && object_count != 0 {
+    if !matches!(operation, 3 | 4) && !executable && object_count != 0 {
         return Err(invalid("objects require a link request"));
     }
     if checking && import_u32.len != 0 {
@@ -540,7 +554,7 @@ unsafe fn run(
         },
     };
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
-    if matches!(operation, 3 | 4) {
+    if matches!(operation, 3 | 4) || executable {
         for object in unsafe { table(objects, object_count)? } {
             let key = unsafe { text(object.key)? };
             let bytes = if object.contents.is_null() {
@@ -553,11 +567,15 @@ unsafe fn run(
             inputs.push(sigmal::LinkInput { key, bytes });
         }
         if operation == 4 {
-            if !saved_exports.is_empty() {
-                return unsafe { link.link_object_exports(target, &saved_exports, &inputs) }
-                    .map_err(diag);
+            if saved_exports.is_empty() {
+                saved_exports.push(binding.name);
             }
-            return unsafe { link.link_objects(target, binding.name, &inputs) }.map_err(diag);
+            return if executable {
+                unsafe { link.link_executable_objects(&saved_exports, &inputs) }
+            } else {
+                unsafe { link.link_object_exports(target, &saved_exports, &inputs) }
+            }
+            .map_err(diag);
         }
     }
     #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86")))]
@@ -577,6 +595,18 @@ unsafe fn run(
             .into_proof_package()
             .map(Artifact::from)
             .map_err(diag);
+    }
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    if executable {
+        use sigmal::ExecutableExports;
+        let exports = if let Some(ref record) = record {
+            ExecutableExports::Record(record)
+        } else if operation == BYTES_LINK {
+            ExecutableExports::ByteFold(binding)
+        } else {
+            ExecutableExports::Function(entry.as_ref().ok_or_else(|| invalid("missing entry"))?)
+        };
+        return unsafe { link.link_executable(exports, &checked, &inputs) }.map_err(diag);
     }
     if let Some(record) = record {
         return match operation {

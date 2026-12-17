@@ -11,7 +11,7 @@ use kernel::{Item, Kernel};
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 mod backend;
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
-pub use backend::{LinkInput, LinkOptions, ObjectProvider, link_objects};
+pub use backend::{ExecutableExports, LinkInput, LinkOptions, ObjectProvider, link_objects};
 
 mod check;
 mod emit;

@@ -46,6 +46,7 @@ pub enum Format {
     SliceIr(Target),
     Object(Target),
     Link(Target),
+    Executable,
 }
 
 impl Format {
@@ -58,6 +59,7 @@ impl Format {
             "x86_64-object" => Self::Object(Target::X86_64),
             "wasm32" => Self::Link(Target::Wasm32),
             "x86_64" => Self::Link(Target::X86_64),
+            "x86_64-exe" => Self::Executable,
             _ => return None,
         })
     }
@@ -164,24 +166,28 @@ impl<'a> Build<'a> {
         has_objects: bool,
         usage: &'static str,
     ) -> Result<Self, Box<dyn Error>> {
+        let executable = matches!(format, Format::Executable);
+        if executable && !has_objects {
+            return Err("x86_64-exe requires a startup object defining _start".into());
+        }
         let mut limit = None;
         let mut import = None;
         let mut operations = Vec::new();
         let mut fields = Vec::new();
         if name == "--export" {
-            if has_objects || matches!(format, Format::SliceIr(_)) {
+            if (has_objects && !executable) || matches!(format, Format::SliceIr(_)) {
                 return Err("record exports require scalar IR, object or link output without additional objects".into());
             }
             fields.push(record_field(spec)?);
         }
         let slice = spec == "bytes" || spec.starts_with("bytes/");
         let signature = spec.split_once("->");
-        if has_objects && (slice || !matches!(format, Format::Link(_))) {
+        if has_objects && !executable && (slice || !matches!(format, Format::Link(_))) {
             return Err(usage.into());
         }
         for &(option, value) in options {
             if option == "--max-link-bytes" {
-                if limit.is_some() || !matches!(format, Format::Link(_)) {
+                if limit.is_some() || !matches!(format, Format::Link(_) | Format::Executable) {
                     return Err("expected one --max-link-bytes N on a link request".into());
                 }
                 limit = Some(digits(value, "invalid link size limit")?);
@@ -232,8 +238,10 @@ impl<'a> Build<'a> {
             }
             Binding::Function(export)
         };
-        if let Format::Object(t) | Format::Link(t) = format {
-            t.require_backend()?;
+        match format {
+            Format::Object(t) | Format::Link(t) => t.require_backend()?,
+            Format::Executable => Target::X86_64.require_backend()?,
+            _ => {}
         }
         Ok(Self {
             format,
@@ -269,6 +277,7 @@ impl<'a> Build<'a> {
                     };
                 }
                 Format::Link(t) => t,
+                Format::Executable => Target::X86_64,
                 _ => unreachable!(),
             };
             // Repeated keys can supply different objects. Read in link order.
@@ -285,19 +294,27 @@ impl<'a> Build<'a> {
                 output_bytes: self.output_bytes,
                 ..Default::default()
             };
-            let image = match &self.binding {
-                Record(fields) => link.link_record(fields, unit, target)?,
-                Slice(f) => link.link_byte_fold(*f, unit, target)?,
-                Function(f) => {
-                    let plan: Vec<_> = objects
-                        .iter()
-                        .map(|(key, _)| LinkInput {
-                            key: key.as_ref(),
-                            bytes: None,
-                        })
-                        .collect();
-                    // The caller vouches for each input in this plan.
-                    unsafe { link.link(f, unit, target, &plan) }?
+            let plan: Vec<_> = objects
+                .iter()
+                .map(|(key, _)| LinkInput {
+                    key: key.as_ref(),
+                    bytes: None,
+                })
+                .collect();
+            // The caller vouches for each input in this plan.
+            let image = if matches!(self.format, Format::Executable) {
+                use sigmal::ExecutableExports;
+                let exports = match &self.binding {
+                    Record(r) => ExecutableExports::Record(r),
+                    Slice(f) => ExecutableExports::ByteFold(*f),
+                    Function(f) => ExecutableExports::Function(f),
+                };
+                unsafe { link.link_executable(exports, unit, &plan) }?
+            } else {
+                match &self.binding {
+                    Record(fields) => link.link_record(fields, unit, target)?,
+                    Slice(f) => link.link_byte_fold(*f, unit, target)?,
+                    Function(f) => unsafe { link.link(f, unit, target, &plan) }?,
                 }
             };
             Ok(image.into_vec())

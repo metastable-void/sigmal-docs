@@ -521,6 +521,67 @@ static sigmal_status read_object(void *ctx, sigmal_bytes key, sigmal_offer offer
     return row->status;
 }
 
+static void test_executable(void) {
+    sigmal_request req = {0};
+    req.source = B(".machine.wrapAdd 2");
+    req.export_name = B("addTwo");
+    req.arity = 1;
+    req.operation = SIGMAL_OBJECT;
+    req.target = SIGMAL_X86_64;
+    struct observed obs = {0};
+    sigmal_artifact *code = NULL, *image = NULL;
+    sigmal_delivery output = {&code, NULL, report, &obs};
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    sigmal_bytes compiled;
+    compiled.ptr = sigmal_artifact_view(code, &compiled.len);
+
+    sigmal_bytes interp = {interpreter_request, sizeof interpreter_request};
+    sigmal_object objects[] = {
+        {B("code"), &compiled}, {B("startup"), NULL}, {B("interp"), &interp}
+    };
+    struct row row = {0, objects[1].key, {linux_entry, sizeof linux_entry}, 0, SIGMAL_OK, 0};
+    sigmal_link_options opts = {0};
+    opts.read_object = read_object;
+    opts.ctx = &row;
+    opts.provider_bytes = row.source.len;
+    opts.output_bytes = SIZE_MAX;
+    req.operation = SIGMAL_LINK;
+    req.target = SIGMAL_X86_64_EXE;
+    req.objects = &objects[1];
+    req.object_count = 1;
+    output.out = &image;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_OK);
+    assert(row.reads == 1 && image && obs.errors == 0);
+    obs.expected.ptr = sigmal_artifact_view(image, &obs.expected.len);
+    assert(obs.expected.len >= 64 && !memcmp(obs.expected.ptr, "\177ELF\2\1", 6));
+    assert(obs.expected.ptr[16] == 2 && obs.expected.ptr[17] == 0);
+
+    req.source = (sigmal_bytes){0};
+    req.arity = 0;
+    req.operation = SIGMAL_LINK_OBJECTS;
+    req.objects = objects;
+    req.object_count = 2;
+    output.out = NULL;
+    output.accept = accept_artifact;
+    opts.output_bytes = obs.expected.len;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_OK);
+    assert(row.reads == 2 && obs.offers == 1);
+    opts.output_bytes--;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_REQUEST_FAILED);
+    assert(row.reads == 3 && obs.offers == 1 && obs.errors == 1);
+
+    /* A rejected ELF after LLD commits must not reach the receiver. */
+    opts.output_bytes = SIZE_MAX;
+    req.object_count = 3;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_REQUEST_FAILED);
+    assert(row.reads == 4 && obs.offers == 1 && obs.errors == 2);
+    req.object_count = 2;
+    assert(sigmal_link_into(&req, NULL, opts, output) == SIGMAL_OK);
+    assert(row.reads == 5 && obs.offers == 2 && obs.errors == 2);
+    sigmal_artifact_release(image);
+    sigmal_artifact_release(code);
+}
+
 static void test_streamed_link(int32_t target) {
     sigmal_request req = {0};
     req.target = target;
@@ -594,6 +655,7 @@ int main(void) {
     test_delivery(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
 #ifdef TEST_LLVM
+    test_executable();
     for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
         test_streamed_link(target);
         test_exports(SIGMAL_OBJECT, target);

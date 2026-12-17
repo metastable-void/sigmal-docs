@@ -6,10 +6,10 @@ set -eu
 usage() {
     echo 'usage: sh compiler/run-guest.sh check|prove [kernel] [--unit KEY=PATH]...
        sh compiler/run-guest.sh replay EXPECTED.sigmal [kernel] [--unit KEY=PATH]... [--package SHA256=PATH]...
-       sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
+       sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         [EXPORT ARITY] [kernel] [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...]
         [--object KEY=PATH]... [--max-link-bytes N]
-       sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object
+       sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object
         --export NAME=ARITY [kernel] [--export NAME=ARITY]... [--unit KEY=PATH]...
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
 Only supply relocatable objects from trusted toolchains on final links.' >&2
@@ -26,7 +26,7 @@ case ${1-} in
     ir|wasm32-ir|x86_64-ir)
         ram=16
         image=$root/minimal/$bare/sigmal-kernel ;;
-    wasm32|x86_64|wasm32-object|x86_64-object)
+    wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object)
         ram=${SIGMAL_GUEST_RAM_MIB-128}
         image=$root/$bare/sigmal-kernel
         selected=${SIGMAL_GUEST_TARGET-both}
@@ -97,7 +97,7 @@ while [ "$left" -gt 0 ]; do
             continue ;;
         --unit) kind=unit ;;
         --object)
-            case $format in wasm32|x86_64) kind=object ;; *) usage ;; esac ;;
+            case $format in wasm32|x86_64|x86_64-exe) kind=object ;; *) usage ;; esac ;;
         *) usage ;;
     esac
     case $value in

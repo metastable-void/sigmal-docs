@@ -1,0 +1,5 @@
+&{ U64; U32; eqWord64; } = .machine;
+\ (count : U64) -> U32 = ^ eqWord64 count 1 {
+    True => 42;
+    False => 43;
+}

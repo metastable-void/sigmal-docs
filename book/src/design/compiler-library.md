@@ -167,6 +167,12 @@ Each name needs at least one definition. All candidates, including weak definiti
 
 The binding author still has to check the calling convention, argument types and result type. For example, a C function returning `void` can have the same ELF symbol as a function returning `uint32_t`. [Calling foreign functions in sequence](running-compiler.md#calling-foreign-functions-in-sequence)
 
+### Checking a static executable
+
+For an [x86-64 executable](running-compiler.md#linking-a-static-executable), the adapter requires one strong `_start` definition in executable code. A label just past the end of that code fails. After linking, the adapter checks the ELF type and machine, verifies that the entry address points into the file-backed part of an executable load segment and rejects `PT_INTERP` and `PT_DYNAMIC`.
+
+The last check matters even when the driver receives `-static` and `--no-dynamic-linker`. In the compiler test, a relocatable input containing an allocated `.interp` section caused LLD to emit an interpreter request. The adapter rejects the resulting image before the caller sees any bytes. A subsequent link using the original startup object still succeeds.
+
 ### When the provider cannot finish a lookup
 
 At the provider boundary, both Rust and C distinguish three outcomes. A lookup can supply the complete input, establish that the logical key is absent, or fail before the provider can answer. This applies to optional inputs too. Suppose a provider delivers `42` and then reports that the source read failed. Those bytes happen to form a valid compile unit. The compiler can retry the read or use a copy verified against the pinned input. If it cannot establish that it has the complete source, it returns an input diagnostic and no checked value. When the provider completes a later read of exactly those two bytes, the value is `42 : Nat`.

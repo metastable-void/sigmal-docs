@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn sigmal_link_objects(
         wasm: bool,
         byte_fold: bool,
+        executable: bool,
         objects: *const ObjectBuffer,
         count: usize,
         exports: *const ObjectBuffer,
@@ -121,6 +122,21 @@ impl Default for LinkOptions<'_> {
     }
 }
 
+/// A checked Sigmal unit can expose any of the ordinary x86-64 entry
+/// signatures to an executable's startup object.
+pub enum ExecutableExports<'a> {
+    Function(&'a BoundExport<'a>),
+    Record(&'a RecordExports<'a>),
+    ByteFold(Export<'a>),
+}
+
+#[derive(PartialEq)]
+enum LinkMode {
+    Library,
+    ByteFold,
+    Executable,
+}
+
 impl LinkOptions<'_> {
     /// Link saved objects. The first defines the named export.
     ///
@@ -147,7 +163,51 @@ impl LinkOptions<'_> {
         exports: &[&str],
         inputs: &[LinkInput<'_>],
     ) -> crate::Result<Artifact> {
-        unsafe { self.finish(target, exports, inputs, false) }
+        unsafe { self.finish(target, exports, inputs, LinkMode::Library) }
+    }
+
+    /// Link a static x86-64 ELF executable. The first input defines the
+    /// listed functions. The inputs must also define a strong `_start`
+    /// in executable code. No runtime or startup object is added.
+    ///
+    /// # Safety
+    /// Supply only trusted objects, as for [Self::link_objects]. The caller
+    /// must ensure the entry adapter uses the correct ABI and memory layout.
+    pub unsafe fn link_executable_objects(
+        self,
+        exports: &[&str],
+        inputs: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe { self.finish(Target::X86_64, exports, inputs, LinkMode::Executable) }
+    }
+
+    /// Emit the Sigmal object first, then link an x86-64 executable with
+    /// the supplied startup code and dependencies, in the given order.
+    ///
+    /// # Safety
+    /// The requirements of [Self::link_executable_objects] apply.
+    pub unsafe fn link_executable(
+        self,
+        exports: ExecutableExports<'_>,
+        unit: &Checked,
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        let t = Target::X86_64;
+        let (object, names) = match exports {
+            ExecutableExports::Function(f) => (f.object(unit, t)?, alloc::vec![f.export.name]),
+            ExecutableExports::Record(r) => (
+                r.object(unit, t)?,
+                r.entries.iter().map(|f| f.export.name).collect(),
+            ),
+            ExecutableExports::ByteFold(f) => (f.byte_fold_object(unit, t)?, alloc::vec![f.name]),
+        };
+        let mut inputs = Vec::with_capacity(1 + dependencies.len());
+        inputs.push(LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&object),
+        });
+        inputs.extend_from_slice(dependencies);
+        unsafe { self.link_executable_objects(&names, &inputs) }
     }
 
     /// Emit and link a record of pure scalar functions in memory.
@@ -205,7 +265,7 @@ impl LinkOptions<'_> {
             bytes: Some(&obj),
         };
         // The fold has no external objects.
-        unsafe { self.finish(target, &[entry.name], &[input], true) }
+        unsafe { self.finish(target, &[entry.name], &[input], LinkMode::ByteFold) }
     }
 
     fn load(&mut self, key: &str) -> crate::Result<Vec<u8>> {
@@ -250,7 +310,7 @@ impl LinkOptions<'_> {
         target: Target,
         exports: &[&str],
         inputs: &[LinkInput<'_>],
-        byte_fold: bool,
+        mode: LinkMode,
     ) -> crate::Result<Artifact> {
         target.require_backend()?;
         validate_exports(exports.iter().copied())?;
@@ -285,7 +345,8 @@ impl LinkOptions<'_> {
         collect(self.output_bytes, |context| unsafe {
             sigmal_link_objects(
                 target == Target::Wasm32,
-                byte_fold,
+                mode == LinkMode::ByteFold,
+                mode == LinkMode::Executable,
                 objects.as_ptr(),
                 objects.len(),
                 symbols.as_ptr(),
@@ -444,6 +505,7 @@ mod tests {
                 unsafe {
                     sigmal_link_objects(
                         target == Target::Wasm32,
+                        false,
                         false,
                         &input,
                         1,

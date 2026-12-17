@@ -2,7 +2,7 @@
 
 Sigmal is a total formal language for systems programming. It aims for a minimal language core that uses the same rules to check programs and proofs. Its design brings dependent types and proof checking to programs that can also address memory directly, call foreign code, and run without an operating system.
 
-The [Rust reference compiler](compiler/) checks a subset of Sigmal. Its Rust and C interfaces take source from memory and return bare WebAssembly modules or x86-64 ELF shared libraries. The Rust library uses `core` and `alloc`.
+The [Rust reference compiler](compiler/) checks a subset of Sigmal. Its Rust and C interfaces take source from memory and return bare WebAssembly modules, x86-64 ELF shared libraries or [static executables](book/src/design/running-compiler.md#linking-a-static-executable). The Rust library uses `core` and `alloc`.
 
 A [small Rust kernel](book/src/design/running-compiler.md#booting-the-compiler-without-a-c-runtime) boots in QEMU with 16 MiB of RAM. It checks a proof and emits LLVM IR without a C runtime. Build it with `sh compiler/check-minimal.sh`, then [send it a function at boot](book/src/design/running-compiler.md#supplying-source-at-boot).
 
@@ -19,7 +19,7 @@ sh compiler/run-guest.sh prove < book/src/examples/closed-identity.sigmal |
 
 The [three-unit example](book/src/design/running-compiler.md#supplying-compile-units-at-boot) passes two dependencies with `--unit`. The kernel resolves them on demand through the same Rust interface a host can use with its own storage. Both kernels accept the CLI’s [scalar signatures, callbacks and byte folds](book/src/design/running-compiler.md#choosing-an-export-at-boot).
 
-A [second kernel](book/src/design/running-compiler.md#booting-a-rust-kernel-in-qemu) embeds the compiler, LLVM, LLD and their native runtimes. It compiles, links and runs Sigmal code without a filesystem. You can [compile a function in one boot and link it into another program in the next](book/src/design/running-compiler.md#linking-objects-across-boots).
+A [second kernel](book/src/design/running-compiler.md#booting-a-rust-kernel-in-qemu) embeds the compiler, LLVM, LLD and their native runtimes. It compiles, links and runs Sigmal code without a filesystem. It can [build a bootable image](book/src/design/running-compiler.md#booting-an-executable-built-by-the-guest) that runs on its own in a fresh VM. You can also [compile a function in one boot and link it into another program in the next](book/src/design/running-compiler.md#linking-objects-across-boots).
 
 One example [sums a byte range before and after a write](book/src/design/running-compiler.md#folding-a-range-before-and-after-a-store) to show how a store through one pointer affects reads through another. A [data logger](book/src/design/running-compiler.md#calling-c-with-different-scalar-types) reads a `double` from a linked C function and sends it to a callback. Both kernels check [which sample each path sends](book/src/design/running-compiler.md#checking-a-proof-across-boots). Changing the live path to read the cached sample makes replay fail. Another example [computes a CRC-32 across buffers](book/src/design/running-compiler.md#updating-a-crc-32-across-buffers) by [folding over borrowed bytes](book/src/design/running-compiler.md#folding-a-borrowed-byte-slice). A [word decoder](book/src/design/running-compiler.md#reading-a-word-in-either-byte-order) reads either byte order and reports errors to Rust.
 

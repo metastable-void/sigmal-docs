@@ -36,7 +36,7 @@ enum {
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
 /* Export a function taking Bytes followed by arity U32 arguments (0 to 62)
    and returning M U32. Each path folds the supplied slice once.
-   Leave import_u32 and objects empty. Native callers
+   Leave import_u32 empty. Only an executable takes extra objects. Native callers
    pass a const uint8_t *, size_t and then arity uint32_t values. Wasm takes
    an i32 offset and count followed by arity i32 values. The result is a
    uint32_t or i32. Keep the input readable and unchanged until return.
@@ -48,7 +48,11 @@ enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
    version 2. Other judgments use version 1.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 enum { SIGMAL_PROVE = 8 };
-enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1 };
+enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
+/* SIGMAL_X86_64_EXE is for LINK, LINK_OBJECTS and BYTES_LINK only.
+   Supply trusted objects defining one strong _start in executable code.
+   The linker adds no startup code, loader or libraries. The caller supplies
+   the matching ABI and memory layout. SIGMAL_X86_64 still links a shared object. */
 typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
                                 sigmal_bytes message, sigmal_bytes unit,
                                 size_t start, size_t end);
@@ -267,7 +271,7 @@ sigmal_status sigmal_build_typed_into(const sigmal_request *request,
    underscores, and may occupy up to 255 bytes. The adapter reserves main and memory.
    Use IR, OBJECT or LINK. Each signature has one tag per argument followed
    by the result, as for sigmal_build_scalars_into. Leave export_name, arity,
-   import_u32 and objects empty. Only selected fields are emitted.
+   import_u32 and (except for executable links) objects empty. Only selected fields are emitted.
    To relink saved objects with LINK_OBJECTS, supply the objects as for
    sigmal_build, leave each signature empty and pass a null resolver. The
    first object must define every named function. All objects must be trusted.
