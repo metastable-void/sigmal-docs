@@ -577,7 +577,8 @@ package-v2 = ["sigmal-proof", 2, "first", [* import],
               [* (family / profile-family)], [* definition],
               claim: term, evidence: term]
 profile-family = ["profile", "Nat" / "Int" / "Rat" / "Bool" / "Unit" /
-                            "Text" / "ByteString" / "CString" / scalar]
+                            "Text" / "ByteString" / "CString" /
+                            "List" / "Fin" / "Scalar" / "Holds" / scalar]
 scalar = "U8" / "U16" / "U32" / "U64" /
          "I8" / "I16" / "I32" / "I64" / "Float32" / "Float64"
 ```
@@ -591,7 +592,7 @@ For example, the compiler writes the following package for `42`. The claim `[10,
 
 Role names are exact. Two slots for the same role name the same type, even across imports. A package cannot supply a replacement declaration or a brand. For the [three base families](core/kernel.md#checking-the-compact-families), the constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks.
 
-Five more experimental roles identify the [literal types](core/kernel-literals.md#replaying-a-payload). The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
+The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload) and the [families in their signatures](../examples/sequence-types.sigmal). The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
 
 | Role | Public constructor keys |
 | --- | --- |
@@ -599,8 +600,16 @@ Five more experimental roles identify the [literal types](core/kernel-literals.m
 | `Rat` | `Make` |
 | `Text`, `ByteString` | `Wrap` |
 | `CString` | `End`, `More` |
+| `List` | `Nil`, `Cons` |
+| `Fin` | `First`, `Next` |
+| `Scalar` | `Make` |
+| `Holds` | `Yes` |
 
 For example, the constructor reference for `Int.NegativeStep` has type `Nat -> Int`. The producer supplies only the natural argument. To check a match, the reader recovers the hidden arguments from the profile and checks the written parameters, indices and branches against the resulting family. The package cannot insert another brand into the parameter list.
+
+The reader takes each family’s type from its checked declaration. In particular, `List` takes a type, `Fin` takes a natural number and `Holds` takes a Boolean. In a match on `List (Fin 256)`, the parameter list contains `Fin 256` and the index list is empty. In a match on `Fin n`, the parameter list is empty and the index list contains `n`. Omitting either argument changes what the branch checker can assume and fails replay. The [C string encoder](running-compiler.md#checking-an-encoder-for-every-c-string) uses both families.
+
+The [premise of `Rat.Make`](../examples/rational-profile.sigmal) requires a positive denominator and a fraction in lowest terms. When a numerator or denominator is unknown, the writer expands a suspended call to `gcd` into the [checked recursive definition](../examples/bounded-euclid.sigmal). The reader can check that definition with the ordinary rules for functions and induction. It rejects a constructor signature that replaces the premise with `Eq Bool Bool.True Bool.True` for all inputs.
 
 The writer can use [form 19](#a-compact-literal-in-a-package) for a closed value. For example, `0.500` gives `[19, [2], [[0, 1], 2]]`. A denominator larger than 2⁶⁴ − 1 requires the ordinary constructor application. For `1e-40` the writer passes 10⁴⁰ as a `Nat` to `Rat.Make`. It also keeps the application when the proof of lowest terms is a variable. Replacing that variable with the standard witness could change the checked value.
 

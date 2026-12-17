@@ -97,6 +97,10 @@ impl Checker<'_> {
         let text_cons = self.field(scalars, &"Cons".into())?;
         self.kernel.sequences = Some(SequenceProfile {
             types,
+            fin,
+            list,
+            scalar,
+            holds,
             text: text.value,
             text_wrap: text_wrap.value,
             text_nil: text_nil.value,

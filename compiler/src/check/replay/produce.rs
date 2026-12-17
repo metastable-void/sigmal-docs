@@ -213,16 +213,20 @@ impl Writer<'_> {
                 Ok(Array(vec![Uint(4), annotation, body]))
             }
             Node::App(f, arg) => {
+                // A delayed profile call can still have a lambda at its head.
+                // Export the same ordinary application that conversion sees.
+                let expanded = self.k.unfold_binary(id, d)?;
+                if expanded != id {
+                    return self.term(expanded, expected, d);
+                }
                 if let Some(numeral) = self.numeral(f, arg, d)? {
                     return Ok(numeral);
                 }
                 let (head, args) = self.k.spine(id)?;
-                if matches!(self.k.get(head), Node::Family(_))
-                    && let Some(ty) = self.literal_type(head, &args)
-                {
-                    return Ok(Array(vec![Uint(10), Uint(self.family(ty, d)?)]));
-                }
-                let (mut t, hidden) = if let Node::Constructor(owner, index) = *self.k.get(head) {
+                let (mut t, hidden) = if matches!(self.k.get(head), Node::Family(_)) {
+                    let (ty, hidden) = self.public_family(head, &args)?;
+                    (Array(vec![Uint(10), Uint(self.family(ty, d)?)]), hidden)
+                } else if let Node::Constructor(owner, index) = *self.k.get(head) {
                     let (ty, hidden) = self.public_family(owner, &args)?;
                     let name = self.k.family(owner)?.constructors[index].0.clone();
                     if hidden > 0
@@ -291,16 +295,15 @@ impl Writer<'_> {
     fn profile(&self, id: Id) -> Option<wire::ProfileFamily> {
         wire::ProfileFamily::ALL
             .into_iter()
-            .find(|role| role.loaded(self.k) == Some(id))
+            .find(|role| role.loaded(self.k).is_some_and(|item| item.value == id))
     }
 
     // Substituting into a constructor result can rebuild the application.
     // Match its declaration and every hidden argument, then reuse one slot.
-    fn literal_type(&self, head: Id, args: &[Id]) -> Option<Id> {
-        use wire::ProfileFamily::*;
-        [Int, Rat, Text, ByteString, CString]
+    fn profile_instance(&self, head: Id, args: &[Id]) -> Option<Id> {
+        wire::ProfileFamily::ALL
             .into_iter()
-            .filter_map(|role| role.loaded(self.k))
+            .filter_map(|role| Some(role.loaded(self.k)?.value))
             .find(|&ty| {
                 let mut f = ty;
                 for &arg in args.iter().rev() {
@@ -317,12 +320,13 @@ impl Writer<'_> {
     }
 
     fn public_family(&self, head: Id, args: &[Id]) -> Result<(Id, usize)> {
-        let n = self.k.family(head)?.parameters;
-        if n > 0
-            && let Some(prefix) = args.get(..n)
-            && let Some(ty) = self.literal_type(head, prefix)
-        {
-            return Ok((ty, n));
+        // Only the prefix bound in the standard declaration is implicit.
+        // List A still takes its element type as a public parameter.
+        let n = self.k.family(head)?.parameters.min(args.len());
+        for hidden in (1..=n).rev() {
+            if let Some(ty) = self.profile_instance(head, &args[..hidden]) {
+                return Ok((ty, hidden));
+            }
         }
         Ok((head, 0))
     }
@@ -388,6 +392,9 @@ impl Writer<'_> {
     }
 
     fn arguments(&mut self, head: Id, args: &[Id], hidden: usize, d: usize) -> Result<Vec<Term>> {
+        if args.len() == hidden {
+            return Ok(Vec::new());
+        }
         let mut ty = self.inferred(head, d)?;
         let mut out = Vec::new();
         for (i, &arg) in args.iter().enumerate() {

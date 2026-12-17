@@ -14,8 +14,12 @@ use wire::Item::{self as Term, Array, Bytes, Text, Uint};
 // A package can only select a role. The checker owns its declaration.
 impl wire::ProfileFamily {
     // A nominal type already carries its original brand.
-    fn loaded(self, k: &Kernel) -> Option<Id> {
-        Some(match self {
+    fn loaded(self, k: &Kernel) -> Option<Item> {
+        let value = match self {
+            Self::Fin => return Some(k.sequences.as_ref()?.fin),
+            Self::List => return Some(k.sequences.as_ref()?.list),
+            Self::Scalar => return Some(k.sequences.as_ref()?.scalar),
+            Self::Holds => return Some(k.sequences.as_ref()?.holds),
             Self::Int => k.int?,
             Self::Rat => k.rat?.0,
             Self::Text => k.sequences.as_ref()?.text,
@@ -34,7 +38,8 @@ impl wire::ProfileFamily {
             Self::I64 => I64,
             Self::Float32 => FLOAT32,
             Self::Float64 => FLOAT64,
-        })
+        };
+        Some(Item { value, ty: TYPE })
     }
 }
 
@@ -171,17 +176,15 @@ impl<'a, 'b> Replay<'a, 'b> {
                     Int | Rat => {
                         self.checker.ensure_numbers()?;
                     }
-                    Text | ByteString | CString => {
+                    Text | ByteString | CString | Fin | List | Scalar | Holds => {
                         self.checker.sequence_profile()?;
                     }
                     _ => {}
                 }
-                let value = role.loaded(self.checker.kernel).ok_or_else(invalid)?;
-                let item = if word_type(value).is_some() || matches!(value, FLOAT32 | FLOAT64) {
-                    self.scalar_type(value)?
-                } else {
-                    Item { value, ty: TYPE }
-                };
+                let mut item = role.loaded(self.checker.kernel).ok_or_else(invalid)?;
+                if word_type(item.value).is_some() || matches!(item.value, FLOAT32 | FLOAT64) {
+                    item = self.scalar_type(item.value)?;
+                }
                 self.families.push(item);
             } else {
                 self.declare(family)?;

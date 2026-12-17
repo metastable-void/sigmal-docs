@@ -106,6 +106,20 @@ sed 's/\\xff\\0/\\xff/' "$label" > "$work/no-zero"
 reject 'proof claim differs' replay "$work/no-zero" "$kernel" < "$work/label"
 echo 'Replayed text, a C string and its encoded bytes. Rejected a missing terminator.'
 
+# Check the encoder for an arbitrary input, including the recursive tail.
+contract=$examples/encoder-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" --unit "wire=$encoder" --unit "contract=$contract" \
+    < "$examples/encoder-proof.sigmal" > "$work/encoder"
+if [ "$#" -ge 2 ]; then
+    "$2" prove --unit "wire=$encoder" --unit "contract=$contract" \
+        < "$examples/encoder-proof.sigmal" > "$work/host"
+    cmp "$work/encoder" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$contract" "$kernel" < "$work/encoder"
+sed 's/cons (Fin.First 255) (List.Nil Octet)/List.Nil Octet/' "$contract" > "$work/unterminated"
+reject 'proof claim differs' replay "$work/unterminated" "$kernel" < "$work/encoder"
+echo 'Checked the encoder for every C string and rejected a missing terminator in the base case.'
+
 # Check the rational arithmetic here and replay only the two signed fractions.
 (
     host=${2-}

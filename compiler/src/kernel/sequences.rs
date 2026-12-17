@@ -6,6 +6,10 @@ use super::*;
 #[derive(Clone, Debug)]
 pub struct SequenceProfile {
     pub types: Item,
+    pub fin: Item,
+    pub list: Item,
+    pub scalar: Item,
+    pub holds: Item,
     pub text: Id,
     pub text_wrap: Id,
     pub text_nil: Id,

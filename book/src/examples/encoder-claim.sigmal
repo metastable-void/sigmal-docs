@@ -1,0 +1,13 @@
+&{ CString; ByteString; List; Fin; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Octet = Fin 256;
+Octets = List Octet;
+cons = List.Cons Octet;
+expected = \ (s : CString) -> Octets = ^ s {
+    End => cons (Fin.First 255) (List.Nil Octet);
+    More(i, tail) => cons (Fin.Next 255 i) (expected tail);
+};
+&{
+    encode : CString -> ByteString;
+    exact : \ (s : CString) -> Eq Octets (encode s).octets (expected s);
+}

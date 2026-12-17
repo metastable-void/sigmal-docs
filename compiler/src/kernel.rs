@@ -775,7 +775,7 @@ impl Kernel {
         self.is_gcd(f) || self.bits.is_some_and(|p| p.residue == f || p.value == f)
     }
 
-    fn unfold_binary(&mut self, term: Id, depth: usize) -> Result<Id> {
+    pub(crate) fn unfold_binary(&mut self, term: Id, depth: usize) -> Result<Id> {
         let Node::App(f, arg) = *self.get(term) else {
             return Ok(term);
         };

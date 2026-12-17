@@ -26,7 +26,7 @@ impl Writer<'_> {
         let Some(int) = self.k.int else {
             return Ok(None);
         };
-        if self.literal_type(*owner, &[brand]) != Some(int) {
+        if self.profile_instance(*owner, &[brand]) != Some(int) {
             return Ok(None);
         }
         let sign = match &self.k.family(*owner)?.constructors[*index].0 {

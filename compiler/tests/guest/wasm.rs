@@ -48,6 +48,13 @@ pub extern "C" fn verify() -> u32 {
     assert!(compiler.check(label).unwrap().into_proof_package().unwrap() == native);
     reader.replay(native, claim).unwrap();
 
+    let proof = include_bytes!("../../../book/src/examples/encoder-proof.sigmal");
+    let claim = include_bytes!("../../../book/src/examples/encoder-claim.sigmal");
+    let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/encoder.cbor"));
+    compiler.add_unit("contract", claim).unwrap();
+    assert!(compiler.check(proof).unwrap().into_proof_package().unwrap() == native);
+    reader.replay(native, claim).unwrap();
+
     // The target determines the length argument's width.
     compiler
         .add_unit(

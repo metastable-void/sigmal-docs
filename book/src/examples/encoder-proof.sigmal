@@ -1,0 +1,23 @@
+&{ CString; ByteString; List; Fin; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Octet = Fin 256;
+Octets = List Octet;
+cons = List.Cons Octet;
+expected = \ (s : CString) -> Octets = ^ s {
+    End => cons (Fin.First 255) (List.Nil Octet);
+    More(i, tail) => cons (Fin.Next 255 i) (expected tail);
+};
+prepend = \ (i : Fin 255) (x : Octets) (y : Octets) (p : Eq Octets x y) ->
+    Eq Octets (cons (Fin.Next 255 i) x) (cons (Fin.Next 255 i) y) = {
+    add = cons (Fin.Next 255 i);
+    ^ p : (\ (z : Octets) (_ : Eq Octets x z) -> $ { 0 } = Eq Octets (add x) (add z)) {
+        Refl => Eq.Refl Octets (add x);
+    }
+};
+encode = .wire.encode;
+exact = \ (s : CString) -> Eq Octets (encode s).octets (expected s) = ^ s {
+    End => Eq.Refl Octets (expected CString.End);
+    More(i, tail) => prepend i (encode tail).octets (expected tail) (exact tail);
+};
+result : .contract = &{ encode = encode; exact = exact; };
+result
