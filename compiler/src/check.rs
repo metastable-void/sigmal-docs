@@ -194,10 +194,6 @@ impl<'a> Checker<'a> {
             ("Bytes", BYTES),
             ("M", MEMORY),
             ("foldBytes", FOLD_BYTES),
-            ("U32", U32),
-            ("U64", U64),
-            ("U8", U8),
-            ("U16", U16),
             ("Float32", FLOAT32),
             ("Float64", FLOAT64),
         ] {
@@ -205,6 +201,17 @@ impl<'a> Checker<'a> {
             fields.push((name.into(), Item { value, ty }));
         }
         for (name, source, dest) in [
+            ("widenI8", I8, I32),
+            ("widenI16", I16, I32),
+            ("widenI32", I32, I64),
+            ("toBitsI8", I8, U8),
+            ("fromBitsI8", U8, I8),
+            ("toBitsI16", I16, U16),
+            ("fromBitsI16", U16, I16),
+            ("toBitsI32", I32, U32),
+            ("fromBitsI32", U32, I32),
+            ("toBitsI64", I64, U64),
+            ("fromBitsI64", U64, I64),
             ("widen", U8, U32),
             ("lowByte", U32, U8),
             ("widen16", U16, U32),
@@ -220,7 +227,19 @@ impl<'a> Checker<'a> {
             let ty = k.arrows(&[source], dest)?;
             fields.push((name.into(), Item { value, ty }));
         }
-        for (input, suffix) in [(U8, "8"), (U16, "16"), (U32, ""), (U64, "64")] {
+        for input in [U8, U16, U32, U64, I8, I16, I32, I64] {
+            let word = word_type(input).unwrap();
+            fields.push((
+                word.name.into(),
+                Item {
+                    value: input,
+                    ty: TYPE,
+                },
+            ));
+            let suffix = match input {
+                U32 => "",
+                _ => word.name.strip_prefix('U').unwrap_or(word.name),
+            };
             let arithmetic = k.arrows(&[input, input], input)?;
             let comparison = k.arrows(&[input, input], BOOL)?;
             for (name, kind) in [
@@ -232,8 +251,8 @@ impl<'a> Checker<'a> {
                 ("bitXor", Op::Xor),
                 ("shiftLeft", Op::Shl),
                 ("shiftRight", Op::Shr),
-                ("eqWord", Op::Eq),
-                ("ltWord", Op::Lt),
+                (if word.signed { "eq" } else { "eqWord" }, Op::Eq),
+                (if word.signed { "lt" } else { "ltWord" }, Op::Lt),
             ] {
                 let op = WordOp { kind, input };
                 let value = k.put(Node::Builtin(op))?;

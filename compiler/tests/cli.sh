@@ -23,6 +23,15 @@ if "$cli" ir addPair 'U8,U16,U8->U16' < "$pair" > "$tmp/out" 2> "$tmp/err"; then
 test ! -s "$tmp/out"
 grep -Fq 'parameter 1 must have type U8' "$tmp/err"
 
+signed=book/src/examples/saturating-add-i8.sigmal
+"$cli" ir satAddI8 'I8,I8->I8' < "$signed" > "$tmp/out"
+grep -Fq 'define signext i8 @satAddI8(i8 signext %arg0, i8 signext %arg1)' "$tmp/out"
+for bad in 'I8,I8->U8' 'I8,U8->I8' 'I16,I8->I8'; do
+    if "$cli" ir satAddI8 "$bad" < "$signed" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+
 byte=book/src/examples/saturating-add8.sigmal
 "$cli" ir satAdd8 'U8,U8->U8' < "$byte" > "$tmp/out"
 grep -Fq 'define zeroext i8 @satAdd8(i8 zeroext %arg0, i8 zeroext %arg1)' "$tmp/out"

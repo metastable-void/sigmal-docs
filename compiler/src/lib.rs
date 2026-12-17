@@ -293,6 +293,12 @@ pub enum Scalar {
     U8,
     /// C `uint16_t`. A Wasm caller must supply a zero-extended `i32`.
     U16,
+    /// C `int8_t`. A Wasm caller must supply a sign-extended `i32`.
+    I8,
+    /// C `int16_t`. A Wasm caller must supply a sign-extended `i32`.
+    I16,
+    I32,
+    I64,
 }
 
 /// Host binding for an exported function of `arity` machine words.
@@ -532,32 +538,43 @@ pub struct Checked {
 }
 
 impl Checked {
-    pub fn as_u8(&self) -> Option<u8> {
-        match self.kernel.get(self.result.value) {
-            kernel::Node::Byte(n) => Some(*n),
+    fn word(&self, expected: kernel::Id) -> Option<u64> {
+        match *self.kernel.get(self.result.value) {
+            kernel::Node::Word(ty, bits) if ty == expected => Some(bits),
             _ => None,
         }
+    }
+
+    pub fn as_u8(&self) -> Option<u8> {
+        Some(self.word(kernel::U8)? as u8)
     }
 
     pub fn as_u16(&self) -> Option<u16> {
-        match self.kernel.get(self.result.value) {
-            kernel::Node::Word16(n) => Some(*n),
-            _ => None,
-        }
+        Some(self.word(kernel::U16)? as u16)
     }
 
     pub fn as_u32(&self) -> Option<u32> {
-        match self.kernel.get(self.result.value) {
-            kernel::Node::Word(n) => Some(*n),
-            _ => None,
-        }
+        Some(self.word(kernel::U32)? as u32)
     }
 
     pub fn as_u64(&self) -> Option<u64> {
-        match self.kernel.get(self.result.value) {
-            kernel::Node::Word64(n) => Some(*n),
-            _ => None,
-        }
+        self.word(kernel::U64)
+    }
+
+    pub fn as_i8(&self) -> Option<i8> {
+        Some(self.word(kernel::I8)? as i8)
+    }
+
+    pub fn as_i16(&self) -> Option<i16> {
+        Some(self.word(kernel::I16)? as i16)
+    }
+
+    pub fn as_i32(&self) -> Option<i32> {
+        Some(self.word(kernel::I32)? as i32)
+    }
+
+    pub fn as_i64(&self) -> Option<i64> {
+        Some(self.word(kernel::I64)? as i64)
     }
 
     /// The IEEE binary32 bits of a closed Float32 value.

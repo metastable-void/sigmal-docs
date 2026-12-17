@@ -132,6 +132,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=bytewasm,path=$work/guest-byte.wasm" -device isa-debugcon,iobase=0x55d,chardev=bytewasm \
     -chardev "file,id=pairelf,path=$work/guest-pair.so" -device isa-debugcon,iobase=0x55e,chardev=pairelf \
     -chardev "file,id=pairwasm,path=$work/guest-pair.wasm" -device isa-debugcon,iobase=0x55f,chardev=pairwasm \
+    -chardev "file,id=signedelf,path=$work/guest-sati8.so" -device isa-debugcon,iobase=0x560,chardev=signedelf \
+    -chardev "file,id=signedwasm,path=$work/guest-sati8.wasm" -device isa-debugcon,iobase=0x561,chardev=signedwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -153,10 +155,12 @@ save_kernel() {
 }
 
 if [ "$selected" != wasm32 ]; then
+    grep -Fxq 'Native satAddI8 matched Rust for all 65536 pairs' "$work/log"
     grep -Fxq 'Native addPair folded every byte pair at three starting sums' "$work/log"
     grep -Fxq 'Native satAdd8 matched Rust for all 65536 pairs' "$work/log"
 fi
 if [ "$selected" != x86_64 ]; then
+    test "$(wasm-interp "$work/guest-sati8.wasm" -r satAddI8 -a i32:4294967168 -a i32:4294967295)" = 'satAddI8(i32:4294967168, i32:4294967295) => i32:4294967168'
     test "$(wasm-interp "$work/guest-pair.wasm" -r addPair -a i32:65535 -a i32:0 -a i32:1)" = 'addPair(i32:65535, i32:0, i32:1) => i32:1'
     test "$(wasm-interp "$work/guest-byte.wasm" -r satAdd8 -a i32:128 -a i32:128)" = 'satAdd8(i32:128, i32:128) => i32:255'
 fi
@@ -234,6 +238,7 @@ check_sample "$work/guest-sample.so" "$work/guest-sample.wasm"
 grep -Fxq 'Native satAdd64 matched Rust for 64 pairs' "$work/log"
 check_sat_add "$work/guest-sat.so" "$work/guest-sat.wasm"
 check_add_pair "$work/guest-pair.so" "$work/guest-pair.wasm"
+check_sat_add_i8 "$work/guest-sati8.so" "$work/guest-sati8.wasm"
 check_sat_add8 "$work/guest-byte.so" "$work/guest-byte.wasm"
 grep -Fxq 'Native absBits cleared signs and preserved NaN payloads' "$work/log"
 src=book/src/examples/float-literals.sigmal

@@ -5,6 +5,14 @@ extern float binary32_from_bits(uint32_t);
 extern uint64_t binary64_bits(double);
 extern double binary64_from_bits(uint64_t);
 
+extern int8_t satAddI8(int8_t, int8_t);
+extern int32_t widenI8(int8_t);
+extern int32_t widenI16(int16_t);
+extern int64_t widenI32(int32_t);
+extern int16_t shiftRightI16(int16_t, int16_t);
+extern int32_t wrapMulI32(int32_t, int32_t);
+extern int64_t wrapMulI64(int64_t, int64_t);
+
 extern uint8_t satAdd8(uint8_t, uint8_t);
 extern uint8_t wrapAdd8(uint8_t, uint8_t);
 extern uint8_t shiftLeft8(uint8_t, uint8_t);
@@ -88,5 +96,16 @@ uint32_t checkScalars(void) {
                 shiftRight16(pair, acc) != (pair >> (acc & 15))) return 14;
         }
     }
+    for (int a = INT8_MIN; a <= INT8_MAX; ++a) {
+        if (widenI8(a) != a) return 15;
+        for (int b = INT8_MIN; b <= INT8_MAX; ++b) {
+            int sum = a + b;
+            int expected = sum < INT8_MIN ? INT8_MIN : sum > INT8_MAX ? INT8_MAX : sum;
+            if (satAddI8(a, b) != expected) return 16;
+        }
+    }
+    if (widenI16(INT16_MIN) != INT16_MIN || widenI32(INT32_MIN) != INT32_MIN) return 17;
+    if (shiftRightI16(-32767, 17) != -16384 || shiftRightI16(-1, -1) != -1) return 18;
+    if (wrapMulI32(INT32_MIN, -1) != INT32_MIN || wrapMulI64(INT64_MAX, 2) != -2) return 19;
     return 42;
 }

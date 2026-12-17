@@ -105,10 +105,6 @@ impl Checker<'_> {
     pub(super) fn missing_argument(&self, env: &Env, ty: Id, at: &Range<usize>) -> Diagnostic {
         let name = match ty {
             NAT => "Nat",
-            U8 => "U8",
-            U16 => "U16",
-            U32 => "U32",
-            U64 => "U64",
             FLOAT32 => "Float32",
             FLOAT64 => "Float64",
             BOOL => "Bool",
@@ -121,18 +117,21 @@ impl Checker<'_> {
             _ if Some(ty) == self.int => "Int",
             _ if Some(ty) == self.rat.map(|r| r.0) => "Rat",
             _ => {
-                if let Node::Sort(n) = *self.kernel.get(ty)
+                if let Some(word) = word_type(ty) {
+                    word.name
+                } else if let Node::Sort(n) = *self.kernel.get(ty)
                     && let Node::Natural(level) = self.kernel.get(n)
                 {
                     return Diagnostic::new(
                         at.clone(),
                         format!("missing argument of type $ {{ {level} }}"),
                     );
+                } else {
+                    env.names
+                        .iter()
+                        .find(|(_, item)| item.value == ty)
+                        .map_or("the required type", |(key, _)| key.as_str())
                 }
-                env.names
-                    .iter()
-                    .find(|(_, item)| item.value == ty)
-                    .map_or("the required type", |(key, _)| key.as_str())
             }
         };
         Diagnostic::new(at.clone(), format!("missing argument of type {name}"))

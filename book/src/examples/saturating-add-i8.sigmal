@@ -1,0 +1,13 @@
+&{ I8; fromBitsI8; widenI8; wrapAddI32; ltI32; toBitsI32; lowByte; } = .machine;
+
+\ (a : I8) (b : I8) -> I8 = {
+    min = fromBitsI8 0x80;
+    sum = wrapAddI32 (widenI8 a) (widenI8 b);
+    ^ ltI32 sum (widenI8 min) {
+        True => min;
+        False => ^ ltI32 127 sum {
+            True => 127;
+            False => fromBitsI8 (lowByte (toBitsI32 sum));
+        };
+    }
+}

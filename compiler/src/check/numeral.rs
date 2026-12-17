@@ -68,8 +68,9 @@ impl Checker<'_> {
                 ty,
             });
         }
+        let word = word_type(ty);
         let rational = match (self.int, self.rat) {
-            _ if matches!(ty, NAT | U8 | U16 | U32 | U64) => None,
+            _ if ty == NAT || word.is_some() => None,
             (Some(int), _) if self.kernel.equal(int, ty, 0)? => None,
             (_, Some((rat, proof))) if self.kernel.equal(rat, ty, 0)? => Some((rat, proof)),
             _ => return Err(Diagnostic::new(0..0, "expected type cannot take a numeral")),
@@ -78,8 +79,8 @@ impl Checker<'_> {
         if rational.is_none() && number.shift < 0 {
             return Err(Diagnostic::new(0..0, "fractional value at an integer type"));
         }
-        if matches!(ty, U8 | U16 | U32 | U64) {
-            let value = number.word(ty)?;
+        if let Some(word) = word {
+            let value = number.word(word)?;
             return Ok(Item {
                 value: self.kernel.put(value)?,
                 ty,
@@ -207,32 +208,18 @@ impl Numeral {
     }
 
     // A fixed-width target can reject an out-of-range exponent immediately.
-    fn word(&self, ty: Id) -> Result<Node> {
-        let overflow = || {
-            Diagnostic::new(
-                0..0,
-                match ty {
-                    U8 => "literal exceeds U8",
-                    U16 => "literal exceeds U16",
-                    U32 => "literal exceeds U32",
-                    U64 => "literal exceeds U64",
-                    _ => unreachable!(),
-                },
-            )
-        };
+    fn word(&self, ty: WordType) -> Result<Node> {
+        let overflow = || Diagnostic::new(0..0, format!("literal exceeds {}", ty.name));
         let n = u64::from_str_radix(&self.digits, self.radix).map_err(|_| overflow())?;
         let power = u32::try_from(self.shift).map_err(|_| overflow())?;
         let value = 10u64
             .checked_pow(power)
             .and_then(|factor| n.checked_mul(factor))
             .ok_or_else(overflow)?;
-        Ok(match ty {
-            U8 => Node::Byte(value.try_into().map_err(|_| overflow())?),
-            U16 => Node::Word16(value.try_into().map_err(|_| overflow())?),
-            U32 => Node::Word(value.try_into().map_err(|_| overflow())?),
-            U64 => Node::Word64(value),
-            _ => unreachable!(),
-        })
+        if value > ty.literal_max() {
+            return Err(overflow());
+        }
+        Ok(Node::Word(ty.id, value))
     }
 
     fn fraction(self, k: &mut Kernel) -> Result<(Nat, Nat)> {

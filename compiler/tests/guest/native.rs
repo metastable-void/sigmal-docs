@@ -88,6 +88,16 @@ pub unsafe fn add_pair(elf: &[u8]) {
     }
 }
 
+pub unsafe fn sat_add_i8(elf: &[u8]) {
+    type Add = unsafe extern "C" fn(i8, i8) -> i8;
+    let add: Add = unsafe { transmute(runtime::install(18, code(elf, b"satAddI8\0"))) };
+    for a in i8::MIN..=i8::MAX {
+        for b in i8::MIN..=i8::MAX {
+            assert_eq!(unsafe { add(a, b) }, a.saturating_add(b));
+        }
+    }
+}
+
 pub unsafe fn sat_add8(elf: &[u8]) {
     type Add = unsafe extern "C" fn(u8, u8) -> u8;
     let add: Add = unsafe { transmute(runtime::install(16, code(elf, b"satAdd8\0"))) };

@@ -3,8 +3,8 @@
 use crate::{
     Checked, Diagnostic, Result, Scalar, Target,
     kernel::{
-        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Id, Item, Kernel, MEMORY, Node, Op, U8, U16,
-        U32, U64, WordOp, bool_index,
+        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, I8, I16, I32, I64, Id, Item, Kernel, MEMORY,
+        Node, Op, U8, U16, U32, U64, WordOp, bool_index,
     },
 };
 use alloc::{
@@ -42,6 +42,10 @@ type Inputs = BTreeMap<Id, (Id, String)>;
 impl Scalar {
     fn ty(self) -> Id {
         match self {
+            Self::I8 => I8,
+            Self::I16 => I16,
+            Self::I32 => I32,
+            Self::I64 => I64,
             Self::U8 => U8,
             Self::U16 => U16,
             Self::U32 => U32,
@@ -53,17 +57,21 @@ impl Scalar {
 
     fn abi(self) -> &'static str {
         match self {
-            Self::U8 => "i8",
-            Self::U16 => "i16",
-            Self::U32 => "i32",
-            Self::U64 => "i64",
+            Self::U8 | Self::I8 => "i8",
+            Self::U16 | Self::I16 => "i16",
+            Self::U32 | Self::I32 => "i32",
+            Self::U64 | Self::I64 => "i64",
             Self::Float32 => "float",
             Self::Float64 => "double",
         }
     }
 
-    fn zero_extend(self) -> bool {
-        matches!(self, Self::U8 | Self::U16)
+    fn extension(self) -> Option<&'static str> {
+        match self {
+            Self::U8 | Self::U16 => Some("zeroext"),
+            Self::I8 | Self::I16 => Some("signext"),
+            _ => None,
+        }
     }
 
     fn bit_width(self) -> Option<&'static str> {
@@ -214,10 +222,7 @@ fn emit_value(
                     };
                     name.clone()
                 }
-                Node::Word(n) if ty == U32 => n.to_string(),
-                Node::Word16(n) if ty == U16 => n.to_string(),
-                Node::Word64(n) if ty == U64 => n.to_string(),
-                Node::Byte(n) if ty == U8 => n.to_string(),
+                Node::Word(t, n) if t == ty => n.to_string(),
                 // The body keeps floats in integer registers. Only the
                 // ABI boundary needs an LLVM bitcast.
                 Node::Float32(n) if ty == FLOAT32 => n.to_string(),
@@ -233,7 +238,10 @@ fn emit_value(
                         (U32, U16) => Cast("trunc i32", x, "i16"),
                         (U32, U64) => Cast("zext i32", x, "i64"),
                         (U64, U32) => Cast("trunc i64", x, "i32"),
-                        // Both views of a float already share an integer register.
+                        (I8, I32) => Cast("sext i8", x, "i32"),
+                        (I16, I32) => Cast("sext i16", x, "i32"),
+                        (I32, I64) => Cast("sext i32", x, "i64"),
+                        // Same-width bit views already share an integer register.
                         _ => Alias(x, None),
                     };
                     stack.extend([(slot, ty, task), ((scope, x), source, Visit)]);
@@ -316,7 +324,7 @@ fn emit_value(
                 let left = read((scope, a))?;
                 let mut right = read((scope, b))?;
                 let masked;
-                let bits = op.bits();
+                let bits = op.operands().bits;
                 if matches!(op.kind, Op::Shl | Op::Shr) {
                     // LLVM shifts by the word width or more produce poison.
                     masked = register();
@@ -324,22 +332,17 @@ fn emit_value(
                     right = &masked;
                 }
                 let reg = register();
-                writeln!(
-                    ir,
-                    "  {reg} = {} i{bits} {left}, {right}",
-                    instruction(op.kind)
-                )
-                .unwrap();
+                writeln!(ir, "  {reg} = {} i{bits} {left}, {right}", instruction(op)).unwrap();
                 reg
             }
             Select(subject, yes, no) => {
                 // All supported instructions are pure and defined for every input.
                 let ty = match ty {
                     BOOL => "i1",
-                    U8 => "i8",
-                    U16 => "i16",
-                    U32 | FLOAT32 => "i32",
-                    U64 | FLOAT64 => "i64",
+                    U8 | I8 => "i8",
+                    U16 | I16 => "i16",
+                    U32 | I32 | FLOAT32 => "i32",
+                    U64 | I64 | FLOAT64 => "i64",
                     _ => unreachable!(),
                 };
                 let reg = register();
@@ -454,13 +457,7 @@ impl Choice {
             }
             k.step(0)?;
             match *k.get(id) {
-                Node::Var
-                | Node::Word(_)
-                | Node::Word64(_)
-                | Node::Byte(_)
-                | Node::Word16(_)
-                | Node::Float32(_)
-                | Node::Float64(_) => {}
+                Node::Var | Node::Word(..) | Node::Float32(_) | Node::Float64(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),
                 Node::App(f, x) if matches!(k.get(f), Node::Cast(..)) => work.push(x),
                 _ => return Ok(Some(id)),
@@ -498,8 +495,8 @@ impl Choice {
     }
 }
 
-fn instruction(op: Op) -> &'static str {
-    match op {
+fn instruction(op: WordOp) -> &'static str {
+    match op.kind {
         Op::Add => "add",
         Op::Sub => "sub",
         Op::Mul => "mul",
@@ -507,8 +504,10 @@ fn instruction(op: Op) -> &'static str {
         Op::Or => "or",
         Op::Xor => "xor",
         Op::Shl => "shl",
+        Op::Shr if op.operands().signed => "ashr",
         Op::Shr => "lshr",
         Op::Eq => "icmp eq",
+        Op::Lt if op.operands().signed => "icmp slt",
         Op::Lt => "icmp ult",
     }
 }

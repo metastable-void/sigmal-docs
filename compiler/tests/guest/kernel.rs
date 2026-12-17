@@ -402,6 +402,27 @@ fn add_pair(compiler: &Compiler, target: Target) {
     }
 }
 
+fn sat_add_i8(compiler: &Compiler, target: Target) {
+    let source = include_bytes!("../../../book/src/examples/saturating-add-i8.sigmal");
+    let artifact = link_scalar(
+        compiler,
+        target,
+        source,
+        "satAddI8",
+        &[Scalar::I8, Scalar::I8],
+        Scalar::I8,
+    );
+    let image = artifact.as_bytes();
+    if target == Target::X86_64 {
+        // This trusted leaf takes two signed bytes and returns a signed byte.
+        unsafe { native::sat_add_i8(image) };
+        write(0xe9, b"Native satAddI8 matched Rust for all 65536 pairs\n");
+        write(0x560, image);
+    } else {
+        write(0x561, image);
+    }
+}
+
 fn sat_add8(compiler: &Compiler, target: Target) {
     let source = include_bytes!("../../../book/src/examples/saturating-add8.sigmal");
     let artifact = link_scalar(
@@ -944,6 +965,7 @@ pub extern "C" fn main() -> i32 {
         scalar(&compiler, target, tag);
         add_pair(&compiler, target);
         sat_add8(&compiler, target);
+        sat_add_i8(&compiler, target);
         sat_add(&compiler, target);
         external(&compiler, target, tag);
         transfer(&compiler, target, tag);

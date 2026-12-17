@@ -481,14 +481,11 @@ fn candidate_type(
             }
             NAT
         }
-        Node::Byte(_) => U8,
-        Node::Word16(_) => U16,
-        Node::Word(_) => U32,
-        Node::Word64(_) => U64,
+        Node::Word(ty, _) => ty,
         Node::Cast(source, dest) => k.arrows(&[source], dest)?,
         Node::Float32(_) => FLOAT32,
         Node::Float64(_) => FLOAT64,
-        Node::U32 | Node::Atom => k.primitive_type(term)?,
+        Node::Atom => k.primitive_type(term)?,
         Node::Builtin(op) => k.arrows(&[op.input, op.input], op.result())?,
         Node::LocalSymbol => SYM,
         Node::Literal(ref l) => match l {

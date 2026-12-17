@@ -484,3 +484,162 @@ fn word_operations_keep_their_width_through_choices_and_conversions() {
         );
     }
 }
+
+#[test]
+fn signed_literals_and_minus_check_before_bit_reinterpretation() {
+    for width in [8, 16, 32, 64] {
+        let limit = 1u64 << (width - 1);
+        let max = limit - 1;
+        let source = format!("x : .machine.I{width} = {max}0e-1; x");
+        let pos = check(&source);
+        let neg = check(&format!(".machine.fromBitsI{width} {limit}"));
+        let signed = |v: &Checked| match width {
+            8 => v.as_i8().map(i64::from),
+            16 => v.as_i16().map(i64::from),
+            32 => v.as_i32().map(i64::from),
+            _ => v.as_i64(),
+        };
+        assert_eq!(signed(&pos), Some(max as i64));
+        assert_eq!(signed(&neg), Some(-(max as i64) - 1));
+        let unsigned = check(&format!(
+            ".machine.toBitsI{width} (.machine.fromBitsI{width} {limit})"
+        ));
+        assert_eq!(signed(&unsigned), None);
+        assert!(neg.as_u8().is_none() && neg.as_u16().is_none());
+        assert!(neg.as_u32().is_none() && neg.as_u64().is_none());
+        for literal in [
+            format!("{limit}"),
+            format!("{limit}.0"),
+            format!("0x{limit:x}"),
+            format!("{max}.1"),
+        ] {
+            let source = format!("x : .machine.I{width} = {literal}; x");
+            let error = Compiler::new().check(source.as_bytes()).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Invalid);
+            assert_eq!(&source[error.span], literal);
+        }
+        let minus = format!("- = .machine.wrapSubI{width} 0; -");
+        assert_eq!(signed(&check(&format!("{minus}1"))), Some(-1));
+        for source in [
+            format!("{minus}{limit}"),
+            format!("x : .machine.I{width} = 0; y : .machine.U{width} = x; y"),
+            format!(".machine.wrapAddI{width} 1 (.machine.toBitsI{width} 2)"),
+        ] {
+            assert_eq!(
+                Compiler::new().check(source.as_bytes()).unwrap_err().kind,
+                ErrorKind::Invalid
+            );
+        }
+    }
+    assert_eq!(
+        check(".machine.widenI8 (.machine.fromBitsI8 128)").as_i32(),
+        Some(-128)
+    );
+    assert_eq!(
+        check(".machine.widenI16 (.machine.fromBitsI16 32768)").as_i32(),
+        Some(-32768)
+    );
+    assert_eq!(
+        check(".machine.widenI32 (.machine.fromBitsI32 0x80000000)").as_i64(),
+        Some(-2147483648)
+    );
+    let eq = r"&{ ... } = .machine; _ (I8) = 127;
+        Eq = \ (x : I8) (y : I8) -> $ { 0 } = #{ Refl : Eq x x; };
+        same : Eq (fromBitsI8 128) (wrapAddI8 _ 1) = Eq.Refl (fromBitsI8 128); same";
+    check(eq);
+    assert!(
+        Compiler::new()
+            .check(eq.replace("127", "126").as_bytes())
+            .is_err()
+    );
+}
+
+#[test]
+fn signed_arithmetic_uses_twos_complement_and_masked_counts() {
+    for width in [8u32, 16, 32, 64] {
+        let mask = u64::MAX >> (64 - width);
+        let high = 1 << (width - 1);
+        for (a, b) in [
+            (0, 1),
+            (high, mask),
+            (high - 1, 1),
+            (mask, mask),
+            (high + 1, u64::from(width) + 1),
+            (1, u64::from(width)),
+            (7, high),
+        ] {
+            let count = (b % u64::from(width)) as u32;
+            let signed = |bits: u64| i128::from(bits ^ high) - i128::from(high);
+            let args = format!("(fromBitsI{width} {a}) (fromBitsI{width} {b})");
+            for (op, expected) in [
+                ("wrapAdd", a.wrapping_add(b)),
+                ("wrapSub", a.wrapping_sub(b)),
+                ("wrapMul", a.wrapping_mul(b)),
+                ("bitAnd", a & b),
+                ("bitOr", a | b),
+                ("bitXor", a ^ b),
+                ("shiftLeft", a << count),
+                ("shiftRight", (signed(a) >> count) as u64),
+            ] {
+                let source = format!("&{{ ... }} = .machine; toBitsI{width} ({op}I{width} {args})");
+                let v = check(&source);
+                let got = match width {
+                    8 => v.as_u8().map(u64::from),
+                    16 => v.as_u16().map(u64::from),
+                    32 => v.as_u32().map(u64::from),
+                    _ => v.as_u64(),
+                };
+                assert_eq!(got, Some(expected & mask), "{source}");
+            }
+            for (op, expected) in [("eq", a == b), ("lt", signed(a) < signed(b))] {
+                let source = format!(
+                    "&{{ ... }} = .machine; ^ {op}I{width} {args} {{ True => 1; False => 0; }}"
+                );
+                assert_eq!(
+                    check(&source).as_nat(),
+                    Some(u128::from(expected)),
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn signed_byte_exports_require_signed_callers() {
+    let source = include_str!("../../book/src/examples/saturating-add-i8.sigmal");
+    let unit = check(source);
+    let export = Export::new("satAddI8", 2);
+    let ir = export
+        .with_scalars(&[I8, I8], I8)
+        .unwrap()
+        .llvm_ir(&unit)
+        .unwrap();
+    assert!(ir.contains("define signext i8 @satAddI8(i8 signext %arg0, i8 signext %arg1)"));
+    assert!(ir.contains("sext i8 ") && ir.contains("icmp slt i32 "));
+    for (params, result) in [([U8, I8], I8), ([I8, U8], I8), ([I8, I8], U8)] {
+        let wrong = export.with_scalars(&params, result).unwrap();
+        assert_eq!(
+            wrong.llvm_ir(&unit).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+    }
+    let mut compiler = Compiler::new();
+    compiler.add_unit("sat", source.as_bytes()).unwrap();
+    for (a, b) in [
+        (i8::MIN, -1),
+        (-100, 100),
+        (120, 8),
+        (-80, -20),
+        (127, -128),
+    ] {
+        let src = format!(
+            "&{{ ... }} = .machine; .sat (fromBitsI8 {}) (fromBitsI8 {})",
+            a as u8, b as u8
+        );
+        assert_eq!(
+            compiler.check(src.as_bytes()).unwrap().as_i8(),
+            Some(a.saturating_add(b))
+        );
+    }
+}

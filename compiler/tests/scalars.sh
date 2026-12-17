@@ -36,6 +36,31 @@ EOF
     "$work/test-pair"
 )
 
+check_sat_add_i8() (
+    scalar_pair satAddI8 'I8,I8->I8' book/src/examples/saturating-add-i8.sigmal "$@"
+    # WABT prints the sign-extended arguments and results as unsigned i32 words.
+    for triple in '127 1 127' '4294967168 4294967295 4294967168' \
+        '4294967168 127 4294967295' '4294967295 1 0' '4294967295 4294967295 4294967294'; do
+        set -- $triple
+        actual=$(wasm-interp "$wasm" -r satAddI8 -a "i32:$1" -a "i32:$2")
+        test "$actual" = "satAddI8(i32:$1, i32:$2) => i32:$3"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -x c - -x none "$elf" -o "$work/test-sati8" <<'EOF'
+#include <stdint.h>
+extern int8_t satAddI8(int8_t, int8_t);
+int main(void) {
+    for (int a = INT8_MIN; a <= INT8_MAX; ++a)
+        for (int b = INT8_MIN; b <= INT8_MAX; ++b) {
+            int sum = a + b;
+            int expected = sum < INT8_MIN ? INT8_MIN : sum > INT8_MAX ? INT8_MAX : sum;
+            if (satAddI8(a, b) != expected) return 1;
+        }
+    return 0;
+}
+EOF
+    "$work/test-sati8"
+)
+
 check_sat_add8() (
     scalar_pair satAdd8 'U8,U8->U8' book/src/examples/saturating-add8.sigmal "$@"
     for triple in '0 0 0' '40 2 42' '127 1 128' '128 127 255' '128 128 255' '255 255 255'; do
@@ -114,7 +139,20 @@ check_scalar_bits() (
         printf '%s\n' .machine.fromBits64 | "$cli" "$t-object" binary64_from_bits 'U64->Float64' > "$work/b64.o"
         "$cli" "$t-object" satAdd8 'U8,U8->U8' < book/src/examples/saturating-add8.sigmal > "$work/sat8.o"
         "$cli" "$t-object" addPair 'U16,U8,U8->U16' < book/src/examples/add-pair.sigmal > "$work/pair.o"
-        set -- --object "sat8=$work/sat8.o" --object "pair=$work/pair.o"
+        "$cli" "$t-object" satAddI8 'I8,I8->I8' < book/src/examples/saturating-add-i8.sigmal > "$work/sati8.o"
+        set -- --object "sat8=$work/sat8.o" --object "pair=$work/pair.o" --object "sati8=$work/sati8.o"
+        for op in widenI8 widenI16 widenI32 shiftRightI16 wrapMulI32 wrapMulI64; do
+            case $op in
+                widenI8) signature='I8->I32' ;;
+                widenI16) signature='I16->I32' ;;
+                widenI32) signature='I32->I64' ;;
+                shiftRightI16) signature='I16,I16->I16' ;;
+                wrapMulI32) signature='I32,I32->I32' ;;
+                wrapMulI64) signature='I64,I64->I64' ;;
+            esac
+            printf '%s\n' ".machine.$op" | "$cli" "$t-object" "$op" "$signature" > "$work/$op.o"
+            set -- "$@" --object "$op=$work/$op.o"
+        done
         for op in wrapMul16 shiftLeft16 shiftRight16 widen16 low16 wrapAdd8 shiftLeft8 shiftRight8; do
             case $op in
                 widen16) signature='U16->U32' ;;

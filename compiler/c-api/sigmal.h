@@ -193,11 +193,15 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
    below, in argument order followed by the result. Use SIGMAL_IR,
    SIGMAL_OBJECT or SIGMAL_LINK and leave import_u32 empty. The resolver,
    inputs, object trust and delivery follow the sigmal_build_into rules.
-   Native C slots use uint32_t, uint64_t, float, double, uint8_t and uint16_t.
-   Wasm uses i32, i64, f32, f64, i32 and i32 respectively. For SIGMAL_U8 and
-   SIGMAL_U16, the caller zero-extends arguments to i32 and the callee
-   zero-extends the result to i32. */
-enum { SIGMAL_U32, SIGMAL_U64, SIGMAL_FLOAT32, SIGMAL_FLOAT64, SIGMAL_U8, SIGMAL_U16 };
+   C integer slots use the corresponding uintN_t or intN_t. Wasm uses i64
+   for 64-bit integers and i32 for narrower integers. Below 32 bits the
+   caller extends arguments and the callee extends results to i32, using
+   sign extension for signed types and zero extension for unsigned types.
+   C float and double correspond to Wasm f32 and f64. */
+enum {
+    SIGMAL_U32, SIGMAL_U64, SIGMAL_FLOAT32, SIGMAL_FLOAT64, SIGMAL_U8, SIGMAL_U16,
+    SIGMAL_I8, SIGMAL_I16, SIGMAL_I32, SIGMAL_I64
+};
 sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        const sigmal_resolver *resolver,
                                        sigmal_bytes signature,

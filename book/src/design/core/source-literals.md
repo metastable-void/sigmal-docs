@@ -74,7 +74,7 @@ Universe levels use the same exact arithmetic. In this declaration the hexadecim
 
 The [Rust checker](kernel.md#checking-the-identity-proof-in-rust) reads this [unit](../../examples/wide-universe.sigmal) and checks its result against `$ { 0x10000000000000000 }`. The [Agda replay](../../examples/check-identity-source.sh) applies the typing rules for a local definition, universes and variables directly to the resolved term. The [bare Wasm test](../embedded-backend-tests.md#checking-a-proof-without-a-backend) also checks the binding on a 32-bit target.
 
-With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must fit `I8` before the function can be applied. To obtain the minimum `I8`, bind `-` to `intNeg.neg`, evaluate `-128` at `Int`, and use the checked conversion to `I8`. Its `Ok` branch carries −128.
+With `-` bound to `I8` negation, `-128` is a type error. The argument `128` must fit `I8` before the function can be applied. To obtain the minimum `I8`, bind `-` to `intNeg.neg`, evaluate `-128` at `Int`, and use the checked conversion to `I8`. Its `Ok` branch carries −128. If you already have the bits, the [prototype](../running-compiler.md#adding-signed-bytes) also accepts `.machine.fromBitsI8 0x80`.
 
 <a id="whole-numerals-in-the-source-readers"></a>
 
