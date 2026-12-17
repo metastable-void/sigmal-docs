@@ -300,6 +300,69 @@ fn records_and_patterns_can_supply_the_captured_variable() {
 }
 
 #[test]
+fn a_stuck_child_keeps_the_original_record_of_hypotheses() {
+    let tree = "T = #{ Tip; Fork(p : &{ left : T; right : T; }); };";
+    let read = format!(
+        r"{tree}
+        read = \ (t : T) -> T = ^ t {{
+            Tip => T.Tip;
+            Fork(p) => read p.left;
+        }};"
+    );
+    let claim = format!("{tree} T -> T");
+    let direct = round_trip(&format!("{read} read"), &claim);
+    let wrapped = format!(
+        r"{read}
+        \ (t : T) -> T = read (T.Fork (&{{ left = t; right = T.Tip; }}))"
+    );
+    assert_eq!(round_trip(&wrapped, &claim), direct);
+    assert_ne!(
+        round_trip(&wrapped.replace("p.left", "p.right"), &claim),
+        direct
+    );
+}
+
+#[test]
+fn a_branch_supplied_later_gets_one_complete_answer_record() {
+    let tree = "T = #{ A; B; Pair(p : &{ left : T; right : T; }); };";
+    let claim = format!("{tree} T");
+    let expected = round_trip(&format!("{tree} T.B"), &claim);
+    let mut p = decode(&expected).unwrap();
+    let row = a![
+        Uint(7),
+        a![a![key("left"), family(0)], a![key("right"), family(0)]]
+    ];
+    let fields = a![
+        Uint(8),
+        row.clone(),
+        a![a![key("left"), ctor("A")], a![key("right"), ctor("B")]]
+    ];
+    // Flip each leaf. The left field is A and its recursive answer is B.
+    let arms = a![
+        a![key("A"), ctor("B")],
+        a![key("B"), ctor("A")],
+        a![key("Pair"), var(0)]
+    ];
+    let fold = a![
+        Uint(12),
+        Uint(0),
+        Uint(0),
+        a![],
+        lam(family(0), family(0)),
+        arms,
+        a![],
+        app(ctor("Pair"), fields)
+    ];
+    let handler = pi(row.clone(), pi(row.clone(), family(0)));
+    let left = lam(row.clone(), lam(row, a![Uint(9), var(0), key("left")]));
+    *edit(&mut p, &[7]) = app(lam(handler, fold), left);
+    let checked = Compiler::new()
+        .replay(&bytes(&p), claim.as_bytes())
+        .unwrap();
+    assert_eq!(checked.into_proof_package().unwrap(), expected);
+}
+
+#[test]
 fn a_local_family_can_capture_a_recursive_answer() {
     round_trip(
         r"N = #{ Z; S(x : N); };

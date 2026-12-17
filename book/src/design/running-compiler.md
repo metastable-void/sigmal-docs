@@ -1191,6 +1191,26 @@ During one fold, the evaluator remembers completed answers when it has several c
 
 Change the `Fork` arm to `Fork(l, _) => sum l;`. The function now returns its input. The evaluator skips the unused recursive answer for the right field. The checker still checks every arm and rejects a recursive call on the parent, even inside a discarded binding. The [tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/children.rs) also cover a fold that describes a foreign call at every leaf. Sharing the description for two pairs of leaves still produces four calls.
 
+### Following one child of a record
+
+In [this tree](../examples/left-branch.sigmal), a leaf tells `advance` how many times to add one. The left leaf asks for two additions. The right leaf asks for 2⁶⁴. Both fields belong to one record.
+
+```sigmal
+{{#include ../examples/left-branch.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir addTwo 1 < book/src/examples/left-branch.sigmal
+```
+
+Look for two `add i32` instructions. The host compares the [small QEMU guest’s](#booting-the-compiler-without-a-c-runtime) output with the IR for [adding one twice](../examples/inspected-field.sigmal). The [guest with LLVM and LLD](#booting-a-rust-kernel-in-qemu) produces the same Wasm and ELF bytes for both programs.
+
+Change `p.left` to `p.right`. The program still has the right type, but the requested fold now exceeds the default step budget. A mistake in the type of either field is an error whichever path `run` takes.
+
+The [checked arm](core/kernel-inductives.md#checking-the-path-to-each-child) receives one record of recursive answers. During evaluation the compiler gives each answer a temporary parameter and substitutes the record of parameters into the arm. Projecting `left` leaves no reference to the right parameter, so the evaluator skips that recursive call. If a function produces the children, each parameter takes the arguments along its own path. Reading `(f 3).left` still uses `3`.
+
+The evaluator can reuse this arrangement for later forks. Each fork supplies its own children and indices. If a match has to wait for an unknown child, the original arm stays in the match. Exporting and replaying the proof therefore uses the original record of answers.
+
 ### Resuming a match after a reply
 
 A request carries a function that chooses the rest of the batch. A reply of `0` ends the batch. Any positive reply continues with the remaining requests. The counter includes the request that received the reply.
@@ -2874,7 +2894,7 @@ The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-
 
 `Compiler::limits` bounds source bytes per unit, bytes from the resolver, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. A substitution for variables can skip a subtree with no free variables. When the emitter replaces an entire expression, the checker must still look for that expression inside the subtree. Each visit costs a step even when the checker can reuse a result. Testing additional substitution keys to skip a closed subtree costs one step per additional key. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
 
-The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It can [reuse a shared child’s answer](#summing-a-shared-tree) and skip an entire answer whose binder is absent from the checked arm. If a single field contributes a record of answers and the arm reads only one of them, the evaluator still builds the whole record. A large input can still exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
+The evaluator [visits recursive children on an explicit stack](#combining-hashes-of-fixed-size-blocks). For a function field, it builds a function of the same arguments. It can [reuse a shared child’s answer](#summing-a-shared-tree) and [skip unused answers within a record](#following-one-child-of-a-record). An arm that passes the whole record to an unknown function still needs every answer. A large input can still exhaust the step or node budget. A [match that waits for a function argument](#resuming-a-match-after-a-reply) resumes on the substitution stack. The reader and checker also bound nesting and token counts. Hitting a limit leaves the check incomplete. The work stacks and caches also use heap space. The limits do not cap total bytes or guarantee recovery from allocation failure.
 
 When embedding the checker, account for temporary allocations as well as the returned bytes. For example, [proof export](#exporting-a-proof-from-source) checks the encoded package while the original checked value is still live. An allocator that reuses freed blocks can reclaim temporary space during the request. An arena that ignores individual frees must hold every allocation until the caller resets it. Keep the arena live as long as any result or borrowed buffer still uses it.
 

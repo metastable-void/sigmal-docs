@@ -102,6 +102,76 @@ fn an_unused_answer_between_live_ones_keeps_its_place() {
     reject(&src.replace("read b i", "read t i"));
 }
 
+fn exceeds_budget(source: &str) {
+    let error = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit, "{error}");
+    assert!(error.message.contains("step limit"), "{error}");
+}
+
+#[test]
+fn a_branch_reads_only_the_needed_recursive_field() {
+    let source = include_str!("../../book/src/examples/left-branch.sigmal");
+    let selected = |src: &str| check(&format!("{{ {src} }} 40")).as_u32();
+    assert_eq!(selected(source), Some(42));
+    exceeds_budget(&source.replace("p.left", "p.right"));
+    let reordered = source.replace("left : Tree; right : Tree;", "right : Tree; left : Tree;");
+    assert_eq!(selected(&reordered), Some(42));
+    let keyed = reordered.replace("left", "@{ .std.core.BytesSym b\"left\" }");
+    assert_eq!(selected(&keyed), Some(42));
+    // Both the field itself and recursive calls still undergo checking.
+    reject(&source.replace("right = Tree.Tip", "right ="));
+    reject(&source.replace("run x p.left", "{ _ = run x t; run x p.left }"));
+}
+
+#[test]
+fn function_arguments_follow_selected_leaves_through_nested_records() {
+    let src = r"N = .std.core.Nat;
+        count = \ (n : N) -> N = ^ n { Zero => 0; S(i) => N.S (count i); };
+        T = #{ Tip(n : N); Join(f : N -> &{ a : T; b : N -> &{ fail : T; ok : T; }; }); };
+        read = \ (t : T) -> N = ^ t {
+            Tip(n) => count n;
+            Join(f) => read ((f 1).b 7).ok;
+        };
+        big = T.Tip 0x1_0000_0000_0000_0000;
+        get = \ (i : N) -> &{ a : T; b : N -> &{ fail : T; ok : T; }; } = &{
+            a = big;
+            b = \ (j : N) -> &{ fail : T; ok : T; } =
+                &{ fail = big; ok = ^ i { Zero => big; S(_) => T.Tip j; }; };
+        };
+        read (T.Join get)";
+    assert_eq!(check(src).as_nat(), Some(7));
+    assert_eq!(check(&src.replace(".b 7", ".b 13")).as_nat(), Some(13));
+    let both = src
+        .replace("a = big;", "a = T.Tip i;")
+        .replace(".b 7", ".b (read (f 5).a)");
+    assert_eq!(check(&both).as_nat(), Some(5));
+    for expression in ["(f 1).a", "((f 1).b 7).fail", "((f 0).b 7).ok"] {
+        exceeds_budget(&src.replace("((f 1).b 7).ok", expression));
+    }
+}
+
+#[test]
+fn a_reused_arm_takes_the_current_child_at_each_index() {
+    let src = r"N = .std.core.Nat;
+        T = \ (i : N) -> $ { 0 } = #{
+            Leaf : \ (i : N) -> N -> T i;
+            Fork : \ (k : N) -> &{ left : T k; right : T (N.S k); } -> T (N.S k);
+        };
+        count = \ (n : N) -> N = ^ n { Zero => 0; S(i) => N.S (count i); };
+        make = \ (i : N) -> T i = ^ i {
+            Zero => T.Leaf 0 7;
+            S(k) => T.Fork k (&{ left = make k; right = T.Leaf (N.S k) 0x1_0000_0000_0000_0000; });
+        };
+        read = \ (i : N) (t : T i) -> N = ^ t {
+            Leaf(_, n) => count n;
+            Fork(k, p) => N.S (read k p.left);
+        };
+        read 512 (make 512)";
+    assert_eq!(check(src).as_nat(), Some(519));
+    reject(&src.replace("read k p.left", "read k p.right"));
+    exceeds_budget(&src.replace("read k p.left", "read (N.S k) p.right"));
+}
+
 #[test]
 fn nested_children_keep_their_positions_through_a_long_fold() {
     let src = r"N = .std.core.Nat;

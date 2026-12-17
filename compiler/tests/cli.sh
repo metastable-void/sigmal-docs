@@ -272,6 +272,8 @@ cmp "$tmp/map.ll" "$tmp/direct.ll"
 "$cli" ir addTwo 1 < book/src/examples/list-add-two.sigmal > "$tmp/list.ll"
 cmp "$tmp/list.ll" "$tmp/direct.ll"
 "$cli" check < book/src/examples/pair-tree.sigmal
+"$cli" ir addTwo 1 < book/src/examples/left-branch.sigmal > "$tmp/left.ll"
+cmp "$tmp/left.ll" "$tmp/direct.ll"
 "$cli" check < book/src/examples/function-children.sigmal
 "$cli" ir addTwo 1 --unit free=book/src/examples/free.sigmal \
     < book/src/examples/two-offers.sigmal > "$tmp/handled.ll"

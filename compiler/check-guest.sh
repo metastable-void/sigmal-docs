@@ -193,6 +193,8 @@ for format in wasm32 x86_64; do
         --unit naturals=book/src/examples/naturals.sigmal \
         < book/src/examples/counted-add.sigmal > "$work/units.$format"
     cmp "$work/reference" "$work/units.$format"
+    sh compiler/run-guest.sh "$format" "$work/kernel" < book/src/examples/left-branch.sigmal > "$work/left.$format"
+    cmp "$work/reference" "$work/left.$format"
 
     # Each level uses a single checked subtree twice.
     tree=book/src/examples/shared-tree.sigmal

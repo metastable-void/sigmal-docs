@@ -47,9 +47,127 @@ impl Children {
             }
         }
     }
+
+    fn grouped(&self) -> bool {
+        match self {
+            Children::Leaf(_) => false,
+            Children::Function(_, _, child) => child.grouped(),
+            Children::Record(fields) => match fields.as_slice() {
+                [(_, child)] => child.grouped(),
+                _ => true,
+            },
+        }
+    }
+
+    // Express a record of answers using one fresh variable per leaf.
+    // Under a function, each variable takes the enclosing arguments:
+    // f x = { left = l x, right = r x }.
+    fn template(&self, k: &mut Kernel, vars: &mut Vec<Id>, args: &mut Vec<Id>) -> Result<Id> {
+        match self {
+            Children::Leaf(_) => {
+                let slot = k.put(Node::Var)?;
+                vars.push(slot);
+                k.specialize(slot, args, 0)
+            }
+            Children::Function(_, _, child) => {
+                let var = k.put(Node::Var)?;
+                args.push(var);
+                let body = child.template(k, vars, args)?;
+                args.pop();
+                k.put(Node::Lam { var, body })
+            }
+            Children::Record(fields) => {
+                if let [(_, only)] = fields.as_slice() {
+                    return only.template(k, vars, args);
+                }
+                let mut values = Vec::new();
+                for (key, child) in fields {
+                    values.push((key.clone(), child.template(k, vars, args)?));
+                }
+                k.put(Node::Record(values))
+            }
+        }
+    }
+
+    // Supply the current children in template order. Their indices and
+    // bound arguments can differ at each occurrence of this constructor.
+    fn leaves(
+        self,
+        k: &mut Kernel,
+        args: &mut Vec<(Id, Id)>,
+        out: &mut Vec<Children>,
+    ) -> Result<()> {
+        match self {
+            Children::Leaf(_) => {
+                k.spend(args.len())?;
+                let mut tree = self;
+                for &(var, domain) in args.iter().rev() {
+                    tree = Children::Function(var, domain, Box::new(tree));
+                }
+                out.push(tree);
+            }
+            Children::Function(var, domain, child) => {
+                args.push((var, domain));
+                child.leaves(k, args, out)?;
+                args.pop();
+            }
+            Children::Record(fields) => {
+                for (_, child) in fields {
+                    child.leaves(k, args, out)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Kernel {
+    // Specialize only an explicit arm. Replay may supply a neutral branch,
+    // in which case all answers must still be passed in their original shape.
+    fn split_arm(
+        &mut self,
+        mut body: Id,
+        arity: usize,
+        children: &[(Id, Children)],
+        depth: usize,
+    ) -> Result<Option<Id>> {
+        let mut binders = Vec::new();
+        for _ in 0..arity {
+            self.step(depth)?;
+            let Some((var, next)) = self.lambda(body) else {
+                return Ok(None);
+            };
+            binders.push(var);
+            body = next;
+        }
+        let mut map = BTreeMap::new();
+        for (_, child) in children {
+            self.step(depth)?;
+            let Some((var, next)) = self.lambda(body) else {
+                return Ok(None);
+            };
+            if child.grouped() {
+                map.insert(var, child.template(self, &mut binders, &mut Vec::new())?);
+            } else {
+                binders.push(var);
+            }
+            body = next;
+        }
+        body = self.rewrite(body, &map, depth)?;
+        // Splitting offers no saving when the arm uses every answer.
+        self.spend(binders.len() - arity)?;
+        if binders[arity..]
+            .iter()
+            .all(|&var| !self.unaffected(body, var))
+        {
+            return Ok(None);
+        }
+        for var in binders.into_iter().rev() {
+            body = self.put(Node::Lam { var, body })?;
+        }
+        Ok(Some(body))
+    }
+
     // An optimized match binds only the constructor fields. The core
     // eliminator also binds one unused answer per recursive field, before
     // any lambdas belonging to the result. Classify fields on the original
@@ -208,6 +326,8 @@ pub(super) struct Reduction {
     // A single reduction fixes the arms and motive. Start caching only
     // after a fork, so a linear fold needs no table of past answers.
     shared: Option<BTreeMap<Id, (Id, Id)>>,
+    // Keep the checked arms intact for stuck matches and proof export.
+    split: BTreeMap<usize, Option<Id>>,
 }
 
 impl Reduction {
@@ -221,6 +341,7 @@ impl Reduction {
             work: alloc::vec![Task::Visit(Children::Leaf(root))],
             values: Vec::new(),
             shared: None,
+            split: BTreeMap::new(),
         }
     }
 
@@ -236,6 +357,39 @@ impl Reduction {
         (!self.work.is_empty() || !self.values.is_empty()).then_some(self)
     }
 
+    fn arm(
+        &mut self,
+        k: &mut Kernel,
+        ty: Id,
+        index: usize,
+        fields: &[Id],
+        depth: usize,
+    ) -> Result<(Id, Vec<Children>)> {
+        let branch = self.elim.arm(index)?;
+        let children = k.children(ty, index, fields, depth)?;
+        if children.iter().any(|(_, child)| child.grouped()) {
+            let prepared = match self.split.get(&index) {
+                Some(&saved) => saved,
+                None => {
+                    let result = k.split_arm(branch, fields.len(), &children, depth)?;
+                    self.split.insert(index, result);
+                    result
+                }
+            };
+            if let Some(arm) = prepared {
+                let mut leaves = Vec::new();
+                for (_, child) in children {
+                    child.leaves(k, &mut Vec::new(), &mut leaves)?;
+                }
+                return Ok((arm, leaves));
+            }
+        }
+        Ok((
+            branch,
+            children.into_iter().map(|(_, child)| child).collect(),
+        ))
+    }
+
     // A checked arm takes the constructor fields, then one answer per
     // recursive field. A neutral function might use every remaining input.
     fn schedule_children(
@@ -243,7 +397,7 @@ impl Reduction {
         k: &mut Kernel,
         branch: Id,
         arity: usize,
-        children: Vec<(Id, Children)>,
+        children: Vec<Children>,
     ) -> Result<usize> {
         if children.is_empty() {
             return Ok(0);
@@ -255,7 +409,7 @@ impl Reduction {
         }
         let first = self.work.len();
         let mut visits = 0;
-        for (_, child) in children {
+        for child in children {
             if let Some((var, body)) = next {
                 next = k.lambda(body);
                 if !k.mentions(body, var)? {
@@ -335,9 +489,8 @@ impl Reduction {
                         })?);
                         continue;
                     };
-                    let branch = self.elim.arm(index)?;
-                    let children = k.children(ty, index, &fields, depth + 1)?;
                     let arity = fields.len();
+                    let (branch, children) = self.arm(k, ty, index, &fields, depth + 1)?;
                     self.values.extend(fields);
                     let args = start..self.values.len() + children.len();
                     self.work.push(Task::Finish(Build::Arm(branch), args));
