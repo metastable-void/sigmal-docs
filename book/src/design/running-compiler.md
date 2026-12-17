@@ -283,6 +283,28 @@ With the original step, change `^ n : Law` to `^ n`. The checker infers the same
 
 A typo can stop the checker before it reaches the first recursive call. If checking with a fixed result and checking with an inferred motive fail at different places in the same unit, the diagnostic can show both byte ranges. Writing the motive explicitly selects the second interpretation. If the second check needs a [resolver lookup](#reading-source-on-demand) that fails, the compiler reports that failure at the key. A dependency cycle retains its chain of unit IDs. If the lookup succeeds but the dependency contains an error, the diagnostic points into that unit.
 
+## Inferring one type for a match
+
+A sensor reports a word. Zero means the reading is missing. For any other word, take the low byte. The [reader](../examples/inferred-reading.sigmal) uses 42 for a missing reading.
+
+```sigmal
+{{#include ../examples/inferred-reading.sigmal}}
+```
+
+Which type does `keep _ 42` use? The `Sample` arm gives `keep` an `x : U8`. Both arms must return the same type, so the two calls become `keep U8 42` and `keep U8 x`. The checker settles the type of `value` before it reaches `widen value`. Only the `Sample` arm can use the name `x`.
+
+```sh
+target/release/sigmalc ir readSample 1 < book/src/examples/inferred-reading.sigmal
+```
+
+The generated function returns 42 for input 0, 0 for 256 and 255 for 511. The [QEMU test](#booting-a-rust-kernel-in-qemu) compiles the example in the guest and spells out both type arguments and the type of `value` on the host. The two versions produce identical Wasm and ELF bytes.
+
+Try changing `42` to `256`. The checker reports an out-of-range byte, even when the caller only uses `Sample`. Changing the first arm to `Missing => { n = 42; keep _ n };` also fails. That [local definition](core/lexical-defaults.md#inference-at-a-local-definition) has already given `n` type `Nat`.
+
+When both arms return numerals, [numeric fallback](core/lexical-defaults.md#numeric-literal-fallback) applies to the group. For example, `^ b { True => 1; False => 0.5; }` has type `Rat` in the absence of an expected type. Replacing `0.5` with `2` gives `Nat`. A type default applies only at an explicit hole. When several holes can supply a default for a shared type, the checker consults the first eligible hole in source order.
+
+A typed arm can also tell the checker which nominal record a sibling literal must construct. When every arm returns a bare record literal, each literal [infers its own concrete fields](core/syntax.md#inferring-a-record-values-type). Annotate the binding that holds the match result if the records need a shared field type.
+
 ## Checking a choice after an index changes
 
 The [choice example](../examples/refined-defaults.sigmal) takes vectors `xs` and `ys` of lengths `n` and `m` and a proof that the lengths agree. Before the match, a default for length `n` selects `xs`. Inside the `Refl` arm, both registered vectors have the required length. A local registration selects `ys` there. Remove that registration and the checker reports the ambiguity at the second hole.
@@ -2877,7 +2899,7 @@ These limits describe this implementation. The [language specification](index.md
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
-| Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
+| Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. With an inferred motive, [later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer. The resulting function type must live in a fixed universe. With an explicit motive, put the matched parameter last and return a function from each arm if needed. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic, conversion and low-bit libraries. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |

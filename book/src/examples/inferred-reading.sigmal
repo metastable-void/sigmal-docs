@@ -1,0 +1,16 @@
+&{ U8; U32; eqWord; lowByte; widen; } = .machine;
+Reading = #{ Missing; Sample(x : U8); };
+keep = \ (A : $ { 0 }) (x : A) -> A = x;
+
+read = \ (r : Reading) -> U32 = {
+    value = ^ r {
+        Missing => keep _ 42;
+        Sample(x) => keep _ x;
+    };
+    widen value
+};
+
+\ (word : U32) -> U32 = ^ eqWord word 0 {
+    True => read Reading.Missing;
+    False => read (Reading.Sample (lowByte word));
+}

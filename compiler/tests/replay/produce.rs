@@ -91,6 +91,35 @@ fn annotations_survive_reordered_fields_projections_and_constructor_arguments() 
 }
 
 #[test]
+fn a_shared_match_type_replays_with_the_same_open_arm_bodies() {
+    let types = "V = #{ Off; On; }; T = #{ Absent; Here(x : V); };";
+    let claim = format!("{types} V -> T -> V");
+    let source = format!(
+        r"{types}
+        keep = \ (A : $ {{ 0 }}) (x : A) -> A = x;
+        \ (fallback : V) (t : T) -> V = {{
+            _ (V) = fallback;
+            v = ^ t {{ Absent => keep _ _; Here(x) => keep _ x; }};
+            v
+        }}"
+    );
+    let direct = format!(
+        r"{types} \ (fallback : V) (t : T) -> V = ^ t {{ Here(x) => x; Absent => fallback; }}"
+    );
+    let expected = round_trip(&direct, &claim);
+    assert_eq!(round_trip(&source, &claim), expected);
+    let swapped = source.replace(
+        "Absent => keep _ _; Here(x) => keep _ x;",
+        "Here(x) => keep _ x; Absent => keep _ _;",
+    );
+    assert_eq!(round_trip(&swapped, &claim), expected);
+    assert_ne!(
+        round_trip(&source.replace("_ (V) = fallback", "_ (V) = V.Off"), &claim),
+        expected
+    );
+}
+
+#[test]
 fn a_plain_match_binds_the_child_before_its_unused_answer() {
     let source = r"N = #{ Z; S(k : N); }; \ (n : N) -> N = ^ n { Z => N.Z; S(k) => k; }";
     let claim = "N = #{ Z; S(k : N); }; N -> N";

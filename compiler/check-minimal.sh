@@ -38,6 +38,9 @@ sh compiler/run-guest.sh ir --unit naturals=book/src/examples/naturals.sigmal \
 cmp "$image.ll" "$image.units.ll"
 sh compiler/run-guest.sh ir < book/src/examples/left-branch.sigmal > "$image.left.ll"
 cmp "$image.ll" "$image.left.ll"
+sh compiler/run-guest.sh ir readSample 1 < book/src/examples/inferred-reading.sigmal > "$image.sample.ll"
+grep -Fq 'trunc i32 %arg0 to i8' "$image.sample.ll"
+grep -Fq 'select i1 ' "$image.sample.ll"
 sh compiler/run-guest.sh ir sumTree 1 < book/src/examples/shared-tree.sigmal > "$image.tree.ll"
 test "$(grep -c ' = add i32 ' "$image.tree.ll")" -eq 30
 sh compiler/run-guest.sh ir < book/src/examples/guarded-call.sigmal > "$image.ll"

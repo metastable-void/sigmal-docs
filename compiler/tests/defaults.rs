@@ -108,6 +108,155 @@ fn typed_arguments_and_results_take_priority_over_defaults() {
 }
 
 #[test]
+fn a_match_infers_one_numeric_type_before_choosing_a_constructor() {
+    for (left, right) in [
+        ("7", "0.5"),
+        ("{ n = 1; 7 }", "1e0"),
+        ("^ Bool.False { True => 7; False => 8; }", "0.5"),
+        ("identity 0 _ 7", "0.5"),
+        ("7", "identity 0 _ 0.5"),
+        ("identity 0 _ 7", "identity 0 _ 0.5"),
+        (
+            "identity 0 _ (^ Bool.True { True => 1; False => 2; })",
+            "0.5",
+        ),
+    ] {
+        for (a, b) in [(left, right), (right, left)] {
+            let body = format!("x = ^ Bool.True {{ False => {a}; True => {b}; }}; y : Rat = x; y");
+            check(&body);
+            reject(&body.replace("y : Rat", "y : Nat"));
+        }
+    }
+    let src = "_ ($ { 0 }) = U32; ^ Bool.True { True => 0xFE; False => 0b10; }";
+    assert_eq!(check(src).as_nat(), Some(254));
+    let src = "v : .machine.Float32 = 1; ^ Bool.False { True => v; False => 0.1; }";
+    assert_eq!(check(src).as_f32_bits(), Some(0.1f32.to_bits()));
+}
+
+#[test]
+fn a_result_constraint_can_cross_a_match_in_an_argument_or_field() {
+    let choice = "^ Bool.True { True => 7; False => { y = 0.1; 8 }; }";
+    for call in [
+        format!("same _ ({choice}) (wrapAdd 1 2)"),
+        format!("identity 0 _ ({choice})"),
+        format!("same _ ({choice}) 1"),
+    ] {
+        assert_eq!(
+            check(&format!("_ ($ {{ 0 }}) = U32; {call}")).as_u32(),
+            Some(7)
+        );
+        assert_eq!(check(&format!("n : U32 = {call}; n")).as_u32(), Some(7));
+    }
+    assert_eq!(
+        check(&format!("same _ ({choice}) (wrapAdd 1 2)")).as_u32(),
+        Some(7)
+    );
+    let mixed = choice.replace("8 }", "8e0 }");
+    check(&format!("x = same _ 1 ({mixed}); y : Rat = x; y"));
+    let row =
+        format!("R = &{{ A : $ {{ 0 }}; x : A; }}; r : R = &{{ x = {choice}; A = U32; }}; r.x");
+    assert_eq!(check(&row).as_u32(), Some(7));
+    reject(&row.replace("8 }", "0.5 }"));
+    reject(&row.replace("7;", "{ n = 7; n };"));
+}
+
+#[test]
+fn generic_arms_keep_their_own_arguments_and_share_only_the_result_type() {
+    let src = concat!(
+        "{ ",
+        include_str!("../../book/src/examples/inferred-reading.sigmal"),
+        " }"
+    );
+    let explicit = src
+        .replace("value = ^", "value : U8 = ^")
+        .replace("keep _", "keep U8");
+    let ir = |s: &str| check(s).llvm_ir("readSample", 1).unwrap();
+    let direct = ir(&explicit);
+    for s in [
+        src.to_owned(),
+        src.replace("keep _ 42", "42"),
+        src.replace("keep _ x", "x"),
+        src.replace("Missing; Sample(x : U8);", "Sample(x : U8); Missing;"),
+        src.replace(
+            "Missing => keep _ 42;",
+            "Missing => { _ ($ { 0 }) = Nat; keep _ 42 };",
+        ),
+    ] {
+        assert_eq!(ir(&s), direct);
+        for (input, expected) in [(0, 42), (1, 1), (256, 0), (511, 255)] {
+            assert_eq!(
+                check(&format!("{{ {s} }} {input}")).as_u32(),
+                Some(expected)
+            );
+        }
+    }
+    for bad in ["256", "0.5", "Bool.True", "x", "{ y = 42; y }"] {
+        reject(&src.replace("keep _ 42", bad));
+    }
+    reject(&src.replace("Sample(x) => keep _ x;", ""));
+    let private = r"T = #{ A(n : Nat); B; };
+        J = \ (n : Nat) -> $ { 0 } = #{ C : \ (m : Nat) -> J m; };
+        f = \ (i : Nat) (x : J i) -> U32 = 1;
+        ^ T.B { A(n) => f _ (J.C n); B => f _ (J.C 1); }";
+    assert_eq!(check(private).as_u32(), Some(1));
+    reject(&private.replace("J.C 1", "J.C n"));
+}
+
+#[test]
+fn defaults_in_arms_follow_source_order_and_keep_local_values_private() {
+    let first = "True => { _ ($ { 0 }) = U32; identity 0 _ 7 };";
+    let second = "False => { _ ($ { 0 }) = Nat; identity 0 _ 1 };";
+    let pick = |a, b| check(&format!("^ Bool.True {{ {a} {b} }}"));
+    assert_eq!(pick(first, second).as_u32(), Some(7));
+    assert_eq!(pick(second, first).as_nat(), Some(7));
+    let one = r"T = #{ A(x : U32); B(y : U32); };
+        ^ T.A 42 {
+            A(x) => { _ (U32) = x; identity 0 _ _ };
+            B(y) => identity 0 _ y;
+        }";
+    assert_eq!(check(one).as_u32(), Some(42));
+    reject(&one.replace("identity 0 _ y", "identity 0 U32 _"));
+
+    // The two holes must agree on the index of J. A closed default can
+    // fill them both. The field n exists only in the A arm.
+    let index = r"T = #{ A(n : Nat); B; };
+        J = \ (n : Nat) -> $ { 0 } = #{ C : \ (m : Nat) -> J m; };
+        f = \ (n : Nat) -> J n = J.C n;
+        ^ T.B { A(n) => { _ (Nat) = n; f _ }; B => f _; }";
+    assert!(reject(index).contains("field from another match arm"));
+    check(&index.replace("_ (Nat) = n;", "_ (Nat) = 1;"));
+    let escape = r"Box : $ { 1 } = #{ Pack(T : $ { 0 })(x : T); Absent; };
+        ^ Box.Absent {
+            Pack(T, x) => { _ ($ { 0 }) = T; _ (T) = x; identity 0 _ _ };
+            Absent => identity 0 _ _;
+        }";
+    reject(escape);
+    reject(&escape.replace("identity 0 _ _", "identity 0 T x"));
+}
+
+#[test]
+fn a_sibling_can_supply_the_type_of_an_empty_match_or_a_nominal_literal() {
+    let src = r"E = #{}; T = #{ A(e : E); B; };
+        ^ T.B { A(e) => ^ e {}; B => 7; }";
+    assert_eq!(check(src).as_nat(), Some(7));
+    reject(&src.replace("E = #{}", "E = #{ One; }"));
+    reject(r"E = #{}; f = \ (e : E) -> Nat = { x = ^ e {}; x }; f");
+    let src = "R = &@{} { x : U32; }; r : R = &{ x = 2; };
+        v = ^ Bool.False { False => &{ x = 7; }; True => r; }; p : R = v; p.x";
+    assert_eq!(check(src).as_u32(), Some(7));
+    reject(&src.replace("x = 7", "x = Bool.False"));
+
+    let whole = "True => &{ x = 7; };";
+    let decimal = "False => &{ x = 1.0; };";
+    for (a, b) in [(whole, decimal), (decimal, whole)] {
+        let body = format!("^ Bool.True {{ {a} {b} }}");
+        reject(&body);
+        let annotated = format!("r : &{{ x : U32; }} = {body}; r.x");
+        assert_eq!(check(&annotated).as_u32(), Some(7));
+    }
+}
+
+#[test]
 fn numerals_share_a_carrier_across_a_call() {
     for body in [
         "same _ 1 0.5",

@@ -13,6 +13,15 @@ cmp "$tmp/bits" "$tmp/add"
 
 "$cli" ir addTwo 1 < book/src/examples/inspected-field.sigmal > "$tmp/step"
 cmp "$tmp/step" "$tmp/add"
+sample=book/src/examples/inferred-reading.sigmal
+"$cli" ir readSample 1 < "$sample" > "$tmp/sample.ll"
+sed 's/value = /value : U8 = /; s/keep _/keep U8/g' "$sample" |
+    "$cli" ir readSample 1 > "$tmp/explicit.ll"
+cmp "$tmp/sample.ll" "$tmp/explicit.ll"
+sed 's/keep _ 42/keep _ 256/' "$sample" > "$tmp/bad-sample"
+if "$cli" check < "$tmp/bad-sample" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'literal exceeds U8' "$tmp/err"
+
 "$cli" check < book/src/examples/inspected-default.sigmal
 sed 's/_ (Bool) = Bool.True/_ (Bool) = Bool.False/' book/src/examples/inspected-default.sigmal > "$tmp/mismatch"
 if "$cli" check < "$tmp/mismatch" 2> "$tmp/err"; then exit 1; fi

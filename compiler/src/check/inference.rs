@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod arms;
+
 use super::*;
 use alloc::collections::BTreeSet;
+pub(super) use arms::{ArmResults, Outcome};
 
 // Each temporary stands for one argument. Even an erased argument must
 // check before a call can leave the elaborator.
@@ -12,6 +15,7 @@ struct Pending<'a> {
     supplied: Option<Item>,
     scope: usize,
     depth: usize,
+    outcome: Outcome,
 }
 
 #[derive(Default)]
@@ -292,6 +296,7 @@ impl<'a> Call<'a> {
             supplied,
             scope: self.scopes.len(),
             depth,
+            outcome: Outcome::of(source),
         });
         Ok(var)
     }
@@ -362,7 +367,13 @@ impl<'a> Call<'a> {
                 ),
                 _ if !self.scopes.is_empty() && needs_scope(x) => None,
                 _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d)?),
-                _ if matches!(block_tail(x), Form::Number(_) | Form::Record(_)) => None,
+                _ if matches!(
+                    block_tail(x),
+                    Form::Number(_) | Form::Record(_) | Form::Match(_, None, _)
+                ) =>
+                {
+                    None
+                }
                 Form::Apply(..) if has_hole(x) => Some(
                     self.collect(c, x, env, d + 1, None, None)?
                         .finish(c.kernel)?,
@@ -417,11 +428,12 @@ impl<'a> Call<'a> {
         &mut self,
         c: &mut Checker<'_>,
         env: &mut Env,
+        scopes: &mut [Env],
         i: usize,
         expected: Option<Id>,
     ) -> Result<()> {
         let p = self.pending[i];
-        let local = if let Some(scope) = self.scopes.get_mut(p.scope) {
+        let local = if let Some(scope) = scopes.get_mut(p.scope) {
             // Substitution can reveal the type of an earlier field. Keep
             // names that entered scope after this literal out of its lookup.
             for item in scope.names.values_mut() {
@@ -444,6 +456,7 @@ impl<'a> Call<'a> {
     }
 
     fn solve(&mut self, c: &mut Checker<'_>, env: &mut Env, equations: &[(Id, Id)]) -> Result<()> {
+        let mut scopes = core::mem::take(&mut self.scopes);
         // Equal holes share a solution, but each occurrence can still
         // supply a default from its own scope.
         let requests: Vec<_> = self
@@ -470,7 +483,7 @@ impl<'a> Call<'a> {
                     // required of a previously synthesized name.
                     // An open domain can still take its index from the
                     // original local, without specializing the arm binder.
-                    let scope = self.scopes.get(p.scope).unwrap_or(env);
+                    let scope = scopes.get(p.scope).unwrap_or(env);
                     let item = if matches!(p.source.kind, Form::Var(_) | Form::Project(..))
                         && !scope.transported.is_empty()
                         && !self.open(c.kernel, domain)?
@@ -482,7 +495,7 @@ impl<'a> Call<'a> {
                     let k = &mut *c.kernel;
                     let got = k.rewrite(item.ty, &self.solved, 0)?;
                     if !k.equal(got, domain, 0)? {
-                        if self.constrain(k, env, got, domain, 0)? {
+                        if self.constrain(k, scope, got, domain, 0)? {
                             continue 'again;
                         }
                         if !self.open(k, got)? && !self.open(k, domain)? {
@@ -507,7 +520,7 @@ impl<'a> Call<'a> {
                         continue 'again;
                     }
                 } else if !matches!(p.source.kind, Form::Hole) && !self.open(c.kernel, domain)? {
-                    if needs_scope(p.source) && !self.scopes.is_empty() {
+                    if needs_scope(p.source) && !scopes.is_empty() {
                         // Propagate constraints from all supplied arguments
                         // before checking a literal that can refer to them.
                         delayed.get_or_insert((i, domain));
@@ -520,7 +533,7 @@ impl<'a> Call<'a> {
             }
 
             if let Some((i, domain)) = delayed {
-                self.check_delayed(c, env, i, Some(domain))?;
+                self.check_delayed(c, env, &mut scopes, i, Some(domain))?;
                 continue;
             }
             // Only synthesize a structural type if neither an argument
@@ -529,13 +542,13 @@ impl<'a> Call<'a> {
                 let domain = self.solved.get(&p.domain).unwrap_or(&p.domain);
                 p.supplied.is_none()
                     && needs_scope(p.source)
-                    && match block_tail(p.source) {
-                        Form::Number(_) => false,
-                        Form::Record(_) => !self.declared.contains(domain),
+                    && match p.outcome {
+                        Outcome::Whole | Outcome::Decimal | Outcome::Empty => false,
+                        Outcome::Record => !self.declared.contains(domain),
                         _ => true,
                     }
             }) {
-                self.check_delayed(c, env, i, None)?;
+                self.check_delayed(c, env, &mut scopes, i, None)?;
                 continue;
             }
             for p in &requests {
@@ -550,9 +563,9 @@ impl<'a> Call<'a> {
                 if self.open(c.kernel, domain)? {
                     continue;
                 }
-                let scope = self.scopes.get(p.scope).unwrap_or(env);
+                let scope = scopes.get(p.scope).unwrap_or(env);
                 if let Some(item) = c.lookup_default(scope, domain, &p.source.span)? {
-                    if self.scopes.is_empty() {
+                    if scopes.is_empty() {
                         self.bind(var, item.value);
                     } else {
                         // A local registration can name an earlier field whose
@@ -565,9 +578,9 @@ impl<'a> Call<'a> {
             }
             let mut numbers = BTreeMap::<Id, bool>::new();
             for p in &self.pending {
-                if let Form::Number(text) = block_tail(p.source) {
+                if let Some(decimal) = p.outcome.numeric() {
                     let domain = c.kernel.rewrite(p.domain, &self.solved, 0)?;
-                    *numbers.entry(domain).or_default() |= numeral::decimal(text);
+                    *numbers.entry(domain).or_default() |= decimal;
                 }
             }
             for (carrier, decimal) in numbers {

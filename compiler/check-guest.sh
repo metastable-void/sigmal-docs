@@ -207,6 +207,32 @@ for format in wasm32 x86_64; do
         wasm32) ext=wasm; port=wasm ;;
         x86_64) ext=so; port=elf ;;
     esac
+    # The guest has to infer the byte, while the host spells it out.
+    sample=book/src/examples/inferred-reading.sigmal
+    sh compiler/run-guest.sh "$format" readSample 1 "$work/kernel" < "$sample" > "$work/sample.$ext"
+    sed 's/value = /value : U8 = /; s/keep _/keep U8/g' "$sample" |
+        "$cli" "$format" readSample 1 > "$work/reference"
+    cmp "$work/reference" "$work/sample.$ext"
+    case $format in
+        wasm32)
+            for pair in 0:42 1:1 256:0 511:255; do
+                x=${pair%:*}
+                result=$(wasm-interp "$work/sample.wasm" -r readSample -a "i32:$x")
+                test "$result" = "readSample(i32:$x) => i32:${pair#*:}"
+            done ;;
+        x86_64)
+            "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/sample.so" -o "$work/sample" <<'EOF'
+#include <stdint.h>
+extern uint32_t readSample(uint32_t);
+int main(void) {
+    for (uint32_t i = 0; i < 65536; ++i)
+        if (readSample(i) != (i == 0 ? 42 : (uint8_t)i)) return 1;
+    return 0;
+}
+EOF
+            "$work/sample" ;;
+    esac
+
     sh compiler/run-guest.sh "$format" checkedByte 'I64->U16' "$work/kernel" \
         < book/src/examples/checked-byte.sigmal > "$work/boot"
     cmp "$work/guest-convert.$ext" "$work/boot"

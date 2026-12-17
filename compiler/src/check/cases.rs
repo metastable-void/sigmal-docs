@@ -19,7 +19,7 @@ pub(super) struct Instance {
 
 #[derive(Clone)]
 pub(super) struct Pattern {
-    vars: Vec<Id>,
+    pub(super) vars: Vec<Id>,
     constructor: Item,
 }
 
@@ -433,6 +433,63 @@ impl Checker<'_> {
         Ok((args, target))
     }
 
+    fn arm_scope(
+        &mut self,
+        plan: &Branches<'_>,
+        index: usize,
+        arm: &Arm,
+        trailing: usize,
+    ) -> Result<(Env, Pattern)> {
+        let mut scope = plan.env.clone();
+        let names = self.pattern_names(&arm.binders, &mut scope, plan.depth)?;
+        scope.binders.truncate(scope.binders.len() - trailing);
+        if let Some(f) = plan.definition {
+            scope.names.insert(f.name.clone(), f.marker);
+        }
+        let mut defined = BTreeSet::new();
+        let pattern = plan.coverage.bind(
+            self.kernel,
+            index,
+            &names,
+            &mut scope,
+            &mut defined,
+            &arm.body,
+        )?;
+        Ok((scope, pattern))
+    }
+
+    // A match with neither a motive nor an expected type must find one
+    // result type outside all its patterns. Start with the most informative
+    // arm, then restore constructor order for coverage and reduction.
+    fn infer_arms(&mut self, plan: &Branches<'_>) -> Result<Item> {
+        let mut arms: Vec<_> = plan
+            .ordered
+            .iter()
+            .enumerate()
+            .filter_map(|(i, arm)| arm.map(|a| (i, a)))
+            .collect();
+        let (first, _) = arms
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (_, a))| (inference::Outcome::of(&a.body), a.body.span.start))
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    plan.subject.span.clone(),
+                    "an empty match requires an expected type",
+                )
+            })?;
+        arms.swap(0, first);
+        let mut results = inference::ArmResults::default();
+        for (i, arm) in arms {
+            let (mut scope, pattern) = self.arm_scope(plan, i, arm, 0)?;
+            self.refine_arm(plan.family, &pattern, &mut scope, &mut [])?;
+            results.push(self, pattern, &arm.body, scope, plan.depth)?;
+        }
+        let (ty, mut values) = results.finish(self, plan.env)?;
+        values.swap(0, first);
+        self.covered_result(plan.family, &plan.coverage, ty, None, values)
+    }
+
     fn check_arms(
         &mut self,
         plan: &Branches<'_>,
@@ -442,7 +499,7 @@ impl Checker<'_> {
     ) -> Result<Item> {
         let Branches {
             family,
-            subject,
+            subject: _,
             ref ordered,
             ref coverage,
             definition,
@@ -453,9 +510,12 @@ impl Checker<'_> {
         let input = family.input;
         let fixed = fold.map(|f| f.fixed);
         let trailing = fold.map_or(&[][..], |f| f.trailing.as_slice());
-        let mut result = match motive {
-            Some(m) => Some(self.kernel.apply_motive(m, input, 0)?),
-            None => expected,
+        let result = match motive {
+            Some(m) => self.kernel.apply_motive(m, input, 0)?,
+            None => match expected {
+                Some(ty) => ty,
+                None => return self.infer_arms(plan),
+            },
         };
         let mut extra = match (motive, fixed, expected) {
             (None, None, Some(ty)) if !coverage.specialized() => {
@@ -467,24 +527,10 @@ impl Checker<'_> {
         let mut recursive = false;
         for (index, arm) in ordered.iter().enumerate() {
             let Some(arm) = arm else { continue };
-            let mut scope = env.clone();
-            let names = self.pattern_names(&arm.binders, &mut scope, depth)?;
-            scope.binders.truncate(scope.binders.len() - trailing.len());
-            if let Some(f) = definition {
-                scope.names.insert(f.name.clone(), f.marker);
-            }
-            let mut defined = BTreeSet::new();
-            let pattern = coverage.bind(
-                self.kernel,
-                index,
-                &names,
-                &mut scope,
-                &mut defined,
-                &arm.body,
-            )?;
+            let (mut scope, pattern) = self.arm_scope(plan, index, arm, trailing.len())?;
             let target = match motive {
-                Some(m) => Some(self.kernel.apply_motive(m, pattern.constructor, 0)?),
-                None => expected,
+                Some(m) => self.kernel.apply_motive(m, pattern.constructor, 0)?,
+                None => result,
             };
             self.refine_arm(family, &pattern, &mut scope, &mut extra)?;
             let mut answers = Vec::new();
@@ -510,12 +556,10 @@ impl Checker<'_> {
                     });
                 }
             }
-            let (accumulators, target) = match target {
-                Some(ty) if !trailing.is_empty() => {
-                    let (args, body) = self.arm_arguments(&mut scope, trailing, ty)?;
-                    (args, Some(body))
-                }
-                _ => (Vec::new(), target),
+            let (accumulators, target) = if trailing.is_empty() {
+                (Vec::new(), target)
+            } else {
+                self.arm_arguments(&mut scope, trailing, target)?
             };
             if let Some(f) = definition {
                 self.recursion.push(Recursion {
@@ -526,7 +570,7 @@ impl Checker<'_> {
                     called: false,
                 });
             }
-            let item = self.term(&arm.body, &mut scope, target, depth);
+            let item = self.term(&arm.body, &mut scope, Some(target), depth);
             let mut slots = Vec::new();
             if definition.is_some() {
                 let call = self.recursion.pop().unwrap();
@@ -544,18 +588,6 @@ impl Checker<'_> {
                 for &slot in &slots {
                     recursive |= self.kernel.mentions(item.value, slot)?;
                 }
-            }
-            if target.is_none() {
-                self.closed_result(item.ty, &pattern, &arm.body)?;
-                if let Some(ty) = result
-                    && !self.kernel.equal(item.ty, ty, 0)?
-                {
-                    return Err(Diagnostic::new(
-                        arm.body.span.clone(),
-                        "match arms have different types",
-                    ));
-                }
-                result = Some(item.ty);
             }
             let body = self.kernel.lambdas(&accumulators, item.value)?;
             checked.push((pattern, slots, body));
@@ -579,18 +611,12 @@ impl Checker<'_> {
             }
             values.push((pattern, body));
         }
-        let ty = result.ok_or_else(|| {
-            Diagnostic::new(
-                subject.span.clone(),
-                "an empty match requires an expected type",
-            )
-        })?;
         if coverage.specialized() {
             // A concrete index cannot be a fold parameter or a variable
             // carried through the motive by transport_arguments.
             debug_assert!(!recursive && extra.is_empty());
-            return self.covered_result(family, coverage, ty, motive, values);
+            return self.covered_result(family, coverage, result, motive, values);
         }
-        self.transport_result(family, ty, values, motive, recursive, extra)
+        self.transport_result(family, result, values, motive, recursive, extra)
     }
 }
