@@ -436,6 +436,8 @@ pub enum Scalar {
     I16,
     I32,
     I64,
+    /// Standard Sigmal `Bool`. C uses `_Bool` and Wasm uses `i32` zero or one.
+    Bool,
 }
 
 /// Host binding for an exported function of `arity` machine words.

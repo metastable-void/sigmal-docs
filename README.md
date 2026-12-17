@@ -17,7 +17,7 @@ sh compiler/run-guest.sh prove < book/src/examples/closed-identity.sigmal |
     sh compiler/run-guest.sh replay book/src/examples/identity-claim.sigmal
 ```
 
-The [three-unit example](book/src/design/running-compiler.md#supplying-compile-units-at-boot) passes two dependencies with `--unit`. The kernel resolves them on demand through the same Rust interface a host can use with its own storage. Both kernels accept the CLI’s [scalar signatures, callbacks and byte folds](book/src/design/running-compiler.md#choosing-an-export-at-boot).
+The [three-unit example](book/src/design/running-compiler.md#supplying-compile-units-at-boot) passes two dependencies with `--unit`. The kernel resolves them on demand through the same Rust interface a host can use with its own storage. Both kernels accept the CLI’s [scalar signatures, callbacks and byte folds](book/src/design/running-compiler.md#choosing-an-export-at-boot). The [flag example](book/src/design/running-compiler.md#passing-a-boolean-or-checking-a-word) shows why a driver should check a full register before converting its value to a Boolean.
 
 The checker and IR generator also [run inside a 32-bit Wasm module](book/src/design/running-compiler.md#running-the-compiler-inside-bare-webassembly) with no host imports. Run `sh compiler/check-wasm-host.sh` to compare its proof and LLVM IR with the native CLI’s output.
 

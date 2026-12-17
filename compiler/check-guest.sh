@@ -437,6 +437,8 @@ else
     grep -Fq 'static executable cannot use an interpreter' "$work/rejected"
     echo 'Booted three ELF executables built in the guest. The original and grid programs returned 42 and the control returned 43.'
     check_record_exports x86_64 "$work/kernel"
+    check_flags x86_64 "$work/kernel"
+    grep -Fxq 'Native Boolean, byte and word flags matched Rust' "$work/log"
     check_sample_calls x86_64 "$work/kernel"
     grep -Fxq 'Native logSample preserved both replies across typed callbacks' "$work/log"
     grep -Fxq 'Native checkedByte distinguished 256 bytes and both range errors' "$work/log"
@@ -453,6 +455,7 @@ else
 fi
 if [ "$selected" != x86_64 ]; then
     check_record_exports wasm32 "$work/kernel"
+    check_flags wasm32 "$work/kernel"
     check_sample_calls wasm32 "$work/kernel"
     "$cli" wasm32 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.wasm"
     cmp "$work/checked.wasm" "$work/guest-convert.wasm"

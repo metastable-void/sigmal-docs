@@ -252,10 +252,12 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
    for 64-bit integers and i32 for narrower integers. Below 32 bits the
    caller extends arguments and the callee extends results to i32, using
    sign extension for signed types and zero extension for unsigned types.
-   C float and double correspond to Wasm f32 and f64. */
+   C float and double correspond to Wasm f32 and f64.
+   SIGMAL_BOOL uses C _Bool and Wasm i32 (0 or 1). Use SIGMAL_U32 to
+   receive and validate an arbitrary word before constructing a Bool. */
 enum {
     SIGMAL_U32, SIGMAL_U64, SIGMAL_FLOAT32, SIGMAL_FLOAT64, SIGMAL_U8, SIGMAL_U16,
-    SIGMAL_I8, SIGMAL_I16, SIGMAL_I32, SIGMAL_I64
+    SIGMAL_I8, SIGMAL_I16, SIGMAL_I32, SIGMAL_I64, SIGMAL_BOOL
 };
 sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        const sigmal_resolver *resolver,

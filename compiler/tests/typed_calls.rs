@@ -71,6 +71,7 @@ fn exact_signatures_cover_every_field_even_when_a_branch_is_dead() {
 #[test]
 fn replies_keep_their_type_and_width_through_shared_continuations() {
     for (scalar, width) in [
+        (Bool, "i1"),
         (U8, "i8"),
         (I8, "i8"),
         (U16, "i16"),
@@ -83,7 +84,7 @@ fn replies_keep_their_type_and_width_through_shared_continuations() {
         (Float64, "i64"),
     ] {
         let source = format!(
-            r"&{{ ... }} = .machine; T = {scalar:?};
+            r"&{{ ... }} = .machine; Bool = .std.core.Bool; T = {scalar:?};
             \ (R : $ {{ 0 }}) (done : T -> R)
               (io : &{{ left : T -> (T -> R) -> R; right : (T -> R) -> R; save : T -> (T -> R) -> R; }})
               (flag : U32) (input : T) -> R = {{
@@ -102,6 +103,11 @@ fn replies_keep_their_type_and_width_through_shared_continuations() {
             .with_callback("save", &[scalar], scalar)
             .unwrap();
         let ir = binding.llvm_ir(&unit).unwrap();
+        if scalar == Bool {
+            assert!(ir.contains("declare hidden zeroext i1 @left(i1 zeroext)"));
+            assert!(ir.contains("call zeroext i1 @left(i1 zeroext"));
+            assert!(ir.contains("call zeroext i1 %ptr2(ptr %ptr3, i1 zeroext"));
+        }
         assert_eq!(ir.matches(&format!("phi {width} ")).count(), 1, "{ir}");
         assert_eq!(ir.matches("%ptr2(ptr %ptr3, ").count(), 1, "{ir}");
         verify(&binding, &unit);

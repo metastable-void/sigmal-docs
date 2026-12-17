@@ -1,0 +1,27 @@
+&{ Bool; Result; Unit; unit; } = .std.core;
+&{ U8; U32; eqWord; widen; } = .machine;
+
+from_bool = \ (flag : Bool) -> U32 = ^ flag { False => 0; True => 1; };
+
+decode = \ (n : U32) -> Result Bool Unit = ^ eqWord n 0 {
+    True => Result.Ok Bool Unit Bool.False;
+    False => ^ eqWord n 1 {
+        True => Result.Ok Bool Unit Bool.True;
+        False => Result.Err Bool Unit unit;
+    };
+};
+
+decode_word = \ (n : U32) -> U32 = ^ decode n {
+    Ok(flag) => from_bool flag;
+    Err(_) => 2;
+};
+
+&{
+    from_bool = from_bool;
+    decode_byte = \ (n : U8) -> U32 = decode_word (widen n);
+    decode_word = decode_word;
+    invert = \ (flag : Bool) -> Bool = ^ flag {
+        False => Bool.True;
+        True => Bool.False;
+    };
+}

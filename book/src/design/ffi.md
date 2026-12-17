@@ -39,7 +39,7 @@ The [Rust caller](../examples/c-string-buffer.rs) exercises both buffer sizes, a
 
 ### Passing a Boolean or decoding a numeric flag
 
-Consider three exports. The native C function `uint32_t from_bool(_Bool flag)` returns 0 for false and 1 for true. The native `uint32_t decode_byte(uint8_t code)` and the bare Wasm `decode_word : (i32) -> i32` each accept a numeric code. Their Sigmal decoders return `Result Bool Unit`. Input 0 gives `Ok` carrying `Bool.False`, input 1 gives `Ok` carrying `Bool.True`, and every other value of the input type gives `Err` carrying `unit`. The two export adapters report these outcomes as the words 0, 1, and 2 respectively.
+Compare three ways to pass a flag. The native C function `uint32_t from_bool(_Bool flag)` returns 0 for false and 1 for true. The native `uint32_t decode_byte(uint8_t code)` and the bare Wasm `decode_word : (i32) -> i32` each accept a numeric code. Their Sigmal decoders return `Result Bool Unit`. Input 0 gives `Ok` carrying `Bool.False`, input 1 gives `Ok` carrying `Bool.True`, and every other value of the input type gives `Err` carrying `unit`. The two export adapters report these outcomes as the words 0, 1, and 2 respectively.
 
 | Original unsigned value | C call to `from_bool` | C call to `decode_byte` after conversion to `uint8_t` | Direct Wasm call to `decode_word` |
 | ---: | ---: | ---: | ---: |
@@ -53,9 +53,13 @@ At a prototyped C call, converting the integer 256 to `_Bool` gives true. Conver
 
 Sigmal rejects the literal `256` at an expected type of `U8`. If the caller already holds `256` as a `Nat`, a checked conversion to `U8` returns `Err` before the byte export is called. [Integer conversions](core/numbers.md#integer-conversions)
 
-The [fixture](../examples/flag-bindings.txt) pairs a C11 caller with Rust exports on x86-64 System V. The `_Bool` binding uses a Rust `bool` parameter. The decoders take `u8` or `u32` and check the code before constructing a Boolean. Only `00` and `01` are valid Rust `bool` bit patterns. The caller tests every byte and five wider values. The Wasm assertions call the word export directly, including with the high bit set. Both targets passed at optimization levels 0 and 2. [Rust Boolean representation](https://doc.rust-lang.org/reference/types/boolean.html#bit-validity)
+The [Sigmal implementation](../examples/flag-bindings.sigmal) also exports `invert : Bool -> Bool` to exercise a Boolean result. On these targets the compiler uses LLVM `i1` with [`zeroext`](https://llvm.org/docs/LangRef.html#parameter-attributes) on both sides of the call. The [Wasm C ABI](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md) carries a Boolean in an `i32`. The sender must supply 0 or 1, including when a callback returns a Boolean. A host that might send any other value should call `decode_word`. The Wasm function type alone cannot enforce this contract.
 
-To replay the native case, run `split-file flag-bindings.txt inputs` and use the following commands in `inputs`.
+[Build the four exports in QEMU](running-compiler.md#passing-a-boolean-or-checking-a-word) or run the same commands with `target/release/sigmalc` in place of `sh compiler/run-guest.sh`. The compiler tests run the [fixture’s C11 caller and Wasm assertions](../examples/flag-bindings.txt) against the Sigmal exports. The C caller tests every byte and five wider values. The Wasm assertions include words with the high bit set.
+
+The fixture also contains an independent Rust implementation. Its `bool` parameters and results admit only the [bit patterns 00 and 01](https://doc.rust-lang.org/reference/types/boolean.html#bit-validity).
+
+To test the native Rust exports, run `split-file flag-bindings.txt inputs` and use the following commands in `inputs`.
 
 ```sh
 rustc --edition=2024 --crate-type=lib --emit=obj -C panic=abort -C opt-level=2 flags.rs -o flags.o
@@ -63,7 +67,7 @@ cc -std=c11 -O2 caller.c flags.o -o check-flags
 ./check-flags
 ```
 
-For bare Wasm, add `--target wasm32-unknown-unknown` to the Rust command and link the object with `wasm-ld --no-entry --export=decode_word flags.o -o flags.wasm`. Disassemble the module with `wasm-dis flags.wasm -o flags.wat`. Append `word-assertions.wast` to the module text and run the combined script with `wasm-shell`.
+For bare Wasm, add `--target wasm32-unknown-unknown` to the Rust command and link the object with `wasm-ld --no-entry --export=from_bool --export=invert --export=decode_byte --export=decode_word flags.o -o flags.wasm`. Disassemble the module with `wasm-dis flags.wasm -o flags.wat`. Append `assertions.wast` to the module text and run the combined script with `wasm-shell`.
 
 ### Narrow integers in wasm32 C calls
 

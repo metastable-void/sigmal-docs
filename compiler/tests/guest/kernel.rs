@@ -766,6 +766,32 @@ fn add_pair(compiler: &Compiler, target: Target) {
     }
 }
 
+fn flags(compiler: &Compiler) {
+    use Scalar::*;
+    let unit = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/flag-bindings.sigmal"
+        ))
+        .unwrap();
+    let entries = [
+        ("from_bool", Bool, U32),
+        ("decode_byte", U8, U32),
+        ("decode_word", U32, U32),
+        ("invert", Bool, Bool),
+    ];
+    let exports = sigmal::RecordExports::new(
+        entries
+            .into_iter()
+            .map(|(name, arg, result)| Export::new(name, 1).with_scalars(&[arg], result).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    let image = exports.link(&unit, Target::X86_64).unwrap();
+    // The four trusted leaves use the signatures above and have no imports.
+    unsafe { native::flags(&image) };
+    write(0xe9, b"Native Boolean, byte and word flags matched Rust\n");
+}
+
 fn checked_byte(compiler: &Compiler, target: Target) {
     let artifact = link_scalar(
         compiler,
@@ -1507,6 +1533,7 @@ pub extern "C" fn main() -> i32 {
         if target == Target::X86_64 {
             // This trusted leaf takes and returns one U32.
             unsafe { native::abs_bits(&abs) };
+            flags(&compiler);
             write(
                 0xe9,
                 b"Native absBits cleared signs and preserved NaN payloads\n",

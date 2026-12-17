@@ -79,6 +79,37 @@ wasm_module() {
     printf '")\n'
 }
 
+# Run the book's C caller and Wasm assertions against the Sigmal exports.
+check_flags() (
+    target=$1
+    kernel=${2-}
+    src=book/src/examples/flag-bindings.sigmal
+    fixture=book/src/examples/flag-bindings.txt
+    image=$work/flags.$target
+    set -- --export 'decode_byte=U8->U32' --export decode_word=1 --export 'invert=Bool->Bool'
+    "$cli" "$target" --export 'from_bool=Bool->U32' "$@" < "$src" > "$image"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$target" --export 'from_bool=Bool->U32' "$kernel" "$@" \
+            < "$src" > "$work/flags.guest"
+        cmp "$image" "$work/flags.guest"
+        image=$work/flags.guest
+    fi
+    if [ "$target" = x86_64 ]; then
+        awk '/^\/\/--- / { emit = ($2 == "caller.c"); next } emit' "$fixture" > "$work/flags.c"
+        "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$work/flags.c" "$image" -o "$work/run-flags"
+        "$work/run-flags"
+    else
+        wasm_module "$image" > "$work/flags.wast"
+        sed '1,/^\/\/--- assertions.wast$/d' "$fixture" >> "$work/flags.wast"
+        grep -q '^[(]assert_return' "$work/flags.wast"
+        cd "$work" || exit 1
+        wast2json flags.wast -o flags.json
+        cmp "$image" flags.0.wasm
+        spectest-interp flags.json
+    fi
+    echo "Checked Boolean, byte and word arguments on $target."
+)
+
 # Link two C functions and install a typed callback in the target caller.
 check_sample_calls() (
     target=$1

@@ -10,6 +10,24 @@ fn check(source: &str) -> Checked {
 }
 
 #[test]
+fn a_boolean_slot_requires_the_standard_family() {
+    let binding = Export::new("echo", 1).with_scalars(&[Bool], Bool).unwrap();
+    let alias = check(r"B = .std.core.prelude.Bool; \ (b : B) -> B = b");
+    let ir = binding.llvm_ir(&alias).unwrap();
+    assert!(ir.contains("define zeroext i1 @echo(i1 zeroext %arg0)"));
+    assert!(ir.contains("ret i1 %arg0"));
+    for source in [
+        r"Copy = #{ False; True; }; \ (b : Copy) -> .std.core.Bool = .std.core.Bool.True",
+        r"Copy = #{ False; True; }; \ (b : .std.core.Bool) -> Copy = Copy.True",
+        r"\ (b : .machine.U8) -> .std.core.Bool = .std.core.Bool.False",
+        r"\ (b : .std.core.Bool) -> .machine.U8 = 1",
+    ] {
+        let error = binding.llvm_ir(&check(source)).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+    }
+}
+
+#[test]
 fn halfwords_are_distinct_and_literals_must_fit_after_scaling() {
     for literal in [
         "0xffff",

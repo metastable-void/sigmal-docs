@@ -1153,6 +1153,7 @@ The result is 0.25. Change the first argument to `i32:1` and the second to `i64:
 
 | Signature name | C type on x86-64 System V | Wasm type | C request tag |
 | --- | --- | --- | --- |
+| [`Bool`](#passing-a-boolean-or-checking-a-word) | `_Bool` | `i32` containing 0 or 1 | `SIGMAL_BOOL` |
 | [`U8`](#passing-bytes-across-a-call) | `uint8_t` | `i32` with zero extension | `SIGMAL_U8` |
 | [`U16`](#adding-a-network-byte-pair-to-a-checksum) | `uint16_t` | `i32` with zero extension | `SIGMAL_U16` |
 | `U32` | `uint32_t` | `i32` | `SIGMAL_U32` |
@@ -1185,6 +1186,22 @@ sigmal_status status = sigmal_build_scalars_into(
 ```
 
 The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 : U64 -> Float64`. Their binary32 counterparts are `toBits` and `fromBits`. The [C client](../examples/scalar-client.c) calls all four through separately compiled Sigmal exports on both targets. It checks the input and output directions independently. The prototype supports literal rounding, selection and bit-preserving calls. The [binary32 addition dictionary](#adding-binary32-values-in-sigmal) implements arithmetic with integer operations. The machine interface has no floating-point arithmetic primitives.
+
+### Passing a Boolean or checking a word
+
+Suppose a device sends the value 256 in a flag register. A C caller that converts it to `_Bool` sends true. A caller that keeps only the low byte sends zero. To detect the invalid code, pass the whole word to [`decode_word`](../examples/flag-bindings.sigmal).
+
+```sh
+sh compiler/run-guest.sh wasm32 --export 'from_bool=Bool->U32' \
+    --export 'decode_byte=U8->U32' --export decode_word=1 --export 'invert=Bool->Bool' \
+    < book/src/examples/flag-bindings.sigmal > flags.wasm
+wasm-interp flags.wasm -r decode_word -a i32:256
+wasm-interp flags.wasm -r invert -a i32:0
+```
+
+The [LLVM kernel](#booting-a-rust-kernel-in-qemu) builds four functions in one module. The first call returns 2, the error code for any word other than 0 or 1. The second returns 1. To see the IR in the [16 MiB kernel](#booting-the-compiler-without-a-c-runtime), replace `wasm32` with `ir` and omit the output redirection. The hosted CLI accepts the same export list.
+
+A `Bool` slot expects the standard `.std.core.Bool` or an alias. A separately defined `#{ False; True; }` needs an explicit conversion. Use `Scalar::Bool` in Rust and `SIGMAL_BOOL` in C. The [same calling convention](ffi.md#passing-a-boolean-or-decoding-a-numeric-flag) applies to linked functions and callbacks.
 
 ## Folding a vector of runtime arguments
 
@@ -3247,7 +3264,18 @@ The guest checks the [header and payload function](#when-the-second-length-depen
 
 The image and log are in `target/minimal/x86_64-unknown-none/release/` by default. The kernel uses the same assembly startup as the [LLVM and LLD test](#booting-a-rust-kernel-in-qemu). Its Rust code uses `core`, `alloc` and an 8 MiB arena. The allocator groups blocks by size and reuses freed blocks during compilation. This lets the conversion example below load the standard library within the same budget. The allocator assumes one CPU with interrupts disabled.
 
-The script boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
+To repeat just that boot, run the saved image with QEMU’s debug console connected to your terminal. The debug exit device encodes the guest’s result as twice the value plus one.
+
+```sh
+status=0
+qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+    -nodefaults -nic none -display none -no-reboot \
+    -kernel target/minimal/x86_64-unknown-none/release/sigmal-kernel \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio || status=$?
+test "$status" -eq 85
+```
+
+The script also checks the signatures of the [Boolean exports](#passing-a-boolean-or-checking-a-word). It boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
 
 ## Booting the compiler through UEFI
 
@@ -3560,7 +3588,9 @@ The kernel also runs [`byteDigest`](#choosing-a-fold-before-reading-the-slice) w
 
 The kernel builds [`logSample`](#calling-c-with-different-scalar-types) with three callbacks through both the Rust and C interfaces. It compares their linked images and runs the native code with separate counters for the live reader, the cached reader and the writer. On another boot, the host asks the kernel to link two C functions and use a callback for the writer. It checks the guest’s bytes against the CLI and runs the result on each enabled target.
 
-The kernel runs these 28 functions from 27 code pages. The two byte arithmetic functions share a page. The kernel checks that their symbol ranges lie inside the same code section and do not overlap. It calls each function at its offset from the start of the copy. In the other images, the one function must fill the section.
+The kernel calls all four [flag exports](#passing-a-boolean-or-checking-a-word) from Rust. It checks every byte and five larger words. For 256, it gets 1 from `from_bool` after testing for nonzero, 0 from `decode_byte` after narrowing, and 2 from `decode_word` with all bits intact.
+
+The kernel runs these 32 functions from 28 code pages. The two byte arithmetic functions share one page, and the four flag functions share another. For each group, the kernel checks that the symbols occupy disjoint ranges of one code section. It calls each function at its offset from the start of the copy. In the other images, the one function must fill the section.
 
 All these functions use the C calling convention and receive any data or callbacks through parameters. The test rejects relocations and unexpected code or data sections. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
@@ -3673,7 +3703,7 @@ These limits describe this implementation. The [language specification](index.md
 | Low bits | [`.std.low.bits`](#extracting-the-low-bits-of-an-integer) extracts a positive number of bits from an `Int`, returns a bounded position and provides a byte adapter at width eight. |
 | Integer conversions | [Explicit conversions](#converting-between-integer-types) between machine integers, `Nat` and `Int` preserve the value or report a range error. |
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
-| Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
+| Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar, including [`Bool`](#passing-a-boolean-or-checking-a-word), even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console). |
 | Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |

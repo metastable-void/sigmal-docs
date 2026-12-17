@@ -96,6 +96,30 @@ pub unsafe fn check(add: &[u8], packet: &[u8]) {
     }
 }
 
+pub unsafe fn flags(elf: &[u8]) {
+    let (code, [flag, byte, word, invert]) = text(
+        elf,
+        [
+            b"from_bool\0",
+            b"decode_byte\0",
+            b"decode_word\0",
+            b"invert\0",
+        ],
+    );
+    let base = unsafe { runtime::install(27, code) };
+    let flag: unsafe extern "C" fn(bool) -> u32 = unsafe { transmute(base.add(flag)) };
+    let byte: unsafe extern "C" fn(u8) -> u32 = unsafe { transmute(base.add(byte)) };
+    let word: unsafe extern "C" fn(u32) -> u32 = unsafe { transmute(base.add(word)) };
+    let invert: unsafe extern "C" fn(bool) -> bool = unsafe { transmute(base.add(invert)) };
+    for n in (0..=258u32).chain([1 << 31, u32::MAX]) {
+        let low = n as u8;
+        assert_eq!(unsafe { flag(n != 0) }, u32::from(n != 0));
+        assert_eq!(unsafe { invert(n != 0) }, n == 0);
+        assert_eq!(unsafe { byte(low) }, u32::from(low).min(2));
+        assert_eq!(unsafe { word(n) }, n.min(2));
+    }
+}
+
 pub unsafe fn log_sample(elf: &[u8]) -> *const u8 {
     unsafe { runtime::install(26, code(elf, b"logSample\0")) }
 }

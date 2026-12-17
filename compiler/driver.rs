@@ -32,10 +32,11 @@ fn scalar(name: &str) -> Result<Scalar, &'static str> {
         "I16" => Ok(Scalar::I16),
         "I32" => Ok(Scalar::I32),
         "I64" => Ok(Scalar::I64),
+        "Bool" => Ok(Scalar::Bool),
         "Float32" => Ok(Scalar::Float32),
         "Float64" => Ok(Scalar::Float64),
         _ => Err(
-            "expected U8, U16, U32, U64, I8, I16, I32, I64, Float32 or Float64 in scalar signature",
+            "expected Bool, U8, U16, U32, U64, I8, I16, I32, I64, Float32 or Float64 in scalar signature",
         ),
     }
 }

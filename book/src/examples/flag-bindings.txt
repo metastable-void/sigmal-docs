@@ -6,6 +6,11 @@ pub extern "C" fn from_bool(flag: bool) -> u32 {
     u32::from(flag)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn invert(flag: bool) -> bool {
+    !flag
+}
+
 fn decode(value: u32) -> Result<bool, ()> {
     match value {
         0 => Ok(false),
@@ -30,13 +35,14 @@ pub extern "C" fn decode_byte(value: u8) -> u32 {
 #include <stdint.h>
 
 extern uint32_t from_bool(_Bool flag);
+extern _Bool invert(_Bool flag);
 extern uint32_t decode_byte(uint8_t code);
 extern uint32_t decode_word(uint32_t code);
 
 int main(void) {
     for (uint32_t n = 0; n <= UINT8_MAX; ++n) {
         uint32_t expected = n <= 1 ? n : 2;
-        if (from_bool(n) != (uint32_t)(n != 0) ||
+        if (from_bool(n) != (uint32_t)(n != 0) || invert(n) != (n == 0) ||
             decode_byte((uint8_t)n) != expected || decode_word(n) != expected) {
             return 1;
         }
@@ -50,14 +56,21 @@ int main(void) {
     };
     for (unsigned i = 0; i < sizeof wide / sizeof wide[0]; ++i) {
         uint32_t n = wide[i].n;
-        if (from_bool(n) != 1 || decode_byte((uint8_t)n) != wide[i].byte_result ||
+        if (from_bool(n) != 1 || invert(n) || decode_byte((uint8_t)n) != wide[i].byte_result ||
             decode_word(n) != 2) {
             return 2;
         }
     }
     return 0;
 }
-//--- word-assertions.wast
+//--- assertions.wast
+(assert_return (invoke "from_bool" (i32.const 0)) (i32.const 0))
+(assert_return (invoke "from_bool" (i32.const 1)) (i32.const 1))
+(assert_return (invoke "invert" (i32.const 0)) (i32.const 1))
+(assert_return (invoke "invert" (i32.const 1)) (i32.const 0))
+(assert_return (invoke "decode_byte" (i32.const 0)) (i32.const 0))
+(assert_return (invoke "decode_byte" (i32.const 1)) (i32.const 1))
+(assert_return (invoke "decode_byte" (i32.const 255)) (i32.const 2))
 (assert_return (invoke "decode_word" (i32.const 0)) (i32.const 0))
 (assert_return (invoke "decode_word" (i32.const 1)) (i32.const 1))
 (assert_return (invoke "decode_word" (i32.const 2)) (i32.const 2))

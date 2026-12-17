@@ -496,6 +496,15 @@ static void test_scalars(int32_t operation, int32_t target) {
     sigmal_artifact_release(slot);
 
     output = (sigmal_delivery){&slot, NULL, report, &obs};
+    request.source = B("\\ (b : .std.core.Bool) -> .std.core.Bool = b");
+    tags[0] = tags[1] = SIGMAL_BOOL;
+    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
+    assert(slot);
+    sigmal_artifact_release(slot);
+    tags[0] = SIGMAL_U8;
+    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot);
+
     const sigmal_bytes views[] = {B(".machine.toBitsI8"), B(".machine.toBitsI16"),
                                   B(".machine.toBitsI32"), B(".machine.toBitsI64")};
     const uint8_t inputs[] = {SIGMAL_I8, SIGMAL_I16, SIGMAL_I32, SIGMAL_I64};

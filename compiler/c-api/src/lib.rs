@@ -149,6 +149,7 @@ fn scalar(tag: u8) -> Result<Scalar, Failure> {
         7 => Ok(Scalar::I16),
         8 => Ok(Scalar::I32),
         9 => Ok(Scalar::I64),
+        10 => Ok(Scalar::Bool),
         _ => Err(invalid("unknown scalar type")),
     }
 }

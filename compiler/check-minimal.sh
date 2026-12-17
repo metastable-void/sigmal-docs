@@ -39,6 +39,11 @@ if sh compiler/run-guest.sh ir --export answer=0 --export missing=0 \
 test ! -s "$image.bad"
 grep -q 'export missing' "$image.err"
 
+sh compiler/run-guest.sh ir --export 'from_bool=Bool->U32' --export 'invert=Bool->Bool' \
+    < book/src/examples/flag-bindings.sigmal > "$image.flags.ll"
+grep -Fq 'define i32 @from_bool(i1 zeroext %arg0)' "$image.flags.ll"
+grep -Fq 'define zeroext i1 @invert(i1 zeroext %arg0)' "$image.flags.ll"
+
 sh compiler/run-guest.sh check --unit logSample=book/src/examples/log-sample.sigmal \
     < book/src/examples/log-sample-proof.sigmal
 sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \
