@@ -249,6 +249,10 @@ EOF
     cmp "$work/guest-convert.$ext" "$work/boot"
 
     update=book/src/examples/crc32-update.sigmal
+    SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh "$format-ir" crcUpdate bytes/1 \
+        "$work/kernel" < "$update" > "$work/boot.ll"
+    "$cli" "$format-ir" crcUpdate bytes/1 < "$update" > "$work/reference"
+    cmp "$work/reference" "$work/boot.ll"
     sh compiler/run-guest.sh "$format-object" crcUpdate bytes/1 "$work/kernel" \
         < "$update" > "$work/boot.o"
     "$cli" "$format-object" crcUpdate bytes/1 < "$update" > "$work/reference"

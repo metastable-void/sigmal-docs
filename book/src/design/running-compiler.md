@@ -2928,6 +2928,14 @@ Look for `define i32 @apply(i32 %arg0)` and `add i32 7, %arg0`. Change the numbe
 
 To choose the export name and number of `U32` arguments, put them after the format. For example, `sh compiler/run-guest.sh ir answer 0 < book/src/examples/answer.sigmal` emits a function with no arguments. The kernels and `sigmalc` share the same [export options and restrictions](#what-the-prototype-accepts). If you supply a kernel image path, put it after the format and any export name and signature, before the options.
 
+By default, `ir`, `x86_64-ir` and `wasm32-ir` boot the small kernel in 16 MiB. To inspect IR with a larger kernel, give its image path and set `SIGMAL_GUEST_RAM_MIB` to the size used at build time. For example, after building the default 128 MiB image, run the following command.
+
+```sh
+image=target/x86_64-unknown-none/release/sigmal-kernel
+SIGMAL_GUEST_RAM_MIB=128 sh compiler/run-guest.sh wasm32-ir crcUpdate bytes/1 "$image" \
+    < book/src/examples/crc32-update.sigmal
+```
+
 To get a linked binary, first build the [kernel with LLVM and LLD](#booting-a-rust-kernel-in-qemu) with `sh compiler/check-guest.sh`. If you selected a target or RAM size, keep the same `SIGMAL_GUEST_TARGET` and `SIGMAL_GUEST_RAM_MIB` settings when you run it. With both targets enabled, try the [record example](../examples/inspected-field.sigmal).
 
 ```sh

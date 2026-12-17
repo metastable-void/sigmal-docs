@@ -60,7 +60,7 @@ fi
 case ${1-} in
     --*|'') ;;
     *) image=$1; shift
-       if [ "$checking" = yes ]; then ram=${SIGMAL_GUEST_RAM_MIB-16}; fi ;;
+       ram=${SIGMAL_GUEST_RAM_MIB-$ram} ;;
 esac
 case $image in /*) ;; *) image=$PWD/$image ;; esac
 if [ ! -r "$image" ]; then
