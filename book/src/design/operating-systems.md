@@ -174,6 +174,8 @@ For a small test, the child requires a valid image handle and read access to the
 
 Give a parent application the child’s complete linked bytes. While boot services are available, it calls `LoadImage` with its own image handle, the buffer, and its byte length. On a platform that permits this image, a successful load gives the parent a child image handle. The parent calls `StartImage` and expects `EFI_ABORTED` back. Loading 512 zero bytes instead must fail before the child can run. An executor must respect the firmware’s image policy even when all bytes come from memory. [UEFI image services](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html)
 
+The [Sigmal version](running-compiler.md#building-an-x86-64-uefi-application) separates the header read from the [pure status function](../examples/firmware-status.sigmal). The [compiler kernel](running-compiler.md#loading-the-guests-output-in-firmware) can build this application in memory. The parent below can load either version.
+
 The [child fixture](../examples/firmware-entry.ll) spells out the two arguments, the one header read, and the returned status in LLVM IR. To produce the image with the LLVM tools, run these commands in the fixture directory.
 
 ```sh
@@ -181,7 +183,7 @@ llc -filetype=obj firmware-entry.ll -o child.obj
 lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:child.efi child.obj
 ```
 
-A Rust parent ran this image under OVMF on an emulated x86-64 machine. The firmware booted the parent from a volume. The parent then loaded the embedded child with a null device path, observed its status, and detected the invalid buffer. This exercises firmware entry and loading for a prospective Sigmal target. The first compiler’s required artifact tests cover [bare Wasm and ELF](compiler-library.md#acceptance-test).
+A Rust parent ran this image under OVMF on an emulated x86-64 machine. The firmware booted the parent from a volume. The parent then loaded the embedded child with a null device path, observed its status, and detected the invalid buffer. This checks the same entry and loading contract as the optional Sigmal backend. The first compiler’s required artifact tests cover [bare Wasm and ELF](compiler-library.md#acceptance-test).
 
 ### Replaying the parent and child in QEMU
 

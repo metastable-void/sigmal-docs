@@ -5,12 +5,14 @@ set -eu
 llvm=no
 musl=no
 profile=debug
+features=cli,llvm
 for flag do
     case "$flag" in
         --llvm) llvm=yes ;;
+        --uefi) llvm=yes; features=cli,llvm,llvm-uefi ;;
         --musl) llvm=yes; musl=yes ;;
         --release) profile=release ;;
-        *) echo 'usage: sh compiler/check.sh [--llvm | --musl] [--release]' >&2; exit 2 ;;
+        *) echo 'usage: sh compiler/check.sh [--llvm | --musl] [--uefi] [--release]' >&2; exit 2 ;;
     esac
 done
 set --
@@ -118,6 +120,10 @@ check_musl() {
             esac
         fi
     done
+    if [ "$features" = cli,llvm,llvm-uefi ]; then
+        PATH=/nonexistent "$cli" x86_64-exe run 'U64->U64' --startup uefi \
+            < book/src/examples/firmware-status.sigmal > "$work/efi.$linkage"
+    fi
     PATH=/nonexistent "$work/example" > "$work/answer.$linkage"
     test "$(wasm-interp "$work/answer.$linkage" -r answer)" = 'answer() => i32:42'
     for t in wasm32 x86_64; do
@@ -128,7 +134,7 @@ check_musl() {
 if [ "$musl" = yes ]; then
     (
         export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static"
-        cargo build "$@" --locked --offline --workspace --all-features
+        cargo build "$@" --locked --offline --workspace --features "$features"
         sh compiler/tests/cli.sh "$cli"
         check_musl dynamic -static-libgcc
     )
@@ -146,13 +152,14 @@ if [ "$llvm" != yes ]; then
     exit 0
 fi
 
-cargo test "$@" --locked --offline --workspace --all-features
-cargo build "$@" --locked --offline --workspace --all-features
+cargo test "$@" --locked --offline --workspace --features "$features"
+cargo build "$@" --locked --offline --workspace --features "$features"
 if [ "$musl" = yes ]; then
     check_musl static -static -Wl,--no-dynamic-linker
     for t in wasm32 x86_64 answer; do
         cmp "$work/$t.static" "$work/$t.dynamic"
     done
+    if [ "$features" = cli,llvm,llvm-uefi ]; then cmp "$work/efi.static" "$work/efi.dynamic"; fi
     echo 'Static and dynamic musl dependency and output checks passed.'
 else
     LC_ALL=C readelf -dW "$cli" > "$work/dependencies"

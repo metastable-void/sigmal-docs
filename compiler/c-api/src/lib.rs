@@ -357,6 +357,8 @@ unsafe fn run(
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
         (3, 4) => Some(sigmal::Startup::QemuPvh),
+        (3, 5) if cfg!(feature = "llvm-uefi") => Some(sigmal::Startup::Uefi),
+        (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
     if !matches!(operation, 0..=PROVE)

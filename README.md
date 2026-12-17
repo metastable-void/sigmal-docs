@@ -2,7 +2,7 @@
 
 Sigmal is a total formal language for systems programming. It aims for a minimal language core that uses the same rules to check programs and proofs. Its design brings dependent types and proof checking to programs that can also address memory directly, call foreign code, and run without an operating system.
 
-The [Rust reference compiler](compiler/) checks a subset of Sigmal. Its Rust and C interfaces take source from memory and return bare WebAssembly modules, x86-64 ELF shared libraries or [static executables](book/src/design/running-compiler.md#linking-a-static-executable). The Rust library uses `core` and `alloc`.
+The [Rust reference compiler](compiler/) checks a subset of Sigmal. Its Rust and C interfaces take source from memory and return bare WebAssembly modules, x86-64 ELF shared libraries or [static executables](book/src/design/running-compiler.md#linking-a-static-executable). An optional [x86-64 UEFI target](book/src/design/running-compiler.md#building-an-x86-64-uefi-application) builds a firmware application that reads the system table signature and returns a status chosen by Sigmal. The Rust library uses `core` and `alloc`.
 
 A [small Rust kernel](book/src/design/running-compiler.md#booting-the-compiler-without-a-c-runtime) boots in QEMU with 16 MiB of RAM. It checks a proof and emits LLVM IR without a C runtime. Build it with `sh compiler/check-minimal.sh`, then [send it a function at boot](book/src/design/running-compiler.md#supplying-source-at-boot).
 

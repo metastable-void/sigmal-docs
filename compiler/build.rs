@@ -9,26 +9,31 @@ use std::{
 
 // Each hook must match an undefined reference in each listed LLD archive.
 const HOOKS: &[(&str, &str, &[&str])] = &[
-    ("getenv", "sigmal_lld_getenv", &["Wasm", "ELF"]),
+    ("getenv", "sigmal_lld_getenv", &["Wasm", "ELF", "COFF"]),
     (
         "_ZN4llvm12MemoryBuffer7getFileERKNS_5TwineEbbbSt8optionalINS_5AlignEE",
         "sigmal_lld_read",
-        &["Wasm", "ELF"],
+        &["Wasm", "ELF", "COFF"],
     ),
     (
         "_ZN4llvm16FileOutputBuffer6createENS_9StringRefEmj",
         "sigmal_lld_output",
-        &["Wasm", "ELF", "Common"],
+        &["Wasm", "ELF", "COFF", "Common"],
     ),
     (
         "_ZN4llvm3sys2fs6accessERKNS_5TwineENS1_10AccessModeE",
         "sigmal_lld_probe_input",
-        &["Wasm", "ELF", "Common"],
+        &["Wasm", "ELF", "COFF", "Common"],
     ),
     (
         "_ZN3lld13tryCreateFileEN4llvm9StringRefE",
         "sigmal_lld_probe_output",
-        &["Wasm", "ELF"],
+        &["Wasm", "ELF", "COFF"],
+    ),
+    (
+        "_ZN4llvm3sys2fs11getUniqueIDENS_5TwineERNS1_8UniqueIDE",
+        "sigmal_lld_file_id",
+        &["COFF"],
     ),
     (
         "_ZN3lld11unlinkAsyncEN4llvm9StringRefE",
@@ -48,6 +53,9 @@ fn main() {
     if cfg!(feature = "llvm-x86") {
         supported.push("X86");
         drivers.push("ELF");
+    }
+    if cfg!(feature = "llvm-uefi") {
+        drivers.push("COFF");
     }
     if supported.is_empty() {
         return;
@@ -133,14 +141,22 @@ fn main() {
     for arch in &supported {
         compile.arg(format!("-DSIGMAL_{}", arch.to_ascii_uppercase()));
     }
+    if cfg!(feature = "llvm-uefi") {
+        compile.arg("-DSIGMAL_UEFI");
+    }
     if config_value(&config, "--has-rtti") == "NO" {
         compile.arg("-fno-rtti");
     }
-    run(compile
+    let includes = PathBuf::from(config_value(&config, "--includedir"));
+    compile
         .args(["-std=c++17", "-fPIC", "-fno-exceptions", "-DNDEBUG", "-I"])
-        .arg(config_value(&config, "--includedir"))
+        .arg(&includes)
         .arg("-I")
-        .arg(lld.join("include"))
+        .arg(lld.join("include"));
+    if cfg!(feature = "llvm-uefi") {
+        build_coff_writer(&compile, &bin, &out, &includes);
+    }
+    run(compile
         .args(["-c", "native/adapter.cpp", "-o"])
         .arg(out.join("adapter.o")));
 
@@ -149,6 +165,11 @@ fn main() {
         let archive = format!("liblld{driver}.a");
         let input = lld.join("lib").join(&archive);
         println!("cargo:rerun-if-changed={}", input.display());
+        let input = if driver == "COFF" {
+            replace_coff_writer(&bin, &out, &input)
+        } else {
+            input
+        };
         let original = undefined_symbols(&bin, &input);
         let mut objcopy = Command::new(bin.join("llvm-objcopy"));
         for (symbol, &enabled) in &registrations {
@@ -197,12 +218,21 @@ fn main() {
     // An unrelated archive can supply a C++ template before libstdc++
     // and pull in its entire target. Request only the selected targets,
     // LLVM's LTO implementation and the drivers' option parser.
+    let mut components = vec!["lto", "option"];
+    if cfg!(feature = "llvm-uefi") {
+        components.extend([
+            "libdriver",
+            "windowsdriver",
+            "windowsmanifest",
+            "debuginfopdb",
+        ]);
+    }
     let libraries = |what: &str| {
         stdout(
             Command::new(&config)
                 .args(["--link-static", what])
                 .args(supported.iter().map(|arch| arch.to_ascii_lowercase()))
-                .args(["lto", "option"]),
+                .args(&components),
         )
     };
     let components = libraries("--libnames");
@@ -231,7 +261,8 @@ fn main() {
         assert!(path.is_file(), "missing static archive {name}");
         let path = path.canonicalize().expect("resolve static archive");
         println!("cargo:rerun-if-changed={}", path.display());
-        link.arg(path);
+        link.arg(&path);
+        path
     };
     for archive in components.split_whitespace() {
         add(archive);
@@ -244,7 +275,17 @@ fn main() {
                 let name = flag
                     .strip_prefix("-l")
                     .unwrap_or_else(|| panic!("expected -lNAME from llvm-config, found {flag}"));
-                add(&format!("lib{name}.a"));
+                let archive = add(&format!("lib{name}.a"));
+                // The COFF manifest code can pull in a libxml2 built with
+                // XZ support even though an EFI image has no manifest.
+                if cfg!(feature = "llvm-uefi")
+                    && name == "xml2"
+                    && undefined_symbols(&bin, &archive)
+                        .lines()
+                        .any(|s| s.starts_with("lzma_"))
+                {
+                    add("liblzma.a");
+                }
             }
         }
     }
@@ -265,6 +306,7 @@ fn main() {
         .args([
             "--keep-global-symbol=sigmal_emit_object",
             "--keep-global-symbol=sigmal_link_objects",
+            "--keep-global-symbol=sigmal_link_uefi",
             "combined.o",
             "backend.o",
         ]));
@@ -290,8 +332,9 @@ fn main() {
         let name = columns.next().unwrap();
         match columns.next().unwrap() {
             "T" if matches!(name, "sigmal_emit_object" | "sigmal_link_objects") => (),
+            "T" if cfg!(feature = "llvm-uefi") && name == "sigmal_link_uefi" => (),
             "w" | "v" => (), // Optional weak references.
-            "U" if !["_Z", "LLVM", "lld", "ZSTD_", "xml"]
+            "U" if !["_Z", "LLVM", "lld", "ZSTD_", "xml", "lzma_"]
                 .iter()
                 .any(|prefix| name.starts_with(prefix)) => {}
             _ => panic!("unexpected external backend symbol: {line}"),
@@ -334,9 +377,9 @@ fn add_gnu_math(link: &mut Command, bin: &Path, out: &Path) {
     });
     println!("cargo:rerun-if-changed={}", archive.display());
     let members: Vec<_> = "
-        acos asin atan atan2 ceil cos cosh erf exp expm1 fabs fenv floor ilogb
+        acos asin atan atan2 ceil cos cosh erf exp expm1 fabs fenv floor fmod ilogb
         log log10 log1p log2 log2f logb logl modf nextafter pow rint round
-        scalbn sin sinh sqrt tan tanh
+        scalbn sin sinh sqrt tan tanh trunc
         exp_data log_data log2_data log2f_data pow_data
         __cos __expo2 __rem_pio2 __rem_pio2_large __sin __tan
         __math_divzero __math_divzerof __math_invalid __math_invalidf
@@ -352,6 +395,76 @@ fn add_gnu_math(link: &mut Command, bin: &Path, out: &Path) {
     // LLVM can fold binary128 logarithms. On x86-64 GNU, logq and
     // logf128 share the binary128 ABI. Keep both names private below.
     link.args(&members).arg("-Wl,-u,logq,--defsym=logf128=logq");
+}
+
+// FAILED(2026-12-18): Refusing the COFF buffer -> LLD exited the caller. Now: report an ordinary link error before writing the image.
+fn build_coff_writer(compile: &Command, bin: &Path, out: &Path, includes: &Path) {
+    println!("cargo:rerun-if-env-changed=LLD_SOURCE");
+    println!("cargo:rerun-if-env-changed=LLVM_TABLEGEN");
+    let coff = PathBuf::from(
+        env::var_os("LLD_SOURCE")
+            .expect("llvm-uefi needs LLD_SOURCE pointing to the matching LLD source directory"),
+    )
+    .join("COFF");
+    println!("cargo:rerun-if-changed={}", coff.display());
+    let writer = std::fs::read_to_string(coff.join("Writer.cpp")).expect("read COFF/Writer.cpp");
+    let open = "    openFile(ctx.config.outputFile);";
+    let allocate = r#"  buffer = CHECK(
+      FileOutputBuffer::create(path, fileSize, FileOutputBuffer::F_executable),
+      "failed to open " + path);"#;
+    for fragment in [open, allocate] {
+        assert_eq!(
+            writer.matches(fragment).count(),
+            1,
+            "unexpected LLD COFF writer"
+        );
+    }
+    let writer = writer.replace(open, "    openFile(ctx.config.outputFile);\n    if (!buffer) return;")
+        .replace(allocate, r#"  auto output = FileOutputBuffer::create(path, fileSize, FileOutputBuffer::F_executable);
+  if (!output) {
+    Err(ctx) << toString(output.takeError());
+    return;
+  }
+  buffer = std::move(*output);"#);
+    let source = out.join("Writer.cpp");
+    std::fs::write(&source, writer).expect("write private COFF writer");
+    let tblgen =
+        env::var_os("LLVM_TABLEGEN").map_or_else(|| bin.join("llvm-tblgen"), PathBuf::from);
+    run(Command::new(tblgen)
+        .arg("-I")
+        .arg(includes)
+        .arg("-gen-opt-parser-defs")
+        .arg(coff.join("Options.td"))
+        .arg("-o")
+        .arg(out.join("Options.inc")));
+    run(Command::new(compile.get_program())
+        .args(compile.get_args())
+        .args(["-O2", "-I"])
+        .arg(out)
+        .arg("-I")
+        .arg(coff)
+        .arg("-c")
+        .arg(source)
+        .arg("-o")
+        .arg(out.join("Writer.o")));
+}
+
+fn replace_coff_writer(bin: &Path, out: &Path, input: &Path) -> PathBuf {
+    let ar = bin.join("llvm-ar");
+    let members = stdout(Command::new(&ar).arg("t").arg(input));
+    let mut writers = members
+        .lines()
+        .filter(|s| matches!(*s, "Writer.o" | "Writer.cpp.o"));
+    let original = writers.next().expect("missing COFF writer");
+    assert!(writers.next().is_none(), "multiple COFF writers");
+    let private = out.join("coff.a");
+    std::fs::copy(input, &private).expect("copy COFF archive");
+    run(Command::new(&ar).arg("d").arg(&private).arg(original));
+    run(Command::new(&ar)
+        .arg("rs")
+        .arg(&private)
+        .arg(out.join("Writer.o")));
+    private
 }
 
 fn config_value(config: &OsStr, option: &str) -> String {

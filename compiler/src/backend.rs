@@ -33,6 +33,15 @@ unsafe extern "C" {
         receive: Receive,
     ) -> bool;
 
+    #[cfg(feature = "llvm-uefi")]
+    fn sigmal_link_uefi(
+        ir: *const u8,
+        length: usize,
+        context: *mut c_void,
+        receive: Receive,
+        allocate: Allocate,
+    ) -> bool;
+
     fn sigmal_link_objects(
         wasm: bool,
         executable: bool,
@@ -164,8 +173,8 @@ impl LinkOptions<'_> {
         unsafe { self.finish(target, exports, inputs, LinkMode::Library) }
     }
 
-    /// Link a checked `run` export to one of the built-in x86-64 startup
-    /// objects. The startup and entry objects are both supplied from memory.
+    /// Link a checked `run` export with a built-in x86-64 startup adapter.
+    /// ELF uses a separate startup object. EFI emits both functions together.
     /// The object provider is never called. The output byte limit applies.
     pub fn link_program(
         self,
@@ -178,6 +187,18 @@ impl LinkOptions<'_> {
         #[cfg(feature = "llvm-x86")]
         {
             let bytes: &[u8] = match startup {
+                #[cfg(feature = "llvm-uefi")]
+                Startup::Uefi => {
+                    let mut ir = entry.llvm_ir(unit)?;
+                    ir.push_str(include_str!("../native/uefi.ll"));
+                    // The driver sees only the checked function and the fixed adapter.
+                    return collect(self.output_bytes, |context| unsafe {
+                        sigmal_link_uefi(ir.as_ptr(), ir.len(), context, receive, allocate)
+                    })
+                    .map_err(backend_error);
+                }
+                #[cfg(not(feature = "llvm-uefi"))]
+                Startup::Uefi => unreachable!("validate rejected UEFI"),
                 Startup::Linux => include_bytes!(concat!(env!("OUT_DIR"), "/linux.o")),
                 Startup::QemuPvh => include_bytes!(concat!(env!("OUT_DIR"), "/qemu-pvh.o")),
             };

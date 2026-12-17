@@ -329,6 +329,30 @@ int check_log(int32_t target, sigmal_bytes source, sigmal_bytes image, const uin
     return 1;
 }
 
+int check_uefi(sigmal_bytes source, sigmal_bytes image) {
+    sigmal_request request = {0};
+    request.source = source;
+    request.operation = SIGMAL_LINK;
+    request.target = SIGMAL_X86_64_UEFI;
+    request.export_name = TEXT("run");
+    request.arity = 1;
+    const uint8_t tags[] = {SIGMAL_U64, SIGMAL_U64};
+    sigmal_link_options options = {0};
+    options.signature = (sigmal_bytes){tags, sizeof tags};
+    options.output_bytes = image.len - 1;
+    sigmal_artifact *artifact = NULL;
+    struct comparison test = {0};
+    sigmal_delivery output = {&artifact, NULL, receive, &test};
+    sigmal_status status = sigmal_link_into(&request, NULL, options, output);
+    if (status != SIGMAL_REQUEST_FAILED || artifact || test.calls != 1 || !test.equal)
+        return 0;
+    options.output_bytes = image.len;
+    status = sigmal_link_into(&request, NULL, options, output);
+    int ok = status == SIGMAL_OK && test.calls == 1 && same_view(artifact, image);
+    sigmal_artifact_release(artifact);
+    return ok;
+}
+
 int check_scalar(int32_t target, const sigmal_bytes *cases, const uint8_t *entry) {
     sigmal_request request = {0};
     request.source = cases[0];

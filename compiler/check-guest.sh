@@ -8,7 +8,8 @@ case $selected in
     both) backend=llvm ;;
     wasm32) backend=llvm-wasm; omitted=x86_64 ;;
     x86_64) backend=llvm-x86; omitted=wasm32 ;;
-    *) echo 'SIGMAL_GUEST_TARGET must be both, wasm32 or x86_64' >&2; exit 2 ;;
+    uefi) selected=x86_64; backend=llvm-uefi; omitted=wasm32 ;;
+    *) echo 'SIGMAL_GUEST_TARGET must be both, wasm32, x86_64 or uefi' >&2; exit 2 ;;
 esac
 
 # The boot directory maps one GiB in 2 MiB pages. The runtime replaces
@@ -51,8 +52,10 @@ RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static"
     cargo build --locked --offline --release --target "$host" -p sigmal --features "cli,$backend" --bin sigmalc
 cli=$target_dir/$host/release/sigmalc
 cargo build --locked --offline --release --target "$bare" --workspace --features "$backend" --lib
+set -- --cfg "feature=\"$backend\""
+if [ "$backend" = llvm-uefi ]; then set -- "$@" --cfg 'feature="llvm-x86"'; fi
 WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
-    --cfg "feature=\"$backend\"" -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
+    "$@" -Cpanic=abort -L "dependency=$target_dir/$bare/release" \
     --extern "sigmal=$target_dir/$bare/release/libsigmal.rlib" \
     --extern "sigmal_c_api=$target_dir/$bare/release/libsigmal_c_api.rlib" \
     "$guest/kernel.rs" -o "$work/kernel.a"
@@ -345,7 +348,7 @@ echo 'Boot sources and objects matched the static CLI. Separate links returned 4
 
 save_kernel() {
     image=$target_dir/$bare/release/sigmal-kernel
-    if [ "$selected" != both ]; then image=$image-$selected; fi
+    if [ "$selected" != both ]; then image=$image-$SIGMAL_GUEST_TARGET; fi
     if [ "$ram_mib" != 128 ]; then image=$image-${ram_mib}M; fi
     mv "$work/kernel" "$image"
     printf 'Verified kernel image at %s\n' "$image"
@@ -358,6 +361,14 @@ if [ "$selected" = wasm32 ]; then
     test ! -s "$work/bad"
     grep -Fq 'x86_64 backend unavailable' "$work/rejected"
 else
+    if [ "$backend" = llvm-uefi ]; then
+        grep -Fxq 'Rust and C linked EFI after refusing the output buffer' "$work/log"
+        src=book/src/examples/firmware-status.sigmal
+        sh compiler/run-guest.sh x86_64-exe run 'U64->U64' "$work/kernel" --startup uefi < "$src" > "$work/application.efi"
+        "$cli" x86_64-exe run 'U64->U64' --startup uefi < "$src" > "$work/host.efi"
+        cmp "$work/host.efi" "$work/application.efi"
+        echo 'Guest EFI application matches the static CLI.'
+    fi
     # The guest receives only the source units and their bindings.
     check_startup() (
         program=$1

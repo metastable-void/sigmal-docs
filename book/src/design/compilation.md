@@ -188,7 +188,7 @@ A second run removes the bytes for A’s `impl` between selection and reading. I
 Run the following commands from the repository root on x86-64 Linux. The test uses a C compiler, SQLite 3 headers and library, and WABT with named function invocation. Only the test caller links SQLite. See [Building the embedded backends](running-compiler.md#building-the-embedded-backends) for the compiler’s own requirements.
 
 ```sh
-cargo build --locked --offline --release --workspace --all-features
+cargo build --locked --offline --release --workspace --features cli,llvm
 sh compiler/tests/snapshot.sh
 ```
 
@@ -239,7 +239,7 @@ The Rust test starts B from A’s object provider. B finishes before the provide
 After [building both backends](running-compiler.md#building-the-embedded-backends), compare [saved links](running-compiler.md#relinking-a-saved-entry) with direct builds for A, B, C and the wraparound case.
 
 ```sh
-cargo test --locked --offline -p sigmal --all-features --test link a_pending_build
+cargo test --locked --offline -p sigmal --features llvm --test link a_pending_build
 sh compiler/tests/relink.sh target/release/sigmalc wasm32
 sh compiler/tests/relink.sh target/release/sigmalc x86_64
 ```

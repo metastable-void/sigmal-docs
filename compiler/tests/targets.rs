@@ -71,3 +71,79 @@ fn unavailable_linker_cannot_request_objects() {
         }
     }
 }
+
+#[test]
+fn uefi_startup_takes_only_the_system_table_signature() {
+    use sigmal::{Export, Scalar, Startup};
+    let run = Export::new("run", 1);
+    let status = run.with_scalars(&[Scalar::U64], Scalar::U64).unwrap();
+    assert_eq!(
+        Startup::Uefi.validate(&status).map_err(|e| e.kind),
+        if cfg!(feature = "llvm-uefi") {
+            Ok(())
+        } else {
+            Err(ErrorKind::Unsupported)
+        }
+    );
+    for bad in [
+        run.with_scalars(&[Scalar::I64], Scalar::U64).unwrap(),
+        run.with_scalars(&[Scalar::U64], Scalar::I64).unwrap(),
+        Export::new("other", 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap(),
+        Export::new("run", 0).with_calls(&[]).unwrap(),
+        run.with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_call("extra", &[], Scalar::U64)
+            .unwrap(),
+    ] {
+        let err = Startup::Uefi.validate(&bad).unwrap_err();
+        assert!(err.message.contains("U64->U64"), "{err}");
+    }
+}
+
+#[cfg(feature = "llvm-uefi")]
+#[test]
+fn the_same_driver_can_link_efi_after_an_undersized_request() {
+    use sigmal::{Export, LinkOptions, Scalar, Startup};
+    let source = include_bytes!("../../book/src/examples/firmware-status.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    let status = Export::new("run", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap();
+    let link = |unit: &sigmal::Checked, output_bytes| {
+        LinkOptions {
+            provider: Some(&mut |_, _| panic!("EFI startup requested an object")),
+            output_bytes,
+            ..Default::default()
+        }
+        .link_program(Startup::Uefi, &status, unit)
+    };
+    let image = link(&unit, usize::MAX).unwrap();
+    let bytes = image.as_bytes();
+    assert!(bytes.starts_with(b"MZ"));
+    let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[pe..pe + 6], b"PE\0\0\x64\x86");
+    assert_eq!(&bytes[pe + 8..pe + 12], &[0; 4]); // Timestamp
+    let header = &bytes[pe + 24..];
+    assert_eq!(&header[..2], &[0x0b, 2]); // PE32+
+    assert_ne!(&header[16..20], &[0; 4]); // Entry RVA
+    assert_eq!(&header[68..70], &[10, 0]); // EFI application
+    assert_eq!(&header[120..128], &[0; 8]); // No imports
+    for limit in [0, bytes.len() - 1] {
+        let err = link(&unit, limit).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Backend);
+        assert!(err.message.contains("output byte limit"), "{err}");
+        assert_eq!(bytes, link(&unit, bytes.len()).unwrap().as_bytes());
+    }
+    let wrong = Compiler::new().check(b".machine.wrapAdd 1").unwrap();
+    assert!(link(&wrong, usize::MAX).is_err());
+    let other = Compiler::new()
+        .check(br"\ (x : .machine.U64) -> .machine.U64 = x")
+        .unwrap();
+    assert_ne!(bytes, link(&other, usize::MAX).unwrap().as_bytes());
+    assert!(unit.link("ignored", 1, Target::X86_64).is_err());
+    let elf = status.object(&unit, Target::X86_64).unwrap();
+    assert!(elf.starts_with(b"\x7fELF"));
+    assert_eq!(bytes, link(&unit, bytes.len()).unwrap().as_bytes());
+}

@@ -28,6 +28,8 @@ unsafe extern "C" {
     fn check_machine(target: i32, cases: *const Bytes) -> i32;
     fn check_reports(target: i32, source: Bytes, report: Bytes, image: Bytes) -> i32;
     fn check_log(target: i32, source: Bytes, image: Bytes, entry: *const u8) -> i32;
+    #[cfg(feature = "llvm-uefi")]
+    fn check_uefi(source: Bytes, image: Bytes) -> i32;
     fn check_scalar(target: i32, cases: *const Bytes, entry: *const u8) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
@@ -1226,6 +1228,49 @@ fn option(compiler: &Compiler, target: Target) {
     }
 }
 
+#[cfg(feature = "llvm-uefi")]
+fn firmware() {
+    let source = include_bytes!("../../../book/src/examples/firmware-status.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    let entry = Export::new("run", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap();
+    let link = |output_bytes| {
+        LinkOptions {
+            output_bytes,
+            ..Default::default()
+        }
+        .link_program(sigmal::Startup::Uefi, &entry, &unit)
+    };
+    let image = link(usize::MAX).unwrap();
+    let bytes = image.as_bytes();
+    assert!(bytes.starts_with(b"MZ"));
+    let before = LIVE_ALLOCATIONS.load(Relaxed);
+    // At one byte short the allocator must never see the request. At the
+    // exact limit, refuse the image once and retry in the same kernel.
+    let allocation = bytes.len() + 15;
+    REFUSE_SIZE.store(allocation, Relaxed);
+    let short = link(bytes.len() - 1).unwrap_err();
+    assert_eq!(REFUSE_SIZE.load(Relaxed), allocation);
+    assert!(short.message.contains("output byte limit"));
+    drop(short);
+    let failed = link(bytes.len()).unwrap_err();
+    assert_eq!(REFUSE_SIZE.swap(0, Relaxed), 0);
+    assert!(failed.message.contains("cannot allocate link output"));
+    drop(failed);
+    assert_eq!(link(bytes.len()).unwrap().as_bytes(), bytes);
+    let range = |b: &[u8]| Bytes {
+        ptr: b.as_ptr(),
+        len: b.len(),
+    };
+    assert_eq!(unsafe { check_uefi(range(source), range(bytes)) }, 1);
+    assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
+    write(
+        0xe9,
+        b"Rust and C linked EFI after refusing the output buffer\n",
+    );
+}
+
 // The static runtime calls main after setting up TLS and C++ constructors.
 #[unsafe(no_mangle)]
 pub extern "C" fn main() -> i32 {
@@ -1240,6 +1285,8 @@ pub extern "C" fn main() -> i32 {
     REFUSE_ALLOCATIONS.store(false, Relaxed);
     assert_eq!(rejected, 1);
     assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
+    #[cfg(feature = "llvm-uefi")]
+    firmware();
     let (stacked, mapped, indexed) = check_examples();
     let mut compiler = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/default-add.sigmal");

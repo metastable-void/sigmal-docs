@@ -217,7 +217,8 @@ impl<'a> Build<'a> {
                 startup = Some(match value {
                     "linux" => Startup::Linux,
                     "qemu-pvh" => Startup::QemuPvh,
-                    _ => return Err("expected --startup linux or --startup qemu-pvh".into()),
+                    "uefi" => Startup::Uefi,
+                    _ => return Err("expected --startup linux, qemu-pvh or uefi".into()),
                 });
             } else if option == "--max-link-bytes" {
                 if limit.is_some() || !matches!(format, Format::Link(_) | Format::Executable) {

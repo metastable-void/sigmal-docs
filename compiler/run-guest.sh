@@ -15,6 +15,7 @@ usage() {
         --export NAME=ARITY [kernel] [--export NAME=ARITY]... [--unit KEY=PATH]...
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
 For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
+For EFI use x86_64-exe run "U64->U64" --startup uefi with SIGMAL_GUEST_TARGET=uefi.
 Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2
 }

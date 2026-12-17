@@ -44,19 +44,39 @@ impl Target {
     }
 }
 
-/// Built-in startup code for a static x86-64 executable.
+/// Built-in startup code for an x86-64 executable.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Startup {
     /// Exit with the result and write bytes to file descriptor 1.
     Linux,
     /// Boot via PVH and use QEMU's debug exit and debug console devices.
     QemuPvh,
+    /// Read the signature of the EFI system table and return the program's status.
+    Uefi,
 }
 
 impl Startup {
-    /// Both adapters call `uint32_t run(void)`. The only optional operation
-    /// writes the low byte of a word and returns a word indicating success.
+    /// The ELF adapters call `uint32_t run(void)` with an optional byte writer.
+    /// The EFI adapter calls `uint64_t run(uint64_t signature)` without imports.
     pub fn validate(self, entry: &BoundExport<'_>) -> Result<()> {
+        if self == Self::Uefi {
+            if entry.export.name != "run"
+                || entry.export.import_u32.is_some()
+                || !entry.imports.is_empty()
+                || entry.parameters != [Scalar::U64]
+                || entry.result != Scalar::U64
+            {
+                return Err(Diagnostic::unsupported(
+                    "UEFI startup requires run with signature U64->U64 and no imports",
+                ));
+            }
+            if !cfg!(feature = "llvm-uefi") {
+                return Err(Diagnostic::unsupported(
+                    "UEFI backend unavailable (enable llvm-uefi)",
+                ));
+            }
+            return Ok(());
+        }
         if entry.export.name != "run"
             || entry.export.import_u32.is_some()
             || !entry.parameters.is_empty()

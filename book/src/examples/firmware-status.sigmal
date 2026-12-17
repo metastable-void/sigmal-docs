@@ -1,0 +1,5 @@
+&{ U64; eqWord64; } = .machine;
+\ (signature : U64) -> U64 = ^ eqWord64 signature 0x5453_5953_2049_4249 {
+    True => 0x8000_0000_0000_0015;
+    False => 0x8000_0000_0000_0002;
+}
