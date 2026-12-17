@@ -1,4 +1,5 @@
-&{ U32; wrapAdd; } = .machine;
+&{ U32; } = .machine;
 &{ ... } = .trace;
-\ (x : U32) -> Eq (run x) (Trace.Call (Trace.Done (wrapAdd (.bias) x))) =
-    Eq.Refl (run x)
+\ (combine : U32 -> U32 -> U32) (x : U32) ->
+    Eq (run (.entry combine) x) (Trace.Call (Trace.Done (combine (.bias) x))) =
+    Eq.Refl (run (.entry combine) x)

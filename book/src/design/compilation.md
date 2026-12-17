@@ -202,7 +202,7 @@ A build can read a compile unit long before the linker requests a foreign object
 {{#include ../examples/revision-entry.sigmal}}
 ```
 
-The [API unit](../examples/revision-api.sigmal) supplies the types in the example, unsigned word addition, and `other : M U32`, a description of a call to the foreign function `other()`. The `mapWord` operation applies its pure function to the returned word. The [export unit](../examples/revision-answer.sigmal) applies the entry to `unit`. The compiler binds the resulting description to a nullary foreign call through `--call-u32 other/0`. Both versions of the foreign object define the same symbol with the same 32-bit result ABI. [Foreign calls and handlers](ffi.md)
+The [API unit](../examples/revision-api.sigmal) supplies the types and `other : M U32`, a description of a call to the foreign function `other()`. The entry takes a function `combine`. It uses `mapWord` to apply that function to the bias and the returned word, in that order. The [export unit](../examples/revision-answer.sigmal) selects wrapping addition with `.entry (.machine.wrapAdd)`. The compiler binds the resulting description to a nullary foreign call through `--call-u32 other/0`. Both versions of the foreign object define the same symbol with the same 32-bit result ABI. [Foreign calls and handlers](ffi.md)
 
 Keep the entry source, API, target, and toolchain fixed. The resolver maps `.bias` to the logical unit `Bias`, whose source is `n : .api.U32 = 100; n` or `n : .api.U32 = 200; n`. Each snapshot also identifies the exact contents of the required linker input `member.o` for that target.
 
@@ -218,17 +218,25 @@ C deliberately pairs A’s source with B’s object. Its result of 109 is correc
 
 #### Checking the call and the selected revision
 
-The [trace handler](../examples/revision-trace.sigmal) records a call before resuming the program with a supplied reply. The [proof](../examples/revision-proof.sigmal) checks that every 32-bit reply produces one call followed by the wrapping sum of the bias and that reply.
+The [trace handler](../examples/revision-trace.sigmal) records a call before passing the reply to the continuation. The [proof](../examples/revision-proof.sigmal) covers every reply `x` and every function `combine`. The trace must contain exactly one call followed by the result of `combine (.bias) x`. Even swapping the arguments would break this law, since `combine` need not be commutative.
 
 ```sigmal
 {{#include ../examples/revision-proof.sigmal}}
 ```
 
-The checker accepts the proof with an unknown `x`. The current proof writer needs a concrete reply to reduce the machine addition. For A, the guest exports the proof at 7 and a fresh guest checks it against `Eq (run 7) (Trace.Call (Trace.Done 107))`. Changing the verifier’s bias to 200 makes replay fail. The proof describes what happens given a reply. The native and Wasm tests check which reply a particular object actually supplies.
+The [verifier’s claim](../examples/revision-claim.sigmal) connects that law to the executable. The binding `_ = …;` checks a function that takes any proof of `Law` and applies it to wrapping addition. The result has to describe the verifier’s own `.answer` for every reply. The checker discards the function after checking its body. The final expression `Law` is the type the package must prove.
+
+```sigmal
+{{#include ../examples/revision-claim.sigmal}}
+```
+
+Changing `.answer` to use `wrapSub` fails while checking the function. Changing the bias from 100 to 200 still gives a valid function, but the saved proof for 100 fails the comparison with the new `Law`.
+
+The [QEMU test](running-compiler.md#checking-a-proof-across-boots) also specializes the proof to two concrete replies. With a bias of 100, the reply 7 gives 107 and the largest `U32` gives 99 after wrapping. The proof describes what happens given a reply. The native and Wasm tests check which reply a particular object supplies.
 
 The Rust test starts B from A’s object provider. B finishes before the provider resumes A. The provider checks the object against A’s pinned SHA-256 digest. Even if the provider has already offered every chunk, its final failure prevents linking. A retry with the saved bytes reproduces A. The caller chooses the digest and verifies it. The compiler enforces the provider’s result.
 
-After [building both backends](running-compiler.md#building-the-embedded-backends), run the three [saved links](running-compiler.md#relinking-a-saved-entry) and compare them with direct builds.
+After [building both backends](running-compiler.md#building-the-embedded-backends), compare [saved links](running-compiler.md#relinking-a-saved-entry) with direct builds for A, B, C and the wraparound case.
 
 ```sh
 cargo test --locked --offline -p sigmal --all-features --test link a_pending_build

@@ -1,5 +1,4 @@
-&{ U32; wrapAdd; } = .machine;
-&{ Unit; } = .std.core.prelude;
+&{ U32; } = .machine;
 Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
     other : (U32 -> R) -> R;
 };
@@ -9,4 +8,4 @@ other : M U32 = \ (R : $ { 0 }) (done : U32 -> R) (io : Calls R) -> R =
 mapWord = \ (f : U32 -> U32) (action : M U32) -> M U32 =
     \ (R : $ { 0 }) (done : U32 -> R) (io : Calls R) -> R =
         action R (\ (x : U32) -> R = done (f x)) io;
-&{ U32 = U32; Unit = Unit; M = M; other = other; mapWord = mapWord; add = wrapAdd; }
+&{ U32 = U32; M = M; other = other; mapWord = mapWord; }

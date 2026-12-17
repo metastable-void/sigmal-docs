@@ -1,0 +1,9 @@
+&{ U32; wrapAdd; } = .machine;
+&{ ... } = .trace;
+Law = \ (combine : U32 -> U32 -> U32) (x : U32) ->
+    Eq (run (.entry combine) x) (Trace.Call (Trace.Done (combine (.bias) x)));
+
+_ = \ (law : Law) (x : U32) ->
+    Eq (run (.answer) x) (Trace.Call (Trace.Done (wrapAdd (.bias) x))) =
+    law wrapAdd x;
+Law

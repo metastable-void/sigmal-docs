@@ -86,24 +86,44 @@ sh compiler/run-guest.sh replay "$laws" "$kernel" --unit "logSample=$logger" < "
 sed 's/io.readSample channel slot save/io.lastSample channel save/' "$logger" > "$work/stale"
 reject 'proof claim differs' replay "$laws" "$kernel" --unit "logSample=$work/stale" < "$work/logger"
 
-# Replay one specialization against the verifier's own entry and bias.
+# The generic proof knows neither the executable's operation nor the reply.
 (
     host=${2-}
     set -- --unit "api=$examples/revision-api.sigmal" --unit "entry=$examples/revision-entry.sigmal" \
-        --unit "answer=$examples/revision-answer.sigmal" --unit "trace=$examples/revision-trace.sigmal"
+        --unit "trace=$examples/revision-trace.sigmal"
     printf 'n : .api.U32 = 100; n' > "$work/old"
     printf 'n : .api.U32 = 200; n' > "$work/new"
-    printf '%s' '&{ ... } = .trace; Eq (run 7) (Trace.Call (Trace.Done 107))' > "$work/claim7"
     law=$examples/revision-proof.sigmal
-    printf '.law 7' | sh compiler/run-guest.sh prove "$kernel" "$@" --unit "bias=$work/old" \
-        --unit "law=$law" > "$work/proof7"
+    claim=$examples/revision-claim.sigmal
+    answer=$examples/revision-answer.sigmal
+    sh compiler/run-guest.sh prove "$kernel" "$@" --unit "bias=$work/old" < "$law" > "$work/all"
     if [ -n "$host" ]; then
-        printf '.law 7' | "$host" prove "$@" --unit "bias=$work/old" --unit "law=$law" > "$work/host"
-        cmp "$work/proof7" "$work/host"
+        "$host" prove "$@" --unit "bias=$work/old" < "$law" > "$work/host"
+        cmp "$work/all" "$work/host"
     fi
-    sh compiler/run-guest.sh replay "$work/claim7" "$kernel" "$@" --unit "bias=$work/old" < "$work/proof7"
-    reject 'proof claim differs' replay "$work/claim7" "$kernel" "$@" --unit "bias=$work/new" < "$work/proof7"
+    sh compiler/run-guest.sh replay "$claim" "$kernel" "$@" --unit "bias=$work/old" \
+        --unit "answer=$answer" < "$work/all"
+    reject 'proof claim differs' replay "$claim" "$kernel" "$@" --unit "bias=$work/new" \
+        --unit "answer=$answer" < "$work/all"
+    sed 's/wrapAdd/wrapSub/' "$answer" > "$work/sub"
+    reject 'expression does not have the expected type' replay "$claim" "$kernel" "$@" \
+        --unit "bias=$work/old" --unit "answer=$work/sub" < "$work/all"
+
+    set -- "$@" --unit "bias=$work/old"
+    for pair in 7:107 4294967295:99; do
+        printf '.law (.machine.wrapAdd) %s' "${pair%:*}" > "$work/apply"
+        printf '&{ ... } = .trace; Eq (run (.answer) %s) (Trace.Call (Trace.Done %s))' \
+            "${pair%:*}" "${pair#*:}" > "$work/expected"
+        sh compiler/run-guest.sh prove "$kernel" "$@" --unit "law=$law" < "$work/apply" > "$work/one"
+        if [ -n "$host" ]; then
+            "$host" prove "$@" --unit "law=$law" < "$work/apply" > "$work/host"
+            cmp "$work/one" "$work/host"
+        fi
+        sh compiler/run-guest.sh replay "$work/expected" "$kernel" "$@" \
+            --unit "answer=$answer" < "$work/one"
+    done
 )
+echo 'Replayed the trace for every reply and checked wrapping at U32 maximum.'
 
 # Changing one bit in the requested NaN must change the claim.
 printf '%s\n' 'F = .machine.Float64; x = .machine.fromBits64 0x7ff8000000000042;' \

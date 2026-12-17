@@ -28,9 +28,11 @@ done
     src=book/src/examples
     printf 'n : .api.U32 = 100; n' > "$tmp/bias"
     set -- --unit "api=$src/revision-api.sigmal" --unit "bias=$tmp/bias" \
-        --unit "answer=$src/revision-answer.sigmal" --unit "trace=$src/revision-trace.sigmal"
-    "$cli" check "$@" --unit "entry=$src/revision-entry.sigmal" < "$src/revision-proof.sigmal"
-    sed 's/add bias x/add bias bias/' "$src/revision-entry.sigmal" > "$tmp/ignore"
+        --unit "trace=$src/revision-trace.sigmal"
+    "$cli" prove "$@" --unit "entry=$src/revision-entry.sigmal" < "$src/revision-proof.sigmal" > "$tmp/all"
+    "$cli" replay "$src/revision-claim.sigmal" "$@" --unit "entry=$src/revision-entry.sigmal" \
+        --unit "answer=$src/revision-answer.sigmal" < "$tmp/all"
+    sed 's/combine bias x/combine bias bias/' "$src/revision-entry.sigmal" > "$tmp/ignore"
     if "$cli" check "$@" --unit "entry=$tmp/ignore" < "$src/revision-proof.sigmal" \
         > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
     test ! -s "$tmp/out"

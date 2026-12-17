@@ -30,7 +30,7 @@ reject() {
     grep -Fq "$reason" "$work/err" || { cat "$work/err" >&2; exit 1; }
 }
 
-for n in 7 9; do
+for n in 7 9 4294967295; do
     printf 'v : .machine.U32 = %s; v' "$n" |
         build "$target-object" other 0 > "$work/$n.o"
 done
@@ -41,11 +41,12 @@ for n in 100 200; do
         < "$examples/revision-answer.sigmal" > "$work/$n.o"
 done
 
-# The third request reuses the first entry with a different foreign object.
-for pair in 100:7 200:9 100:9; do
-    bias=${pair%:*}
-    member=${pair#*:}
-    expected=$((bias + member))
+# Reuse the first entry with different foreign objects, including U32 maximum.
+for pair in 100:7:107 200:9:209 100:9:109 100:4294967295:99; do
+    bias=${pair%%:*}
+    reply=${pair#*:}
+    member=${reply%:*}
+    expected=${reply#*:}
     "$cli" "$target" answer 0 --call-u32 other/0 --unit "bias=$work/$bias" \
         --unit "api=$examples/revision-api.sigmal" --unit "entry=$examples/revision-entry.sigmal" \
         --object "member.o=$work/$member.o" < "$examples/revision-answer.sigmal" > "$work/ref"
@@ -68,6 +69,23 @@ EOF
         "$work/caller"
     fi
 done
+# Link the saved caller and two different replies into independent kernels.
+# Both results fit the seven exit bits that the QEMU host can observe.
+if [ "$target" = x86_64 ] && [ -n "$kernel" ]; then
+    "$cc" -Drun=answer -c compiler/native/qemu-pvh.S -o "$work/boot.o"
+    for pair in 7:107 4294967295:99; do
+        member=${pair%:*}
+        expected=${pair#*:}
+        build x86_64-exe --link-objects answer --object "entry=$work/100.o" \
+            --object "member=$work/$member.o" --object "startup=$work/boot.o" > "$work/image"
+        status=0
+        timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+            -nodefaults -nic none -display none -no-reboot -kernel "$work/image" \
+            -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+        test "$status" -eq "$((expected * 2 + 1))"
+    done
+    echo 'Booted both saved links. The QEMU exit codes matched 107 and 99.'
+fi
 set -- --object "entry=$work/100.o" --object "member=$work/9.o"
 reject 'output byte limit' "$target" --link-objects answer "$@" --max-link-bytes "$((size - 1))"
 reject 'does not define an export named answer' "$target" --link-objects answer \
@@ -80,4 +98,4 @@ if [ -z "$kernel" ]; then
     reject 'no source units' "$target" --link-objects answer "$@" --unit "extra=$work/missing"
     reject 'requires a linked output' "$target-object" --link-objects answer "$@"
 fi
-echo "Saved links on $target matched direct builds and returned 107, 209 and 109."
+echo "Saved links on $target matched direct builds and returned 107, 209, 109 and 99."

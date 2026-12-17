@@ -2984,6 +2984,20 @@ sh compiler/run-guest.sh prove --unit "logSample=$logger" < "$examples/log-sampl
     sh compiler/run-guest.sh replay "$examples/log-sample-claim.sigmal" --unit "logSample=$logger"
 ```
 
+The [foreign call example](compilation.md#checking-the-call-and-the-selected-revision) lets the verifier choose the executable. The producer proves the trace for any combining function and any 32-bit reply. Only the second guest reads `.answer`, which selects wrapping addition.
+
+```sh
+examples=book/src/examples
+printf 'n : .api.U32 = 100; n' > bias.sigmal
+set -- --unit "api=$examples/revision-api.sigmal" --unit "entry=$examples/revision-entry.sigmal" \
+    --unit "trace=$examples/revision-trace.sigmal" --unit bias=bias.sigmal
+sh compiler/run-guest.sh prove "$@" < "$examples/revision-proof.sigmal" > trace.cbor
+sh compiler/run-guest.sh replay "$examples/revision-claim.sigmal" "$@" \
+    --unit "answer=$examples/revision-answer.sigmal" < trace.cbor
+```
+
+Change 100 to 200 in `bias.sigmal` and repeat just the replay command. The proof still describes the original bias. The producer can leave `combine` as a parameter because ordinary function application has a proof term. The writer still needs concrete operands to reduce a machine operation such as `wrapAdd` before export.
+
 A separate test exports a reflexivity proof for the binary64 NaN with bits `7FF8000000000042`. Replay accepts the same bits and rejects a request ending in `0043`.
 
 The [client proof](../examples/identity-client.cbor) also needs a library. This example asks for the claim by its source name and the proof library by its digest.
@@ -3095,6 +3109,8 @@ sh compiler/run-guest.sh wasm32 --link-objects answer \
     --object entry=entry.o --object member=member.o > guest.wasm
 cmp answer.wasm guest.wasm
 ```
+
+The x86-64 test also boots two saved links. It reuses the caller with bias 100 and links it to providers that return 7 and `4294967295`. A [PVH startup object](#booting-an-executable-built-by-the-guest) calls `answer()` in each image. The two QEMU exit statuses, 215 and 199, agree with the [trace calculations](compilation.md#checking-the-call-and-the-selected-revision) of 107 and 99. The exit channel preserves only the low seven result bits. The C and Wasm callers compare the full 32-bit results.
 
 Use `wasm32`, `x86_64` or `x86_64-exe` and objects from a trusted toolchain for the selected target. An executable needs an object defining [`_start`](#linking-a-static-executable). A saved link accepts `--object` and [`--max-link-bytes`](#limiting-the-linked-image). Specify operation bindings, signatures and source units when emitting the object. Keep the ABI with the object so the eventual caller knows how to use it.
 
