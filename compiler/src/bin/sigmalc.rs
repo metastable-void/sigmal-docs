@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U32, U64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U32, U64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require the llvm feature. Use only trusted relocatable object files.";
 
 fn scalar(name: &str) -> Result<Scalar, &'static str> {
     match name {
@@ -22,6 +22,27 @@ fn scalar(name: &str) -> Result<Scalar, &'static str> {
         "Float32" => Ok(Scalar::Float32),
         "Float64" => Ok(Scalar::Float64),
         _ => Err("expected U32, U64, Float32 or Float64 in scalar signature"),
+    }
+}
+
+#[cfg(feature = "llvm")]
+fn read_object(
+    path: &str,
+    offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult,
+) -> sigmal::ProviderResult {
+    use sigmal::ProviderError::{Failed, Missing};
+    let mut file = std::fs::File::open(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => Missing,
+        _ => Failed,
+    })?;
+    let mut chunk = [0; 8192];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(n) => offer(&chunk[..n])?,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Failed),
+        }
     }
 }
 
@@ -83,10 +104,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut operations = Vec::new();
     #[cfg(feature = "llvm")]
     let mut objects = Vec::new();
+    #[cfg(feature = "llvm")]
+    let mut output_limit = None;
     while pos < args.len() {
         let value = args.get(pos + 1).ok_or(USAGE)?;
         let option = &args[pos];
         pos += 2;
+        #[cfg(feature = "llvm")]
+        if option == "--max-link-bytes" {
+            if !matches!(command.as_str(), "wasm32" | "x86_64")
+                || output_limit.is_some()
+                || !value.bytes().all(|c| c.is_ascii_digit())
+            {
+                return Err("expected one --max-link-bytes N on a link request".into());
+            }
+            output_limit = Some(
+                value
+                    .parse::<usize>()
+                    .map_err(|_| "invalid link size limit")?,
+            );
+            continue;
+        }
         if signature.is_some() && !matches!(option.as_str(), "--unit" | "--object") {
             return Err("a scalar signature cannot have operation bindings".into());
         }
@@ -132,8 +170,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--unit" => compiler.add_unit(key, &std::fs::read(path)?)?,
             #[cfg(feature = "llvm")]
             "--object" if !bytes_abi && matches!(command.as_str(), "wasm32" | "x86_64") => {
-                let data = std::fs::read(path).map_err(|e| format!("{key}: {e}"))?;
-                objects.push((key, data));
+                objects.push((key, path));
             }
             _ => return Err(USAGE.into()),
         }
@@ -156,6 +193,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         sigmal::Target::X86_64
     };
+    #[cfg(feature = "llvm")]
+    let mut paths = objects.iter();
+    #[cfg(feature = "llvm")]
+    let mut load = |key: &str, offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+        // Occurrences, including repeated keys, follow command-line order.
+        let (_, path) = paths
+            .next()
+            .filter(|(k, _)| *k == key)
+            .ok_or(sigmal::ProviderError::Failed)?;
+        read_object(path, offer)
+    };
+    #[cfg(feature = "llvm")]
+    let link = sigmal::LinkOptions {
+        provider: Some(&mut load),
+        output_bytes: output_limit.unwrap_or(usize::MAX),
+        ..Default::default()
+    };
     let bytes = match command.as_str() {
         "wasm32-ir" | "x86_64-ir" => binding.byte_fold_ir(&checked, target)?.into_bytes(),
         #[cfg(feature = "llvm")]
@@ -163,7 +217,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             binding.byte_fold_object(&checked, target)?
         }
         #[cfg(feature = "llvm")]
-        "wasm32" | "x86_64" if bytes_abi => binding.link_byte_fold(&checked, target)?,
+        "wasm32" | "x86_64" if bytes_abi => {
+            link.link_byte_fold(binding, &checked, target)?.into_vec()
+        }
         "ir" => entry.llvm_ir(&checked)?.into_bytes(),
         #[cfg(feature = "llvm")]
         "wasm32" | "x86_64" | "wasm32-object" | "x86_64-object" => {
@@ -172,13 +228,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 let inputs: Vec<_> = objects
                     .iter()
-                    .map(|(key, data)| sigmal::LinkInput {
-                        key,
-                        bytes: Some(data),
-                    })
+                    .map(|(key, _)| sigmal::LinkInput { key, bytes: None })
                     .collect();
                 // The user explicitly selects these trusted objects for the link.
-                unsafe { entry.link(&checked, target, &inputs)? }
+                unsafe { link.link(&entry, &checked, target, &inputs)? }.into_vec()
             }
         }
         #[cfg(not(feature = "llvm"))]

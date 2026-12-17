@@ -59,7 +59,7 @@ fn reject_bad_bindings_before_emission() {
 #[cfg(feature = "llvm")]
 mod native {
     use super::*;
-    use sigmal::{LinkInput, Target, link_objects};
+    use sigmal::{LinkInput, LinkOptions, ProviderError, ProviderResult, Target, link_objects};
 
     fn object(target: Target, name: &str, n: u32) -> Vec<u8> {
         Compiler::new()
@@ -125,6 +125,158 @@ mod native {
                 assert!(link_objects(target, "answer", &[inputs[0], extra, inputs[1]]).is_ok());
             }
             assert_eq!(first, link(Some(&other)).unwrap());
+        }
+    }
+
+    #[test]
+    fn provider_runs_in_plan_order_outside_the_linker_and_can_reuse_one_chunk() {
+        let unit = Compiler::new().check(CONTINUATION).unwrap();
+        let binding = ANSWER.with_calls(&[]).unwrap();
+        for target in [Target::Wasm32, Target::X86_64] {
+            let entry = binding.object(&unit, target).unwrap();
+            let other = object(target, "other", 42);
+            let extra = object(target, "unused", 7);
+            let saved = [
+                LinkInput {
+                    key: "entry",
+                    bytes: Some(&entry),
+                },
+                LinkInput {
+                    key: "inline",
+                    bytes: Some(&extra),
+                },
+                LinkInput {
+                    key: "provider\0v1",
+                    bytes: Some(&other),
+                },
+            ];
+            // All objects here and in the callback come from the compiler.
+            let expected = unsafe { link_objects(target, "answer", &saved) }.unwrap();
+            let plan = [
+                LinkInput {
+                    bytes: None,
+                    ..saved[0]
+                },
+                saved[1],
+                LinkInput {
+                    bytes: None,
+                    ..saved[2]
+                },
+            ];
+            let mut reads = Vec::new();
+            let mut run = |provider_bytes, output_bytes| {
+                let mut provider = |key: &str, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
+                    reads.push(key.to_owned());
+                    let data = match key {
+                        "entry" => &entry,
+                        "provider\0v1" => {
+                            // A provider can run a nested link without disturbing the pending one.
+                            assert_eq!(
+                                unsafe { link_objects(target, "answer", &saved) }.unwrap(),
+                                expected
+                            );
+                            &other
+                        }
+                        _ => panic!("unexpected object read: {key}"),
+                    };
+                    let mut scratch = [0; 13];
+                    for part in data.chunks(13) {
+                        scratch[..part.len()].copy_from_slice(part);
+                        offer(&scratch[..part.len()])?;
+                        scratch.fill(0);
+                    }
+                    Ok(())
+                };
+                let opts = LinkOptions {
+                    provider: Some(&mut provider),
+                    provider_bytes,
+                    output_bytes,
+                };
+                unsafe { opts.link_objects(target, "answer", &plan) }
+            };
+            let input = entry.len() + other.len();
+            let output = expected.len();
+            assert_eq!(run(input, output).unwrap().as_bytes(), expected);
+            let e = run(input - 1, output).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Backend);
+            assert_eq!(e.unit.as_deref(), Some("provider\0v1"));
+            assert!(e.message.contains("provider byte limit"));
+            for n in [0, output - 1] {
+                let e = run(input, n).unwrap_err();
+                assert_eq!(e.kind, ErrorKind::Backend);
+                assert_eq!(e.unit, None);
+                assert!(e.message.contains("output byte limit"));
+            }
+            assert_eq!(run(input, output).unwrap().as_bytes(), expected);
+            assert_eq!(reads, ["entry", "provider\0v1"].repeat(5));
+        }
+    }
+
+    #[test]
+    fn object_failures_stop_before_later_reads_and_never_link_a_prefix() {
+        let unit = Compiler::new().check(CONTINUATION).unwrap();
+        let binding = ANSWER.with_calls(&[]).unwrap();
+        for target in [Target::Wasm32, Target::X86_64] {
+            let other = object(target, "other", 42);
+            let fetch = LinkInput {
+                key: "first",
+                bytes: None,
+            };
+            let later = LinkInput {
+                key: "second",
+                bytes: None,
+            };
+            for (mode, expected) in [
+                ("absent", ErrorKind::InputMissing),
+                ("failed", ErrorKind::ProviderFailed),
+                ("empty then missing", ErrorKind::ProviderFailed),
+                ("full then missing", ErrorKind::ProviderFailed),
+                ("full then failed", ErrorKind::ProviderFailed),
+                ("ignored refusal", ErrorKind::Backend),
+                ("present empty", ErrorKind::Backend),
+            ] {
+                let mut provider = |key: &str, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
+                    assert_eq!(key, fetch.key);
+                    match mode {
+                        "absent" => Err(ProviderError::Missing),
+                        "failed" => Err(ProviderError::Failed),
+                        "empty then missing" => {
+                            offer(&[])?;
+                            Err(ProviderError::Missing)
+                        }
+                        "full then missing" => {
+                            offer(&other)?;
+                            Err(ProviderError::Missing)
+                        }
+                        "full then failed" => {
+                            offer(&other)?;
+                            Err(ProviderError::Failed)
+                        }
+                        "ignored refusal" => {
+                            assert!(offer(&other).is_err());
+                            assert!(offer(&[]).is_err());
+                            Ok(())
+                        }
+                        _ => Ok(()),
+                    }
+                };
+                let link = LinkOptions {
+                    provider: Some(&mut provider),
+                    provider_bytes: if mode == "ignored refusal" {
+                        0
+                    } else {
+                        other.len()
+                    },
+                    ..Default::default()
+                };
+                let plan = [fetch, later];
+                let count = if mode == "present empty" { 1 } else { 2 };
+                // Only compiler-generated bytes or a known empty buffer can reach LLD.
+                let error =
+                    unsafe { link.link(&binding, &unit, target, &plan[..count]) }.unwrap_err();
+                assert_eq!(error.kind, expected, "{mode}");
+                assert_eq!(error.unit.as_deref(), Some(fetch.key), "{mode}");
+            }
         }
     }
 

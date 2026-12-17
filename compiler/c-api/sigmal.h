@@ -62,8 +62,9 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
 /* For build requests. Zero-initialize the request. Each key names one
-   required object. A null contents pointer means missing. A non-null pointer
-   to a zero-length range means present but empty. Use trusted objects only.
+   required object. A null contents pointer means missing unless sigmal_link_into
+   supplies an object provider. A non-null pointer to a zero-length range means
+   present but empty. Use trusted objects only.
    Keep every descriptor and byte range readable and unchanged until return.
    Nonempty tables and individual descriptors must be correctly aligned. */
 typedef struct { sigmal_bytes key; const sigmal_bytes *contents; } sigmal_object;
@@ -195,6 +196,38 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        const sigmal_resolver *resolver,
                                        sigmal_bytes signature,
                                        sigmal_delivery delivery);
+
+/* Link with per-request limits and an optional provider of trusted objects.
+   Zero-initialize options. Set each byte limit to SIZE_MAX for no limit.
+   provider_bytes counts all chunks from read_object. output_bytes counts
+   the linked image alone. Exceeding either returns SIGMAL_REQUEST_FAILED.
+
+   Before entering LLD, the library reads objects in plan order. Each NULL
+   contents pointer requests one call to read_object. An earlier error can
+   stop the build. A missing callback means missing input.
+   The key is borrowed UTF-8 and may contain zero bytes. Use the same pinned
+   snapshot throughout the build. Offer chunks and return status as for
+   sigmal_lookup. A successful empty stream denotes a present empty object.
+   All supplied objects must come from trusted toolchains. */
+typedef sigmal_status (*sigmal_read_object)(void *ctx, sigmal_bytes key,
+                                            sigmal_offer offer, void *sink);
+typedef struct {
+    sigmal_read_object read_object;
+    void *ctx;
+    size_t provider_bytes, output_bytes;
+    const sigmal_binding *bindings;
+    size_t binding_count;
+    sigmal_bytes signature;
+} sigmal_link_options;
+
+/* Use SIGMAL_LINK, SIGMAL_LINK_OBJECTS or SIGMAL_BYTES_LINK. Only SIGMAL_LINK
+   accepts bindings or a scalar signature. Set at most one of binding_count
+   and signature.len to a nonzero value.
+   Apply the source, resolver, binding and delivery rules of sigmal_build_into
+   or sigmal_build_scalars_into. LINK_OBJECTS takes no source resolver. */
+sigmal_status sigmal_link_into(const sigmal_request *request,
+                               const sigmal_resolver *resolver,
+                               sigmal_link_options options, sigmal_delivery delivery);
 
 /* Supply a live handle and a writable length. The view remains immutable at
    the same address across requests until release. A null handle or empty

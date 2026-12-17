@@ -865,7 +865,7 @@ cli=target/release/sigmalc
 wasm-interp answer.wasm -r answer
 ```
 
-The last command prints `answer() => i32:42`. Use `x86_64-object` and `x86_64` for an ELF build. Only the CLI opens the path `other.o`. The library receives the logical key `provider` and the bytes. Supply additional `--object KEY=PATH` arguments in link order.
+The last command prints `answer() => i32:42`. Use `x86_64-object` and `x86_64` for an ELF build. The CLI opens `other.o` when the compiler requests `provider` after emitting the entry object. The library receives the logical key and the bytes. Supply additional `--object KEY=PATH` arguments in link order.
 
 This binding supports one external function with the C signature `uint32_t other(void)` or the Wasm signature `() -> i32`. The exported function calls it once per invocation, even if the Sigmal function ignores the result or uses it twice. The export arity counts the remaining `U32` parameters. The names must differ and follow the [export restrictions](#what-the-prototype-accepts). The binding author must check the external signature. An ELF symbol alone cannot establish the C prototype. The hosted test uses a C function that increments a counter on each call. Both a continuation that adds the word to itself and one that always returns `7` must advance the counter exactly once.
 
@@ -892,6 +892,72 @@ let image = unsafe { sigmal::link_objects(target, "answer", &inputs)? };
 Here `checked` is the checked entry unit and `other` holds the provider object. To emit and link in one request, call `unsafe { binding.link(&checked, target, &inputs[1..]) }`. Use `None` for a missing object. A present empty buffer is an invalid object.
 
 In C, zero-initialize a [`sigmal_request`](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). Set `import_u32` to the external name for IR, object or linked output. For `SIGMAL_LINK`, pass only the dependencies in `objects`. To reuse a saved entry, select `SIGMAL_LINK_OBJECTS` and put the entry first. Leave the source, units, import name and arity empty on this second route. The [guest C caller](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/caller.c) exercises both routes through `sigmal_build`.
+
+### Reading objects on demand
+
+Suppose the kernel has kept the entry object and can read the object for `other` only in small chunks. Give the entry its bytes and leave the second buffer absent. A `LinkOptions` provider fills that slot. The example uses a slice for storage so you can run it with the objects above.
+
+```rust,ignore
+let plan = [
+    sigmal::LinkInput { key: "entry", bytes: Some(&entry) },
+    sigmal::LinkInput { key: "provider", bytes: None },
+];
+let mut read = |key: &str, offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+    if key != "provider" {
+        return Err(sigmal::ProviderError::Missing);
+    }
+    for part in other.chunks(17) {
+        offer(part)?;
+    }
+    Ok(())
+};
+let options = sigmal::LinkOptions {
+    provider: Some(&mut read),
+    provider_bytes: other.len(),
+    output_bytes: image.len(),
+};
+// Both objects came from the same trusted compiler as before.
+let linked = unsafe { options.link_objects(target, "answer", &plan)? };
+assert_eq!(linked.as_bytes(), image);
+```
+
+The library requests each absent buffer in link order. It skips supplied buffers, including empty ones. The provider can reuse a chunk as soon as `offer` returns. The library keeps the assembled objects in memory through the link. It finishes the reads before entering LLD, so a provider can start a nested link. Keep the [snapshot](compilation.md#one-snapshot-from-resolution-through-linking) fixed through source resolution and object reads.
+
+| Provider outcome | Link result |
+| --- | --- |
+| Confirmed absence before any offer | Missing input, with the key |
+| A failed read, or absence reported after an offer | Provider failure, even if the bytes already form a valid object |
+| Successful read of zero bytes | Object format error, with the key |
+| Success after the library refused a chunk | The refusal still fails the request |
+
+To emit and link in one request, create fresh options and call `options.link(&binding.with_calls(&[])?, &checked, target, &plan[1..])` in an unsafe block. The compiler emits the entry before calling the object provider. For a self-contained byte fold, call `options.link_byte_fold(fold_export, &checked_fold, target)` with a fold export that has no imports.
+
+In C, use `sigmal_link_into` with the same [delivery descriptor](#keeping-or-borrowing-an-artifact) as `sigmal_build_into`. For a saved entry, set `request.operation` to `SIGMAL_LINK_OBJECTS`. A null `contents` requests the corresponding key. A pointer to a zero-length descriptor supplies an empty object.
+
+```c
+sigmal_link_options options = {
+    .read_object = read_object, .ctx = store,
+    .provider_bytes = input_budget, .output_bytes = image_budget
+};
+sigmal_status status = sigmal_link_into(&request, NULL, options, delivery);
+```
+
+The callback takes the storage context, the UTF-8 key, an offer function and its sink. Use the full key length, including any embedded zero. Follow the [source callback rules](#reading-source-on-demand) for offering chunks and reporting completion. For `SIGMAL_LINK`, you can pass a source resolver as the second argument and supply either an operation table or a scalar signature in the options. `SIGMAL_BYTES_LINK` takes only the source inputs and the output limit.
+
+### Limiting the linked image
+
+`provider_bytes` counts the bytes of all chunks from the object provider in one request. `output_bytes` counts the final image. Both limits are inclusive. Rust defaults to `usize::MAX` for each. In C, set each unused limit to `SIZE_MAX`. Zero allows zero bytes.
+
+The linker checks the output limit before allocating the image. Alignment padding, already supplied objects, LLVM’s intermediate object and compiler working memory fall outside these budgets. Exceeding either limit reports `ErrorKind::Backend` in Rust or `SIGMAL_REQUEST_FAILED` in C. No artifact reaches the destination. A caller can retry with a larger budget. [How LLD writes the buffer](compiler-library.md#returning-a-complete-artifact)
+
+In the CLI, `--max-link-bytes` sets the output limit. This example uses the exact length of the first module.
+
+```sh
+size=$(wc -c < answer.wasm | awk '{print $1}')
+"$cli" wasm32 answer 0 --import-u32 other --object provider=other.o \
+    --max-link-bytes "$size" < book/src/examples/return-word.sigmal > again.wasm
+cmp answer.wasm again.wasm
+```
 
 ### Keeping or borrowing an artifact
 
@@ -1490,6 +1556,8 @@ Each of these functions occupies a single code section and uses the C calling co
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. For each target the kernel compiles the [wide natural example](#using-a-natural-larger-than-a-machine-word) as the provider and compares its object bytes with those of [the direct definition](../examples/answer.sigmal). Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
 The kernel deliberately places byte vectors at odd addresses. The C caller [takes ownership](#keeping-or-borrowing-an-artifact) of the entry object and reuses it in several links. It checks the object's odd address and the linked image's alignment. A missing provider leaves a null handle. After a retry the caller releases the new result. While borrowing another image it starts two builds. The first returns the same bytes at a different address. The second reports a missing provider. The caller checks the original bytes again, then declines delivery with all further Rust allocations disabled. The first image and the entry must remain readable at their original addresses.
+
+The guest reads the [provider object](#reading-objects-on-demand) in 11-byte chunks from Rust and 17-byte chunks from C. The C provider first reports failure after sending the last byte. The caller gets a diagnostic and a null handle. With the output limit one byte below the image size, the Rust caller checks that the allocator never sees the image request. Both callers retry with exactly enough space and compare the result with the original image.
 
 The kernel also tests three allocation failures. It refuses a C handle, the Rust copy of an LLVM object and the buffer LLD needs for its image. Each failure must give the caller a diagnostic and a null handle. A later build must reproduce the original bytes. The kernel counts live allocations through the Rust allocator and checks that the count returns to its starting value. This count excludes storage the native runtimes allocate directly. The object and link tests refuse a single allocation so the compiler can still allocate a diagnostic. Sustained memory exhaustion can abort the kernel.
 

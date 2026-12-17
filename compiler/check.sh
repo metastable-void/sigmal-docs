@@ -165,10 +165,19 @@ for t in wasm32 x86_64; do
     "$llvm_bin/llc" -filetype=obj -mtriple="$wrong" -o "$work/wrong.o" </dev/null
     "$cli" "$t-object" other 0 < book/src/examples/answer.sigmal > "$work/other.o"
     link_with_extra_object() {
-        PATH=/nonexistent "$cli" "$t" answer 0 --import-u32 other --object "provider=$work/other.o" --object "@extra=$1" < book/src/examples/return-word.sigmal
+        extra=$1
+        shift
+        PATH=/nonexistent "$cli" "$t" answer 0 --import-u32 other --object "provider=$work/other.o" \
+            --object "@extra=$extra" "$@" < book/src/examples/return-word.sigmal
     }
     link_with_extra_object "$work/empty.o" > "$work/with-empty.$t"
-    for f in "$work/empty.a" "$work/wrong.o" "$work/with-empty.$t"; do
+    size=$(wc -c < "$work/with-empty.$t" | awk '{ print $1 }')
+    link_with_extra_object "$work/empty.o" --max-link-bytes "$size" > "$work/exact"
+    cmp "$work/with-empty.$t" "$work/exact"
+    if link_with_extra_object "$work/empty.o" --max-link-bytes "$((size - 1))" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+    test ! -s "$work/unexpected"
+    grep -q 'output byte limit' "$work/diag"
+    for f in "$work/absent.o" "$work/empty.a" "$work/wrong.o" "$work/with-empty.$t"; do
         if link_with_extra_object "$f" > "$work/unexpected" 2> "$work/diag"; then echo "unexpected success $t $f"; exit 1; fi
         test ! -s "$work/unexpected"
         grep -q '@extra' "$work/diag"

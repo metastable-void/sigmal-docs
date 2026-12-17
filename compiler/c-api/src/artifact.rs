@@ -44,7 +44,7 @@ pub unsafe extern "C" fn sigmal_build_into(
     delivery: Delivery,
 ) -> i32 {
     let table = (count != 0).then_some((Bindings::Operations(bindings), count));
-    unsafe { build_into(request, resolver, table, delivery) }
+    unsafe { build_into(request, resolver, table, None, delivery) }
 }
 
 /// Build a pure entry with explicit scalar argument and result types.
@@ -60,13 +60,55 @@ pub unsafe extern "C" fn sigmal_build_scalars_into(
     delivery: Delivery,
 ) -> i32 {
     let table = Some((Bindings::Scalars(signature.ptr), signature.len));
-    unsafe { build_into(request, resolver, table, delivery) }
+    unsafe { build_into(request, resolver, table, None, delivery) }
+}
+
+type ReadObject =
+    unsafe extern "C" fn(*mut c_void, Bytes, super::resolver::Offer, *mut c_void) -> i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LinkOptions {
+    pub read_object: Option<ReadObject>,
+    pub ctx: *mut c_void,
+    pub provider_bytes: usize,
+    pub output_bytes: usize,
+    bindings: *const Binding,
+    binding_count: usize,
+    signature: Bytes,
+}
+
+/// Link a fresh entry, a byte fold or saved objects with per-request limits.
+///
+/// # Safety
+/// Follow sigmal.h. Objects from buffers and callbacks must come from trusted
+/// toolchains. Providers must return normally and obey the chunk lifetimes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_link_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    options: LinkOptions,
+    delivery: Delivery,
+) -> i32 {
+    let table = if options.signature.len != 0 {
+        Some((
+            Bindings::Scalars(options.signature.ptr),
+            options.signature.len,
+        ))
+    } else {
+        (options.binding_count != 0).then_some((
+            Bindings::Operations(options.bindings),
+            options.binding_count,
+        ))
+    };
+    unsafe { build_into(request, resolver, table, Some(options), delivery) }
 }
 
 unsafe fn build_into(
     request: *const Request,
     resolver: *const Resolver,
     table: Option<(Bindings, usize)>,
+    options: Option<LinkOptions>,
     delivery: Delivery,
 ) -> i32 {
     let Delivery {
@@ -83,6 +125,14 @@ unsafe fn build_into(
         if !out.is_aligned() {
             return Err(invalid("misaligned artifact output slot"));
         }
+        if let Some(opts) = options {
+            if !matches!(request.operation, 3 | 4 | 7) {
+                return Err(invalid("expected a link operation"));
+            }
+            if opts.binding_count != 0 && opts.signature.len != 0 {
+                return Err(invalid("choose operations or a scalar signature"));
+            }
+        }
         let owner = match (request.operation, out.is_null(), accept) {
             (0, true, None) => None,
             (0, _, _) => return Err(invalid("a check takes no output destination")),
@@ -91,7 +141,7 @@ unsafe fn build_into(
             _ => return Err(invalid("select exactly one artifact destination")),
         };
         let inputs = (!resolver.is_null()).then_some(resolver);
-        let output = unsafe { run(request, table, inputs)? };
+        let output = unsafe { run(request, table, inputs, options)? };
         if let Some(mut handle) = owner {
             *handle = output;
             unsafe { out.write(Box::into_raw(handle)) };

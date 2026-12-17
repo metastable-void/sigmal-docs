@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 
-use crate::{Artifact, Diagnostic, ErrorKind, Target, backend_error, validate_export};
-use alloc::{string::String, vec::Vec};
+use crate::{
+    Artifact, BoundExport, Checked, Diagnostic, ErrorKind, Export, ProviderError, ProviderResult,
+    Target, backend_error, validate_export,
+};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, slice};
 
-/// An ordered link input. A missing key and a present zero-byte object differ.
+/// An ordered link input. `Some` supplies the complete object, even if empty.
+/// `None` asks the [`LinkOptions`] provider or reports a missing input.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkInput<'a> {
     pub key: &'a str,
@@ -44,7 +48,7 @@ unsafe extern "C" {
 }
 
 pub(crate) fn object(ir: &str, target: Target) -> Result<Vec<u8>, String> {
-    let output = run_backend(|context| {
+    let output = run_backend(usize::MAX, |context| {
         // Both input and receiver live until the synchronous call returns.
         unsafe {
             sigmal_emit_object(
@@ -86,53 +90,174 @@ impl Artifact {
         export: &str,
         inputs: &[LinkInput<'_>],
     ) -> crate::Result<Self> {
-        unsafe { link(target, export, inputs, false) }
+        unsafe { LinkOptions::default().link_objects(target, export, inputs) }
     }
 }
 
-// The input trust requirement is the same as for link_objects.
-pub(crate) unsafe fn link(
-    target: Target,
-    export: &str,
-    inputs: &[LinkInput<'_>],
-    byte_fold: bool,
-) -> crate::Result<Artifact> {
-    validate_export(export, 0)?;
-    if inputs.is_empty() {
-        return Err(Diagnostic::unsupported("missing entry object in link plan"));
+/// Supply one trusted relocatable object in order, in as many chunks as needed.
+/// Return success only after the last byte. A chunk can be reused on return
+/// from `offer`. All reads must use the same snapshot as the rest of the build.
+pub type ObjectProvider<'a> =
+    dyn FnMut(&str, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
+
+/// Limits apply to one link. Both default to `usize::MAX`. Neither bounds
+/// working memory or the size of an intermediate object produced by LLVM.
+pub struct LinkOptions<'a> {
+    /// Called once per unresolved input in plan order, outside the driver lock.
+    pub provider: Option<&'a mut ObjectProvider<'a>>,
+    /// Total payload bytes accepted from the provider across all objects.
+    pub provider_bytes: usize,
+    /// Maximum final image size, excluding any leading alignment padding.
+    pub output_bytes: usize,
+}
+
+impl Default for LinkOptions<'_> {
+    fn default() -> Self {
+        Self {
+            provider: None,
+            provider_bytes: usize::MAX,
+            output_bytes: usize::MAX,
+        }
     }
-    let mut objects = Vec::with_capacity(inputs.len());
-    for input in inputs {
-        let bytes = input.bytes.ok_or_else(|| Diagnostic {
-            kind: ErrorKind::InputMissing,
-            unit: Some(input.key.into()),
-            ..Diagnostic::new(0..0, "required object is missing")
-        })?;
-        objects.push(ObjectBuffer {
-            data: bytes.as_ptr(),
-            size: bytes.len(),
+}
+
+impl LinkOptions<'_> {
+    /// Link saved objects. The first defines the named export.
+    ///
+    /// # Safety
+    /// All objects, including those from the provider, must come from trusted
+    /// toolchains. LLVM and LLD parse their contents in process.
+    pub unsafe fn link_objects(
+        self,
+        target: Target,
+        export: &str,
+        inputs: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe { self.finish(target, export, inputs, false) }
+    }
+
+    /// Emit the entry before requesting its dependencies in order.
+    ///
+    /// # Safety
+    /// The trust requirement of [`Self::link_objects`] applies to every input.
+    pub unsafe fn link(
+        self,
+        entry: &BoundExport<'_>,
+        unit: &Checked,
+        target: Target,
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        let obj = entry.object(unit, target)?;
+        let mut inputs = Vec::with_capacity(1 + dependencies.len());
+        inputs.push(LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&obj),
         });
+        inputs.extend_from_slice(dependencies);
+        unsafe { self.link_objects(target, entry.export.name, &inputs) }
     }
-    let mut failed = inputs.len();
-    // All names and buffers live until this synchronous call returns.
-    collect(|context| unsafe {
-        sigmal_link_objects(
-            target == Target::Wasm32,
-            byte_fold,
-            objects.as_ptr(),
-            objects.len(),
-            export.as_ptr(),
-            export.len(),
-            &mut failed,
-            context,
-            receive,
-            allocate,
-        )
-    })
-    .map_err(|message| Diagnostic {
-        unit: inputs.get(failed).map(|input| input.key.into()),
-        ..backend_error(message)
-    })
+
+    /// Link a self-contained byte fold. Only the output limit applies.
+    pub fn link_byte_fold(
+        self,
+        entry: Export<'_>,
+        unit: &Checked,
+        target: Target,
+    ) -> crate::Result<Artifact> {
+        let obj = entry.byte_fold_object(unit, target)?;
+        let input = LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&obj),
+        };
+        // The fold has no external objects.
+        unsafe { self.finish(target, entry.name, &[input], true) }
+    }
+
+    fn load(&mut self, key: &str) -> crate::Result<Vec<u8>> {
+        let error = |kind, message| Diagnostic {
+            kind,
+            unit: Some(key.into()),
+            ..Diagnostic::new(0..0, message)
+        };
+        let missing = || error(ErrorKind::InputMissing, "required object is missing");
+        let provider = self.provider.as_mut().ok_or_else(missing)?;
+        let mut bytes = Vec::new();
+        let mut offered = false;
+        let mut refused = None;
+        let status = provider(key, &mut |chunk| {
+            offered = true;
+            if refused.is_some() {
+                return Err(ProviderError::Failed);
+            }
+            if chunk.len() > self.provider_bytes {
+                refused = Some("object provider byte limit exceeded");
+            } else if bytes.try_reserve(chunk.len()).is_err() {
+                refused = Some("cannot allocate object input");
+            } else {
+                bytes.extend_from_slice(chunk);
+                self.provider_bytes -= chunk.len();
+                return Ok(());
+            }
+            Err(ProviderError::Failed)
+        });
+        if let Some(reason) = refused {
+            return Err(error(ErrorKind::Backend, reason));
+        }
+        match status {
+            Ok(()) => Ok(bytes),
+            Err(ProviderError::Missing) if !offered => Err(missing()),
+            Err(_) => Err(error(ErrorKind::ProviderFailed, "object read failed")),
+        }
+    }
+
+    unsafe fn finish(
+        mut self,
+        target: Target,
+        export: &str,
+        inputs: &[LinkInput<'_>],
+        byte_fold: bool,
+    ) -> crate::Result<Artifact> {
+        validate_export(export, 0)?;
+        if inputs.is_empty() {
+            return Err(Diagnostic::unsupported("missing entry object in link plan"));
+        }
+        // Finish reads before taking the native driver lock. The borrowed and
+        // collected buffers stay live while LLVM validates them and LLD links.
+        let data = inputs
+            .iter()
+            .map(|input| match input.bytes {
+                Some(bytes) => Ok(Cow::Borrowed(bytes)),
+                None => self.load(input.key).map(Cow::Owned),
+            })
+            .collect::<crate::Result<Vec<_>>>()?;
+        let objects: Vec<_> = data
+            .iter()
+            .map(|bytes| ObjectBuffer {
+                data: bytes.as_ptr(),
+                size: bytes.len(),
+            })
+            .collect();
+        let mut failed = inputs.len();
+        // All names and buffers live until this synchronous call returns.
+        collect(self.output_bytes, |context| unsafe {
+            sigmal_link_objects(
+                target == Target::Wasm32,
+                byte_fold,
+                objects.as_ptr(),
+                objects.len(),
+                export.as_ptr(),
+                export.len(),
+                &mut failed,
+                context,
+                receive,
+                allocate,
+            )
+        })
+        .map_err(|message| Diagnostic {
+            unit: inputs.get(failed).map(|input| input.key.into()),
+            ..backend_error(message)
+        })
+    }
 }
 
 #[derive(Default)]
@@ -140,11 +265,22 @@ struct Output {
     image: Artifact,
     reply: Vec<u8>,
     reply_failed: bool,
+    output_bytes: usize,
+    oversized: bool,
 }
 
-fn run_backend(run: impl FnOnce(*mut c_void) -> bool) -> Result<Output, String> {
-    let mut output = Output::default();
+fn run_backend(
+    output_bytes: usize,
+    run: impl FnOnce(*mut c_void) -> bool,
+) -> Result<Output, String> {
+    let mut output = Output {
+        output_bytes,
+        ..Output::default()
+    };
     let success = run((&raw mut output).cast());
+    if output.oversized {
+        return Err("linked image exceeds output byte limit".into());
+    }
     if output.reply_failed {
         return Err("cannot allocate backend reply".into());
     }
@@ -159,8 +295,8 @@ fn run_backend(run: impl FnOnce(*mut c_void) -> bool) -> Result<Output, String> 
     }
 }
 
-fn collect(run: impl FnOnce(*mut c_void) -> bool) -> Result<Artifact, String> {
-    let output = run_backend(run)?;
+fn collect(output_bytes: usize, run: impl FnOnce(*mut c_void) -> bool) -> Result<Artifact, String> {
+    let output = run_backend(output_bytes, run)?;
     if output.image.as_bytes().is_empty() || !output.reply.is_empty() {
         return Err("backend returned no complete link image".into());
     }
@@ -170,7 +306,12 @@ fn collect(run: impl FnOnce(*mut c_void) -> bool) -> Result<Artifact, String> {
 // A byte vector may start at an odd address. Lend LLD an aligned range
 // inside it and retain the original base for the allocator.
 unsafe extern "C" fn allocate(context: *mut c_void, size: usize, align: usize) -> *mut u8 {
-    let image = unsafe { &mut (*context.cast::<Output>()).image };
+    let output = unsafe { &mut *context.cast::<Output>() };
+    if size > output.output_bytes {
+        output.oversized = true;
+        return core::ptr::null_mut();
+    }
+    let image = &mut output.image;
     if !image.storage.is_empty() || size == 0 || !align.is_power_of_two() {
         return core::ptr::null_mut();
     }
@@ -220,12 +361,12 @@ mod tests {
 
     #[test]
     fn an_incomplete_link_cannot_publish_its_image() {
-        let wrong_kind = collect(|ctx| unsafe { receive(ctx, b"x".as_ptr(), 1) });
+        let wrong_kind = collect(usize::MAX, |ctx| unsafe { receive(ctx, b"x".as_ptr(), 1) });
         assert_eq!(
             wrong_kind.unwrap_err(),
             "backend returned no complete link image"
         );
-        let error = collect(|ctx| unsafe {
+        let error = collect(usize::MAX, |ctx| unsafe {
             for (n, align) in [(0, 1), (1, 0), (1, 3), (usize::MAX, 2)] {
                 assert!(allocate(ctx, n, align).is_null());
             }
@@ -269,12 +410,14 @@ mod tests {
                     )
                 }
             };
-            let error =
-                collect(|ctx| link(ctx, receive as Receive, no_buffer as Allocate)).unwrap_err();
+            let error = collect(usize::MAX, |ctx| {
+                link(ctx, receive as Receive, no_buffer as Allocate)
+            })
+            .unwrap_err();
             assert!(error.contains("cannot allocate link output"), "{error}");
 
             let mut address = core::ptr::null();
-            let artifact = collect(|ctx| {
+            let artifact = collect(usize::MAX, |ctx| {
                 let ok = link(ctx, no_copy, allocate);
                 address = unsafe { &*ctx.cast::<Output>() }.image.as_bytes().as_ptr();
                 ok

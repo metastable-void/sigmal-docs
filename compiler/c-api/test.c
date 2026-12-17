@@ -212,6 +212,15 @@ static void test_delivery(int32_t operation, int32_t target) {
     obs.nested = &req;
     assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
     assert(obs.errors == 3 && obs.offers == 2);
+    sigmal_link_options options = {0};
+    options.output_bytes = length - 1;
+    assert(sigmal_link_into(&req, NULL, options, output) == SIGMAL_REQUEST_FAILED);
+    assert(obs.errors == 4 && obs.offers == 2);
+    if (operation == SIGMAL_LINK || operation == SIGMAL_BYTES_LINK) {
+        options.output_bytes++;
+        assert(sigmal_link_into(&req, NULL, options, output) == SIGMAL_OK);
+        assert(obs.errors == 4 && obs.offers == 3);
+    }
     assert(sigmal_artifact_view(first, &fresh) == ptr && fresh == length);
     sigmal_artifact_release(first);
 }
@@ -303,8 +312,90 @@ static void test_scalars(int32_t operation, int32_t target) {
     output.accept = accept_artifact;
     assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_OK);
     assert(obs.offers == 1 && row.reads == 3 && obs.errors == 9);
+    if (operation == SIGMAL_LINK) {
+        sigmal_link_options opts = {0};
+        opts.signature = signature;
+        opts.output_bytes = obs.expected.len;
+        assert(sigmal_link_into(&request, &resolver, opts, output) == SIGMAL_OK);
+        assert(obs.offers == 2 && row.reads == 4 && obs.errors == 9);
+    }
     sigmal_artifact_release(slot);
 }
+
+#ifdef TEST_LLVM
+static sigmal_status read_object(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
+    struct row *row = ctx;
+    assert(key.len == row->key.len && !memcmp(key.ptr, row->key.ptr, key.len));
+    row->reads++;
+    /* Deliberately ignore refusal. A provider cannot turn it into success. */
+    (void)offer(sink, row->source);
+    return row->status;
+}
+
+static void test_streamed_link(int32_t target) {
+    sigmal_request req = {0};
+    req.target = target;
+    req.operation = SIGMAL_OBJECT;
+    req.source = B("x : .machine.U32 = 42; x");
+    req.export_name = B("other");
+    sigmal_artifact *object = NULL;
+    struct observed obs = {0};
+    sigmal_delivery output = {&object, NULL, report, &obs};
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    sigmal_bytes bytes;
+    bytes.ptr = sigmal_artifact_view(object, &bytes.len);
+
+    struct row unit = {SIGMAL_LOOKUP_TEXT, B("code"),
+        B("&{ U32; } = .machine; \\ (R : $ { 0 }) (done : U32 -> R) "
+          "(ops : &{ other : (U32 -> R) -> R; }) -> R = ops.other done"), 0, 0, 0};
+    sigmal_resolver resolver = {B("root"), lookup, &unit};
+    sigmal_object input = {B("@key\0v1"), NULL};
+    struct row row = {0, input.key, bytes, 0, SIGMAL_OK, 0};
+    sigmal_binding binding = {B("other"), SIGMAL_CALL_U32, 0};
+    sigmal_link_options opts = {0};
+    opts.read_object = read_object;
+    opts.ctx = &row;
+    opts.provider_bytes = bytes.len;
+    opts.output_bytes = SIZE_MAX;
+    opts.bindings = &binding;
+    opts.binding_count = 1;
+    req.operation = SIGMAL_LINK;
+    req.source = B(".code");
+    req.export_name = B("answer");
+    req.objects = &input;
+    req.object_count = 1;
+    sigmal_artifact *image = NULL;
+    output.out = &image;
+    opts.signature = B("\0");
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_REQUEST_FAILED);
+    assert(!unit.reads && !row.reads && !image);
+    opts.signature = (sigmal_bytes){0};
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_OK);
+    assert(unit.reads == 1 && row.reads == 1 && image);
+    obs.expected.ptr = sigmal_artifact_view(image, &obs.expected.len);
+    output.out = NULL;
+    output.accept = accept_artifact;
+    opts.output_bytes = obs.expected.len;
+    opts.provider_bytes--;
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_REQUEST_FAILED);
+    opts.provider_bytes++;
+    row.status = SIGMAL_INPUT_MISSING;
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_PROVIDER_FAILED);
+    row.status = SIGMAL_OK;
+    row.source = (sigmal_bytes){NULL, 3};
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_PROVIDER_FAILED);
+    row.source = bytes;
+    assert(!obs.offers && obs.errors == 4 && row.reads == 4);
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_OK);
+    assert(obs.offers == 1 && obs.errors == 4 && row.reads == 5);
+    input.contents = &bytes;
+    opts.provider_bytes = 0;
+    assert(sigmal_link_into(&req, &resolver, opts, output) == SIGMAL_OK);
+    assert(obs.offers == 2 && row.reads == 5);
+    sigmal_artifact_release(image);
+    sigmal_artifact_release(object);
+}
+#endif
 
 int main(void) {
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
@@ -313,6 +404,7 @@ int main(void) {
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
 #ifdef TEST_LLVM
     for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+        test_streamed_link(target);
         test_scalars(SIGMAL_OBJECT, target);
         test_scalars(SIGMAL_LINK, target);
         test_delivery(SIGMAL_OBJECT, target);

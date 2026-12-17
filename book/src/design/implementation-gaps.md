@@ -470,7 +470,7 @@ The compiler [shares a continuation](running-compiler.md#sharing-a-continuation-
 
 The reference compiler supports [owned and borrowed results](running-compiler.md#keeping-or-borrowing-an-artifact) in Rust and C. The guest checks failed handle, object and link allocations, a declined delivery and a successful retry. Releasing a later result preserves the first. Both the guest and hosted tests start a nested build from the receiver.
 
-Remaining work includes on-demand reads of linker inputs, caller-selected output limits, per-port recovery after a [terminal backend failure](compiler-library.md#when-the-linker-can-run-again) and measurements on larger inputs.
+The Rust and C interfaces can [read relocatable objects on demand](running-compiler.md#reading-objects-on-demand) and [limit the linked image](running-compiler.md#limiting-the-linked-image). The QEMU test checks that the compiler refuses an oversized image before allocating it. The provider supplies the objects listed in the plan. The compiler still needs support for inputs discovered while linking, such as external archive members and optional companion lists. Other open work includes per-port recovery after a [terminal backend failure](compiler-library.md#when-the-linker-can-run-again) and measurements on larger inputs.
 
 ## Conformance and scope
 

@@ -2,7 +2,7 @@
 use super::{Bytes, bytes, c_void, read};
 use sigmal::{Lookup, ProviderError, ProviderResult};
 
-type Offer = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
+pub(super) type Offer = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
 type Provider = unsafe extern "C" fn(*mut c_void, i32, Bytes, usize, Offer, *mut c_void) -> i32;
 
 #[repr(C)]
@@ -49,11 +49,20 @@ pub(super) unsafe fn fetch(
         Lookup::Local { producer, offset } => (3, producer.unwrap_or("").as_bytes(), offset),
         Lookup::Read(id) => (4, id.as_bytes(), 0),
     };
+    supply(append, |offer, sink| unsafe {
+        lookup(ctx, kind, bytes(key), offset, offer, sink)
+    })
+}
+
+pub(super) fn supply(
+    append: &mut dyn FnMut(&[u8]) -> ProviderResult,
+    send: impl FnOnce(Offer, *mut c_void) -> i32,
+) -> ProviderResult {
     let mut sink = Sink {
         append,
         invalid: false,
     };
-    let status = unsafe { lookup(ctx, kind, bytes(key), offset, offer, (&raw mut sink).cast()) };
+    let status = send(offer, (&raw mut sink).cast());
     match (status, sink.invalid) {
         (0, false) => Ok(()),
         (3, false) => Err(ProviderError::Missing),

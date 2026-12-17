@@ -319,6 +319,53 @@ int check_output_failure(int32_t target, const sigmal_bytes *entry, const sigmal
     return expect_allocation_failure(&request, TEXT("cannot allocate link output"));
 }
 
+struct object_row {
+    sigmal_bytes object;
+    sigmal_status status;
+    int reads;
+};
+
+static sigmal_status read_provider(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
+    struct object_row *row = ctx;
+    if (key.len != 8 || memcmp(key.ptr, "provider", 8)) return SIGMAL_INPUT_MISSING;
+    row->reads++;
+    uint8_t chunk[17];
+    for (size_t pos = 0; pos < row->object.len;) {
+        size_t n = row->object.len - pos;
+        if (n > sizeof chunk) n = sizeof chunk;
+        memcpy(chunk, row->object.ptr + pos, n);
+        if (offer(sink, (sigmal_bytes){chunk, n})) return SIGMAL_PROVIDER_FAILED;
+        pos += n;
+    }
+    return row->status;
+}
+
+static int stream_object(const sigmal_request *request, sigmal_bytes object, sigmal_bytes image) {
+    struct object_row row = {object, SIGMAL_PROVIDER_FAILED, 0};
+    sigmal_link_options options = {0};
+    options.read_object = read_provider;
+    options.ctx = &row;
+    options.provider_bytes = object.len;
+    options.output_bytes = image.len;
+    sigmal_artifact *owner = NULL;
+    struct link_check test = {TEXT("object read failed"), SIGMAL_PROVIDER_FAILED, 0, 0};
+    sigmal_delivery delivery = {&owner, NULL, check_link, &test};
+    int ok = 0;
+    if (sigmal_link_into(request, NULL, options, delivery) != SIGMAL_PROVIDER_FAILED ||
+        owner || test.calls != 1 || !test.passed) goto done;
+    row.status = SIGMAL_OK;
+    test = (struct link_check){TEXT("output byte limit"), SIGMAL_REQUEST_FAILED, 0, 0};
+    options.output_bytes--;
+    if (sigmal_link_into(request, NULL, options, delivery) != SIGMAL_REQUEST_FAILED ||
+        owner || test.calls != 1 || !test.passed) goto done;
+    options.output_bytes++;
+    ok = sigmal_link_into(request, NULL, options, delivery) == SIGMAL_OK &&
+         same_view(owner, image) && test.calls == 1 && row.reads == 3;
+done:
+    sigmal_artifact_release(owner);
+    return ok;
+}
+
 int check_external(int32_t target, const sigmal_bytes *cases, void (*refuse)(void)) {
     enum { SOURCE, ENTRY, GOOD, UNRELATED, IMAGE };
     sigmal_request request = entry_request(target, cases[SOURCE]);
@@ -346,6 +393,8 @@ int check_external(int32_t target, const sigmal_bytes *cases, void (*refuse)(voi
     request.object_count = 2;
     if (!expect(&request, SIGMAL_OK, cases[IMAGE]))
         return 0;
+    inputs[1].contents = NULL;
+    if (!stream_object(&request, cases[GOOD], cases[IMAGE])) return 0;
     return keep_artifacts(target, cases[SOURCE], cases[ENTRY], cases[GOOD], cases[IMAGE], refuse);
 }
 

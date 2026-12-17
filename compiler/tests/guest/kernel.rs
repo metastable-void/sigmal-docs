@@ -11,7 +11,8 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
 use sigmal::{
-    Compiler, Export, LinkInput, Lookup, Operation, ProviderError, Scalar, Target, link_objects,
+    Compiler, Export, LinkInput, LinkOptions, Lookup, Operation, ProviderError, Scalar, Target,
+    link_objects,
 };
 
 #[repr(C)]
@@ -451,6 +452,44 @@ fn external(compiler: &Compiler, target: Target, tag: i32) {
         unsafe { link_objects(target, "answer", &saved) }.unwrap()
     );
 
+    // An undersized link budget must stop the request before Rust tries
+    // to reserve the output image, even on a deliberately unaligned heap.
+    let before = LIVE_ALLOCATIONS.load(Relaxed);
+    REFUSE_SIZE.store(image.len() + 15, Relaxed);
+    let short = LinkOptions {
+        output_bytes: image.len() - 1,
+        ..Default::default()
+    };
+    let error = unsafe { short.link_objects(target, "answer", &saved) }.unwrap_err();
+    assert_eq!(REFUSE_SIZE.swap(0, Relaxed), image.len() + 15);
+    assert_eq!(error.kind, sigmal::ErrorKind::Backend);
+    assert!(error.message.contains("output byte limit"));
+    drop(error);
+    let mut read = |key: &str, offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+        assert_eq!(key, "provider");
+        for chunk in good.chunks(11) {
+            offer(chunk)?;
+        }
+        Ok(())
+    };
+    let opts = LinkOptions {
+        provider: Some(&mut read),
+        provider_bytes: good.len(),
+        output_bytes: image.len(),
+    };
+    let plan = [
+        saved[0],
+        LinkInput {
+            key: "provider",
+            bytes: None,
+        },
+    ];
+    // Both objects were emitted in the guest for this target.
+    let retry = unsafe { opts.link_objects(target, "answer", &plan) }.unwrap();
+    assert_eq!(retry.as_bytes(), image);
+    drop(retry);
+    assert_eq!(LIVE_ALLOCATIONS.load(Relaxed), before);
+
     let cases = [source.as_slice(), &entry, &good, &unrelated, image].map(|b| Bytes {
         ptr: b.as_ptr(),
         len: b.len(),
@@ -823,6 +862,10 @@ pub extern "C" fn main() -> i32 {
     write(
         0xe9,
         b"Native sampleOr preserved binary64 payloads from both arguments\n",
+    );
+    write(
+        0xe9,
+        b"Rust and C linked streamed objects at the exact byte limit\n",
     );
     write(0xe9, b"Rust and C agree on Wasm and ELF\n");
     0

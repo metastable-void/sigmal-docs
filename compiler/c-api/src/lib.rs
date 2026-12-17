@@ -136,6 +136,7 @@ unsafe fn run(
     request: Request,
     bindings: Option<(Bindings, usize)>,
     resolver: Option<*const Resolver>,
+    options: Option<artifact::LinkOptions>,
 ) -> Result<Artifact, Failure> {
     let Request {
         source,
@@ -257,6 +258,28 @@ unsafe fn run(
     #[cfg(feature = "llvm")]
     let mut inputs = Vec::new();
     #[cfg(feature = "llvm")]
+    let mut provide = options.and_then(|opts| {
+        let read_object = opts.read_object?;
+        Some(
+            move |key: &str, append: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
+                resolver::supply(append, |offer, sink| unsafe {
+                    read_object(opts.ctx, bytes(key.as_bytes()), offer, sink)
+                })
+            },
+        )
+    });
+    #[cfg(feature = "llvm")]
+    let link = match options {
+        None => sigmal::LinkOptions::default(),
+        Some(opts) => sigmal::LinkOptions {
+            provider: provide
+                .as_mut()
+                .map(|p| p as &mut sigmal::ObjectProvider<'_>),
+            provider_bytes: opts.provider_bytes,
+            output_bytes: opts.output_bytes,
+        },
+    };
+    #[cfg(feature = "llvm")]
     if matches!(operation, 3 | 4) {
         for object in unsafe { table(objects, object_count)? } {
             let key = unsafe { text(object.key)? };
@@ -270,12 +293,12 @@ unsafe fn run(
             inputs.push(sigmal::LinkInput { key, bytes });
         }
         if operation == 4 {
-            return unsafe { Artifact::link_objects(target, binding.name, &inputs) }.map_err(diag);
+            return unsafe { link.link_objects(target, binding.name, &inputs) }.map_err(diag);
         }
     }
     #[cfg(not(feature = "llvm"))]
     {
-        let _ = objects;
+        let _ = (objects, options);
         if operation == 4 {
             return Err(invalid("this output requires the llvm feature"));
         }
@@ -328,16 +351,14 @@ unsafe fn run(
                 .map(Artifact::from)
                 .map_err(diag)
         } else if operation == BYTES_LINK {
-            binding
-                .link_byte_fold_artifact(&checked, target)
-                .map_err(diag)
+            link.link_byte_fold(binding, &checked, target).map_err(diag)
         } else if operation == 2 {
             entry
                 .object(&checked, target)
                 .map(Artifact::from)
                 .map_err(diag)
         } else {
-            unsafe { entry.link_artifact(&checked, target, &inputs) }.map_err(diag)
+            unsafe { link.link(&entry, &checked, target, &inputs) }.map_err(diag)
         }
     }
 }
@@ -464,7 +485,7 @@ unsafe fn build(
     let Some(receiver) = receiver else { return 5 };
     unsafe {
         execute(request, receiver, ctx, |request| {
-            let output = run(request, bindings, resolver)?;
+            let output = run(request, bindings, resolver, None)?;
             receiver(
                 ctx,
                 0,

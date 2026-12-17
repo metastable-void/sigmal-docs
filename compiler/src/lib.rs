@@ -11,7 +11,7 @@ use kernel::{Item, Kernel};
 #[cfg(feature = "llvm")]
 mod backend;
 #[cfg(feature = "llvm")]
-pub use backend::{LinkInput, link_objects};
+pub use backend::{LinkInput, LinkOptions, ObjectProvider, link_objects};
 
 mod check;
 mod emit;
@@ -345,13 +345,7 @@ impl<'a> Export<'a> {
     /// Keep the fold in the buffer LLD wrote.
     #[cfg(feature = "llvm")]
     pub fn link_byte_fold_artifact(self, unit: &Checked, target: Target) -> Result<Artifact> {
-        let obj = self.byte_fold_object(unit, target)?;
-        let input = LinkInput {
-            key: "sigmal.o",
-            bytes: Some(&obj),
-        };
-        // The sole input is the fold object emitted above.
-        unsafe { backend::link(target, self.name, &[input], true) }
+        LinkOptions::default().link_byte_fold(self, unit, target)
     }
 
     /// Declare every argument and the result of a pure scalar entry.
@@ -505,14 +499,7 @@ impl BoundExport<'_> {
         target: Target,
         dependencies: &[LinkInput<'_>],
     ) -> Result<Artifact> {
-        let obj = self.object(unit, target)?;
-        let mut inputs = Vec::with_capacity(1 + dependencies.len());
-        inputs.push(LinkInput {
-            key: "sigmal.o",
-            bytes: Some(&obj),
-        });
-        inputs.extend_from_slice(dependencies);
-        unsafe { Artifact::link_objects(target, self.export.name, &inputs) }
+        unsafe { LinkOptions::default().link(self, unit, target, dependencies) }
     }
 }
 
