@@ -142,7 +142,7 @@ impl Checker<'_> {
                 } else {
                     let item = self.term(tail, &mut local, None, depth)?;
                     if matches!(tail.kind, Form::Var(_))
-                        && local.transported.contains_key(&item.value)
+                        && self.carried_path(&local, item.value)?.is_some()
                     {
                         // A later initializer determines whether this name
                         // needs its original value or the arm's binder.
@@ -458,8 +458,8 @@ impl<'a> Call<'a> {
                     // An open domain can still take its index from the
                     // original local, without specializing the arm binder.
                     let scope = self.scopes.get(p.scope).unwrap_or(env);
-                    let item = if matches!(p.source.kind, Form::Var(_))
-                        && scope.transported.contains_key(&item.value)
+                    let item = if matches!(p.source.kind, Form::Var(_) | Form::Project(..))
+                        && !scope.transported.is_empty()
                         && !self.open(c.kernel, domain)?
                     {
                         c.local_at(scope, item, Some(domain))?

@@ -90,7 +90,7 @@ impl Checker<'_> {
         let evidence = k.specialize(relation, &[y, x], 0)?;
         let smaller = k.replace(result, x, y, 0)?;
         let callback = k.products(&[(y, domain), (edge, evidence)], smaller)?;
-        let down = env.fresh_binder(k, callback)?;
+        let down = env.fresh_binder(k, callback, None)?;
         env.names.insert(
             name,
             Item {

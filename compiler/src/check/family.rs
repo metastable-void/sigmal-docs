@@ -157,8 +157,8 @@ impl Checker<'_> {
         let mut sort = expected.unwrap_or(TYPE);
         if let Form::Lambda(parameters, result, body) = &e.kind {
             for (param, domain) in parameters {
-                let (ty, _) = self.type_of(domain, &mut scope, depth)?;
-                let var = scope.fresh_binder(self.kernel, ty)?;
+                let (ty, level) = self.type_of(domain, &mut scope, depth)?;
+                let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
                 let name = self.binder(param, &mut scope, depth)?;
                 if let Some(key) = &name {
                     scope.names.insert(key.clone(), Item { value: var, ty });
@@ -192,7 +192,7 @@ impl Checker<'_> {
                 }
             }
             let sym = self.kernel.key_profile()?.sym;
-            let var = scope.fresh_binder(self.kernel, sym)?;
+            let var = scope.fresh_binder(self.kernel, sym, Some(ZERO))?;
             binders.insert(0, (var, sym));
             names.insert(0, None);
             let ty = self.kernel.put(Node::Pi {
@@ -226,10 +226,13 @@ impl Checker<'_> {
         if let Some(key) = name
             && !names.iter().flatten().any(|param| param == key)
         {
-            scope.binders.push(Binder::Checked(Item {
-                value: self_var,
-                ty: head_type,
-            }));
+            scope.binders.push(Binder::Checked(
+                Item {
+                    value: self_var,
+                    ty: head_type,
+                },
+                None,
+            ));
             scope.names.insert(
                 key.clone(),
                 Item {
@@ -316,7 +319,7 @@ impl Checker<'_> {
                     "stored field exceeds the family universe",
                 ));
             }
-            let var = scope.fresh_binder(self.kernel, ty)?;
+            let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
             if let Some(key) = self.binder(name, &mut scope, depth)? {
                 scope.names.insert(key, Item { value: var, ty });
             }

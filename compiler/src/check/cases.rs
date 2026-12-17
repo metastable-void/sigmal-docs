@@ -420,7 +420,7 @@ impl Checker<'_> {
                     "expected a function-valued recursive answer",
                 ));
             };
-            let value = scope.fresh_binder(self.kernel, domain)?;
+            let value = scope.fresh_binder(self.kernel, domain, None)?;
             names.insert(old, Item { value, ty: domain });
             args.push((value, domain));
             target = self.kernel.replace(result, var, value, 0)?;
@@ -502,7 +502,7 @@ impl Checker<'_> {
                         },
                         0,
                     )?;
-                    let var = scope.fresh_binder(self.kernel, ty)?;
+                    let var = scope.fresh_binder(self.kernel, ty, None)?;
                     answers.push(Hypothesis {
                         root,
                         children,

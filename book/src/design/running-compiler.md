@@ -404,7 +404,40 @@ target/release/sigmalc ir sum 2 \
 
 The generated function contains just the same addition as `.machine.wrapAdd`. Change `zero 2 nil` to `zero 1 nil` in the header. The compiler now rejects `payload` at the call to `.carry`, since the header requests one word and the client supplies two.
 
-The prototype infers these arguments for indexed families with fixed parameters. If the match also needs to carry a local record whose field types depend on the changing index, write the motive explicitly.
+### Carrying a record through a match
+
+The [packet example](../examples/repack.sigmal) takes a record whose header has type `F m`. The type of its payload, `G m packet.header`, depends on the index and the header. A proof that `n` equals `m` lets the function return both fields at index `n`.
+
+```sigmal
+{{#include ../examples/repack.sigmal}}
+```
+
+The compiler infers a motive that takes the whole record as one argument. In this expansion, the `Refl` arm receives `r : Packet n`. Once it selects `r.header` for `first`, the second field must have type `G n r.header`. The field `r.payload` fits. A payload from another packet may depend on a different header.
+
+```sigmal
+{
+    Pair = &{ first : F n; second : G n first; };
+    Packet = \ (i : I) -> $ { 0 } = &{ header : F i; payload : G i header; };
+    P = \ (i : I) (_ : Eq I n i) -> $ { 0 } = Packet i -> Pair;
+    read = ^ p : P {
+        Refl => \ (r : Packet n) -> Pair = &{ first = r.header; second = r.payload; };
+    };
+    read packet
+}
+```
+
+Both forms produce the same proof bytes. Run the following command to check them against the [function type](../examples/repack-claim.sigmal).
+
+```sh
+target/release/sigmalc prove < book/src/examples/repack.sigmal |
+    target/release/sigmalc replay book/src/examples/repack-claim.sigmal
+```
+
+Suppose the header has a fixed type `A` at every index. The checker tries `packet.header` first because it already has the right type. But the arm has no proof that `packet.header` equals `r.header`, so `r.payload` may fail to check. In that case the checker tries taking both fields from `r`. It can follow aliases and accept either field order. This second pass applies only to selections from one record with literal field names. It skips calls and computed keys.
+
+For a [nominal record](#checking-nominal-structs-and-enums), the checker follows the usual projection through `Wrap`. A match that replaces a field or returns another record cannot stand in for that projection. A proof that refers to a local brand still needs a verified site table before the prototype can export it.
+
+For an explicitly typed parameter, the compiler uses the universe it checked at the binder. For example, `F m`, `F m -> F m` and a record containing both can travel through the match when `F : I -> $ { u }` and `u` stays fixed. For `F : \ (i : Nat) -> $ { i }`, the type `F i` changes universe with `i`, so the compiler cannot infer this step. The motive must have one universe for all indices.
 
 ## Checking lengths and universe levels
 
@@ -622,6 +655,13 @@ target/release/sigmalc ir lookupWord 3 < book/src/examples/vector-lookup-word.si
 
 The generated function compares the flag with zero and selects one word. The vector, position constructors and equality proofs all disappear. The Wasm and x86-64 tests call the function with flags `0`, `1` and `4294967295`.
 
+The [record version](../examples/repack-lookup.sigmal) passes the vector and the position through the [generic record function](#carrying-a-record-through-a-match). Its header is a vector of length `n` and its payload is a `Fin n`. Replace `payload = i;` with `payload = Fin.First 2;` to see the checker reject a position at bound three for a vector of length two.
+
+```sh
+target/release/sigmalc ir lookupWord 3 --unit repack=book/src/examples/repack.sigmal \
+    < book/src/examples/repack-lookup.sigmal
+```
+
 ### Inferring a length chosen at runtime
 
 The same word selection can start with a list. A zero flag builds a one-element list. Any other flag builds an empty list. The caller converts it to a vector and back, then asks for the first element or supplies a fallback.
@@ -636,7 +676,7 @@ The checker knows `v : Vec U32 (list.length U32 xs)` before it knows the flag. I
 target/release/sigmalc ir lookupWord 3 < book/src/examples/list-choice.sigmal
 ```
 
-The generated code still has one comparison and one selection. The [QEMU test](#booting-a-rust-kernel-in-qemu) checks that this version and the vector lookup produce identical linked bytes for each enabled target.
+The generated code still has one comparison and one selection. The [QEMU test](#booting-a-rust-kernel-in-qemu) checks that list selection, direct vector lookup and the record version produce identical linked bytes for each enabled target.
 
 ### Checking a position before lookup
 
@@ -2554,7 +2594,7 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel exports the [identity proof](#exporting-a-proof-from-source), the [predecessor proof](#checking-predecessor-without-a-recursive-call) and the [list copy function](#exporting-a-local-family) through both Rust and C. It exports the [function that carries a vector of length `f m`](#carrying-a-vector-with-a-computed-length) and the [header and payload function](#when-the-second-length-depends-on-the-first-vector) before the caller supplies either length calculation. For each example it compares the bytes and replays the package against a separate claim. It also evaluates the [payload sum](../examples/dependent-lengths-client.sigmal) on `17` and `25` and checks that its object bytes match direct addition on each enabled target.
+The kernel exports the [identity proof](#exporting-a-proof-from-source), the [predecessor proof](#checking-predecessor-without-a-recursive-call) and the [list copy function](#exporting-a-local-family) through both Rust and C. It exports the [function that carries a vector of length `f m`](#carrying-a-vector-with-a-computed-length) and the [header and payload function](#when-the-second-length-depends-on-the-first-vector) before the caller supplies either length calculation. It also exports the [record function](#carrying-a-record-through-a-match) while the index type and both field types are still abstract. For each example it compares the bytes and replays the package against a separate claim. It also evaluates the [payload sum](../examples/dependent-lengths-client.sigmal) on `17` and `25` and checks that its object bytes match direct addition on each enabled target.
 
 The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
@@ -2708,4 +2748,4 @@ When embedding the checker, account for temporary allocations as well as the ret
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. To [distinguish two byte strings](core/indexed-elimination.md#comparing-indices-through-a-record-field), the checker can follow a record field inside a constructor payload. It can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. [Long successor prefixes](#proving-a-lower-bound-from-an-open-expression) consume steps and nodes. The checker can handle thousands of predecessors without a nested call for each one. For `Nat`, the [induction proof](core/indexed-elimination.md#when-a-number-would-equal-its-own-successor) covers a term and any fixed positive number of successors of that same term. For other small inductive types, the checker can [follow a path through recursive fields](core/indexed-elimination.md#when-a-tree-would-contain-itself) and reduce the contradiction to the same induction. It stops at function fields and still needs help with comparisons that require transporting a field to a different type.
 
-Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a length computed from another vector](#when-the-second-length-depends-on-the-first-vector). The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+Local symbols keep their identity across calls and imports within one request. Reusing a checked interface across revisions still needs verified local site identities. A `#@` key must currently be independent of the family’s own parameters and indices. The prototype still lacks the full standard library, ownership checking, general effect execution and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a length computed from another vector](#when-the-second-length-depends-on-the-first-vector). A [record can travel as one argument](#carrying-a-record-through-a-match) so its projected fields stay related. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

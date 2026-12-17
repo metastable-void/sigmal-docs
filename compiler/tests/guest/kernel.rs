@@ -112,6 +112,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ("carry", example!("dependent-lengths")),
         ("packetSum", example!("dependent-lengths-client")),
         ("lookupWord", example!("vector-lookup-word")),
+        ("repack", example!("repack")),
+        ("repacked", example!("repack-lookup")),
         ("laws", example!("vector-lookup-proof")),
         ("entries", example!("indexed-entry")),
         ("stack", example!("typed-stack")),
@@ -218,6 +220,10 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             example!("dependent-lengths").as_slice(),
             example!("dependent-lengths-claim").as_slice(),
         ),
+        (
+            example!("repack").as_slice(),
+            example!("repack-claim").as_slice(),
+        ),
     ] {
         let generated = compiler
             .check(source)
@@ -232,7 +238,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     }
     write(
         0xe9,
-        b"Rust and C replayed identity, list, predecessor and both vector length proofs\n",
+        b"Rust and C replayed identity, list, predecessor, vector and record proofs\n",
     );
     let client = include_bytes!("../../../book/src/examples/identity-client.cbor");
     let library = include_bytes!("../../../book/src/examples/identity-library.cbor");
@@ -401,15 +407,18 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     }
     let pick = compiler.check(example!("list-choice")).unwrap();
     let lookup = compiler.check(b".lookupWord").unwrap();
+    let repacked = compiler.check(b".repacked").unwrap();
     for target in [Target::Wasm32, Target::X86_64] {
         if target.require_backend().is_ok() {
-            assert_eq!(
-                pick.link("lookupWord", 3, target).unwrap(),
-                lookup.link("lookupWord", 3, target).unwrap()
-            );
+            let direct = lookup.link("lookupWord", 3, target).unwrap();
+            assert_eq!(pick.link("lookupWord", 3, target).unwrap(), direct);
+            assert_eq!(repacked.link("lookupWord", 3, target).unwrap(), direct);
         }
     }
-    write(0xe9, b"Runtime list selection matched vector lookup\n");
+    write(
+        0xe9,
+        b"List and repacked record selections matched vector lookup\n",
+    );
     compiler.check(example!("byte-string-proof")).unwrap();
     assert_eq!(
         compiler.check(example!("byte-tag")).unwrap().as_nat(),
@@ -467,14 +476,14 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             &read_at.link("readWordAt", 4, Target::Wasm32).unwrap(),
         );
     }
-    assert_eq!(
-        compiler.check(b".lookupWord 0 17 42").unwrap().as_u32(),
-        Some(17)
-    );
-    assert_eq!(
-        compiler.check(b".lookupWord 1 17 42").unwrap().as_u32(),
-        Some(42)
-    );
+    for (call, want) in [
+        (&b".lookupWord 0 17 42"[..], 17),
+        (b".lookupWord 1 17 42", 42),
+        (b".repacked 0 17 42", 17),
+        (b".repacked 1 17 42", 42),
+    ] {
+        assert_eq!(compiler.check(call).unwrap().as_u32(), Some(want));
+    }
     write(
         0xe9,
         b"Bounded vector lookup proved and both positions checked\n",

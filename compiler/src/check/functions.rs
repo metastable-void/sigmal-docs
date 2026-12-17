@@ -108,7 +108,7 @@ impl Checker<'_> {
                 self.source_step(d)?;
             }
             let (ty, level) = self.type_of(dom, &mut scope, d)?;
-            let value = scope.fresh_binder(self.kernel, ty)?;
+            let value = scope.fresh_binder(self.kernel, ty, Some(level))?;
             if let Some(key) = self.binder(name, &mut scope, d)? {
                 scope.names.insert(key, Item { value, ty });
             }
@@ -149,7 +149,7 @@ impl Checker<'_> {
             if name.is_some() && matches!(body.kind, Form::Match(..)) {
                 levels.push(level);
             }
-            let var = scope.fresh_binder(self.kernel, ty)?;
+            let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
             if let Some(key) = self.binder(param, &mut scope, depth)? {
                 if name == Some(&key) {
                     name = None;

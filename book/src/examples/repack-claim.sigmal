@@ -1,0 +1,5 @@
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+
+\ (I : $ { 0 }) (F : I -> $ { 0 }) (G : \ (i : I) -> F i -> $ { 0 })
+  (n : I) (m : I) (packet : &{ header : F m; payload : G m header; })
+  (p : Eq I n m) -> &{ first : F n; second : G n first; }

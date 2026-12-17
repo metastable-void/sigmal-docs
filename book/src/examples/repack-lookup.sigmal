@@ -1,0 +1,15 @@
+&{ Nat; Vec; Fin; lookup; } = .std.core;
+&{ U32; eqWord; } = .machine;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Position = \ (n : Nat) (_ : Vec U32 n) -> $ { 0 } = Fin n;
+
+\ (flag : U32) (x : U32) (y : U32) -> U32 = {
+    xs = Vec.Cons U32 1 x (Vec.Cons U32 0 y (Vec.Nil U32));
+    i = ^ eqWord flag 0 {
+        True => Fin.First 1;
+        False => Fin.Next 1 (Fin.First 0);
+    };
+    pair = .repack Nat (Vec U32) Position 2 2
+        (&{ header = xs; payload = i; }) (Eq.Refl Nat 2);
+    lookup U32 2 pair.first pair.second
+}

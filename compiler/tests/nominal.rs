@@ -379,6 +379,27 @@ fn an_indexed_enum_matches_a_family_with_a_leading_key_parameter() {
 }
 
 #[test]
+fn changing_an_index_preserves_the_record_brand_and_field_choice() {
+    let src = r"Nat = .std.core.Nat;
+        Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+        Box = \ (T : $ { 0 }) -> $ { 0 } = &@{} { data : T; extra : T; };
+        Copy = \ (T : $ { 0 }) -> $ { 0 } = &@{} { data : T; extra : T; };
+        keep = \ (F : Nat -> $ { 0 }) (n : Nat) (m : Nat) (r : Box (F m)) (p : Eq Nat n m)
+                 -> Box (F n) = ^ p { Refl => r; };
+        read = \ (F : Nat -> $ { 0 }) (n : Nat) (m : Nat) (r : Box (F m)) (p : Eq Nat n m)
+                 -> F n = { &{ data = x; } = r; ^ p { Refl => x; } };
+        F = \ (_ : Nat) -> $ { 0 } = Nat;
+        r : Box Nat = &{ data = 17; extra = 25; };
+        p = Eq.Refl Nat 1;
+        first : Eq Nat (read F 1 1 r p) 17 = Eq.Refl Nat 17;
+        second : Eq Nat (keep F 1 1 r p).extra 25 = Eq.Refl Nat 25;
+        second";
+    check(src);
+    reject(&src.replace("-> Box (F n)", "-> Copy (F n)"));
+    reject(&src.replace("data = x;", "extra = x;"));
+}
+
+#[test]
 fn copied_base_profiles_need_explicit_conversions() {
     let mut c = Compiler::new();
     c.add_unit(

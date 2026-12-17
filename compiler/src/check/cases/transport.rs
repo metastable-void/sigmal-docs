@@ -6,6 +6,7 @@ use super::*;
 // to the original xs.
 pub(in crate::check) struct Argument {
     original: Item,
+    level: Option<Id>,
     earlier: Vec<usize>,
     slots: Vec<Id>,
 }
@@ -58,6 +59,49 @@ impl ArmSlot {
 }
 
 impl Checker<'_> {
+    // Follow a neutral field selection back to its binder. A nominal
+    // projection inserts the one-arm Wrap elimination from payload().
+    // An arbitrary match could return a completely different record.
+    pub(in crate::check) fn carried_path<'e>(
+        &mut self,
+        env: &'e Env,
+        mut value: Id,
+    ) -> Result<Option<(&'e ArmSlot, Vec<Symbol>)>> {
+        if env.transported.is_empty() {
+            return Ok(None);
+        }
+        let mut keys = Vec::new();
+        while let Node::Projection(parent, key) = self.kernel.get(value) {
+            keys.push(key.clone());
+            value = *parent;
+            self.kernel.step(0)?;
+            if let Node::Cases { subject, ref elim } = *self.kernel.get(value) {
+                let [arm] = elim.arms.as_slice() else {
+                    return Ok(None);
+                };
+                if elim.recursive
+                    || !matches!(self.kernel.get(*arm), Node::Lam { var, body } if var == body)
+                    || self.wrapper(elim.family)?.is_none()
+                {
+                    return Ok(None);
+                }
+                value = subject;
+            }
+        }
+        Ok(env
+            .transported
+            .get(&value)
+            .map(|slot| (slot.as_ref(), keys)))
+    }
+
+    fn carried_value(&mut self, env: &Env, slot: &ArmSlot, keys: &[Symbol]) -> Result<Item> {
+        let mut bound = slot.resolve(self.kernel, env)?;
+        for key in keys.iter().rev() {
+            bound = self.field(bound, key)?;
+        }
+        Ok(bound)
+    }
+
     pub(in crate::check) fn local_at(
         &mut self,
         env: &Env,
@@ -65,15 +109,69 @@ impl Checker<'_> {
         expected: Option<Id>,
     ) -> Result<Item> {
         if let Some(ty) = expected
-            && let Some(slot) = env.transported.get(&item.value)
+            && !env.transported.is_empty()
             && !self.kernel.equal(ty, item.ty, 0)?
+            && let Some((slot, keys)) = self.carried_path(env, item.value)?
         {
-            let bound = slot.resolve(self.kernel, env)?;
+            let bound = self.carried_value(env, slot, &keys)?;
             if self.kernel.equal(ty, bound.ty, 0)? {
                 return Ok(bound);
             }
         }
         Ok(item)
+    }
+
+    // A header can have the same type at both indices while a payload
+    // depends on the header's value. Try selecting both from one arm
+    // binder. Only recheck plain field paths, never calls or key lookups.
+    pub(in crate::check) fn projected_scope(
+        &mut self,
+        fields: &[(Key, Expr)],
+        env: &Env,
+    ) -> Result<Option<Env>> {
+        let mut paths = BTreeMap::new();
+        let mut root = None;
+        for (label, expr) in fields {
+            if !matches!(label.name, Identity::Text(_)) {
+                return Ok(None);
+            }
+            let mut e = expr;
+            while let Form::Project(base, key) = &e.kind {
+                self.kernel.step(0)?;
+                if !matches!(key.name, Identity::Text(_)) {
+                    return Ok(None);
+                }
+                e = base;
+            }
+            let Form::Var(Key {
+                name: Identity::Text(name),
+                ..
+            }) = &e.kind
+            else {
+                return Ok(None);
+            };
+            let key = Symbol::Text(name.clone());
+            let Some(item) = env.names.get(&key) else {
+                return Ok(None);
+            };
+            let Some((slot, keys)) = self.carried_path(env, item.value)? else {
+                return Ok(None);
+            };
+            if root
+                .replace(slot.value)
+                .is_some_and(|old| old != slot.value)
+            {
+                return Ok(None);
+            }
+            paths.insert(key, (slot, keys));
+        }
+        let mut scope = env.clone();
+        for (name, (slot, keys)) in paths {
+            scope
+                .names
+                .insert(name, self.carried_value(env, slot, &keys)?);
+        }
+        Ok(Some(scope))
     }
 
     pub(super) fn transport_arguments(
@@ -107,7 +205,7 @@ impl Checker<'_> {
         // on an earlier one even when its original name has been shadowed.
         let mut stable = BTreeSet::new();
         let mut carried = BTreeMap::new();
-        'locals: for &item in env.known_binders() {
+        'locals: for (&item, level) in env.known_domains() {
             self.kernel.step(0)?;
             if varies(&item.value) {
                 continue;
@@ -127,31 +225,43 @@ impl Checker<'_> {
                 stable.insert(item.value);
                 continue;
             }
-            if item.value == family.input.value
-                || !matches!(self.kernel.get(item.ty), Node::App(..))
-                || self.kernel.mentions(result, item.value)?
-            {
+            if item.value == family.input.value || self.kernel.mentions(result, item.value)? {
                 continue;
             }
-            let (head, args_ty) = self.kernel.spine(item.ty)?;
-            let Node::Family(def) = self.kernel.get(head) else {
-                continue;
-            };
-            // A family's universe can depend on its uniform parameters.
-            // Only the indices may change inside the motive.
-            for &fixed in core::iter::once(&head).chain(&args_ty[..def.parameters]) {
+            // A motive must live in one universe at every index. Reuse
+            // the universe checked at the binder, even for an abstract
+            // type such as F n or a record with dependent fields.
+            if let Some(level) = level {
                 if !self
                     .kernel
-                    .free_variables(fixed)?
+                    .free_variables(level)?
                     .iter()
                     .all(|v| stable.contains(v))
                 {
-                    continue 'locals;
+                    continue;
+                }
+            } else {
+                // For a pattern variable we can still establish this
+                // from a family head and its uniform parameters.
+                let (head, args_ty) = self.kernel.spine(item.ty)?;
+                let Node::Family(def) = self.kernel.get(head) else {
+                    continue;
+                };
+                for &fixed in core::iter::once(&head).chain(&args_ty[..def.parameters]) {
+                    if !self
+                        .kernel
+                        .free_variables(fixed)?
+                        .iter()
+                        .all(|v| stable.contains(v))
+                    {
+                        continue 'locals;
+                    }
                 }
             }
             carried.insert(item.value, args.len());
             args.push(Argument {
                 original: item,
+                level,
                 earlier,
                 slots: Vec::new(),
             });
@@ -183,6 +293,7 @@ impl Checker<'_> {
             let slot = Rc::new(ArmSlot {
                 value: indices[&arg.original.value],
                 original_ty: arg.original.ty,
+                level: arg.level,
                 indices: Rc::clone(&indices),
                 earlier: arg.earlier.iter().map(|&i| base + i).collect(),
                 checked: OnceCell::new(),

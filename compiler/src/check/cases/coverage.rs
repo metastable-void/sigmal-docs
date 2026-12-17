@@ -436,7 +436,7 @@ impl Coverage {
                     value
                 };
                 let item = Item { value, ty };
-                scope.binders.push(Binder::Checked(item));
+                scope.binders.push(Binder::Checked(item, None));
                 vars.push(item.value);
                 item
             };

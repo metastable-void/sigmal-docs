@@ -693,6 +693,119 @@ fn dependent_vector_fields_can_be_supplied_in_any_order() {
 }
 
 #[test]
+fn projected_fields_keep_their_dependency_on_the_same_record() {
+    let source = include_str!("../../book/src/examples/repack.sigmal");
+    let claim = include_bytes!("../../book/src/examples/repack-claim.sigmal");
+    let package = |s: &str| {
+        Compiler::new()
+            .check(s.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let arm = "^ p { Refl => &{ first = packet.header; second = packet.payload; }; }";
+    let explicit = source.replace(
+        arm,
+        r"{
+        Pair = &{ first : F n; second : G n first; };
+        Packet = \ (i : I) -> $ { 0 } = &{ header : F i; payload : G i header; };
+        P = \ (i : I) (_ : Eq I n i) -> $ { 0 } = Packet i -> Pair;
+        read = ^ p : P {
+            Refl => \ (r : Packet n) -> Pair = &{ first = r.header; second = r.payload; };
+        };
+        read packet
+    }",
+    );
+    assert_ne!(source, explicit);
+    let written = package(&explicit);
+    Compiler::new().replay(&written, claim).unwrap();
+    let reversed = "^ p { Refl => &{ second = packet.payload; first = packet.header; }; }";
+    let alias = r"{
+        &{ header; payload; } = packet;
+        packet = I;
+        ^ p { Refl => &{ first = header; second = payload; }; }
+    }";
+    let default = r"{
+        _ (G m packet.header) = packet.payload;
+        id = \ (T : $ { 0 }) (x : T) -> T = x;
+        ^ p { Refl => &{ first = id _ packet.header; second = id (G n first) _; }; }
+    }";
+    for body in [arm, reversed, alias, default] {
+        let s = source.replace(arm, body);
+        assert_eq!(package(&s), written);
+        let branded = s.replace("packet : &{", "packet : &@{} {");
+        Compiler::new().check(branded.as_bytes()).unwrap();
+    }
+    // The header no longer needs refinement on its own. The payload
+    // must still refer to the very same header selected for first.
+    let fixed_header = |s: &str| {
+        s.replace("(F : I ->", "(F :")
+            .replace("F i", "F")
+            .replace("F m", "F")
+            .replace("F n", "F")
+    };
+    let fixed = package(&fixed_header(&explicit));
+    for body in [arm, reversed, alias] {
+        let s = fixed_header(&source.replace(arm, body));
+        assert_eq!(package(&s), fixed);
+    }
+    for wrong in [
+        source.replace("second = packet.payload;", "second = packet.header;"),
+        source.replace(arm, "&{ first = packet.header; second = packet.payload; }"),
+        source
+            .replace(
+                "(packet :",
+                "(other : &{ header : F m; payload : G m header; }) (packet :",
+            )
+            .replace("first = packet.header", "first = other.header"),
+    ] {
+        let err = Compiler::new().check(wrong.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn only_a_real_field_path_can_select_a_carried_record() {
+    let source = r"Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+        Box = \ (T : $ { 0 }) -> $ { 0 } = &@{} { data : T; extra : T; };
+        \ (F : Nat -> $ { 0 }) (n : Nat) (m : Nat)
+          (r : &{ inner : Box (F m); }) (p : Eq Nat n m)
+          -> F n = ^ p { Refl => r.inner.data; }";
+    check(source);
+    let changed = source.replace(
+        "r.inner.data",
+        "(^ r.inner { Wrap(v) => &{ data = v.extra; }; }).data",
+    );
+    assert!(reject(&changed).contains("expected type"));
+    let another = source
+        .replace("(r : &{", "(other : &{ inner : Box (F m); }) (r : &{")
+        .replace(
+            "r.inner.data",
+            "(^ r.inner { Wrap(_) => other; }).inner.data",
+        );
+    assert!(reject(&another).contains("expected type"));
+}
+
+#[test]
+fn a_match_can_carry_abstract_types_and_functions_at_a_fixed_universe() {
+    let source = r"Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+        \ (u : Nat) (F : Nat -> $ { u }) (n : Nat) (m : Nat)
+          (x : F m) (f : F m -> F m) (p : Eq Nat n m)
+          -> &{ value : F n; apply : F n -> F n; } =
+            ^ p { Refl => &{ value = x; apply = f; }; }";
+    check(source);
+    let varying = source.replace("Nat -> $ { u }", r"\ (i : Nat) -> $ { i }");
+    assert!(reject(&varying).contains("expected type"));
+    let row = source
+        .replace("(x : F m)", "(r : &{ T : $ { u }; x : F m; })")
+        .replace("value = x;", "value = r.x;");
+    check(&row);
+    // Even a projection of x must bind the whole record in the motive.
+    let changing = row.replace("T : $ { u }", "T : $ { m }");
+    assert!(reject(&changing).contains("expected type"));
+}
+
+#[test]
 fn a_dependency_erased_by_one_arm_still_belongs_in_the_motive() {
     let header = r"Vec = .std.core.Vec;
         Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
@@ -725,12 +838,23 @@ fn a_dependency_erased_by_one_arm_still_belongs_in_the_motive() {
     }
     let stale = written.replace("measure i v", "measure i xs");
     assert!(reject(&format!("{header} {ty} = {stale}")).contains("expected type"));
-    // A dependent record is outside the inferred family arguments.
+    // The dependency can also run through a projection of an earlier argument.
     let hidden = ty
         .replace("(xs : Vec Nat n)", "(xs : &{ data : Vec Nat n; })")
         .replace("measure n xs", "measure n xs.data");
-    let wrong = format!("{header} {hidden} = ^ p {{ Refl => ys; }}");
-    assert!(reject(&wrong).contains("expected type"));
+    let expanded = written
+        .replace("(v : Vec Nat i)", "(v : &{ data : Vec Nat i; })")
+        .replace("measure i v", "measure i v.data")
+        .replace("(_ : Vec Nat 0)", "(_ : &{ data : Vec Nat 0; })");
+    check(&format!(
+        r"{header}
+        read = {hidden} = ^ p {{ Refl => ys; }};
+        written = {hidden} = {expanded};
+        proof : Eq ({hidden}) read written = Eq.Refl ({hidden}) read;
+        proof"
+    ));
+    let stale = expanded.replace("measure i v.data", "measure i xs.data");
+    assert!(reject(&format!("{header} {hidden} = {stale}")).contains("expected type"));
 }
 
 #[test]

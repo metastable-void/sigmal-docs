@@ -63,6 +63,22 @@ sed 's/zero 2 nil/zero 1 nil/' "$payload" > "$tmp/short-header"
 if "$cli" check --unit "carry=$carry" < "$tmp/short-header" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'does not have the expected type' "$tmp/err"
 
+repack=book/src/examples/repack.sigmal
+request=book/src/examples/repack-claim.sigmal
+"$cli" prove < "$repack" > "$tmp/repacked"
+"$cli" replay "$request" < "$tmp/repacked"
+sed 's/G n first/G m packet.header/' "$request" > "$tmp/old-payload"
+if "$cli" replay "$tmp/old-payload" < "$tmp/repacked" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+
+lookup=book/src/examples/repack-lookup.sigmal
+"$cli" ir read 3 --unit "repack=$repack" < "$lookup" > "$tmp/read"
+"$cli" ir read 3 < book/src/examples/vector-lookup-word.sigmal > "$tmp/direct-lookup"
+cmp "$tmp/read" "$tmp/direct-lookup"
+sed 's/payload = i;/payload = Fin.First 2;/' "$lookup" > "$tmp/wrong-position"
+if "$cli" check --unit "repack=$repack" < "$tmp/wrong-position" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'does not have the expected type' "$tmp/err"
+
 copy=book/src/examples/captured-list.sigmal
 "$cli" prove < "$copy" > "$tmp/copy"
 "$cli" replay book/src/examples/captured-list-claim.sigmal < "$tmp/copy"

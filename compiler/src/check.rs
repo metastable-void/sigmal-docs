@@ -23,13 +23,14 @@ use core::cell::OnceCell;
 
 #[derive(Clone)]
 enum Binder {
-    Checked(Item),
+    Checked(Item, Option<Id>),
     Carried(Rc<ArmSlot>),
 }
 
 struct ArmSlot {
     value: Id,
     original_ty: Id,
+    level: Option<Id>,
     indices: Rc<BTreeMap<Id, Id>>,
     earlier: Vec<usize>,
     checked: OnceCell<Item>,
@@ -47,17 +48,24 @@ struct Env {
 
 impl Env {
     fn known_binders(&self) -> impl DoubleEndedIterator<Item = &Item> {
+        self.known_domains().map(|(item, _)| item)
+    }
+
+    // Source binders have a checked universe. Some internal binders, such
+    // as constructor fields introduced by a pattern, only carry a type.
+    fn known_domains(&self) -> impl DoubleEndedIterator<Item = (&Item, Option<Id>)> {
         self.binders.iter().filter_map(|b| match b {
-            Binder::Checked(item) => Some(item),
-            Binder::Carried(slot) => slot.checked.get(),
+            Binder::Checked(item, level) => Some((item, *level)),
+            Binder::Carried(slot) => Some((slot.checked.get()?, slot.level)),
         })
     }
 
     // A later type may expose a binder whose name was discarded or shadowed.
     // Inference can use the slot's type without making its name visible.
-    fn fresh_binder(&mut self, kernel: &mut Kernel, ty: Id) -> Result<Id> {
+    fn fresh_binder(&mut self, kernel: &mut Kernel, ty: Id, level: Option<Id>) -> Result<Id> {
         let value = kernel.put(Node::Var)?;
-        self.binders.push(Binder::Checked(Item { value, ty }));
+        self.binders
+            .push(Binder::Checked(Item { value, ty }, level));
         Ok(value)
     }
 }
@@ -452,7 +460,8 @@ impl<'a> Checker<'a> {
                 }
                 let obj = self.term(base, env, None, d)?;
                 let name = self.key(key, env, d)?;
-                self.field(obj, &name).map_err(|err| err.at(&key.span))
+                let item = self.field(obj, &name).map_err(|err| err.at(&key.span))?;
+                self.local_at(env, item, expected)
             }
             Form::Block(..) => self.block(e, env, expected, d),
             Form::Enum(..) | Form::ImplicitResult => Err(Diagnostic::new(
@@ -472,7 +481,7 @@ impl<'a> Checker<'a> {
                 for (key, a) in fields {
                     let name = self.field_key(key, &mut scope, d, &mut seen)?;
                     let (ty, level) = self.type_of(a, &mut scope, d)?;
-                    let var = scope.fresh_binder(self.kernel, ty)?;
+                    let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
                     bind_field(&mut scope, &name, Item { value: var, ty });
                     row.push(Field { name, var, ty });
                     levels.push((var, level));
@@ -591,6 +600,30 @@ impl<'a> Checker<'a> {
     }
 
     fn literal(
+        &mut self,
+        fields: &[(Key, Expr)],
+        env: &Env,
+        expected: Option<Id>,
+        d: usize,
+    ) -> Result<Item> {
+        let result = self.check_literal(fields, env, expected, d);
+        if let Err(e) = &result
+            && e.kind == crate::ErrorKind::Invalid
+            && e.unit.is_none()
+            && expected.is_some()
+            && fields.len() > 1
+            && !env.transported.is_empty()
+            && let Some(scope) = self.projected_scope(fields, env)?
+        {
+            match self.check_literal(fields, &scope, expected, d) {
+                Err(e) if e.kind == crate::ErrorKind::Invalid => (),
+                other => return other,
+            }
+        }
+        result
+    }
+
+    fn check_literal(
         &mut self,
         fields: &[(Key, Expr)],
         env: &Env,
