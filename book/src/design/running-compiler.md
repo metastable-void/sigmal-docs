@@ -1163,6 +1163,28 @@ For inputs `4` and `2`, the accumulator starts at `0`, becomes `4` and ends at `
 
 Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(_, x, tail)` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
 
+### Keeping a fixed argument after the length
+
+This [greeting](../examples/vector-greeting.sigmal) writes the three bytes of `b"OK\n"`. The caller supplies the result `next` to return once all the writes succeed. Here that result is `done 42`. A failed write stops the program with status 1.
+
+```sigmal
+{{#include ../examples/vector-greeting.sigmal}}
+```
+
+The checker reads the length from `Vec U8 n`. In the recursive call, `k` is the length of `tail`. The argument between them stays fixed because `next : R` works at every length. Changing the call to `write k (done 42) tail` fails. The definition must work for any `next`, even though this particular caller always passes `done 42`.
+
+The [16 MiB kernel](#booting-the-compiler-without-a-c-runtime) can check the [same four outcomes](#running-one-program-on-linux-and-qemu) as the version that writes each byte separately. Compare their proof packages from separate boots.
+
+```sh
+for name in greeting vector-greeting; do
+    sh compiler/run-guest.sh prove --unit "greeting=book/src/examples/$name.sigmal" \
+        < book/src/examples/greeting-proof.sigmal > "$name.cbor"
+done
+cmp greeting.cbor vector-greeting.cbor
+```
+
+The [kernel with LLVM and LLD](#booting-a-rust-kernel-in-qemu) also builds both programs as bootable x86-64 images. The test compares the images byte for byte and boots each one to check the output and exit status.
+
 ### Reversing a vector onto another vector
 
 Suppose the input contains `2` followed by `4`, and the accumulator already contains `7`. Prepending each input element in turn gives `4, 2, 7`. Each step shortens the input by one and lengthens the accumulator by one.
@@ -3549,7 +3571,7 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
-| Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. [Later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer with either an inferred or [explicit motive](#proving-the-order-of-a-reversed-fold). The resulting function type must live in a fixed universe. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
+| Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters before the matched value. [Other parameters before it](#keeping-a-fixed-argument-after-the-length) stay fixed and their types must be independent of the indices. [Later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer with either an inferred or [explicit motive](#proving-the-order-of-a-reversed-fold). The resulting function type must live in a fixed universe. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic, conversion and low-bit libraries. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |

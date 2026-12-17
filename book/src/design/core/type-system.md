@@ -190,6 +190,8 @@ A named function can use its own name in a constructor arm to refer to the recur
 
 Check the function's annotated header first. In its defining match, use the type of the scrutinee to obtain the family and its parameters. Abstract the scrutinee and its indices in the result type to form the motive. Here the motive is `λ n xs. B`. For [vector map](../../examples/vector-map.sigmal), the return type `Vec B n` gives the motive `λ n xs. Vec B n`. A call counts as recursive only when it resolves to the function being defined. If every apparent call resolves to a local binding that shadows the function name, the [ordinary match rule](#checking-a-match-result) applies.
 
+The [Rust compiler](../running-compiler.md#keeping-a-fixed-argument-after-the-length) can recognize the indices in any order among the parameters before the matched value. Each index must be a distinct parameter. For example, given `(j : Nat) (keep : Nat) (i : Nat) (g : Grid i j)`, the motive takes `i`, `j` and `g` in that order. A recursive call on `child : Grid x y` passes `y keep x child` in the function’s order. The type of `keep` must stay valid as both indices change. A parameter of type `Vec A i` could instead follow `g` as a [changing argument](#a-recursive-call-with-a-changing-accumulator).
+
 In each arm, introduce the constructor fields and the [recursive hypotheses generated for that constructor](kernel-inductives.md#generating-the-branch-hypotheses).
 
 For a call to this definition inside the arm, check its ordinary argument types. Then check that its fixed arguments agree by conversion, its vector argument is the child supplied by a hypothesis, and its index agrees with that child's index. Replace the call with that hypothesis. In the example the two branches become `seed` and `λ k x tail ih. step x ih`. A transparent local alias for `tail` works by the same rule. Changing the call to `fold A B step seed n xs` asks for a result on the original vector. No hypothesis supplies it, so the definition fails. Both calls have ordinary result type `B`; checking the argument types alone would admit a loop.
@@ -202,7 +204,7 @@ After elaboration, the right-hand side contains only the checked recursor, its a
 
 #### A recursive call with a changing accumulator
 
-For a left fold, let recursion on the vector return a function that accepts the current accumulator. All arguments before the vector's index stay fixed. The [left fold](../../examples/fold-left.sigmal) imports the same vector family. [Run the fold with two runtime arguments](../running-compiler.md#folding-a-vector-of-runtime-arguments).
+For a left fold, let recursion on the vector return a function that accepts the current accumulator. The element type, result type and combining function stay fixed. The [left fold](../../examples/fold-left.sigmal) imports the same vector family. [Run the fold with two runtime arguments](../running-compiler.md#folding-a-vector-of-runtime-arguments).
 
 ```sigmal
 {{#include ../../examples/fold-left.sigmal}}

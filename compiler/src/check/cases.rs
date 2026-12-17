@@ -30,7 +30,7 @@ pub(super) struct DeferredMatch {
 }
 
 struct Fold {
-    fixed: usize,
+    fixed: Rc<[usize]>,
     inferred: Option<Id>,
     trailing: Vec<(Id, Id)>,
 }
@@ -218,16 +218,21 @@ impl Checker<'_> {
         else {
             return Ok(None);
         };
-        let Some(fixed) = subject.checked_sub(indices.len()) else {
-            return Ok(None);
-        };
-        if !f.binders[fixed..subject]
+        // The recursor takes indices in family order. Removing each variable
+        // once also rules out repeated indices and computed arguments.
+        let mut fixed: BTreeMap<_, _> = f.binders[..subject]
             .iter()
-            .map(|(var, _)| var)
-            .eq(indices)
-        {
-            return Ok(None);
+            .enumerate()
+            .map(|(i, &(var, _))| (var, i))
+            .collect();
+        let mut varying = Vec::with_capacity(indices.len() + 1);
+        for index in indices {
+            let Some(i) = fixed.remove(index) else {
+                return Ok(None);
+            };
+            varying.push(f.binders[i]);
         }
+        varying.push(f.binders[subject]);
         let arity = subject + 1;
         let trailing = &f.binders[arity..];
         // A changing accumulator may itself be a type. Close the universe
@@ -238,9 +243,8 @@ impl Checker<'_> {
             level = self.kernel.max(a, bound)?;
         }
         let result = self.kernel.products(trailing, f.result)?;
-        let varying = &f.binders[fixed..arity];
         let mut abstract_result = !trailing.is_empty();
-        for &(var, _) in varying {
+        for &(var, _) in &varying {
             if self.kernel.mentions(level, var)? {
                 return Ok(None);
             }
@@ -252,6 +256,12 @@ impl Checker<'_> {
             }
         }
         for &index in indices {
+            // A fixed argument must keep its type at every child index.
+            for &i in fixed.values() {
+                if self.kernel.mentions(f.binders[i].1, index)? {
+                    return Ok(None);
+                }
+            }
             if self.kernel.mentions(family.head, index)? {
                 return Ok(None);
             }
@@ -262,14 +272,14 @@ impl Checker<'_> {
             }
         }
         let inferred = if abstract_result {
-            Some(self.kernel.lambdas(varying, result)?)
+            Some(self.kernel.lambdas(&varying, result)?)
         } else {
             None
         };
         let trailing = f.binders.split_off(arity);
         f.result = result;
         Ok(Some(Fold {
-            fixed,
+            fixed: fixed.into_values().collect(),
             inferred,
             trailing,
         }))
@@ -581,7 +591,7 @@ impl Checker<'_> {
             depth,
         } = *plan;
         let input = family.input;
-        let fixed = fold.map(|f| f.fixed);
+        let fixed = fold.map(|f| &f.fixed);
         let trailing = fold.map_or(&[][..], |f| f.trailing.as_slice());
         let result = match motive {
             Some(m) => self.kernel.apply_motive(m, input, 0)?,
@@ -637,7 +647,7 @@ impl Checker<'_> {
             if let Some(f) = definition {
                 self.recursion.push(Recursion {
                     definition: f.clone(),
-                    fixed,
+                    fixed: fixed.cloned(),
                     motive,
                     answers,
                     called: false,

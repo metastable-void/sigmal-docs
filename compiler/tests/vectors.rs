@@ -200,6 +200,80 @@ fn two_indices_change_together_in_a_recursive_arm() {
 }
 
 #[test]
+fn the_motive_uses_family_order_even_when_the_call_reverses_the_indices() {
+    let family = r"N = .std.core.Nat;
+        Grid = \ (i : N) (j : N) -> $ { 0 } = #{
+            Start : Grid 0 1;
+            Turn : \ (x : N) (y : N) (tail : Grid x y) -> Grid y (N.S x);
+        };";
+    let copy = r"copy = \ (j : N) (keep : N) (i : N) (g : Grid i j) -> Grid i j = ^ g {
+            Start => Grid.Start;
+            Turn(x, y, tail) => Grid.Turn x y (copy y keep x tail);
+        }; copy";
+    let source = [family, copy].concat();
+    let proof = |src: &str| {
+        Compiler::new()
+            .check(src.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let package = proof(&source);
+    let explicit = source.replace(
+        "^ g {",
+        r"^ g : (\ (a : N) (b : N) (_ : Grid a b) -> $ { 0 } = Grid a b) {",
+    );
+    assert_eq!(package, proof(&explicit));
+    assert_eq!(
+        package,
+        proof(&source.replace("y keep x tail", "_ keep _ tail"))
+    );
+    let claim = [
+        family,
+        r"\ (j : N) (_ : N) (i : N) (_ : Grid i j) -> Grid i j",
+    ]
+    .concat();
+    Compiler::new().replay(&package, claim.as_bytes()).unwrap();
+    reject(&source.replace("y keep x tail", "x keep y tail"));
+    reject(&source.replace("y keep x tail", "j keep i g"));
+    let changed = source.replace("y keep x tail", "y (N.S keep) x tail");
+    let err = Compiler::new().check(changed.as_bytes()).unwrap_err();
+    assert_eq!(err.message, "recursive call changes a fixed argument");
+    assert_eq!(&changed[err.span], "(N.S keep)");
+}
+
+#[test]
+fn a_fold_cannot_abstract_repeated_indices_or_dependent_fixed_arguments() {
+    let repeated = r"N = .std.core.Nat;
+        D = \ (i : N) (j : N) -> $ { 0 } = #{
+            End : D 0 0;
+            Next : \ (k : N) -> D k k -> D (N.S k) (N.S k);
+        };
+        f = \ (i : N) (d : D i i) -> N = ^ d {
+            End => 0; Next(k, t) => f k t;
+        }; f";
+    let dependent = r"N = .std.core.Nat; V = .vector;
+        f = \ (n : N) (ys : V N n) (xs : V N n) -> N = ^ xs {
+            Nil => 0; Cons(k, _, t) => f k t t;
+        }; f";
+    let uniform = r"N = .std.core.Nat; V = .vector;
+        f = \ (n : N) (xs : V (V N n) n) -> N = ^ xs {
+            Nil => 0; Cons(_, _, _) => f n xs;
+        }; f";
+    for (source, call) in [
+        (repeated, "f k t"),
+        (dependent, "f k t t"),
+        (uniform, "f n xs"),
+    ] {
+        let c = vectors();
+        let err = c.check(source.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Unsupported, "{err}");
+        assert_eq!(&source[err.span], call);
+        c.check(source.replace(call, "0").as_bytes()).unwrap();
+    }
+}
+
+#[test]
 fn mapping_changes_the_element_type_and_preserves_the_length() {
     let inferred = include_str!("../../book/src/examples/vector-map.sigmal");
     let explicit = inferred
@@ -457,6 +531,24 @@ revInto";
     assert_eq!(proof, package(&annotated));
     let claim = [header, claim].concat();
     Compiler::new().replay(&proof, claim.as_bytes()).unwrap();
+
+    // The length can also precede the fixed element type. The trailing
+    // length and accumulator still belong to each recursive answer.
+    let length_first = |s: &str| {
+        s.replace(
+            r"\ (A : $ { 0 }) (n : Nat) (_ :",
+            r"\ (n : Nat) (A : $ { 0 }) (_ :",
+        )
+    };
+    let reordered = direct
+        .replace(
+            r"revInto = \ (A : $ { 0 }) (n : Nat)",
+            r"revInto = \ (n : Nat) (A : $ { 0 })",
+        )
+        .replace("revInto A k tail", "revInto k A tail");
+    Compiler::new()
+        .replay(&package(&reordered), length_first(&claim).as_bytes())
+        .unwrap();
     let wrong = claim.replace("advance n m", "advance m n");
     assert_eq!(
         Compiler::new()

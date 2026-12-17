@@ -37,7 +37,7 @@ pub(super) struct Hypothesis {
 
 pub(super) struct Recursion {
     pub definition: Definition,
-    pub fixed: Option<usize>,
+    pub fixed: Option<Rc<[usize]>>,
     pub motive: Option<Id>,
     pub answers: Vec<Hypothesis>,
     pub called: bool,
@@ -228,11 +228,11 @@ impl Checker<'_> {
         let call = &mut self.recursion[index];
         call.called = true;
         let (_, args) = split_call(expr);
-        let Some(fixed) = call.fixed else {
+        let Some(fixed) = call.fixed.clone() else {
             return Err(Diagnostic {
                 span: expr.span.clone(),
                 ..Diagnostic::unsupported(
-                    "recursive calls need a match on a parameter with its indices just before it and a uniform motive",
+                    "recursive calls need a matched parameter with distinct index parameters, independent fixed arguments and a uniform motive",
                 )
             });
         };
@@ -249,16 +249,20 @@ impl Checker<'_> {
         let (marker, values) = self.kernel.spine(checked.value)?;
         debug_assert_eq!(marker, definition.marker.value);
         let (prefix, extra) = values.split_at(definition.binders.len());
-        let mut supplied = BTreeMap::new();
-        for (i, (&value, &(var, _))) in prefix.iter().zip(&definition.binders).enumerate() {
-            if i < fixed && !self.kernel.equal(value, var, 0)? {
+        for &i in fixed.iter() {
+            if !self.kernel.equal(prefix[i], definition.binders[i].0, 0)? {
                 return Err(Diagnostic::new(
                     args[i].1.span.clone(),
                     "recursive call changes a fixed argument",
                 ));
             }
-            supplied.insert(var, value);
         }
+        let supplied = definition
+            .binders
+            .iter()
+            .zip(prefix)
+            .map(|(&(var, _), &value)| (var, value))
+            .collect::<BTreeMap<_, _>>();
         let &(var, domain) = definition.binders.last().unwrap();
         let instance = self.kernel.rewrite(domain, &supplied, 0)?;
         let subject = Item {

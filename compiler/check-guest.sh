@@ -399,6 +399,9 @@ else
     )
     ex=book/src/examples
     check_startup "$ex/greeting.sigmal" OK
+    cp "$work/qemu-pvh" "$work/greeting"
+    check_startup "$ex/vector-greeting.sigmal" OK
+    cmp "$work/greeting" "$work/qemu-pvh"
     check_startup "$ex/reverse-print.sigmal" 427 \
         --unit "vector=$ex/vector-family.sigmal" --unit "revInto=$ex/vector-reverse.sigmal" \
         --unit "left=$ex/fold-left.sigmal" --unit "right=$ex/fold-right.sigmal" \

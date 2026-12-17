@@ -106,6 +106,10 @@ if [ "$#" -ge 2 ]; then
     "$2" prove --unit "greeting=$greeting" < "$writes" > "$work/host"
     cmp "$work/writes" "$work/host"
 fi
+# A vector fold must make the same requests, including on short writes.
+sh compiler/run-guest.sh prove "$kernel" --unit "greeting=$examples/vector-greeting.sigmal" \
+    < "$writes" > "$work/vector-writes"
+cmp "$work/writes" "$work/vector-writes"
 sed 's/False => done 1/False => done 42/' "$greeting" > "$work/ignore-error"
 reject 'expression does not have the expected type' prove "$kernel" \
     --unit "greeting=$work/ignore-error" < "$writes"

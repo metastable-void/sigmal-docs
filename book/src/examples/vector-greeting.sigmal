@@ -1,0 +1,17 @@
+&{ Nat; Vec; bytes; } = .std.core;
+&{ U8; U32; widen; eqWord; } = .machine;
+Output = \ (R : $ { 0 }) -> $ { 0 } = &{
+    emitByte : U32 -> (U32 -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : U32 -> R) (io : Output R) -> R = {
+    write = \ (n : Nat) (next : R) (data : Vec U8 n) -> R = ^ data {
+        Nil => next;
+        Cons(k, b, tail) => io.emitByte (widen b) \ (written : U32) -> R =
+            ^ eqWord written 1 {
+                True => write k next tail;
+                False => done 1;
+            };
+    };
+    write _ (done 42) (bytes.toVec b"OK\n")
+}
