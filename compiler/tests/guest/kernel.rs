@@ -104,6 +104,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     let units: &[(&str, &[u8])] = &[
         ("Add", example!("add-dictionary")),
         ("binary32", example!("binary32-add")),
+        ("report", example!("byte-arithmetic")),
+        ("size", example!("checked-size")),
         ("numbers", example!("nat-profile")),
         ("flags", example!("bool-unit-profile")),
         ("vector", example!("vector-family")),
@@ -302,6 +304,40 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         }
     }
     drop(sum);
+    compiler.check(example!("fixed-arithmetic-proof")).unwrap();
+    for (source, expected) in [
+        (".size 3 8", 40),
+        (".size 4294967296 4294967296", 0),
+        (".size 18446744073709551600 1", 0),
+    ] {
+        let value = compiler.check(source.as_bytes()).unwrap();
+        assert_eq!(value.as_u64(), Some(expected));
+    }
+    write(0xe9, b"Checked 64-bit product limits and buffer sizes\n");
+    for target in [Target::Wasm32, Target::X86_64] {
+        if target.require_backend().is_err() {
+            continue;
+        }
+        let compile = |source: &[u8], name| {
+            compiler
+                .check(source)
+                .unwrap()
+                .link(name, 3, target)
+                .unwrap()
+        };
+        let signed = compile(b".report.signed", "signed_byte");
+        let unsigned = compile(b".report.unsigned", "unsigned_byte");
+        if target == Target::X86_64 {
+            // Both trusted exports take an opcode and two U32s and return U32.
+            unsafe { native::byte_arithmetic(&signed, &unsigned) };
+            write(0xe9, b"All 393728 byte arithmetic cases matched Rust\n");
+            write(0x56c, &signed);
+            write(0x56e, &unsigned);
+        } else {
+            write(0x56d, &signed);
+            write(0x56f, &unsigned);
+        }
+    }
     let pick = compiler.check(example!("list-choice")).unwrap();
     let lookup = compiler.check(b".lookupWord").unwrap();
     for target in [Target::Wasm32, Target::X86_64] {

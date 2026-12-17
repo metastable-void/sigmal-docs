@@ -465,6 +465,8 @@ The consumer returns 11, 5, and 7. The producer already resolved the argument of
 
 The standard library uses resolver-rooted names. `.std.core` provides the pure foundation, including symbol construction such as `TextSym`, on freestanding and hosted targets. The other standard library areas include `.std.low` for machine operations, `.std.alloc` for allocators, `.std.cap` for capability implementations, `.std.abi` for target ABI definitions, and `.std.high` for higher-level utilities. A stable library name does not imply that every target supplies the same devices or OS services.
 
+The Rust prototype supplies [integer arithmetic](running-compiler.md#selecting-the-operations) under `.std.low`. For example, `.std.low.u64.checked.mul` returns a value of the same `Result` family as `.std.core.Result`. Importing the operation through a second compile unit preserves the identities of both the result and error types. The [prelude](#which-names-a-prelude-version-exports) still exports thirteen names and installs no defaults.
+
 ### Identity of standard structs and enums
 
 Each distinct struct or enum defined by the standard library has its own nominal identity. This includes dictionary types and parameterized types. A source definition can use `&@{} { … }` for a struct or `#@{} { … }` for an enum. The existing [nominal expansion](core/kernel-inductives.md#nominal-type-expressions) supplies the brand. Callers use the type's ordinary fields, constructors, and parameters. An alias or re-export preserves the original type. A record that groups exports, such as `.std.core.prelude`, stays structural.

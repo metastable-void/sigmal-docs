@@ -1,0 +1,85 @@
+:: The profile supplies the same core record that a caller sees at .std.core.
+&{ Bool; Result; } = core;
+&{ ... } = .machine;
+
+Overflow = #@{} { Below; Above; };
+Operations = \ (T : $ { 0 }) (R : $ { 0 }) -> $ { 0 } = &@{} {
+    add : T -> T -> R;
+    sub : T -> T -> R;
+    mul : T -> T -> R;
+    neg : T -> R;
+};
+Policies = \ (T : $ { 0 }) -> $ { 0 } = &@{} {
+    wrapping : Operations T T;
+    checked : Operations T (Result T Overflow);
+    saturating : Operations T T;
+};
+
+build = \ (T : $ { 0 }) (zero : T) (min : T) (max : T) (half : T) (mask : T)
+          (add : T -> T -> T) (sub : T -> T -> T) (mul : T -> T -> T)
+          (and : T -> T -> T) (shr : T -> T -> T)
+          (eq : T -> T -> Bool) (lt : T -> T -> Bool) -> Policies T = {
+    Out = Result T Overflow;
+    ok = Result.Ok T Overflow;
+    below = Result.Err T Overflow Overflow.Below;
+    above = Result.Err T Overflow Overflow.Above;
+
+    :: Adding a negative number or subtracting a positive one can only decrease x.
+    check = \ (x : T) (r : T) (decreasing : Bool) -> Out = ^ decreasing {
+        True => ^ lt x r { True => below; False => ok r; };
+        False => ^ lt r x { True => above; False => ok r; };
+    };
+    plus = \ (x : T) (y : T) -> Out = check x (add x y) (lt y zero);
+    minus = \ (x : T) (y : T) -> Out = check x (sub x y) (lt zero y);
+
+    :: The low half is unsigned. The high half keeps the sign of the word.
+    lo = \ (x : T) -> T = and x mask;
+    hi = \ (x : T) -> T = shr x half;
+    times = \ (x : T) (y : T) -> Out = {
+        carry = lo (hi (mul (lo x) (lo y)));
+        t = add (mul (hi x) (lo y)) carry;
+        u = add (mul (lo x) (hi y)) (lo t);
+        upper = add (mul (hi x) (hi y)) (add (hi t) (hi u));
+        lower = mul x y;
+        ^ eq upper (hi (hi lower)) {
+            True => ok lower;
+            False => ^ lt upper zero { True => below; False => above; };
+        }
+    };
+    clamp = \ (r : Out) -> T = ^ r {
+        Ok(x) => x;
+        Err(e) => ^ e { Below => min; Above => max; };
+    };
+    &{
+        wrapping = &{ add = add; sub = sub; mul = mul; neg = sub zero; };
+        checked = &{ add = plus; sub = minus; mul = times; neg = minus zero; };
+        saturating = &{
+            add = \ (x : T) (y : T) -> T = clamp (plus x y);
+            sub = \ (x : T) (y : T) -> T = clamp (minus x y);
+            mul = \ (x : T) (y : T) -> T = clamp (times x y);
+            neg = \ (x : T) -> T = clamp (minus zero x);
+        };
+    }
+};
+
+&{
+    Overflow = Overflow;
+    Operations = Operations;
+    Policies = Policies;
+    u8 = build U8 0 0 0xff 4 0xf
+        wrapAdd8 wrapSub8 wrapMul8 bitAnd8 shiftRight8 eqWord8 ltWord8;
+    i8 = build I8 0 (fromBitsI8 0x80) 0x7f 4 0xf
+        wrapAddI8 wrapSubI8 wrapMulI8 bitAndI8 shiftRightI8 eqI8 ltI8;
+    u16 = build U16 0 0 0xffff 8 0xff
+        wrapAdd16 wrapSub16 wrapMul16 bitAnd16 shiftRight16 eqWord16 ltWord16;
+    i16 = build I16 0 (fromBitsI16 0x8000) 0x7fff 8 0xff
+        wrapAddI16 wrapSubI16 wrapMulI16 bitAndI16 shiftRightI16 eqI16 ltI16;
+    u32 = build U32 0 0 0xffff_ffff 16 0xffff
+        wrapAdd wrapSub wrapMul bitAnd shiftRight eqWord ltWord;
+    i32 = build I32 0 (fromBitsI32 0x8000_0000) 0x7fff_ffff 16 0xffff
+        wrapAddI32 wrapSubI32 wrapMulI32 bitAndI32 shiftRightI32 eqI32 ltI32;
+    u64 = build U64 0 0 0xffff_ffff_ffff_ffff 32 0xffff_ffff
+        wrapAdd64 wrapSub64 wrapMul64 bitAnd64 shiftRight64 eqWord64 ltWord64;
+    i64 = build I64 0 (fromBitsI64 0x8000_0000_0000_0000) 0x7fff_ffff_ffff_ffff 32 0xffff_ffff
+        wrapAddI64 wrapSubI64 wrapMulI64 bitAndI64 shiftRightI64 eqI64 ltI64;
+}

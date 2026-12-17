@@ -1824,6 +1824,48 @@ Use `'U32->U8'` for this adapter. Both `'U32->U8'` and `'U8->U8'` give a Wasm fu
 
 The [C client](../examples/scalar-client.c) calls the separately compiled `satAdd8` on all 65,536 input pairs on both targets. The [guest kernel](#booting-a-rust-kernel-in-qemu) also calls the native export on every pair.
 
+## Choosing an overflow policy
+
+A buffer holds `count` elements of `stride` bytes each, plus a 16-byte header. Even when the product fits in a `U64`, adding the header can overflow. [This function](../examples/checked-size.sigmal) checks both operations.
+
+```sigmal
+{{#include ../examples/checked-size.sigmal}}
+```
+
+Inside Sigmal, `size` returns `Result U64 Overflow`. The exported function returns one machine word. It can use zero for failure because even an empty buffer needs the header.
+
+```sh
+cli=target/release/sigmalc
+"$cli" wasm32 size 'U64,U64->U64' < book/src/examples/checked-size.sigmal > size.wasm
+wasm-interp size.wasm -r size -a i64:3 -a i64:8
+wasm-interp size.wasm -r size -a i64:4294967296 -a i64:4294967296
+wasm-interp size.wasm -r size -a i64:18446744073709551600 -a i64:1
+```
+
+The first call returns 40. In the second call the payload alone needs 2⁶⁴ bytes. In the third, only the final addition overflows. Both return zero. Replacing `checked.mul` with `wrapping.mul` fails at the match because the product would be a word with no `Ok` or `Err` constructor.
+
+### Selecting the operations
+
+The prototype checks [one Sigmal definition](../examples/fixed-arithmetic.sigmal) for all eight types. Select `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64` or `u64` under `.std.low`. Each selection gives a `Policies T` record for the corresponding machine type `T`. These names are provisional.
+
+| Dictionary for `I8` | Result of multiplying −65 by 2 |
+| --- | --- |
+| `.std.low.i8.checked` | `Err` carrying `Overflow.Below` |
+| `.std.low.i8.wrapping` | 126 |
+| `.std.low.i8.saturating` | −128 |
+
+All three dictionaries have type `Operations T R` for their own result type `R`. The fields `add`, `sub` and `mul` take two operands. The field `neg` takes one. Wrapping and saturating operations return `T`. Checked operations return the standard `Result T Overflow` with the exact answer or an error. The two error constructors distinguish a result below the minimum from one above the maximum.
+
+A [lexical default](typeclasses.md#choosing-between-two-additions) can choose a policy for one block. Each operation is also an ordinary value. For example, compile the saturating multiplier directly.
+
+```sh
+printf '%s\n' '.std.low.i64.saturating.mul' |
+    target/release/sigmalc ir clamp 'I64,I64->I64'
+target/release/sigmalc check < book/src/examples/fixed-arithmetic-proof.sigmal
+```
+
+The [proofs](../examples/fixed-arithmetic-proof.sigmal) check both sides of the unsigned limit and both directions of signed overflow. Multiplying the smallest `I64` by −1 gives `Above`, multiplying by 2 gives `Below`, and multiplying by 1 returns the original value. The [multiplication algorithm](core/numbers.md#checking-a-product-without-a-wider-word) uses only the operand width.
+
 ## Adding signed bytes
 
 A signed byte can hold −128 through 127. The [saturating adder](../examples/saturating-add-i8.sigmal) widens two bytes to `I32` before adding them. Their sum lies between −256 and 254, so it fits exactly. The function clamps the sum at both ends and keeps the low byte of any result in range.
@@ -2286,7 +2328,7 @@ The Rust caller then requests a missing unit. It registers the [generic addition
 
 Both callers also [fetch the addition source on demand](#reading-source-on-demand) using the byte key `b"add\x00two"`. On the first request the provider offers `42` and reports a read failure. Both callers must receive a provider error. On a fresh request the provider supplies the whole unit in chunks of up to seven bytes. The C provider reuses one buffer for every chunk. Both builds must reproduce the same Wasm and ELF bytes as the table lookup.
 
-The kernel calls 24 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
+The kernel calls 26 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
 The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
 
@@ -2295,6 +2337,8 @@ The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-
 Rust and C each compile [`sampleOr`](#passing-a-floating-point-value-across-a-call) inside the kernel and compare the resulting bytes. Rust gives the guest’s C caller a pointer to the generated native function. C passes a `double` and checks the returned `double` bit for bit, including signed zeros and signaling and quiet NaNs. This lets the test exercise the native floating-point calling convention while Rust uses only integers and pointers across the C boundary.
 
 The kernel calls [`addPair`](#adding-a-network-byte-pair-to-a-checksum) on every byte pair with starting sums of `0`, `0x8000` and `0xffff`. It compares the result with a 32-bit sum folded back to 16 bits.
+
+The kernel checks the [64-bit product proofs and buffer sizes](#choosing-an-overflow-policy). It also compiles [two byte operations](../examples/byte-arithmetic.sigmal) that each report all three overflow policies. For each signedness, it calls the native code on every pair of bytes for addition, subtraction and multiplication and on all 256 inputs for negation. The host runs the [same Rust caller](../examples/check-byte-arithmetic.rs) on each enabled target, including the single-target builds.
 
 The kernel checks [`satAddI8`](#adding-signed-bytes) against Rust’s `i8::saturating_add` on all 65,536 signed byte pairs. It repeats the test for [`satAdd8`](#passing-bytes-across-a-call) and `u8::saturating_add` on all unsigned byte pairs. It calls [`satAdd64`](#saturating-a-64-bit-counter) on 64 pairs of words. It compares each result with Rust’s `u64::saturating_add`, including sums that cross the 32-bit boundary and sums that overflow 64 bits.
 
@@ -2328,7 +2372,7 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 56 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. It runs all 60 guest artifacts on the host and compares them byte for byte with the static CLI outputs. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 
@@ -2339,7 +2383,7 @@ SIGMAL_GUEST_TARGET=wasm32 SIGMAL_GUEST_RAM_MIB=80 sh compiler/check-guest.sh
 SIGMAL_GUEST_TARGET=x86_64 SIGMAL_GUEST_RAM_MIB=92 sh compiler/check-guest.sh
 ```
 
-The script builds a static CLI and kernel for the selected target. The kernel checks the proofs and compiles the examples for that target. Rust and C also request the omitted target. Both must report that it is unavailable, and the C source provider must receive no calls. The script compares the guest’s `addTwo` and `answer` bytes with the CLI output. The host runs the Wasm functions in WABT. The x86-64 guest executes the native `addTwo` itself.
+The script builds a static CLI and kernel for the selected target. The kernel checks the proofs and compiles the examples for that target. Rust and C also request the omitted target. Both must report that it is unavailable, and the C source provider must receive no calls. The script compares the guest’s `addTwo`, `answer`, `signed_byte` and `unsigned_byte` bytes with the CLI output. The host runs the Wasm functions in WABT. The x86-64 guest executes the native `addTwo` itself.
 
 The two commands save `sigmal-kernel-wasm32-80M` and `sigmal-kernel-x86_64-92M` in the bare target’s release directory. These RAM sizes worked for the test builds. The required memory depends on the LLVM and runtime archives. Leave `SIGMAL_GUEST_TARGET` unset to run the full comparison of both targets.
 
@@ -2396,9 +2440,10 @@ These limits describe this implementation. The [language specification](index.md
 | Matches | Exhaustive flat arms with a common result type or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
 | Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. With an inferred motive, [later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer. The resulting function type must live in a fixed universe. With an explicit motive, put the matched parameter last and return a function from each arm if needed. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
-| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core.Nat` or `.std.core.prelude` can skip checking the collection algorithms and recursion library. |
+| Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic library. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |
 | Numbers | Whole numbers default to `Nat`. A point or exponent selects `Rat` by default. Integral decimals also work at an expected `Nat`, `Int` or fixed-width integer type if the value fits. [Large naturals](#using-a-natural-larger-than-a-machine-word), signed constructor payloads and exact fractions use the checking budget. An expected [`Float32` or `Float64`](#rounding-a-literal-to-a-floating-point-format) selects one rounding step with ties to even. |
+| Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |

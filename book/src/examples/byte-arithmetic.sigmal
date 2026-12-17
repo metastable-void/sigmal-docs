@@ -1,0 +1,34 @@
+&{ U8; I8; U32; eqWord; shiftLeft; bitOr; widen; lowByte; fromBitsI8; toBitsI8; } = .machine;
+&{ Result; } = .std.core;
+&{ Policies; Overflow; i8; u8; } = .std.low;
+
+report = \ (T : $ { 0 }) (ops : Policies T) (bits : T -> U8)
+           (op : U32) (x : T) (y : T) -> U32 = {
+    c = ops.checked;
+    w = ops.wrapping;
+    s = ops.saturating;
+    encode = \ (v : T) -> U32 = widen (bits v);
+    pack = \ (r : Result T Overflow) (wrapped : T) (clamped : T) -> U32 = {
+        checked : U32 = ^ r { Ok(v) => encode v; Err(_) => 256; };
+        bitOr checked (bitOr (shiftLeft (encode wrapped) 9) (shiftLeft (encode clamped) 17))
+    };
+    ^ eqWord op 0 {
+        True => pack (c.add x y) (w.add x y) (s.add x y);
+        False => ^ eqWord op 1 {
+            True => pack (c.sub x y) (w.sub x y) (s.sub x y);
+            False => ^ eqWord op 2 {
+                True => pack (c.mul x y) (w.mul x y) (s.mul x y);
+                False => ^ eqWord op 3 {
+                    True => pack (c.neg x) (w.neg x) (s.neg x);
+                    False => 0xffff_ffff;
+                };
+            };
+        };
+    }
+};
+&{
+    signed = \ (op : U32) (a : U32) (b : U32) -> U32 =
+        report I8 i8 toBitsI8 op (fromBitsI8 (lowByte a)) (fromBitsI8 (lowByte b));
+    unsigned = \ (op : U32) (a : U32) (b : U32) -> U32 =
+        report U8 u8 (\ (x : U8) -> U8 = x) op (lowByte a) (lowByte b);
+}

@@ -111,7 +111,11 @@ printf '%s\n' '(assert_return (invoke "check_arithmetic") (i32.const 0))' >> byt
 wasm-shell bytes.wast
 ```
 
-Both targets passed at LLVM optimization levels zero and two with LLVM 20.1.8. With a deliberate change that narrowed the product to a signed byte before checking it, both runs failed on unsigned 1 × 128. The exact product fits in `U8`, but the changed code interpreted its bits as −128. These runs exercise LLVM output. A Sigmal compiler can run the same callers once it emits the two test exports.
+Both targets passed at LLVM optimization levels zero and two with LLVM 20.1.8. With a deliberate change that narrowed the product to a signed byte before checking it, both runs failed on unsigned 1 × 128. The exact product fits in `U8`, but the changed code interpreted its bits as −128. These runs use the handwritten LLVM input.
+
+The [Sigmal adapter](../examples/byte-arithmetic.sigmal) supplies the same two exports using [ordinary dictionaries](running-compiler.md#selecting-the-operations). Run `sh compiler/check.sh --llvm` to compare both with the Rust caller. The test links each native export as a separate ELF library. On Wasm, a small module re-exports the two functions together for the caller. The [freestanding kernel](running-compiler.md#booting-a-rust-kernel-in-qemu) compiles the same sources and runs the native cases itself. The host checks the guest’s linked bytes against the CLI and runs the Wasm cases.
+
+At widths 16, 32 and 64 the [second adapter](../examples/word-arithmetic.sigmal) reports one part of the result per call. Its [Rust caller](../examples/check-word-arithmetic.rs) checks the returned value, the success or overflow direction, the wrapped result and the saturated result. Each signed and unsigned type has a set of test inputs around zero, the endpoints and the half-word boundary. These checks link Sigmal object files directly into the native and Wasm callers.
 
 ## Incrementing a 128-bit counter on wasm32
 

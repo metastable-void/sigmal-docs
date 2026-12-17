@@ -41,6 +41,8 @@ The [generic addition example](book/src/design/running-compiler.md#selecting-a-l
 
 The [two-byte codec](book/src/design/option-wire.md#running-the-reference-compiler) proves that decoding a value after encoding it recovers the original. C and Wasm callers also check every possible byte pair, including malformed inputs the encoder never produces.
 
+The [checked buffer size example](book/src/design/running-compiler.md#choosing-an-overflow-policy) uses `.std.low.u64.checked` to catch overflow in both the payload size and the sum with the header. The same library supplies wrapping and saturating operations for signed and unsigned machine integers.
+
 Try [compiling a complex product](book/src/design/running-compiler.md#compiling-a-complex-product) to see how the compiler turns a generic operation on two nominal structs into a function on four machine words.
 
 ## Working on the specification

@@ -1,0 +1,29 @@
+&{ U64; I64; fromBitsI64; } = .machine;
+&{ Result; } = .std.core;
+&{ Overflow; u64; i64; } = .std.low;
+Eq = \ (T : $ { 0 }) (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq T x x; };
+
+base : U64 = 0x1_0000_0000;
+max : U64 = 0xffff_ffff_ffff_ffff;
+unsigned = Eq (Result U64 Overflow);
+exact = Result.Ok U64 Overflow max;
+large = Result.Err U64 Overflow Overflow.Above;
+
+:: (base - 1) * (base + 1) fits. The next product needs a 65th bit.
+last : unsigned (u64.checked.mul (u64.wrapping.sub base 1) (u64.wrapping.add base 1)) exact =
+    Eq.Refl _ exact;
+past : unsigned (u64.checked.mul base base) large = Eq.Refl _ large;
+low : Eq U64 (u64.wrapping.mul base base) 0 = Eq.Refl U64 0;
+high : Eq U64 (u64.saturating.mul base base) max = Eq.Refl U64 max;
+
+min = fromBitsI64 0x8000_0000_0000_0000;
+minusOne = i64.wrapping.neg 1;
+signed = Eq (Result I64 Overflow);
+above = Result.Err I64 Overflow Overflow.Above;
+below = Result.Err I64 Overflow Overflow.Below;
+neg : signed (i64.checked.neg min) above = Eq.Refl _ above;
+positive : signed (i64.checked.mul min minusOne) above = Eq.Refl _ above;
+negative : signed (i64.checked.mul min 2) below = Eq.Refl _ below;
+fits : signed (i64.checked.mul min 1) (Result.Ok I64 Overflow min) =
+    Eq.Refl _ (Result.Ok I64 Overflow min);
+&{ last = last; past = past; neg = neg; positive = positive; negative = negative; fits = fits; }

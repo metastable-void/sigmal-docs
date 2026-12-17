@@ -65,6 +65,24 @@ In both calls, `x` determines the first argument, `I8`. The call inside the bloc
 
 For a call with a numeral, suppose the generic `-` has only `_ (Neg I8) = wrappingNeg;` in scope and the result has no expected type. In `- _ _ 1`, the operand type is still an inference variable. Searching the dictionary registrations to choose `I8` would make the operand type depend on which dictionaries happen to be visible. The numeral falls back to `Nat`, leaving the dictionary hole at `Neg Nat` unresolved. Writing `- I8 _ 1` selects the registered dictionary and gives −1 at `I8`. [Argument holes](core/lexical-defaults.md#resolving-argument-holes)
 
+### Choosing between two additions
+
+This example runs in the reference compiler. Both calls use the same `+` binding and the same two `I8` operands. The inner block changes which [operations](running-compiler.md#selecting-the-operations) fill the dictionary hole.
+
+```sigmal
+&{ I8; } = .machine;
+&{ Operations; i8; } = .std.low;
+Op = Operations I8 I8;
++ = \ (ops : Op) (x : I8) (y : I8) -> I8 = ops.add x y;
+_ (Op) = i8.saturating;
+&{
+    outer = + _ 127 1;
+    inner = { _ (Op) = i8.wrapping; + _ 127 1 };
+}
+```
+
+The result has `outer = 127` and `inner` equal to −128. Writing `+ i8.wrapping 127 1` selects wrapping addition in either scope. Changing the inner registration to `i8.checked` fails because its operations return `Result I8 Overflow` and `Op` requires `I8`. A caller that needs only the [`Add` dictionary](#addition) can construct one with `&{ add = i8.saturating.add; }` at the expected type `Add 0 I8`.
+
 ## Functor
 
 Here `F` maps types in `$ { 0 }` to types in the same universe. The dictionary type lives in `$ { 1 }` because its operation quantifies over those types.

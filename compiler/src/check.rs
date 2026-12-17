@@ -47,6 +47,7 @@ struct Checker<'a> {
     recursion: Vec<functions::Recursion>,
     key_refinements: BTreeMap<Id, Symbol>,
     foundation: Option<Vec<(Symbol, Item)>>,
+    core: Option<Item>,
     sequences: Option<Item>,
     byte_vector: Option<collections::ByteVector>,
     coverage_library: Option<Item>,
@@ -81,6 +82,7 @@ impl<'a> Checker<'a> {
             recursion: Vec::new(),
             key_refinements: BTreeMap::new(),
             foundation: None,
+            core: None,
             sequences: None,
             byte_vector: None,
             coverage_library: None,
@@ -146,6 +148,23 @@ impl<'a> Checker<'a> {
         Ok(self.foundation.as_deref().unwrap())
     }
 
+    // Both standard areas use the same Result family, regardless of which
+    // projection a client reads first.
+    fn standard_core(&mut self) -> Result<Item> {
+        if let Some(core) = self.core {
+            return Ok(core);
+        }
+        let mut fields = self.foundation()?.to_vec();
+        let (acc, rec) = self.accessibility().map_err(numeral::profile_error)?;
+        fields.push(("Acc".into(), acc));
+        fields.push(("wfRec".into(), rec));
+        self.collections(&mut fields)
+            .map_err(numeral::profile_error)?;
+        let core = self.record(fields)?;
+        self.core = Some(core);
+        Ok(core)
+    }
+
     fn root(&mut self, key: Symbol, depth: usize) -> Result<Item> {
         if let Some(&v) = self.profile.get(&key) {
             return Ok(v);
@@ -153,14 +172,15 @@ impl<'a> Checker<'a> {
         let value = match &key {
             Symbol::Text(name) if name == "machine" => self.machine()?,
             Symbol::Text(name) if name == "std" => {
-                let mut fields = self.foundation()?.to_vec();
-                let (acc, rec) = self.accessibility().map_err(numeral::profile_error)?;
-                fields.push(("Acc".into(), acc));
-                fields.push(("wfRec".into(), rec));
-                self.collections(&mut fields)
-                    .map_err(numeral::profile_error)?;
-                let core = self.record(fields)?;
-                self.record(alloc::vec![("core".into(), core)])?
+                let core = self.standard_core()?;
+                let mut env = Env::default();
+                env.names.insert("core".into(), core);
+                let low = parser::parse(include_str!(
+                    "../../book/src/examples/fixed-arithmetic.sigmal"
+                ))
+                .and_then(|source| self.term(&source, &mut env, None, 0))
+                .map_err(numeral::profile_error)?;
+                self.record(alloc::vec![("core".into(), core), ("low".into(), low)])?
             }
             _ => return self.dependency(&key, depth),
         };
@@ -378,6 +398,13 @@ impl<'a> Checker<'a> {
             }
             Form::Apply(..) => self.application(e, env, d, false),
             Form::Project(base, key) => {
+                // Reading .std.core alone need not check the machine library.
+                if let Form::Root(std) = &base.kind
+                    && matches!(&std.name, Identity::Text(s) if s == "std")
+                    && matches!(&key.name, Identity::Text(s) if s == "core")
+                {
+                    return self.standard_core().map_err(|e| e.at(&std.span));
+                }
                 if let Identity::Text(name) = &key.name
                     && let Form::Project(root, core) = &base.kind
                     && matches!(&core.name, Identity::Text(s) if s == "core")

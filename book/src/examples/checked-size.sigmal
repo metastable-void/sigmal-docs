@@ -1,0 +1,14 @@
+&{ U64; } = .machine;
+&{ Result; } = .std.core;
+&{ Overflow; u64; } = .std.low;
+
+size = \ (count : U64) (stride : U64) -> Result U64 Overflow =
+    ^ u64.checked.mul count stride {
+        Ok(bytes) => u64.checked.add 16 bytes;
+        Err(e) => Result.Err U64 Overflow e;
+    };
+
+\ (count : U64) (stride : U64) -> U64 = ^ size count stride {
+    Ok(bytes) => bytes;
+    Err(_) => 0;
+}

@@ -87,6 +87,21 @@ pub unsafe fn binary32(elf: &[u8]) {
     );
 }
 
+#[path = "../../../book/src/examples/check-byte-arithmetic.rs"]
+mod byte_reference;
+
+pub unsafe fn byte_arithmetic(signed: &[u8], unsigned: &[u8]) {
+    type Report = unsafe extern "C" fn(u32, u32, u32) -> u32;
+    let signed: Report = unsafe { transmute(runtime::install(24, code(signed, b"signed_byte\0"))) };
+    let unsigned: Report =
+        unsafe { transmute(runtime::install(25, code(unsigned, b"unsigned_byte\0"))) };
+    let result = byte_reference::check_pairs(
+        |op, a, b| unsafe { signed(op, a, b) },
+        |op, a, b| unsafe { unsigned(op, a, b) },
+    );
+    assert_eq!(result, 0);
+}
+
 pub unsafe fn add_pair(elf: &[u8]) {
     type Add = unsafe extern "C" fn(u16, u8, u8) -> u16;
     let add: Add = unsafe { transmute(runtime::install(17, code(elf, b"addPair\0"))) };

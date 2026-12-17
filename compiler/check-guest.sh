@@ -144,11 +144,16 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=boundwasm,path=$work/guest-bounded.wasm" -device isa-debugcon,iobase=0x569,chardev=boundwasm \
     -chardev "file,id=f32elf,path=$work/guest-binary32.so" -device isa-debugcon,iobase=0x56a,chardev=f32elf \
     -chardev "file,id=f32wasm,path=$work/guest-binary32.wasm" -device isa-debugcon,iobase=0x56b,chardev=f32wasm \
+    -chardev "file,id=signedops0,path=$work/guest-ops-signed.so" -device isa-debugcon,iobase=0x56c,chardev=signedops0 \
+    -chardev "file,id=signedops1,path=$work/guest-ops-signed.wasm" -device isa-debugcon,iobase=0x56d,chardev=signedops1 \
+    -chardev "file,id=unsignedops0,path=$work/guest-ops-unsigned.so" -device isa-debugcon,iobase=0x56e,chardev=unsignedops0 \
+    -chardev "file,id=unsignedops1,path=$work/guest-ops-unsigned.wasm" -device isa-debugcon,iobase=0x56f,chardev=unsignedops1 \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
 grep -Fxq 'Verified standard brands and explicit conversions' "$work/log"
+grep -Fxq 'Checked 64-bit product limits and buffer sizes' "$work/log"
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'Vector reversal proved and linked digits matched' "$work/log"
 grep -Fxq 'List and vector round trips and fold order proved' "$work/log"
@@ -177,7 +182,10 @@ save_kernel() {
     printf 'Verified kernel image at %s\n' "$image"
 }
 
+. ./compiler/tests/scalars.sh
 if [ "$selected" != wasm32 ]; then
+    check_byte_arithmetic x86_64 guest-
+    grep -Fxq 'All 393728 byte arithmetic cases matched Rust' "$work/log"
     grep -Fxq 'Native binary32 addition matched the Rust reference' "$work/log"
     grep -Fxq 'Both countdowns matched callback counts for 256 inputs' "$work/log"
     grep -Fxq 'Native satAddI8 matched Rust for all 65536 pairs' "$work/log"
@@ -186,6 +194,7 @@ if [ "$selected" != wasm32 ]; then
     grep -Fxq 'Native cStringStatus checked all 65536 byte pairs' "$work/log"
 fi
 if [ "$selected" != x86_64 ]; then
+    check_byte_arithmetic wasm32 guest-
     test "$(wasm-interp "$work/guest-binary32.wasm" -r add_binary32 -a i32:8388608 -a i32:2155872255)" = 'add_binary32(i32:8388608, i32:2155872255) => i32:1'
     test "$(wasm-interp "$work/guest-terminated.wasm" -r cStringStatus -a i32:65536 -a i32:0)" = 'cStringStatus(i32:65536, i32:0) => i32:0'
     test "$(wasm-interp "$work/guest-choice.wasm" -r chooseByte -a i32:0)" = 'chooseByte(i32:0) => i32:255'
@@ -263,7 +272,6 @@ grep -Fxq 'Checked the Option proof and linked the two-byte codec' "$work/log"
 check_option "$work/guest-option.so" "$work/guest-option.wasm"
 grep -Fxq 'Rust and C linked streamed objects at the exact byte limit' "$work/log"
 grep -Fxq 'Native sampleOr preserved binary64 payloads from both arguments' "$work/log"
-. ./compiler/tests/scalars.sh
 check_binary32 "$work/guest-binary32.so" "$work/guest-binary32.wasm"
 check_sample "$work/guest-sample.so" "$work/guest-sample.wasm"
 grep -Fxq 'Native satAdd64 matched Rust for 64 pairs' "$work/log"

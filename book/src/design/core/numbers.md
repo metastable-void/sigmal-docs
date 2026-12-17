@@ -215,9 +215,31 @@ These policies apply after the operands have been checked. The [literal rules](s
 
 The [64-bit counter](../running-compiler.md#saturating-a-64-bit-counter) implements unsigned saturating addition in Sigmal using wrapping addition and a comparison. The [signed byte adder](../running-compiler.md#adding-signed-bytes) widens its operands and clamps the sum at −128 and 127. The Rust test kernel compiles both functions and checks them against Rust’s arithmetic in QEMU.
 
-The [byte-arithmetic fixture](../llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
+The [prototype dictionaries](../running-compiler.md#selecting-the-operations) implement the three policies at widths 8, 16, 32 and 64. The [byte-arithmetic fixture](../llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) checks all four operations at `I8` and `U8` on native and bare Wasm targets. In particular, negating any positive `U8` overflows under checked arithmetic and saturates to zero.
 
 A carry out of one part of a multiword representation need not exceed the type’s range. At unsigned width 128, adding one to 2⁶⁴ − 1 yields the integer 2⁶⁴ under all three policies. An unsigned sum overflows at this width when its carry leaves bit 127. A [checked counter on wasm32](../llvm-lowering.md#incrementing-a-128-bit-counter-on-wasm32) exercises both cases through a pair of 64-bit fields.
+
+### Checking a product without a wider word
+
+The [reference library](../../examples/fixed-arithmetic.sigmal) uses the same definition for signed and unsigned words. For a word of width `2h`, put `B = 2^h`. Split each input into halves so that `x = x1 × B + x0` and `y = y1 × B + y0`. Masking gives low halves between 0 and `B − 1`. A right shift by `h` gives the high half, preserving the sign on signed words.
+
+The following equations compute the high word of the full product. Here `div` rounds down and `mod` leaves a nonnegative remainder.
+
+```text
+carry = (x0 × y0) div B
+t     = x1 × y0 + carry
+u     = x0 × y1 + (t mod B)
+upper = x1 × y1 + (t div B) + (u div B)
+lower = (x × y) mod B²
+```
+
+The first carry is at most `B − 2`. Even on a signed machine, the low-half product fits in the word’s bits as an unsigned value. Masking after the shift removes any sign extension. For instance, the byte product `15 × 15` has bits `E1`. An arithmetic shift by four yields `FE`, whose low half is the required carry, 14. Omitting the mask makes the [byte test](../llvm-lowering.md#checking-all-three-integer-policies-on-two-targets) fail at `I8` inputs 9 and 15. The product is 135. The faulty check accepts the wrapped value −121.
+
+Both `t` and `u` fit in one word. For unsigned inputs each lies between zero and `(B − 1)² + B − 1`. For signed inputs each lies between `−(B/2) × (B − 1)` and `(B/2 − 1) × (B − 1) + B − 1`. Expanding the product gives `x × y = upper × B² + lower`. Thus the high word includes both carries, even when the wrapped answer is zero.
+
+For unsigned inputs the product fits exactly when `upper` is zero. For signed inputs it fits when `upper` is the sign extension of the low word, either zero or all ones. Shifting the wrapped result twice by `h` computes the required extension in either case. A single shift by `2h` would leave the input unchanged under the [machine shift rules](../running-compiler.md#shifting-a-word). On overflow, a negative high word selects the lower endpoint and any other high word selects the upper endpoint.
+
+For example, at width 64, `(2^32 − 1) × (2^32 + 1)` gives the largest `U64`. The product `2^32 × 2^32` has high word 1 and low word 0. The [buffer example](../running-compiler.md#choosing-an-overflow-policy) detects this overflow before adding its header.
 
 ## Widening, narrowing, and saturating in one call
 
