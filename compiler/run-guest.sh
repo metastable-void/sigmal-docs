@@ -16,6 +16,7 @@ usage() {
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
 For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
 For EFI use x86_64-exe run "U64->U64" --startup uefi with SIGMAL_GUEST_TARGET=uefi.
+Set SIGMAL_GUEST_BOOT=ovmf to start the kernel via firmware.
 Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2
 }
@@ -139,16 +140,27 @@ if [ "$checking" = no ]; then
         exit 1
     fi
 fi
+set -- -fw_cfg "name=opt/sigmal/$format,file=source" "$@" \
+    -chardev file,id=result,path=output -device isa-debugcon,iobase=0x580,chardev=result
 status=0
-(
-    # QEMU treats commas in file options as separators, even in TMPDIR.
-    CDPATH='' cd "$work" || exit 1
-    timeout 60 qemu-system-x86_64 -accel tcg -cpu qemu64 -m "${ram}M" -smp 1 \
-        -nodefaults -nic none -display none -no-reboot -kernel "$image" \
-        -fw_cfg "name=opt/sigmal/$format,file=source" "$@" \
-        -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:log \
-        -chardev file,id=result,path=output -device isa-debugcon,iobase=0x580,chardev=result
-) || status=$?
+case ${SIGMAL_GUEST_BOOT-pvh} in
+    pvh)
+        (
+            # QEMU treats commas in file options as separators, even in TMPDIR.
+            CDPATH='' cd "$work" || exit 1
+            timeout 60 qemu-system-x86_64 -accel tcg -cpu qemu64 -m "${ram}M" -smp 1 \
+                -nodefaults -nic none -display none -no-reboot -kernel "$image" \
+                -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:log "$@"
+        ) || status=$? ;;
+    ovmf)
+        . ./compiler/tests/guest/ovmf.sh
+        ovmf_prepare
+        SIGMAL_KERNEL=$image
+        export SIGMAL_KERNEL
+        ovmf_build compiler/tests/guest/loader.rs
+        ovmf_boot 384 "$@" || status=$? ;;
+    *) echo 'SIGMAL_GUEST_BOOT must be pvh or ovmf' >&2; exit 2 ;;
+esac
 if [ "$status" -ne 85 ] || [ ! -s "$work/output" ]; then
     if [ -s "$work/log" ]; then cat "$work/log" >&2; fi
     echo "guest compilation failed (QEMU status $status)" >&2

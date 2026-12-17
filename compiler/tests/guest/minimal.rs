@@ -14,6 +14,8 @@ use sigmal::Compiler;
 // Use the application stack from boot.S. Any system call fails the test.
 global_asm!(
     include_str!("../../native/boot.S"),
+    ".set guest_mib, 16",
+    include_str!("handoff.S"),
     ".text",
     "start_runtime:",
     "mov $app_top, %rsp",

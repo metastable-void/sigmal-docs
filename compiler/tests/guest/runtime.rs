@@ -23,6 +23,7 @@ struct Tables([usize; RAM / PAGE]);
 static mut PAGES: Tables = Tables([0; RAM / PAGE]);
 
 // One CPU, interrupts disabled. No call into libc is safe inside a service.
+static mut PHYSICAL_BASE: usize = 0;
 static mut BRK: usize = 0;
 static mut MAPPED: usize = 0;
 static mut PEAK: usize = 0;
@@ -41,8 +42,13 @@ fn entry(address: usize) -> *mut usize {
     unsafe { (&raw mut PAGES.0).cast::<usize>().add(address / PAGE) }
 }
 
-unsafe fn set_page(address: usize, value: usize) {
+unsafe fn set_page(address: usize, flags: usize) {
     unsafe {
+        let value = if flags == 0 {
+            0
+        } else {
+            (PHYSICAL_BASE + address) | flags
+        };
         entry(address).write_volatile(value);
         asm!("invlpg [{}]", in(reg) address);
     }
@@ -60,7 +66,7 @@ pub unsafe fn install(slot: usize, code: &[u8]) -> *const u8 {
         assert_eq!(entry(p as usize).read_volatile() & 3, 3);
         core::ptr::copy_nonoverlapping(code.as_ptr(), p, code.len());
         p.add(code.len()).write_bytes(0xcc, PAGE - code.len()); // INT3 padding
-        set_page(p as usize, p as usize | 1);
+        set_page(p as usize, 1);
         assert_eq!(entry(p as usize).read_volatile() & 3, 1);
         let cr0: usize;
         asm!("mov {}, cr0", out(reg) cr0);
@@ -80,7 +86,7 @@ unsafe fn map(size: usize) -> isize {
             start = address + PAGE;
         } else if address + PAGE - start == size {
             for page in (start..start + size).step_by(PAGE) {
-                unsafe { set_page(page, page | 3) };
+                unsafe { set_page(page, 3) };
             }
             for word in (start..start + size).step_by(8) {
                 unsafe { (word as *mut u64).write_volatile(0) };
@@ -148,7 +154,7 @@ unsafe extern "C" fn host_call(
             10 if a.is_multiple_of(PAGE) && c == 1 && a < MAP_START && b <= MAP_START - a => {
                 // The runtime makes its relocated data read-only.
                 for page in (a..a + b).step_by(PAGE) {
-                    set_page(page, page | 1);
+                    set_page(page, 1);
                 }
                 0
             }
@@ -217,14 +223,17 @@ unsafe extern "C" fn start_runtime() -> ! {
         if BRK >= MAP_START {
             exit(3);
         }
+        // PVH starts at physical zero. The EFI loader maps our contiguous
+        // allocation at virtual zero. Preserve that offset on every remap.
+        PHYSICAL_BASE = pd[0] & !((2 << 20) - 1);
         for page in (PAGE..RAM).step_by(PAGE) {
             if !(MAP_START..MAP_END).contains(&page) {
-                entry(page).write_volatile(page | 3);
+                entry(page).write_volatile((PHYSICAL_BASE + page) | 3);
             }
         }
         entry(&raw const app_stack as usize - PAGE).write_volatile(0);
         for i in 0..TABLES {
-            pd[i] = entry(i * 512 * PAGE) as usize | 3;
+            pd[i] = (PHYSICAL_BASE + entry(i * 512 * PAGE) as usize) | 3;
         }
         for i in TABLES..512 {
             (&raw mut pd[i]).write_volatile(0);

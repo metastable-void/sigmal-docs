@@ -3095,6 +3095,37 @@ The image and log are in `target/minimal/x86_64-unknown-none/release/` by defaul
 
 The script boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
 
+## Booting the compiler through UEFI
+
+QEMU can start either compiler kernel directly with PVH or let OVMF start it through UEFI. Both paths use the same ELF image. The [Rust loader](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/loader.rs) takes over from firmware before the compiler runs. To build an application that returns to firmware instead, see [Building an x86-64 UEFI application](#building-an-x86-64-uefi-application).
+
+Build the [small kernel](#booting-the-compiler-without-a-c-runtime) first. Install Rust’s `x86_64-unknown-uefi` target. Set `R_EFI_DIR` to the unpacked `r-efi` 5.3.0 crate and `OVMF_CODE` and `OVMF_VARS` to [matching firmware images](operating-systems.md#replaying-the-parent-and-child-in-qemu). The firmware policy must allow the unsigned test image.
+
+```sh
+sh compiler/check-loader.sh
+printf '.machine.wrapAdd 7\n' | SIGMAL_GUEST_BOOT=ovmf sh compiler/run-guest.sh ir
+```
+
+The first command tests recovery from a stale memory map. Look for `Refreshing the UEFI memory map`, `Left UEFI boot services`, `Vector proof replayed` and `Payload sum is 42`. The script compares the [identity proof](#checking-a-proof-across-boots) from both boot paths byte for byte and replays it under OVMF. It also boots with a new function and checks that an unbound name in a separate request produces a diagnostic and no IR. The second command prints the IR for adding seven.
+
+To run LLVM and LLD after the handoff, pass the image from [the larger kernel build](#booting-a-rust-kernel-in-qemu).
+
+```sh
+sh compiler/check-loader.sh target/x86_64-unknown-none/release/sigmal-kernel
+```
+
+With the Wasm backend, the guest compiles [a function that adds two](../examples/add-two.sigmal). The host runs it with WABT’s `wasm-interp` and checks that `apply(40)` returns 42. With the x86-64 backend, the compiler guest builds the [greeting](#running-one-program-on-linux-and-qemu). A fresh VM boots the generated executable, prints `OK` and returns 42.
+
+For the [EFI backend build](#loading-the-guests-output-in-firmware), use the image named `sigmal-kernel-uefi`. You can run `SIGMAL_GUEST_BOOT=ovmf sh compiler/check-uefi.sh` to start the compiler through firmware and run its EFI output under a second instance of OVMF.
+
+### What the loader hands to the kernel
+
+The host embeds the trusted ELF in a Rust EFI application. OVMF loads it from a temporary boot volume. The loader reads a [Sigmal ELF note](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/handoff.S) that identifies the 64-bit entry point, page tables and memory budget. The firmware may already own pages at the kernel’s link addresses. The loader requests a contiguous block, aligns it to 2 MiB and copies the loadable segments into it.
+
+The loader calls [`GetMemoryMap` and `ExitBootServices`](https://uefi.org/specs/UEFI/2.11/07_Services_Boot_Services.html). If firmware rejects the key, the loader refreshes the map in the same buffer and tries once more. After success it disables interrupts and switches to the kernel’s page tables. The block starts at virtual address zero. The kernel switches to its own stack, drops the temporary loader mappings and joins the direct boot path. It reads requests through QEMU’s `fw_cfg` device and needs no filesystem or further firmware calls.
+
+These tests use one x86-64 CPU, four-level paging and a 384 MiB VM to hold OVMF, the embedded image and the kernel allocation. The small kernel still gets 16 MiB. The larger kernel gets the amount specified at build time. Tested sizes include 96 and 128 MiB. The loader needs a single free block plus space for alignment. Use direct boot to test the minimum VM size.
+
 ## Supplying source at boot
 
 After `sh compiler/check-minimal.sh`, try a function of your own. By default the guest exports `apply`, with one `U32` argument and a `U32` result. This example adds seven with wraparound.
@@ -3307,7 +3338,7 @@ In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::l
 
 ## Booting a Rust kernel in QEMU
 
-The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
+By default the [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
 
 ```sh
 sh compiler/check-guest.sh
@@ -3457,13 +3488,13 @@ qemu-system-x86_64 -accel tcg -cpu qemu64 -m 92M -smp 1 \
 
 ### What the kernel supplies
 
-The build script supplies the same RAM size to QEMU and the guest. It reserves a 28 MiB window for anonymous mappings and leaves 4 MiB above it. The heap grows from the end of the image up to the window. The linker rejects an image that leaves no room for the heap. The test reports the image size, peak heap and mapping use, and stack use for the actual run.
+For direct boot the build script supplies the same RAM size to QEMU and the guest. The [UEFI loader](#booting-the-compiler-through-uefi) gives the kernel that much memory within a larger VM. In both cases the kernel reserves a 28 MiB window for anonymous mappings and leaves 4 MiB above it. The heap grows from the end of the image up to the window. The linker rejects an image that leaves no room for the heap. The test reports the image size, peak heap and mapping use, and stack use for the actual run.
 
 The compiler’s Rust code and its Rust caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
 
 GNU ld can warn that LLVM code calls `dlopen`, `getpwnam_r` or `getpwuid_r`. The guest has no shared libraries or user database. The test covers the compilation and linking paths above. It does not exercise plugin loading or user lookups.
 
-This is a test environment for trusted inputs. The generated x86-64 code can use the [128-byte red zone](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html) below the stack pointer. The kernel keeps interrupts disabled while that code runs. It uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. A firmware port needs its own startup and runtime support. The Rust bare target and GNU code exchange only integer and pointer arguments. The script links Rust’s soft-float helpers privately. The native backend uses the GNU floating-point ABI.
+This is a test environment for trusted inputs. The generated x86-64 code can use the [128-byte red zone](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html) below the stack pointer. The kernel keeps interrupts disabled while that code runs. It uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. The [OVMF test](#booting-the-compiler-through-uefi) uses the same runtime after leaving boot services. Other firmware environments need their own startup and runtime checks. The Rust bare target and GNU code exchange only integer and pointer arguments. The script links Rust’s soft-float helpers privately. The native backend uses the GNU floating-point ABI.
 
 The script reports image size, peak combined heap growth and anonymous mappings, and an estimate of application stack use from a fill pattern. The last two measurements exclude page tables, boot and service stacks, and the loaded image.
 

@@ -77,7 +77,7 @@ do
 done > "$work/globals"
 ld -r --force-group-allocation "$@" -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbols="$work/globals" "$work/rust.o" "$work/private.o"
-"$cc" -c compiler/native/boot.S -o "$work/boot.o"
+"$cc" -c -include compiler/native/boot.S -Dguest_mib="$ram_mib" "$guest/handoff.S" -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
     -c "$guest/caller.c" -o "$work/caller.o"
 "$cc" -static -no-pie -s -Wl,--gc-sections -o "$work/kernel" \
