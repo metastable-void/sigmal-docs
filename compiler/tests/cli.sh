@@ -110,10 +110,14 @@ cmp "$tmp/symbol-choice.ll" "$tmp/choice.ll"
 "$cli" check < book/src/examples/byte-tag.sigmal
 "$cli" ir answer 0 < book/src/examples/byte-packet.sigmal > "$tmp/packet-answer.ll"
 cmp "$tmp/out" "$tmp/packet-answer.ll"
-for reader in constructor-default inferred-subject; do
+for reader in constructor-default inferred-subject adjacent-lengths; do
     "$cli" ir answer 0 < "book/src/examples/$reader.sigmal" > "$tmp/reader.ll"
     cmp "$tmp/out" "$tmp/reader.ll"
 done
+
+sed 's/receive xs ys/receive ys xs/' book/src/examples/adjacent-lengths.sigmal > "$tmp/swapped"
+if "$cli" check < "$tmp/swapped" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'does not have the expected type' "$tmp/err"
 
 sed '/^pair = /,$d' book/src/examples/inferred-subject.sigmal > "$tmp/second.sigmal"
 cat >> "$tmp/second.sigmal" <<'EOF'

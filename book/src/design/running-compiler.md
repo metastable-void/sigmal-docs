@@ -313,6 +313,24 @@ Change `current = v;` to `current = xs;` in the explicit version. Both functions
 
 The compiler can infer this [motive](core/lexical-defaults.md#keeping-a-choice-made-before-refinement) for a nonrecursive match with a known common result and one variable index. Each local to carry must have a type such as `Vec Nat m`, with all parameters fixed and the index in the final position. The result must be independent of the index and the carried locals. For more general dependencies, write the motive explicitly.
 
+### Carrying two vectors through a match
+
+The [two-vector reader](../examples/adjacent-lengths.sigmal) takes vectors of lengths `a` and `b`. A value of `Lengths a b` proves that both vectors are nonempty and the second is one element longer. The reader adds their first words.
+
+```sigmal
+{{#include ../examples/adjacent-lengths.sigmal}}
+```
+
+The [motive](core/type-system.md#checking-a-match-result) `P` describes what the match returns at any two lengths `i` and `j`. At `Adjacent n` the lengths are `S n` and `S (S n)`, exactly the lengths that `addHeads n` accepts. Outside the match, `receive` takes vectors of the original lengths `a` and `b`. Swapping the arguments would pass a vector of length `b` where `a` is required. Those lengths differ by one.
+
+The prototype needs the explicit motive here. Writing `^ p { Adjacent(n) => addHeads n xs ys; }` would ask it to carry both vectors into the arm automatically.
+
+```sh
+target/release/sigmalc ir answer 0 < book/src/examples/adjacent-lengths.sigmal
+```
+
+The first vector contains just `17`. The second starts with `25`. The generated function returns `42`.
+
 ## Checking lengths and universe levels
 
 The [vector family](../examples/vector-family.sigmal) stores the length of the tail in each `Cons` constructor. Its result index is the successor of that length. Try the family with a separate client.
