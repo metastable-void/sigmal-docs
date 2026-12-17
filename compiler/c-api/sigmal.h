@@ -43,7 +43,9 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
    The linked module grants the caller bytes [32768, 65536).
    Empty input permits a null native pointer or the Wasm end offset. */
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
-/* Check the source and return a closed version 1 proof of the result.
+/* Check the source and return a closed proof. The writer uses version 1
+   unless a family slot refers to the profile's Nat, Bool or Unit. Those
+   references require experimental version 2.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 enum { SIGMAL_PROVE = 8 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1 };
@@ -68,8 +70,8 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t operation, sigmal_bytes export_name, size_t arity,
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
-/* Replay a closed version 1 proof package against a Sigmal type supplied
-   as source. Only the expected type can use the unit table. Follow the
+/* Replay a closed proof (version 1 or experimental version 2) against a
+   Sigmal type supplied as source. Only that type uses the unit table. Follow the
    borrowing and receiver rules of sigmal_compile. Success has empty output.
    Proof diagnostics name <proof> and span the package. */
 sigmal_status sigmal_replay(sigmal_bytes package, sigmal_bytes expected,

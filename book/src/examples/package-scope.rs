@@ -1,11 +1,32 @@
 extern crate alloc;
 use alloc::collections::BTreeSet;
 
+enum ConstructorKeys<'a> {
+    Declared(BTreeSet<&'a Item>),
+    Profile(&'static [&'static str]),
+}
+
+impl ConstructorKeys<'_> {
+    fn contains(&self, k: &Item) -> bool {
+        match self {
+            Self::Declared(keys) => keys.contains(k),
+            Self::Profile(names) => matches!(list(k), Ok([Uint(0), Text(s)]) if names.contains(&s.as_str())),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Declared(keys) => keys.len(),
+            Self::Profile(names) => names.len(),
+        }
+    }
+}
+
 /// What a term may refer to: families and definitions declared before it,
 /// the constructor keys of those families, and its enclosing binders.
 #[derive(Clone, Copy)]
 struct Scope<'a> {
-    families: &'a [BTreeSet<&'a Item>],
+    families: &'a [ConstructorKeys<'a>],
     visible: usize, // families that can be named; the last may lack constructors
     definitions: u64,
     locals: u64,
@@ -188,6 +209,7 @@ impl<'a> Scope<'a> {
 }
 
 pub(crate) struct Contents<'a> {
+    pub(crate) version: u64,
     pub(crate) profile: &'a str,
     pub(crate) imports: &'a [Item],
     pub(crate) families: &'a [Item],
@@ -196,15 +218,42 @@ pub(crate) struct Contents<'a> {
     pub(crate) evidence: &'a Item,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ProfileFamily { Nat, Bool, Unit }
+
+impl ProfileFamily {
+    pub(crate) const ALL: [Self; 3] = [Self::Nat, Self::Bool, Self::Unit];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self { Self::Nat => "Nat", Self::Bool => "Bool", Self::Unit => "Unit" }
+    }
+
+    fn keys(self) -> &'static [&'static str] {
+        match self { Self::Nat => &["S", "Zero"], Self::Bool => &["False", "True"], Self::Unit => &["unit"] }
+    }
+}
+
+impl Contents<'_> {
+    // Check against the declaring package before any import changes its slot.
+    pub(crate) fn profile_family(&self, family: &Item) -> Checked<Option<ProfileFamily>> {
+        let [Text(tag), Text(name)] = list(family)? else { return Ok(None) };
+        if self.version != 2 || self.profile != "first" || tag != "profile" {
+            return Err("invalid profile family reference".into());
+        }
+        ProfileFamily::ALL.into_iter().find(|role| role.name() == name)
+            .map(Some).ok_or_else(|| "unknown profile family".into())
+    }
+}
+
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(1), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
+    let [Text(magic), Uint(version @ (1 | 2)), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
         return Err("package header expected".into());
     }
     Ok(Contents {
-        profile, imports: list(imports)?, families: list(families)?,
+        version: *version, profile, imports: list(imports)?, families: list(families)?,
         definitions: list(definitions)?, claim, evidence,
     })
 }
@@ -218,7 +267,10 @@ fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a
     let mut seen = Vec::new();
     for family in families {
         let header = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
-        seen.push(header.declaration(family)?);
+        seen.push(match input.profile_family(family)? {
+            Some(role) => ConstructorKeys::Profile(role.keys()),
+            None => ConstructorKeys::Declared(header.declaration(family)?),
+        });
     }
     let mut closed = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     for definition in definitions {

@@ -14,6 +14,7 @@ pub(crate) fn produce(unit: Checked) -> Result<Vec<u8>> {
         k: &mut kernel,
         locals: Vec::new(),
         families: Vec::new(),
+        version: 1,
         slots: BTreeMap::new(),
         self_var: None,
     }
@@ -48,6 +49,7 @@ struct Writer<'a> {
     k: &'a mut Kernel,
     locals: Vec<Item>,
     families: Vec<Term>,
+    version: u64,
     slots: BTreeMap<Id, u64>,
     self_var: Option<Id>,
 }
@@ -93,7 +95,7 @@ impl Writer<'_> {
         let proof = self.term(result.value, Some(result.ty), 0)?;
         Ok(wire::serialize(&Array(vec![
             Text("sigmal-proof".into()),
-            Uint(1),
+            Uint(self.version),
             Text("first".into()),
             Array(vec![]),
             Array(self.families),
@@ -120,6 +122,19 @@ impl Writer<'_> {
                     .ok_or_else(unavailable)?;
                 self.k.spend(i)?;
                 Ok(Array(vec![Uint(0), Uint(i as u64)]))
+            }
+            Node::Natural(n) => Ok(Array(vec![
+                Uint(19),
+                Array(vec![Uint(0)]),
+                magnitude(self.k, n)?,
+            ])),
+            Node::Next { prev, .. } => {
+                let successor = self.constructor(NAT, "S".into(), d)?;
+                Ok(Array(vec![
+                    Uint(5),
+                    successor,
+                    self.term(prev, Some(NAT), d)?,
+                ]))
             }
             Node::Sort(n) => match self.k.get(n) {
                 Node::Natural(n) => match magnitude(self.k, n.clone())? {
@@ -216,15 +231,19 @@ impl Writer<'_> {
                 key(self.k, name)?,
             ])),
             Node::Constructor(head, i) => {
-                let slot = self.family(head, d)?;
                 let name = self.k.family(head)?.constructors[i].0.clone();
-                Ok(Array(vec![Uint(11), Uint(slot), key(self.k, name)?]))
+                self.constructor(head, name, d)
             }
             Node::Cases { subject, elim } => self.elimination(subject, *elim, d),
             _ => Err(Diagnostic::unsupported(
                 "proof export needs a checked profile expansion",
             )),
         }
+    }
+
+    fn constructor(&mut self, head: Id, name: Symbol, d: usize) -> Result<Term> {
+        let slot = self.family(head, d)?;
+        Ok(Array(vec![Uint(11), Uint(slot), key(self.k, name)?]))
     }
 
     fn inferred(&mut self, id: Id, d: usize) -> Result<Id> {
@@ -264,9 +283,18 @@ impl Writer<'_> {
         }
         let def = self.k.family(id)?;
         if def.expansion.is_some() {
-            return Err(Diagnostic::unsupported(
-                "a standard family needs its checked brand in the proof",
-            ));
+            let role = wire::ProfileFamily::ALL
+                .into_iter()
+                .find(|role| role.head() == id)
+                .ok_or_else(|| Diagnostic::unsupported("unknown checked profile family"))?;
+            self.version = 2;
+            let slot = self.families.len() as u64;
+            self.families.push(Array(vec![
+                Text("profile".into()),
+                Text(role.name().into()),
+            ]));
+            self.slots.insert(id, slot);
+            return Ok(slot);
         }
         let def = def.clone();
         let outer = core::mem::take(&mut self.locals);
@@ -414,8 +442,9 @@ impl Writer<'_> {
                 "proof export needs a concrete motive level",
             ));
         };
-        let level = u64::try_from(level)
-            .map_err(|_| Diagnostic::unsupported("motive level exceeds version 1"))?;
+        let level = u64::try_from(level).map_err(|_| {
+            Diagnostic::unsupported("motive level exceeds the package's 64-bit limit")
+        })?;
         for Item {
             value: var,
             ty: domain,

@@ -192,8 +192,41 @@ fn a_refused_chunk_or_incomplete_answer_cannot_publish_a_proof() {
 }
 
 #[test]
+fn each_import_checks_the_declaring_version_even_after_placement() {
+    let nat = profile_package("Nat", family(0), ctor("Zero"));
+    let child = pin(nat.clone(), &[LIBRARY]);
+    let mut root = profile_package(
+        "Nat",
+        family(0),
+        a![Uint(15), Uint(1), Uint(0), key("Zero")],
+    );
+    // A v1 structural library comes first. The imported and local Nat slots
+    // both resolve to the standard family, despite their different offsets.
+    let mixed = pin(root.clone(), &[LIBRARY, &child]);
+    replay(&mixed, b".std.core.Nat", &[LIBRARY, &child]).unwrap();
+
+    let v1 = trivial(&[&child]);
+    let err = replay(&v1, TYPE, &[&child]).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert!(err.message.contains("newer package version"));
+    *edit(&mut root, &[7]) = ctor("Zero");
+    let cached = pin(root.clone(), &[&child, &v1]);
+    let err = replay(&cached, b".std.core.Nat", &[&child, LIBRARY, &v1]).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert!(err.message.contains("newer package version"));
+
+    let mut forged = nat;
+    *edit(&mut forged, &[1]) = Uint(1);
+    let forged = bytes(&forged);
+    let err = replay(&pin(root, &[&forged]), b".std.core.Nat", &[&forged]).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert!(err.message.contains("invalid profile family"));
+}
+
+#[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
+        (1, Uint(3), ErrorKind::Invalid),
         (2, Text("later".into()), ErrorKind::Unsupported),
         (3, a![Bytes(vec![0; 31])], ErrorKind::Invalid),
         (3, a![Uint(0)], ErrorKind::Invalid),

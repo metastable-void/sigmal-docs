@@ -1,6 +1,7 @@
 /// Where one placed package's own families and definitions start, and how many it has.
 #[derive(Clone, Copy)]
 struct Base {
+    version: u64,
     family: u64,
     definition: u64,
     families: u64,
@@ -149,6 +150,7 @@ impl Linked {
     fn append(&mut self, package: Contents<'_>, bases: &[Base]) -> Linking<(Base, Item, Item)> {
         let Contents { families, definitions, claim, evidence, .. } = package;
         let own = Base {
+            version: package.version,
             family: self.families.len() as u64,
             definition: self.definitions.len() as u64,
             families: families.len() as u64,
@@ -157,6 +159,10 @@ impl Linked {
         let go = |t: &Item| relink(t, own, bases);
         let each = |items: &Item| Ok::<_, LinkError>(Array(list(items)?.iter().map(go).collect::<Linking<_>>()?));
         for family in families {
+            if package.profile_family(family)?.is_some() {
+                self.families.push(family.clone());
+                continue;
+            }
             let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
             let mut relinked = Vec::new();
             for constructor in list(constructors)? {
@@ -192,7 +198,9 @@ fn join<E: From<LinkError>>(
     root: Item,
     mut resolve: impl FnMut(&Digest) -> Result<Vec<u8>, E>,
 ) -> Result<Joined, E> {
-    let profile = contents(&root).map_err(LinkError::from)?.profile.to_owned();
+    let header = contents(&root).map_err(LinkError::from)?;
+    let version = header.version;
+    let profile = header.profile.to_owned();
     let digest = sha256(bytes);
     let mut frame = Frame { digest, package: root, bases: Vec::new() };
     let mut parents = Vec::new();
@@ -205,8 +213,15 @@ fn join<E: From<LinkError>>(
         if let Some(item) = package.imports.get(frame.bases.len()) {
             let Bytes(raw) = item else { return Err(LinkError::from("import digest expected").into()) };
             let hash: Digest = raw.as_slice().try_into().map_err(|_| LinkError::from("expected a 32-byte import digest"))?;
+            let compatible = |child: u64| {
+                if child > package.version { Err(LinkError::from("an import requires a newer package version")) }
+                else { Ok(()) }
+            };
             match visits.get(&hash) {
-                Some(Visit::Placed(base)) => frame.bases.push(*base),
+                Some(Visit::Placed(base)) => {
+                    compatible(base.version)?;
+                    frame.bases.push(*base);
+                }
                 Some(Visit::Active) => return Err(LinkError::from("cyclic package import").into()),
                 None => {
                     let input = resolve(&hash)?;
@@ -214,7 +229,9 @@ fn join<E: From<LinkError>>(
                         return Err(LinkError::Mismatch(hash).into());
                     }
                     let child = decode(&input).map_err(LinkError::from)?;
-                    if contents(&child).map_err(LinkError::from)?.profile != profile {
+                    let imported = contents(&child).map_err(LinkError::from)?;
+                    compatible(imported.version)?;
+                    if imported.profile != profile {
                         return Err(LinkError::from("an import names another kernel profile").into());
                     }
                     visits.insert(hash, Visit::Active);
@@ -232,7 +249,7 @@ fn join<E: From<LinkError>>(
         linked.import_terms.extend([claim, evidence]);
     };
     let package = Array(vec![
-        Text("sigmal-proof".into()), Uint(1), Text(profile), Array(vec![]),
+        Text("sigmal-proof".into()), Uint(version), Text(profile), Array(vec![]),
         Array(linked.families), Array(linked.definitions), claim, evidence,
     ]);
     Ok(Joined { package, import_terms: linked.import_terms })

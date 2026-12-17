@@ -98,7 +98,7 @@ A constructor that stores a small type needs room for the type itself. For examp
 
 ## Exporting a proof from source
 
-Run `prove` on a Sigmal compile unit to write a [version 1 proof package](checked-interfaces.md#a-portable-proof-package) to standard output. This example sends it straight to a second compiler process. Only the producer reads the proof source. The consumer supplies its own [claim](../examples/identity-claim.sigmal).
+Run `prove` on a Sigmal compile unit to write a [proof package](checked-interfaces.md#a-portable-proof-package) to standard output. This example sends it straight to a second compiler process. Only the producer reads the proof source. The consumer supplies its own [claim](../examples/identity-claim.sigmal).
 
 ```sh
 target/release/sigmalc prove < book/src/examples/closed-identity.sigmal |
@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally. A proof that still mentions the standard `Nat` type needs a [verified brand](core/kernel.md#recognizing-an-imported-natural-number-type). The writer reports this case as unsupported, along with results that still contain machine operations.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. When a proof needs a family slot for the standard `Nat`, `Bool` or `Unit`, the writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family). Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. Results that still contain machine operations remain unsupported.
 
 ### Checking predecessor without a recursive call
 
@@ -219,7 +219,7 @@ Success produces no output. The checker validates the [package encoding and scop
 
 In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. The package uses its own declaration positions and profile.
 
-The prototype replays version 1 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. Expansion is available for `Nat`, `Int`, `Rat`, `Text`, `ByteString` and `CString`. The checker reports machine literals, opaque definitions and local symbol sites as unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+The prototype replays version 1 and experimental version 2 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. Expansion is available for `Nat`, `Int`, `Rat`, `Text`, `ByteString` and `CString`. The checker reports machine literals, opaque definitions and local symbol sites as unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
 
 ### Supplying a proof import
 
@@ -284,6 +284,15 @@ The [addition example](../examples/zero-left.sigmal) proves that adding zero on 
 ```
 
 `add` recurses on its second argument. At zero, both sides of the claim reduce to `0`, so reflexivity suffices. For a successor, the checker needs a proof that `Nat.S (add 0 k)` equals `Nat.S k`. The recursive call `zeroLeft k` proves the equality for the predecessor. The helper `congS` applies the successor constructor to both sides.
+
+A separate [claim](../examples/zero-left-claim.sigmal) defines the same addition and asks for a proof at every `n`. It contains no induction step. Run the two processes together to check the 656-byte proof.
+
+```sh
+target/release/sigmalc prove < book/src/examples/zero-left.sigmal |
+    target/release/sigmalc replay book/src/examples/zero-left-claim.sigmal
+```
+
+The consumer gets `Nat` from its own [checked profile](checked-interfaces.md#referring-to-a-standard-family). In a copy of the claim, replace `.std.core.Nat` with `#{ Zero; S(n : Nat); }` and `add 0` with `add Nat.Zero`. The new claim is well typed. Replay rejects the original proof because the claim now concerns a different type.
 
 Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at `add 0 k` because `k` is unknown. The checker rejects that proof.
 
@@ -2737,6 +2746,13 @@ sh compiler/run-guest.sh prove < "$examples/closed-identity.sigmal" |
 ```
 
 `check` verifies the source. `prove` checks it and writes a binary proof package. The last guest receives that package on standard input and a [claim](../examples/identity-claim.sigmal) chosen by the caller. It has no access to the producer’s source or memory. Both `check` and `replay` finish silently on success. Try changing the last `Unary.Zero` in a copy of the claim to `(Unary.Next Unary.Zero)`. The same evidence then fails the final comparison.
+
+Both kernels repeat the [induction test](#checking-a-proof-by-induction) across boots. The consumer has to recover the same standard `Nat` from its own profile. The test also checks that the structural copy fails.
+
+```sh
+sh compiler/run-guest.sh prove < book/src/examples/zero-left.sigmal |
+    sh compiler/run-guest.sh replay book/src/examples/zero-left-claim.sigmal
+```
 
 The guest also checks the [proof that copying preserves every element](#proving-that-the-copy-preserves-every-element). A caller can bind `.copy` to a different function with the same type. If it drops the tail, the original proof fails because the claim now refers to that different function.
 

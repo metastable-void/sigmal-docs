@@ -63,6 +63,12 @@ fn package(claim: Item, proof: Item) -> Item {
         proof
     ]
 }
+fn profile_package(role: &str, claim: Item, proof: Item) -> Item {
+    let mut p = package(claim, proof);
+    *edit(&mut p, &[1]) = Uint(2);
+    *edit(&mut p, &[4]) = a![a![Text("profile".into()), Text(role.into())]];
+    p
+}
 fn changed(path: &[usize], replacement: Item) -> Item {
     let mut p = decode(IDENTITY).unwrap();
     *edit(&mut p, path) = replacement;

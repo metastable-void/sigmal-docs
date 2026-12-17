@@ -195,7 +195,11 @@ fn restored_answers_follow_all_fields_and_precede_the_result_function() {
 
 #[test]
 fn induction_replays_with_both_indices_and_a_recursive_hypothesis() {
-    // A structural carrier avoids assuming the identity of standard Nat.
+    let standard = round_trip(
+        include_str!("../../../book/src/examples/zero-left.sigmal"),
+        include_str!("../../../book/src/examples/zero-left-claim.sigmal"),
+    );
+    // The same proof works over a separate structural carrier.
     let proof = include_str!("../../../book/src/examples/zero-left.sigmal")
         .replace(".std.core.Nat", "#{ Zero; S(n : Nat); }")
         .replace("add 0", "add Nat.Zero")
@@ -203,12 +207,122 @@ fn induction_replays_with_both_indices_and_a_recursive_hypothesis() {
     let declarations = proof.split_once("congS =").unwrap().0;
     let claim = format!(r"{declarations} \ (n : Nat) -> Eq (add Nat.Zero n) n");
     let bytes = round_trip(&proof, &claim);
+    assert_eq!(*edit(&mut decode(&bytes).unwrap(), &[1]), Uint(1));
+    reject(
+        &decode(&standard).unwrap(),
+        claim.as_bytes(),
+        ErrorKind::Invalid,
+        "requested type",
+    );
+    reject(
+        &decode(&bytes).unwrap(),
+        include_bytes!("../../../book/src/examples/zero-left-claim.sigmal"),
+        ErrorKind::Invalid,
+        "requested type",
+    );
     let wrong = claim.replace(" n) n", " n) Nat.Zero");
     reject(
         &decode(&bytes).unwrap(),
         wrong.as_bytes(),
         ErrorKind::Invalid,
         "requested type",
+    );
+}
+
+#[test]
+fn standard_families_keep_their_checked_identities() {
+    let natural = profile_package("Nat", family(0), a![Uint(19), a![Uint(0)], Uint(42)]);
+    assert_eq!(round_trip("42", ".std.core.Nat"), bytes(&natural));
+    assert_eq!(
+        round_trip("{}", ".std.core.Unit"),
+        bytes(&profile_package("Unit", family(0), ctor("unit")))
+    );
+    assert_eq!(
+        round_trip(".std.core.Bool.True", ".std.core.Bool"),
+        bytes(&profile_package("Bool", family(0), ctor("True")))
+    );
+    round_trip("340282366920938463463374607431768211463", ".std.core.Nat");
+    round_trip(".std.core.Nat", "$ { 0 }");
+    round_trip(".std.core.Nat.S", "N = .std.core.Nat; N -> N");
+    round_trip(
+        r"N = .std.core.Nat; \ (n : N) -> N = N.S (N.S n)",
+        "N = .std.core.Nat; N -> N",
+    );
+    round_trip(
+        include_str!("../../../book/src/examples/level-identity.sigmal"),
+        r"\ (u : .std.core.Nat) (A : $ { u }) -> A -> A",
+    );
+    round_trip(
+        r"B = .std.core.Bool; \ (b : B) -> B = ^ b { True => B.False; False => B.True; }",
+        "B = .std.core.Bool; B -> B",
+    );
+    round_trip(
+        r"U = .std.core.Unit; \ (u : U) -> U = ^ u { unit => {}; }",
+        "U = .std.core.Unit; U -> U",
+    );
+    // Even the exact profile source, resolved as a user unit, has its own sites.
+    let mut c = Compiler::new();
+    c.add_unit(
+        "copy",
+        include_bytes!("../../../book/src/examples/nat-profile.sigmal"),
+    )
+    .unwrap();
+    let error = c.replay(&bytes(&natural), b".copy.T").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("requested type"));
+    let copy = b"Nat = #{ Zero; S(n : Nat); }; Nat";
+    reject(&natural, copy, ErrorKind::Invalid, "requested type");
+    reject(
+        &profile_package("Bool", family(0), ctor("False")),
+        b"#{ False; True; }",
+        ErrorKind::Invalid,
+        "requested type",
+    );
+    reject(
+        &profile_package("Unit", family(0), ctor("unit")),
+        b"#{ unit; }",
+        ErrorKind::Invalid,
+        "requested type",
+    );
+}
+
+#[test]
+fn profile_references_cannot_supply_or_modify_a_declaration() {
+    let p = profile_package("Nat", universe(1), universe(0));
+    for (path, replacement, reason) in [
+        (&[1][..], Uint(1), "invalid profile"),
+        (&[1][..], Uint(3), "package header"),
+        (&[4, 0, 0][..], Text("library".into()), "invalid profile"),
+        (&[4, 0, 1][..], Text("nat".into()), "unknown profile"),
+        (&[4, 0, 1][..], Text("Int".into()), "unknown profile"),
+        (
+            &[4, 0][..],
+            a![Text("profile".into()), Text("Nat".into()), a![]],
+            "array expected",
+        ),
+    ] {
+        let mut malformed = p.clone();
+        *edit(&mut malformed, path) = replacement;
+        reject(&malformed, b"$ { 1 }", ErrorKind::Invalid, reason);
+    }
+    for (name, reason) in [("True", "unknown constructor"), ("S", "wrong type")] {
+        reject(
+            &profile_package("Nat", family(0), ctor(name)),
+            b".std.core.Nat",
+            ErrorKind::Invalid,
+            reason,
+        );
+    }
+    let mut p = profile_package("Nat", family(0), ctor("Zero"));
+    Compiler::new()
+        .replay(&bytes(&p), b".std.core.Nat")
+        .unwrap();
+    *edit(&mut p, &[4, 0, 1]) = Text("Bool".into());
+    reject(
+        &p,
+        b".std.core.Bool",
+        ErrorKind::Invalid,
+        "unknown constructor",
     );
 }
 
@@ -420,7 +534,7 @@ fn a_local_family_can_capture_a_recursive_answer() {
 fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
     let mut c = Compiler::new();
     for source in [
-        "42",
+        "k = @{}; k",
         "x : .machine.U32 = 1; x",
         "k = @{}; &{ @{ k } = &{}; }",
         r"\ (A : $ { 0 }) -> $ { 0 } = { Box = #@{} { Mk(x : A); }; Box }",

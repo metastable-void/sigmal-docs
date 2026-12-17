@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Replay scoped version 1 terms directly in the source checker's arena.
+//! Replay scoped proof terms directly in the source checker's arena.
 mod elimination;
 mod produce;
 mod wire;
@@ -9,6 +9,18 @@ pub(crate) use produce::produce;
 use super::*;
 use family::Header;
 use wire::Item::{self as Term, Array, Bytes, Text, Uint};
+
+// These slots are installed by Kernel::new after checking the three
+// branded declarations. No source lookup can supply a replacement.
+impl wire::ProfileFamily {
+    fn head(self) -> Id {
+        match self {
+            Self::Nat => NAT,
+            Self::Bool => BOOL,
+            Self::Unit => UNIT_TYPE,
+        }
+    }
+}
 
 pub(crate) fn check_package(
     compiler: &Compiler,
@@ -114,7 +126,13 @@ impl<'a, 'b> Replay<'a, 'b> {
         )?;
         let package = data.scoped().map_err(|e| Diagnostic::new(0..0, e))?;
         for family in package.families {
-            self.declare(family)?;
+            if let Some(role) = package.profile_family(family).map_err(|_| invalid())? {
+                let value = role.head();
+                let ty = self.checker.kernel.family(value)?.head_type;
+                self.families.push(Item { value, ty });
+            } else {
+                self.declare(family)?;
+            }
         }
         for definition in package.definitions {
             let [ty, body] = list(definition)? else {

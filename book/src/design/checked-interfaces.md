@@ -560,11 +560,37 @@ Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derive
 
 A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
-The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 2. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 3. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
 The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
 In the [predecessor proof](running-compiler.md#checking-predecessor-without-a-recursive-call), the source checker keeps only the field binder for `Next(k) => k`. When writing the package or comparing this arm with a full branch, the compiler restores the [hypothesis binders](core/kernel-inductives.md#generating-the-branch-hypotheses) after all the fields and before any arguments of the returned function. The reader checks the complete branch type even when the body ignores a hypothesis. The [Agda test](../examples/EliminationReplay.agda) rejects the abbreviated branch. With both arguments present, it proves that two beta steps return the child without inspecting the recursive answer.
+
+### Referring to a standard family
+
+The Rust compiler experiments with version 2 of the package under the `first` profile. For example, the evidence for `42 : Nat` fits in version 1’s literal form. The claim needs a way to name the [standard type itself](core/kernel.md#recognizing-an-imported-natural-number-type). Declaring a structural family with constructors `Zero` and `S` would give the claim a different type.
+
+The experimental format keeps the version 1 terms and adds a choice in the family list.
+
+```cddl
+package-v2 = ["sigmal-proof", 2, "first", [* import],
+              [* (family / profile-family)], [* definition],
+              claim: term, evidence: term]
+profile-family = ["profile", "Nat" / "Bool" / "Unit"]
+```
+
+For example, the compiler writes the following package for `42`. The claim `[10, 0]` refers to family slot zero. The evidence `[19, [0], 42]` has the type that the profile assigns to natural literals.
+
+```json
+["sigmal-proof", 2, "first", [], [["profile", "Nat"]], [],
+ [10, 0], [19, [0], 42]]
+```
+
+The checker takes each reference from the [three branded declarations it has already checked](core/kernel.md#checking-the-compact-families). The names are exact. A package cannot supply a replacement declaration or a brand. The constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks. Two slots for the same role name the same type, even across imports.
+
+Version 2 can import either version. Version 1 can import only version 1. The [linker](#importing-another-package) checks each edge, including repeated visits to a digest. It checks a family reference against the version of the package that contains it before assigning the joined positions. The result keeps the root version. Neither version carries evidence for arbitrary local symbol sites.
+
+The writer uses version 2 only if the reduced judgment needs a standard family slot. Existing version 1 proofs retain their bytes and digests. The [Agda translator](../examples/proof-package.rs) still accepts only version 1.
 
 ### A lambda as the proof
 

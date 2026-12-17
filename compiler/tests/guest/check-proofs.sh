@@ -40,6 +40,18 @@ printf '$ { 0 }' > "$work/wrong"
 reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/proof"
 reject 'truncated input' replay "$claim" "$kernel" < /dev/null
 
+# The profile supplies the same nominal Nat on both boots. A structural
+# copy with the same two constructors cannot stand in for the claim.
+sh compiler/run-guest.sh prove "$kernel" < "$examples/zero-left.sigmal" > "$work/zero"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$examples/zero-left.sigmal" > "$work/host"
+    cmp "$work/zero" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$examples/zero-left-claim.sigmal" "$kernel" < "$work/zero"
+sed 's/\.std\.core\.Nat/#{ Zero; S(n : Nat); }/; s/add 0/add Nat.Zero/' \
+    "$examples/zero-left-claim.sigmal" > "$work/copy"
+reject 'proof claim differs' replay "$work/copy" "$kernel" < "$work/zero"
+
 # The same signature can describe a different function. Replay must
 # resolve the caller's copy before comparing the two claims.
 copy=$examples/captured-list.sigmal

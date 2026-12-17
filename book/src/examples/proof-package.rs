@@ -20,7 +20,10 @@ struct Package {
 
 fn read(bytes: &[u8]) -> Checked<Package> {
     let package = decode(bytes)?;
-    let Contents { profile, families, definitions, claim, evidence, .. } = validate(&package, &[])?;
+    let Contents { version, profile, families, definitions, claim, evidence, .. } = validate(&package, &[])?;
+    if version != 1 {
+        return Err("the Agda fixture requires a version 1 package".into());
+    }
     let entries = |items: &[Item]| items.iter().map(|t| list(t).map(<[Item]>::to_vec)).collect::<Checked<_>>();
     Ok(Package {
         profile: profile.to_owned(), families: entries(families)?, definitions: entries(definitions)?,
@@ -843,7 +846,13 @@ fn main() {
     if std::env::args().any(|a| a == "--binary") {
         std::io::Write::write_all(&mut std::io::stdout(), &bytes).unwrap();
     } else if std::env::args().any(|a| a == "--agda") {
-        println!("{}", to_agda(&read(&bytes).unwrap()).unwrap());
+        match read(&bytes).and_then(|package| to_agda(&package)) {
+            Ok(text) => println!("{text}"),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
     } else {
         println!("{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
     }
@@ -903,7 +912,7 @@ mod tests {
             (zero.clone(), node(0, vec![Uint(0)]), "variable out of scope"),
             (node(1, vec![Uint(0)]), node(1, vec![Uint(1)]), "definition reference out of scope"),
             (zero.clone(), node(14, vec![Uint(0), text("Zero")]), "unknown term form"),
-            (Uint(1), Uint(2), "package header"),
+            (Uint(1), Uint(3), "package header"),
         ] {
             let error = patched(&from, &to).err().unwrap_or_else(|| panic!("{message} was accepted"));
             assert!(error.contains(message), "{message}: {error}");

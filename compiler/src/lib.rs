@@ -204,9 +204,10 @@ impl Compiler {
         check::check(self, source, None, |_, _| Err(ProviderError::Missing))
     }
 
-    /// Replay a closed version 1 proof package against a caller-supplied
-    /// Sigmal type. Success returns the checked evidence. The unit table
-    /// resolves references in the requested type only.
+    /// Replay a closed proof package against a caller-supplied Sigmal type.
+    /// Accept version 1 and experimental version 2 under the first profile.
+    /// The unit table resolves references in the requested type only.
+    /// Success returns the checked evidence.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
         self.replay_with(package, expected_type, |_, _| Err(ProviderError::Missing))
     }
@@ -599,7 +600,9 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// Export the checked result and its type as a closed version 1 proof.
+    /// Export the checked result and its type as a closed proof. The writer
+    /// uses version 1 unless a family slot needs the profile's Nat, Bool or
+    /// Unit, in which case it writes experimental version 2.
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

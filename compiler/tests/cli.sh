@@ -107,7 +107,12 @@ printf 'copy : .signature = .drop; copy\n' | "$cli" check \
 if "$cli" replay "$law" --unit "copy=$tmp/drop" < "$tmp/law" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'proof claim differs from the requested type' "$tmp/err"
 
-if printf '42\n' | "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+"$cli" prove < book/src/examples/zero-left.sigmal > "$tmp/zero"
+"$cli" replay book/src/examples/zero-left-claim.sigmal < "$tmp/zero"
+printf '42\n' | "$cli" prove > "$tmp/nat"
+printf '.std.core.Nat\n' > "$tmp/type"
+"$cli" replay "$tmp/type" < "$tmp/nat"
+if printf 'n : .machine.U32 = 42; n\n' | "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 test -s "$tmp/err"
 client=book/src/examples/identity-client.cbor
