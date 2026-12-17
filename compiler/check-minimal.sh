@@ -55,9 +55,17 @@ reject_boot() {
 printf '%4096s' '.machine.wrapAdd 7' > "$image.unit"
 printf '%4097s' '.machine.wrapAdd 7' > "$image.big"
 # An empty unit is valid. The resolver must leave the oversized one unread.
-printf '_ = .empty; .@{ .std.core.TextSym "plus,七" }' | sh compiler/run-guest.sh ir --unit empty=/dev/null \
-    --unit "plus,七=$image.unit" --unit "big=$image.big" > "$image.units.ll"
+mkdir -p "$out/boot, inputs"
+printf '_ = .empty; .@{ .std.core.TextSym "plus,七" }' | \
+    TMPDIR="$out/boot, inputs" sh compiler/run-guest.sh ir --unit empty=/dev/null \
+        --unit "plus,七=$image.unit" --unit "big=$image.big" > "$image.units.ll"
 cmp "$image.ll" "$image.units.ll"
+sh compiler/run-guest.sh ir answer 0 --import-u32 other \
+    < book/src/examples/return-word.sigmal > "$image.import.ll"
+grep -Fq 'define i32 @answer()' "$image.import.ll"
+grep -Fq 'call i32 @other()' "$image.import.ll"
+reject_boot 'import and export names must differ' irx 0 --import-u32 irx < "$image.unit"
+reject_boot 'export arity exceeds 64' foo 65 < "$image.unit"
 reject_boot 'boot source exceeds 4096 bytes' < "$image.big"
 printf '.big' | reject_boot 'big: boot source exceeds 4096 bytes' --unit "big=$image.big"
 printf 'missing' | reject_boot 'unbound name "missing"'

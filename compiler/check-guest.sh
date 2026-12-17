@@ -193,6 +193,36 @@ for format in wasm32 x86_64; do
         --unit naturals=book/src/examples/naturals.sigmal \
         < book/src/examples/counted-add.sigmal > "$work/units.$format"
     cmp "$work/reference" "$work/units.$format"
+
+    # Each object comes from a separate boot. Equal keys still identify
+    # separate occurrences in the link plan.
+    word=book/src/examples/return-word.sigmal
+    sh compiler/run-guest.sh "$format-object" leaf 0 "$work/kernel" \
+        < book/src/examples/answer.sigmal > "$work/leaf.o"
+    "$cli" "$format-object" leaf 0 < book/src/examples/answer.sigmal > "$work/reference"
+    cmp "$work/reference" "$work/leaf.o"
+    sh compiler/run-guest.sh "$format-object" other 0 "$work/kernel" --import-u32 leaf \
+        < "$word" > "$work/other.o"
+    "$cli" "$format-object" other 0 --import-u32 leaf < "$word" > "$work/reference"
+    cmp "$work/reference" "$work/other.o"
+    set -- --import-u32 other --object "part=$work/other.o" --object "part=$work/leaf.o"
+    sh compiler/run-guest.sh "$format" bootAnswer 0 "$work/kernel" "$@" < "$word" > "$work/linked.$format"
+    "$cli" "$format" bootAnswer 0 "$@" < "$word" > "$work/reference"
+    cmp "$work/reference" "$work/linked.$format"
+    if sh compiler/run-guest.sh "$format" bootAnswer 0 "$work/kernel" --import-u32 other \
+        < "$word" > "$work/bad" 2> "$work/rejected"; then exit 1; fi
+    test ! -s "$work/bad"
+    grep -Fq 'other' "$work/rejected"
+    if [ "$format" = wasm32 ]; then
+        test "$(wasm-interp "$work/linked.wasm32" -r bootAnswer)" = 'bootAnswer() => i32:42'
+    else
+        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/linked.x86_64" -o "$work/call" <<'EOF'
+#include <stdint.h>
+extern uint32_t bootAnswer(void);
+int main(void) { return bootAnswer() != 42; }
+EOF
+        "$work/call"
+    fi
 done
 if [ "$selected" != x86_64 ]; then
     result=$(wasm-interp "$work/apply.wasm32" -r apply -a i32:40)
@@ -205,7 +235,7 @@ if printf '42\n' | sh compiler/run-guest.sh "$format" "$work/kernel" > "$work/ba
 fi
 test ! -s "$work/bad"
 grep -Fq 'export expects more parameters' "$work/rejected"
-echo 'Single and multi-unit boot sources matched the static CLI and an invalid export produced no bytes.'
+echo 'Boot sources and objects matched the static CLI. Separate links returned 42. Failed requests produced no bytes.'
 
 save_kernel() {
     image=$target_dir/$bare/release/sigmal-kernel
@@ -263,6 +293,12 @@ if [ "$selected" != both ]; then
     esac
     for command in "$omitted" "$omitted-object"; do
         if "$cli" "$command" answer 0 --unit x="$work/missing" < /dev/null > "$work/unexpected" 2> "$work/error"; then
+            exit 1
+        fi
+        test ! -s "$work/unexpected"
+        grep -Fq "$omitted backend unavailable" "$work/error"
+        if printf '.missing' | sh compiler/run-guest.sh "$command" answer 0 "$work/kernel" \
+            > "$work/unexpected" 2> "$work/error"; then
             exit 1
         fi
         test ! -s "$work/unexpected"

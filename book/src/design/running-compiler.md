@@ -2614,13 +2614,15 @@ The script boots the same image again with a [function that adds one twice](../e
 
 ## Supplying source at boot
 
-After `sh compiler/check-minimal.sh`, try a function of your own. The guest exports it as `apply`, with one `U32` argument and a `U32` result. This one adds seven with wraparound.
+After `sh compiler/check-minimal.sh`, try a function of your own. By default the guest exports `apply`, with one `U32` argument and a `U32` result. This example adds seven with wraparound.
 
 ```sh
 printf '.machine.wrapAdd 7\n' | sh compiler/run-guest.sh ir
 ```
 
 Look for `define i32 @apply(i32 %arg0)` and `add i32 7, %arg0`. Change the number and run the command again. The kernel image stays the same.
+
+To choose the export name and number of `U32` arguments, put them after the format. For example, `sh compiler/run-guest.sh ir answer 0 < book/src/examples/answer.sigmal` emits a function with no arguments. The same [export restrictions](#what-the-prototype-accepts) apply as in the CLI. If you supply a kernel image path, it follows the format and any name and arity.
 
 To get a linked binary, first build the [kernel with LLVM and LLD](#booting-a-rust-kernel-in-qemu) with `sh compiler/check-guest.sh`. If you selected a target or RAM size, keep the same `SIGMAL_GUEST_TARGET` and `SIGMAL_GUEST_RAM_MIB` settings when you run it. With both targets enabled, try the [record example](../examples/inspected-field.sigmal).
 
@@ -2654,6 +2656,22 @@ The checker computes `.gcd 6 4` and the generated function adds one twice. Leave
 The host reads each path before boot. It gives QEMU a numbered item containing the UTF-8 key, a zero byte and the source. Paths stay on the host. Keys can contain commas or non-ASCII characters. Each key must occupy 1 to 4,096 bytes. The launcher splits the argument at the first `=`. Duplicate keys and the built-in names `std` and `machine` are errors.
 
 The [guest](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/input.rs) indexes the keys, then uses [`Compiler::check_with`](#reading-source-on-demand) to supply source on demand. The key doubles as the logical unit ID. The compiler checks `.naturals` once and reuses the result. An unused unit can contain invalid source. If a dependency leads back to a unit still being checked, the diagnostic shows the cycle in terms of these IDs.
+
+### Linking objects across boots
+
+With [LLVM and LLD in the kernel](#booting-a-rust-kernel-in-qemu), you can build the [external call example](#linking-a-separately-compiled-function) in two boots. The first emits a relocatable object that defines `other()`. The second compiles a caller, then links the two objects into a Wasm module.
+
+```sh
+sh compiler/run-guest.sh wasm32-object other 0 \
+    < book/src/examples/answer.sigmal > other.o
+sh compiler/run-guest.sh wasm32 answer 0 --import-u32 other --object provider=other.o \
+    < book/src/examples/return-word.sigmal > answer.wasm
+wasm-interp answer.wasm -r answer
+```
+
+The call returns `42`. For an ELF shared library use `x86_64-object` and `x86_64` in the two commands. Rebuild the provider for that target. You can also inspect the call with the small kernel by running `sh compiler/run-guest.sh ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal`.
+
+Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. Only final links accept this option.
 
 ## Booting a Rust kernel in QEMU
 
@@ -2737,7 +2755,9 @@ The kernel also checks the [round-trip proof for the two-byte codec](option-wire
 
 The guest checks the [signed division examples](#checking-signed-division-in-sigmal). It compiles the [quotient projected from a dependent record](#returning-a-result-with-its-proof), remainder and left shift separately, then links the three objects with the C caller from its boot image. The host runs the resulting `checkSigned` export on both targets.
 
-The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. The host runs the 60 artifacts from the built-in suite and both versions of `apply` compiled from the [source supplied at boot](#supplying-source-at-boot). The script compares each artifact byte for byte with the static CLI output. For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
+The [test script](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/check-guest.sh) checks that the kernel and the static CLI have no ELF interpreter or shared dependencies. The host runs the 60 artifacts from the built-in suite and both versions of `apply` compiled from the [source supplied at boot](#supplying-source-at-boot). It also [links objects across boots](#linking-objects-across-boots) and runs `bootAnswer()` on both targets. Two objects supplied under the same key define `other()` and `leaf()`. The first calls the second. The script compares each artifact byte for byte with the static CLI output.
+
+For `addTwo`, the guest checks that the [computed name](#computing-a-local-name) and [stack](#a-stack-whose-type-records-each-element) versions produce identical bytes. It sends the stack version to the host for comparison with the original `wrapAdd` example. Both targets must return `42` for `addTwo(40)`, `readPacket(298)` and `answer()`.
 
 ### Booting with one output target
 
@@ -2748,7 +2768,7 @@ SIGMAL_GUEST_TARGET=wasm32 SIGMAL_GUEST_RAM_MIB=80 sh compiler/check-guest.sh
 SIGMAL_GUEST_TARGET=x86_64 SIGMAL_GUEST_RAM_MIB=92 sh compiler/check-guest.sh
 ```
 
-The script builds a static CLI and kernel for the selected target. The kernel checks the proofs and compiles the examples for that target. Rust and C also request the omitted target. Both must report that it is unavailable, and the C source provider must receive no calls. The script compares the guest’s `apply`, `addTwo`, `answer`, `checkedByte`, `signed_byte` and `unsigned_byte` images with the CLI output. The host runs the Wasm functions in WABT. The x86-64 guest executes the native `addTwo` and `checkedByte` itself.
+The script builds a static CLI and kernel for the selected target. The kernel checks the proofs and compiles the examples for that target. Rust and C also request the omitted target. Both must report that it is unavailable, and the C source provider must receive no calls. The script compares the guest’s `apply`, `addTwo`, `answer`, `checkedByte`, `signed_byte` and `unsigned_byte` images with the CLI output. The guest checks the requested backend before reading the source. A missing compile unit cannot mask an unavailable backend. The host runs the Wasm functions in WABT. The x86-64 guest executes the native `addTwo` and `checkedByte` itself.
 
 The two commands save `sigmal-kernel-wasm32-80M` and `sigmal-kernel-x86_64-92M` in the bare target’s release directory. These RAM sizes worked for the test builds. The required memory depends on the LLVM and runtime archives. Leave `SIGMAL_GUEST_TARGET` unset to run the full comparison of both targets.
 

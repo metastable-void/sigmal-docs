@@ -1,10 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-# Boot a U32 -> U32 entry on stdin and optional dependencies.
+# Boot an entry on stdin with optional source units and trusted objects.
 set -eu
 
 usage() {
-    echo 'usage: sh compiler/run-guest.sh ir|wasm32|x86_64 [kernel] [--unit KEY=PATH]...' >&2
+    echo 'usage: sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object [EXPORT ARITY] [kernel]
+        [--unit KEY=PATH]... [--import-u32 NAME] [--object KEY=PATH]...
+Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2
 }
 
@@ -14,7 +16,7 @@ case ${1-} in
     ir)
         ram=16
         image=$root/minimal/$bare/sigmal-kernel ;;
-    wasm32|x86_64)
+    wasm32|x86_64|wasm32-object|x86_64-object)
         ram=${SIGMAL_GUEST_RAM_MIB-128}
         image=$root/$bare/sigmal-kernel
         selected=${SIGMAL_GUEST_TARGET-both}
@@ -24,10 +26,22 @@ case ${1-} in
 esac
 format=$1
 shift
-if [ "$#" -gt 0 ] && [ "$1" != --unit ]; then
-    image=${1:-$image}
-    shift
-fi
+symbol=apply
+arity=1
+import=
+# A lone positional argument still selects a previously built kernel.
+case ${1-} in
+    --*|'') ;;
+    *) case ${2-} in
+        --*|'') ;;
+        *) symbol=$1; arity=$2; shift 2 ;;
+    esac ;;
+esac
+case ${1-} in
+    --*|'') ;;
+    *) image=$1; shift ;;
+esac
+case $image in /*) ;; *) image=$PWD/$image ;; esac
 if [ ! -r "$image" ]; then
     echo "missing guest image $image" >&2
     exit 1
@@ -44,34 +58,57 @@ copy_source() {
 # Pass only generated ASCII names to QEMU. Each item starts with its
 # UTF-8 key and a NUL, followed by the original source bytes.
 left=$#
+slot=0
 while [ "$left" -gt 0 ]; do
-    [ "$1" = --unit ] && [ "$left" -ge 2 ] || usage
-    case $2 in
+    [ "$left" -ge 2 ] || usage
+    option=$1
+    value=$2
+    shift 2
+    left=$((left - 2))
+    case $option in
+        --import-u32)
+            [ -z "$import" ] && [ -n "$value" ] || usage
+            import=$value
+            continue ;;
+        --unit) kind=unit ;;
+        --object)
+            case $format in wasm32|x86_64) kind=object ;; *) usage ;; esac ;;
+        *) usage ;;
+    esac
+    case $value in
         =*) usage ;;
         ?*=?*) ;;
         *) usage ;;
     esac
-    key=${2%%=*}
-    path=${2#*=}
-    shift 2
-    left=$((left - 2))
-    printf '%s\000' "$key" > "$work/unit$left"
-    copy_source < "$path" >> "$work/unit$left"
-    set -- "$@" -fw_cfg "name=opt/sigmal/unit/$left,file=$work/unit$left"
+    key=${value%%=*}
+    path=${value#*=}
+    slot=$((slot + 1))
+    printf '%s\000' "$key" > "$work/input$slot"
+    if [ "$kind" = unit ]; then
+        copy_source < "$path" >> "$work/input$slot"
+    else
+        cat < "$path" >> "$work/input$slot"
+    fi
+    set -- "$@" -fw_cfg "name=opt/sigmal/$kind/$slot,file=input$slot"
 done
 
+printf '%s\000%s\000%s' "$symbol" "$arity" "$import" > "$work/binding"
 copy_source > "$work/source"
 if [ ! -s "$work/source" ]; then
     echo 'empty boot source' >&2
     exit 1
 fi
 status=0
-timeout 60 qemu-system-x86_64 -accel tcg -cpu qemu64 -m "${ram}M" -smp 1 \
-    -nodefaults -nic none -display none -no-reboot -kernel "$image" \
-    -fw_cfg "name=opt/sigmal/$format,file=$work/source" "$@" \
-    -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon "file:$work/log" \
-    -chardev "file,id=result,path=$work/output" -device isa-debugcon,iobase=0x580,chardev=result \
-    || status=$?
+(
+    # QEMU treats commas in file options as separators, even in TMPDIR.
+    CDPATH='' cd "$work" || exit 1
+    timeout 60 qemu-system-x86_64 -accel tcg -cpu qemu64 -m "${ram}M" -smp 1 \
+        -nodefaults -nic none -display none -no-reboot -kernel "$image" \
+        -fw_cfg name=opt/sigmal/binding,file=binding \
+        -fw_cfg "name=opt/sigmal/$format,file=source" "$@" \
+        -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:log \
+        -chardev file,id=result,path=output -device isa-debugcon,iobase=0x580,chardev=result
+) || status=$?
 if [ "$status" -ne 85 ] || [ ! -s "$work/output" ]; then
     if [ -s "$work/log" ]; then cat "$work/log" >&2; fi
     echo "guest compilation failed (QEMU status $status)" >&2
