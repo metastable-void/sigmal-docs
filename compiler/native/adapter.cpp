@@ -3,6 +3,7 @@
 #include <lld/Common/Driver.h>
 #include <lld/Common/ErrorHandler.h>
 #include <lld/Common/Filesystem.h>
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/Twine.h>
@@ -273,7 +274,8 @@ static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &call
 }
 
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
-                                  bool wasm, llvm::StringRef entry, Calls &calls, bool &callbacks) {
+                                  bool wasm, llvm::ArrayRef<ObjectBuffer> entries,
+                                  Calls &calls, bool &callbacks) {
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
@@ -288,9 +290,12 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     if (auto error = collectCalls(obj, calls))
       return error;
   }
-  if (entry.empty())
+  if (entries.empty())
     return llvm::Error::success();
-  // Only the selected entry can request a host-visible function table.
+  llvm::StringMap<bool> found;
+  for (const auto &entry : entries)
+    found.try_emplace(llvm::StringRef(entry.data, entry.size), false);
+  // Only a selected entry can request a host-visible function table.
   if (wasm) {
     for (const auto &section : obj.sections()) {
       auto kind = section.getName();
@@ -301,7 +306,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
       auto key = section.getContents();
       if (!key)
         return key.takeError();
-      if (*key == entry)
+      if (found.contains(*key))
         callbacks = true;
     }
   }
@@ -309,7 +314,8 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     auto symbol = candidate.getName();
     if (!symbol)
       return symbol.takeError();
-    if (*symbol != entry)
+    auto selected = found.find(*symbol);
+    if (selected == found.end())
       continue;
     auto flags = candidate.getFlags();
     if (!flags)
@@ -321,21 +327,26 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     const auto required = wasm ? Symbol::SF_Global : Symbol::SF_Exported;
     if (*type == Symbol::ST_Function && (*flags & required) &&
         !(*flags & Symbol::SF_Undefined))
-      return llvm::Error::success();
+      selected->second = true;
   }
-  return llvm::createStringError(llvm::Twine("object does not define an export named ") + entry);
+  for (const auto &entry : entries) {
+    llvm::StringRef name(entry.data, entry.size);
+    if (!found.lookup(name))
+      return llvm::createStringError(llvm::Twine("object does not define an export named ") + name);
+  }
+  return llvm::Error::success();
 }
 
 extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
                                     const ObjectBuffer *objects, size_t count,
-                                    const char *symbol, size_t symbolLength, size_t *failed,
+                                    const ObjectBuffer *symbols, size_t symbolCount, size_t *failed,
                                     void *context, Receive receive, Allocate allocate) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
   LinkRequest request(context, allocate);
   Calls calls;
   bool callbacks = false;
-  llvm::StringRef exportName(symbol, symbolLength);
+  llvm::ArrayRef<ObjectBuffer> exports(symbols, symbolCount);
   llvm::SmallVector<const char *, 9> args{
       wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data()};
   // Only generated names reach the driver. Provider keys cannot become options
@@ -343,7 +354,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
   for (size_t i = 0; i < count; ++i) {
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
-    auto entry = i == 0 ? exportName : llvm::StringRef();
+    auto entry = i == 0 ? exports : llvm::ArrayRef<ObjectBuffer>();
     if (auto error = validateObject(bytes, name, wasm, entry, calls, callbacks)) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
@@ -356,10 +367,14 @@ extern "C" bool sigmal_link_objects(bool wasm, bool byteFold,
     if (target.required && (!target.defined || !target.allCode))
       return dest.error((llvm::Twine("expected a function definition for ") + call.first()).str());
   }
-  std::string entry;
+  llvm::SmallVector<std::string, 1> exportArgs;
   if (wasm) {
-    entry = (llvm::Twine("--export=") + exportName).str();
-    args.append({"--no-entry", "--fatal-warnings", entry.c_str()});
+    args.append({"--no-entry", "--fatal-warnings"});
+    // Finish growing the vector before borrowing any string storage.
+    for (const auto &entry : exports)
+      exportArgs.push_back((llvm::Twine("--export=") + llvm::StringRef(entry.data, entry.size)).str());
+    for (const auto &arg : exportArgs)
+      args.push_back(arg.c_str());
     if (callbacks)
       args.append({"--export-table", "--growable-table"});
     if (byteFold)

@@ -10,14 +10,43 @@ use crate::{
 type Imports<'a> = BTreeMap<Id, (&'a str, Binding)>;
 
 pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
+    function(&mut unit.kernel.clone(), unit.result, bound)
+}
+
+pub(crate) fn record_ir(unit: &Checked, entries: &[BoundExport<'_>]) -> Result<String> {
+    let mut k = unit.kernel.clone();
+    let (obj, row) = crate::check::export_record(&mut k, unit.result)?;
+    let mut module = String::new();
+    for entry in entries {
+        let name = entry.export.name;
+        let field = name.into();
+        let mut lower = || -> Result<String> {
+            let ty = k.field_type(&row, obj, &field, 0)?;
+            let value = k.project(obj, &field)?;
+            function(&mut k, Item { value, ty }, entry)
+        };
+        let ir = lower().map_err(|e| Diagnostic {
+            message: format!("export {name}: {}", e.message),
+            kind: if e.kind == crate::ErrorKind::Invalid {
+                crate::ErrorKind::Unsupported
+            } else {
+                e.kind
+            },
+            ..e
+        })?;
+        module.push_str(&ir);
+    }
+    Ok(module)
+}
+
+fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<String> {
     let export = bound.export;
     let calls = &bound.imports;
-    let mut k = unit.kernel.clone();
     let mut ir = String::new();
     let done = k.put(Node::Var)?;
     let mut imports = Imports::new();
     let parameters = bound.parameters.iter().copied();
-    let (inputs, args) = scalar_inputs(&mut k, parameters.clone())?;
+    let (inputs, args) = scalar_inputs(k, parameters.clone())?;
 
     let action = if !calls.is_empty() {
         let mut fields = Vec::new();
@@ -61,19 +90,19 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
             domain: TYPE,
             result,
         })?;
-        if !k.equal(unit.result.ty, expected, 0)? {
+        if !k.equal(item.ty, expected, 0)? {
             return Err(Diagnostic::unsupported(
                 "expected a generic result type, a U32 continuation, the declared operation record and the exported U32 parameters",
             ));
         }
         let record = k.put(Node::Record(ops))?;
-        let body = k.specialize(unit.result.value, &[r, done, record], 0)?;
+        let body = k.specialize(item.value, &[r, done, record], 0)?;
         k.specialize(body, &args, 0)?
     } else {
         let result = export.import_u32.map(|_| k.put(Node::Var)).transpose()?;
         let first = result.into_iter().map(|x| (x, Scalar::U32));
         let args = first.chain(args.into_iter().zip(parameters));
-        let Item { value, ty } = apply_scalars(&mut k, unit.result, args)?;
+        let Item { value, ty } = apply_scalars(k, item, args)?;
         if ty != bound.result.ty() {
             return Err(Diagnostic::unsupported(format!(
                 "the requested export must return {:?} after exactly the requested arguments",
@@ -151,7 +180,7 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
         }
     }
     body.emit(
-        &mut k,
+        k,
         action,
         Exit::Scalar {
             done,

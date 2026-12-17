@@ -2,7 +2,7 @@
 
 use crate::{
     Artifact, BoundExport, Checked, Diagnostic, ErrorKind, Export, ProviderError, ProviderResult,
-    Target, backend_error, validate_export,
+    RecordExports, Target, backend_error, validate_exports,
 };
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, slice};
@@ -38,8 +38,8 @@ unsafe extern "C" {
         byte_fold: bool,
         objects: *const ObjectBuffer,
         count: usize,
-        export: *const u8,
-        export_length: usize,
+        exports: *const ObjectBuffer,
+        export_count: usize,
         failed: *mut usize,
         context: *mut c_void,
         receive: Receive,
@@ -133,7 +133,42 @@ impl LinkOptions<'_> {
         export: &str,
         inputs: &[LinkInput<'_>],
     ) -> crate::Result<Artifact> {
-        unsafe { self.finish(target, export, inputs, false) }
+        unsafe { self.link_object_exports(target, &[export], inputs) }
+    }
+
+    /// Relink saved objects with a nonempty list of distinct entry points.
+    /// The first object must define every requested function.
+    ///
+    /// # Safety
+    /// All inputs must come from trusted toolchains as for [`Self::link_objects`].
+    pub unsafe fn link_object_exports(
+        self,
+        target: Target,
+        exports: &[&str],
+        inputs: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe { self.finish(target, exports, inputs, false) }
+    }
+
+    /// Emit and link a record of pure scalar functions in memory.
+    pub fn link_record(
+        self,
+        exports: &RecordExports<'_>,
+        unit: &Checked,
+        target: Target,
+    ) -> crate::Result<Artifact> {
+        let obj = exports.object(unit, target)?;
+        let input = LinkInput {
+            key: "sigmal.o",
+            bytes: Some(&obj),
+        };
+        let names: Vec<_> = exports
+            .entries
+            .iter()
+            .map(|entry| entry.export.name)
+            .collect();
+        // The only object was generated above from a checked unit.
+        unsafe { self.link_object_exports(target, &names, &[input]) }
     }
 
     /// Emit the entry before requesting its dependencies in order.
@@ -170,7 +205,7 @@ impl LinkOptions<'_> {
             bytes: Some(&obj),
         };
         // The fold has no external objects.
-        unsafe { self.finish(target, entry.name, &[input], true) }
+        unsafe { self.finish(target, &[entry.name], &[input], true) }
     }
 
     fn load(&mut self, key: &str) -> crate::Result<Vec<u8>> {
@@ -213,12 +248,19 @@ impl LinkOptions<'_> {
     unsafe fn finish(
         mut self,
         target: Target,
-        export: &str,
+        exports: &[&str],
         inputs: &[LinkInput<'_>],
         byte_fold: bool,
     ) -> crate::Result<Artifact> {
         target.require_backend()?;
-        validate_export(export, 0)?;
+        validate_exports(exports.iter().copied())?;
+        let symbols: Vec<_> = exports
+            .iter()
+            .map(|name| ObjectBuffer {
+                data: name.as_ptr(),
+                size: name.len(),
+            })
+            .collect();
         if inputs.is_empty() {
             return Err(Diagnostic::unsupported("missing entry object in link plan"));
         }
@@ -246,8 +288,8 @@ impl LinkOptions<'_> {
                 byte_fold,
                 objects.as_ptr(),
                 objects.len(),
-                export.as_ptr(),
-                export.len(),
+                symbols.as_ptr(),
+                symbols.len(),
                 &mut failed,
                 context,
                 receive,
@@ -405,8 +447,11 @@ mod tests {
                         false,
                         &input,
                         1,
-                        b"answer".as_ptr(),
-                        6,
+                        &ObjectBuffer {
+                            data: b"answer".as_ptr(),
+                            size: 6,
+                        },
+                        1,
                         &mut failed,
                         context,
                         receive,

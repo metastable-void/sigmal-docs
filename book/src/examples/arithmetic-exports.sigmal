@@ -1,0 +1,8 @@
+&{ U32; I8; wrapAdd; wrapSub; } = .machine;
+&{
+    add = wrapAdd;
+    difference = \ (a : U32) (b : U32) -> U32 = wrapSub a b;
+    echo = \ (n : I8) -> I8 = n;
+    answer = add 40 2;
+    private = 7;
+}

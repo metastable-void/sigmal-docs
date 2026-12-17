@@ -47,6 +47,23 @@ pub unsafe extern "C" fn sigmal_build_into(
     unsafe { build_into(request, resolver, table, None, delivery) }
 }
 
+/// Select pure scalar fields of a checked record, or relink named exports.
+///
+/// # Safety
+/// Follow the requirements of [`sigmal_build_into`]. The field table, names
+/// and signature bytes must remain readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_exports_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    fields: *const super::FieldExport,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::Exports(fields), count));
+    unsafe { build_into(request, resolver, table, None, delivery) }
+}
+
 /// Build a pure entry with explicit scalar argument and result types.
 ///
 /// # Safety

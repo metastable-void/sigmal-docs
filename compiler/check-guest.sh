@@ -61,15 +61,19 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 # hard-float ABI and must resolve its own math calls against the GNU runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
-ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_replay -u sigmal_replay_with -u sigmal_replay_resolved -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
-    -u sigmal_link_into -u sigmal_build_into -u sigmal_build_scalars_into -u sigmal_artifact_view -u sigmal_artifact_release \
-    -o "$work/rust.o" "$work/kernel.a"
-"$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
-    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_replay --keep-global-symbol=sigmal_replay_with --keep-global-symbol=sigmal_replay_resolved --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
-    --keep-global-symbol=sigmal_build_operations --keep-global-symbol=sigmal_build_resolved \
-    --keep-global-symbol=sigmal_link_into --keep-global-symbol=sigmal_build_into --keep-global-symbol=sigmal_build_scalars_into --keep-global-symbol=sigmal_artifact_view \
-    --keep-global-symbol=sigmal_artifact_release \
-    "$work/rust.o" "$work/private.o"
+# Pull each entry out of the archive and keep it visible to the C caller.
+set --
+for name in main host_call start_runtime sigmal_compile sigmal_replay \
+    sigmal_replay_with sigmal_replay_resolved sigmal_build sigmal_build_calls \
+    sigmal_build_operations sigmal_build_resolved sigmal_link_into sigmal_build_into \
+    sigmal_build_scalars_into sigmal_build_exports_into sigmal_artifact_view \
+    sigmal_artifact_release
+do
+    set -- "$@" -u "$name"
+    printf '%s\n' "$name"
+done > "$work/globals"
+ld -r --force-group-allocation "$@" -o "$work/rust.o" "$work/kernel.a"
+"$tools/llvm-objcopy" --keep-global-symbols="$work/globals" "$work/rust.o" "$work/private.o"
 "$cc" -c "$guest/boot.S" -o "$work/boot.o"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
     -c "$guest/caller.c" -o "$work/caller.o"
@@ -144,10 +148,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=boundwasm,path=$work/guest-bounded.wasm" -device isa-debugcon,iobase=0x569,chardev=boundwasm \
     -chardev "file,id=f32elf,path=$work/guest-binary32.so" -device isa-debugcon,iobase=0x56a,chardev=f32elf \
     -chardev "file,id=f32wasm,path=$work/guest-binary32.wasm" -device isa-debugcon,iobase=0x56b,chardev=f32wasm \
-    -chardev "file,id=signedops0,path=$work/guest-ops-signed.so" -device isa-debugcon,iobase=0x56c,chardev=signedops0 \
-    -chardev "file,id=signedops1,path=$work/guest-ops-signed.wasm" -device isa-debugcon,iobase=0x56d,chardev=signedops1 \
-    -chardev "file,id=unsignedops0,path=$work/guest-ops-unsigned.so" -device isa-debugcon,iobase=0x56e,chardev=unsignedops0 \
-    -chardev "file,id=unsignedops1,path=$work/guest-ops-unsigned.wasm" -device isa-debugcon,iobase=0x56f,chardev=unsignedops1 \
+    -chardev "file,id=ops0,path=$work/guest-ops.so" -device isa-debugcon,iobase=0x56c,chardev=ops0 \
+    -chardev "file,id=ops1,path=$work/guest-ops.wasm" -device isa-debugcon,iobase=0x56d,chardev=ops1 \
     -chardev "file,id=convertelf,path=$work/guest-convert.so" -device isa-debugcon,iobase=0x570,chardev=convertelf \
     -chardev "file,id=convertwasm,path=$work/guest-convert.wasm" -device isa-debugcon,iobase=0x571,chardev=convertwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
@@ -334,6 +336,7 @@ save_kernel() {
 
 . ./compiler/tests/scalars.sh
 if [ "$selected" != wasm32 ]; then
+    check_record_exports x86_64 "$work/kernel"
     grep -Fxq 'Native checkedByte distinguished 256 bytes and both range errors' "$work/log"
     "$cli" x86_64 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.so"
     cmp "$work/checked.so" "$work/guest-convert.so"
@@ -347,6 +350,7 @@ if [ "$selected" != wasm32 ]; then
     grep -Fxq 'Native cStringStatus checked all 65536 byte pairs' "$work/log"
 fi
 if [ "$selected" != x86_64 ]; then
+    check_record_exports wasm32 "$work/kernel"
     "$cli" wasm32 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.wasm"
     cmp "$work/checked.wasm" "$work/guest-convert.wasm"
     for pair in 18446744073709551615:256 0:0 255:255 256:257 4294967296:257; do

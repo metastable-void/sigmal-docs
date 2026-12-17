@@ -30,6 +30,15 @@ grep -Fxq 'Payload sum is 42' "$image.log"
 
 SIGMAL_GUEST_RAM_MIB=16 sh compiler/tests/guest/check-proofs.sh "$image"
 
+sh compiler/run-guest.sh ir --export answer=0 --export add=2 --export 'echo=I8->I8' \
+    < book/src/examples/arithmetic-exports.sigmal > "$image.fields.ll"
+test "$(grep -c '^define ' "$image.fields.ll")" -eq 3
+grep -Fq 'ret i32 42' "$image.fields.ll"
+if sh compiler/run-guest.sh ir --export answer=0 --export missing=0 \
+    < book/src/examples/arithmetic-exports.sigmal > "$image.bad" 2> "$image.err"; then exit 1; fi
+test ! -s "$image.bad"
+grep -q 'export missing' "$image.err"
+
 # The host can supply another program without rebuilding this image.
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
 grep -Fq 'define i32 @apply(i32 %arg0)' "$image.ll"

@@ -147,6 +147,18 @@ pub(crate) fn check(
     })
 }
 
+// Unwrap a nominal record once, even when a host selects several fields.
+// The kernel carries the remaining budget and the checked family identities.
+pub(crate) fn export_record(kernel: &mut Kernel, value: Item) -> Result<(Id, Vec<Field>)> {
+    let obj = Checker::new(&Compiler::new(), kernel).payload(value)?;
+    let Node::Row(row) = kernel.get(obj.ty) else {
+        return Err(Diagnostic::unsupported(
+            "field exports require a record result",
+        ));
+    };
+    Ok((obj.value, row.clone()))
+}
+
 impl<'a> Checker<'a> {
     fn new(compiler: &'a Compiler, kernel: &'a mut Kernel) -> Self {
         Self {

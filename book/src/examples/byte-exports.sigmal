@@ -1,0 +1,4 @@
+&{
+    signed_byte = .report.signed;
+    unsigned_byte = .report.unsigned;
+}

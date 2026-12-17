@@ -44,7 +44,14 @@ pub struct Binding {
     arity: usize,
 }
 
+#[repr(C)]
+pub struct FieldExport {
+    name: Bytes,
+    signature: Bytes,
+}
+
 enum Bindings {
+    Exports(*const FieldExport),
     Words(*const WordImport),
     Operations(*const Binding),
     Scalars(*const u8),
@@ -136,6 +143,29 @@ fn scalar(tag: u8) -> Result<Scalar, Failure> {
         9 => Ok(Scalar::I64),
         _ => Err(invalid("unknown scalar type")),
     }
+}
+
+unsafe fn scalar_binding<'a>(
+    name: &'a str,
+    signature: Bytes,
+) -> Result<sigmal::BoundExport<'a>, Failure> {
+    if !(1..=65).contains(&signature.len) {
+        return Err(invalid(
+            "expected at most 64 scalar parameters and one result",
+        ));
+    }
+    let tags = unsafe { read(signature) }.map_err(invalid)?;
+    let (result, args) = tags
+        .split_last()
+        .ok_or_else(|| invalid("missing scalar result"))?;
+    let params = args
+        .iter()
+        .copied()
+        .map(scalar)
+        .collect::<Result<Vec<_>, _>>()?;
+    sigmal::Export::new(name, args.len())
+        .with_scalars(&params, scalar(*result)?)
+        .map_err(diag)
 }
 
 unsafe fn with_units(units: *const Unit, unit_count: usize) -> Result<sigmal::Compiler, Failure> {
@@ -313,10 +343,19 @@ unsafe fn run(
     if !matches!(operation, 0..=PROVE) || (target_required && !matches!(target, 0 | 1)) {
         return Err(invalid("invalid operation or target"));
     }
-    if let Some((_, count)) = bindings
-        && (count == 0 || !matches!(operation, 1..=3) || import_u32.len != 0)
-    {
-        return Err(invalid("invalid request for a binding table"));
+    if let Some((ref kind, count)) = bindings {
+        let fields = matches!(kind, Bindings::Exports(_));
+        if count == 0
+            || import_u32.len != 0
+            || !(matches!(operation, 1..=3) || (fields && operation == 4))
+        {
+            return Err(invalid("invalid request for a binding table"));
+        }
+        if fields && (export_name.len != 0 || arity != 0 || (operation != 4 && object_count != 0)) {
+            return Err(invalid(
+                "record exports take their names and signatures only from the field table",
+            ));
+        }
     }
     if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
         return Err(invalid(
@@ -359,6 +398,9 @@ unsafe fn run(
             Some(unsafe { resolver::source(ptr)? })
         }
     };
+    let mut record = None;
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    let mut saved_exports = Vec::new();
     let mut binding = sigmal::Export::new("", arity);
     let entry = if !checking {
         binding.name = unsafe { text(export_name)? };
@@ -368,33 +410,48 @@ unsafe fn run(
         if operation >= BYTES_IR {
             binding.validate_byte_fold().map_err(diag)?;
         }
-        let mut operations = Vec::new();
-        let mut signature = None;
         match bindings {
-            None => {}
+            None => Some(binding.with_operations(&[]).map_err(diag)?),
+            Some((Bindings::Exports(ptr), n)) => {
+                let fields = unsafe { table(ptr, n)? };
+                if operation == 4 {
+                    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+                    for field in fields {
+                        if field.signature.len != 0 {
+                            return Err(invalid("linking saved objects takes names only"));
+                        }
+                        saved_exports.push(unsafe { text(field.name)? });
+                    }
+                } else {
+                    let mut exports = Vec::new();
+                    for field in fields {
+                        let name = unsafe { text(field.name)? };
+                        exports.push(unsafe { scalar_binding(name, field.signature)? });
+                    }
+                    record = Some(sigmal::RecordExports::new(exports).map_err(diag)?);
+                }
+                None
+            }
             Some((Bindings::Scalars(ptr), n)) => {
                 if arity > 64 || n != arity + 1 {
                     return Err(invalid(
                         "expected one scalar type per argument and a result",
                     ));
                 }
-                let tags = unsafe { table(ptr, n)? };
-                let params = tags[..arity]
-                    .iter()
-                    .copied()
-                    .map(scalar)
-                    .collect::<Result<Vec<_>, _>>()?;
-                signature = Some((params, scalar(tags[arity])?));
+                Some(unsafe { scalar_binding(binding.name, Bytes { ptr, len: n })? })
             }
             Some((Bindings::Words(ptr), n)) => {
+                let mut operations = Vec::new();
                 for entry in unsafe { table(ptr, n)? } {
                     operations.push((
                         unsafe { text(entry.name)? },
                         Operation::CallU32(entry.arity),
                     ));
                 }
+                Some(binding.with_operations(&operations).map_err(diag)?)
             }
             Some((Bindings::Operations(ptr), n)) => {
+                let mut operations = Vec::new();
                 for entry in unsafe { table(ptr, n)? } {
                     let op = match (entry.kind, entry.arity) {
                         (0, n) => Operation::CallU32(n),
@@ -406,15 +463,9 @@ unsafe fn run(
                     };
                     operations.push((unsafe { text(entry.name)? }, op));
                 }
+                Some(binding.with_operations(&operations).map_err(diag)?)
             }
         }
-        Some(
-            match signature {
-                Some((params, result)) => binding.with_scalars(&params, result),
-                None => binding.with_operations(&operations),
-            }
-            .map_err(diag)?,
-        )
     } else {
         None
     };
@@ -457,6 +508,10 @@ unsafe fn run(
             inputs.push(sigmal::LinkInput { key, bytes });
         }
         if operation == 4 {
+            if !saved_exports.is_empty() {
+                return unsafe { link.link_object_exports(target, &saved_exports, &inputs) }
+                    .map_err(diag);
+            }
             return unsafe { link.link_objects(target, binding.name, &inputs) }.map_err(diag);
         }
     }
@@ -477,6 +532,23 @@ unsafe fn run(
             .into_proof_package()
             .map(Artifact::from)
             .map_err(diag);
+    }
+    if let Some(record) = record {
+        return match operation {
+            1 => record
+                .llvm_ir(&checked)
+                .map(String::into_bytes)
+                .map(Artifact::from)
+                .map_err(diag),
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            2 => record
+                .object(&checked, target)
+                .map(Artifact::from)
+                .map_err(diag),
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            3 => link.link_record(&record, &checked, target).map_err(diag),
+            _ => Err(invalid("invalid record export request")),
+        };
     }
     let Some(entry) = entry else {
         return Ok(Artifact::default());

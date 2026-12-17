@@ -239,6 +239,29 @@ static int same_view(const sigmal_artifact *artifact, sigmal_bytes expected) {
            !memcmp(ptr, expected.ptr, len);
 }
 
+int check_reports(int32_t target, sigmal_bytes source, sigmal_bytes report, sigmal_bytes image) {
+    sigmal_unit input = {TEXT("report"), report};
+    sigmal_request request = {0};
+    request.source = source;
+    request.units = &input;
+    request.unit_count = 1;
+    request.operation = SIGMAL_LINK;
+    request.target = target;
+    const uint8_t tags[] = {SIGMAL_U32, SIGMAL_U32, SIGMAL_U32, SIGMAL_U32};
+    const sigmal_bytes signature = {tags, sizeof tags};
+    const sigmal_field_export fields[] = {
+        {TEXT("signed_byte"), signature},
+        {TEXT("unsigned_byte"), signature},
+    };
+    sigmal_artifact *artifact = NULL;
+    struct comparison test = {0};
+    sigmal_delivery output = {&artifact, NULL, receive, &test};
+    sigmal_status status = sigmal_build_exports_into(&request, NULL, fields, 2, output);
+    int ok = status == SIGMAL_OK && !test.calls && same_view(artifact, image);
+    sigmal_artifact_release(artifact);
+    return ok;
+}
+
 int check_scalar(int32_t target, const sigmal_bytes *cases, const uint8_t *entry) {
     sigmal_request request = {0};
     request.source = cases[0];

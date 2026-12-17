@@ -6,6 +6,21 @@ cli=${1:?usage: cli.sh PATH_TO_SIGMALC}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
+api=book/src/examples/arithmetic-exports.sigmal
+"$cli" ir --export answer=0 --export add=2 --export 'echo=I8->I8' < "$api" > "$tmp/fields"
+test "$(grep -c '^define ' "$tmp/fields")" -eq 3
+grep -Fq 'ret i32 42' "$tmp/fields"
+grep -Fq 'define signext i8 @echo(i8 signext %arg0)' "$tmp/fields"
+for bad in answer=0 missing=0 add=1 'echo=U8->I8' 'echo=I8->U8' echo=65 echo=bytes echo; do
+    if "$cli" ir --export answer=0 --export "$bad" < "$api" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+for bad in --import-u32 --load-u8 --object; do
+    if "$cli" ir --export answer=0 "$bad" 'rejected' < "$api" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+done
+
 "$cli" check < book/src/examples/low-bits-proof.sigmal
 "$cli" ir addTwo 1 < book/src/examples/low-bits-add.sigmal > "$tmp/bits"
 "$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/add"

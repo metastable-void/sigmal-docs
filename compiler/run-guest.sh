@@ -9,6 +9,8 @@ usage() {
        sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         [EXPORT ARITY] [kernel] [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...]
         [--object KEY=PATH]... [--max-link-bytes N]
+       sh compiler/run-guest.sh ir|wasm32|x86_64|wasm32-object|x86_64-object
+        --export NAME=ARITY [kernel] [--export NAME=ARITY]... [--unit KEY=PATH]...
 Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
 Only supply relocatable objects from trusted toolchains on final links.' >&2
     exit 2
@@ -44,6 +46,7 @@ if [ "$format" = replay ]; then
 elif [ "$checking" = no ]; then
     # A lone positional argument still selects a previously built kernel.
     case ${1-} in
+        --export) [ "$#" -ge 2 ] || usage; symbol=$1; arity=$2; shift 2 ;;
         --*|'') ;;
         *) case ${2-} in
             --*|'') ;;
@@ -88,7 +91,7 @@ while [ "$left" -gt 0 ]; do
             [ -z "$import" ] && [ -n "$value" ] || usage
             import=$value
             continue ;;
-        --call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes)
+        --export|--call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes)
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;

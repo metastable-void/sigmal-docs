@@ -592,6 +592,60 @@ impl BoundExport<'_> {
     }
 }
 
+fn validate_exports<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut seen = alloc::collections::BTreeSet::new();
+    for name in names {
+        validate_export(name, 0)?;
+        if !seen.insert(name) {
+            return Err(Diagnostic::unsupported("duplicate export name"));
+        }
+    }
+    if seen.is_empty() {
+        return Err(Diagnostic::unsupported("select at least one export"));
+    }
+    Ok(())
+}
+
+/// An ordered selection of pure scalar functions from a single record.
+/// Each export name is also its text field key. All signatures are explicit.
+#[derive(Debug)]
+pub struct RecordExports<'a> {
+    entries: Vec<BoundExport<'a>>,
+}
+
+impl<'a> RecordExports<'a> {
+    pub fn new(entries: Vec<BoundExport<'a>>) -> Result<Self> {
+        validate_exports(entries.iter().map(|entry| entry.export.name))?;
+        for entry in &entries {
+            if entry.export.import_u32.is_some() || !entry.imports.is_empty() {
+                return Err(Diagnostic::unsupported(
+                    "record exports require pure scalar signatures",
+                ));
+            }
+        }
+        Ok(Self { entries })
+    }
+
+    /// Lower every selected field in the same checked arena. An error in
+    /// any field prevents publication of the whole module.
+    pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
+        emit::record_ir(unit, &self.entries)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn object(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn link(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        LinkOptions::default()
+            .link_record(self, unit, target)
+            .map(Artifact::into_vec)
+    }
+}
+
 #[derive(Debug)]
 pub struct Checked {
     kernel: Kernel,

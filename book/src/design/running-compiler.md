@@ -1,6 +1,6 @@
 # Running the compiler
 
-The Rust reference compiler can check several compile units together and compile a function for WebAssembly or x86-64. Try this [example](../examples/add-two.sigmal) from the repository root.
+The Rust reference compiler can check several compile units together and compile one function or [several fields of a record](#exporting-several-functions-together) for WebAssembly or x86-64. Try this [example](../examples/add-two.sigmal) from the repository root.
 
 ```sigmal
 {{#include ../examples/add-two.sigmal}}
@@ -1710,6 +1710,56 @@ Run `sh compiler/check.sh --musl --release` on a machine that can run both build
 
 For [reproducible builds](compilation.md#reproducible-builds), pin the exact linker build. Two distributions can ship the same LLD version with different vendor labels. If native outputs differ, `readelf -p .comment` shows the label. That section counts toward the comparison even when the machine code is identical.
 
+## Exporting several functions together
+
+A library can offer addition and subtraction in the same binary. Return a record from the entry unit and choose its public functions in the build request. This [example](../examples/arithmetic-exports.sigmal) also includes a signed byte function, a computed constant and a field the caller keeps private.
+
+```sigmal
+{{#include ../examples/arithmetic-exports.sigmal}}
+```
+
+The prototype accepts repeated `--export NAME=ARITY` arguments. Put the first one immediately after the output format. Each name selects a text field and supplies its public function name. Use up to 255 ASCII letters, digits or underscores, starting with a letter. The adapter reserves `main` and `memory`. To rename a field for the ABI, return a record such as `&{ signed_byte = .report.signed; }`.
+
+The short form uses `U32` for every argument and the result. Use a [scalar signature](#passing-a-floating-point-value-across-a-call) for other types.
+
+```sh
+src=book/src/examples/arithmetic-exports.sigmal
+set -- --export add=2 --export difference=2 --export 'echo=I8->I8' --export answer=0
+target/release/sigmalc ir "$@" < "$src"
+```
+
+The compiler checks the whole unit once. It projects the requested fields in order and emits four definitions into one LLVM module. The definition of `answer` returns `42`. The field `private` has type `Nat` and needs no machine representation because the request omits it. Asking for `--export private=0` fails because a zero-argument word function must return `U32`. A missing name, a duplicate or a wrong signature anywhere in the list prevents delivery of the entire artifact.
+
+With [both backends enabled](#building-the-embedded-backends), keep the same arguments and change the output format.
+
+```sh
+target/release/sigmalc wasm32 "$@" < "$src" > arithmetic.wasm
+target/release/sigmalc x86_64 "$@" < "$src" > libarithmetic.so
+wasm-interp arithmetic.wasm -r add -a i32:40 -a i32:2
+wasm-interp arithmetic.wasm -r answer
+```
+
+Both calls return `42`. Use `wasm32-object` or `x86_64-object` to stop after emitting the relocatable object. Record exports currently take pure scalar signatures. Use the single-function adapter for byte folds, operation bindings or calls to a separate object.
+
+### Selecting fields from Rust and C
+
+For a Rust caller, `source` holds the example above. The request below selects only `add` and `echo`. The fields can also belong to a nominal record. The compiler uses the same projections as Sigmal source, including substitution of earlier fields into dependent field types.
+
+```rust,ignore
+use sigmal::{Compiler, Export, RecordExports, Scalar, Target};
+
+let unit = Compiler::new().check(source)?;
+let exports = RecordExports::new(vec![
+    Export::new("add", 2).with_scalars(&[Scalar::U32, Scalar::U32], Scalar::U32)?,
+    Export::new("echo", 1).with_scalars(&[Scalar::I8], Scalar::I8)?,
+])?;
+let image = exports.link(&unit, Target::Wasm32)?;
+```
+
+Use `LinkOptions::link_record` to keep the [owned artifact](#keeping-or-borrowing-an-artifact) or limit its size. To relink saved objects, pass the names to `LinkOptions::link_object_exports`. The first object must define every requested function. A later object that defines a missing entry cannot fill that position. These name checks apply to trusted objects and cannot establish the original Sigmal types. On ELF, a saved object may expose other visible symbols too. Select the fields when generating the object to control which functions it contains.
+
+In C, pass an array of `sigmal_field_export` to `sigmal_build_exports_into`. Each entry contains two byte ranges, the name and the signature. The last signature byte gives the result type. For `echo` both bytes are `SIGMAL_I8`. Leave the request’s single name, arity, import and object list empty. The call uses the same [source resolver](#reading-source-on-demand) and [delivery options](#keeping-or-borrowing-an-artifact) as `sigmal_build_into`. For `SIGMAL_LINK_OBJECTS`, supply trusted objects, empty signatures and a null source resolver.
+
 ## Linking a separately compiled function
 
 The [entry unit](../examples/return-word.sigmal) returns the word it receives.
@@ -2789,7 +2839,14 @@ sh compiler/run-guest.sh wasm32-ir crcUpdate bytes/1 < book/src/examples/crc32-u
 
 `crcUpdate` takes a data pointer, a length and one extra word for the previous CRC. Change `wasm32-ir` to `x86_64-ir` and the length changes from `i32` to `i64`. To link either version with the larger kernel, drop the `-ir` suffix and redirect the output to a file. Use [`--max-link-bytes N`](#limiting-the-linked-image) to cap a linked image. The test accepts the exact size and checks that a limit one byte lower produces no output.
 
-Each boot can generate code for one export. The [proof commands](#checking-a-proof-across-boots) take no export bindings or object files.
+One boot can also compile [several fields](#exporting-several-functions-together) of the entry record. The small kernel can return their IR.
+
+```sh
+sh compiler/run-guest.sh ir --export add=2 --export 'echo=I8->I8' \
+    < book/src/examples/arithmetic-exports.sigmal
+```
+
+With the larger kernel, use `wasm32` or `x86_64` to link the selected functions in one image. If you supply a kernel path, put it after the first `--export NAME=ARITY` pair. The [proof commands](#checking-a-proof-across-boots) take no export bindings or object files.
 
 ### Supplying compile units at boot
 
@@ -2861,7 +2918,7 @@ Both callers also [fetch the addition source on demand](#reading-source-on-deman
 
 The kernel calls 27 x86-64 functions it compiles during the run. It checks the proofs for the [wrapping](#resuming-after-different-numbers-of-calls) and [saturating](#resuming-after-a-nested-decision) countdowns. For each countdown and every starting value from 0 through 255, it compares the native result and both callback counts with a Rust loop. It tests [`cStringStatus`](#checking-the-terminator-in-a-borrowed-slice) on all 65,536 byte pairs. The kernel checks [the text proof](../examples/text-proof.sigmal) and rejects a surrogate passed to `Scalar.Make`. For each enabled target, the kernel compares the linked `chooseByte` images from [symbol indices](#checking-string-and-symbol-values), [text scalars](#reading-the-scalars-of-a-text), [a C string](#reading-a-terminated-c-string) and [a byte vector](#reading-a-byte-string-as-a-vector). All four must agree byte for byte. The guest calls the native export with three flags. Zero must give 255, and both `1` and `0xffff_ffff` must give 42.
 
-The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) finds each export in its own ELF dynamic symbol table, copies the function to a separate page and removes write access before the first call.
+The kernel runs [the checked table reader](#checking-a-position-before-lookup) at indices `0`, `1`, `2` and `0xffff_ffff` and checks that both out-of-bounds calls return the fallback. It checks the stack equations, the `Entry` proofs and [two indexed readers](#checking-several-indices-together). The guest requires `readNext` to return `42` and checks that the compiler reports the missing `Same` arm for independent positions. It checks that `addTwo(40)` returns `42` and that adding two to the largest unsigned 32-bit word wraps to `1`. It calls the [indexed version of `readPacket`](#choosing-a-value-and-its-reader-together) at five inputs, including 511 and 512 on opposite sides of the branch. The [guest code](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/native.rs) looks up the exports in each ELF image’s dynamic symbol table. It copies the whole code section to one page and removes write access before the first call.
 
 The kernel checks the [rounding proofs](#rounding-a-literal-to-a-floating-point-format) and reads the binary64 bits of `3e-324`. It calls the generated `absBits` on both signs of zero, the smallest subnormal, one, infinity, a signaling NaN and a quiet NaN. Only the sign bit may change. The kernel also checks the [binary32 addition dictionary](#adding-binary32-values-in-sigmal) against an integer reference on the guest CPU.
 
@@ -2873,7 +2930,7 @@ The guest checks the [low-bit identities](#extracting-the-low-bits-of-an-integer
 
 The guest checks the [integer conversion proofs](#converting-between-integer-types) and compiles `checkedByte` for each enabled target. The native test calls it on every byte, −1, 256 and both `I64` endpoints. The host compares each linked image with the static CLI’s output and runs the Wasm export on both sides of the byte range.
 
-The kernel checks the [64-bit product proofs and buffer sizes](#choosing-an-overflow-policy). It also compiles [two byte operations](../examples/byte-arithmetic.sigmal) that each report all three overflow policies. For each signedness, it calls the native code on every pair of bytes for addition, subtraction and multiplication and on all 256 inputs for negation. The host runs the [same Rust caller](../examples/check-byte-arithmetic.rs) on each enabled target, including the single-target builds.
+The kernel checks the [64-bit product proofs and buffer sizes](#choosing-an-overflow-policy). It [exports two fields together](#exporting-several-functions-together) from the [byte arithmetic example](../examples/byte-arithmetic.sigmal). The [export record](../examples/byte-exports.sigmal) names them `signed_byte` and `unsigned_byte`. Both report all three overflow policies. In the guest, C builds the same pair and compares its output with the Rust API’s bytes for each enabled target. For each signedness, it calls the native code on every pair of bytes for addition, subtraction and multiplication and on all 256 inputs for negation. The host runs the [same Rust caller](../examples/check-byte-arithmetic.rs) on each enabled target, including the single-target builds.
 
 The kernel checks [`satAddI8`](#adding-signed-bytes) against Rust’s `i8::saturating_add` on all 65,536 signed byte pairs. It repeats the test for [`satAdd8`](#passing-bytes-across-a-call) and `u8::saturating_add` on all unsigned byte pairs. It calls [`satAdd64`](#saturating-a-64-bit-counter) on 64 pairs of words. It compares each result with Rust’s `u64::saturating_add`, including sums that cross the 32-bit boundary and sums that overflow 64 bits.
 
@@ -2891,7 +2948,9 @@ The [incremental CRC-32](#updating-a-crc-32-across-buffers) takes a byte slice a
 
 The kernel also runs [`byteDigest`](#choosing-a-fold-before-reading-the-slice) with factors 0, 1 and 256. It checks all six results in the table, including the empty slice in each mode. The Rust and C interfaces must produce identical bytes for each target.
 
-Each of these functions occupies a single code section and uses the C calling convention. Any data or callbacks it needs arrive through its parameters. The test rejects extra code or data sections and relocations. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
+The kernel runs these 27 functions from 26 code pages. The two byte arithmetic functions share a page. The kernel checks that their symbol ranges lie inside the same code section and do not overlap. It calls each function at its offset from the start of the copy. In the other images, the one function must fill the section.
+
+All these functions use the C calling convention and receive any data or callbacks through parameters. The test rejects relocations and unexpected code or data sections. These checks alone cannot establish that arbitrary code is safe to move. The read-only pages guard the copies against accidental writes. The kernel has no general ELF loader or policy against executing writable memory. The host runs the Wasm modules and the separately linked native examples.
 
 The kernel then builds the [external call example](#linking-a-separately-compiled-function). It emits the entry and provider separately. For each target the kernel compiles the [wide natural example](#using-a-natural-larger-than-a-machine-word) as the provider and compares its object bytes with those of [the direct definition](../examples/answer.sigmal). Both interfaces try an object defining only `unrelated`, report a missing provider, restore the correct definition and relink the saved entry. For the [checksum](#folding-a-borrowed-byte-slice), both callers supply the same resolver unit and compare the linked bytes. The guest invokes the native function on three bytes and on an empty input. The results are 314 and 0. The kernel sends each Wasm module and ELF library to a separate QEMU debug port. The host passes the guest’s checksum outputs to the book’s C and Wasm callers. Both must return `314` for the bytes `17, 42, 255`.
 
@@ -2985,7 +3044,7 @@ These limits describe this implementation. The [language specification](index.md
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
-| Exports | One function with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.
 

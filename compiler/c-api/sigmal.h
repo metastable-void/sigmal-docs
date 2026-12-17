@@ -242,6 +242,24 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        sigmal_bytes signature,
                                        sigmal_delivery delivery);
 
+/* Select one or more pure scalar fields of a single record. Each name is
+   both a text field key and the public function name and must be distinct.
+   Names start with an ASCII letter, contain only ASCII letters, digits and
+   underscores, and may occupy up to 255 bytes. The adapter reserves main and memory.
+   Use IR, OBJECT or LINK. Each signature has one tag per argument followed
+   by the result, as for sigmal_build_scalars_into. Leave export_name, arity,
+   import_u32 and objects empty. Only selected fields are emitted.
+   To relink saved objects with LINK_OBJECTS, supply the objects as for
+   sigmal_build, leave each signature empty and pass a null resolver. The
+   first object must define every named function. All objects must be trusted.
+   Follow sigmal_build_into for resolver, lifetime and delivery requirements.
+   Keep the table, names and signatures readable and unchanged until return. */
+typedef struct { sigmal_bytes name, signature; } sigmal_field_export;
+sigmal_status sigmal_build_exports_into(const sigmal_request *request,
+                                       const sigmal_resolver *resolver,
+                                       const sigmal_field_export *fields, size_t count,
+                                       sigmal_delivery delivery);
+
 /* Link with per-request limits and an optional provider of trusted objects.
    Zero-initialize options. Set each byte limit to SIZE_MAX for no limit.
    provider_bytes counts all chunks from read_object. output_bytes counts

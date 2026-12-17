@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Each trusted function occupies a separate ELF shared object and code page.
+//! Each trusted ELF image supplies one executable section for one code page.
 use crate::runtime;
 use core::mem::transmute;
 
@@ -15,9 +15,9 @@ fn address(bytes: &[u8], at: usize) -> usize {
     usize::from_le_bytes(bytes[at..][..8].try_into().unwrap())
 }
 
-// Locate the one exported function by its dynamic symbol. The ELF entry
-// point is zero for these shared objects. The function fills its section.
-fn code<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
+// Resolve the trusted fixture's exports by name. Keep their relative positions
+// when copying the section, regardless of dynamic symbol table order.
+fn text<'a, const N: usize>(elf: &'a [u8], names: [&[u8]; N]) -> (&'a [u8], [usize; N]) {
     assert_eq!(&elf[..7], b"\x7fELF\x02\x01\x01");
     assert_eq!((half(elf, 16), half(elf, 18)), (3, 62)); // ET_DYN, x86-64
     assert_eq!(half(elf, 58), 64);
@@ -35,12 +35,12 @@ fn code<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
     let syms = symbols.unwrap();
     assert_eq!(address(syms, 56), 24);
     let entries = contents(syms);
-    assert_eq!(entries.len(), 48); // Null symbol and one export.
-    let symbol = &entries[24..];
-    assert_eq!(symbol[4], 0x12); // STB_GLOBAL, STT_FUNC
+    assert_eq!(entries.len(), 24 * (N + 1));
+    assert_eq!(&entries[..24], &[0; 24]); // Null symbol.
+    let functions = &entries[24..];
     let strings = contents(section(word(syms, 40)));
-    assert!(strings[word(symbol, 0)..].starts_with(name));
-    let index = half(symbol, 6);
+    let index = half(functions, 6);
+    assert_ne!(index, 0);
     let section_names = contents(section(half(elf, 62)));
     for (i, s) in table.chunks_exact(64).enumerate() {
         // A resolved reference to a constant table might have no relocation.
@@ -52,14 +52,39 @@ fn code<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
     let text = section(index);
     assert_eq!(word(text, 4), 1); // SHT_PROGBITS
     assert_eq!(address(text, 8), 6); // SHF_ALLOC | SHF_EXECINSTR
-    assert_eq!(address(symbol, 8), address(text, 16));
-    assert_eq!(address(symbol, 16), address(text, 32));
-    contents(text)
+    let code = contents(text);
+    let ranges = names.map(|name| {
+        let symbol = functions
+            .chunks_exact(24)
+            .find(|s| strings[word(s, 0)..].starts_with(name))
+            .unwrap();
+        assert_eq!(symbol[4], 0x12); // STB_GLOBAL, STT_FUNC
+        assert_eq!(half(symbol, 6), index);
+        let start = address(symbol, 8).checked_sub(address(text, 16)).unwrap();
+        let end = start.checked_add(address(symbol, 16)).unwrap();
+        assert!(start < end && end <= code.len());
+        start..end
+    });
+    for (i, range) in ranges.iter().enumerate() {
+        assert!(
+            ranges[..i]
+                .iter()
+                .all(|r| r.end <= range.start || range.end <= r.start)
+        );
+    }
+    if N == 1 {
+        assert_eq!(ranges[0], 0..code.len());
+    }
+    (code, ranges.map(|r| r.start))
+}
+
+fn code<'a>(elf: &'a [u8], name: &[u8]) -> &'a [u8] {
+    text(elf, [name]).0
 }
 
 // Safety for these tests: supply only the named trusted fixtures with
 // the stated ABI while interrupts are off. The section checks cannot prove
-// the calling convention or that the function can move independently.
+// the calling convention or that the section can move independently.
 pub unsafe fn check(add: &[u8], packet: &[u8]) {
     type Unary = unsafe extern "C" fn(u32) -> u32;
     let add_two: Unary = unsafe { transmute(runtime::install(0, code(add, b"addTwo\0"))) };
@@ -90,11 +115,12 @@ pub unsafe fn binary32(elf: &[u8]) {
 #[path = "../../../book/src/examples/check-byte-arithmetic.rs"]
 mod byte_reference;
 
-pub unsafe fn byte_arithmetic(signed: &[u8], unsigned: &[u8]) {
+pub unsafe fn byte_arithmetic(elf: &[u8]) {
     type Report = unsafe extern "C" fn(u32, u32, u32) -> u32;
-    let signed: Report = unsafe { transmute(runtime::install(24, code(signed, b"signed_byte\0"))) };
-    let unsigned: Report =
-        unsafe { transmute(runtime::install(25, code(unsigned, b"unsigned_byte\0"))) };
+    let (code, [signed, unsigned]) = text(elf, [b"signed_byte\0", b"unsigned_byte\0"]);
+    let base = unsafe { runtime::install(24, code) };
+    let signed: Report = unsafe { transmute(base.add(signed)) };
+    let unsigned: Report = unsafe { transmute(base.add(unsigned)) };
     let result = byte_reference::check_pairs(
         |op, a, b| unsafe { signed(op, a, b) },
         |op, a, b| unsafe { unsigned(op, a, b) },
@@ -117,7 +143,7 @@ pub unsafe fn add_pair(elf: &[u8]) {
 
 pub unsafe fn checked_byte(elf: &[u8]) {
     type Convert = unsafe extern "C" fn(i64) -> u16;
-    let convert: Convert = unsafe { transmute(runtime::install(26, code(elf, b"checkedByte\0"))) };
+    let convert: Convert = unsafe { transmute(runtime::install(25, code(elf, b"checkedByte\0"))) };
     for x in -1..=256 {
         let expected = u8::try_from(x)
             .map(u16::from)

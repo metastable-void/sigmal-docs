@@ -291,6 +291,66 @@ static void test_delivery_selection(void) {
     sigmal_artifact_release(slot);
 }
 
+static void test_exports(int32_t operation, int32_t target) {
+    sigmal_request request = {0};
+    request.operation = operation;
+    request.target = target;
+    request.source = B(".api");
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("api"),
+        B("&{ plus = .machine.wrapAdd; bits = .machine.toBits64; }"), 0, 0, 0};
+    sigmal_resolver resolver = {B("client"), lookup, &row};
+    struct observed obs = {0};
+    sigmal_artifact *slot = NULL;
+    sigmal_delivery output = {&slot, NULL, report, &obs};
+    const uint8_t plus[] = {SIGMAL_U32, SIGMAL_U32, SIGMAL_U32};
+    uint8_t bits[] = {SIGMAL_FLOAT64, SIGMAL_U64};
+    sigmal_field_export fields[] = {
+        {B("plus"), {plus, sizeof plus}}, {B("bits"), {bits, sizeof bits}}
+    };
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 0, output) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_exports_into(&request, &resolver, NULL, 2, output) == SIGMAL_REQUEST_FAILED);
+    fields[1].name = B("plus");
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    fields[1].name = B("bits");
+    bits[1] = 255;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && !row.reads && obs.errors == 4);
+    bits[1] = SIGMAL_U32;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && row.reads == 1 && obs.errors == 5);
+    bits[1] = SIGMAL_U64;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_OK);
+    assert(slot && row.reads == 2 && obs.errors == 5);
+    obs.expected.ptr = sigmal_artifact_view(slot, &obs.expected.len);
+    assert(obs.expected.ptr && obs.expected.len);
+    sigmal_delivery borrowed = {NULL, accept_artifact, report, &obs};
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, borrowed) == SIGMAL_OK);
+    assert(obs.offers == 1 && row.reads == 3);
+    if (operation == SIGMAL_LINK) {
+        sigmal_artifact *object = NULL;
+        output.out = &object;
+        request.operation = SIGMAL_OBJECT;
+        assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_OK);
+        sigmal_bytes buffer;
+        buffer.ptr = sigmal_artifact_view(object, &buffer.len);
+        sigmal_object input = {B("api.o"), &buffer};
+        request.operation = SIGMAL_LINK_OBJECTS;
+        request.source = (sigmal_bytes){0};
+        request.object_count = 1;
+        request.objects = &input;
+        assert(sigmal_build_exports_into(&request, NULL, fields, 2, borrowed) == SIGMAL_REQUEST_FAILED);
+        fields[0].signature = fields[1].signature = (sigmal_bytes){0};
+        fields[1].name = B("absent");
+        assert(sigmal_build_exports_into(&request, NULL, fields, 2, borrowed) == SIGMAL_REQUEST_FAILED);
+        assert(obs.offers == 1);
+        fields[1].name = B("bits");
+        assert(sigmal_build_exports_into(&request, NULL, fields, 2, borrowed) == SIGMAL_OK);
+        assert(obs.offers == 2);
+        sigmal_artifact_release(object);
+    }
+    sigmal_artifact_release(slot);
+}
+
 static void test_scalars(int32_t operation, int32_t target) {
     sigmal_request request = {0};
     request.operation = operation;
@@ -456,6 +516,7 @@ static void test_streamed_link(int32_t target) {
 #endif
 
 int main(void) {
+    test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery_selection();
     test_delivery(SIGMAL_IR, SIGMAL_WASM32);
@@ -463,6 +524,8 @@ int main(void) {
 #ifdef TEST_LLVM
     for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
         test_streamed_link(target);
+        test_exports(SIGMAL_OBJECT, target);
+        test_exports(SIGMAL_LINK, target);
         test_scalars(SIGMAL_OBJECT, target);
         test_scalars(SIGMAL_LINK, target);
         test_delivery(SIGMAL_OBJECT, target);

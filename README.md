@@ -41,7 +41,7 @@ With a recent stable Rust toolchain, compile the example to LLVM IR from the rep
 cargo run --offline -p sigmal --features cli --bin sigmalc -- ir answer 0 < book/src/examples/answer.sigmal
 ```
 
-The example applies a function twice. The compiler reduces the result to `42` and emits a zero-argument function.
+The example applies a function twice. The compiler reduces the result to `42` and emits a zero-argument function. To [export several functions together](book/src/design/running-compiler.md#exporting-several-functions-together), return a record and select its fields with `--export`.
 
 The same compiler can [check an identity proof](book/src/design/running-compiler.md#checking-an-identity-proof) and [a proof by induction](book/src/design/running-compiler.md#checking-a-proof-by-induction). Use `prove` to [export the checked result](book/src/design/running-compiler.md#exporting-a-proof-from-source) and `replay` to check it against a separate claim. A [list example](book/src/design/running-compiler.md#proving-that-the-copy-preserves-every-element) proves that a recursive copy preserves every element. The compiler can also [read the proof’s dependencies by digest](book/src/design/running-compiler.md#supplying-a-proof-import). The last command compiles a function that proves it recovers its input from a box.
 

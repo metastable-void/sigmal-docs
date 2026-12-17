@@ -5,7 +5,10 @@ extern crate alloc;
 
 use self::alloc::{boxed::Box, vec::Vec};
 use core::error::Error;
-use sigmal::{BoundExport, Checked, Diagnostic, Export, Operation, ProviderResult, Scalar, Target};
+use sigmal::{
+    BoundExport, Checked, Diagnostic, Export, Operation, ProviderResult, RecordExports, Scalar,
+    Target,
+};
 
 pub fn digest(text: &str) -> Result<[u8; 32], &'static str> {
     let error = "expected 64 hex digits for a proof package digest";
@@ -62,6 +65,7 @@ impl Format {
 
 enum Binding<'a> {
     Function(BoundExport<'a>),
+    Record(RecordExports<'a>),
     Slice(Export<'a>),
 }
 
@@ -97,11 +101,39 @@ fn operation<'a>(option: &str, value: &'a str) -> Result<(&'a str, Operation), &
     })
 }
 
+fn typed_export<'a>(
+    name: &'a str,
+    parameters: &str,
+    result: &str,
+) -> Result<BoundExport<'a>, Box<dyn Error>> {
+    let mut types = Vec::new();
+    if !parameters.is_empty() {
+        for parameter in parameters.split(',') {
+            types.push(scalar(parameter)?);
+            if types.len() > 64 {
+                return Err("export arity exceeds 64".into());
+            }
+        }
+    }
+    Ok(Export::new(name, types.len()).with_scalars(&types, scalar(result)?)?)
+}
+
+fn record_field(spec: &str) -> Result<BoundExport<'_>, Box<dyn Error>> {
+    let (name, sig) = spec
+        .split_once('=')
+        .ok_or("expected NAME=ARITY or NAME=SIGNATURE")?;
+    if let Some((parameters, result)) = sig.split_once("->") {
+        typed_export(name, parameters, result)
+    } else {
+        Ok(Export::new(name, digits(sig, "invalid export arity")?).with_calls(&[])?)
+    }
+}
+
 impl<'a> Build<'a> {
     pub fn parse(
         format: Format,
         name: &'a str,
-        spec: &str,
+        spec: &'a str,
         options: &[(&str, &'a str)],
         has_objects: bool,
         usage: &'static str,
@@ -109,6 +141,13 @@ impl<'a> Build<'a> {
         let mut limit = None;
         let mut import = None;
         let mut operations = Vec::new();
+        let mut fields = Vec::new();
+        if name == "--export" {
+            if has_objects || matches!(format, Format::SliceIr(_)) {
+                return Err("record exports require scalar IR, object or link output without additional objects".into());
+            }
+            fields.push(record_field(spec)?);
+        }
         let slice = spec == "bytes" || spec.starts_with("bytes/");
         let signature = spec.split_once("->");
         if has_objects && (slice || !matches!(format, Format::Link(_))) {
@@ -120,6 +159,11 @@ impl<'a> Build<'a> {
                     return Err("expected one --max-link-bytes N on a link request".into());
                 }
                 limit = Some(digits(value, "invalid link size limit")?);
+            } else if !fields.is_empty() {
+                if option != "--export" {
+                    return Err("record exports require pure scalar signatures".into());
+                }
+                fields.push(record_field(value)?);
             } else if slice {
                 return Err(usage.into());
             } else if signature.is_some() {
@@ -132,7 +176,9 @@ impl<'a> Build<'a> {
                 operations.push(operation(option, value)?);
             }
         }
-        let binding = if slice {
+        let binding = if !fields.is_empty() {
+            Binding::Record(RecordExports::new(fields)?)
+        } else if slice {
             if matches!(format, Format::Ir) {
                 return Err("a byte fold needs a target-specific IR format".into());
             }
@@ -148,16 +194,7 @@ impl<'a> Build<'a> {
                 return Err(usage.into());
             }
             let export = if let Some((parameters, result)) = signature {
-                let mut types = Vec::new();
-                if !parameters.is_empty() {
-                    for parameter in parameters.split(',') {
-                        types.push(scalar(parameter)?);
-                        if types.len() > 64 {
-                            return Err("export arity exceeds 64".into());
-                        }
-                    }
-                }
-                Export::new(name, types.len()).with_scalars(&types, scalar(result)?)?
+                typed_export(name, parameters, result)?
             } else {
                 let mut export = Export::new(name, spec.parse().map_err(|_| "invalid arity")?);
                 export.import_u32 = import;
@@ -183,8 +220,9 @@ impl<'a> Build<'a> {
         objects: &[(K, T)],
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
-        use Binding::{Function, Slice};
+        use Binding::{Function, Record, Slice};
         match (self.format, &self.binding) {
+            (Format::Ir, Record(fields)) => return Ok(fields.llvm_ir(unit)?.into_bytes()),
             (Format::Ir, Function(f)) => return Ok(f.llvm_ir(unit)?.into_bytes()),
             (Format::SliceIr(t), Slice(f)) => return Ok(f.byte_fold_ir(unit, t)?.into_bytes()),
             _ => {}
@@ -195,6 +233,7 @@ impl<'a> Build<'a> {
             let target = match self.format {
                 Format::Object(t) => {
                     return match &self.binding {
+                        Record(fields) => fields.object(unit, t),
                         Function(f) => f.object(unit, t),
                         Slice(f) => f.byte_fold_object(unit, t),
                     };
@@ -217,6 +256,7 @@ impl<'a> Build<'a> {
                 ..Default::default()
             };
             let image = match &self.binding {
+                Record(fields) => link.link_record(fields, unit, target)?,
                 Slice(f) => link.link_byte_fold(*f, unit, target)?,
                 Function(f) => {
                     let plan: Vec<_> = objects

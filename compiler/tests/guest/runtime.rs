@@ -48,12 +48,12 @@ unsafe fn set_page(address: usize, value: usize) {
     }
 }
 
-// The boot CPU installs each trusted function once. Check the page
+// The boot CPU installs each trusted section once. Check the page
 // before writing so a second call reports a failure instead of faulting.
 pub unsafe fn install(slot: usize, code: &[u8]) -> *const u8 {
     #[repr(align(4096))]
     struct Code([u8; PAGE]);
-    static mut CODE: [Code; 27] = [const { Code([0; PAGE]) }; 27];
+    static mut CODE: [Code; 26] = [const { Code([0; PAGE]) }; 26];
     assert!(!code.is_empty() && code.len() <= PAGE);
     unsafe {
         let p = (&raw mut CODE[slot].0).cast::<u8>();

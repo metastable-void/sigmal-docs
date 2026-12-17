@@ -33,6 +33,8 @@ For a check-only test, supply the [closed identity proof](core/kernel.md#replayi
 
 A host can also [replay a proof package](running-compiler.md#supplying-a-proof-import) with a reader for imports. The host supplies the requested type independently. Its [source resolver](running-compiler.md#resolving-the-claim-and-its-proof) can fetch the units that define that type on demand. If the package reader reports that a digest is absent before offering any bytes, the C caller receives `SIGMAL_INPUT_MISSING`. If the bytes have a different digest or the reader stops with an error after an offer, the caller receives `SIGMAL_PROVIDER_FAILED`. If the digest matches and the imported declaration is ill typed, the checker can report `SIGMAL_REJECTED`.
 
+A request can [select several functions from a record](running-compiler.md#exporting-several-functions-together). Each selected field has its own scalar signature. The compiler checks the source once and returns one artifact. If any selection fails, the caller receives a diagnostic and no artifact.
+
 An object returned by a completed request can be an explicit input to a new link with its own snapshot. A request already building a final artifact must use its original pinned inputs or report which input is unavailable. Reproducible builds using both routes must agree byte for byte when the object bytes, logical identities, ordered link inputs, settings, and pinned toolchain agree. [One snapshot through linking](compilation.md#one-snapshot-from-resolution-through-linking) · [Testing object-only requests](embedded-backend-tests.md#linking-an-object-returned-by-the-hosted-fixture)
 
 ## What the host provides

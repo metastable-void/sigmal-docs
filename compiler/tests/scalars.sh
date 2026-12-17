@@ -1,5 +1,49 @@
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 # Shared by the hosted and freestanding compiler checks.
+: "${work:?test directory required}" "${cli:?compiler path required}" "${cc:?C compiler required}"
+
+# Check one linked image with several signatures from the same source.
+# With a kernel, also build it in QEMU and compare every byte.
+check_record_exports() (
+    format=$1
+    kernel=${2-}
+    source=book/src/examples/arithmetic-exports.sigmal
+    case $format in
+        wasm32) image=$work/fields.wasm ;;
+        x86_64) image=$work/libfields.so ;;
+        *) exit 1 ;;
+    esac
+    set -- --export difference=2 --export 'echo=I8->I8' --export answer=0
+    "$cli" "$format" --export add=2 "$@" < "$source" > "$image"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$format" --export add=2 "$kernel" "$@" < "$source" > "$work/fields.guest"
+        cmp "$image" "$work/fields.guest"
+    fi
+    size=$(wc -c < "$image")
+    if "$cli" "$format" --export add=2 "$@" --max-link-bytes "$((size - 1))" \
+        < "$source" > "$work/limit.out" 2> "$work/limit.err"; then exit 1; fi
+    test ! -s "$work/limit.out"
+    grep -q 'output byte limit' "$work/limit.err"
+    if [ "$format" = wasm32 ]; then
+        wasm-validate "$image"
+        test "$(wasm-interp "$image" -r add -a i32:40 -a i32:2)" = 'add(i32:40, i32:2) => i32:42'
+        test "$(wasm-interp "$image" -r difference -a i32:85 -a i32:43)" = 'difference(i32:85, i32:43) => i32:42'
+        test "$(wasm-interp "$image" -r echo -a i32:4294967295)" = 'echo(i32:4294967295) => i32:4294967295'
+        test "$(wasm-interp "$image" -r answer)" = 'answer() => i32:42'
+    else
+        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -lfields -o "$work/run-fields" <<'EOF'
+#include <stdint.h>
+extern uint32_t add(uint32_t, uint32_t), difference(uint32_t, uint32_t), answer(void);
+extern int8_t echo(int8_t);
+int main(void) {
+    return add(40, 2) != 42 || difference(85, 43) != 42 || echo(-1) != -1 || answer() != 42;
+}
+EOF
+        LD_LIBRARY_PATH=$work "$work/run-fields"
+    fi
+    echo "Called all four record exports on $format."
+)
+
 scalar_pair() {
     elf=$work/$1.so
     wasm=$work/$1.wasm
@@ -30,43 +74,30 @@ check_byte_arithmetic() (
     target=$1
     prefix=${2-}
     case $target in wasm32) ext=wasm ;; x86_64) ext=so ;; esac
-    for name in signed unsigned; do
-        out=ops-$name.$ext
-        printf '.report.%s\n' "$name" | "$cli" "$target" "${name}_byte" 3 \
-            --unit report=book/src/examples/byte-arithmetic.sigmal > "$work/$out"
-        if [ -n "$prefix" ]; then cmp "$work/$out" "$work/$prefix$out"; fi
-    done
-    prefix=${prefix}ops-
+    out=ops.$ext
+    "$cli" "$target" --export signed_byte=3 --export unsigned_byte=3 \
+        --unit report=book/src/examples/byte-arithmetic.sigmal \
+        < book/src/examples/byte-exports.sigmal > "$work/$out"
+    if [ -n "$prefix" ]; then cmp "$work/$out" "$work/$prefix$out"; fi
+    image=$prefix$out
     set -- --edition=2021 -Copt-level=2 book/src/examples/check-byte-arithmetic.rs
     if [ "$target" = x86_64 ]; then
-        rustc "$@" -C "link-arg=$work/${prefix}signed.so" -C "link-arg=$work/${prefix}unsigned.so" \
-            -o "$work/check-bytes"
+        rustc "$@" -C "link-arg=$work/$image" -o "$work/check-bytes"
         "$work/check-bytes"
         echo 'All 393728 byte arithmetic cases matched Rust on x86-64.'
         exit 0
     fi
     rustc "$@" --target wasm32-unknown-unknown --crate-type=cdylib -Cpanic=abort \
         -C link-arg=--allow-undefined -o "$work/check-bytes.wasm"
-    cd "$work"
+    cd "$work" || exit 1
     {
-        wasm_module "${prefix}signed.wasm"
-        printf '(register "signed")\n'
-        wasm_module "${prefix}unsigned.wasm"
-        printf '(register "unsigned")\n'
-        cat <<'EOF'
-(module
-    (import "signed" "signed_byte" (func (param i32 i32 i32) (result i32)))
-    (import "unsigned" "unsigned_byte" (func (param i32 i32 i32) (result i32)))
-    (export "signed_byte" (func 0))
-    (export "unsigned_byte" (func 1)))
-(register "env")
-EOF
+        wasm_module "$image"
+        printf '(register "env")\n'
         wasm_module check-bytes.wasm
         printf '(assert_return (invoke "check_arithmetic") (i32.const 0))\n'
     } > arithmetic.wast
     wast2json arithmetic.wast -o arithmetic.json
-    cmp "${prefix}signed.wasm" arithmetic.0.wasm
-    cmp "${prefix}unsigned.wasm" arithmetic.1.wasm
+    cmp "$image" arithmetic.0.wasm
     spectest-interp arithmetic.json
     echo 'All 393728 byte arithmetic cases matched Rust on Wasm.'
 )
@@ -165,7 +196,7 @@ check_binary32() (
         done
         printf '(assert_return (invoke "check_addition") (i32.const 0))\n'
     } > "$work/binary32.wast"
-    cd "$work"
+    cd "$work" || exit 1
     wast2json binary32.wast -o binary32.json
     cmp "$wasm" binary32.0.wasm
     cmp binary32-caller.wasm binary32.1.wasm

@@ -261,6 +261,8 @@ EOF
     LD_LIBRARY_PATH=$work "$work/probe" "$@"
 done
 . ./compiler/tests/scalars.sh
+check_record_exports x86_64
+check_record_exports wasm32
 check_binary32
 check_byte_arithmetic x86_64
 check_byte_arithmetic wasm32

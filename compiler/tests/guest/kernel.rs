@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn posix_memalign(out: *mut *mut u8, align: usize, bytes: usize) -> i32;
     fn free(ptr: *mut u8);
     fn check_machine(target: i32, cases: *const Bytes) -> i32;
+    fn check_reports(target: i32, source: Bytes, report: Bytes, image: Bytes) -> i32;
     fn check_scalar(target: i32, cases: *const Bytes, entry: *const u8) -> i32;
     fn check_transfer(target: i32, cases: *const Bytes) -> i32;
     fn check_checksum(target: i32, cases: *const Bytes) -> i32;
@@ -382,28 +383,40 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         assert_eq!(value.as_u64(), Some(expected));
     }
     write(0xe9, b"Checked 64-bit product limits and buffer sizes\n");
-    for target in [Target::Wasm32, Target::X86_64] {
-        if target.require_backend().is_err() {
-            continue;
-        }
-        let compile = |source: &[u8], name| {
-            compiler
-                .check(source)
-                .unwrap()
-                .link(name, 3, target)
-                .unwrap()
-        };
-        let signed = compile(b".report.signed", "signed_byte");
-        let unsigned = compile(b".report.unsigned", "unsigned_byte");
-        if target == Target::X86_64 {
-            // Both trusted exports take an opcode and two U32s and return U32.
-            unsafe { native::byte_arithmetic(&signed, &unsigned) };
-            write(0xe9, b"All 393728 byte arithmetic cases matched Rust\n");
-            write(0x56c, &signed);
-            write(0x56e, &unsigned);
-        } else {
-            write(0x56d, &signed);
-            write(0x56f, &unsigned);
+    {
+        let source = example!("byte-exports");
+        let reports = compiler.check(source).unwrap();
+        let exports = sigmal::RecordExports::new(
+            ["signed_byte", "unsigned_byte"]
+                .into_iter()
+                .map(|key| Export::new(key, 3).with_calls(&[]).unwrap())
+                .collect(),
+        )
+        .unwrap();
+        for target in [Target::Wasm32, Target::X86_64] {
+            if target.require_backend().is_err() {
+                continue;
+            }
+            let image = exports.link(&reports, target).unwrap();
+            let tag = i32::from(target == Target::X86_64);
+            // The three borrowed buffers stay live through the C build and comparison.
+            let matched = unsafe {
+                check_reports(
+                    tag,
+                    range(source),
+                    range(example!("byte-arithmetic")),
+                    range(&image),
+                )
+            };
+            assert_eq!(matched, 1);
+            if target == Target::X86_64 {
+                // Both trusted exports take an opcode and two U32s and return U32.
+                unsafe { native::byte_arithmetic(&image) };
+                write(0xe9, b"All 393728 byte arithmetic cases matched Rust\n");
+                write(0x56c, &image);
+            } else {
+                write(0x56d, &image);
+            }
         }
     }
     let pick = compiler.check(example!("list-choice")).unwrap();
