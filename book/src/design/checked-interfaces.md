@@ -660,7 +660,7 @@ For example, a library cannot use variable 0 in a claim with no enclosing binder
 
 The result of a successful link is a package with no imports. The kernel then checks the declarations, the root claim, and its evidence. Because the digest covers the definitions, a library that changes a transparent body gets a new digest. A client pinned to the old digest then fails at step 2 and cannot replay its evidence against the changed definition.
 
-The fixture splits the identity proof into a library with `Unary`, `Same`, and `identity` and a client that holds only the claim and evidence. Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
+The fixture splits the identity proof into a [library](../examples/identity-library.cbor) with `Unary`, `Same`, and `identity` and a [client](../examples/identity-client.cbor) that holds the claim, evidence and import digest. Run the fixture with `--library --binary` and `--client --binary` to generate the two inputs for the [reference compiler](running-compiler.md#supplying-a-proof-import). Linking the client gives the Agda replay text of the single package, byte for byte, and the identity script compares the two before it runs Agda. With no stored library, linking reports incomplete replay. A package that imports the library along three paths links to two families and one definition. References to a declaration the import only imports, to a fourth import, and to a second definition fail. An import that names another profile fails even if the root profile string is empty. The Agda fixture replays only packages naming `first`.
 
 #### Declaration positions after linking
 
@@ -872,7 +872,7 @@ Hashing those bytes gives the following import digest. The client stores the 32 
 1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
 ```
 
-The fixture uses the fixed SHA-256 words from [FIPS 180-4, sections 4.2.2 and 5.3.3](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf). It checks the [one-block and two-block examples](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf) as well as this library.
+The [digest implementation](../examples/package-digest.rs) uses the fixed SHA-256 words from [FIPS 180-4, sections 4.2.2 and 5.3.3](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf). The fixture checks the [one-block and two-block examples](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf) as well as this library.
 
 Change the library’s final judgment to `U 1 : U 2` and keep all its declarations. A client that requests the original digest cannot use the changed library. After updating just the import digest in the client, linking produces the same bytes as before. The library’s final judgment supplies no declaration.
 

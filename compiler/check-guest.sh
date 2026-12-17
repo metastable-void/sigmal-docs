@@ -61,11 +61,11 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 # hard-float ABI and must resolve its own math calls against the GNU runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
-ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_replay -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
+ld -r --force-group-allocation -u main -u host_call -u start_runtime -u sigmal_compile -u sigmal_replay -u sigmal_replay_with -u sigmal_build -u sigmal_build_calls -u sigmal_build_operations -u sigmal_build_resolved \
     -u sigmal_link_into -u sigmal_build_into -u sigmal_build_scalars_into -u sigmal_artifact_view -u sigmal_artifact_release \
     -o "$work/rust.o" "$work/kernel.a"
 "$tools/llvm-objcopy" --keep-global-symbol=main --keep-global-symbol=host_call \
-    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_replay --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
+    --keep-global-symbol=start_runtime --keep-global-symbol=sigmal_compile --keep-global-symbol=sigmal_replay --keep-global-symbol=sigmal_replay_with --keep-global-symbol=sigmal_build --keep-global-symbol=sigmal_build_calls \
     --keep-global-symbol=sigmal_build_operations --keep-global-symbol=sigmal_build_resolved \
     --keep-global-symbol=sigmal_link_into --keep-global-symbol=sigmal_build_into --keep-global-symbol=sigmal_build_scalars_into --keep-global-symbol=sigmal_artifact_view \
     --keep-global-symbol=sigmal_artifact_release \
@@ -150,6 +150,7 @@ grep -Fxq 'Byte string proofs checked and chooseByte linked' "$work/log"
 grep -Fxq 'C string round trips proved and chooseByte matched' "$work/log"
 grep -Fxq 'Symbol indices checked and chooseByte matched' "$work/log"
 grep -Fxq 'Rust and C replayed 195 proof bytes and rejected a different claim' "$work/log"
+grep -Fxq 'Rust and C checked a pinned proof import and refused changed bytes' "$work/log"
 grep -Fxq 'Text scalars checked and chooseByte matched' "$work/log"
 grep -Fxq 'Verified position 2047 at bound 2048' "$work/log"
 grep -Fxq 'Bounded vector lookup proved and both positions checked' "$work/log"

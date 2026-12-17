@@ -28,6 +28,10 @@ rustc --edition=2021 -Dwarnings "$examples/proof-package.rs" -o proof-package
 cmp identity.cbor "$examples/closed-identity.cbor"
 ./proof-package --agda > package.term
 # A client package that imports the library by digest links to the same term.
+for part in library client; do
+    ./proof-package "--$part" --binary > "$part.cbor"
+    cmp "$part.cbor" "$examples/identity-$part.cbor"
+done
 ./proof-package --linked --binary > linked.cbor
 cmp identity.cbor linked.cbor
 ./proof-package --linked --agda > linked.term

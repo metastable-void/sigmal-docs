@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
     fn check_object_failure(target: i32, source: *const Bytes) -> i32;
     fn check_handle_failure() -> i32;
-    fn check_replay(package: Bytes, claim: Bytes) -> i32;
+    fn check_replay(package: Bytes, claim: Bytes, client: Bytes, library: Bytes) -> i32;
     fn check_missing_target(target: i32) -> i32;
     fn check_output_failure(target: i32, entry: *const Bytes, other: *const Bytes) -> i32;
     fn check_c(source: *const u8, size: usize, target: i32, expected: *const u8, len: usize)
@@ -162,10 +162,31 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ptr: b.as_ptr(),
         len: b.len(),
     };
-    assert_eq!(unsafe { check_replay(range(package), range(claim)) }, 1);
+    let client = include_bytes!("../../../book/src/examples/identity-client.cbor");
+    let library = include_bytes!("../../../book/src/examples/identity-library.cbor");
+    compiler
+        .replay_with(client, claim, |_, offer| {
+            for chunk in library.chunks(7) {
+                offer(chunk)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let e = compiler
+        .replay_with(client, claim, |_, offer| offer(package))
+        .unwrap_err();
+    assert_eq!(e.kind, sigmal::ErrorKind::ProviderFailed);
+    assert_eq!(
+        unsafe { check_replay(range(package), range(claim), range(client), range(library)) },
+        1
+    );
     write(
         0xe9,
         b"Rust and C replayed 195 proof bytes and rejected a different claim\n",
+    );
+    write(
+        0xe9,
+        b"Rust and C checked a pinned proof import and refused changed bytes\n",
     );
     compiler.check(example!("refined-defaults-proof")).unwrap();
     let result = compiler.check(b".append 4 2").unwrap();

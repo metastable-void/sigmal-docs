@@ -165,14 +165,52 @@ pub unsafe extern "C" fn sigmal_replay(
     receiver: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
+    unsafe {
+        sigmal_replay_with(
+            package,
+            expected,
+            units,
+            count,
+            None,
+            core::ptr::null_mut(),
+            receiver,
+            ctx,
+        )
+    }
+}
+
+type ReadPackage = unsafe extern "C" fn(*mut c_void, Bytes, resolver::Offer, *mut c_void) -> i32;
+
+/// Replay the requested proof with a provider for pinned imports.
+///
+/// # Safety
+/// Follow sigmal_replay's input and receiver contract. The provider and
+/// its context must remain valid and follow the offer rules in sigmal.h.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_replay_with(
+    package: Bytes,
+    expected: Bytes,
+    units: *const Unit,
+    count: usize,
+    read_package: Option<ReadPackage>,
+    provider_ctx: *mut c_void,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
     let Some(receiver) = receiver else { return 5 };
     unsafe {
         respond(receiver, ctx, || {
             let compiler = with_units(units, count)?;
             compiler
-                .replay(
+                .replay_with(
                     read(package).map_err(invalid)?,
                     read(expected).map_err(invalid)?,
+                    |digest, append| {
+                        let read_package = read_package.ok_or(sigmal::ProviderError::Missing)?;
+                        resolver::supply(append, |offer, sink| {
+                            read_package(provider_ctx, bytes(digest), offer, sink)
+                        })
+                    },
                 )
                 .map_err(diag)?;
             receiver(ctx, 0, bytes(&[]), bytes(&[]), bytes(&[]), 0, 0);

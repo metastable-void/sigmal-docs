@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc check [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc {ir|wasm32|x86_64|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nFor a pure scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
 
 fn scalar(name: &str) -> Result<Scalar, &'static str> {
     match name {
@@ -33,8 +33,19 @@ fn scalar(name: &str) -> Result<Scalar, &'static str> {
     }
 }
 
-#[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
-fn read_object(
+fn digest(text: &str) -> Result<[u8; 32], &'static str> {
+    let error = "expected 64 hex digits for a proof package digest";
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(error);
+    }
+    let mut hash = [0; 32];
+    for (i, b) in hash.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| error)?;
+    }
+    Ok(hash)
+}
+
+fn offer_file(
     path: &str,
     offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult,
 ) -> sigmal::ProviderResult {
@@ -115,6 +126,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         sigmal::Target::X86_64
     };
     let mut units = Vec::new();
+    let mut packages = std::collections::BTreeMap::new();
     let mut binding = sigmal::Export::new(export, arity);
     let mut operations = Vec::new();
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -168,6 +180,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         }
+        if command == "replay" && option == "--package" {
+            let (key, path) = value
+                .split_once('=')
+                .filter(|(_, p)| !p.is_empty())
+                .ok_or("expected --package SHA256=PATH")?;
+            if packages.insert(digest(key)?, path).is_some() {
+                return Err("duplicate proof package digest".into());
+            }
+            continue;
+        }
         if option == "--import-u32" && !bytes_abi && !checking && binding.import_u32.is_none() {
             binding.import_u32 = Some(value);
             binding.validate()?;
@@ -206,7 +228,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source)?;
     if command == "replay" {
-        compiler.replay(&source, &std::fs::read(&args[1])?)?;
+        compiler.replay_with(&source, &std::fs::read(&args[1])?, |hash, offer| {
+            let path = packages.get(hash).ok_or(sigmal::ProviderError::Missing)?;
+            offer_file(path, offer)
+        })?;
         return Ok(());
     }
     let checked = compiler.check(&source)?;
@@ -222,7 +247,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .next()
             .filter(|(k, _)| *k == key)
             .ok_or(sigmal::ProviderError::Failed)?;
-        read_object(path, offer)
+        offer_file(path, offer)
     };
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let link = sigmal::LinkOptions {

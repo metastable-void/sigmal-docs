@@ -80,45 +80,59 @@ impl Inputs<'_> {
         let Some(provider) = &mut self.provider else {
             return Err(missing(key));
         };
-        let mut bytes = Vec::new();
-        let mut refused = None;
-        let mut offered = false;
-        let status = provider(lookup, &mut |chunk| {
-            offered = true;
-            if refused.is_some() {
-                return Err(ProviderError::Failed);
-            }
-            // Report the first boundary the byte stream crosses, regardless
-            // of how many bytes arrive in the final chunk.
-            if !matches!(lookup, Lookup::Read(_))
-                && limit <= self.remaining
-                && chunk.len() > limit - bytes.len()
-            {
-                refused = Some(failed("resolver unit ID exceeds 4096 bytes"));
-            } else if chunk.len() > limit.min(self.remaining) - bytes.len() {
-                refused = Some(Diagnostic::limit("resolver input byte limit exceeded"));
-            } else if bytes.try_reserve(chunk.len()).is_err() {
-                refused = Some(Diagnostic::limit("cannot allocate resolver input"));
-            } else {
-                bytes.extend_from_slice(chunk);
-                return Ok(());
-            }
-            Err(ProviderError::Failed)
-        });
-        if let Some(error) = refused {
-            return Err(error);
+        collect(
+            &mut self.remaining,
+            limit,
+            !matches!(lookup, Lookup::Read(_)),
+            |offer| provider(lookup, offer),
+            |error| match (lookup, error) {
+                (Lookup::Read(id), _) => failed(format!("cannot read selected unit {id:?}")),
+                (_, ProviderError::Missing) => missing(key),
+                _ => failed(format!("cannot resolve compile unit {key}")),
+            },
+        )
+    }
+}
+
+// Source lookups and proof imports have the same chunk lifetime and refusal
+// rules. Only the result of a source key lookup must fit in a unit ID.
+pub(super) fn collect(
+    remaining: &mut usize,
+    limit: usize,
+    unit_id: bool,
+    send: impl FnOnce(&mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    failure: impl FnOnce(ProviderError) -> Diagnostic,
+) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut refused = None;
+    let mut offered = false;
+    let status = send(&mut |chunk| {
+        offered = true;
+        if refused.is_some() {
+            return Err(ProviderError::Failed);
         }
-        self.remaining -= bytes.len();
-        match status {
-            Ok(()) => Ok(bytes),
-            Err(ProviderError::Missing) if !offered && !matches!(lookup, Lookup::Read(_)) => {
-                Err(missing(key))
-            }
-            Err(_) => Err(failed(match lookup {
-                Lookup::Read(id) => format!("cannot read selected unit {id:?}"),
-                _ => format!("cannot resolve compile unit {key}"),
-            })),
+        // Report the first boundary the byte stream crosses, regardless
+        // of how many bytes arrive in the final chunk.
+        if unit_id && limit <= *remaining && chunk.len() > limit - bytes.len() {
+            refused = Some(failed("resolver unit ID exceeds 4096 bytes"));
+        } else if chunk.len() > limit.min(*remaining) - bytes.len() {
+            refused = Some(Diagnostic::limit("resolver input byte limit exceeded"));
+        } else if bytes.try_reserve(chunk.len()).is_err() {
+            refused = Some(Diagnostic::limit("cannot allocate resolver input"));
+        } else {
+            bytes.extend_from_slice(chunk);
+            return Ok(());
         }
+        Err(ProviderError::Failed)
+    });
+    if let Some(error) = refused {
+        return Err(error);
+    }
+    *remaining -= bytes.len();
+    match status {
+        Ok(()) => Ok(bytes),
+        Err(ProviderError::Missing) if !offered => Err(failure(ProviderError::Missing)),
+        Err(_) => Err(failure(ProviderError::Failed)),
     }
 }
 

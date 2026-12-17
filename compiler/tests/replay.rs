@@ -284,7 +284,6 @@ fn incomplete_replay_never_returns_evidence() {
     reject(&changed(&[7], body), CLAIM, ErrorKind::Limit, "depth");
     for (i, replacement) in [
         (2, Text("later".into())),
-        (3, a![Bytes(vec![0; 32])]),
         (5, a![a![family(0)]]),
         (7, a![Uint(13), Uint(0)]),
     ] {
@@ -425,3 +424,6 @@ fn malformed_heads_and_out_of_range_positions_fail_before_narrowing() {
         ErrorKind::Limit
     );
 }
+
+#[path = "replay/imports.rs"]
+mod imports;

@@ -151,6 +151,19 @@ sigmal_status sigmal_build_operations(const sigmal_request *request,
 enum { SIGMAL_LOOKUP_TEXT, SIGMAL_LOOKUP_NAT, SIGMAL_LOOKUP_BYTES,
        SIGMAL_LOOKUP_LOCAL, SIGMAL_LOOKUP_READ };
 typedef sigmal_status (*sigmal_offer)(void *sink, sigmal_bytes chunk);
+/* Follow sigmal_replay's borrowing and receiver rules. The provider gets
+   a borrowed 32-byte SHA-256 digest and offers the matching package bytes
+   under the chunk and return rules above. Its context must remain valid
+   until replay returns. A null provider gives the behavior of sigmal_replay.
+   A missing import gives SIGMAL_INPUT_MISSING. A digest mismatch or a
+   partial read gives SIGMAL_PROVIDER_FAILED. */
+typedef sigmal_status (*sigmal_read_package)(void *ctx, sigmal_bytes digest,
+                                             sigmal_offer offer, void *sink);
+sigmal_status sigmal_replay_with(sigmal_bytes package, sigmal_bytes expected,
+                                 const sigmal_unit *units, size_t count,
+                                 sigmal_read_package read_package, void *provider_ctx,
+                                 sigmal_receiver receiver, void *ctx);
+
 typedef sigmal_status (*sigmal_lookup)(void *ctx, int32_t kind, sigmal_bytes key,
                                        size_t offset, sigmal_offer offer, void *sink);
 typedef struct { sigmal_bytes entry_id; sigmal_lookup lookup; void *ctx; } sigmal_resolver;

@@ -62,6 +62,30 @@ static sigmal_status oversized_id(void *ctx, int32_t kind, sigmal_bytes key,
     return SIGMAL_OK;
 }
 
+static sigmal_status provide_package(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
+    static const uint8_t digest[] = {
+        0x1a, 0x65, 0x22, 0xf5, 0x63, 0x61, 0x32, 0x7e,
+        0xc2, 0x2f, 0x91, 0xc7, 0x12, 0x37, 0x6f, 0x64,
+        0xba, 0x83, 0xa3, 0xde, 0x72, 0x0e, 0x7c, 0xd5,
+        0x14, 0x5c, 0xac, 0x43, 0xed, 0xc3, 0x4c, 0x18
+    };
+    assert(key.len == sizeof digest && !memcmp(key.ptr, digest, key.len));
+    ++*(int *)ctx;
+    for (size_t i = 0; i < sizeof proof_library; ++i) {
+        uint8_t byte = proof_library[i];
+        sigmal_status status = offer(sink, (sigmal_bytes){&byte, 1});
+        if (status) return status;
+    }
+    return SIGMAL_OK;
+}
+
+static sigmal_status broken_package(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
+    (void)ctx;
+    (void)key;
+    assert(offer(sink, (sigmal_bytes){NULL, 1}) == SIGMAL_PROVIDER_FAILED);
+    return SIGMAL_OK;
+}
+
 static void test_resolver(void) {
     struct example {
         sigmal_bytes input;
@@ -462,6 +486,16 @@ int main(void) {
     assert(sigmal_replay(bad, claim, NULL, 0, receive, &r) == SIGMAL_REQUEST_FAILED);
     assert(sigmal_replay(package, claim, NULL, 0, NULL, &r) == SIGMAL_REQUEST_FAILED);
     assert(r.called == 3);
+    r = (result){0};
+    int reads = 0;
+    sigmal_bytes client = { proof_client, sizeof proof_client };
+    assert(sigmal_replay(client, claim, NULL, 0, receive, &r) == SIGMAL_INPUT_MISSING);
+    assert(sigmal_replay_with(client, B(".claim"), claims, 1, provide_package, &reads, receive, &r) == SIGMAL_OK);
+    assert(r.called == 2 && r.status == SIGMAL_OK && reads == 1 && !r.output_len);
+    assert(sigmal_replay_with(client, claim, NULL, 0, broken_package, NULL, receive, &r) == SIGMAL_PROVIDER_FAILED);
+    assert(r.called == 3 && r.start == 0 && r.end == client.len);
+    assert(sigmal_replay_with(client, claim, NULL, 0, provide_package, &reads, NULL, &r) == SIGMAL_REQUEST_FAILED);
+    assert(reads == 1 && r.called == 3);
     r = (result){0};
     sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
         "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");

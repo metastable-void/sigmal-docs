@@ -1,33 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use crate::Diagnostic;
-use alloc::{string::String, vec, vec::Vec};
+use super::{Kernel, resolver};
+use crate::{Diagnostic, ErrorKind, Limits, PackageProvider, ProviderError};
+use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 
 include!("../../../../book/src/examples/cbor-items.rs");
 include!("../../../../book/src/examples/package-scope.rs");
+include!("../../../../book/src/examples/package-digest.rs");
+include!("../../../../book/src/examples/package-link.rs");
 
-pub(super) fn parse(bytes: &[u8]) -> crate::Result<Item> {
-    let input = decode(bytes).map_err(|message| {
-        if message == DEPTH_EXHAUSTED {
-            Diagnostic::limit(message)
-        } else {
-            Diagnostic::new(0..0, message)
+impl From<LinkError> for Diagnostic {
+    fn from(error: LinkError) -> Self {
+        let kind = match &error {
+            LinkError::Invalid(message) if message == DEPTH_EXHAUSTED => ErrorKind::Limit,
+            LinkError::Invalid(_) => ErrorKind::Invalid,
+            LinkError::Site(_) => ErrorKind::Unsupported,
+            LinkError::Mismatch(_) => ErrorKind::ProviderFailed,
+        };
+        Diagnostic {
+            kind,
+            ..Diagnostic::new(0..0, String::from(error))
         }
-    })?;
-    let c = contents(&input).map_err(|e| Diagnostic::new(0..0, e))?;
-    if c.imports
-        .iter()
-        .any(|x| !matches!(x, Bytes(digest) if digest.len()==32))
-    {
-        return Err(Diagnostic::new(0..0, "expected a 32-byte import digest"));
     }
-    if c.profile != "first" || !c.imports.is_empty() {
-        return Err(Diagnostic::unsupported(
-            "replay requires a closed package with the first profile",
-        ));
-    }
-    Ok(input)
 }
 
-pub(super) fn scoped(input: &Item) -> crate::Result<Contents<'_>> {
-    validate(input, &[]).map_err(|e| Diagnostic::new(0..0, e))
+pub(super) fn parse(
+    bytes: &[u8],
+    provider: &mut PackageProvider<'_>,
+    kernel: &mut Kernel,
+    limits: Limits,
+) -> crate::Result<Joined> {
+    kernel.spend(bytes.len())?;
+    let input = decode(bytes).map_err(LinkError::from)?;
+    let c = contents(&input).map_err(LinkError::from)?;
+    if c.profile != "first" {
+        return Err(Diagnostic::unsupported("replay requires the first profile"));
+    }
+    if c.imports.is_empty() {
+        return Ok(Joined {
+            package: input,
+            import_terms: Vec::new(),
+        });
+    }
+    let mut remaining = limits.resolver_bytes;
+    join(bytes, input, |hash| {
+        let chunked = resolver::collect(
+            &mut remaining,
+            limits.source_bytes,
+            false,
+            |offer| provider(hash, offer),
+            |status| {
+                let (kind, reason) = match status {
+                    ProviderError::Missing => (ErrorKind::InputMissing, "missing proof import"),
+                    ProviderError::Failed => {
+                        (ErrorKind::ProviderFailed, "cannot read proof import")
+                    }
+                };
+                Diagnostic {
+                    kind,
+                    ..Diagnostic::new(0..0, format!("{reason} {}", digest_text(hash)))
+                }
+            },
+        )?;
+        kernel.spend(chunked.len())?;
+        Ok(chunked)
+    })
 }

@@ -29,14 +29,28 @@ static void receive(void *ctx, sigmal_status status, sigmal_bytes output,
                   (!output.len || !memcmp(output.ptr, test->expected.ptr, output.len));
 }
 
-int check_replay(sigmal_bytes package, sigmal_bytes claim) {
+static sigmal_status read_library(void *ctx, sigmal_bytes digest, sigmal_offer offer, void *sink) {
+    const sigmal_bytes *library = ctx;
+    if (digest.len != 32 || !library->len) return SIGMAL_PROVIDER_FAILED;
+    sigmal_status status = offer(sink, (sigmal_bytes){library->ptr, 1});
+    if (status) return status;
+    return offer(sink, (sigmal_bytes){library->ptr + 1, library->len - 1});
+}
+
+int check_replay(sigmal_bytes package, sigmal_bytes claim, sigmal_bytes client, sigmal_bytes library) {
     struct comparison test = {0};
     int status = sigmal_replay(package, claim, NULL, 0, receive, &test);
     if (status != SIGMAL_OK || test.calls != 1 || !test.equal)
         return 0;
     sigmal_bytes wrong = {(const uint8_t *)"$ { 0 }", 7};
     status = sigmal_replay(package, wrong, NULL, 0, receive, &test);
-    return status == SIGMAL_REJECTED && test.calls == 2 && !test.equal;
+    if (status != SIGMAL_REJECTED || test.calls != 2 || test.equal)
+        return 0;
+    status = sigmal_replay_with(client, claim, NULL, 0, read_library, &library, receive, &test);
+    if (status != SIGMAL_OK || test.calls != 3 || !test.equal)
+        return 0;
+    status = sigmal_replay_with(client, claim, NULL, 0, read_library, &package, receive, &test);
+    return status == SIGMAL_PROVIDER_FAILED && test.calls == 4 && test.equal;
 }
 
 struct store {

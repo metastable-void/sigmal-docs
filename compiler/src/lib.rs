@@ -115,8 +115,9 @@ type Result<T> = core::result::Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// Maximum size of one source unit or proof package, including the root.
     pub source_bytes: usize,
-    /// Total identity and source bytes offered by the resolver in one check.
+    /// Total bytes offered by the source or proof provider in one check.
     pub resolver_bytes: usize,
     pub nodes: usize,
     pub steps: usize,
@@ -163,6 +164,11 @@ pub enum ProviderError {
 /// Propagate a refused chunk to the caller with `offer(bytes)?`.
 pub type ProviderResult = core::result::Result<(), ProviderError>;
 
+/// Supply one package for the requested SHA-256 digest. Chunks are borrowed
+/// until offer returns. Stop and propagate the first refusal.
+pub type PackageProvider<'a> =
+    dyn FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
+
 /// One resolver snapshot. All compilation state belongs to an individual request.
 #[derive(Default)]
 pub struct Compiler {
@@ -202,7 +208,19 @@ impl Compiler {
     /// Sigmal type. Success returns the checked evidence. The unit table
     /// resolves references in the requested type only.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
-        check::replay::check_package(self, package, expected_type)
+        self.replay_with(package, expected_type, |_, _| Err(ProviderError::Missing))
+    }
+
+    /// Replay the root with its pinned imports. The provider receives a
+    /// digest once per dependency, in first-visit order. The source unit
+    /// table remains available for the independently supplied request.
+    pub fn replay_with(
+        &self,
+        package: &[u8],
+        expected_type: &[u8],
+        mut provider: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
+        check::replay::check_package(self, package, expected_type, &mut provider)
     }
 
     /// Check against one caller-supplied snapshot. Leave the unit table empty.

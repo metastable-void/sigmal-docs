@@ -31,6 +31,8 @@ write_fixture() {
     write_fixture identity_source "$fixture"
     write_fixture invalid_identity_source "$work/invalid.sigmal"
     write_fixture proof_package book/src/examples/closed-identity.cbor
+    write_fixture proof_library book/src/examples/identity-library.cbor
+    write_fixture proof_client book/src/examples/identity-client.cbor
     write_fixture expected_claim book/src/examples/identity-claim.sigmal
 } > "$work/identity-fixture.h"
 cc=${CC:-cc}

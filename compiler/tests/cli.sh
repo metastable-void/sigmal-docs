@@ -13,6 +13,18 @@ test ! -s "$tmp/out"
 test ! -s "$tmp/err"
 printf '.claim\n' > "$tmp/request"
 "$cli" replay "$tmp/request" --unit "claim=$claim" < "$pack"
+client=book/src/examples/identity-client.cbor
+library=book/src/examples/identity-library.cbor
+digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
+"$cli" replay "$tmp/request" --unit "claim=$claim" --package "$digest=$library" < "$client"
+if "$cli" replay "$claim" < "$client" 2> "$tmp/err"; then exit 1; fi
+grep -Fq "missing proof import $digest" "$tmp/err"
+if "$cli" replay "$claim" --package "$digest=$pack" < "$client" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'digest differs' "$tmp/err"
+if "$cli" replay "$claim" --package "$digest=$library" --package "$digest=$library" < "$client" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'duplicate proof package digest' "$tmp/err"
+if "$cli" replay "$claim" --package "aa=$library" < "$client" 2> "$tmp/err"; then exit 1; fi
+grep -Fq '64 hex digits' "$tmp/err"
 sed 's/^Same Unary Unary.Zero Unary.Zero$/Same Unary Unary.Zero (Unary.Next Unary.Zero)/' "$claim" > "$tmp/wrong"
 if "$cli" replay "$tmp/wrong" < "$pack" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"

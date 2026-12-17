@@ -26,7 +26,7 @@ cargo run --offline -p sigmal --features cli --bin sigmalc -- ir answer 0 < book
 
 The example applies a function twice. The compiler reduces the result to `42` and emits a zero-argument function.
 
-The same compiler can [check an identity proof](book/src/design/running-compiler.md#checking-an-identity-proof) and [a proof by induction](book/src/design/running-compiler.md#checking-a-proof-by-induction). The second command [replays the identity proof](book/src/design/running-compiler.md#replaying-a-proof-from-bytes) from 195 bytes against a separate claim. The last command compiles a function that proves it recovers its input from a box.
+The same compiler can [check an identity proof](book/src/design/running-compiler.md#checking-an-identity-proof) and [a proof by induction](book/src/design/running-compiler.md#checking-a-proof-by-induction). The second command [replays the identity proof](book/src/design/running-compiler.md#replaying-a-proof-from-bytes) from 195 bytes against a separate claim. The compiler can also [read the proof’s dependencies by digest](book/src/design/running-compiler.md#supplying-a-proof-import). The last command compiles a function that proves it recovers its input from a box.
 
 ```sh
 target/debug/sigmalc check < book/src/examples/closed-identity.sigmal

@@ -2,6 +2,7 @@
 //! Test with `rustc --edition=2021 --test proof-package.rs -o check-package`.
 //! The program prints the closed identity package in hex by default.
 //! Use `--binary` for the original bytes or `--agda` for the Agda fixture.
+//! With `--binary`, select the two inputs with `--library` and `--client`.
 
 include!("cbor-items.rs");
 
@@ -17,11 +18,8 @@ struct Package {
 }
 
 fn read(bytes: &[u8]) -> Checked<Package> {
-    check_package(&decode(bytes)?, &[])
-}
-
-fn check_package(package: &Item, import_terms: &[Item]) -> Checked<Package> {
-    let Contents { profile, families, definitions, claim, evidence, .. } = validate(package, import_terms)?;
+    let package = decode(bytes)?;
+    let Contents { profile, families, definitions, claim, evidence, .. } = validate(&package, &[])?;
     let entries = |items: &[Item]| items.iter().map(|t| list(t).map(<[Item]>::to_vec)).collect::<Checked<_>>();
     Ok(Package {
         profile: profile.to_owned(), families: entries(families)?, definitions: entries(definitions)?,
@@ -40,245 +38,15 @@ fn node(form: u64, mut fields: Vec<Item>) -> Item {
     Array(fields)
 }
 
-fn sha256(input: &[u8]) -> [u8; 32] {
-    // FIPS 180-4 §§4.2.2 and 5.3.3. Use the exact words on every host.
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ];
-    let blocks = input.chunks_exact(64);
-    let rest = blocks.remainder();
-    let mut padding = [0u8; 128];
-    let end = if rest.len() < 56 { 64 } else { 128 };
-    padding[..rest.len()].copy_from_slice(rest);
-    padding[rest.len()] = 0x80;
-    padding[end - 8..end].copy_from_slice(&(input.len() as u64 * 8).to_be_bytes());
-    for block in blocks.chain(padding[..end].chunks_exact(64)) {
-        let mut w = [0u32; 64];
-        for (word, bytes) in w.iter_mut().zip(block.chunks_exact(4)) {
-            *word = u32::from_be_bytes(bytes.try_into().unwrap());
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let mut v = h;
-        for i in 0..64 {
-            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
-            let t1 = v[7].wrapping_add(s1).wrapping_add((v[4] & v[5]) ^ (!v[4] & v[6])).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
-            let t2 = s0.wrapping_add((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
-            v.rotate_right(1);
-            (v[0], v[4]) = (t1.wrapping_add(t2), v[4].wrapping_add(t1));
-        }
-        h.iter_mut().zip(v).for_each(|(h, v)| *h = h.wrapping_add(v));
-    }
-    let mut out = [0; 32];
-    out.chunks_mut(4).zip(h).for_each(|(o, h)| o.copy_from_slice(&h.to_be_bytes()));
-    out
-}
+include!("package-digest.rs");
+include!("package-link.rs");
 
-/// Where one placed package's own families and definitions start, and how many it has.
-#[derive(Clone, Copy)]
-struct Base {
-    family: u64,
-    definition: u64,
-    families: u64,
-    definitions: u64,
-}
-
-type Digest = [u8; 32];
-
-struct Frame {
-    digest: Digest,
-    package: Item,
-    // One base per finished import, including repeated positions.
-    bases: Vec<Base>,
-}
-
-enum Visit {
-    Active,
-    Placed(Base),
-}
-
-#[derive(Default)]
-struct Linked {
-    families: Vec<Item>,
-    definitions: Vec<Item>,
-    import_terms: Vec<Item>,
-}
-
-fn missing_site(slot: u64) -> String {
-    format!("missing local site identity for slot {slot}, so replay is incomplete")
-}
-
-fn linked_key(k: &Item) -> Checked<()> {
-    match list(key(k)?)? {
-        [Uint(3), Uint(slot)] => Err(missing_site(*slot)),
-        _ => Ok(()),
-    }
-}
-
-/// Rewrites a term's own and imported references to positions in the linked lists.
-fn relink(t: &Item, own: Base, imports: &[Base]) -> Checked<Item> {
-    fn items(t: &mut Item) -> Checked<&mut [Item]> {
-        match t {
-            Array(fields) => Ok(fields),
-            _ => Err("array expected".into()),
-        }
-    }
-    fn entries<'a>(fields: &'a mut Item, pending: &mut Vec<&'a mut Item>) -> Checked<()> {
-        for entry in items(fields)?.iter_mut().rev() {
-            let [k, value] = items(entry)? else { return Err("keyed entry expected".into()) };
-            linked_key(k)?;
-            pending.push(value);
-        }
-        Ok(())
-    }
-
-    let mut result = t.clone();
-    let mut pending = vec![&mut result];
-    while let Some(term) = pending.pop() {
-        let Array(fields) = term else { return Err("array expected".into()) };
-        // Once we select a base, an imported reference has the same shape as a local one.
-        let base = if let [Uint(form @ 14..=17), Uint(i), ..] = fields.as_slice() {
-            let base = usize::try_from(*i).ok().and_then(|n| imports.get(n)).ok_or("import reference out of scope")?;
-            fields[0] = Uint(match form { 14 => 10, 15 => 11, 16 => 1, _ => 12 });
-            fields.remove(1);
-            *base
-        } else {
-            own
-        };
-        match fields.as_mut_slice() {
-            [Uint(0 | 2), _] | [Uint(19), ..] => {}
-            [Uint(13), Uint(slot)] => return Err(missing_site(*slot)),
-            [Uint(1), Uint(n)] if *n < base.definitions => *n += base.definition,
-            [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),
-            [Uint(3 | 4 | 5 | 6 | 20), rest @ ..] => pending.extend(rest.iter_mut().rev()),
-            [Uint(7), fields] => entries(fields, &mut pending)?,
-            [Uint(8), ty, fields] => {
-                entries(fields, &mut pending)?;
-                pending.push(ty);
-            }
-            [Uint(9), record, k] => {
-                linked_key(k)?;
-                pending.push(record);
-            }
-            [Uint(18), zero, successor, _] => pending.extend([successor, zero]),
-            [Uint(form @ (10..=12)), Uint(n), rest @ ..] => {
-                if *n >= base.families {
-                    return Err("family reference out of scope".into());
-                }
-                *n += base.family;
-                match (*form, rest) {
-                    (10, []) => {}
-                    (11, [k]) => linked_key(k)?,
-                    (12, [_, parameters, motive, branches, indices, scrutinee]) => {
-                        pending.push(scrutinee);
-                        pending.extend(items(indices)?.iter_mut().rev());
-                        entries(branches, &mut pending)?;
-                        pending.push(motive);
-                        pending.extend(items(parameters)?.iter_mut().rev());
-                    }
-                    (12, _) => return Err("eliminator expected".into()),
-                    _ => return Err("unknown term form".into()),
-                }
-            }
-            _ => return Err("unknown term form".into()),
-        }
-    }
-    Ok(result)
-}
-
-impl Linked {
-    fn append(&mut self, package: Contents<'_>, bases: &[Base]) -> Checked<(Base, Item, Item)> {
-        let Contents { families, definitions, claim, evidence, .. } = package;
-        let own = Base {
-            family: self.families.len() as u64,
-            definition: self.definitions.len() as u64,
-            families: families.len() as u64,
-            definitions: definitions.len() as u64,
-        };
-        let go = |t: &Item| relink(t, own, bases);
-        let each = |items: &Item| Ok::<_, String>(Array(list(items)?.iter().map(go).collect::<Checked<_>>()?));
-        for family in families {
-            let [binders, result, constructors] = list(family)? else { return Err("family expected".into()) };
-            let mut relinked = Vec::new();
-            for constructor in list(constructors)? {
-                let [k, fields, result] = list(constructor)? else { return Err("constructor expected".into()) };
-                linked_key(k)?;
-                relinked.push(Array(vec![k.clone(), each(fields)?, go(result)?]));
-            }
-            self.families.push(Array(vec![each(binders)?, go(result)?, Array(relinked)]));
-        }
-        for definition in definitions {
-            self.definitions.push(each(definition)?);
-        }
-        Ok((own, go(claim)?, go(evidence)?))
-    }
-}
-
-/// Joins a package and its transitive imports into one package without imports.
 fn link(bytes: &[u8], resolve: &dyn Fn(&[u8]) -> Option<Vec<u8>>) -> Checked<Vec<u8>> {
-    let root = decode(bytes)?;
-    let profile = contents(&root)?.profile.to_owned();
-    let digest = sha256(bytes);
-    let mut frame = Frame { digest, package: root, bases: Vec::new() };
-    let mut parents = Vec::new();
-    let mut visits = std::collections::BTreeMap::from([(digest, Visit::Active)]);
-    let mut linked = Linked::default();
-
-    // Finish imports left to right. Only the current path is active.
-    let (claim, evidence) = loop {
-        let package = contents(&frame.package)?;
-        if let Some(item) = package.imports.get(frame.bases.len()) {
-            let Bytes(raw) = item else { return Err("import digest expected".into()) };
-            let hash: Digest = raw.as_slice().try_into().map_err(|_| "expected a 32-byte import digest")?;
-            match visits.get(&hash) {
-                Some(Visit::Placed(base)) => frame.bases.push(*base),
-                Some(Visit::Active) => return Err("cyclic package import".into()),
-                None => {
-                    let input = resolve(&hash).ok_or("an import is missing, so replay is incomplete")?;
-                    if sha256(&input) != hash {
-                        return Err("the import digest differs, so replay is incomplete".into());
-                    }
-                    let child = decode(&input)?;
-                    if contents(&child)?.profile != profile {
-                        return Err("an import names another kernel profile".into());
-                    }
-                    visits.insert(hash, Visit::Active);
-                    parents.push(frame);
-                    frame = Frame { digest: hash, package: child, bases: Vec::new() };
-                }
-            }
-            continue;
-        }
-        let (base, claim, evidence) = linked.append(package, &frame.bases)?;
-        visits.insert(frame.digest, Visit::Placed(base));
-        let Some(parent) = parents.pop() else { break (claim, evidence) };
-        frame = parent;
-        frame.bases.push(base);
-        linked.import_terms.extend([claim, evidence]);
-    };
-    let package = Array(vec![
-        Text("sigmal-proof".into()), Uint(1), Text(profile), Array(vec![]),
-        Array(linked.families), Array(linked.definitions), claim, evidence,
-    ]);
-    // The joined bytes omit import claims and evidence. Check them while we still have them.
-    check_package(&package, &linked.import_terms)?;
-    let mut out = Vec::new();
-    encode(&package, &mut out);
-    Ok(out)
+    let joined = join(bytes, decode(bytes)?, |hash| {
+        resolve(hash).ok_or_else(|| String::from("an import is missing, so replay is incomplete"))
+    })?;
+    joined.scoped()?;
+    Ok(self::bytes(&joined.package))
 }
 
 /// The closed identity package with the numeral `n` in place of each `Zero` endpoint.
@@ -917,7 +685,11 @@ fn main() {
         return records::checks();
     }
     let mut bytes = closed_identity();
-    if std::env::args().any(|a| a == "--linked") {
+    if std::env::args().any(|a| a == "--library") {
+        bytes = split_identity().0;
+    } else if std::env::args().any(|a| a == "--client") {
+        bytes = split_identity().1;
+    } else if std::env::args().any(|a| a == "--linked") {
         // Start from the client package and fetch its import by digest.
         let (base, client) = split_identity();
         bytes = link(&client, &|digest| (sha256(&base)[..] == digest[..]).then(|| base.clone())).unwrap();
@@ -1585,6 +1357,8 @@ mod tests {
         let sample = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
         assert_eq!(hex(sha256(sample)), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
         let (base, client) = split_identity();
+        assert_eq!(base, include_bytes!("identity-library.cbor"));
+        assert_eq!(client, include_bytes!("identity-client.cbor"));
         // Pin the encoding independently of the client built by split_identity.
         assert_eq!(base.len(), 132);
         assert_eq!(hex(sha256(&base)), "1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18");

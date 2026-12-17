@@ -7,7 +7,12 @@ use super::*;
 use family::Header;
 use wire::Item::{self as Term, Array, Bytes, Text, Uint};
 
-pub(crate) fn check_package(compiler: &Compiler, bytes: &[u8], expected: &[u8]) -> Result<Checked> {
+pub(crate) fn check_package(
+    compiler: &Compiler,
+    bytes: &[u8],
+    expected: &[u8],
+    provider: &mut crate::PackageProvider<'_>,
+) -> Result<Checked> {
     if bytes.len() > compiler.limits.source_bytes {
         return Err(Diagnostic::limit("package byte limit exceeded"));
     }
@@ -27,7 +32,7 @@ pub(crate) fn check_package(compiler: &Compiler, bytes: &[u8], expected: &[u8]) 
         locals: Vec::new(),
     };
     let result = reader
-        .package(bytes, wanted.value)
+        .package(bytes, wanted.value, provider)
         .map_err(|e| Diagnostic {
             unit: Some("<proof>".into()),
             span: 0..bytes.len(),
@@ -79,10 +84,19 @@ fn key(t: &Term) -> Result<Symbol> {
 }
 
 impl Replay<'_, '_> {
-    fn package(&mut self, bytes: &[u8], wanted: Id) -> Result<Item> {
-        self.checker.kernel.spend(bytes.len())?;
-        let data = wire::parse(bytes)?;
-        let package = wire::scoped(&data)?;
+    fn package(
+        &mut self,
+        bytes: &[u8],
+        wanted: Id,
+        provider: &mut crate::PackageProvider<'_>,
+    ) -> Result<Item> {
+        let data = wire::parse(
+            bytes,
+            provider,
+            self.checker.kernel,
+            self.checker.compiler.limits,
+        )?;
+        let package = data.scoped().map_err(|e| Diagnostic::new(0..0, e))?;
         for family in package.families {
             self.declare(family)?;
         }

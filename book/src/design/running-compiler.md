@@ -109,9 +109,38 @@ target/release/sigmalc replay book/src/examples/identity-claim.sigmal \
 
 Success produces no output. The checker validates the [package encoding and scopes](checked-interfaces.md#a-portable-proof-package), checks each family and definition, then checks the evidence against the package’s own claim. Finally it compares that claim with the requested type. Here `identity Unary Unary.Zero` reduces to `Unary.Zero`. Change the last endpoint in the request to `(Unary.Next Unary.Zero)` and the same package fails the final comparison.
 
-In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. Package terms refer only to declarations in the package and the selected profile.
+In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. The package uses its own declaration positions and profile.
 
-The prototype accepts closed version 1 packages for `first`. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. Expansion is available for `Nat`, `Int`, `Rat`, `Text`, `ByteString` and `CString`. Machine literals, imports, opaque definitions and local symbol sites still need additional support. The checker reports these as unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+The prototype replays version 1 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. Expansion is available for `Nat`, `Int`, `Rat`, `Text`, `ByteString` and `CString`. The checker reports machine literals, opaque definitions and local symbol sites as unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+
+### Supplying a proof import
+
+The [136-byte client](../examples/identity-client.cbor) contains the claim and evidence. It imports `Unary`, `Same` and `identity` from a [132-byte library](../examples/identity-library.cbor). The client names the library by the [SHA-256 digest of its bytes](checked-interfaces.md#checking-an-import-digest). Give the CLI a path for that digest.
+
+```sh
+examples=book/src/examples
+digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
+target/release/sigmalc replay "$examples/identity-claim.sigmal" \
+    --package "$digest=$examples/identity-library.cbor" \
+    < "$examples/identity-client.cbor"
+```
+
+Try replacing `identity-library.cbor` with `closed-identity.cbor` in the option. Both packages define the same function, but their final judgments differ. The checker detects the digest mismatch before interpreting the supplied bytes. Omitting the option leaves the import missing.
+
+A Rust host can supply the same bytes directly. Here `client`, `request` and `library` are byte slices. A store with several packages can look up the requested digest in its own index.
+
+```rust,ignore
+let proof = compiler.replay_with(client, request, |_digest, offer| {
+    for chunk in library.chunks(64) {
+        offer(chunk)?;
+    }
+    Ok(())
+})?;
+```
+
+The C entry point `sigmal_replay_with` takes a package reader and its context. In both interfaces the reader receives 32 raw digest bytes and can reuse a chunk as soon as the offer returns. It must propagate the first refused offer. The checker requests each dependency once per replay in [depth-first order](checked-interfaces.md#importing-another-package), retaining every position in the import lists. `source_bytes` limits each package. `resolver_bytes` limits the total imported bytes. Reading and checking the packages also costs steps.
+
+The checker verifies the scope of every claim and witness. It checks the types and bodies of all definitions, including unused ones. Only the [root’s final claim and evidence](checked-interfaces.md#which-claims-did-replay-check) go through type checking. To use a library theorem in another proof, export the theorem as a definition.
 
 ## Converting copies of standard types
 
@@ -1984,7 +2013,7 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel embeds the [proof package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail.
+The kernel embeds the [proof package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
 The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
 
@@ -2088,7 +2117,7 @@ These limits describe this implementation. The [language specification](index.md
 
 | Area | Current support |
 | --- | --- |
-| Proofs | [Replay a closed package](#replaying-a-proof-from-bytes) against a caller-supplied type, including a proof with a computed universe level. |
+| Proofs | [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports [imports by digest](#supplying-a-proof-import) and computed universe levels. |
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
