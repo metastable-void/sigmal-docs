@@ -440,6 +440,7 @@ else
     check_flags x86_64 "$work/kernel"
     grep -Fxq 'Native Boolean, byte and word flags matched Rust' "$work/log"
     check_sample_calls x86_64 "$work/kernel"
+    check_route x86_64 "$work/kernel"
     grep -Fxq 'Native logSample preserved both replies across typed callbacks' "$work/log"
     grep -Fxq 'Native checkedByte distinguished 256 bytes and both range errors' "$work/log"
     "$cli" x86_64 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.so"
@@ -457,6 +458,7 @@ if [ "$selected" != x86_64 ]; then
     check_record_exports wasm32 "$work/kernel"
     check_flags wasm32 "$work/kernel"
     check_sample_calls wasm32 "$work/kernel"
+    check_route wasm32 "$work/kernel"
     "$cli" wasm32 checkedByte 'I64->U16' < book/src/examples/checked-byte.sigmal > "$work/checked.wasm"
     cmp "$work/checked.wasm" "$work/guest-convert.wasm"
     for pair in 18446744073709551615:256 0:0 255:255 256:257 4294967296:257; do

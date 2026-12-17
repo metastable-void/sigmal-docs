@@ -43,6 +43,7 @@ type Inputs = BTreeMap<Id, (Id, String)>;
 impl Scalar {
     fn ty(self) -> Id {
         match self {
+            Self::Unit => crate::kernel::UNIT_TYPE,
             Self::Bool => BOOL,
             Self::I8 => I8,
             Self::I16 => I16,
@@ -59,6 +60,7 @@ impl Scalar {
 
     fn abi(self) -> &'static str {
         match self {
+            Self::Unit => "void",
             Self::Bool => "i1",
             Self::U8 | Self::I8 => "i8",
             Self::U16 | Self::I16 => "i16",

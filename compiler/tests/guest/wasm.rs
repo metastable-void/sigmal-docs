@@ -3,7 +3,7 @@
 #![no_std]
 mod arena;
 
-use sigmal::{Compiler, ErrorKind, Target};
+use sigmal::{Compiler, ErrorKind, Export, Scalar, Target};
 
 const _: () = assert!(usize::BITS == 32);
 const CLAIM: &[u8] = include_bytes!("../../../book/src/examples/wide-offset-claim.sigmal");
@@ -53,6 +53,27 @@ pub extern "C" fn verify() -> u32 {
         let ir = sum.byte_fold_ir("sum", target).unwrap();
         assert!(ir == expected);
     }
+    // The target's writers and callbacks need no host imports during compilation.
+    {
+        use Scalar::{Bool, U8, Unit};
+        let route = compiler
+            .check(include_bytes!(
+                "../../../book/src/examples/route-byte.sigmal"
+            ))
+            .unwrap();
+        let binding = Export::new("route", 2)
+            .with_scalars(&[Bool, U8], Unit)
+            .unwrap()
+            .with_call("sendByte", &[U8], Unit)
+            .unwrap()
+            .with_callback("alternate", &[U8], Unit)
+            .unwrap()
+            .with_call("flush", &[], Unit)
+            .unwrap();
+        let expected = include_str!(concat!(env!("SIGMAL_FIXTURES"), "/route.ll"));
+        assert!(binding.llvm_ir(&route).unwrap() == expected);
+    }
+
     compiler.add_unit("table", PROOF).unwrap();
     let answer = compiler.check(b".table.offset 39 1").unwrap();
     u32::try_from(answer.as_nat().unwrap()).unwrap()

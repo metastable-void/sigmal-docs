@@ -1,0 +1,8 @@
+Bool = .std.core.Bool;
+&{ Law; expected; refl; } = .trace;
+
+\ (byte : .machine.U8) (alt : Bool) -> Law byte alt =
+    ^ alt : (Law byte) {
+        False => refl (expected byte Bool.False);
+        True => refl (expected byte Bool.True);
+    }

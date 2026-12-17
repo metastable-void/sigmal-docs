@@ -115,6 +115,94 @@ fn replies_keep_their_type_and_width_through_shared_continuations() {
 }
 
 #[test]
+fn void_is_an_exact_result_and_never_a_parameter() {
+    let bind = || Export::new("run", 0).with_scalars(&[], Unit).unwrap();
+    let check = |source: &str| Compiler::new().check(source.as_bytes()).unwrap();
+    assert!(Export::new("run", 1).with_scalars(&[Unit], Unit).is_err());
+    assert!(bind().with_call("send", &[U8, Unit], Unit).is_err());
+    assert!(bind().with_callback("send", &[Unit, U8], U32).is_err());
+    assert!(sigmal::Startup::QemuPvh.validate(&bind()).is_err());
+    for bad in [
+        "Copy = #{ unit; }; Copy.unit",
+        "x : .machine.U32 = 0; x",
+        "&{}",
+    ] {
+        assert_eq!(
+            bind().llvm_ir(&check(bad)).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+    }
+    let unit = check("{}");
+    assert!(bind().llvm_ir(&unit).unwrap().contains("ret void"));
+    verify(&bind(), &unit);
+    let record = check("&{ run = .std.core.unit; }");
+    let entries = RecordExports::new(vec![bind()]).unwrap();
+    assert!(
+        entries
+            .llvm_ir(&record)
+            .unwrap()
+            .contains("define void @run()")
+    );
+}
+
+#[test]
+fn both_void_writers_resume_with_unit_and_share_one_flush() {
+    let source = include_bytes!("../../book/src/examples/route-byte.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    let bind = |output, ack| {
+        Export::new("route", 2)
+            .with_scalars(&[Bool, U8], output)
+            .unwrap()
+            .with_call("sendByte", &[U8], Unit)
+            .unwrap()
+            .with_callback("alternate", &[U8], ack)
+            .unwrap()
+            .with_call("flush", &[], Unit)
+            .unwrap()
+    };
+    assert!(bind(U32, Unit).llvm_ir(&unit).is_err());
+    assert!(bind(Unit, Bool).llvm_ir(&unit).is_err());
+    let entry = bind(Unit, Unit);
+    let ir = entry.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("declare hidden void @flush()"));
+    for call in [
+        "@sendByte(i8 zeroext %arg1)",
+        "%ptr0(ptr %ptr1, i8 zeroext %arg1)",
+        "@flush()",
+    ] {
+        assert_eq!(ir.matches(&format!("call void {call}")).count(), 1, "{ir}");
+    }
+    assert_eq!(ir.matches("ret void").count(), 1);
+    assert!(!ir.contains(" = call void") && !ir.contains("phi "));
+    verify(&entry, &unit);
+}
+
+#[test]
+fn a_void_callback_and_a_store_can_resume_the_same_word_computation() {
+    let source = br"&{ Unit; Bool; } = .std.core; &{ U32; U8; widen; } = .machine;
+        \ (R : $ { 0 }) (done : U32 -> R) (io : &{
+            put : U32 -> U8 -> (Unit -> R) -> R;
+            write : U8 -> (Unit -> R) -> R;
+        }) (ram : Bool) (x : U8) -> R = {
+            next = \ (ack : Unit) -> R = ^ ack { unit => done (widen x); };
+            ^ ram { True => io.put 0 x next; False => io.write x next; }
+        }";
+    let unit = Compiler::new().check(source).unwrap();
+    let entry = Export::new("writeByte", 2)
+        .with_scalars(&[Bool, U8], U32)
+        .unwrap()
+        .with_operation("put", Operation::StoreU8)
+        .unwrap()
+        .with_callback("write", &[U8], Unit)
+        .unwrap();
+    let ir = entry.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("store i8") && ir.contains("call void %ptr1"));
+    assert!(!ir.contains("phi "));
+    assert_eq!(ir.matches("ret i32").count(), 1);
+    verify(&entry, &unit);
+}
+
+#[test]
 fn separate_float_exits_get_distinct_registers() {
     let source = br"&{ ... } = .machine;
         \ (R : $ { 0 }) (done : Float32 -> R) (io : &{ read : (Float32 -> R) -> R; })

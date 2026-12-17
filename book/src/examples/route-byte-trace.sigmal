@@ -1,0 +1,26 @@
+&{ Bool; Unit; unit; } = .std.core.prelude;
+U8 = .machine.U8;
+Trace = #{
+    Send : Bool -> U8 -> Trace -> Trace;
+    Flush : Trace -> Trace;
+    Done : Unit -> Trace;
+};
+send = \ (alt : Bool) (byte : U8) (k : Unit -> Trace) -> Trace =
+    Trace.Send alt byte (k unit);
+run = .route Trace Trace.Done (&{
+    sendByte = send Bool.False;
+    alternate = send Bool.True;
+    flush = \ (k : Unit -> Trace) -> Trace = Trace.Flush (k unit);
+});
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+expected = \ (byte : U8) (alt : Bool) -> Trace =
+    Trace.Send alt byte (Trace.Flush (Trace.Done unit));
+Law = \ (byte : U8) (alt : Bool) -> $ { 0 } =
+    Eq (run alt byte) (expected byte alt);
+&{
+    Claim = \ (byte : U8) (alt : Bool) -> Law byte alt;
+    Law = Law;
+    expected = expected;
+    refl = Eq.Refl;
+}

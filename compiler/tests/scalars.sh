@@ -110,14 +110,9 @@ check_flags() (
     echo "Checked Boolean, byte and word arguments on $target."
 )
 
-# Link two C functions and install a typed callback in the target caller.
-check_sample_calls() (
-    target=$1
-    kernel=${2-}
-    src=book/src/examples/log-sample.sigmal
-    provider=$work/samples.o
-    image=$work/samples.$target
-    case $target in
+scalar_provider() (
+    src=$2 provider=$3
+    case $1 in
         x86_64) set -- "$cc" -fPIC ;;
         wasm32)
             clang=${CLANG:-clang}
@@ -128,7 +123,67 @@ check_sample_calls() (
         *) exit 1 ;;
     esac
     "$@" -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding \
-        -c book/src/examples/sample-provider.c -o "$provider"
+        -c "$src" -o "$provider"
+)
+
+# Link the same C caller to the writer on both targets. Its callbacks
+# record the selected destination, byte and position of the flush.
+check_route() (
+    target=$1
+    kernel=${2-}
+    source=book/src/examples/route-byte.sigmal
+    caller=$work/route-caller.o
+    writer=$work/route.o
+    image=$work/route.$target
+    scalar_provider "$target" book/src/examples/route-byte.c "$caller"
+    set -- --call 'sendByte=U8->Unit' --callback 'alternate=U8->Unit' --call 'flush=->Unit'
+    "$cli" "$target-object" route 'Bool,U8->Unit' "$@" < "$source" > "$writer"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$target-object" route 'Bool,U8->Unit' "$kernel" "$@" \
+            < "$source" > "$work/guest-route.o"
+        cmp "$writer" "$work/guest-route.o"
+        writer=$work/guest-route.o
+    fi
+    set -- --object "caller=$caller" --object "route=$writer"
+    "$cli" "$target" --link-objects run "$@" > "$image"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$target" --link-objects run "$kernel" "$@" > "$work/guest-route"
+        cmp "$image" "$work/guest-route"
+        image=$work/guest-route
+    fi
+    if [ "$target" = wasm32 ]; then
+        wasm-validate "$image"
+        test "$(wasm-interp "$image" -r run)" = 'run() => i32:42'
+    else
+        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$image" -o "$work/run-route" <<'EOF'
+#include <stdint.h>
+extern uint32_t run(void);
+int main(void) { return run() != 42; }
+EOF
+        "$work/run-route"
+        if [ -n "$kernel" ]; then
+            "$cc" -c compiler/native/qemu-pvh.S -o "$work/route-start.o"
+            sh compiler/run-guest.sh x86_64-exe --link-objects run "$kernel" "$@" \
+                --object "startup=$work/route-start.o" > "$work/route.elf"
+            status=0
+            timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+                -nodefaults -nic none -display none -no-reboot -kernel "$work/route.elf" \
+                -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+            test "$status" -eq 85
+            echo 'A fresh VM ran all 512 byte routes and returned 42.'
+        fi
+    fi
+    echo "Both void writers flushed once after each byte on $target."
+)
+
+# Link two C functions and install a typed callback in the target caller.
+check_sample_calls() (
+    target=$1
+    kernel=${2-}
+    src=book/src/examples/log-sample.sigmal
+    provider=$work/samples.o
+    image=$work/samples.$target
+    scalar_provider "$target" book/src/examples/sample-provider.c "$provider"
     set -- --call 'readSample=I8,U16->Float64' --call 'lastSample=I8->Float64' \
         --callback 'record=U16,Float64->I16' --object "provider=$provider"
     "$cli" "$target" logSample 'U32,I8,U16->I16' "$@" < "$src" > "$image"

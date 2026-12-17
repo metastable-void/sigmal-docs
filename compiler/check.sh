@@ -308,9 +308,11 @@ done
 check_record_exports x86_64
 check_flags x86_64
 check_sample_calls x86_64
+check_route x86_64
 check_record_exports wasm32
 check_flags wasm32
 check_sample_calls wasm32
+check_route wasm32
 check_binary32
 check_binary32_products
 check_byte_arithmetic x86_64

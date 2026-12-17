@@ -139,6 +139,21 @@ sed 's/False => done 1/False => done 42/' "$greeting" > "$work/ignore-error"
 reject 'expression does not have the expected type' prove "$kernel" \
     --unit "greeting=$work/ignore-error" < "$writes"
 
+# A void writer must still flush after exactly one send.
+(
+    route=$examples/route-byte.sigmal
+    printf '.trace.Claim\n' > "$work/route.claim"
+    set -- --unit "trace=$examples/route-byte-trace.sigmal"
+    sh compiler/run-guest.sh prove "$kernel" "$@" --unit "route=$route" \
+        < "$examples/route-byte-proof.sigmal" > "$work/route.proof"
+    sh compiler/run-guest.sh replay "$work/route.claim" "$kernel" "$@" --unit "route=$route" \
+        < "$work/route.proof"
+    sed 's/io.flush done/done ack/' "$route" > "$work/unflushed"
+    reject 'proof claim differs' replay "$work/route.claim" "$kernel" "$@" \
+        --unit "route=$work/unflushed" < "$work/route.proof"
+    echo 'Replayed the byte writer proof and rejected a missing flush.'
+)
+
 # Recheck both trace laws against the verifier's copy of the logger.
 logger=$examples/log-sample.sigmal
 laws=$examples/log-sample-claim.sigmal

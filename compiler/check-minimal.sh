@@ -44,6 +44,12 @@ sh compiler/run-guest.sh ir --export 'from_bool=Bool->U32' --export 'invert=Bool
 grep -Fq 'define i32 @from_bool(i1 zeroext %arg0)' "$image.flags.ll"
 grep -Fq 'define zeroext i1 @invert(i1 zeroext %arg0)' "$image.flags.ll"
 
+sh compiler/run-guest.sh ir route 'Bool,U8->Unit' --call 'sendByte=U8->Unit' \
+    --callback 'alternate=U8->Unit' --call 'flush=->Unit' \
+    < book/src/examples/route-byte.sigmal > "$image.route.ll"
+test "$(grep -c 'call void @flush()' "$image.route.ll")" -eq 1
+grep -Fq 'ret void' "$image.route.ll"
+
 sh compiler/run-guest.sh check --unit logSample=book/src/examples/log-sample.sigmal \
     < book/src/examples/log-sample-proof.sigmal
 sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \

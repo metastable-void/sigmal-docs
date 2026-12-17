@@ -433,10 +433,16 @@ impl Body<'_> {
                     abi_parameter(&mut operands, ty);
                     write!(operands, " {value}").unwrap();
                 }
-                write!(self.ir, "  {reg} = call ").unwrap();
+                self.ir.push_str("  ");
+                if *result != Scalar::Unit {
+                    write!(self.ir, "{reg} = ").unwrap();
+                }
+                self.ir.push_str("call ");
                 abi_result(self.ir, *result);
                 writeln!(self.ir, " {callee}({operands}) nobuiltin").unwrap();
-                if let Some(width) = result.bit_width() {
+                if *result == Scalar::Unit {
+                    Ok(Reply::Unit)
+                } else if let Some(width) = result.bit_width() {
                     let bits = format!("%reply{n}");
                     writeln!(
                         self.ir,
@@ -539,7 +545,7 @@ impl Body<'_> {
     }
 
     // A shared continuation runs outside either branch's assumptions.
-    // Stores pass the sole Unit value, so they need no phi.
+    // Stores and void calls pass the sole Unit value, so they need no phi.
     fn shared(
         &mut self,
         k: &mut Kernel,
@@ -630,8 +636,12 @@ impl Body<'_> {
                         let [result] = args[..] else {
                             return Err(Diagnostic::unsupported("expected one scalar result"));
                         };
-                        let value = self.abi_value(k, result, result_type)?;
-                        writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
+                        if result_type == Scalar::Unit {
+                            self.ir.push_str("  ret void\n");
+                        } else {
+                            let value = self.abi_value(k, result, result_type)?;
+                            writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
+                        }
                         break;
                     }
                     _ => {

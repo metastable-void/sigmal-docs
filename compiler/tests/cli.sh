@@ -21,6 +21,20 @@ for bad in --import-u32 --load-u8 --object; do
     test ! -s "$tmp/out"
 done
 
+# Invalid parameter tags must fail even when the source itself is unusable.
+(
+    for kind in export record call callback; do
+        case $kind in
+            export) set -- run 'Unit->Unit' ;;
+            record) set -- --export 'run=Unit->Unit' ;;
+            *) set -- run '->Unit' "--$kind" 'flush=Unit->Unit' ;;
+        esac
+        if "$cli" ir "$@" < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+        test ! -s "$tmp/out"
+        grep -q 'Unit is only valid as a result' "$tmp/err"
+    done
+)
+
 "$cli" check < book/src/examples/low-bits-proof.sigmal
 
 # Check the trace for an arbitrary foreign reply, including the call count.

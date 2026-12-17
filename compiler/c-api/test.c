@@ -370,7 +370,26 @@ static void test_exports(int32_t operation, int32_t target) {
     sigmal_artifact_release(slot);
 }
 
+static void test_void_callback(int32_t operation, int32_t target) {
+    sigmal_request request = {0};
+    request.operation = operation;
+    request.target = target;
+    request.export_name = B("notify");
+    request.source = B("U = .std.core.Unit; \\ (R : $ { 0 }) (done : U -> R)"
+                       " (io : &{ flush : (U -> R) -> R; }) -> R = io.flush done");
+    const uint8_t tags[] = {SIGMAL_UNIT};
+    sigmal_bytes signature = {tags, sizeof tags};
+    sigmal_typed_binding field = {B("flush"), SIGMAL_CALLBACK, signature};
+    sigmal_artifact *slot = NULL;
+    struct observed obs = {0};
+    sigmal_delivery output = {&slot, NULL, report, &obs};
+    assert(sigmal_build_typed_into(&request, NULL, signature, &field, 1, output) == SIGMAL_OK);
+    assert(slot);
+    sigmal_artifact_release(slot);
+}
+
 static void test_typed(int32_t operation, int32_t target) {
+    test_void_callback(operation, target);
     sigmal_request request = {0};
     request.source = B(".handler");
     request.export_name = B("convert");
@@ -504,6 +523,17 @@ static void test_scalars(int32_t operation, int32_t target) {
     tags[0] = SIGMAL_U8;
     assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_REQUEST_FAILED);
     assert(!slot);
+
+    request.source = B("\\ (_ : .machine.U8) -> .std.core.Unit = {}");
+    tags[1] = SIGMAL_UNIT;
+    assert(sigmal_build_scalars_into(&request, NULL, signature, output) == SIGMAL_OK);
+    assert(slot);
+    sigmal_artifact_release(slot);
+    tags[0] = SIGMAL_UNIT;
+    int reads = row.reads;
+    request.source = B(".read");
+    assert(sigmal_build_scalars_into(&request, &resolver, signature, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && row.reads == reads);
 
     const sigmal_bytes views[] = {B(".machine.toBitsI8"), B(".machine.toBitsI16"),
                                   B(".machine.toBitsI32"), B(".machine.toBitsI64")};

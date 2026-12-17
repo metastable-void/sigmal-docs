@@ -1164,6 +1164,7 @@ The result is 0.25. Change the first argument to `i32:1` and the second to `i64:
 | `I64` | `int64_t` | `i64` | `SIGMAL_I64` |
 | `Float32` | `float` | `f32` | `SIGMAL_FLOAT32` |
 | `Float64` | `double` | `f64` | `SIGMAL_FLOAT64` |
+| [`Unit`](#calling-a-writer-that-returns-void) (result only) | `void` | no result | `SIGMAL_UNIT` |
 
 List up to 64 input types separated by commas, then `->` and one result type. Omit spaces. A signature such as `'->Float64'` takes no arguments. A numeric arity still selects `U32` in every position. A signature can describe a pure export or the scalar part of an entry with [operation bindings](#calling-c-with-different-scalar-types). [Byte folds](#folding-a-borrowed-byte-slice) use a separate interface.
 
@@ -2449,6 +2450,60 @@ Use `with_operation` to add [RAM operations](#binding-an-operation-record) in th
 
 In C, give `sigmal_build_typed_into` the entry’s [signature bytes](#passing-a-floating-point-value-across-a-call) and an ordered array of `sigmal_typed_binding`. Use `SIGMAL_CALL` or `SIGMAL_CALLBACK` with the parameter tags followed by the reply tag. Memory operations take an empty signature. The request’s `arity` counts only scalar inputs. The caller must supply trusted objects, matching function signatures and live callback states. On Wasm, `I8` and `U8` both travel in an `i32`, so a successful link alone cannot establish the extension rule.
 
+### Calling a writer that returns void
+
+A driver sends a byte through a linked function or a callback. After either write it must flush once. All three operations return [`Unit`](ffi.md#returning-without-a-payload).
+
+```sigmal
+{{#include ../examples/route-byte.sigmal}}
+```
+
+The caller passes the callback and its state first. The [C test](../examples/route-byte.c) uses these declarations.
+
+```c
+typedef void (*writer)(void *, uint8_t);
+extern void route(writer alternate, void *state, _Bool alt, uint8_t byte);
+```
+
+Use `Scalar::Unit` in Rust or `SIGMAL_UNIT` in C as the last tag in each signature. The signature for `flush` consists of that one tag. The callback still receives its state pointer.
+
+```sh
+examples=book/src/examples
+set -- route 'Bool,U8->Unit' --call 'sendByte=U8->Unit' \
+    --callback 'alternate=U8->Unit' --call 'flush=->Unit'
+sh compiler/run-guest.sh ir "$@" < "$examples/route-byte.sigmal"
+```
+
+In the [small kernel](#booting-the-compiler-without-a-c-runtime), look for `call void` on each branch and one `call void @flush()` after they meet. Both paths pass the same constructor to `finish`, so the match on `ack` reduces without a register for the reply.
+
+To run the writer on bare x86-64, keep the same shell arguments. Build the [LLVM kernel](#booting-a-rust-kernel-in-qemu) first. On x86-64 Linux the host compiles the C caller and startup code. The compiler kernel builds `route.o` and [links the three objects](#relinking-a-saved-entry). Put the caller first because it defines `run`.
+
+```sh
+cc -std=c11 -O2 -ffreestanding -fPIC -c "$examples/route-byte.c" -o caller.o
+cc -c compiler/native/qemu-pvh.S -o start.o
+sh compiler/run-guest.sh x86_64-object "$@" < "$examples/route-byte.sigmal" > route.o
+sh compiler/run-guest.sh x86_64-exe --link-objects run \
+    --object caller=caller.o --object writer=route.o --object startup=start.o > route.elf
+status=0
+qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+    -nodefaults -nic none -display none -no-reboot -kernel route.elf \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+test "$status" -eq 85
+```
+
+The fresh VM tries both destinations for all 256 bytes. The caller checks the order of the calls and the received byte. It returns 42 on success, 1 for a wrong sequence and 2 for a wrong byte. QEMU reports these results as 85, 3 and 5. The compiler tests run the same caller on Wasm and x86-64 Linux.
+
+The [trace handler](../examples/route-byte-trace.sigmal) records the destination, the byte, the flush and the return. The [proof](../examples/route-byte-proof.sigmal) splits on the destination and applies to every byte. To check it against your own copy of the driver, use two boots.
+
+```sh
+printf '.trace.Claim\n' > route-claim.sigmal
+set -- --unit "trace=$examples/route-byte-trace.sigmal" --unit "route=$examples/route-byte.sigmal"
+sh compiler/run-guest.sh prove "$@" < "$examples/route-byte-proof.sigmal" > route.cbor
+sh compiler/run-guest.sh replay route-claim.sigmal "$@" < route.cbor
+```
+
+Replace `io.flush done` with `done ack` in a copy of the driver. Replaying the original proof with that copy fails because the trace now lacks the flush.
+
 ### Sharing a continuation across branches
 
 In this example, one step requests either `nextWord()` or `mix(x, n)`. Each operation passes its result to the same function `k`. Composing three groups of eight steps gives 24 requests per execution.
@@ -3246,7 +3301,9 @@ sh compiler/check-wasm-host.sh
 
 The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim.
 
-The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. Finally, the guest calls the offset function with a base of 39 and an index of 1. The script calls `verify` twice in the same instance to exercise the allocator across calls. Look for two lines of `verify() => i32:42`.
+The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
+
+Finally, the guest calls the offset function with a base of 39 and an index of 1. The script calls `verify` twice in the same instance to exercise the allocator across calls. Look for two lines of `verify() => i32:42`.
 
 This test stops at LLVM IR. The [larger QEMU kernel](#booting-a-rust-kernel-in-qemu) also runs LLVM and LLD.
 
@@ -3704,9 +3761,9 @@ These limits describe this implementation. The [language specification](index.md
 | Integer conversions | [Explicit conversions](#converting-between-integer-types) between machine integers, `Nat` and `Int` preserve the value or report a range error. |
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar, including [`Bool`](#passing-a-boolean-or-checking-a-word), even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
-| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
+| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types), including [calls that return `void`](#calling-a-writer-that-returns-void). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console). |
-| Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar or `Unit` result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.
 

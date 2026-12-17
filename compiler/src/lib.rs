@@ -418,7 +418,7 @@ enum Binding {
     FoldU8(usize),
 }
 
-/// A scalar type shared by the x86-64 and Wasm export adapters.
+/// A signature tag shared by the x86-64 and Wasm export adapters.
 /// Integer and floating-point slots of equal width have different ABIs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scalar {
@@ -438,6 +438,15 @@ pub enum Scalar {
     I64,
     /// Standard Sigmal `Bool`. C uses `_Bool` and Wasm uses `i32` zero or one.
     Bool,
+    /// Result only. Standard Sigmal `Unit` corresponds to C `void` and no Wasm result.
+    Unit,
+}
+
+fn validate_parameters(parameters: &[Scalar]) -> Result<()> {
+    if parameters.contains(&Scalar::Unit) {
+        return Err(Diagnostic::unsupported("Unit is only valid as a result"));
+    }
+    Ok(())
 }
 
 /// Host binding for an exported function of `arity` machine words.
@@ -523,6 +532,7 @@ impl<'a> Export<'a> {
                 "a pure scalar export needs one type per argument and no import",
             ));
         }
+        validate_parameters(parameters)?;
         Ok(BoundExport {
             export: self,
             imports: BTreeMap::new(),
@@ -625,6 +635,7 @@ impl<'a> BoundExport<'a> {
     /// Add a linked C function. Its field key is also the external name.
     pub fn with_call(self, name: &'a str, parameters: &[Scalar], result: Scalar) -> Result<Self> {
         validate_export(name, parameters.len())?;
+        validate_parameters(parameters)?;
         if name == self.export.name {
             return Err(Diagnostic::unsupported(
                 "import and export names must differ",
@@ -654,6 +665,7 @@ impl<'a> BoundExport<'a> {
                 "callback arity including state exceeds 64",
             ));
         }
+        validate_parameters(parameters)?;
         let first = self.pointers;
         self.insert(
             name,

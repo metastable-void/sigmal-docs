@@ -69,6 +69,14 @@ cc -std=c11 -O2 caller.c flags.o -o check-flags
 
 For bare Wasm, add `--target wasm32-unknown-unknown` to the Rust command and link the object with `wasm-ld --no-entry --export=from_bool --export=invert --export=decode_byte --export=decode_word flags.o -o flags.wasm`. Disassemble the module with `wasm-dis flags.wasm -o flags.wat`. Append `assertions.wast` to the module text and run the combined script with `wasm-shell`.
 
+### Returning without a payload
+
+In the reference compiler, a binding can give a C `void` function the result type `.std.core.Unit`. When the function returns normally, the handler resumes the Sigmal continuation with `unit`. If Sigmal is the callee, it must produce that type. The binding passes no result bits in either direction. LLVM uses [`ret void`](https://llvm.org/docs/LangRef.html#ret-instruction), and the [Wasm C ABI](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md) gives the function an empty result list.
+
+For example, the [byte writer](running-compiler.md#calling-a-writer-that-returns-void) waits for the selected write to return before it calls `flush`. A handler cannot drop a call because its reply carries no information. A `void` return tells the caller that control came back. Only the device contract can say whether the byte reached its destination.
+
+`Unit` occupies the result position only. The signature `->Unit` describes a nullary `void` function. The compiler rejects `Unit->Unit`, which asks for a parameter, and rejects a separately declared one-case family in place of the standard result.
+
 ### Narrow integers in wasm32 C calls
 
 A binding using version 1 of the wasm32 Basic C ABI must record the width and signedness of each integer parameter and result. For an individual 8- or 16-bit integer, the caller extends the argument to `i32`, and the callee extends the result to `i32`. Both use sign extension for a signed type and zero extension for an unsigned type. The following words show what a Wasm host must pass or can expect back. [WebAssembly Basic C ABI, scalar classification](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#classification-of-scalar-types)

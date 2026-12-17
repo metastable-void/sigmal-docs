@@ -1,0 +1,14 @@
+&{ Bool; Unit; } = .std.core.prelude;
+U8 = .machine.U8;
+
+\ (R : $ { 0 }) (done : Unit -> R) (io : &{
+    sendByte : U8 -> (Unit -> R) -> R;
+    alternate : U8 -> (Unit -> R) -> R;
+    flush : (Unit -> R) -> R;
+}) (alt : Bool) (byte : U8) -> R = {
+    finish = \ (ack : Unit) -> R = ^ ack { unit => io.flush done; };
+    ^ alt {
+        False => io.sendByte byte finish;
+        True => io.alternate byte finish;
+    }
+}

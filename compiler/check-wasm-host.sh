@@ -25,6 +25,10 @@ for format in wasm32 x86_64; do
     grep -Fq "define i32 @sum(ptr %data, $width %len)" "$work/$format.ll"
 done
 
+"$cli" ir route 'Bool,U8->Unit' --call 'sendByte=U8->Unit' \
+    --callback 'alternate=U8->Unit' --call 'flush=->Unit' \
+    < "$examples/route-byte.sigmal" > "$work/route.ll"
+
 cargo build --locked --offline --release --target-dir "$build" --target "$target" -p sigmal --lib
 image=$work/sigmal-guest.wasm
 SIGMAL_FIXTURES="$work" rustc --edition=2024 --target "$target" -Dwarnings --crate-type=cdylib \
