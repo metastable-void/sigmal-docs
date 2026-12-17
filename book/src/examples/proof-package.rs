@@ -3,6 +3,7 @@
 //! The program prints the closed identity package in hex by default.
 //! Use `--binary` for the original bytes or `--agda` for the Agda fixture.
 //! With `--binary`, select the two inputs with `--library` and `--client`.
+//! Use `--stdin --agda` to translate a closed package supplied by a producer.
 
 include!("cbor-items.rs");
 
@@ -685,7 +686,10 @@ fn main() {
         return records::checks();
     }
     let mut bytes = closed_identity();
-    if std::env::args().any(|a| a == "--library") {
+    if std::env::args().any(|a| a == "--stdin") {
+        bytes.clear();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes).unwrap();
+    } else if std::env::args().any(|a| a == "--library") {
         bytes = split_identity().0;
     } else if std::env::args().any(|a| a == "--client") {
         bytes = split_identity().1;

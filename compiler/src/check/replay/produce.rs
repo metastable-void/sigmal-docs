@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+//! Turn a checked result into a closed judgment. Only the reader can
+//! establish that the bytes preserve the type and the value.
+use super::*;
+use alloc::vec;
+
+pub(crate) fn produce(unit: Checked) -> Result<Vec<u8>> {
+    let Checked {
+        mut kernel,
+        result,
+        limits,
+    } = unit;
+    let bytes = Writer {
+        k: &mut kernel,
+        locals: Vec::new(),
+        families: Vec::new(),
+        slots: BTreeMap::new(),
+        self_var: None,
+    }
+    .package(result)?;
+    if bytes.len() > limits.source_bytes {
+        return Err(Diagnostic::limit("package byte limit exceeded"));
+    }
+    let compiler = Compiler {
+        limits,
+        ..Compiler::new()
+    };
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    let mut reader = Replay::new(&mut checker);
+    let proof = reader
+        .package(&bytes, result.ty, &mut |_, _| Err(ProviderError::Missing))
+        .map_err(|e| {
+            if e.kind == crate::ErrorKind::Invalid {
+                Diagnostic::unsupported(format!("cannot replay the exported proof: {}", e.message))
+            } else {
+                e
+            }
+        })?;
+    if !kernel.equal(proof.value, result.value, 0)? {
+        return Err(Diagnostic::unsupported(
+            "the exported proof changed the checked value",
+        ));
+    }
+    Ok(bytes)
+}
+
+struct Writer<'a> {
+    k: &'a mut Kernel,
+    locals: Vec<Item>,
+    families: Vec<Term>,
+    slots: BTreeMap<Id, u64>,
+    self_var: Option<Id>,
+}
+
+fn unavailable() -> Diagnostic {
+    Diagnostic::unsupported("cannot recover an annotation for proof export")
+}
+
+fn magnitude(k: &mut Kernel, n: Nat) -> Result<Term> {
+    if let Some(n) = n.as_u128().and_then(|n| u64::try_from(n).ok()) {
+        return Ok(Uint(n));
+    }
+    if let Nat::Large(w) = &n {
+        k.spend(w.bytes().len())?;
+    }
+    let mut bytes = n.to_bytes();
+    bytes.reverse();
+    Ok(Bytes(bytes))
+}
+
+fn key(k: &mut Kernel, name: Symbol) -> Result<Term> {
+    Ok(match name {
+        Symbol::Text(s) => {
+            k.spend(s.len())?;
+            Array(vec![Uint(0), Text(s)])
+        }
+        Symbol::Nat(n) => Array(vec![Uint(1), magnitude(k, n)?]),
+        Symbol::Bytes(b) => {
+            k.spend(b.len())?;
+            Array(vec![Uint(2), Bytes(b)])
+        }
+        Symbol::Local(_) => {
+            return Err(Diagnostic::unsupported(
+                "local keys need a verified site table",
+            ));
+        }
+    })
+}
+
+impl Writer<'_> {
+    fn package(mut self, result: Item) -> Result<Vec<u8>> {
+        let claim = self.term(result.ty, None, 0)?;
+        let proof = self.term(result.value, Some(result.ty), 0)?;
+        Ok(wire::serialize(&Array(vec![
+            Text("sigmal-proof".into()),
+            Uint(1),
+            Text("first".into()),
+            Array(vec![]),
+            Array(self.families),
+            Array(vec![]),
+            claim,
+            proof,
+        ])))
+    }
+
+    fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
+        self.k.step(depth)?;
+        let d = depth + 1;
+        if matches!(self.k.get(id), Node::Family(_)) {
+            return Ok(Array(vec![Uint(10), Uint(self.family(id, d)?)]));
+        }
+        match self.k.get(id).clone() {
+            Node::Var if self.self_var == Some(id) => Ok(Array(vec![Uint(10), Uint(SELF)])),
+            Node::Var => {
+                let i = self
+                    .locals
+                    .iter()
+                    .rev()
+                    .position(|x| x.value == id)
+                    .ok_or_else(unavailable)?;
+                self.k.spend(i)?;
+                Ok(Array(vec![Uint(0), Uint(i as u64)]))
+            }
+            Node::Sort(n) => match self.k.get(n) {
+                Node::Natural(n) => match magnitude(self.k, n.clone())? {
+                    Uint(i) => Ok(Array(vec![Uint(2), Uint(i)])),
+                    payload => {
+                        // Form 20 needs an expression. Its immediate operand
+                        // cannot be a literal, even for levels above u64::MAX.
+                        let literal = Array(vec![Uint(19), Array(vec![Uint(0)]), payload]);
+                        let binding = Array(vec![
+                            Uint(6),
+                            Array(vec![Uint(2), Uint(1)]),
+                            Array(vec![Uint(2), Uint(0)]),
+                            literal,
+                        ]);
+                        Ok(Array(vec![Uint(20), binding]))
+                    }
+                },
+                _ => Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?])),
+            },
+            Node::Pi {
+                var,
+                domain,
+                result,
+            } => {
+                let annotation = self.term(domain, None, d)?;
+                self.locals.push(Item {
+                    value: var,
+                    ty: domain,
+                });
+                let body = self.term(result, None, d)?;
+                self.locals.pop();
+                Ok(Array(vec![Uint(3), annotation, body]))
+            }
+            Node::Lam { var: value, body } => {
+                let Node::Pi {
+                    var,
+                    domain,
+                    result,
+                } = *self.k.get(expected.ok_or_else(unavailable)?)
+                else {
+                    return Err(unavailable());
+                };
+                let annotation = self.term(domain, None, d)?;
+                let ty = self.k.replace(result, var, value, d)?;
+                self.locals.push(Item { value, ty: domain });
+                let body = self.term(body, Some(ty), d)?;
+                self.locals.pop();
+                Ok(Array(vec![Uint(4), annotation, body]))
+            }
+            Node::App(..) => {
+                let (head, args) = self.k.spine(id)?;
+                let mut t = self.term(head, None, d)?;
+                for arg in self.arguments(head, &args, d)? {
+                    t = Array(vec![Uint(5), t, arg]);
+                }
+                Ok(t)
+            }
+            Node::Row(fields) => {
+                let start = self.locals.len();
+                let mut entries = Vec::new();
+                for f in fields {
+                    entries.push(Array(vec![key(self.k, f.name)?, self.term(f.ty, None, d)?]));
+                    self.locals.push(Item {
+                        value: f.var,
+                        ty: f.ty,
+                    });
+                }
+                self.locals.truncate(start);
+                Ok(Array(vec![Uint(7), Array(entries)]))
+            }
+            Node::Record(fields) => {
+                let ty = expected.ok_or_else(unavailable)?;
+                let Node::Row(row) = self.k.get(ty).clone() else {
+                    return Err(unavailable());
+                };
+                let annotation = self.term(ty, None, d)?;
+                let mut entries = Vec::new();
+                let mut known = BTreeMap::new();
+                let mut values: BTreeMap<_, _> = fields.into_iter().collect();
+                for f in row {
+                    let value = values.remove(&f.name).ok_or_else(unavailable)?;
+                    let field_ty = self.k.rewrite(f.ty, &known, d)?;
+                    entries.push(Array(vec![
+                        key(self.k, f.name)?,
+                        self.term(value, Some(field_ty), d)?,
+                    ]));
+                    known.insert(f.var, value);
+                }
+                Ok(Array(vec![Uint(8), annotation, Array(entries)]))
+            }
+            Node::Projection(obj, name) => Ok(Array(vec![
+                Uint(9),
+                self.term(obj, None, d)?,
+                key(self.k, name)?,
+            ])),
+            Node::Constructor(head, i) => {
+                let slot = self.family(head, d)?;
+                let name = self.k.family(head)?.constructors[i].0.clone();
+                Ok(Array(vec![Uint(11), Uint(slot), key(self.k, name)?]))
+            }
+            Node::Cases { subject, elim } => self.elimination(subject, *elim, d),
+            _ => Err(Diagnostic::unsupported(
+                "proof export needs a checked profile expansion",
+            )),
+        }
+    }
+
+    fn inferred(&mut self, id: Id, d: usize) -> Result<Id> {
+        inference::candidate_type(self.k, &Env::default(), id, &mut self.locals, d)?
+            .ok_or_else(unavailable)
+    }
+
+    fn arguments(&mut self, head: Id, args: &[Id], d: usize) -> Result<Vec<Term>> {
+        let mut ty = self.inferred(head, d)?;
+        let mut out = Vec::new();
+        for &arg in args {
+            let Node::Pi {
+                var,
+                domain,
+                result,
+            } = *self.k.get(ty)
+            else {
+                return Err(unavailable());
+            };
+            out.push(self.term(arg, Some(domain), d)?);
+            ty = self.k.replace(result, var, arg, d)?;
+        }
+        Ok(out)
+    }
+
+    // A family can depend on families first seen in a constructor field.
+    // Emit those declarations first, then fill in this family's own slot.
+    fn family(&mut self, id: Id, d: usize) -> Result<u64> {
+        if let Some(&slot) = self.slots.get(&id) {
+            return Ok(slot);
+        }
+        self.k.step(d)?;
+        if !self.k.free_variables(id)?.is_empty() {
+            return Err(Diagnostic::unsupported(
+                "a local family captures an enclosing binder",
+            ));
+        }
+        let def = self.k.family(id)?;
+        if def.expansion.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a standard family needs its checked brand in the proof",
+            ));
+        }
+        let def = def.clone();
+        let outer = core::mem::take(&mut self.locals);
+        let parent = self.self_var.replace(def.self_var);
+        self.locals.push(Item {
+            value: def.self_var,
+            ty: def.head_type,
+        });
+        let (header, sort) = self.telescope(def.head_type, d)?;
+        let size = self.locals.len();
+        let mut constructors = Vec::new();
+        for (name, mut sig) in def.constructors {
+            // Signature binders may have been freshened by substitution.
+            // Index slots still count toward every field's de Bruijn depth.
+            for local in &mut self.locals[1..=def.parameters] {
+                self.k.step(d)?;
+                let Node::Pi {
+                    var,
+                    domain,
+                    result,
+                } = *self.k.get(sig)
+                else {
+                    return Err(unavailable());
+                };
+                *local = Item {
+                    value: var,
+                    ty: domain,
+                };
+                sig = result;
+            }
+            let (fields, result) = self.telescope(sig, d)?;
+            constructors.push(Array(vec![key(self.k, name)?, fields, result]));
+            self.locals.truncate(size);
+        }
+        self.locals = outer;
+        self.self_var = parent;
+        let slot = self.families.len() as u64;
+        let mut pending = constructors.iter_mut().collect::<Vec<_>>();
+        while let Some(t) = pending.pop() {
+            if let Array(xs) = t {
+                if matches!(xs.as_slice(), [Uint(10), Uint(SELF)]) {
+                    xs[1] = Uint(slot);
+                } else {
+                    pending.extend(xs);
+                }
+            }
+        }
+        self.families
+            .push(Array(vec![header, sort, Array(constructors)]));
+        self.slots.insert(id, slot);
+        Ok(slot)
+    }
+
+    fn telescope(&mut self, mut ty: Id, d: usize) -> Result<(Term, Term)> {
+        let mut fields = Vec::new();
+        while let Node::Pi {
+            var,
+            domain,
+            result,
+        } = *self.k.get(ty)
+        {
+            fields.push(self.term(domain, None, d)?);
+            self.locals.push(Item {
+                value: var,
+                ty: domain,
+            });
+            ty = result;
+        }
+        Ok((Array(fields), self.term(ty, None, d)?))
+    }
+
+    fn elimination(&mut self, subject: Id, elim: Eliminator, d: usize) -> Result<Term> {
+        let (head, args) = self.k.spine(elim.family)?;
+        let slot = self.family(head, d)?;
+        let parameters = self.k.family(head)?.parameters;
+        let mut params = self.arguments(head, &args, d)?;
+        let indices = params.split_off(parameters);
+        let fixed = &args[..parameters];
+        let (motive, level) = self.motive(head, fixed, elim.motive, d)?;
+        let mut branches = Vec::new();
+        for (i, arm) in elim.arms.into_iter().enumerate() {
+            let name = self.k.family(head)?.constructors[i].0.clone();
+            let ctor = self.k.constructor(head, i, fixed)?;
+            let (ty, uses_children) = elimination::branch_type(self.k, ctor, i, elim.motive)?;
+            if uses_children && !elim.recursive {
+                return Err(Diagnostic::unsupported(
+                    "the recursor needs an induction hypothesis in this arm",
+                ));
+            }
+            branches.push(Array(vec![
+                key(self.k, name)?,
+                self.term(arm, Some(ty), d)?,
+            ]));
+        }
+        Ok(Array(vec![
+            Uint(12),
+            Uint(slot),
+            Uint(level),
+            Array(params),
+            motive,
+            Array(branches),
+            Array(indices),
+            self.term(subject, Some(elim.family), d)?,
+        ]))
+    }
+
+    // Recover the motive's erased domains by applying it at fresh indices,
+    // then at a fresh member of that family instance.
+    fn motive(&mut self, head: Id, params: &[Id], motive: Id, d: usize) -> Result<(Term, u64)> {
+        let start = self.locals.len();
+        let mut ty = self.k.family(head)?.head_type;
+        let mut instance = head;
+        let mut remaining = params.iter();
+        let mut body = motive;
+        while let Node::Pi {
+            var,
+            domain,
+            result,
+        } = *self.k.get(ty)
+        {
+            let arg = if let Some(&arg) = remaining.next() {
+                arg
+            } else {
+                let value = self.k.put(Node::Var)?;
+                self.locals.push(Item { value, ty: domain });
+                body = self.k.apply(body, value, d)?;
+                value
+            };
+            ty = self.k.replace(result, var, arg, d)?;
+            instance = self.k.apply(instance, arg, d)?;
+        }
+        let value = self.k.put(Node::Var)?;
+        self.locals.push(Item {
+            value,
+            ty: instance,
+        });
+        body = self.k.apply(body, value, d)?;
+        let mut ty = self.inferred(body, d)?;
+        let Node::Sort(n) = *self.k.get(ty) else {
+            return Err(unavailable());
+        };
+        let Node::Natural(Nat::Small(level)) = *self.k.get(n) else {
+            return Err(Diagnostic::unsupported(
+                "proof export needs a concrete motive level",
+            ));
+        };
+        let level = u64::try_from(level)
+            .map_err(|_| Diagnostic::unsupported("motive level exceeds version 1"))?;
+        for Item {
+            value: var,
+            ty: domain,
+        } in self.locals.drain(start..).rev()
+        {
+            ty = self.k.put(Node::Pi {
+                var,
+                domain,
+                result: ty,
+            })?;
+        }
+        Ok((self.term(motive, Some(ty), d)?, level))
+    }
+}
+
+// The slot of a family still being written. No Vec can have this many entries.
+const SELF: u64 = u64::MAX;

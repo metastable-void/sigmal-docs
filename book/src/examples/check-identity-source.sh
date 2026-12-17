@@ -5,6 +5,10 @@ examples=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-identity.XXXXXXXX")
 trap 'rm -rf "$work"' 0
 trap 'exit 1' HUP INT TERM
+case ${SIGMALC-} in
+    /*) ;;
+    */*) SIGMALC=$PWD/$SIGMALC ;;
+esac
 cp "$examples"/*.agda "$work/"
 cd "$work"
 rustc --edition=2021 -Dwarnings "$examples/read-identity.rs" -o read-identity
@@ -2521,6 +2525,25 @@ cat >> SourceRun.agda <<'AGDA'
   returnsView : consume (forward R.shared shared wrapper) actionClient ≡ H.checked (H.lent 1)
   returnsView = refl
 AGDA
+if [ -n "${SIGMALC-}" ]; then
+    "$SIGMALC" prove < "$source_unit" > reduced.cbor
+    printf '\nmodule Produced where\n  proof : Packages.Input\n  proof = ' >> SourceRun.agda
+    ./proof-package --stdin --agda < reduced.cbor >> SourceRun.agda
+    cat >> SourceRun.agda <<'AGDA'
+  declarations : Packages.Input.families proof ≡
+    decl sameHeader (keyed "Refl" (result sourceResult) ∷ []) ∷
+    decl unaryHeader (keyed "Next" nextHeader ∷ keyed "Zero" zeroHeader ∷ []) ∷ []
+  declarations = refl
+
+  -- The five global slots are Same, Refl, Unary, Next, Zero.
+  requested = atEndpoints (var 4) (var 2) (var 0)
+  matches : Packages.check 3 proof (requested (var 0)) ≡ ready accepted
+  matches = refl
+
+  changed : Packages.check 3 proof (requested (App (var 1) (var 0))) ≡ ready rejected
+  changed = refl
+AGDA
+fi
 agda --no-libraries -Werror SourceRun.agda
 
 rustc --edition=2021 -Dwarnings "$examples/read-levels.rs" -o read-levels

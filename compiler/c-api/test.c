@@ -497,6 +497,38 @@ int main(void) {
     assert(sigmal_replay_with(client, claim, NULL, 0, provide_package, &reads, NULL, &r) == SIGMAL_REQUEST_FAILED);
     assert(reads == 1 && r.called == 3);
     r = (result){0};
+    sigmal_request proof = {0};
+    proof.operation = SIGMAL_PROVE;
+    proof.source = B(".theorem");
+    proof.target = -1;
+    struct row row = { SIGMAL_LOOKUP_TEXT, B("theorem"),
+                       { identity_source, sizeof identity_source }, 0, SIGMAL_OK, 0 };
+    sigmal_resolver provider = { B("root"), lookup, &row };
+    sigmal_artifact *owned = NULL;
+    struct observed obs = {0};
+    sigmal_delivery delivery = { &owned, NULL, report, &obs };
+    assert(sigmal_build_into(&proof, &provider, NULL, 0, delivery) == SIGMAL_OK);
+    assert(owned && !obs.errors && row.reads == 1);
+    sigmal_bytes generated;
+    generated.ptr = sigmal_artifact_view(owned, &generated.len);
+    assert(generated.ptr && generated.len);
+    assert(sigmal_replay(generated, claim, NULL, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_replay(generated, B("$ { 0 }"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    sigmal_artifact_release(owned);
+    sigmal_bytes invalid_proof = { invalid_identity_source, sizeof invalid_identity_source };
+    assert(sigmal_compile(invalid_proof, NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &r)
+           == SIGMAL_REJECTED);
+    assert(r.called == 3 && !r.output_len);
+    assert(sigmal_compile(B("42"), NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &r)
+           == SIGMAL_REQUEST_FAILED);
+    assert(r.called == 4 && !r.output_len);
+    proof.import_u32 = B("bad");
+    assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
+    proof.import_u32 = empty;
+    proof.object_count = 1;
+    assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
+    assert(r.called == 6 && !r.output_len);
+    r = (result){0};
     sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
         "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");
     assert(sigmal_compile(counter, 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);

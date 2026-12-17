@@ -31,6 +31,7 @@ unsafe extern "C" {
     fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
     fn check_object_failure(target: i32, source: *const Bytes) -> i32;
     fn check_handle_failure() -> i32;
+    fn check_producer(source: Bytes, expected: Bytes, claim: Bytes) -> i32;
     fn check_replay(package: Bytes, claim: Bytes, client: Bytes, library: Bytes) -> i32;
     fn check_missing_target(target: i32) -> i32;
     fn check_output_failure(target: i32, entry: *const Bytes, other: *const Bytes) -> i32;
@@ -162,6 +163,14 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         ptr: b.as_ptr(),
         len: b.len(),
     };
+    let source = example!("closed-identity");
+    let generated = compiler.check(source).unwrap().into_proof_package().unwrap();
+    compiler.replay(&generated, claim).unwrap();
+    assert_eq!(
+        unsafe { check_producer(range(source), range(&generated), range(claim)) },
+        1
+    );
+    write(0xe9, b"Rust and C produced and replayed the same closed proof\n");
     let client = include_bytes!("../../../book/src/examples/identity-client.cbor");
     let library = include_bytes!("../../../book/src/examples/identity-library.cbor");
     compiler

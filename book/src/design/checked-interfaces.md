@@ -498,6 +498,8 @@ The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bit
 
 A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. Its reader reconstructs the [core inputs](core/index.md#from-source-or-a-package) before replay. It names the kernel profile and carries no source text, names of binders, or host code. Ownership and usage contracts travel separately. The consumer checks the terms under the named profile.
 
+Two packages can establish the same claim and have different digests. For example, the [reference compiler](running-compiler.md#exporting-a-proof-from-source) reduces `identity Unary Unary.Zero` to `Unary.Zero` before writing the claim. The [fixture](../examples/closed-identity.cbor) preserves the call. Replaying the reduced proof checks the result. To check the definition of `identity` itself, read the source or replay a package that includes the definition and its body.
+
 The bytes are deterministically encoded CBOR. Every integer and length uses its shortest head. Lengths are definite. The package uses unsigned integers, byte strings, text strings, and arrays only. A decoder rejects any other encoding of the same data, so equal packages have equal bytes. [Deterministic CBOR, RFC 8949 §4.2.1](https://www.rfc-editor.org/rfc/rfc8949.html#section-4.2.1) · [CDDL, RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html)
 
 ```cddl

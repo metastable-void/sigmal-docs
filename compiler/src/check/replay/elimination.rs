@@ -65,7 +65,12 @@ impl Replay<'_, '_> {
     }
 }
 
-fn branch_type(k: &mut Kernel, mut ctor: Item, index: usize, motive: Id) -> Result<(Id, bool)> {
+pub(super) fn branch_type(
+    k: &mut Kernel,
+    mut ctor: Item,
+    index: usize,
+    motive: Id,
+) -> Result<(Id, bool)> {
     let mut fields = Vec::new();
     let mut binders = Vec::new();
     while let Node::Pi {

@@ -92,6 +92,32 @@ In the [dependent match on Unit](../examples/unit-elimination.sigmal), the resul
 
 A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
 
+## Exporting a proof from source
+
+Run `prove` on a Sigmal compile unit to write a [version 1 proof package](checked-interfaces.md#a-portable-proof-package) to standard output. This example sends it straight to a second compiler process. Only the producer reads the proof source. The consumer supplies its own [claim](../examples/identity-claim.sigmal).
+
+```sh
+target/release/sigmalc prove < book/src/examples/closed-identity.sigmal |
+    target/release/sigmalc replay book/src/examples/identity-claim.sigmal
+```
+
+The producer checks the entire source, including unused definitions. It exports the result and its type after reduction. In this example the call to `identity` has reduced to `Unary.Zero`. The 158 bytes contain the declarations of `Same` and `Unary`, the claim and the reflexivity witness. The [195-byte fixture](#replaying-a-proof-from-bytes) keeps the definition of `identity` and its application. Both proofs establish the same claim. Each has its own digest.
+
+In Rust, `into_proof_package` consumes the checked unit. Here `source` and `request` are the two source buffers from the example.
+
+```rust,ignore
+let bytes = compiler.check(source)?.into_proof_package()?;
+let proof = sigmal::Compiler::new().replay(&bytes, request)?;
+```
+
+In C, use `SIGMAL_PROVE` with `sigmal_compile` or a [build request](#keeping-or-borrowing-an-artifact). Supply dependencies through the unit table or a [resolver](#reading-source-on-demand). The proof carries the declarations it uses, so the consumer can replay it without consulting that resolver. Neither operation needs an LLVM backend.
+
+The writer reconstructs erased annotations, then replays its output and compares both the type and the value with the checked result. It uses the remaining steps and nodes from the check. The package must fit in `limits.source_bytes`. If any of these checks fail, the library returns a diagnostic and no bytes.
+
+The writer supports dependent functions and records, closed structural families and recursors. When a constructor has a recursive field, the corresponding arm must bind the induction hypothesis. A plain match that binds only the field can check in source but fail to export.
+
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally. A proof that still mentions the standard `Nat` type needs a [verified brand](core/kernel.md#recognizing-an-imported-natural-number-type). The writer reports that case as unsupported. It also cannot yet export a family declaration that captures an outer variable or a result that contains machine operations.
+
 ## Replaying a proof from bytes
 
 A caller can ask for a proof of a specific type without knowing how the producer proved it. For example, the [request](../examples/identity-claim.sigmal) says that zero equals zero. It never mentions `identity`.
@@ -1316,7 +1342,7 @@ assert!(module.as_bytes().starts_with(b"\0asm"));
 
 For saved objects, use `Artifact::link_objects`. For a bound entry or a byte fold, use `BoundExport::link_artifact` or `Export::link_byte_fold_artifact`. To keep an object or IR the same way, pass the object vector or `ir.into_bytes()` to `Artifact::from`. The older link methods return `Vec<u8>`. Like `Artifact::into_vec`, they may need to move the bytes to the front of the allocation.
 
-In C, `sigmal_build_into` accepts the same request as `sigmal_build` plus an optional [resolver](#reading-source-on-demand), an optional [operation table](#passing-ram-and-callbacks-to-a-function) and a delivery descriptor. For IR, object or linked output, choose one destination. For `SIGMAL_CHECK`, leave both destinations null. Always supply a diagnostic receiver. It runs once on failure with empty output and the failure status.
+In C, `sigmal_build_into` accepts the same request as `sigmal_build` plus an optional [resolver](#reading-source-on-demand), an optional [operation table](#passing-ram-and-callbacks-to-a-function) and a delivery descriptor. For proof, IR, object or linked output, choose one destination. For `SIGMAL_CHECK`, leave both destinations null. Always supply a diagnostic receiver. It runs once on failure with empty output and the failure status.
 
 Here `request` asks for a linked module, `report` is a `sigmal_receiver` and `consume` finishes reading before it returns.
 
@@ -2013,7 +2039,7 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel embeds the [proof package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
+The kernel [exports a proof from source](#exporting-a-proof-from-source) through Rust and C, compares the bytes and replays them. It also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
 The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
 
@@ -2117,7 +2143,7 @@ These limits describe this implementation. The [language specification](index.md
 
 | Area | Current support |
 | --- | --- |
-| Proofs | [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports [imports by digest](#supplying-a-proof-import) and computed universe levels. |
+| Proofs | [Export a checked result](#exporting-a-proof-from-source) as a closed package. [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports [imports by digest](#supplying-a-proof-import) and computed universe levels. |
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |

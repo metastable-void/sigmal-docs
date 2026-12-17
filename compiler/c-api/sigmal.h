@@ -43,6 +43,9 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
    The linked module grants the caller bytes [32768, 65536).
    Empty input permits a null native pointer or the Wasm end offset. */
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
+/* Check the source and return a closed version 1 proof of the result.
+   Leave import_u32 and objects empty. No LLVM backend is needed. */
+enum { SIGMAL_PROVE = 8 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1 };
 typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
                                 sigmal_bytes message, sigmal_bytes unit,
@@ -53,8 +56,8 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
    Empty callback ranges always have a null pointer and zero length.
-   SIGMAL_CHECK ignores export_name and arity. All operations except
-   SIGMAL_CHECK and SIGMAL_IR use target. The compiler validates the operation, target and
+   SIGMAL_CHECK and SIGMAL_PROVE ignore export_name and arity. All operations
+   except SIGMAL_CHECK, SIGMAL_PROVE and SIGMAL_IR use target. The compiler validates the operation, target and
    export request before checking source. Object and link requests for a
    backend omitted at build time return SIGMAL_REQUEST_FAILED before any
    source or object provider runs. Both targets support SIGMAL_BYTES_IR
@@ -191,7 +194,7 @@ typedef struct {
 /* Use the request and lifetime rules of sigmal_build. A non-null resolver
    selects sigmal_build_resolved rules. A positive binding count selects
    sigmal_build_operations rules. The resolver and bindings can be combined.
-   For IR, object or link output, set exactly one of out and accept. For
+   For proof, IR, object or link output, set exactly one of out and accept. For
    SIGMAL_CHECK set neither. The diagnostic receiver is required. It runs
    once on failure with empty output, and never on success. A missing
    diagnostic receiver returns SIGMAL_REQUEST_FAILED without callbacks.

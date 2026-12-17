@@ -313,7 +313,13 @@ Run the following command from the repository root with Rust, a C11 compiler, an
 sh book/src/examples/check-identity-source.sh
 ```
 
-For the identity proof, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. Both checkers derive the callable constructor types there, then check the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
+To check the [reference compiler’s output](../running-compiler.md#exporting-a-proof-from-source) as well, set `SIGMALC` to the path of a built CLI. The script translates the generated CBOR to Agda. It checks the declarations in the order the writer emits them, `Same` followed by `Unary`. The Agda checker accepts the claim at zero and rejects the request with the second endpoint changed to the successor of zero.
+
+```sh
+SIGMALC=target/release/sigmalc sh book/src/examples/check-identity-source.sh
+```
+
+For the source reading, the consumer first requires `Unary` followed by `Same`, including the constructor keys and their signatures under the family binders. Both checkers derive the callable constructor types there, then check the returned term at `Same Unary Unary.Zero Unary.Zero`. The source reader supplies no parameter counts, callable types, or verdict. A second replay takes independently written core declarations with the split already recorded. In both constructor orders, the same proof body checks at zero and the successor proof fails at zero. [Recorded constructor scopes](kernel-inductives.md#replaying-the-recorded-split)
 
 | Change to the producer | What the fixture checks |
 | --- | --- |

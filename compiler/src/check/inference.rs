@@ -464,7 +464,7 @@ impl<'a> Call<'a> {
 // Recover the type of a proposed solution in the caller's scope. In
 // particular a fresh binder introduced by product comparison has no entry
 // here. A candidate's own binders are available only inside that candidate.
-fn candidate_type(
+pub(super) fn candidate_type(
     k: &mut Kernel,
     env: &Env,
     term: Id,

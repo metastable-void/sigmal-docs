@@ -23,6 +23,7 @@ The target belongs to the build request. A Windows import library or a macOS tex
 | Requested result | What a kernel host can expect |
 | --- | --- |
 | Checked unit | Given the unit, its kernel profile, and the dependencies needed to check it, obtain its checked value and type. A unit can return a proof or a type with no foreign representation. Checking a target-independent unit requires no code generator, linker, target ABI, or export description. |
+| Proof package | [Export a checked result](running-compiler.md#exporting-a-proof-from-source) and its type. The compiler replays the bytes before returning them. A consumer can check them against a claim supplied separately. |
 | Relocatable object | Supply the target, lowering inputs, and ABI bindings for the selected code. When compiling `answer`, LLVM emits a relocation for its call to `other`. The compiler needs the checked binding, external name, and signature of `other`. The host can supply the function body at a later link. |
 | Linked artifact | Supply the link plan and the inputs it requires. If the plan requires a definition of `other`, an object defining only `unrelated` leaves the call unresolved. A compatible definition returning 42 lets the caller invoke `answer()` and get 42. A definition returning 41 can satisfy the same linker reference. |
 

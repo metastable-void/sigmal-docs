@@ -8,6 +8,12 @@ include!("../../../../book/src/examples/package-scope.rs");
 include!("../../../../book/src/examples/package-digest.rs");
 include!("../../../../book/src/examples/package-link.rs");
 
+pub(super) fn serialize(package: &Item) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    encode(package, &mut bytes);
+    bytes
+}
+
 impl From<LinkError> for Diagnostic {
     fn from(error: LinkError) -> Self {
         let kind = match &error {

@@ -560,9 +560,17 @@ impl BoundExport<'_> {
 pub struct Checked {
     kernel: Kernel,
     result: Item,
+    limits: Limits,
 }
 
 impl Checked {
+    /// Export the checked result and its type as a closed version 1 proof.
+    /// Recheck the bytes with the remaining budget before returning them.
+    /// A result that needs unavailable profile or site evidence is unsupported.
+    pub fn into_proof_package(self) -> Result<Vec<u8>> {
+        check::replay::produce(self)
+    }
+
     fn word(&self, expected: kernel::Id) -> Option<u64> {
         match *self.kernel.get(self.result.value) {
             kernel::Node::Word(ty, bits) if ty == expected => Some(bits),

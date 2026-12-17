@@ -241,7 +241,10 @@ unsafe fn run(
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     const BYTES_OBJECT: i32 = 6;
     const BYTES_LINK: i32 = 7;
-    if !matches!(operation, 0..=BYTES_LINK) || (operation >= 2 && !matches!(target, 0 | 1)) {
+    const PROVE: i32 = 8;
+    let checking = matches!(operation, 0 | PROVE);
+    let target_required = matches!(operation, 2..=BYTES_LINK);
+    if !matches!(operation, 0..=PROVE) || (target_required && !matches!(target, 0 | 1)) {
         return Err(invalid("invalid operation or target"));
     }
     if let Some((_, count)) = bindings
@@ -254,13 +257,13 @@ unsafe fn run(
             "linking saved objects takes no source, import or arity",
         ));
     }
-    if operation >= BYTES_IR && (import_u32.len != 0 || object_count != 0) {
+    if matches!(operation, BYTES_IR..=BYTES_LINK) && (import_u32.len != 0 || object_count != 0) {
         return Err(invalid("byte folds take no import or additional objects"));
     }
-    if operation < 3 && object_count != 0 {
+    if !matches!(operation, 3 | 4) && object_count != 0 {
         return Err(invalid("objects require a link request"));
     }
-    if operation == 0 && import_u32.len != 0 {
+    if checking && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
     let target = if target == 0 {
@@ -268,7 +271,7 @@ unsafe fn run(
     } else {
         sigmal::Target::X86_64
     };
-    if operation >= 2 && operation != BYTES_IR {
+    if target_required && operation != BYTES_IR {
         // Another Rust dependency can enable a backend on sigmal without
         // requesting that backend on the C interface.
         match target {
@@ -296,7 +299,7 @@ unsafe fn run(
         }
     };
     let mut binding = sigmal::Export::new("", arity);
-    let entry = if operation != 0 {
+    let entry = if !checking {
         binding.name = unsafe { text(export_name)? };
         if import_u32.len != 0 {
             binding.import_u32 = Some(unsafe { text(import_u32)? });
@@ -408,6 +411,12 @@ unsafe fn run(
         }),
     }
     .map_err(diag)?;
+    if operation == PROVE {
+        return checked
+            .into_proof_package()
+            .map(Artifact::from)
+            .map_err(diag);
+    }
     let Some(entry) = entry else {
         return Ok(Artifact::default());
     };

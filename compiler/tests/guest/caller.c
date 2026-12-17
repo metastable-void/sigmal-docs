@@ -37,6 +37,17 @@ static sigmal_status read_library(void *ctx, sigmal_bytes digest, sigmal_offer o
     return offer(sink, (sigmal_bytes){library->ptr + 1, library->len - 1});
 }
 
+int check_producer(sigmal_bytes source, sigmal_bytes expected, sigmal_bytes claim) {
+    struct comparison test = {expected, 0, 0};
+    sigmal_bytes empty = {0};
+    int status = sigmal_compile(source, NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &test);
+    if (status != SIGMAL_OK || test.calls != 1 || !test.equal)
+        return 0;
+    test.expected = empty;
+    status = sigmal_replay(expected, claim, NULL, 0, receive, &test);
+    return status == SIGMAL_OK && test.calls == 2 && test.equal;
+}
+
 int check_replay(sigmal_bytes package, sigmal_bytes claim, sigmal_bytes client, sigmal_bytes library) {
     struct comparison test = {0};
     int status = sigmal_replay(package, claim, NULL, 0, receive, &test);

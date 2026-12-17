@@ -13,6 +13,14 @@ test ! -s "$tmp/out"
 test ! -s "$tmp/err"
 printf '.claim\n' > "$tmp/request"
 "$cli" replay "$tmp/request" --unit "claim=$claim" < "$pack"
+theorem=book/src/examples/closed-identity.sigmal
+"$cli" prove < "$theorem" > "$tmp/proof"
+printf '.theorem\n' | "$cli" prove --unit "theorem=$theorem" > "$tmp/other"
+cmp "$tmp/proof" "$tmp/other"
+"$cli" replay "$claim" < "$tmp/proof"
+if printf '42\n' | "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+test -s "$tmp/err"
 client=book/src/examples/identity-client.cbor
 library=book/src/examples/identity-library.cbor
 digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
@@ -29,6 +37,8 @@ sed 's/^Same Unary Unary.Zero Unary.Zero$/Same Unary Unary.Zero (Unary.Next Unar
 if "$cli" replay "$tmp/wrong" < "$pack" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 grep -Fq '<proof>:0..195: proof claim differs from the requested type' "$tmp/err"
+if "$cli" replay "$tmp/wrong" < "$tmp/proof" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
 
 "$cli" check --unit id=book/src/examples/level-identity.sigmal \
     --unit api=book/src/examples/level-api.sigmal \
@@ -140,6 +150,9 @@ test ! -s "$tmp/err"
 test "$(grep -Fxc 'proof : Same Unary (identity Unary Unary.Zero) Unary.Zero =' "$closed")" -eq 1
 sed 's/^proof : Same Unary (identity Unary Unary\.Zero) Unary\.Zero =$/proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =/' "$closed" > "$tmp/changed.sigmal"
 test "$(grep -Fxc 'proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =' "$tmp/changed.sigmal")" -eq 1
+if "$cli" prove < "$tmp/changed.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+test -s "$tmp/err"
 if "$cli" check < "$tmp/changed.sigmal" > "$tmp/out" 2> "$tmp/err"; then
     exit 1
 fi

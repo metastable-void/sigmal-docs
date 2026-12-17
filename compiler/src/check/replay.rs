@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Replay scoped version 1 terms directly in the source checker's arena.
 mod elimination;
+mod produce;
 mod wire;
+
+pub(crate) use produce::produce;
 
 use super::*;
 use family::Header;
@@ -25,12 +28,7 @@ pub(crate) fn check_package(
             "the requested claim must be a type",
         ));
     }
-    let mut reader = Replay {
-        checker: &mut checker,
-        families: Vec::new(),
-        definitions: Vec::new(),
-        locals: Vec::new(),
-    };
+    let mut reader = Replay::new(&mut checker);
     let result = reader
         .package(bytes, wanted.value, provider)
         .map_err(|e| Diagnostic {
@@ -38,7 +36,11 @@ pub(crate) fn check_package(
             span: 0..bytes.len(),
             ..e
         })?;
-    Ok(Checked { kernel, result })
+    Ok(Checked {
+        kernel,
+        result,
+        limits: compiler.limits,
+    })
 }
 
 struct Replay<'a, 'b> {
@@ -83,7 +85,16 @@ fn key(t: &Term) -> Result<Symbol> {
     }
 }
 
-impl Replay<'_, '_> {
+impl<'a, 'b> Replay<'a, 'b> {
+    fn new(checker: &'a mut Checker<'b>) -> Self {
+        Self {
+            checker,
+            families: Vec::new(),
+            definitions: Vec::new(),
+            locals: Vec::new(),
+        }
+    }
+
     fn package(
         &mut self,
         bytes: &[u8],
@@ -488,12 +499,7 @@ fn compact_payloads_convert_to_source_values() -> Result<()> {
         (6, Bytes(vec![255, 0]), r#"c"\xff""#),
     ] {
         let expected = checker.entry(source.as_bytes(), None)?;
-        let mut reader = Replay {
-            checker: &mut checker,
-            families: vec![],
-            definitions: vec![],
-            locals: vec![],
-        };
+        let mut reader = Replay::new(&mut checker);
         let actual = reader.literal(&[Uint(tag)], &payload)?;
         assert!(checker.kernel.equal(expected.ty, actual.ty, 0)?, "{source}");
         assert!(

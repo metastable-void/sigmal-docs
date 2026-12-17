@@ -64,7 +64,11 @@ pub(crate) fn check(
     let mut checker = Checker::new(compiler, &mut kernel);
     checker.inputs.provider = Some(&mut provider);
     let result = checker.entry(source, entry_id)?;
-    Ok(Checked { kernel, result })
+    Ok(Checked {
+        kernel,
+        result,
+        limits: compiler.limits,
+    })
 }
 
 impl<'a> Checker<'a> {
