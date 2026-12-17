@@ -2522,6 +2522,22 @@ target/release/sigmalc ir readPacket 1 \
 
 Both sources produce the same LLVM IR. The host and guest compare the linked Wasm and ELF bytes for the two implementations.
 
+## Booting the compiler without a C runtime
+
+The [small Rust kernel](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/minimal.rs) boots on one x86-64 CPU with 16 MiB of RAM. It embeds Sigmal’s checker and LLVM IR generator. Its only input is the source and proof request compiled into the image. It runs without an operating system, disk or network. Any system call fails the test.
+
+Use a recent stable Rust toolchain with the `x86_64-unknown-none` target, `qemu-system-x86_64`, `readelf` and `timeout`. Run this command from the repository root.
+
+```sh
+sh compiler/check-minimal.sh
+```
+
+The guest checks the [header and payload function](#when-the-second-length-depends-on-the-first-vector), exports its proof and replays it in a fresh compiler. It prints the LLVM IR for a function of two unknown words. Look for `add i32`. The guest then evaluates the Sigmal call on `17` and `25` and sends the result `42` to QEMU. The script checks the log and the expected QEMU exit status of `85`.
+
+The image and log are in `target/minimal/x86_64-unknown-none/release/` by default. The kernel uses the same assembly startup as the [LLVM and LLD test](#booting-a-rust-kernel-in-qemu). Its Rust code uses `core`, `alloc` and an 8 MiB arena. The allocator keeps all allocations until the guest exits. A long-running host needs to reclaim that memory.
+
+The small image stops at IR generation. Use the next test to build Wasm and ELF binaries and run generated x86-64 code inside QEMU.
+
 ## Booting a Rust kernel in QEMU
 
 The [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
