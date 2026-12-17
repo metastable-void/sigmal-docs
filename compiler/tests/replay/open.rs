@@ -129,6 +129,20 @@ fn match_parameters_and_indices_remain_explicit() {
 }
 
 #[test]
+fn moving_the_position_while_preserving_its_bound_invalidates_the_proof() {
+    let src = include_str!("../../../book/src/examples/last-byte-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/last-byte-claim.sigmal");
+    let mut package = decode(&round_trip(src, claim)).unwrap();
+    // Both position 0 255 and position 1 254 have type Fin 256.
+    let position = edit(&mut package, &[7, 2]);
+    assert_eq!(*edit(position, &[1, 2, 2]), Uint(0));
+    assert_eq!(*edit(position, &[2, 2]), Uint(255));
+    *edit(position, &[1, 2, 2]) = Uint(1);
+    *edit(position, &[2, 2]) = Uint(254);
+    reject(&package, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+}
+
+#[test]
 fn a_fresh_reader_checks_the_encoder_for_all_inputs() {
     let mut c = Compiler::new();
     let claim = include_str!("../../../book/src/examples/encoder-claim.sigmal");

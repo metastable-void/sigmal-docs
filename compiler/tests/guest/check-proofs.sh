@@ -86,6 +86,18 @@ sed 's/_0002;/_0003;/' "$offset" > "$work/wrong-offset"
 reject 'proof claim differs' replay "$work/wrong-offset" "$kernel" < "$work/offset"
 echo 'Replayed a three-byte stride above 2^128 and rejected the next offset.'
 
+# Compare lowBits on -1 with the final position obtained by induction.
+last=$examples/last-byte-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" < "$examples/last-byte-proof.sigmal" > "$work/last"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$examples/last-byte-proof.sigmal" > "$work/host"
+    cmp "$work/last" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$last" "$kernel" < "$work/last"
+sed 's/byte = last 255;/byte = Fin.First 255;/' "$last" > "$work/first"
+reject 'proof claim differs' replay "$work/first" "$kernel" < "$work/last"
+echo 'Replayed the low byte of -1 as the last position in Fin 256 and rejected the first.'
+
 # Check the rounding equations in the guest, including both components.
 sh compiler/run-guest.sh check "$kernel" --unit "Add=$examples/add-dictionary.sigmal" \
     --unit "binary32=$examples/binary32-add.sigmal" --unit "times=$examples/binary32-multiply.sigmal" \

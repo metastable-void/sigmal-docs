@@ -133,7 +133,7 @@ impl Kernel {
         self.apply(self.bits.unwrap().fin, bound, 0)
     }
 
-    pub(super) fn expand_position(&mut self, term: Id) -> Result<Id> {
+    pub(crate) fn expand_position(&mut self, term: Id) -> Result<Id> {
         let Node::Position { bound, index } = *self.get(term) else {
             return Ok(term);
         };

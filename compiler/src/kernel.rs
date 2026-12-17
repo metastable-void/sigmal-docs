@@ -1643,10 +1643,10 @@ impl Kernel {
                 let right = self.force_arm(right, d)?;
                 let a = self.unfold_binary(left, d)?;
                 let b = self.unfold_binary(right, d)?;
-                let (a, b) = self.constructor_forms(a, b)?;
-                // Structural descent uses the worklist. Unfolding code
-                // still consumes depth even if it exposes another match.
+                // Count code unfolding against depth. Exposing a literal's
+                // constructors is structural descent on the same worklist.
                 let level = if (a, b) == (left, right) { depth } else { d };
+                let (a, b) = self.constructor_forms(a, b)?;
                 // Charge for indexing keys even if the first comparison fails.
                 match (self.get(a), self.get(b)) {
                     (Node::Row(xs), Node::Row(ys)) if xs.len() == ys.len() => {

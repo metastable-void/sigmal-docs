@@ -117,6 +117,7 @@ impl Writer<'_> {
     fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
         self.k.step(depth)?;
         let d = depth + 1;
+        let id = self.k.expand_position(id)?;
         if matches!(self.k.get(id), Node::Family(_))
             || word_type(id).is_some()
             || matches!(id, FLOAT32 | FLOAT64)

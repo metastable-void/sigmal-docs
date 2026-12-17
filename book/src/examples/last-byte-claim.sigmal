@@ -1,0 +1,8 @@
+&{ Nat; Fin; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+last = \ (n : Nat) -> Fin (Nat.S n) = ^ n {
+    Zero => Fin.First 0;
+    S(k) => Fin.Next (Nat.S k) (last k);
+};
+byte = last 255;
+Eq (Fin 256) byte byte

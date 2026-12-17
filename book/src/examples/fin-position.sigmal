@@ -1,0 +1,10 @@
+:: The profile supplies Nat and Fin. The bound grows with each Next.
+plus = \ (base : Nat) (i : Nat) -> Nat = ^ i {
+    Zero => base;
+    S(k) => Nat.S (plus base k);
+};
+position = \ (base : Nat) (i : Nat) -> Fin (Nat.S (plus base i)) = ^ i {
+    Zero => Fin.First base;
+    S(k) => Fin.Next (Nat.S (plus base k)) (position base k);
+};
+position

@@ -151,12 +151,45 @@ fn only_the_checked_index_reader_skips_the_predecessor_chain() {
 }
 
 #[test]
-fn compact_positions_do_not_extend_the_proof_wire_format() {
-    let src = format!("{PRE} lowBits 8 (Positive.Succ 7) 42");
+fn closed_positions_replay_as_ordinary_constructor_terms() {
+    let build = include_str!("../../book/src/examples/fin-position.sigmal");
+    let c = Compiler::new();
+    let prove = |source: &str| {
+        c.check(source.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    for i in [0, 1, 15, 16, 42, 127, 254, 255] {
+        let fast = prove(&format!("{PRE} lowBits 8 (Positive.Succ 7) {i}"));
+        let plain = prove(&format!("{PRE} make = {{ {build} }}; make {} {i}", 255 - i));
+        assert_eq!(fast, plain);
+        let read = c.replay(&fast, b".std.core.Fin 256").unwrap();
+        assert_eq!(read.into_proof_package().unwrap(), fast);
+        assert_eq!(
+            c.replay(&fast, b".std.core.Fin 255").unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+    }
+    let wrap = prove(&format!(
+        "{PRE} lowBits 8 (Positive.Succ 7) (Int.NegativeStep 0)"
+    ));
+    assert_eq!(
+        wrap,
+        prove(&format!("{PRE} lowBits 8 (Positive.Succ 7) 255"))
+    );
+    let wide = prove(&format!("{PRE} lowBits 257 (Positive.Succ 256) 255"));
+    c.replay(&wide, b".std.core.Fin (.std.low.bits.pow2 257)")
+        .unwrap();
+}
+
+#[test]
+fn enormous_positions_stop_before_rebuilding_their_predecessors() {
+    let src = format!("{PRE} lowBits 257 (Positive.Succ 256) (Int.NegativeStep 0)");
     let unit = Compiler::new().check(src.as_bytes()).unwrap();
     assert_eq!(
         unit.into_proof_package().unwrap_err().kind,
-        ErrorKind::Unsupported
+        ErrorKind::Limit
     );
 }
 

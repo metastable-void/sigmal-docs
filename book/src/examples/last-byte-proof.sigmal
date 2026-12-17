@@ -1,0 +1,5 @@
+&{ Int; Fin; } = .std.core;
+&{ Positive; lowBits; } = .std.low.bits;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+byte = lowBits 8 (Positive.Succ 7) (Int.NegativeStep 0);
+Eq.Refl (Fin 256) byte
