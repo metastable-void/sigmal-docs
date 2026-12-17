@@ -395,6 +395,43 @@ fn a_chain_of_shared_functions_stays_within_the_request_budget() {
 }
 
 #[test]
+fn a_match_can_return_or_increment_the_value_its_test_inspects() {
+    let mut src = String::from(
+        r"&{ U32; ltWord; wrapAdd; } = .machine;
+        grow = \ (x : U32) -> U32 = { n0 = x; ",
+    );
+    for i in 0..24 {
+        src += &format!(
+            "n{} = ^ ltWord n{i} {} {{ True => wrapAdd n{i} 1; False => n{i}; }}; ",
+            i + 1,
+            i + 2
+        );
+    }
+    src += r"n24 }; \ (y : U32) -> U32 = grow (wrapAdd y 1)";
+    let compiler = Compiler::new();
+    let reversed = src
+        .replace("True => wrapAdd", "False => wrapAdd")
+        .replace("False => n", "True => n");
+    for program in [&src, &reversed] {
+        let ir = compiler
+            .check(program.as_bytes())
+            .unwrap()
+            .llvm_ir("grow", 1)
+            .unwrap();
+        assert_eq!(ir.matches("select i1").count(), 24);
+        assert_eq!(ir.matches("icmp ult").count(), 24);
+        assert_eq!(ir.matches("add i32").count(), 25);
+    }
+    for (input, expected) in [(0, 25), (10, 25), (30, 31), (u32::MAX, 24)] {
+        let call = format!("f = {{ {src} }}; f {input}");
+        assert_eq!(
+            compiler.check(call.as_bytes()).unwrap().as_u32(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn different_paths_to_the_same_nested_match_share_its_result() {
     let mut src = String::from(
         r"&{ U32; wrapAdd; eqWord; } = .machine;

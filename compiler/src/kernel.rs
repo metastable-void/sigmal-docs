@@ -541,6 +541,7 @@ impl Kernel {
 
     // A variable substitution cannot change a closed subtree. The emitter
     // can also replace whole expressions, even inside a closed term.
+    // FAILED(2026-12-18): Skipping every open term missing the substituted variable -> the 4096-byte lookup exceeded its node budget. Now: reuse open arms through the scoped rewrite cache.
     fn can_skip_substitution(&mut self, term: Id, map: &Substitution) -> Result<bool> {
         let Some((&first, _)) = map.first_key_value() else {
             return Ok(true);
@@ -920,7 +921,13 @@ impl Kernel {
     // The subject and motive have already been rewritten. A later input
     // can select one arm without evaluating the other. A suspension must
     // report exactly the same free variables as the reduced arm.
-    fn delay_arms(&mut self, elim: &mut Eliminator, map: &Substitution, d: usize) -> Result<bool> {
+    fn delay_arms(
+        &mut self,
+        elim: &mut Eliminator,
+        map: &Substitution,
+        memo: &RewriteMemo,
+        d: usize,
+    ) -> Result<bool> {
         if elim.family != BOOL || elim.recursive {
             return Ok(false);
         }
@@ -949,6 +956,10 @@ impl Kernel {
             && matches!(self.get(var), Node::Var)
             && matches!(self.get(x), Node::Binary(op, ..) if op.result() != BOOL)
             && (self.returns_choice(*left)? || self.returns_choice(*right)?)
+            // A test can inspect the very value one arm returns. Keep both
+            // arms in this traversal so the other arm can reuse it too.
+            && self.cached(*left, map, memo)?.is_none()
+            && self.cached(*right, map, memo)?.is_none()
         {
             for arm in [left, right] {
                 if self.mentions(*arm, var)? {
@@ -1432,7 +1443,7 @@ impl Kernel {
                     }
                     Pending::Part(parent, subject, mut elim, index) => {
                         *elim.part_mut(index).unwrap() = value;
-                        if !(index == 1 && self.delay_arms(&mut elim, &map, d)?)
+                        if !(index == 1 && self.delay_arms(&mut elim, &map, memo, d)?)
                             && let Some(&mut next) = elim.part_mut(index + 1)
                         {
                             term = next;
