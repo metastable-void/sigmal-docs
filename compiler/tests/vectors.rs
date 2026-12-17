@@ -400,6 +400,15 @@ zip 2 (cons 1 1 (cons 0 2 nil)) (cons 1 0 (cons 0 42 nil))";
     reject(&zip.replace("zip k rest tail", "zip k tail rest"));
     reject(&zip.replace("zip k rest tail", "zip k rest ys"));
     reject(&zip.replace("zip k rest tail", "zip n xs ys"));
+    let annotated = zip.replace("^ xs {", r"^ xs : (\ (i : N) (_ : V N i) -> $ { 0 } = N) {");
+    assert_eq!(
+        vectors().check(annotated.as_bytes()).unwrap().as_nat(),
+        Some(42)
+    );
+    reject(&annotated.replace("zip k rest tail", "zip k tail rest"));
+    // Without a recursive call ys stays at its original length. Its
+    // standalone Cons binding then has no justification.
+    reject(&annotated.replace("zip k rest tail", "0"));
 }
 
 #[test]
@@ -440,6 +449,12 @@ revInto";
     };
     let proof = package(&direct);
     assert_eq!(proof, package(&[header, explicit].concat()));
+    let annotated = direct.replace(
+        "^ xs {",
+        r"^ xs :
+        (\ (i : Nat) (_ : Vec A i) -> $ { 0 } = Vec A (advance i m)) {",
+    );
+    assert_eq!(proof, package(&annotated));
     let claim = [header, claim].concat();
     Compiler::new().replay(&proof, claim.as_bytes()).unwrap();
     let wrong = claim.replace("advance n m", "advance m n");
@@ -450,4 +465,66 @@ revInto";
             .kind,
         ErrorKind::Invalid
     );
+}
+
+#[test]
+fn replay_the_reverse_fold_law_with_a_changing_length_and_accumulator() {
+    let mut c = vectors();
+    c.add_unit("revInto", REVERSE.as_bytes()).unwrap();
+    let src = include_str!("../../book/src/examples/reverse-fold-proof.sigmal");
+    let claim = include_str!("../../book/src/examples/reverse-fold-claim.sigmal");
+    let package = |source: &str| {
+        c.check(source.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let proof = package(src);
+    let inferred = src.replace(
+        r"^ xs :
+    (\ (i : Nat) (ys : Vec A i) -> $ { 0 } = law A B step seed i ys m acc)",
+        "^ xs",
+    );
+    assert_ne!(inferred, src);
+    assert_eq!(proof, package(&inferred));
+    c.replay(&proof, claim.as_bytes()).unwrap();
+    let wrong = claim.replace("step b x", "b");
+    assert_eq!(
+        c.replay(&proof, wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+    for bad in [
+        src.replace("law A B step seed i ys m acc", "B"),
+        src.replace("order A B step seed k tail", "order A B step seed n xs"),
+        src.replace("order A B step seed k tail", "order A B step seed m acc"),
+        src.replace("tail (Nat.S m)", "tail m"),
+    ] {
+        assert_eq!(
+            c.check(bad.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+    }
+}
+
+#[test]
+fn a_proof_about_the_writer_checks_the_actual_order_of_the_requests() {
+    let mut c = vectors();
+    c.add_unit("revInto", REVERSE.as_bytes()).unwrap();
+    c.add_unit(
+        "order",
+        include_bytes!("../../book/src/examples/reverse-fold-proof.sigmal"),
+    )
+    .unwrap();
+    let src = include_str!("../../book/src/examples/reverse-print.sigmal");
+    let entry = sigmal::Export::new("run", 0)
+        .with_calls(&[("emitByte", 1)])
+        .unwrap();
+    let ir = |s: &str| entry.llvm_ir(&c.check(s.as_bytes()).unwrap()).unwrap();
+    let direct = src.replace("\n        write\n", "\n        reference\n");
+    assert_ne!(src, direct);
+    assert_eq!(ir(src), ir(&direct));
+    let dropped = src.replace("acc prefix", "acc empty");
+    let error = c.check(dropped.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(dropped[error.span].starts_with(".order"));
 }

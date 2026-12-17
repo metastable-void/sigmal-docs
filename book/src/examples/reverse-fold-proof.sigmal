@@ -1,0 +1,19 @@
+Nat = .std.core.Nat;
+Vec = .vector;
+Eq = \ (B : $ { 0 }) (x : B) (y : B) -> $ { 0 } = #{ Refl : Eq B x x; };
+
+law = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B) (seed : B)
+        (n : Nat) (xs : Vec A n) (m : Nat) (acc : Vec A m) -> $ { 0 } = {
+    flip = \ (x : A) (b : B) -> B = step b x;
+    Eq B (.left A B step _ (.revInto A n xs m acc) seed)
+         (.left A B step m acc (.right A B flip seed n xs))
+};
+
+order = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B) (seed : B)
+          (n : Nat) (xs : Vec A n) (m : Nat) (acc : Vec A m)
+          -> law A B step seed n xs m acc = ^ xs :
+    (\ (i : Nat) (ys : Vec A i) -> $ { 0 } = law A B step seed i ys m acc) {
+    Nil => Eq.Refl B (.left A B step m acc seed);
+    Cons(k, x, tail) => order A B step seed k tail (Nat.S m) (Vec.Cons A m x acc);
+};
+order

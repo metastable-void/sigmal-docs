@@ -61,6 +61,30 @@ sh compiler/run-guest.sh replay "$law" "$kernel" --unit "copy=$copy" < "$work/la
 sed 's/(copy A rest)/((make A).Empty)/' "$copy" > "$work/drop"
 reject 'proof claim differs' replay "$law" "$kernel" --unit "copy=$work/drop" < "$work/law"
 
+# The caller supplies the fold implementations again on replay.
+(
+    host=${2-}
+    set -- --unit "vector=$examples/vector-family.sigmal" --unit "revInto=$examples/vector-reverse.sigmal" \
+        --unit "left=$examples/fold-left.sigmal" --unit "right=$examples/fold-right.sigmal"
+    proof=$examples/reverse-fold-proof.sigmal
+    claim=$examples/reverse-fold-claim.sigmal
+    sh compiler/run-guest.sh prove "$kernel" "$@" < "$proof" > "$work/order"
+    if [ -n "$host" ]; then
+        "$host" prove "$@" < "$proof" > "$work/host"
+        cmp "$work/order" "$work/host"
+    fi
+    sh compiler/run-guest.sh replay "$claim" "$kernel" "$@" < "$work/order"
+    sed 's/step b x/b/' "$claim" > "$work/skip"
+    reject 'proof claim differs' replay "$work/skip" "$kernel" "$@" < "$work/order"
+
+    set -- "$@" --unit "order=$proof"
+    writer=$examples/reverse-print.sigmal
+    sh compiler/run-guest.sh check "$kernel" "$@" < "$writer"
+    sed 's/acc prefix/acc empty/' "$writer" > "$work/drop-prefix"
+    reject 'expression does not have the expected type' check "$kernel" "$@" < "$work/drop-prefix"
+)
+echo 'Replayed the reverse fold proof and rejected a writer that drops the prefix.'
+
 # Count attempted writes even when the handler refuses the next byte.
 greeting=$examples/greeting.sigmal
 writes=$examples/greeting-proof.sigmal

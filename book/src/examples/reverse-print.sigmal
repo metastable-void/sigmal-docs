@@ -1,0 +1,30 @@
+Nat = .std.core.Nat;
+Vec = .vector;
+Eq = \ (B : $ { 0 }) (x : B) (y : B) -> $ { 0 } = #{ Refl : Eq B x x; };
+&{ U32; wrapAdd; eqWord; } = .machine;
+nil = Vec.Nil U32;
+cons = Vec.Cons U32;
+
+Output = \ (R : $ { 0 }) -> $ { 0 } = &{
+    emitByte : U32 -> (U32 -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : U32 -> R) (io : Output R) -> R = {
+    send = \ (byte : U32) (next : R) -> R =
+        io.emitByte byte \ (written : U32) -> R = ^ eqWord written 1 {
+            True => next;
+            False => done 1;
+        };
+    empty = \ (next : R) -> R = next;
+    append = \ (prev : R -> R) (digit : U32) (next : R) -> R =
+        prev (send (wrapAdd 48 digit) next);
+    print = \ (n : Nat) (xs : Vec U32 n) (m : Nat) (acc : Vec U32 m) -> R -> R = {
+        flip = \ (x : U32) (b : R -> R) -> R -> R = append b x;
+        reference = .left U32 (R -> R) append _ (.revInto U32 n xs m acc) empty;
+        prefix = .right U32 (R -> R) flip empty n xs;
+        write = .left U32 (R -> R) append m acc prefix;
+        _proof : Eq (R -> R) reference write = .order U32 (R -> R) append empty n xs m acc;
+        write
+    };
+    print 2 (cons 1 2 (cons 0 4 nil)) 1 (cons 0 7 nil) (send 10 (done 42))
+}

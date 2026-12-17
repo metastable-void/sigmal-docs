@@ -230,9 +230,6 @@ impl Checker<'_> {
         }
         let arity = subject + 1;
         let trailing = &f.binders[arity..];
-        if !trailing.is_empty() && motive.is_some() {
-            return Ok(None);
-        }
         // A changing accumulator may itself be a type. Close the universe
         // of the entire product just as for an explicit function result.
         let mut level = f.level;
@@ -431,9 +428,9 @@ impl Checker<'_> {
                 .map(|item| (item, 0));
         };
 
-        // An ordinary match keeps the enclosing result fixed. A branch
-        // can fail before the first recursive call, even in a valid fold.
-        let original = match self.check_arms(&plan, None, None, &mut called) {
+        // Check an ordinary match at its written motive or fixed result
+        // before moving any arguments into the recursive answer.
+        let original = match self.check_arms(&plan, motive, None, &mut called) {
             Ok(item) => return Ok((item, 0)),
             Err(e) => e,
         };
@@ -444,8 +441,21 @@ impl Checker<'_> {
             return Err(original);
         }
 
-        // Only a call resolved to this definition justifies the inferred
-        // motive. A shadowing binder can have exactly the same spelling.
+        // The written motive describes the match with the accumulators in
+        // scope. Only abstract the declared result if it agrees there, while
+        // all indices, the subject and the accumulators are still arbitrary.
+        if let (Some(m), Some(ty)) = (motive, expected) {
+            let written = self.kernel.apply_motive(m, family.input, 0)?;
+            if !self.kernel.equal(written, ty, 0)? {
+                return Err(Diagnostic::new(
+                    expr.span.clone(),
+                    "match does not have the declared result type",
+                ));
+            }
+        }
+
+        // Only a call resolved to this definition justifies the fold.
+        // A shadowing binder can have exactly the same spelling.
         let mut recursive_call = false;
         match self.check_arms(&plan, Some(*inferred), Some(fold), &mut recursive_call) {
             // Preserve failures in dependencies and interrupted lookups
@@ -456,7 +466,8 @@ impl Checker<'_> {
             // Keep the ordinary diagnostic and identify the other failure
             // without copying a stack of nested alternative diagnostics.
             Err(e)
-                if e.unit == original.unit
+                if motive.is_none()
+                    && e.unit == original.unit
                     && !e.span.is_empty()
                     && e.span != original.span
                     && !original.message.contains('\n') =>

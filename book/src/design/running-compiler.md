@@ -1096,7 +1096,7 @@ sigmal_status status = sigmal_build_scalars_into(
     &request, NULL, (sigmal_bytes){ tags, sizeof tags }, delivery);
 ```
 
-The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 : U64 -> Float64`. Their binary32 counterparts are `toBits` and `fromBits`. The [C client](../examples/scalar-client.c) calls all four through separately compiled Sigmal exports on both targets. It checks the input and output directions independently. The prototype supports literal rounding, selection and bit-preserving calls. Floating-point arithmetic remains open.
+The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 : U64 -> Float64`. Their binary32 counterparts are `toBits` and `fromBits`. The [C client](../examples/scalar-client.c) calls all four through separately compiled Sigmal exports on both targets. It checks the input and output directions independently. The prototype supports literal rounding, selection and bit-preserving calls. The [binary32 addition dictionary](#adding-binary32-values-in-sigmal) implements arithmetic with integer operations. The machine interface has no floating-point arithmetic primitives.
 
 ## Folding a vector of runtime arguments
 
@@ -1145,6 +1145,58 @@ target/release/sigmalc ir append 2 \
     --unit left=book/src/examples/fold-left.sigmal \
     < book/src/examples/reverse-digits.sigmal
 ```
+
+### Proving the order of a reversed fold
+
+Start with input `[2, 4]`, accumulator `[7]` and seed `0`. If each step appends a decimal digit, folding the reversed result `[4, 2, 7]` gives 427. You can get the same answer without constructing that vector. Fold the input from the right to get 42, then fold the accumulator from the left starting at 42.
+
+This [proof](../examples/reverse-fold-proof.sigmal) works for any element type, result type, step and seed. The two folds take the arguments to the step in opposite orders, so `flip` exchanges them. No arithmetic laws are needed.
+
+```sigmal
+{{#include ../examples/reverse-fold-proof.sigmal}}
+```
+
+The annotation after `^ xs :` gives the claim at an arbitrary length `i` and vector `ys`, keeping the current `m` and `acc` in scope. The recursive answer for `tail` takes a new length and accumulator. In the `Cons` arm, the new accumulator starts with `x`. Its first left-fold step is precisely the last step of the right fold on the original input. This makes the recursive answer a proof of the required equality.
+
+The compiler can also infer the motive from the declared result. Removing the colon and the parenthesized function after `^ xs` gives the same proof bytes. The [independent claim](../examples/reverse-fold-claim.sigmal) uses the same three operations and contains no recursive proof.
+
+```sh
+ex=book/src/examples
+cli=target/release/sigmalc
+set -- --unit "vector=$ex/vector-family.sigmal" --unit "revInto=$ex/vector-reverse.sigmal" \
+    --unit "left=$ex/fold-left.sigmal" --unit "right=$ex/fold-right.sigmal"
+"$cli" prove "$@" < "$ex/reverse-fold-proof.sigmal" > order.cbor
+"$cli" replay "$ex/reverse-fold-claim.sigmal" "$@" < order.cbor
+```
+
+Try changing `step b x` to `b` in the claim. The function still has the right type, but it skips every input element. The original proof fails replay. Both [QEMU kernels](#checking-a-proof-across-boots) test this change on a fresh boot.
+
+### Printing the digits without reversing the vector
+
+The [writer](../examples/reverse-print.sigmal) uses the [same proof](#proving-the-order-of-a-reversed-fold) with a function as its accumulator. An accumulator of type `R -> R` describes what to print before continuing with a given `R`. The function `empty` returns its argument unchanged. Appending a digit asks the previous function to run first, then sends the ASCII byte for that digit. A failed write ends the program with status 1.
+
+```sigmal
+{{#include ../examples/reverse-print.sigmal}}
+```
+
+The type of `_proof` ties the function `write` to the reference implementation that reverses the vector first. The checker verifies the equality while both vectors and their lengths are still arbitrary. Replace `acc prefix` with `acc empty` and the program loses the digits from `xs`. It still produces an `R -> R`, but the proof no longer has the required type. For the two fixed vectors in this example, the compiler emits identical LLVM IR for `write` and `reference`.
+
+Build the [compiler kernel with the x86-64 backend](#booting-a-rust-kernel-in-qemu). Then run these commands from the repository root.
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh x86_64-exe run 0 --startup qemu-pvh --call-u32 emitByte/1 \
+    --unit "vector=$ex/vector-family.sigmal" --unit "revInto=$ex/vector-reverse.sigmal" \
+    --unit "left=$ex/fold-left.sigmal" --unit "right=$ex/fold-right.sigmal" \
+    --unit "order=$ex/reverse-fold-proof.sigmal" < "$ex/reverse-print.sigmal" > digits.elf
+status=0
+qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+    -nodefaults -nic none -display none -no-reboot -kernel digits.elf \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio || status=$?
+test "$status" -eq 85
+```
+
+The first guest compiles the program and sends the ELF image to the host. A fresh guest boots the image, prints `427` and a newline, and returns 42 through the [startup adapter](#running-one-program-on-linux-and-qemu). The proof covers the order of the requests. The guest test checks the bytes that reach the console.
 
 ### Inferring a starting offset
 
@@ -3170,6 +3222,8 @@ For each enabled target, the kernel compiles [a direct computation of 42](../exa
 
 The kernel checks the [vector reversal proof](#reversing-a-vector-onto-another-vector) and compares the linked bytes for the reversed and direct digit examples on each enabled target. It also [infers the starting offset](#inferring-a-starting-offset) after 4,096 steps and checks that it is `42`.
 
+With the x86-64 backend enabled, the guest builds the [digit writer](#printing-the-digits-without-reversing-the-vector) twice. The test runs one executable on Linux and boots the other in a fresh VM. Both must print `427` followed by a newline and return 42. The test also checks both executables byte for byte against the host compiler’s output.
+
 The kernel checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element), [recovers position 2,047 at bound 2,048](#checking-a-position-before-lookup) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
 The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-expression) for an unknown starting offset and for the two literal indices 4,096 and 4,097. It [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The caller supplies the last element of the first vector after the checker has built the rest. The kernel also [compares two function types](#checking-a-shared-function-type) built in 4,096 steps, [proves equality of two trees](#comparing-shared-records-by-key) of the same depth and [counts 4,096 requests](#resuming-a-match-after-a-reply) by applying the function in each request.
@@ -3319,7 +3373,7 @@ These limits describe this implementation. The [language specification](index.md
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
-| Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. With an inferred motive, [later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer. The resulting function type must live in a fixed universe. With an explicit motive, put the matched parameter last and return a function from each arm if needed. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
+| Recursion | A named function can match on a parameter and call itself on children, including those reached by [projections and applications](#recursing-through-fields-and-functions). The indices must be distinct parameters immediately before the matched value, in family order. Earlier parameters stay fixed. [Later parameters](#reversing-a-vector-onto-another-vector) become arguments of the recursive answer with either an inferred or [explicit motive](#proving-the-order-of-a-reversed-fold). The resulting function type must live in a fixed universe. A [decrease clause](#using-a-decrease-proof) supports computed arguments with an explicit proof. |
 | Keys | [Explicit lexical names](#computing-a-local-name), record and constructor labels, projections, selectors and patterns accept symbols computed from text, natural numbers, bytes and local sites. An arm can resolve an index variable to a concrete symbol. |
 | Resolver | A text-keyed table or a [storage callback](#reading-source-on-demand) that handles all four symbol constructors, aliases and dependency cycles. The built-in `.std.core` supplies `Acc`, `wfRec`, the [vector and result definitions](#looking-up-a-vector-element), [list operations](#converting-between-lists-and-vectors), [scalar constructors](#reading-the-scalars-of-a-text), [byte string operations](#reading-a-byte-string-as-a-vector) and [the thirteen prelude names](compile-units.md#which-names-a-prelude-version-exports). A direct reference to `.std.core` skips the arithmetic, conversion and low-bit libraries. Reading `.std.core.Nat` or `.std.core.prelude` can also skip the collection algorithms and recursion library. |
 | Strings | [Text, byte and C strings](core/source-literals.md#literal-contents) have distinct types. [`Text`](#reading-the-scalars-of-a-text) exposes `scalars` and `ByteString` exposes `octets`. Both have a `Wrap` constructor. A [`CString`](#reading-a-terminated-c-string) exposes `End` and `More`. The checker preserves raw line endings, rejects interior NULs in C strings and appends one terminator. |

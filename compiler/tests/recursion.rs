@@ -605,6 +605,51 @@ fn moving_a_parameter_into_the_answer_preserves_lexical_scope() {
 }
 
 #[test]
+fn a_written_motive_must_agree_before_generalizing_the_accumulator() {
+    let source = r"N = .std.core.Nat;
+        f = \ (n : N) (x : N) -> N = ^ n : (\ (_ : N) -> $ { 0 } = N) {
+            Zero => x;
+            S(k) => { next = f k; next (N.S x) };
+        };
+        f 4 99";
+    assert_eq!(nat(source), 103);
+    reject(&source.replace("f k;", "f n;"));
+    reject(&source.replace("= N) {", "= .std.core.Bool) {"));
+    reject(&source.replace("= N) {", "= N -> N) {"));
+    reject(&source.replace("(_ : N)", "(_ : .std.core.Bool)"));
+    let shadow = source.replace("S(k) => { next = f k", "S(x) => { next = f x");
+    assert_eq!(nat(&shadow), 1);
+
+    // A nonrecursive match still uses the written family, even if a
+    // locally bound function has the same name as the definition.
+    let ordinary = r"N = .std.core.Nat; B = .std.core.Bool;
+        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => B; };
+        f = \ (n : N) (x : N) -> Pick n = ^ n : Pick {
+            Zero => x;
+            S(k) => { f = \ (_ : N) -> B = B.True; f k };
+        };
+        f 0 17";
+    assert_eq!(nat(ordinary), 17);
+    reject(&ordinary.replace("^ n : Pick", "^ n"));
+}
+
+#[test]
+fn a_changing_accumulator_cannot_hide_a_captured_parent() {
+    let source = r"N = .std.core.Nat;
+        Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
+        f = \ (n : N) (x : N) -> Eq n n = ^ n : (\ (_ : N) -> $ { 0 } = Eq n n) {
+            Zero => Eq.Refl n;
+            S(k) => { _ = f k (N.S x); Eq.Refl n };
+        }; f";
+    assert_eq!(
+        Compiler::new().check(source.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let plain = source.replace("_ = f k (N.S x);", "");
+    Compiler::new().check(plain.as_bytes()).unwrap();
+}
+
+#[test]
 fn the_motive_level_includes_every_trailing_domain() {
     let valid = r"N = .std.core.Nat;
         f = \ (n : N) (A : $ { 0 }) (x : A) -> N = ^ n {
@@ -613,8 +658,12 @@ fn the_motive_level_includes_every_trailing_domain() {
         }; f 2 N 7";
     assert_eq!(nat(valid), 42);
     let varying = valid.replace("$ { 0 }", "$ { n }").replace("f 2 N 7", "f");
-    let e = Compiler::new().check(varying.as_bytes()).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unsupported);
+    for header in ["^ n", r"^ n : (\ (_ : N) -> $ { 0 } = N)"] {
+        let e = Compiler::new()
+            .check(varying.replace("^ n", header).as_bytes())
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Unsupported);
+    }
     // Removing the self-call leaves an ordinary match at the original type.
     Compiler::new()
         .check(varying.replace("f k N k", "k").as_bytes())
