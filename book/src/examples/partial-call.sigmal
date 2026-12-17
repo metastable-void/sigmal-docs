@@ -1,0 +1,15 @@
+&{ Nat; Bool; } = .std.core.prelude;
+&{ U32; wrapAdd; } = .machine;
+
+count = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S(k) => wrapAdd 1 (count k);
+};
+select = \ (a : Nat) (b : Nat) (first : Bool) -> U32 = ^ first {
+    True => count a;
+    False => count b;
+};
+
+left = select 2;
+either = left 340282366920938463463374607431768211455;
+wrapAdd (either Bool.True)

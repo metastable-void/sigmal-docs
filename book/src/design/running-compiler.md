@@ -1142,7 +1142,23 @@ The checker still checks the arguments from left to right. It substitutes each a
 
 Try replacing the `_` argument to `choose` with `Bool.False`. The selected branch now needs the full recursion and the checker reports its step limit. Pass `1` for that flag and the checker reports a type error at the argument. Both branches of `choose` must type-check in every case.
 
-A separate binding such as `partial = choose 340282366920938463463374607431768211455;` can still exhaust the budget. At that binding there is no flag to select a branch. The checker also has to compute any part of the result type needed to check the next argument.
+## Selecting a branch after partial application
+
+You can supply the flag after binding a partially applied function. In [this example](../examples/partial-call.sigmal), `select 2` fixes the first count. Applying `left` to the large number fixes the second. Only the last line decides which count to compute.
+
+```sigmal
+{{#include ../examples/partial-call.sigmal}}
+```
+
+After [building the 16 MiB kernel](#booting-the-compiler-without-a-c-runtime), pass the example to QEMU at boot.
+
+```sh
+sh compiler/run-guest.sh ir < book/src/examples/partial-call.sigmal
+```
+
+With `Bool.True`, the guest compiles a function that adds two to its input. Calling `apply(40)` gives `42`. With `Bool.False`, the checker tries to count to 2¹²⁸ − 1 and hits its step limit.
+
+The checker can postpone an arm of a nonrecursive match on the standard `Bool` when a numeral fills the arm’s only free variable. It still computes any part of the result type needed to check the next argument. If the flag comes from a runtime input, code generation needs both arms. For example, replace the large number with `41` and the last line with `\ (x : U32) -> U32 = either (.machine.eqWord x 0)`. The function returns `2` at zero and `41` elsewhere.
 
 ## Recursing through fields and functions
 
@@ -2594,7 +2610,7 @@ The guest checks the [header and payload function](#when-the-second-length-depen
 
 The image and log are in `target/minimal/x86_64-unknown-none/release/` by default. The kernel uses the same assembly startup as the [LLVM and LLD test](#booting-a-rust-kernel-in-qemu). Its Rust code uses `core`, `alloc` and an 8 MiB arena. The allocator keeps all allocations until the guest exits. A long-running host needs to reclaim that memory.
 
-The script boots the same image again and passes it a [function that adds two](../examples/inspected-field.sigmal). It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
+The script boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
 
 ## Supplying source at boot
 

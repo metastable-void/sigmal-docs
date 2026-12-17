@@ -123,6 +123,10 @@ fn curried_arguments_can_select_a_branch_before_recursing() {
     ] {
         assert_eq!(check(&format!("{f} {call}")).as_nat(), Some(0));
         assert_eq!(
+            check(&format!("{f} partial = choose {max}; partial Bool.True")).as_nat(),
+            Some(0)
+        );
+        assert_eq!(
             check(&format!("{f} choose 41 Bool.False")).as_nat(),
             Some(42)
         );
@@ -151,6 +155,62 @@ fn curried_arguments_can_select_a_branch_before_recursing() {
         run 42"
     );
     assert_eq!(check(&open).as_nat(), Some(42));
+}
+
+#[test]
+fn a_flag_can_arrive_after_two_separate_applications() {
+    let source = include_str!("../../book/src/examples/partial-call.sigmal");
+    let last = "wrapAdd (either Bool.True)";
+    let max = u128::MAX.to_string();
+    let small = source.replace(&max, "41");
+    let swapped = source
+        .replace("select 2", &format!("select {max}"))
+        .replace(&format!("left {max}"), "left 2")
+        .replace("Bool.True", "Bool.False");
+    let together = source.replace("left = select 2;\neither = left", "either = select 2");
+    let direct = check(".machine.wrapAdd 2").llvm_ir("apply", 1).unwrap();
+    for program in [source, &swapped, &together] {
+        assert_eq!(check(program).llvm_ir("apply", 1).unwrap(), direct);
+    }
+    error(&source.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
+    error(
+        &source.replace("count b", "count first"),
+        ErrorKind::Invalid,
+    );
+    assert_eq!(
+        check(&small.replace(last, "either Bool.False")).as_u32(),
+        Some(41)
+    );
+
+    // A consumer can select the inexpensive arm after a resolver boundary.
+    let mut c = Compiler::new();
+    c.add_unit("pick", source.replace(last, "either").as_bytes())
+        .unwrap();
+    let result = c.check(b"flag = .std.core.Bool.True; .pick flag").unwrap();
+    assert_eq!(result.as_u32(), Some(2));
+}
+
+#[test]
+fn comparing_or_emitting_an_open_choice_needs_both_delayed_values() {
+    let source = include_str!("../../book/src/examples/partial-call.sigmal");
+    let last = "wrapAdd (either Bool.True)";
+    let small = source.replace(&u128::MAX.to_string(), "41");
+    let proof = r"Eq = \ (x : Bool -> U32) (y : Bool -> U32) -> $ { 0 } = #{ Refl : Eq x x; };
+        direct = \ (flag : Bool) -> U32 = ^ flag { True => 2; False => 41; };
+        witness : Eq either direct = Eq.Refl either;
+        either Bool.True";
+    assert_eq!(check(&small.replace(last, proof)).as_u32(), Some(2));
+    let wrong = proof.replace("False => 41", "False => 42");
+    error(&small.replace(last, &wrong), ErrorKind::Invalid);
+    error(&source.replace(last, proof), ErrorKind::Limit);
+
+    let runtime = r"\ (x : U32) -> U32 = either (.machine.eqWord x 0)";
+    let ir = check(&small.replace(last, runtime))
+        .llvm_ir("apply", 1)
+        .unwrap();
+    assert!(ir.contains("i32 2, i32 41"));
+    let big = check(&source.replace(last, runtime));
+    assert_eq!(big.llvm_ir("apply", 1).unwrap_err().kind, ErrorKind::Limit);
 }
 
 #[test]

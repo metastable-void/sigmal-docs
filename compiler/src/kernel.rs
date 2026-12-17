@@ -884,10 +884,9 @@ impl Kernel {
         }
     }
 
-    // The subject and motive have already been rewritten. Defer just a
-    // variable replaced by open word arithmetic. It cannot expose a
-    // constructor or a function, so the free slots stay exact. A later
-    // concrete input can then select one path through a tree of calls.
+    // The subject and motive have already been rewritten. A later input
+    // can select one arm without evaluating the other. A suspension must
+    // report exactly the same free variables as the reduced arm.
     fn delay_arms(&mut self, elim: &mut Eliminator, map: &Substitution, d: usize) -> Result<bool> {
         if elim.family != BOOL || elim.recursive {
             return Ok(false);
@@ -895,7 +894,8 @@ impl Kernel {
         let [left, right] = &mut elim.arms[..] else {
             return Ok(false);
         };
-        if self.delayed(*left).is_some() || self.delayed(*right).is_some() {
+        let pending = self.delayed(*left).is_some() || self.delayed(*right).is_some();
+        if pending {
             // Never stack suspensions. Variable substitution can traverse
             // the application directly. A replacement by expression identity
             // must see the arm after its local binding has taken effect.
@@ -903,32 +903,57 @@ impl Kernel {
             if map.keys().any(|&key| !matches!(self.get(key), Node::Var)) {
                 *left = self.force_arm(*left, d)?;
                 *right = self.force_arm(*right, d)?;
+                return Ok(false);
             }
+        }
+        if left == right {
             return Ok(false);
         }
-        if left == right || map.len() != 1 {
-            return Ok(false);
-        }
-        let (&var, &x) = map.first_key_value().unwrap();
-        if !matches!(self.get(var), Node::Var)
-            || !matches!(self.get(x), Node::Binary(op, ..) if op.result() != BOOL)
-            || !(self.returns_choice(*left)? || self.returns_choice(*right)?)
+        // Open word arithmetic cannot expose a constructor or function.
+        if !pending
+            && map.len() == 1
+            && let Some((&var, &x)) = map.first_key_value()
+            && matches!(self.get(var), Node::Var)
+            && matches!(self.get(x), Node::Binary(op, ..) if op.result() != BOOL)
+            && (self.returns_choice(*left)? || self.returns_choice(*right)?)
         {
-            return Ok(false);
-        }
-        for arm in [left, right] {
-            if self.mentions(*arm, var)? {
-                let key = (*arm, var, x);
-                if let Some(&known) = self.delayed_arms.get(&key) {
-                    *arm = known;
-                } else {
-                    let f = self.put(Node::Lam { var, body: *arm })?;
-                    *arm = self.put(Node::App(f, x))?;
-                    self.delayed_arms.insert(key, *arm);
+            for arm in [left, right] {
+                if self.mentions(*arm, var)? {
+                    *arm = self.suspend_arm(*arm, var, x)?;
                 }
             }
+            return Ok(true);
         }
-        Ok(true)
+        // A numeral can start a recursor that discards other variables.
+        // Suspend only an arm whose sole free slot the numeral fills.
+        // The ordinary traversal skips that closed term while rewriting
+        // the other arm. A whole-expression replacement must still run.
+        for arm in [left, right] {
+            if let [var] = *self.free[*arm]
+                && var != *arm
+                && let Some(&n) = map.get(&var)
+                && matches!(self.get(n), Node::Natural(_))
+                && self.delayed(*arm).is_none()
+            {
+                self.spend(map.len())?;
+                if map.keys().any(|&key| !matches!(self.get(key), Node::Var)) {
+                    return Ok(false);
+                }
+                *arm = self.suspend_arm(*arm, var, n)?;
+            }
+        }
+        Ok(false)
+    }
+
+    fn suspend_arm(&mut self, body: Id, var: Id, arg: Id) -> Result<Id> {
+        let key = (body, var, arg);
+        if let Some(&known) = self.delayed_arms.get(&key) {
+            return Ok(known);
+        }
+        let f = self.put(Node::Lam { var, body })?;
+        let arm = self.put(Node::App(f, arg))?;
+        self.delayed_arms.insert(key, arm);
+        Ok(arm)
     }
 
     pub fn cases(&mut self, subject: Id, elim: Box<Eliminator>, depth: usize) -> Result<Id> {
@@ -2027,6 +2052,59 @@ mod tests {
         assert!(k.equal(selected, two, 0)?);
         let outer = k.replace(delayed, test, yes, 0)?;
         assert_eq!(k.replace(outer, inner, no, 0)?, one);
+        Ok(())
+    }
+
+    #[test]
+    fn a_natural_substitution_must_drop_an_erased_dependency_in_an_open_arm() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let n = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let flag = k.put(Node::Var)?;
+        let var = k.put(Node::Var)?;
+        let motive = k.put(Node::Lam { var, body: NAT })?;
+        let successor = k.put(Node::Lam { var, body: y })?;
+        let mut arms = alloc::vec![ZERO; 2];
+        arms[NAT_SUCCESSOR] = successor;
+        let inner = k.cases(
+            n,
+            Box::new(Eliminator {
+                family: NAT,
+                motive,
+                arms,
+                recursive: false,
+            }),
+            0,
+        )?;
+        let choose = |k: &mut Kernel, arm| {
+            let mut arms = alloc::vec![ZERO; 2];
+            arms[bool_index(true)] = arm;
+            k.cases(
+                flag,
+                Box::new(Eliminator {
+                    family: BOOL,
+                    motive,
+                    arms,
+                    recursive: false,
+                }),
+                0,
+            )
+        };
+        let outer = choose(&mut k, inner)?;
+        let zero = k.replace(outer, n, ZERO, 0)?;
+        assert_eq!(k.free_variables(zero)?, &[flag]);
+        let one = k.next(ZERO)?;
+        let other = k.replace(outer, n, one, 0)?;
+        assert!(k.mentions(other, y)?);
+        let yes = k.put(Node::Constructor(BOOL, bool_index(true)))?;
+        assert_eq!(k.replace(other, flag, yes, 0)?, y);
+
+        // Replacing S(n) itself takes precedence over replacing its argument.
+        let succ = k.next(n)?;
+        let outer = choose(&mut k, succ)?;
+        let both = BTreeMap::from([(n, ZERO), (succ, ZERO)]);
+        let changed = k.rewrite(outer, &both, 0)?;
+        assert_eq!(k.replace(changed, flag, yes, 0)?, ZERO);
         Ok(())
     }
 
