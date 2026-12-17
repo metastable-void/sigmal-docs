@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
 
+// Keep each operator with its operand so a type error still identifies
+// the exact prefix of the call that failed. Check arguments in source order.
+pub(super) fn split_call(mut e: &Expr) -> (&Expr, Vec<(&Expr, &Expr)>) {
+    let mut args = Vec::new();
+    while let Form::Apply(f, x) = &e.kind {
+        args.push((f.as_ref(), x.as_ref()));
+        e = f;
+    }
+    args.reverse();
+    (e, args)
+}
+
 pub(super) fn body_of(e: &Expr) -> &Expr {
     match &e.kind {
         Form::Lambda(_, _, body) => body,
@@ -85,6 +97,40 @@ impl Recursion {
 }
 
 impl Checker<'_> {
+    // The parser represents a product as nested arrows. Only its domains
+    // and final result need recursive source checks. Bind names left to
+    // right, then close each level over its own variable from right to left.
+    pub(super) fn product(&mut self, mut e: &Expr, env: &Env, d: usize) -> Result<Item> {
+        let mut scope = env.clone();
+        let mut binders = Vec::new();
+        while let Form::Pi(name, dom, result) = &e.kind {
+            if !binders.is_empty() {
+                self.source_step(d)?;
+            }
+            let (ty, level) = self.type_of(dom, &mut scope, d)?;
+            let value = scope.fresh_binder(self.kernel, ty)?;
+            if let Some(key) = self.binder(name, &mut scope, d)? {
+                scope.names.insert(key, Item { value, ty });
+            }
+            binders.push((value, ty, level));
+            e = result;
+        }
+        let (mut result, mut level) = self.type_of(e, &mut scope, d)?;
+        for (var, domain, a) in binders.into_iter().rev() {
+            let bound = self.kernel.bound(var, level)?;
+            level = self.kernel.max(a, bound)?;
+            result = self.kernel.put(Node::Pi {
+                var,
+                domain,
+                result,
+            })?;
+        }
+        Ok(Item {
+            value: result,
+            ty: self.kernel.put(Node::Sort(level))?,
+        })
+    }
+
     pub(super) fn lambda(
         &mut self,
         mut name: Option<&Symbol>,
@@ -167,12 +213,7 @@ impl Checker<'_> {
     ) -> Result<Item> {
         let call = &mut self.recursion[index];
         call.called = true;
-        let mut head = expr;
-        let mut args = Vec::new();
-        while let Form::Apply(f, arg) = &head.kind {
-            args.push(arg.as_ref());
-            head = f;
-        }
+        let (_, args) = split_call(expr);
         let Some(fixed) = call.fixed else {
             return Err(Diagnostic {
                 span: expr.span.clone(),
@@ -193,13 +234,12 @@ impl Checker<'_> {
         let checked = self.inferred_call(expr, env, expected, depth, Some(definition.marker))?;
         let (marker, values) = self.kernel.spine(checked.value)?;
         debug_assert_eq!(marker, definition.marker.value);
-        args.reverse();
         let (prefix, extra) = values.split_at(definition.binders.len());
         let mut supplied = BTreeMap::new();
         for (i, (&value, &(var, _))) in prefix.iter().zip(&definition.binders).enumerate() {
             if i < fixed && !self.kernel.equal(value, var, 0)? {
                 return Err(Diagnostic::new(
-                    args[i].span.clone(),
+                    args[i].1.span.clone(),
                     "recursive call changes a fixed argument",
                 ));
             }
@@ -227,7 +267,7 @@ impl Checker<'_> {
             });
         }
         Err(Diagnostic::new(
-            args[prefix.len() - 1].span.clone(),
+            args[prefix.len() - 1].1.span.clone(),
             "recursive argument must select a child of this constructor",
         ))
     }

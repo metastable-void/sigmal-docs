@@ -373,6 +373,42 @@ fn branch_checking_precedes_selection() {
 }
 
 #[test]
+fn flat_arguments_and_parameters_share_one_source_frame() {
+    let params = (0..48).map(|i| format!("(x{i} : A) ")).collect::<String>();
+    let definition = format!(
+        r"N = .std.core.Nat;
+          last = \ (A : $ {{ 0 }}) {params} -> A = x47;
+          f : \ (A : $ {{ 0 }}) -> {}A = last;",
+        "A -> ".repeat(48)
+    );
+    let args = "1 ".repeat(47);
+    for ty in ["N", "_"] {
+        assert_eq!(
+            check(&format!("{definition} f {ty} {args}42")).as_nat(),
+            Some(42)
+        );
+        rejects(&format!("{definition} f {ty} {args}N"));
+    }
+    let bad = format!("{definition} f N {args}42");
+    let extra = format!("{bad} 0");
+    let err = Compiler::new().check(extra.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert_eq!(&extra[err.span], &bad[definition.len() + 1..]);
+}
+
+#[test]
+fn arguments_nested_inside_one_another_still_consume_source_depth() {
+    let nested = format!(
+        r"N = .std.core.Nat; id = \ (x : N) -> N = x; {}42{}",
+        "id (".repeat(36),
+        ")".repeat(36)
+    );
+    let e = Compiler::new().check(nested.as_bytes()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Limit);
+    assert!(e.message.contains("source checking depth"));
+}
+
+#[test]
 fn deeply_nested_imports_share_the_source_depth_limit() {
     let mut c = Compiler::new();
     for i in 0..12 {

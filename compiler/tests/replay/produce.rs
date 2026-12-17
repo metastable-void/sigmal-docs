@@ -176,6 +176,25 @@ fn captures_include_type_dependencies_and_exclude_shadowing_names() {
 }
 
 #[test]
+fn a_long_chain_of_captured_types_replays_against_a_written_product() {
+    let mut params = String::from("(A : $ { 0 })");
+    let mut args = String::from("A");
+    let mut ty = String::from("A");
+    for i in 0..12 {
+        params.push_str(&format!(" (x{i} : {ty}) (P{i} : {ty} -> $ {{ 0 }})"));
+        args.push_str(&format!(" x{i} P{i}"));
+        ty = format!("P{i} x{i}");
+    }
+    let header = format!(r"\ {params} -> $ {{ 0 }} = ");
+    let outer = format!(r"\ {params} (v : {ty}) -> ");
+    let local = format!(
+        "make = {header}{{ T = #{{ Pack(x : {ty}); }}; T }}; {outer}make {args} = (make {args}).Pack v"
+    );
+    let claim = format!("Box = {header}#{{ Pack(x : {ty}); }}; {outer}Box {args}");
+    round_trip(&local, &claim);
+}
+
+#[test]
 fn captured_parameters_precede_an_index_and_reach_the_constructor() {
     round_trip(
         r"make = \ (A : $ { 0 }) (x : A) -> (A -> $ { 0 }) = {

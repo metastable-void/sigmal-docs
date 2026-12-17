@@ -372,36 +372,11 @@ impl<'a> Checker<'a> {
             }
             Form::Lambda(..) => self.lambda(binding, e, env, d),
             Form::Decrease(..) => unreachable!("only a lambda body can have a decrease clause"),
-            Form::Pi(name, dom, result) => {
-                let (domain, a) = self.type_of(dom, env, d)?;
-                let mut scope = env.clone();
-                let var = scope.fresh_binder(self.kernel, domain)?;
-                if let Some(key) = name {
-                    let name = self.key(key, &mut scope, d)?;
-                    scope.names.insert(
-                        name,
-                        Item {
-                            value: var,
-                            ty: domain,
-                        },
-                    );
-                }
-                let (result, b) = self.type_of(result, &mut scope, d)?;
-                let bound = self.kernel.bound(var, b)?;
-                let level = self.kernel.max(a, bound)?;
-                Ok(Item {
-                    value: self.kernel.put(Node::Pi {
-                        var,
-                        domain,
-                        result,
-                    })?,
-                    ty: self.kernel.put(Node::Sort(level))?,
-                })
-            }
+            Form::Pi(..) => self.product(e, env, d),
             Form::Apply(..) if !self.recursion.is_empty() || inference::has_hole(e) => {
                 self.inferred_call(e, env, expected, d, None)
             }
-            Form::Apply(operator, operand) => self.application(operator, operand, env, d, false),
+            Form::Apply(..) => self.application(e, env, d, false),
             Form::Project(base, key) => {
                 if let Identity::Text(name) = &key.name
                     && let Form::Project(root, core) = &base.kind
@@ -509,42 +484,38 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn application(
-        &mut self,
-        operator: &Expr,
-        operand: &Expr,
-        env: &mut Env,
-        d: usize,
-        preview: bool,
-    ) -> Result<Item> {
-        let f = if preview {
-            self.hint(operator, env, None, d)?
-        } else {
-            self.term(operator, env, None, d)?
-        };
-        let Node::Pi {
-            var,
-            domain,
-            result,
-        } = *self.kernel.get(f.ty)
-        else {
-            return Err(Diagnostic::new(
-                operator.span.clone(),
-                "expected a function",
-            ));
-        };
-        // A constant function can tell us a later field's value while its
-        // argument waits for a type. The normal pass still checks the argument.
-        if preview && let Node::Lam { var: binder, body } = *self.kernel.get(f.value) {
-            let fresh = self.kernel.put(Node::Var)?;
-            let ty = self.kernel.replace(result, var, fresh, 0)?;
-            let value = self.kernel.replace(body, binder, fresh, 0)?;
-            if self.kernel.equal(ty, result, 0)? && self.kernel.equal(value, body, 0)? {
-                return Ok(Item { value, ty });
+    fn application(&mut self, e: &Expr, env: &mut Env, d: usize, preview: bool) -> Result<Item> {
+        let (head, args) = functions::split_call(e);
+        // The caller already charged the outermost application.
+        self.kernel.spend(args.len() - 1)?;
+        let mut f = self.term(head, env, None, d)?;
+        for (operator, operand) in args {
+            let Node::Pi {
+                var,
+                domain,
+                result,
+            } = *self.kernel.get(f.ty)
+            else {
+                return Err(Diagnostic::new(
+                    operator.span.clone(),
+                    "expected a function",
+                ));
+            };
+            // A constant function can tell us a later field's value while its
+            // argument waits for a type. The normal pass still checks the argument.
+            if preview && let Node::Lam { var: binder, body } = *self.kernel.get(f.value) {
+                let fresh = self.kernel.put(Node::Var)?;
+                let ty = self.kernel.replace(result, var, fresh, 0)?;
+                let value = self.kernel.replace(body, binder, fresh, 0)?;
+                if self.kernel.equal(ty, result, 0)? && self.kernel.equal(value, body, 0)? {
+                    f = Item { value, ty };
+                    continue;
+                }
             }
+            let x = self.argument(operand, env, domain, d)?.value;
+            f = self.apply_argument(f.value, var, result, x)?;
         }
-        let x = self.argument(operand, env, domain, d)?.value;
-        self.apply_argument(f.value, var, result, x)
+        Ok(f)
     }
 
     fn apply_argument(&mut self, f: Id, var: Id, result: Id, arg: Id) -> Result<Item> {
@@ -567,11 +538,11 @@ impl<'a> Checker<'a> {
         expected: Option<Id>,
         depth: usize,
     ) -> Result<Item> {
-        let Form::Apply(operator, operand) = &e.kind else {
+        if !matches!(e.kind, Form::Apply(..)) {
             return self.term(e, env, expected, depth);
-        };
+        }
         self.kernel.step(depth)?;
-        self.application(operator, operand, env, depth + 1, true)
+        self.application(e, env, depth + 1, true)
     }
 
     fn field_key(

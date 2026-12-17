@@ -163,12 +163,8 @@ impl<'a> Call<'a> {
         expected: Option<Id>,
         recursive_head: Option<Item>,
     ) -> Result<Item> {
-        let mut head = expr;
-        let mut args = Vec::new();
-        while let Form::Apply(f, x) = &head.kind {
-            args.push(x.as_ref());
-            head = f;
-        }
+        let (head, args) = functions::split_call(expr);
+        c.kernel.spend(args.len() - 1)?;
         // Resolve an injected call head once. Only a reference to the actual
         // recursive binding can stand for the answer on a smaller argument.
         let mut f = if let Some(marker) = recursive_head {
@@ -176,16 +172,16 @@ impl<'a> Call<'a> {
         } else if !c.recursion.is_empty()
             && let Form::Var(key) = &head.kind
         {
-            c.source_step(d + args.len() - 1)?;
-            let item = c.lexical(key, env, d + args.len())?;
+            c.source_step(d)?;
+            let item = c.lexical(key, env, d + 1)?;
             if let Some(index) = c.recursive_marker(item) {
                 return c.recursive_call(index, expr, env, expected, d);
             }
             item
         } else {
-            c.term(head, env, None, d + args.len() - 1)?
+            c.term(head, env, None, d)?
         };
-        for (i, x) in args.into_iter().enumerate().rev() {
+        for (_, x) in args {
             let Node::Pi {
                 var,
                 domain,
@@ -196,12 +192,12 @@ impl<'a> Call<'a> {
             };
             let supplied = match &x.kind {
                 Form::Hole => None,
-                _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d + i)?),
+                _ if !self.open(c.kernel, domain)? => Some(c.term(x, env, Some(domain), d)?),
                 Form::Number(_) | Form::Record(_) => None,
                 Form::Apply(..) if has_hole(x) => {
-                    Some(self.collect(c, x, env, d + i + 1, None, None)?)
+                    Some(self.collect(c, x, env, d + 1, None, None)?)
                 }
-                _ => Some(c.term(x, env, None, d + i)?),
+                _ => Some(c.term(x, env, None, d)?),
             };
             let value = if let Some(item) = supplied
                 && c.kernel.equal(item.ty, domain, 0)?
