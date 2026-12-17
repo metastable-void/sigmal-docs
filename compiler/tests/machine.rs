@@ -147,6 +147,47 @@ fn a_branch_local_reply_can_feed_the_last_fold_or_store() {
     }
 }
 
+#[test]
+fn nested_folds_pass_replies_from_the_loop_exits_and_stores_return_unit() {
+    let source = br"&{ U8; U32; eqWord; wrapAdd; widen; } = .machine;
+        Unit = .std.core.Unit;
+        \ (R : $ { 0 }) (done : U32 -> R) (io : &{
+            scan : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R;
+            put : U32 -> U8 -> (Unit -> R) -> R;
+        }) (x : U32) -> R = {
+            add = \ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b);
+            finish = \ (v : U32) -> R = {
+                after = \ (_ : Unit) -> R = done v;
+                ^ eqWord v 0 {
+                    True => io.put 0 1 after;
+                    False => ^ eqWord v 1 {
+                        True => io.put 0 2 after;
+                        False => io.put 0 3 after;
+                    };
+                }
+            };
+            ^ eqWord x 0 {
+                True => io.scan 0 0 add 0 finish;
+                False => ^ eqWord x 1 {
+                    True => io.scan 0 1 add 0 finish;
+                    False => io.scan 0 2 add 0 finish;
+                };
+            }
+        }";
+    let unit = Compiler::new().check(source).unwrap();
+    let entry = Export::new("count", 1)
+        .with_operations(&[("scan", FoldU8), ("put", StoreU8)])
+        .unwrap();
+    let ir = entry.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("phi i32 [ %acc0, %done0 ], [ %acc1, %done1 ], [ %acc2, %done2 ]"));
+    assert_eq!(ir.matches("store i8").count(), 3);
+    assert_eq!(ir.matches("ret i32").count(), 1);
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        entry.object(&unit, target).unwrap();
+    }
+}
+
 const VISIT: &str = include_str!("../../book/src/examples/visit-byte.sigmal");
 
 #[test]
@@ -331,6 +372,37 @@ fn one_ignored_parameter_can_accept_different_reply_types() {
     assert!(ir.contains("load i8"));
     assert!(ir.contains("call i32 %ptr1(ptr %ptr2)"));
     assert!(!ir.contains("phi "));
+}
+
+#[test]
+fn pending_branches_keep_bytes_and_words_separate() {
+    let source = br"&{ U8; U32; eqWord; } = .machine;
+        \ (R : $ { 0 }) (done : U32 -> R) (ops : &{
+            read : (U32 -> R) -> R;
+            load : U32 -> (U8 -> R) -> R;
+        }) (x : U32) -> R = {
+            ignore = \ (A : $ { 0 }) (_ : A) -> R = done 7;
+            ^ eqWord x 0 {
+                True => ops.read (ignore U32);
+                False => ^ eqWord x 1 {
+                    True => ops.load 0 (ignore U8);
+                    False => ops.load 1 (ignore U8);
+                };
+            }
+        }";
+    let unit = Compiler::new().check(source).unwrap();
+    let entry = Export::new("probe", 1)
+        .with_operations(&[("load", LoadU8), ("read", CallbackU32(0))])
+        .unwrap();
+    let ir = entry.llvm_ir(&unit).unwrap();
+    assert_eq!(ir.matches("ret i32 7").count(), 2);
+    assert_eq!(ir.matches("load i8").count(), 2);
+    assert_eq!(ir.matches("phi i8").count(), 1);
+    assert!(!ir.contains("phi i32"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        entry.object(&unit, target).unwrap();
+    }
 }
 
 const BITS: &[u8] = include_bytes!("../../book/src/examples/word-shifts.sigmal");

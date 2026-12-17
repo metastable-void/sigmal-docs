@@ -10,4 +10,4 @@ run = \ (resetValue : U32) -> U32 -> Run = .countdown Run Totals.End (&{
 Eq = \ (x : Totals) (y : Totals) -> $ { 0 } = #{ Refl : Eq x x; };
 reset = \ (v : U32) -> Eq (run v 69 0 0) (Totals.End v 1 46) = Eq.Refl (run v 69 0 0);
 zero = \ (v : U32) -> Eq (run v 72 0 0) (Totals.End 0 0 48) = Eq.Refl (run v 72 0 0);
-&{ reset = reset; zero = zero; }
+&{ Totals = Totals; run = run; Eq = Eq; reset = reset; zero = zero; }

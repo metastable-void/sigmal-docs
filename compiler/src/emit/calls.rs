@@ -183,6 +183,46 @@ enum Reply {
     Unit,
 }
 
+impl Reply {
+    fn ty(&self) -> Id {
+        match self {
+            Self::Unit => UNIT_TYPE,
+            Self::Scalar(ty, _) => *ty,
+        }
+    }
+}
+
+// Each incoming edge names the block in which the request finished.
+// Only decisions common to all predecessors still hold at the join.
+struct Pending {
+    label: usize,
+    scope: Scope,
+    incoming: Vec<(String, Reply)>,
+}
+
+impl Pending {
+    fn add(
+        &mut self,
+        k: &mut Kernel,
+        path: &[Assumption],
+        mut scope: Scope,
+        block: String,
+        reply: Reply,
+    ) -> Result<()> {
+        while self.scope != scope {
+            k.step(0)?;
+            // A decision is always younger than its parent.
+            if self.scope > scope {
+                self.scope = path[self.scope.unwrap()].parent;
+            } else {
+                scope = path[scope.unwrap()].parent;
+            }
+        }
+        self.incoming.push((block, reply));
+        Ok(())
+    }
+}
+
 struct Request<'a> {
     name: &'a str,
     binding: Binding,
@@ -363,6 +403,35 @@ impl Body<'_> {
         k.apply(continuation, value, 0)
     }
 
+    fn merge(
+        &mut self,
+        k: &mut Kernel,
+        name: String,
+        mut incoming: Vec<(String, Reply)>,
+    ) -> Result<Reply> {
+        k.spend(incoming.len())?;
+        let ty = incoming[0].1.ty();
+        if incoming.iter().any(|(_, reply)| reply.ty() != ty) {
+            return Err(Diagnostic::unsupported("inconsistent operation results"));
+        }
+        if incoming.len() == 1 || ty == UNIT_TYPE {
+            return Ok(incoming.pop().unwrap().1);
+        }
+        let width = if ty == U8 { "i8" } else { "i32" };
+        write!(self.ir, "  {name} = phi {width} ").unwrap();
+        for (i, (block, reply)) in incoming.into_iter().enumerate() {
+            let Reply::Scalar(_, value) = reply else {
+                unreachable!()
+            };
+            if i > 0 {
+                self.ir.push_str(", ");
+            }
+            write!(self.ir, "[ {value}, %{block} ]").unwrap();
+        }
+        self.ir.push('\n');
+        Ok(Reply::Scalar(ty, name))
+    }
+
     fn charge_output(&mut self, k: &mut Kernel) -> Result<()> {
         k.spend(self.ir.len() - self.charged)?;
         self.charged = self.ir.len();
@@ -423,21 +492,7 @@ impl Body<'_> {
         if join.shared_request {
             return Ok(Some(join.next));
         }
-        let reply = match (a, b) {
-            (Reply::Unit, Reply::Unit) => Reply::Unit,
-            (Reply::Scalar(ty, a), Reply::Scalar(t, b)) if ty == t => {
-                let value = format!("%result{n}");
-                let width = if ty == U8 { "i8" } else { "i32" };
-                writeln!(
-                    self.ir,
-                    "  {value} = phi {width} [ {a}, %{a_exit} ], [ {b}, %{b_exit} ]"
-                )
-                .unwrap();
-                Reply::Scalar(ty, value)
-            }
-            // Defend against a future mismatch between issue and reply_type.
-            _ => return Err(Diagnostic::unsupported("inconsistent operation results")),
-        };
+        let reply = self.merge(k, format!("%result{n}"), vec![(a_exit, a), (b_exit, b)])?;
         self.resume(k, join.next, reply).map(Some)
     }
 
@@ -452,10 +507,23 @@ impl Body<'_> {
         let mut path = Vec::new();
         let mut work = vec![(None, entry)];
         self.charged = self.ir.len();
-        while let Some((scope, mut action)) = work.pop() {
-            if let Some(block) = scope {
-                self.label(format!("b{block}"));
-            }
+        let mut pending = BTreeMap::<(Id, Id), Pending>::new();
+        loop {
+            let (scope, mut action) = if let Some((scope, action)) = work.pop() {
+                if let Some(block) = scope {
+                    self.label(format!("b{block}"));
+                }
+                (scope, action)
+            } else if let Some(((continuation, _), block)) = pending.pop_last() {
+                // Finish all open branches first. An older lambda can only
+                // reach older subterms or fresh ones after substitution, so
+                // resume the newest pending lambda first.
+                self.label(format!("resume{}", block.label));
+                let reply = self.merge(k, format!("%value{}", block.label), block.incoming)?;
+                (block.scope, self.resume(k, continuation, reply)?)
+            } else {
+                break;
+            };
             loop {
                 // Distinct continuations and selected folds can duplicate
                 // code. Charge for expansion as well as kernel work.
@@ -501,6 +569,21 @@ impl Body<'_> {
                         if let Some(op) = request(imports, head, args)? {
                             let continuation = op.continuation;
                             let reply = self.issue(k, op)?;
+                            if (!work.is_empty() || !pending.is_empty())
+                                && matches!(k.get(continuation), Node::Lam { .. })
+                            {
+                                // The same erased lambda may accept distinct reply types.
+                                let block = pending
+                                    .entry((continuation, reply.ty()))
+                                    .or_insert_with(|| Pending {
+                                        label: self.calls,
+                                        scope,
+                                        incoming: Vec::new(),
+                                    });
+                                block.add(k, &path, scope, self.block.clone(), reply)?;
+                                writeln!(self.ir, "  br label %resume{}", block.label).unwrap();
+                                break;
+                            }
                             action = self.resume(k, continuation, reply)?;
                             continue;
                         }
@@ -521,7 +604,11 @@ impl Body<'_> {
                 let condition = self.scalar(k, test, BOOL)?;
                 let yes = choice.reduce(k, action, true)?;
                 let no = choice.reduce(k, action, false)?;
+                // A local join must not consume a continuation another
+                // open path could reach. Let the pending blocks join it.
                 if !imports.is_empty()
+                    && work.is_empty()
+                    && pending.is_empty()
                     && let Some(joined) = self.shared(k, imports, &condition, yes, no)?
                 {
                     action = joined;

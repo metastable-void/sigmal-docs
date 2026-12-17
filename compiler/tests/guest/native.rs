@@ -158,7 +158,7 @@ unsafe extern "C" fn consume(position: *mut u32) -> u32 {
     }
 }
 
-pub unsafe fn countdown(elf: &[u8]) {
+pub unsafe fn countdown(elf: &[u8], bounded: bool) {
     type Next = unsafe extern "C" fn(*mut u32) -> u32;
     type Mix = unsafe extern "C" fn(*mut u32, u32, u32) -> u32;
     type Run = unsafe extern "C" fn(Next, *mut u32, Mix, *mut u32, u32) -> u32;
@@ -171,22 +171,32 @@ pub unsafe fn countdown(elf: &[u8]) {
         x.wrapping_sub(y)
     }
 
-    let run: Run = unsafe { transmute(runtime::install(21, code(elf, b"countdown\0"))) };
+    let (slot, name): (_, &[u8]) = if bounded {
+        (22, b"saturatingCountdown\0")
+    } else {
+        (21, b"countdown\0")
+    };
+    let run: Run = unsafe { transmute(runtime::install(slot, code(elf, name))) };
     for start in 0..256u32 {
         let mut resets = 0;
         let mut subtractions = 0;
         let result = unsafe { run(next, &mut resets, mix, &mut subtractions, start) };
         let mut n = start;
         let mut zeros = 0;
+        let mut calls = 0;
         for _ in 0..24 {
             if n == 0 {
                 n = 7;
                 zeros += 1;
+            } else if bounded {
+                calls += if n == 1 { 1 } else { 2 };
+                n = n.saturating_sub(3);
             } else {
+                calls += 2;
                 n = n.wrapping_sub(3);
             }
         }
-        assert_eq!((result, resets, subtractions), (n, zeros, 2 * (24 - zeros)));
+        assert_eq!((result, resets, subtractions), (n, zeros, calls));
     }
 }
 

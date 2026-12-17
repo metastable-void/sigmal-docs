@@ -140,6 +140,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=cstwasm,path=$work/guest-terminated.wasm" -device isa-debugcon,iobase=0x565,chardev=cstwasm \
     -chardev "file,id=countelf,path=$work/guest-countdown.so" -device isa-debugcon,iobase=0x566,chardev=countelf \
     -chardev "file,id=countwasm,path=$work/guest-countdown.wasm" -device isa-debugcon,iobase=0x567,chardev=countwasm \
+    -chardev "file,id=boundelf,path=$work/guest-bounded.so" -device isa-debugcon,iobase=0x568,chardev=boundelf \
+    -chardev "file,id=boundwasm,path=$work/guest-bounded.wasm" -device isa-debugcon,iobase=0x569,chardev=boundwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
@@ -157,7 +159,7 @@ grep -Fxq 'Rust and C checked a pinned proof import and refused changed bytes' "
 grep -Fxq 'Text scalars checked and chooseByte matched' "$work/log"
 grep -Fxq 'Verified position 2047 at bound 2048' "$work/log"
 grep -Fxq 'Bounded vector lookup proved and both positions checked' "$work/log"
-grep -Fxq 'Countdown proved both call counts for every reset value' "$work/log"
+grep -Fxq 'Both countdowns proved call counts for every reset value' "$work/log"
 grep -Fxq 'Typed stack proofs and addTwo checked' "$work/log"
 grep -Fxq 'Open and literal indices checked by predecessor and distance' "$work/log"
 grep -Fxq 'Entry proofs checked and repeated-index reader returned 42' "$work/log"
@@ -173,7 +175,7 @@ save_kernel() {
 }
 
 if [ "$selected" != wasm32 ]; then
-    grep -Fxq 'Native countdown matched both callback counts for 256 inputs' "$work/log"
+    grep -Fxq 'Both countdowns matched callback counts for 256 inputs' "$work/log"
     grep -Fxq 'Native satAddI8 matched Rust for all 65536 pairs' "$work/log"
     grep -Fxq 'Native addPair folded every byte pair at three starting sums' "$work/log"
     grep -Fxq 'Native satAdd8 matched Rust for all 65536 pairs' "$work/log"

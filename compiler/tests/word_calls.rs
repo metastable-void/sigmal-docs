@@ -188,7 +188,72 @@ fn a_common_continuation_is_emitted_once() {
         )
         .replace("eqWord;", "eqWord; wrapAdd;");
     let unit = Compiler::new().check(distinct.as_bytes()).unwrap();
-    assert_eq!(binding.llvm_ir(&unit).unwrap_err().kind, ErrorKind::Limit);
+    let ir = binding.llvm_ir(&unit).unwrap();
+    // Two different ways to enter a step can rejoin at a later request.
+    assert!(ir.contains("add i32"));
+    assert!(ir.matches("call i32").count() <= 4 * 24);
+    let mut limited = Compiler::new();
+    limited.limits.steps = ir.len();
+    let checked = limited.check(distinct.as_bytes()).unwrap();
+    assert_eq!(
+        binding.llvm_ir(&checked).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
+
+#[test]
+fn nested_decisions_keep_only_the_assumptions_shared_by_all_paths() {
+    let body = r"{
+        k = \ (n : U32) -> R = ^ eqWord x 99 {
+            True => done 101;
+            False => ^ eqWord x 0 {
+                True => ops.read done;
+                False => ops.mix n x done;
+            };
+        };
+        ^ eqWord x 99 {
+            True => done 99;
+            False => ^ eqWord x 0 {
+                True => ops.read k;
+                False => ^ eqWord x 1 {
+                    True => ops.mix x 1 k;
+                    False => ops.mix x 2 k;
+                };
+            };
+        }
+    }";
+    let binding = Export::new("probe", 1).with_calls(&PAIR).unwrap();
+    let unit = Compiler::new()
+        .check(format!("{PREFIX}{body}").as_bytes())
+        .unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    // All three paths exclude 99. Only one of them knows that x is zero.
+    assert_eq!(ir.matches("icmp eq i32 %arg0, 99").count(), 1);
+    assert!(!ir.contains("ret i32 101"));
+    let (_, tail) = ir.split_once(" = phi i32 ").unwrap();
+    assert_eq!(tail.lines().next().unwrap().matches("[ ").count(), 3);
+    assert!(tail.contains("icmp eq i32 %arg0, 0"));
+    assert!(tail.contains("call i32 @read("));
+    assert!(tail.contains("call i32 @mix("));
+}
+
+#[test]
+fn nested_steps_can_skip_the_second_request() {
+    let source = include_str!("../../book/src/examples/saturating-countdown.sigmal");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let binding = Export::new("countdown", 1)
+        .with_calls(&[("nextWord", 0), ("mix", 2)])
+        .unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert_eq!(ir.matches("br i1").count(), 3 * 24);
+    assert!(
+        ir.lines()
+            .any(|l| l.contains("phi i32") && l.matches("[ ").count() == 4)
+    );
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        binding.object(&unit, target).unwrap();
+    }
 }
 
 #[test]

@@ -7,6 +7,7 @@ check_machine() (
     machine_entry() {
         case $2 in
             ram) "$cli" "$1" store_delta 0 --load-u8 load --store-u8 store < "$examples/store-delta.sigmal" ;;
+            bounded) "$cli" "$1" saturatingCountdown 1 --callback-u32 nextWord/0 --callback-u32 mix/2 < "$examples/saturating-countdown.sigmal" ;;
             countdown) "$cli" "$1" countdown 1 --callback-u32 nextWord/0 --callback-u32 mix/2 < "$examples/countdown.sigmal" ;;
             device) "$cli" "$1" read_second 0 --callback-u32 read/0 < "$examples/read-second.sigmal" ;;
             join) "$cli" "$1" joinBlock 2 --unit "vector=$examples/vector-family.sigmal" \
@@ -22,7 +23,7 @@ check_machine() (
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts crc update patch join digest index choice terminated countdown; do
+    for module in ram device reader shifts crc update patch join digest index choice terminated countdown bounded; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -31,15 +32,16 @@ check_machine() (
         fi
     done
 
-    # Check the argument and order of every request, including the second
-    # subtraction in nonzero steps. Both callbacks share one state pointer.
-    "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/${prefix}countdown.so" -o "$work/countdown" <<'EOF'
+    # Check each request before updating the state shared by both callbacks.
+    "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/${prefix}countdown.so" \
+        "$work/${prefix}bounded.so" -o "$work/countdown" <<'EOF'
 #include <stdint.h>
 #include <assert.h>
-struct state { uint32_t n, steps, pending; };
+struct state { uint32_t n, steps, pending, bounded; };
 typedef uint32_t (*next_fn)(struct state *);
 typedef uint32_t (*mix_fn)(struct state *, uint32_t, uint32_t);
 extern uint32_t countdown(next_fn, struct state *, mix_fn, struct state *, uint32_t);
+extern uint32_t saturatingCountdown(next_fn, struct state *, mix_fn, struct state *, uint32_t);
 static uint32_t next_word(struct state *s) {
     assert(!s->n && !s->pending);
     ++s->steps;
@@ -47,15 +49,21 @@ static uint32_t next_word(struct state *s) {
 }
 static uint32_t mix(struct state *s, uint32_t v, uint32_t sub) {
     assert(v == s->n && (v || s->pending));
-    assert(sub == (s->pending ? 2u : 1u));
-    s->steps += s->pending;
-    s->pending ^= 1;
-    return s->n -= sub;
+    uint32_t expected = s->pending ? 2u : 1u;
+    if (s->bounded && v < expected) expected = v;
+    assert(sub == expected);
+    s->n -= sub;
+    s->pending = !s->pending && !(s->bounded && !s->n);
+    if (!s->pending) ++s->steps;
+    return s->n;
 }
 int main(void) {
     for (uint32_t x = 0; x < 256; ++x) {
-        struct state s = {x, 0, 0};
+        struct state s = {x, 0, 0, 0};
         uint32_t result = countdown(next_word, &s, mix, &s, x);
+        assert(s.steps == 24 && !s.pending && s.n == result);
+        s = (struct state){x, 0, 0, 1};
+        result = saturatingCountdown(next_word, &s, mix, &s, x);
         assert(s.steps == 24 && !s.pending && s.n == result);
     }
     return 0;
@@ -142,9 +150,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts crc update patch join digest index choice terminated countdown; do
+        for module in ram device visit reader shifts crc update patch join digest index choice terminated countdown bounded; do
             case $module in
-                ram|device|reader|shifts|crc|update|patch|join|digest|index|choice|terminated|countdown) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc|update|patch|join|digest|index|choice|terminated|countdown|bounded) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -169,6 +177,7 @@ EOF
     cmp "${prefix}choice.wasm" machine.11.wasm
     cmp "${prefix}terminated.wasm" machine.12.wasm
     cmp "${prefix}countdown.wasm" machine.13.wasm
+    cmp "${prefix}bounded.wasm" machine.14.wasm
     spectest-interp machine.json
     echo 'Byte views, folds across stores, callbacks, word decoding, shifts, block hashes and CRC-32 passed on x86-64 and Wasm.'
 )

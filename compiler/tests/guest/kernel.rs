@@ -343,7 +343,15 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     );
     compiler.check(example!("port-proof")).unwrap();
     compiler.check(example!("countdown-proof")).unwrap();
-    write(0xe9, b"Countdown proved both call counts for every reset value\n");
+    let mut bounded = Compiler::new();
+    bounded
+        .add_unit("countdown", example!("saturating-countdown"))
+        .unwrap();
+    bounded
+        .add_unit("counts", example!("countdown-proof"))
+        .unwrap();
+    bounded.check(example!("saturating-countdown-proof")).unwrap();
+    write(0xe9, b"Both countdowns proved call counts for every reset value\n");
     compiler.check(example!("machine-proof")).unwrap();
     compiler.check(example!("fold-patch-proof")).unwrap();
     compiler.check(example!("word-proof")).unwrap();
@@ -496,28 +504,33 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
 }
 
 fn countdown(compiler: &Compiler, target: Target) {
-    let unit = compiler
-        .check(include_bytes!(
-            "../../../book/src/examples/countdown.sigmal"
-        ))
-        .unwrap();
-    let binding = Export::new("countdown", 1)
-        .with_operations(&[
-            ("nextWord", Operation::CallbackU32(0)),
-            ("mix", Operation::CallbackU32(2)),
-        ])
-        .unwrap();
-    // Both callback addresses and counters come from the caller.
-    let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+    let wrapping = include_bytes!("../../../book/src/examples/countdown.sigmal");
+    let saturating = include_bytes!("../../../book/src/examples/saturating-countdown.sigmal");
+    for (name, source, port, bounded) in [
+        ("countdown", wrapping.as_slice(), 0x566, false),
+        ("saturatingCountdown", saturating.as_slice(), 0x568, true),
+    ] {
+        let unit = compiler.check(source).unwrap();
+        let binding = Export::new(name, 1)
+            .with_operations(&[
+                ("nextWord", Operation::CallbackU32(0)),
+                ("mix", Operation::CallbackU32(2)),
+            ])
+            .unwrap();
+        // Both callback addresses and counters come from the caller.
+        let image = unsafe { binding.link(&unit, target, &[]) }.unwrap();
+        if target == Target::X86_64 {
+            unsafe { native::countdown(&image, bounded) };
+            write(port, &image);
+        } else {
+            write(port + 1, &image);
+        }
+    }
     if target == Target::X86_64 {
-        unsafe { native::countdown(&image) };
         write(
             0xe9,
-            b"Native countdown matched both callback counts for 256 inputs\n",
+            b"Both countdowns matched callback counts for 256 inputs\n",
         );
-        write(0x566, &image);
-    } else {
-        write(0x567, &image);
     }
 }
 

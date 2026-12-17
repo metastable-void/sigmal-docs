@@ -232,6 +232,16 @@ if "$cli" check --unit "countdown=$tmp/combined.sigmal" < "$proof" > "$tmp/out" 
 fi
 grep -Fq 'expression does not have the expected type' "$tmp/err"
 
+src=book/src/examples/saturating-countdown.sigmal
+edges=book/src/examples/saturating-countdown-proof.sigmal
+"$cli" check --unit "countdown=$src" --unit "counts=$proof" < "$edges"
+# Subtracting zero also leaves zero, but the extra call is observable.
+sed 's/True => k 0;/True => ops.mix 0 0 k;/' "$src" > "$tmp/extra.sigmal"
+"$cli" check --unit "countdown=$tmp/extra.sigmal" < "$proof"
+if "$cli" check --unit "countdown=$tmp/extra.sigmal" --unit "counts=$proof" < "$edges" \
+        > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'expression does not have the expected type' "$tmp/err"
+
 src=book/src/examples/port-transfer.sigmal
 "$cli" check --unit "transfer=$src" < book/src/examples/port-proof.sigmal
 set -- ir transfer 2 --call-u32 finishTransfer/0 --call-u32 sendWord/2 --call-u32 samplePort/1
