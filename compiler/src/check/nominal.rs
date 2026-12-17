@@ -6,7 +6,7 @@ impl Checker<'_> {
         if let Some(id) = site.slot.get() {
             return Ok(*id);
         }
-        let keys = self.symbol_profile()?;
+        let keys = self.kernel.key_profile()?;
         let (site_type, local) = (keys.site, keys.local);
         let id = self.kernel.put(Node::Parameter(site_type))?;
         self.inputs
@@ -17,7 +17,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn identity(&mut self, key: &Identity, env: &mut Env, depth: usize) -> Result<Id> {
-        let sym = self.symbol_profile()?.sym;
+        let sym = self.kernel.key_profile()?.sym;
         match key {
             Identity::Local(site) => self.local_symbol(site),
             Identity::Text(name) => self.kernel.text_key(name),

@@ -1,0 +1,23 @@
+&{ Nat; Bool; Unit; } = .std.core.prelude;
+&{ U32; } = .machine;
+N = .numbers.T;
+B = .flags.Bool;
+U = .flags.Unit;
+
+count = \ (n : N) -> Nat = ^ n {
+    Zero => 0;
+    S(k) => Nat.S (count k);
+};
+flag = \ (b : B) -> Bool = ^ b {
+    False => Bool.False;
+    True => Bool.True;
+};
+finish = \ (x : U) -> Unit = ^ x { unit => {}; };
+
+answer : U32 = ^ finish (.flags.unit) {
+    unit => ^ flag B.True {
+        False => 0;
+        True => ^ count (.numbers.one) { Zero => 1; S(_) => 42; };
+    };
+};
+answer

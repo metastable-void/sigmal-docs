@@ -363,3 +363,47 @@ fn an_indexed_enum_matches_a_family_with_a_leading_key_parameter() {
     reject(&src.replace("W b (Nat.S k)", "W b k"));
     reject(&src.replace("TextSym \"Marker\"", "TextSym \"Other\""));
 }
+
+#[test]
+fn copied_base_profiles_need_explicit_conversions() {
+    let mut c = Compiler::new();
+    c.add_unit(
+        "numbers",
+        include_bytes!("../../book/src/examples/nat-profile.sigmal"),
+    )
+    .unwrap();
+    c.add_unit(
+        "flags",
+        include_bytes!("../../book/src/examples/bool-unit-profile.sigmal"),
+    )
+    .unwrap();
+    let src = include_str!("../../book/src/examples/base-profile-client.sigmal");
+    let answer = c.check(src.as_bytes()).unwrap();
+    assert_eq!(answer.as_u32(), Some(42));
+    assert_eq!(
+        answer.llvm_ir("answer", 0).unwrap(),
+        check(include_str!("../../book/src/examples/answer.sigmal"))
+            .llvm_ir("answer", 0)
+            .unwrap()
+    );
+    for src in [
+        "x : .std.core.Nat = .numbers.one; x",
+        "x : .numbers.T = 0; x",
+        "$ { .numbers.one }",
+        "x : .std.core.Bool = .flags.Bool.True; x",
+        "x : .flags.Bool = .machine.eqWord 1 1; x",
+        "x : .std.core.Unit = .flags.unit; x",
+        "x : .flags.Unit = {}; x",
+    ] {
+        let Err(e) = c.check(src.as_bytes()) else {
+            panic!("accepted {src}")
+        };
+        assert_eq!(e.kind, ErrorKind::Invalid, "{src}\n{e}");
+        assert!(e.message.contains("type"), "{src}\n{e}");
+    }
+    let level = format!(
+        "{}$ {{ count (.numbers.one) }}",
+        src.split_once("answer :").unwrap().0
+    );
+    c.check(level.as_bytes()).unwrap();
+}

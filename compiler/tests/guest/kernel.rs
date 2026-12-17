@@ -100,6 +100,8 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         };
     }
     let units: &[(&str, &[u8])] = &[
+        ("numbers", example!("nat-profile")),
+        ("flags", example!("bool-unit-profile")),
         ("vector", example!("vector-family")),
         ("lookupWord", example!("vector-lookup-word")),
         ("laws", example!("vector-lookup-proof")),
@@ -130,6 +132,23 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     for &(key, source) in units {
         compiler.add_unit(key, source).unwrap();
     }
+    {
+        let converted = compiler.check(example!("base-profile-client")).unwrap();
+        let direct = compiler.check(example!("answer")).unwrap();
+        for target in [Target::Wasm32, Target::X86_64] {
+            if target.require_backend().is_ok() {
+                assert_eq!(
+                    converted.object("answer", 0, target).unwrap(),
+                    direct.object("answer", 0, target).unwrap()
+                );
+            }
+        }
+        assert_eq!(
+            compiler.check(b"$ { .numbers.one }").unwrap_err().kind,
+            sigmal::ErrorKind::Invalid
+        );
+    }
+    write(0xe9, b"Verified standard brands and explicit conversions\n");
     compiler.check(example!("refined-defaults-proof")).unwrap();
     let result = compiler.check(b".append 4 2").unwrap();
     assert_eq!(result.as_u32(), Some(42));

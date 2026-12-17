@@ -211,7 +211,7 @@ impl Checker<'_> {
         }
         constructors.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let value = self.kernel.put(Node::Family(Box::new(FamilyDef {
-            brand: None,
+            expansion: None,
             head_type,
             self_var,
             parameters: prefix,

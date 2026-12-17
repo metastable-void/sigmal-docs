@@ -92,6 +92,23 @@ In the [dependent match on Unit](../examples/unit-elimination.sigmal), the resul
 
 A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
 
+## Converting copies of standard types
+
+The compiler checks [the natural numbers](../examples/nat-profile.sigmal) and [the Boolean and unit types](../examples/bool-unit-profile.sigmal) from embedded Sigmal source. If you supply the same sources as two new units, each `#@{}` introduces a fresh brand. The [client](../examples/base-profile-client.sigmal) converts one value of each type by matching on its constructors.
+
+```sigmal
+{{#include ../examples/base-profile-client.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir answer 0 \
+    --unit numbers=book/src/examples/nat-profile.sigmal \
+    --unit flags=book/src/examples/bool-unit-profile.sigmal \
+    < book/src/examples/base-profile-client.sigmal
+```
+
+The result is `ret i32 42`. Try changing the last expression to `$ { .numbers.one }` and running `check` with the same two units. That value has the copy’s type. The level operand requires the standard `Nat`. With `$ { count (.numbers.one) }` the unit checks and returns the universe at level 1.
+
 ## Checking a proof by induction
 
 The [addition example](../examples/zero-left.sigmal) proves that adding zero on the left leaves any natural number unchanged. Run `target/release/sigmalc check < book/src/examples/zero-left.sigmal`.
@@ -1946,7 +1963,9 @@ SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
 
 The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of MiB. The [runtime](#what-the-kernel-supplies) reserves the top 32 MiB. The kernel image and its heap must fit below that reservation. The space they need depends on the linked backend and the input programs.
 
-The kernel first checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element), [recovers position 2,047 at bound 2,048](#checking-a-position-before-lookup) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
+The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
+
+The kernel checks the [proof about defaults](#checking-a-choice-after-an-index-changes) and evaluates the [vector fold](#folding-a-vector-of-runtime-arguments) on `4` and `2`. It then evaluates the [map and fold example](#checking-lengths-and-universe-levels) at `40`. Both computations return `42`. It checks the [lookup equations](#looking-up-a-vector-element), [recovers position 2,047 at bound 2,048](#checking-a-position-before-lookup) and selects each of the two words `17` and `42` in turn. The kernel also checks the [short-write proof](effects.md#sending-the-remaining-bytes-after-a-short-write), which identifies the remaining suffix as `[42]`. It then computes `gcd 21 15` and checks the [proof that the answer is 3](#using-a-decrease-proof). The resolver reads every input from the boot image.
 
 The kernel [proves that the indices differ](#proving-a-lower-bound-from-an-open-expression) for an unknown starting offset and for the two literal indices 4,096 and 4,097. It [compares two vectors of 4,096 words](../examples/deep-vector.sigmal). The caller supplies the last element of the first vector after the checker has built the rest. The kernel also [compares two function types](#checking-a-shared-function-type) built in 4,096 steps, [proves equality of two trees](#comparing-shared-records-by-key) of the same depth and [counts 4,096 requests](#resuming-a-match-after-a-reply) by applying the function in each request.
 
@@ -2060,6 +2079,8 @@ These limits describe this implementation. The [language specification](index.md
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar or `Bool`, even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with `U32` arguments and results. [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Exports | One function with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar result, or a [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+
+The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.
 
 `Compiler::limits` bounds source bytes per unit, bytes from the resolver, arena nodes and checking steps. The checker uses an explicit stack for substitution and [comparison](#returning-a-result-with-its-proof) through successors, lambdas, [function types](#checking-a-shared-function-type), [record types and values](#comparing-shared-records-by-key), applications, binary word operations, universe maxima, projections and matches. A substitution for variables can skip a subtree with no free variables. When the emitter replaces an entire expression, the checker must still look for that expression inside the subtree. Each visit costs a step even when the checker can reuse a result. Testing additional substitution keys to skip a closed subtree costs one step per additional key. An ordinary match on a known constructor visits only the selected arm during substitution. A recursive match prepares every arm because a child may have a different constructor. The checker can still reach its depth limit when comparing nested inductive families or unfolding other computations.
 

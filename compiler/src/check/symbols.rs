@@ -3,12 +3,10 @@ use super::*;
 use alloc::boxed::Box;
 
 impl Checker<'_> {
-    pub(super) fn symbol_profile(&mut self) -> Result<&SymbolProfile> {
-        if self.kernel.symbols.is_none() {
-            let profile = self.check_symbols().map_err(numeral::profile_error)?;
-            self.kernel.symbols = Some(Box::new(profile));
-        }
-        self.kernel.key_profile()
+    pub(super) fn load_symbols(&mut self) -> Result<()> {
+        let profile = self.check_symbols().map_err(numeral::profile_error)?;
+        self.kernel.symbols = Some(Box::new(profile));
+        Ok(())
     }
 
     // An abstract type and one parameter per site let later units

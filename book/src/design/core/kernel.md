@@ -26,6 +26,16 @@ The selected profile identifies the symbol carrier, the defining site of the nat
 
 When checking source, `$ { e }` requires an ordinary term of that `Nat` type. At a use requiring a concrete level, normalize the term and read its zero and successors. A compact numeral can supply the same result after its carrier and payload have been checked. A resolver that substitutes a type with similar constructors for the standard carrier fails the profile check. A transparent alias of the designated type passes. Opening an ordinary record that calls its byte-string type `Nat` still leaves the level operand subject to this check. [Exchanged prelude carriers](../compile-units.md#exchanging-two-carriers-and-their-symbol-constructors) · [Checked literal expansions](kernel-literals.md#replaying-a-payload)
 
+#### Checking the compact families
+
+The Rust compiler stores a natural as a magnitude and can expose one constructor when a match needs it. It also keeps compact constructor tables for `Nat`, `Bool` and `Unit`. Before checking the caller’s source, it verifies all three tables against the nominal declarations in two embedded units. The [symbol family](symbols.md#how-the-rust-compiler-builds-symbols) is already in scope for the hidden brand parameters.
+
+Consider `Nat`. The checker finds the site of `#@{}` on the binding named `Nat`, then reads the unit’s export `T`. Its value must be a family applied to the key from that site. The example below exports `Alias`, so the check succeeds. Exporting `Copy` would preserve both constructor signatures and still fail the site check.
+
+To check the family, the compiler expands the compact table under a fresh parameter `b : Sym`. Both occurrences of the recursive type in the signature of `S` become `D b`. Ordinary [family conversion](kernel-inductives.md#comparing-separately-declared-families) checks the header, parameter count, constructor keys and signatures. Reordering `S` and `Zero` is harmless. Moving the predecessor field from `S` to `Zero` fails.
+
+The same comparison checks [`Bool` and `Unit`](kernel-inductives.md#checking-the-standard-boolean-and-unit-declarations). The checker also verifies the type and value of the export `unit` against `Unit.unit`. Each compact table retains its checked family application for the duration of the request. A [second copy supplied by a caller](../running-compiler.md#converting-copies-of-standard-types) keeps its own brands.
+
 #### Recognizing an imported natural-number type
 
 Suppose a profile designates the first declaration in this [example unit](../../examples/nat-profile.sigmal) as its natural-number family and uses the text keys `Zero` and `S`. These spellings belong to the example. The unit needs the standard [key notation](../compile-units.md#bootstrapping-key-notation) to elaborate its source.

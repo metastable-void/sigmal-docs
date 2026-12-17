@@ -6,7 +6,9 @@ use alloc::{boxed::Box, format, vec};
 /// binds its uniform parameters first and its stored fields second.
 #[derive(Debug, Clone)]
 pub struct FamilyDef {
-    pub brand: Option<Brand>,
+    // A compact standard family retains its checked nominal application.
+    // This closed reference is metadata, outside the constructor telescope.
+    pub expansion: Option<Id>,
     pub head_type: Id,
     pub self_var: Id,
     pub parameters: usize,
@@ -66,7 +68,7 @@ impl Kernel {
         })?;
         let signature = self.products(&parameters, wrap)?;
         self.put(Node::Family(Box::new(FamilyDef {
-            brand: None,
+            expansion: None,
             head_type,
             self_var,
             parameters: parameters.len(),
@@ -228,7 +230,7 @@ impl Kernel {
         b: &FamilyDef,
         d: usize,
     ) -> Result<bool> {
-        if a.brand != b.brand
+        if a.expansion != b.expansion
             || a.parameters != b.parameters
             || a.constructors.len() != b.constructors.len()
             || !self.equal(a.head_type, b.head_type, d)?

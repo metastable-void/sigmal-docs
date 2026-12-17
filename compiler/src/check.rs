@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 mod accessibility;
+pub(crate) mod base;
 mod block;
 mod cases;
 mod collections;
@@ -102,7 +103,7 @@ impl<'a> Checker<'a> {
     fn foundation(&mut self) -> Result<&[(Symbol, Item)]> {
         if self.foundation.is_none() {
             let (int, rat) = self.ensure_numbers()?;
-            let sym = self.symbol_profile()?.sym;
+            let sym = self.kernel.key_profile()?.sym;
             let profile = self.sequence_profile()?;
             let mut fields = Vec::new();
             for (name, value) in [

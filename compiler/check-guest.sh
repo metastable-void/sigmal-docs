@@ -142,6 +142,7 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.
 test "$status" -eq 85
+grep -Fxq 'Verified standard brands and explicit conversions' "$work/log"
 grep -Fxq 'Vector proof checked, fold and map returned 42' "$work/log"
 grep -Fxq 'List and vector round trips and fold order proved' "$work/log"
 grep -Fxq 'Runtime list selection matched vector lookup' "$work/log"

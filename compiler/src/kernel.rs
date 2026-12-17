@@ -188,13 +188,6 @@ pub struct Field {
     pub ty: Id,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Brand {
-    Unit,
-    Bool,
-    Nat,
-}
-
 #[derive(Clone, Debug)]
 pub enum Node {
     Var,
@@ -290,21 +283,19 @@ impl Kernel {
         assert_eq!(k.put(Node::Atom)?, U32);
         assert_eq!(k.put(Node::Natural(Nat::Small(0)))?, ZERO);
         assert_eq!(k.put(Node::Sort(ZERO))?, TYPE);
-        for (brand, keys) in [(Brand::Unit, &["unit"][..]), (Brand::Bool, &BOOL_KEYS[..])] {
+        for (slot, keys) in [(UNIT_TYPE, &["unit"][..]), (BOOL, &BOOL_KEYS[..])] {
             let self_var = k.put(Node::Var)?;
             let family = k.put(Node::Family(Box::new(FamilyDef {
-                brand: Some(brand),
+                expansion: None,
                 head_type: TYPE,
                 self_var,
                 parameters: 0,
                 constructors: keys.iter().map(|&key| (key.into(), self_var)).collect(),
             })))?;
-            if brand == Brand::Unit {
-                assert_eq!(family, UNIT_TYPE);
+            assert_eq!(family, slot);
+            if slot == UNIT_TYPE {
                 let unit = k.put(Node::Constructor(family, 0))?;
                 assert_eq!(unit, UNIT);
-            } else {
-                assert_eq!(family, BOOL);
             }
         }
         let self_var = k.put(Node::Var)?;
@@ -315,7 +306,7 @@ impl Kernel {
             result: self_var,
         })?;
         let nat = k.put(Node::Family(Box::new(FamilyDef {
-            brand: Some(Brand::Nat),
+            expansion: None,
             head_type: TYPE,
             self_var,
             parameters: 0,
@@ -327,6 +318,20 @@ impl Kernel {
         ] {
             assert_eq!(k.put(Node::Atom)?, id);
         }
+        // The fixed inputs have their own bounded setup cost. A small
+        // source budget can still check a numeral without loading .std.
+        let before = k.terms.len();
+        let remaining = k.remaining;
+        k.max_nodes = before + 4096;
+        k.remaining = 32_768;
+        for (slot, expansion) in crate::check::base::check(&mut k)? {
+            let Node::Family(def) = &mut k.terms[slot] else {
+                unreachable!()
+            };
+            def.expansion = Some(expansion);
+        }
+        k.max_nodes = limits.nodes.saturating_add(k.terms.len() - before);
+        k.remaining = remaining;
         Ok(k)
     }
 
@@ -1257,7 +1262,7 @@ impl Kernel {
             | Node::Builtin(_) => {
                 return Ok(id);
             }
-            Node::Family(ref def) if def.brand.is_some() => return Ok(id),
+            Node::Family(ref def) if def.expansion.is_some() => return Ok(id),
             Node::Family(ref def) => self.rebuild_family(def.clone(), map, d)?,
             Node::Constructor(family, index) => {
                 let family = self.rebuild(family, map, memo, d)?;
@@ -2012,7 +2017,7 @@ mod tests {
         let self_var = k.put(Node::Var)?;
         let signature = k.arrows(&alloc::vec![ty; fields.len()], self_var)?;
         let family = k.put(Node::Family(Box::new(FamilyDef {
-            brand: None,
+            expansion: None,
             head_type: TYPE,
             self_var,
             parameters: 0,

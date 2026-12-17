@@ -14,6 +14,10 @@ test ! -s "$tmp/err"
 
 "$cli" ir answer 0 < book/src/examples/answer.sigmal > "$tmp/out" 2> "$tmp/err"
 grep -q 'define .*@answer(' "$tmp/out"
+"$cli" ir answer 0 --unit numbers=book/src/examples/nat-profile.sigmal \
+    --unit flags=book/src/examples/bool-unit-profile.sigmal \
+    < book/src/examples/base-profile-client.sigmal > "$tmp/base.ll"
+cmp "$tmp/out" "$tmp/base.ll"
 test ! -s "$tmp/err"
 
 wire=book/src/examples/c-string.sigmal
