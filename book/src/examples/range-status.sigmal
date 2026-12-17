@@ -1,0 +1,13 @@
+&{ Int; checkIndex; } = .std.core;
+&{ U32; } = .machine;
+&{ Positive; pow2; lowBits; value; } = .std.low.bits;
+size = pow2 4096;
+last = value size (lowBits 4096 (Positive.Succ 4095) (Int.NegativeStep 0));
+code : U32 = ^ checkIndex size last {
+    Err(_) => 1;
+    Ok(_) => ^ checkIndex size size {
+        Ok(_) => 2;
+        Err(_) => 42;
+    };
+};
+code

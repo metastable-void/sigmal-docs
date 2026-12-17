@@ -133,6 +133,28 @@ impl Kernel {
         (base == answer && len > 0).then_some(len)
     }
 
+    // mask (S k) = S (twice (mask k)). The inner fold must double
+    // the previous answer, even when the predecessor k has the same type.
+    fn mask_step(&self, step: Id) -> bool {
+        let Some((answer, result)) = self.lambda(step).and_then(|(_, f)| self.lambda(f)) else {
+            return false;
+        };
+        let (twice, 1) = self.open_successors(result) else {
+            return false;
+        };
+        let Node::Cases { subject, elim } = self.get(twice) else {
+            return false;
+        };
+        *subject == answer
+            && elim.recursive
+            && elim.family == NAT
+            && elim.arms.get(NAT_ZERO) == Some(&ZERO)
+            && elim
+                .arms
+                .get(NAT_SUCCESSOR)
+                .is_some_and(|&s| self.fixed_stride(s, 1) == Some(2))
+    }
+
     // Specialize only an explicit arm. Replay may supply a neutral branch,
     // in which case all answers must still be passed in their original shape.
     fn split_arm(
@@ -473,6 +495,9 @@ impl Reduction {
                 return Ok(Some(value));
             };
             n.advance(k, stride, &start.clone())?
+        } else if zero == ZERO && k.mask_step(step) {
+            // Starting at zero gives 2^n - 1, the low n bits of -1.
+            Nat::Small(0).residue(k, &n, true)?.1
         } else {
             return k.position_fold(zero, step, value);
         };

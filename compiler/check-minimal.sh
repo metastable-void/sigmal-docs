@@ -58,6 +58,17 @@ sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U1
 grep -q 'phi i64' "$image.log-sample.ll"
 grep -q 'call signext i16 %ptr0(ptr %ptr1, i16 zeroext' "$image.log-sample.ll"
 
+# Check both sides of a 2^4096 bound at compile time in the 16 MiB guest.
+range=book/src/examples/range-status.sigmal
+sh compiler/run-guest.sh ir rangeStatus 0 < "$range" > "$image.range.ll"
+grep -Fxq '  ret i32 42' "$image.range.ll"
+sed 's/checkIndex size last/checkIndex size size/' "$range" |
+    sh compiler/run-guest.sh ir rangeStatus 0 > "$image.range-first.ll"
+grep -Fxq '  ret i32 1' "$image.range-first.ll"
+sed 's/checkIndex size size/checkIndex size last/' "$range" |
+    sh compiler/run-guest.sh ir rangeStatus 0 > "$image.range-second.ll"
+grep -Fxq '  ret i32 2' "$image.range-second.ll"
+
 # The host can supply another program without rebuilding this image.
 sh compiler/run-guest.sh ir < book/src/examples/inspected-field.sigmal > "$image.ll"
 sh compiler/run-guest.sh ir < book/src/examples/packet-tag.sigmal > "$image.tagged.ll"

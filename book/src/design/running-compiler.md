@@ -2954,7 +2954,27 @@ The [proof unit](../examples/low-bits-proof.sigmal) passes an unknown positive w
 
 Use `value (pow2 k) i` to read the natural number at position `i`. At 257 bits, −(2²⁵⁶ + 1) gives the position 2²⁵⁶ − 1. Expanding that value would require 2²⁵⁶ − 1 calls to `Fin.Next`. The checker keeps the bound and position as two closed naturals. A match exposes one constructor, and comparison with an explicit constructor uses the same expansion. The profile’s `value` function reads the index directly. A caller can also [define a reader by induction](#replaying-a-257-bit-position).
 
-The [reference definitions](../examples/low-bits.sigmal) use ordinary recursion. The [Agda model](../examples/PositionCycle.agda) proves that the algorithm gives the specified position. The compiler tests compare the accelerated results with a separately checked copy of the Sigmal definitions at small widths. At larger widths they compare each output bit with the corresponding input bit or its complement. The compact representation stays inside the checker. [Experimental version 2](checked-interfaces.md#referring-to-a-standard-family) can name the standard `Fin` family. The scalar ABI still requires an explicit machine representation for runtime inputs and outputs.
+The [reference definitions](../examples/low-bits.sigmal) compute `pow2 k` by adding one to a mask. The mask starts at zero. Each step doubles the previous mask and adds one, so after `k` steps the mask has exactly `k` low bits set. For a closed width the checker can build those bits directly. It checks that both recursions start at zero and that the inner one doubles the previous answer. Doubling the predecessor instead would give 7 at width 4, where the mask must be 15.
+
+The [replay test](#replaying-a-257-bit-position) also runs at width 4,096. The consumer spells the expected mask with 1,024 hexadecimal digits. Replacing its first `f` with `7` clears a single bit and makes replay fail.
+
+### Checking a 4,096-bit index in a small kernel
+
+The [range example](../examples/range-status.sigmal) checks the last valid position and the first invalid one. The low 4,096 bits of −1 give the last position. Adding one gives the size, `2^4096`. Its binary representation takes 4,097 bits.
+
+```sigmal
+{{#include ../examples/range-status.sigmal}}
+```
+
+After [building the 16 MiB kernel](#booting-the-compiler-without-a-c-runtime), ask it for the LLVM IR.
+
+```sh
+sh compiler/run-guest.sh ir rangeStatus 0 < book/src/examples/range-status.sigmal
+```
+
+Both checks finish during compilation. The generated function contains just `ret i32 42`. Change the first request from `last` to `size` and the function returns 1. Starting from the original, change the second request from `size` to `last` and it returns 2. Only the status word crosses the machine interface.
+
+The [Agda model](../examples/PositionCycle.agda) proves that the algorithm gives the specified position. The compiler tests compare the accelerated results with a separately checked copy of the Sigmal definitions at small widths. At larger widths they compare each output bit with the corresponding input bit or its complement. The compact representation stays inside the checker. [Experimental version 2](checked-interfaces.md#referring-to-a-standard-family) can name the standard `Fin` family. The scalar ABI still requires an explicit machine representation for runtime inputs and outputs.
 
 ### Checking the low byte of −1
 
@@ -3442,7 +3462,7 @@ Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, 
 sh compiler/check-wasm-host.sh
 ```
 
-The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), [their general proofs](#checking-a-position-before-lookup), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
 The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 

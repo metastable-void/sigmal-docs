@@ -296,3 +296,50 @@ fn enormous_widths_report_a_limit() {
     let err = Compiler::new().check(src.as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Limit);
 }
+
+#[test]
+fn the_mask_fold_requires_both_zero_bases_and_the_previous_answer() {
+    let c = Compiler::new();
+    let fold = r"&{ Nat; } = .std.core; S = Nat.S;
+        twice = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(i) => S (S (twice i)); };
+        mask = \ (k : Nat) -> Nat = ^ k { Zero => 0; S(j) => S (twice (mask j)); };
+        mask 4";
+    for (from, to, expected) in [
+        ("mask 4", "mask 4", 15),
+        ("0; S(j)", "1; S(j)", 31),
+        ("0; S(i)", "1; S(i)", 30),
+        ("S (twice (mask j))", "S (S (twice (mask j)))", 30),
+        ("twice (mask j)", "twice j", 7),
+        ("S (S (twice i))", "S (twice i)", 4),
+        ("S (S (twice i))", "S (S i)", 7),
+    ] {
+        let src = fold.replace(from, to);
+        assert_eq!(
+            c.check(src.as_bytes()).unwrap().as_nat(),
+            Some(expected),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn a_large_mask_replays_against_an_independent_hexadecimal_bound() {
+    let c = Compiler::new();
+    let src = include_str!("../../book/src/examples/last-position-proof.sigmal")
+        .replace("257", "4096")
+        .replace("256", "4095");
+    let claim = include_str!("../../book/src/examples/last-position-claim.sigmal");
+    let mask = claim.lines().find(|s| s.starts_with("mask = ")).unwrap();
+    let claim = claim.replace(mask, &format!("mask = 0x{};", "f".repeat(1024)));
+    let proof = c
+        .check(src.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    c.replay(&proof, claim.as_bytes()).unwrap();
+    let smaller = claim.replace("0xff", "0x7f");
+    assert_eq!(
+        c.replay(&proof, smaller.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
