@@ -975,6 +975,10 @@ This fixture handles a projection as the function body. It reports incomplete re
 
 Form 18 abbreviates a count of successor applications to a zero. It names both constructors, so it adds no trusted rule. A checker may expand `[18, z, s, n]` to `s` applied *n* times to `z` and check that term, or keep the numeral compact when its typing and comparisons agree with the expansion. A numeral whose two terms are not constructor references is rejected. [Literal replay](core/kernel-literals.md#replaying-a-payload)
 
+For a structural type such as `Depth = #{ Stop; Step(d : Depth); };`, the prototype can write 4,096 nested applications of `Depth.Step` to `Depth.Stop` as one numeral. The references identify the actual constructors. Their names and declaration order carry no special meaning.
+
+In the [page advance proof](running-compiler.md#advancing-one-page-from-any-starting-offset), the base is a variable. Form 18 cannot name that base. The writer represents a long run of standard successors with the ordinary `Nat` eliminator (form 12) applied to the count. Its zero arm returns the base in the original scope. The successor arm ignores the predecessor and applies `Nat.S` to the recursive answer. The same checks apply as for a handwritten recursor.
+
 The fixture writes each `Zero` endpoint of the identity proof as the numeral 1 over `Unary.Zero` and `Unary.Next`. After [lambda reconstruction](#a-lambda-as-the-proof), Agda checks that the declarations and term equal those read from source with `Unary.Next Unary.Zero` written out. For the numeral 0, the Rust reader prints the same replay input as for an explicit `Unary.Zero`. The fixture prints up to 65,536 applications per numeral. At 65,537 the package still passes the scope check, but the printer reports incomplete replay. That limit belongs to the fixture. A numeral of 2⁶⁴ − 1 takes just eight bytes more than the numeral 3.
 
 ### A compact literal in a package

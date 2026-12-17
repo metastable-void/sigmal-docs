@@ -429,14 +429,14 @@ impl Reduction {
 
     fn closed_nat(&self, k: &mut Kernel, n: Nat) -> Result<Option<Id>> {
         let zero = self.elim.arm(NAT_ZERO)?;
-        let Node::Natural(start) = k.get(zero) else {
-            return Ok(None);
-        };
         if n == Nat::Small(0) {
             return Ok(Some(zero));
         }
         let step = self.elim.arm(NAT_SUCCESSOR)?;
         let result = if Some(step) == k.distance_step {
+            let Node::Natural(start) = k.get(zero) else {
+                return Ok(None);
+            };
             start.clone().distance(k, &n)?
         } else if let Some((_, body)) = k.lambda(step)
             && let Some((answer, body)) = k.lambda(body)
@@ -446,6 +446,24 @@ impl Reduction {
         {
             // F(0) = start, F(S k) = S^stride (F k). The chain must
             // end at the hypothesis. S^stride k has a different value.
+            let Node::Natural(start) = k.get(zero) else {
+                // At an open base keep every successor for matching, but
+                // the unused predecessors of n need no terms or stack.
+                let count = n
+                    .as_u128()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .and_then(|n| n.checked_mul(len))
+                    .ok_or_else(|| Diagnostic::limit("checking step limit exceeded"))?;
+                k.spend(count)?;
+                if count > k.max_nodes - k.terms.len() {
+                    return Err(Diagnostic::limit("term limit exceeded"));
+                }
+                let mut value = zero;
+                for _ in 0..count {
+                    value = k.next(value)?;
+                }
+                return Ok(Some(value));
+            };
             n.advance(k, stride, &start.clone())?
         } else {
             return Ok(None);

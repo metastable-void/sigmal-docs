@@ -153,6 +153,7 @@ impl Writer<'_> {
                 Array(vec![Uint(0)]),
                 magnitude(self.k, n)?,
             ])),
+            Node::Next { base, len, .. } if len >= 8 => self.offset(base, len, d),
             Node::Next { prev, .. } => {
                 let successor = self.constructor(NAT, "S".into(), d)?;
                 Ok(Array(vec![
@@ -209,7 +210,10 @@ impl Writer<'_> {
                 self.locals.pop();
                 Ok(Array(vec![Uint(4), annotation, body]))
             }
-            Node::App(..) => {
+            Node::App(f, arg) => {
+                if let Some(numeral) = self.numeral(f, arg, d)? {
+                    return Ok(numeral);
+                }
                 let (head, args) = self.k.spine(id)?;
                 let mut t = self.term(head, None, d)?;
                 for arg in self.arguments(head, &args, d)? {
@@ -264,6 +268,56 @@ impl Writer<'_> {
                 "proof export needs a checked profile expansion",
             )),
         }
+    }
+
+    // Form 18 names two constructors. Compare family slots and keys in
+    // the kernel, since each occurrence can have its own term number.
+    fn numeral(&mut self, f: Id, mut arg: Id, d: usize) -> Result<Option<Term>> {
+        let Node::Constructor(head, index) = *self.k.get(f) else {
+            return Ok(None);
+        };
+        let mut count = 1;
+        while let Node::App(g, x) = *self.k.get(arg)
+            && matches!(*self.k.get(g), Node::Constructor(h, i) if (h, i) == (head, index))
+        {
+            self.k.step(d)?;
+            count += 1;
+            arg = x;
+        }
+        if count < 2 || !matches!(*self.k.get(arg), Node::Constructor(h, _) if h == head) {
+            return Ok(None);
+        }
+        let zero = self.term(arg, None, d)?;
+        let step = self.term(f, None, d)?;
+        Ok(Some(Array(vec![Uint(18), zero, step, Uint(count)])))
+    }
+
+    // A variable or projection cannot serve as the zero in form 18.
+    // Fold the count with the original base in the Zero arm and
+    // (\ (_ : Nat) (answer : Nat) -> Nat = Nat.S answer) in the S arm.
+    fn offset(&mut self, base: Id, len: usize, d: usize) -> Result<Term> {
+        let slot = self.family(NAT, d)?;
+        let nat = || Array(vec![Uint(10), Uint(slot)]);
+        let motive = Array(vec![Uint(4), nat(), nat()]);
+        let successor = self.constructor(NAT, "S".into(), d)?;
+        let next = Array(vec![Uint(5), successor, Array(vec![Uint(0), Uint(0)])]);
+        let step = Array(vec![Uint(4), nat(), Array(vec![Uint(4), nat(), next])]);
+        let base = self.term(base, Some(NAT), d)?;
+        let arms = Array(vec![
+            Array(vec![key(self.k, "S".into())?, step]),
+            Array(vec![key(self.k, "Zero".into())?, base]),
+        ]);
+        let count = Array(vec![Uint(19), Array(vec![Uint(0)]), Uint(len as u64)]);
+        Ok(Array(vec![
+            Uint(12),
+            Uint(slot),
+            Uint(0),
+            Array(vec![]),
+            motive,
+            arms,
+            Array(vec![]),
+            count,
+        ]))
     }
 
     fn constructor(&mut self, head: Id, name: Symbol, d: usize) -> Result<Term> {

@@ -1036,9 +1036,29 @@ ex=book/src/examples
 
 The package contains the function. The reader checks its two arms and applies it to the numbers in the claim. Removing one successor from the packaged step leaves a well-typed function, but its result no longer matches the proof. Replacing the recursive answer with the predecessor also fails.
 
-The evaluator recognizes a fixed increment in the checked term. The subject and the zero arm must both be standard `Nat` numerals. After the two binders for the predecessor and the recursive answer, the step must apply a positive number *d* of standard successors directly to that answer. At zero the result is *b*. If the answer at *k* is *b + dk*, the next step gives *b + dk + d*. The checker can therefore compute *b + dn* on the stored digits and charge for those digits. This covers ordinary addition at *d* = 1 and doubling at *b* = 0 and *d* = 2.
+The evaluator recognizes a fixed increment in the checked term. For arithmetic on the digits, both the subject and the zero arm must be standard `Nat` numerals. After the two binders for the predecessor and the recursive answer, the step must apply a positive number *d* of standard successors directly to that answer. At zero the result is *b*. If the answer at *k* is *b + dk*, the next step gives *b + dk + d*. The checker can therefore compute *b + dn* on the stored digits and charge for those digits. This covers ordinary addition at *d* = 1 and doubling at *b* = 0 and *d* = 2.
 
 The name of the function plays no role. With an unknown subject, the recursor still waits for a constructor. For example, the [proof of left identity](#checking-a-proof-by-induction) still needs induction. An [accumulator passed to the recursive call](#binding-constructor-fields-together) takes a different sequence of steps and can exhaust the budget.
+
+### Advancing one page from any starting offset
+
+Take a page of 4,096 bytes. Starting at any natural number `start`, advancing by a page gives the same offset as advancing twice by half a page. The [proof](../examples/page-advance-proof.sigmal) leaves `start` as a parameter.
+
+```sigmal
+{{#include ../examples/page-advance-proof.sigmal}}
+```
+
+Each side reduces to 4,096 applications of `Nat.S` to the same variable. That lets `Eq.Refl` establish the equality without induction on `start`. The evaluator builds those successors directly. A later match can inspect each one. The step ignores the predecessor of the count, so the evaluator can skip allocating those predecessors. The number of successors must still fit the step and term budgets.
+
+The [consumer](../examples/page-advance-claim.sigmal) supplies the equation without the proof. To check it across two fresh [QEMU boots](#checking-a-proof-across-boots), run the following commands after building the small kernel.
+
+```sh
+ex=book/src/examples
+sh compiler/run-guest.sh prove < "$ex/page-advance-proof.sigmal" |
+    sh compiler/run-guest.sh replay "$ex/page-advance-claim.sigmal"
+```
+
+The 280-byte package uses [ordinary recursion on a count](checked-interfaces.md#a-numeral-in-a-package) to encode the successors. The reader checks the arms and reconstructs the result at the original variable. Change `4096` to `4095` in a copy of the claim and replay fails. The equation concerns mathematical offsets. It makes no assumption about a target’s page size or mapped addresses.
 
 ## Rounding a literal to a floating-point format
 
@@ -3299,7 +3319,7 @@ Install the Rust target `wasm32-unknown-unknown` and WABT with `wasm-validate`, 
 sh compiler/check-wasm-host.sh
 ```
 
-The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim.
+The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays the [page advance proof](#advancing-one-page-from-any-starting-offset). Its bytes must match the CLI’s even though the two compilers use different pointer widths.
 
 The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 
@@ -3420,7 +3440,7 @@ sh compiler/run-guest.sh prove < book/src/examples/zero-left.sigmal |
     sh compiler/run-guest.sh replay book/src/examples/zero-left-claim.sigmal
 ```
 
-Both kernels also replay the [wide offset calculation](#checking-a-wide-offset-by-recursion). The producer reads the requested record type from `.claim`. The consumer gets the same type directly. Increasing the requested offset by one makes replay fail.
+Both kernels also replay the [wide offset calculation](#checking-a-wide-offset-by-recursion). The producer reads the requested record type from `.claim`. The consumer gets the same type directly. Increasing the requested offset by one makes replay fail. The [page advance test](#advancing-one-page-from-any-starting-offset) checks the result for every starting offset in a single proof.
 
 The [saturating countdown](#resuming-after-a-nested-decision) exercises the 16 MiB guest’s memory limit. The compiler stores terms and their free variables in blocks of 256 entries. When one block fills, it allocates another and keeps the existing term numbers. This avoids copying the whole table to a larger allocation while the old table is still live. The producer can check the countdown, encode its proof and recheck the bytes within the same 8 MiB heap.
 

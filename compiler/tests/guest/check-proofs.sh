@@ -52,6 +52,18 @@ sed 's/\.std\.core\.Nat/#{ Zero; S(n : Nat); }/; s/add 0/add Nat.Zero/' \
     "$examples/zero-left-claim.sigmal" > "$work/copy"
 reject 'proof claim differs' replay "$work/copy" "$kernel" < "$work/zero"
 
+# Both halves must agree with a full page at every starting address.
+page=$examples/page-advance-claim.sigmal
+sh compiler/run-guest.sh prove "$kernel" < "$examples/page-advance-proof.sigmal" > "$work/page"
+if [ "$#" -ge 2 ]; then
+    "$2" prove < "$examples/page-advance-proof.sigmal" > "$work/host"
+    cmp "$work/page" "$work/host"
+fi
+sh compiler/run-guest.sh replay "$page" "$kernel" < "$work/page"
+sed 's/4096/4095/' "$page" > "$work/short"
+reject 'proof claim differs' replay "$work/short" "$kernel" < "$work/page"
+echo 'Replayed two 2048-byte advances and rejected a 4095-byte page.'
+
 # The same signature can describe a different function. Replay must
 # resolve the caller's copy before comparing the two claims.
 copy=$examples/captured-list.sigmal

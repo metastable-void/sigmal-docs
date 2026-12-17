@@ -376,6 +376,14 @@ fn fixed_increments_agree_with_a_changing_accumulator() {
             }};
             Eq = \ (x : N) (y : N) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};"
         );
+        // An unknown start keeps the entire successor chain. Compare
+        // against a fold that changes its accumulator at every step.
+        let law = format!(
+            r"{definitions} \ (x : N) -> Eq (fast (N.S x) 31) (slow 31 (N.S x)) =
+                Eq.Refl (fast (N.S x) 31)"
+        );
+        check(&law);
+        error(&law.replace("slow 31", "slow 30"), ErrorKind::Invalid);
         for (base, n) in [(0, 0), (0, 31), (19, 11), (u128::MAX - 2, 5)] {
             let src = format!(
                 "{definitions} a = fast {base} {n}; p : Eq a (slow {n} {base}) = Eq.Refl a; a"

@@ -369,6 +369,89 @@ fn replay_recomputes_the_offset_from_the_proved_function() {
 }
 
 #[test]
+fn a_closed_chain_names_its_own_constructors_without_importing_nat() {
+    let types = r"Nat = .std.core.Nat;
+        Depth = #{ Step(d : Depth); Stop; Other; };
+        Eq = \ (x : Depth) (y : Depth) -> $ { 0 } = #{ Refl : Eq x x; };
+        depth = \ (n : Nat) -> Depth = ^ n {
+            Zero => Depth.Stop;
+            S(k) => Depth.Step (depth k);
+        };";
+    let claim = format!("{types} Eq (depth 4096) (depth 4096)");
+    let proof = round_trip(&format!("{types} Eq.Refl (depth 4096)"), &claim);
+    let mut p = decode(&proof).unwrap();
+    assert_eq!(*edit(&mut p, &[1]), Uint(1));
+    let value = &[7, 2];
+    assert_eq!(
+        *edit(&mut p, value),
+        a![Uint(18), ctor("Stop"), ctor("Step"), Uint(4096)]
+    );
+    for (i, other) in [(1, ctor("Other")), (3, Uint(4095))] {
+        let mut changed = p.clone();
+        *edit(edit(&mut changed, value), &[i]) = other;
+        reject(&changed, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+    }
+    // Each written Step can have a distinct term number. An intervening
+    // application of a different constructor must end the run.
+    let mix = "T = #{ A(t : T); B(t : T); Z; };";
+    let proof = round_trip(
+        &format!("{mix} T.A (T.A (T.B (T.B T.Z)))"),
+        &format!("{mix} T"),
+    );
+    let mut p = decode(&proof).unwrap();
+    let inner = a![Uint(18), ctor("Z"), ctor("B"), Uint(2)];
+    assert_eq!(*edit(&mut p, &[7]), app(ctor("A"), app(ctor("A"), inner)));
+}
+
+#[test]
+fn a_page_advance_replays_at_every_start_and_checks_the_hypothesis() {
+    let src = include_str!("../../../book/src/examples/page-advance-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/page-advance-claim.sigmal");
+    let proof = round_trip(src, claim);
+    assert_eq!(proof.len(), 280);
+    let mut p = decode(&proof).unwrap();
+    let wrong = claim.replace("4096", "4095");
+    reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
+
+    // In the proof alone replace S(answer) by S(predecessor).
+    let step = &[7, 2, 2, 5, 0, 1, 2, 2, 2];
+    assert_eq!(*edit(&mut p, step), var(0));
+    *edit(&mut p, step) = var(1);
+    reject(&p, claim.as_bytes(), ErrorKind::Invalid, "wrong type");
+}
+
+#[test]
+fn a_successor_run_keeps_the_base_in_its_original_scope() {
+    let types = r"Nat = .std.core.Nat;
+        R = &{ start : Nat; };
+        advance = \ (x : Nat) (n : Nat) -> Nat = ^ n {
+            Zero => x;
+            S(k) => Nat.S (Nat.S (advance x k));
+        };";
+    let claim = format!("{types} R -> Nat -> Nat");
+    for count in [0, 1, 3, 4, 5, 257] {
+        let src = format!(r"{types} \ (r : R) (x : Nat) -> Nat = advance r.start {count}");
+        let proof = round_trip(&src, &claim);
+        let mut p = decode(&proof).unwrap();
+        let body = edit(&mut p, &[7, 2, 2]);
+        let base = a![Uint(9), var(1), key("start")];
+        if count < 4 {
+            let expected = (0..2 * count).fold(base, |v, _| app(ctor("S"), v));
+            assert_eq!(*body, expected);
+        } else {
+            assert_eq!(*edit(body, &[0]), Uint(12));
+            assert_eq!(*edit(body, &[5, 1, 1]), base);
+            assert_eq!(*edit(body, &[7, 2]), Uint(2 * count));
+            let counter = &[7, 2, 2, 7, 2];
+            for (n, reason) in [(150_000, "term limit"), (u64::MAX, "step limit")] {
+                *edit(&mut p, counter) = Uint(n);
+                reject(&p, claim.as_bytes(), ErrorKind::Limit, reason);
+            }
+        }
+    }
+}
+
+#[test]
 fn levels_and_natural_keys_keep_every_bit() {
     round_trip("$ { 18446744073709551615 }", "$ { 18446744073709551616 }");
     round_trip(

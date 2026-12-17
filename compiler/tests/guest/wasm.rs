@@ -30,6 +30,12 @@ pub extern "C" fn verify() -> u32 {
     assert!(error.message.contains("proof claim differs"));
     reader.replay(NATIVE, CLAIM).unwrap();
 
+    let page = include_bytes!("../../../book/src/examples/page-advance-proof.sigmal");
+    let claim = include_bytes!("../../../book/src/examples/page-advance-claim.sigmal");
+    let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/page.cbor"));
+    assert!(compiler.check(page).unwrap().into_proof_package().unwrap() == native);
+    reader.replay(native, claim).unwrap();
+
     // The target determines the length argument's width.
     compiler
         .add_unit(
