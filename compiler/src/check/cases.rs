@@ -16,6 +16,7 @@ pub(super) struct Instance {
     parameters: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct Pattern {
     vars: Vec<Id>,
     constructor: Item,
@@ -254,11 +255,11 @@ impl Checker<'_> {
         family: &Instance,
         pattern: &Pattern,
         scope: &mut Env,
-    ) -> Result<BTreeMap<Id, Symbol>> {
-        let mut keys = self.key_refinements.clone();
+    ) -> Result<()> {
         if family.args.len() == family.parameters {
-            return Ok(keys);
+            return Ok(());
         }
+        let mut keys = scope.key_refinements.clone();
         let (_, args) = self.kernel.spine(pattern.constructor.ty)?;
         let mut conflicts = BTreeSet::new();
         for (&var, &value) in family.args.iter().zip(&args).skip(family.parameters) {
@@ -268,7 +269,7 @@ impl Checker<'_> {
             if !self.kernel.mentions(value, var)? {
                 scope.lookup_indices.push((var, value));
             }
-            let Some(key) = self.resolved_symbol(value)? else {
+            let Some(key) = self.resolved_symbol(scope, value)? else {
                 continue;
             };
             if keys.get(&var).is_some_and(|old| *old != key) {
@@ -278,7 +279,8 @@ impl Checker<'_> {
                 keys.insert(var, key);
             }
         }
-        Ok(keys)
+        scope.key_refinements = keys;
+        Ok(())
     }
 
     pub(super) fn cases(
@@ -480,7 +482,7 @@ impl Checker<'_> {
                 None => expected,
             };
             self.transport_arm(&mut extra, &mut scope, &pattern)?;
-            let keys = self.refine_arm(family, &pattern, &mut scope)?;
+            self.refine_arm(family, &pattern, &mut scope)?;
             let mut answers = Vec::new();
             if let Some(f) = definition
                 && fixed.is_some()
@@ -520,9 +522,7 @@ impl Checker<'_> {
                     called: false,
                 });
             }
-            let outer = core::mem::replace(&mut self.key_refinements, keys);
             let item = self.term(&arm.body, &mut scope, target, depth);
-            self.key_refinements = outer;
             let mut slots = Vec::new();
             if definition.is_some() {
                 let call = self.recursion.pop().unwrap();

@@ -215,6 +215,29 @@ fn only_the_matching_index_variable_refines_inside_an_arm() {
 }
 
 #[test]
+fn deferred_arguments_keep_only_their_own_key_refinements() {
+    let src = r#"a = TextSym "a";
+        r = &{ a = 42; };
+        id = \ (T : $ { 0 }) (x : T) -> T = x;
+        carrier = \ (T : $ { 0 }) -> $ { 0 } = T;
+        R = &{ A : $ { 0 }; z : A; x : A; y : A; };
+        read = \ (k : Sym) (p : Eq Sym a k) -> Nat = {
+            packet : R = &{
+                z = id _ 7;
+                x = { Refl() = p; id _ r.@{ k } };
+                y = 1;
+                A = { _ ($ { 0 }) = Nat; carrier _ };
+            };
+            packet.x
+        };
+        read a (Eq.Refl Sym a)"#;
+    let src = format!("{EQUALITY} {src}");
+    assert_eq!(check(&src).as_nat(), Some(42));
+    reject(&src.replace("y = 1;", "y = id _ r.@{ k };"));
+    reject(&src.replace("Refl() = p;", ""));
+}
+
+#[test]
 fn constructor_bindings_refine_only_the_rest_of_the_block() {
     let src = format!(
         r#"{EQUALITY} a = TextSym "a"; r = &{{ a = 7; }};

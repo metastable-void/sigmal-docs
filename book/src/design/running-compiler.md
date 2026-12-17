@@ -1280,6 +1280,24 @@ The first value argument of `right` fixes `T` to `Bool`. The last argument takes
 target/release/sigmalc check < book/src/examples/inspected-default.sigmal
 ```
 
+### Inferring a type across a constructor binding
+
+The [vector reader](../examples/constructor-default.sigmal) puts the first element of a nonempty vector in a record. It writes `item` before the field that supplies its type.
+
+```sigmal
+{{#include ../examples/constructor-default.sigmal}}
+```
+
+The length `Nat.S n` rules out `Nil`, so the [constructor binding](core/syntax.md#destructuring-bindings) can name the head. In `identity _ _`, the first hole asks for the type of `item`. The record requires that type to equal `A`. Since `carrier` returns its argument, its hole asks for the same type.
+
+The `item` block has a default value for `U32`, but no default for a type. The `A` block supplies `U32`. Now the second hole of `identity` asks for a `U32` and finds `head` in its own block. The name `head` stays inside the match. Writing `carrier head` in the next field would fail name lookup.
+
+The proof compares the two readers at an arbitrary length before the final call supplies the one-element vector. The compiler checks the proof by reflexivity. The call returns `42`.
+
+```sh
+target/release/sigmalc ir answer 0 < book/src/examples/constructor-default.sigmal
+```
+
 ## Building the embedded backends
 
 The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with the selected targets enabled, and matching LLD headers and static archives. To build both, install the archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. For one backend, omit the other target from that command. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
@@ -2402,7 +2420,7 @@ The kernel exports the [identity proof](#exporting-a-proof-from-source), the [pr
 
 The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
-The kernel compares the object code from [the three explicit conversions](#converting-copies-of-standard-types) with the [direct computation of 42](../examples/answer.sigmal) for every enabled target. It also checks that a value of the copied natural-number type fails as a universe level.
+For each enabled target the kernel compiles [the three explicit conversions](#converting-copies-of-standard-types), [the vector reader with a local default](#inferring-a-type-across-a-constructor-binding) and [a direct computation of 42](../examples/answer.sigmal). All three must produce identical object files. It also checks that a value of the copied natural-number type fails as a universe level.
 
 The kernel checks the [vector reversal proof](#reversing-a-vector-onto-another-vector) and compares the linked bytes for the reversed and direct digit examples on each enabled target. It also [infers the starting offset](#inferring-a-starting-offset) after 4,096 steps and checks that it is `42`.
 

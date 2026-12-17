@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
 
+pub(super) type Eliminations = Vec<(cases::Instance, cases::Coverage, cases::Pattern)>;
+
 impl Checker<'_> {
     pub(super) fn block(
         &mut self,
@@ -14,21 +16,30 @@ impl Checker<'_> {
         };
         let mut scope = env.clone();
         let pending = self.block_bindings(bindings, &mut scope, d)?;
-        let mut tail = match result {
+        let tail = match result {
             Some(last) => self.term(last, &mut scope, expected, d),
             None => Ok(Item {
                 value: UNIT,
                 ty: UNIT_TYPE,
             }),
         }?;
-        for (family, coverage, pattern) in pending.into_iter().rev() {
-            self.closed_result(tail.ty, &pattern, e)?;
+        self.close_block(e, tail, &pending)
+    }
+
+    pub(super) fn close_block(
+        &mut self,
+        e: &Expr,
+        mut tail: Item,
+        pending: &Eliminations,
+    ) -> Result<Item> {
+        for (family, coverage, pattern) in pending.iter().rev() {
+            self.closed_result(tail.ty, pattern, e)?;
             tail = self.covered_result(
-                &family,
-                &coverage,
+                family,
+                coverage,
                 tail.ty,
                 None,
-                alloc::vec![(pattern, tail.value)],
+                alloc::vec![(pattern.clone(), tail.value)],
             )?;
         }
         Ok(tail)
@@ -39,7 +50,7 @@ impl Checker<'_> {
         bindings: &[Binding],
         scope: &mut Env,
         d: usize,
-    ) -> Result<Vec<(cases::Instance, cases::Coverage, cases::Pattern)>> {
+    ) -> Result<Eliminations> {
         let mut defined = alloc::collections::BTreeSet::new();
         let mut pending = Vec::new();
         let base = scope.defaults.len();
@@ -71,7 +82,7 @@ impl Checker<'_> {
                     let names = self.pattern_names(names, scope, d)?;
                     let pattern =
                         coverage.bind(self.kernel, index, &names, scope, &mut defined, expr)?;
-                    self.key_refinements = self.refine_arm(&family, &pattern, scope)?;
+                    self.refine_arm(&family, &pattern, scope)?;
                     pending.push((family, coverage, pattern));
                 }
                 Binding::Open(keys, expr) => {

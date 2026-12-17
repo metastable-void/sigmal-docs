@@ -25,6 +25,7 @@ struct Env {
     names: BTreeMap<Symbol, Item>,
     defaults: Vec<defaults::Registration>,
     lookup_indices: Vec<(Id, Id)>,
+    key_refinements: BTreeMap<Id, Symbol>,
     transported: BTreeMap<Id, Item>,
     binders: Vec<Item>,
 }
@@ -45,7 +46,6 @@ struct Checker<'a> {
     profile: BTreeMap<Symbol, Item>,
     inputs: resolver::Inputs<'a>,
     recursion: Vec<functions::Recursion>,
-    key_refinements: BTreeMap<Id, Symbol>,
     foundation: Option<Vec<(Symbol, Item)>>,
     core: Option<Item>,
     sequences: Option<Item>,
@@ -80,7 +80,6 @@ impl<'a> Checker<'a> {
             profile: BTreeMap::new(),
             inputs: resolver::Inputs::default(),
             recursion: Vec::new(),
-            key_refinements: BTreeMap::new(),
             foundation: None,
             core: None,
             sequences: None,
@@ -433,13 +432,7 @@ impl<'a> Checker<'a> {
                 let name = self.key(key, env, d)?;
                 self.field(obj, &name).map_err(|err| err.at(&key.span))
             }
-            Form::Block(..) => {
-                // A constructor binding refines the rest of this block only.
-                let outer = self.key_refinements.clone();
-                let result = self.block(e, env, expected, d);
-                self.key_refinements = outer;
-                result
-            }
+            Form::Block(..) => self.block(e, env, expected, d),
             Form::Enum(..) | Form::ImplicitResult => Err(Diagnostic::new(
                 e.span.clone(),
                 "unexpected constructor result",

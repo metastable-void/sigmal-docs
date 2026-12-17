@@ -317,6 +317,76 @@ fn a_field_block_finishes_definitions_but_shares_its_tail() {
 }
 
 #[test]
+fn a_constructor_binding_keeps_the_selected_default_in_its_arm() {
+    let src = include_str!("../../book/src/examples/constructor-default.sigmal");
+    let c = Compiler::new();
+    for source in [
+        src.to_string(),
+        src.replace("identity _ _", "identity U32 head"),
+        src.replace("identity _ _", "{ identity _ _ }"),
+        src.replace(
+            "identity _ _",
+            "{ Cons(_, x, _) = Vec.Cons U32 0 head (Vec.Nil U32);
+               _ (U32) = x; identity _ _ }",
+        ),
+    ] {
+        assert_eq!(c.check(source.as_bytes()).unwrap().as_u32(), Some(42));
+    }
+    for (source, message) in [
+        (src.replacen("Vec U32 (Nat.S n)", "Vec U32 n", 1), "Nil"),
+        (src.replace("carrier _", "carrier head"), "unbound name"),
+        (
+            src.replace("_ (U32) = head;", ""),
+            "missing argument of type U32",
+        ),
+        (
+            src.replacen("Cons(_, head", "_ (U32) = 0; Cons(_, head", 1),
+            "duplicate default",
+        ),
+        (src.replace("=> head;", "=> 41;"), "expected type"),
+    ] {
+        let err = c.check(source.as_bytes()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid);
+        assert!(err.message.contains(message), "{err}");
+    }
+}
+
+#[test]
+fn the_subject_of_a_constructor_binding_can_await_an_earlier_default() {
+    let src = r"Vec = .std.core.Vec;
+        R = &{ A : $ { 0 }; xs : Vec A 1; x : A; };
+        r : R = &{
+            xs = { _ (Vec U32 1) = Vec.Cons U32 0 42 (Vec.Nil U32); identity 0 (Vec U32 1) _ };
+            x = { Cons(_, head, _) = xs; _ (U32) = head; identity 0 _ _ };
+            A = { _ ($ { 0 }) = U32; identity 1 ($ { 0 }) _ };
+        }; r.x";
+    assert_eq!(check(src).as_u32(), Some(42));
+    reject(&src.replace("Vec.Cons U32 0 42 (Vec.Nil U32)", "Vec.Nil U32"));
+}
+
+#[test]
+fn a_reducing_binding_accepts_an_outer_type_but_keeps_its_own_default_local() {
+    let src = r"One : $ { 1 } = #{ Only(T : $ { 0 }); };
+        R = &{ A : $ { 0 }; x : A; };
+        r : R = &{
+            x = { _ ($ { 0 }) = U32; identity 0 _ 7 };
+            A = { Only(T) = One.Only Nat; _ ($ { 0 }) = T; identity 1 ($ { 0 }) _ };
+        }; r.x";
+    assert_eq!(check(src).as_u32(), Some(7));
+    assert_eq!(
+        check(&src.replace("_ ($ { 0 }) = U32;", "")).as_nat(),
+        Some(7)
+    );
+    let escape = r"Box : $ { 1 } = #{ Pack(T : $ { 0 }) (x : T); };
+        R = &{ A : $ { 0 }; x : A; };
+        r : R = &{
+            x = { Pack(T, x) = Box.Pack U32 7; _ ($ { 0 }) = T; _ (T) = x; identity 0 _ _ };
+            A = identity 1 ($ { 0 }) _;
+        }; r.x";
+    assert!(reject(escape).contains("match result depends on a field"));
+}
+
+#[test]
 fn an_equal_hole_can_still_supply_a_missing_default() {
     let src = r"R = &{ A : $ { 0 }; x : A; y : A; };
         pair : R = &{

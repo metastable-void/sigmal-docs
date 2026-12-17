@@ -1,0 +1,26 @@
+&{ Nat; Vec; } = .std.core;
+U32 = .machine.U32;
+Packet = &{ A : $ { 0 }; item : A; };
+identity = \ (T : $ { 0 }) (x : T) -> T = x;
+carrier = \ (T : $ { 0 }) -> $ { 0 } = T;
+
+read = \ (n : Nat) (xs : Vec U32 (Nat.S n)) -> U32 = {
+    p : Packet = &{
+        item = {
+            Cons(_, head, _) = xs;
+            _ (U32) = head;
+            identity _ _
+        };
+        A = { _ ($ { 0 }) = U32; carrier _ };
+    };
+    p.item
+};
+
+explicit = \ (n : Nat) (xs : Vec U32 (Nat.S n)) -> U32 = ^ xs {
+    Cons(_, head, _) => head;
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Read = \ (n : Nat) -> Vec U32 (Nat.S n) -> U32;
+proof : Eq Read read explicit = Eq.Refl Read read;
+
+read 0 (Vec.Cons U32 0 42 (Vec.Nil U32))

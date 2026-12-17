@@ -21,6 +21,7 @@ struct Call<'a> {
     solved: BTreeMap<Id, Id>,
     comparing: Vec<Id>,
     scopes: Vec<Env>,
+    blocks: BTreeMap<Id, (block::Eliminations, Option<Id>)>,
 }
 
 pub(super) fn has_hole(mut e: &Expr) -> bool {
@@ -33,23 +34,8 @@ pub(super) fn has_hole(mut e: &Expr) -> bool {
     false
 }
 
-// Ordinary definitions finish in their own scope. A constructor binding
-// also refines indices and must close its eliminator over the whole tail.
-fn field_block(expr: &Expr) -> Option<(&[Binding], &Expr)> {
-    let Form::Block(bindings, Some(tail)) = &expr.kind else {
-        return None;
-    };
-    if bindings
-        .iter()
-        .any(|b| matches!(b, Binding::Destructure(..)))
-    {
-        return None;
-    }
-    Some((bindings, tail))
-}
-
 pub(super) fn field_call(mut expr: &Expr) -> bool {
-    while let Some((_, tail)) = field_block(expr) {
+    while let Form::Block(_, Some(tail)) = &expr.kind {
         expr = tail;
     }
     matches!(expr.kind, Form::Apply(..))
@@ -64,8 +50,7 @@ fn needs_scope(expr: &Expr) -> bool {
     )
 }
 
-// A constructor binding keeps its eliminator around the tail, but a
-// numeral there still waits for the same defaults as a bare numeral.
+// A block passed as an argument can also end in a numeral.
 fn numeral_tail(mut expr: &Expr) -> Option<&str> {
     while let Form::Block(_, Some(tail)) = &expr.kind {
         expr = tail;
@@ -111,14 +96,15 @@ impl Checker<'_> {
             let mut local = scope.clone();
             let mut tail = expr;
             let mut depth = d;
-            while let Some((bindings, result)) = field_block(tail) {
+            let mut blocks = Vec::new();
+            while let Form::Block(bindings, Some(result)) = &tail.kind {
                 self.source_step(depth)?;
                 depth += 1;
-                self.block_bindings(bindings, &mut local, depth)?;
+                blocks.extend(self.block_bindings(bindings, &mut local, depth)?);
                 tail = result;
             }
             let start = call.pending.len();
-            let item = if matches!(tail.kind, Form::Apply(..)) {
+            let mut item = if matches!(tail.kind, Form::Apply(..)) {
                 call.collect(self, tail, &mut local, depth + 1, None, None)?
             } else {
                 let want = self.kernel.rewrite(field.ty, &values, 0)?;
@@ -160,6 +146,22 @@ impl Checker<'_> {
                     self.term(tail, &mut local, None, depth)?
                 }
             };
+            if local.binders.len() > scope.binders.len() && call.pending.len() > start {
+                // A default can still insert a pattern variable into the tail.
+                // Keep the value private until we can close the whole match.
+                let exposed = if call.hole(item.value).is_some()
+                    && self.close_block(expr, item, &blocks)?.value == item.value
+                {
+                    Some(item.value)
+                } else {
+                    None
+                };
+                let value = call.delay(self.kernel, expr, item.ty, Some(item), d)?;
+                call.blocks.insert(value, (blocks, exposed));
+                item.value = value;
+            } else {
+                item = self.close_block(expr, item, &blocks)?;
+            }
             if call.pending.len() > start {
                 // Keep names only for expressions we still have to check.
                 if !call.pending[start..]
@@ -404,7 +406,15 @@ impl<'a> Call<'a> {
                     }
                     let value = k.rewrite(item.value, &self.solved, 0)?;
                     if !self.open(k, value)? && !self.open(k, domain)? {
-                        self.bind(p.var, value);
+                        if let Some((blocks, _)) = self.blocks.remove(&p.var) {
+                            // The subject can itself refer to an earlier deferred
+                            // field. Retry substitution on the completed match.
+                            let tail = Item { value, ty: domain };
+                            self.pending[i].supplied =
+                                Some(c.close_block(p.source, tail, &blocks)?);
+                        } else {
+                            self.bind(p.var, value);
+                        }
                         continue 'again;
                     }
                 } else if !matches!(p.source.kind, Form::Hole) && !self.open(c.kernel, domain)? {
@@ -502,6 +512,16 @@ impl<'a> Call<'a> {
         }
         let d = d + 1;
         for (var, value) in [(a, b), (b, a)] {
+            // If the match reduced to a hole, a known outer constraint can
+            // solve it. Aliasing the two scopes could export a local default.
+            if let Some((_, Some(inner))) = self.blocks.get(&var)
+                && !self.open(k, value)?
+            {
+                let inner = k.rewrite(*inner, &self.solved, 0)?;
+                if self.hole(inner).is_some() {
+                    return self.constrain(k, env, inner, value, d);
+                }
+            }
             let Some(domain) = self.hole(var) else {
                 continue;
             };
