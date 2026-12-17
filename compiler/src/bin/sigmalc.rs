@@ -2,6 +2,7 @@
 #[path = "../../driver.rs"]
 mod driver;
 use driver::{Build, Format, digest};
+use std::fs::File;
 use std::io::{self, Read, Write};
 
 // The Rust standard library can introduce unwind references after the
@@ -17,12 +18,22 @@ unsafe extern "C" {}
 
 const USAGE: &str = "Usage: sigmalc {check|prove} [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|x86_64-exe} --link-objects NAME[,NAME...] --object ENTRY=PATH [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} --export NAME=ARITY [--export NAME=ARITY]... [--unit KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nx86_64-exe run 'U64->U64' --startup uefi links an EFI application (requires llvm-uefi) with optional --callback 'outputChar=U32->U64'.\nFor custom ELF startup supply --object KEY=PATH defining _start instead. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are Bool, U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64. A Unit result corresponds to C void.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\n--link-objects skips stdin. The first object must define all named exports.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
 
+// Keep one extra byte so the checker can reject an oversized input
+// without waiting for EOF or accepting a truncated unit.
+fn read_input(input: impl Read, limit: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn offer_file(
     path: &str,
     offer: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult,
 ) -> sigmal::ProviderResult {
     use sigmal::ProviderError::{Failed, Missing};
-    let mut file = std::fs::File::open(path).map_err(|e| match e.kind() {
+    let mut file = File::open(path).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => Missing,
         _ => Failed,
     })?;
@@ -108,19 +119,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let mut compiler = sigmal::Compiler::new();
+    let limit = compiler.limits.source_bytes;
     for (key, path) in units {
-        compiler.add_unit(key, &std::fs::read(path)?)?;
+        compiler.add_unit(key, &read_input(File::open(path)?, limit)?)?;
     }
-    let mut source = Vec::new();
-    io::stdin().read_to_end(&mut source)?;
+    let source = read_input(io::stdin().lock(), limit)?;
     if command == "replay" {
-        compiler.replay_with(&source, &std::fs::read(&args[1])?, |hash, offer| {
+        let claim = read_input(File::open(&args[1])?, limit)?;
+        compiler.replay_with(&source, &claim, |hash, offer| {
             let path = packages.get(hash).ok_or(sigmal::ProviderError::Missing)?;
             offer_file(path, offer)
         })?;
         return Ok(());
     }
     let checked = compiler.check(&source)?;
+    drop(source);
     if command == "prove" {
         io::stdout()
             .lock()
@@ -142,5 +155,21 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("sigmalc: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_only_one_byte_past_the_limit() {
+        for len in [0, 3, 4, 5, 100] {
+            let bytes = vec![42; len];
+            let mut input = bytes.as_slice();
+            let got = read_input(&mut input, 4).unwrap();
+            assert_eq!(got, &bytes[..len.min(5)]);
+            assert_eq!(input, &bytes[len.min(5)..]);
+        }
     }
 }

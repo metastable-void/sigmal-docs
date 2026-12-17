@@ -66,16 +66,16 @@ impl Item {
         dst
     }
 
-    // A binary proof can be larger than its source. Check its size before
-    // allocating or reading any payload bytes from the device.
-    fn package(&self, limit: usize) -> Vec<u8> {
+    // The checker borrows the whole entry or proof. Check the directory
+    // size before allocating a buffer or reading the device.
+    fn root(&self, limit: usize, oversized: &str) -> Vec<u8> {
         if self.size > limit {
-            fail("package byte limit exceeded");
+            fail(oversized);
         }
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(self.size)
-            .unwrap_or_else(|_| fail("cannot allocate boot proof"));
+            .unwrap_or_else(|_| fail("cannot allocate boot input"));
         bytes.resize(self.size, 0);
         select(self.selector);
         read(&mut bytes);
@@ -262,16 +262,16 @@ pub fn run() -> bool {
             fail("duplicate resolver key");
         }
     }
-    let mut root = [0; LIMIT];
-    let source = entry.load(&mut root, "boot source exceeds 4096 bytes");
     let compiler = Compiler::new();
+    let limit = compiler.limits.source_bytes;
+    let source = entry.root(limit, "source byte limit exceeded");
     let resolve = |query: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| match query {
         Lookup::Text(key) if index.contains_key(key) => offer(key.as_bytes()),
         Lookup::Read(id) => {
             let item = &index[id];
-            if item.size > LIMIT {
+            if item.size > limit {
                 write(0xe9, id.as_bytes());
-                fail(": boot source exceeds 4096 bytes");
+                fail(": source byte limit exceeded");
             }
             item.send(offer)
         }
@@ -279,7 +279,7 @@ pub fn run() -> bool {
     };
     if matches!(command, Request::Replay) {
         let proof = proof.unwrap_or_else(|| fail("missing boot proof"));
-        let bytes = proof.package(compiler.limits.source_bytes);
+        let bytes = proof.root(limit, "package byte limit exceeded");
         let mut imports = BTreeMap::new();
         for package in packages {
             let (key, item) = package.named();
@@ -289,7 +289,7 @@ pub fn run() -> bool {
             }
         }
         compiler
-            .replay_resolved(&bytes, source, None, resolve, |hash, offer| {
+            .replay_resolved(&bytes, &source, None, resolve, |hash, offer| {
                 imports.get(hash).ok_or(ProviderError::Missing)?.send(offer)
             })
             .unwrap_or_else(|error| fail(&error.to_string()));
@@ -298,8 +298,9 @@ pub fn run() -> bool {
     }
 
     let unit = compiler
-        .check_with(source, None, resolve)
+        .check_with(&source, None, resolve)
         .unwrap_or_else(|error| fail(&error.to_string()));
+    drop(source);
     if let Some(build) = build {
         let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
         // The boot host selects trusted toolchain outputs for the link.

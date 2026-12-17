@@ -73,10 +73,15 @@ fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-input.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-# A single extra byte lets the guest reject oversized input without truncation.
-copy_source() {
-    # Preserve an existing key header even if the source is empty.
-    dd bs=1 count=4097 conv=notrunc 2> "$work/error" || { cat "$work/error" >&2; exit 1; }
+# Stage the compiler's default 1 MiB plus one byte to detect overflow.
+# Count input bytes so a short read from a pipe cannot truncate a unit.
+copy_input() {
+    if head -c 1 < /dev/null 2>/dev/null; then
+        head -c 1048577
+    else
+        dd ibs=1 obs=65536 count=1048577 conv=notrunc 2> "$work/error" ||
+            { cat "$work/error" >&2; exit 1; }
+    fi
 }
 
 # Pass only generated ASCII names to QEMU. Each item starts with its
@@ -115,22 +120,22 @@ while [ "$left" -gt 0 ]; do
     path=${value#*=}
     slot=$((slot + 1))
     printf '%s\000' "$key" > "$work/input$slot"
-    if [ "$kind" = unit ]; then
-        copy_source < "$path" >> "$work/input$slot"
-    else
+    if [ "$kind" = object ]; then
         cat < "$path" >> "$work/input$slot"
+    else
+        copy_input < "$path" >> "$work/input$slot"
     fi
     set -- "$@" -fw_cfg "name=opt/sigmal/$kind/$slot,file=input$slot"
 done
 
 if [ "$format" = replay ]; then
-    copy_source < "$claim" > "$work/source"
-    cat > "$work/proof"
+    copy_input < "$claim" > "$work/source"
+    copy_input > "$work/proof"
     set -- "$@" -fw_cfg name=opt/sigmal/proof,file=proof
 elif [ "$symbol" = --link-objects ]; then
     : > "$work/source"
 else
-    copy_source > "$work/source"
+    copy_input > "$work/source"
 fi
 if [ "$checking" = no ]; then
     printf '%s\000%s\000%s' "$symbol" "$arity" "$import" > "$work/binding"

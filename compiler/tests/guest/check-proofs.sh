@@ -348,20 +348,21 @@ reject 'duplicate proof package digest' replay "$identity_claim" "$kernel" \
     --package "$library" --package "$library" < "$client"
 reject 'expected 64 hex digits' replay "$identity_claim" "$kernel" --package "ab=$identity_claim" < "$client"
 
-# One field name appears in both the claim and the evidence. The binary
-# package is larger than the source buffer, even though both units fit.
+# Repeating the field name in the claim and evidence takes the proof
+# past 4096 bytes even though each source is smaller.
 key=$(printf 'k%03000d' 0)
 printf 'V = #{ Off; On; }; &{ %s = V.On; }' "$key" | \
     sh compiler/run-guest.sh prove "$kernel" > "$work/large"
 test "$(wc -c < "$work/large")" -gt 4096
 printf 'V = #{ Off; On; }; &{ %s : V; }' "$key" > "$work/claim"
 sh compiler/run-guest.sh replay "$work/claim" "$kernel" < "$work/large"
-printf '%4097s' '.claim' > "$work/oversize"
-reject 'boot source exceeds 4096 bytes' replay "$work/oversize" "$kernel" < "$work/proof"
+# The claim and its dependencies have the same limit as other source units.
+printf '%1048576s' '.claim' > "$work/oversize"
+sh compiler/run-guest.sh replay "$work/oversize" "$kernel" --unit "claim=$identity_claim" < "$work/proof"
+printf 'x' >> "$work/oversize"
+reject 'source byte limit exceeded' replay "$work/oversize" "$kernel" < "$work/proof"
 # A closed proof never requests this import. The same bytes fail as a
 # required import and as a root, before the checker decodes that package.
-dd if=/dev/zero bs=1024 count=1024 > "$work/oversize" 2>/dev/null
-printf 'x' >> "$work/oversize"
 sh compiler/run-guest.sh replay "$identity_claim" "$kernel" --package "$digest=$work/oversize" < "$work/proof"
 reject 'resolver input byte limit exceeded' replay "$identity_claim" "$kernel" \
     --package "$digest=$work/oversize" < "$client"

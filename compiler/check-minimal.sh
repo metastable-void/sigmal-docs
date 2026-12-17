@@ -95,6 +95,10 @@ sh compiler/run-guest.sh ir < book/src/examples/partial-call.sigmal > "$image.pa
 cmp "$image.ll" "$image.partial.ll"
 sh compiler/run-guest.sh ir < book/src/examples/grid-level.sigmal > "$image.grid.ll"
 cmp "$image.ll" "$image.grid.ll"
+# The expression takes 26 bytes outside the literal. Its closing quote
+# is the final byte of a 1 MiB entry supplied through a pipe.
+printf '.std.core.bytes.length b"%1048550s"' '' | sh compiler/run-guest.sh prove > "$image.length"
+printf '1048550' | sh compiler/run-guest.sh prove | cmp - "$image.length"
 printf '%4096s' '.machine.wrapAdd 7' | sh compiler/run-guest.sh ir > "$image.ll"
 grep -Fq 'add i32 7, %arg0' "$image.ll"
 reject_boot() {
@@ -109,14 +113,20 @@ reject_boot() {
 
 sed 's/keep _ 42/keep _ 256/' book/src/examples/nested-reading.sigmal |
     reject_boot 'literal exceeds U8' readMode 2
-printf '%4096s' '.machine.wrapAdd 7' > "$image.unit"
-printf '%4097s' '.machine.wrapAdd 7' > "$image.big"
+printf '%1048576s' '.machine.wrapAdd 7' > "$image.unit"
+printf '%1048577s' '.machine.wrapAdd 7' > "$image.big"
 # An empty unit is valid. The resolver must leave the oversized one unread.
 mkdir -p "$out/boot, inputs"
 printf '_ = .empty; .@{ .std.core.TextSym "plus,七" }' | \
     TMPDIR="$out/boot, inputs" sh compiler/run-guest.sh ir --unit empty=/dev/null \
         --unit "plus,七=$image.unit" --unit "big=$image.big" > "$image.units.ll"
 cmp "$image.ll" "$image.units.ll"
+# The first byte of the identifier ends the first 4096-byte chunk.
+printf '%4095s七 = .machine.wrapAdd 7; 七' '' > "$image.unit"
+printf '.split' | sh compiler/run-guest.sh ir --unit "split=$image.unit" > "$image.units.ll"
+cmp "$image.ll" "$image.units.ll"
+printf '%4095s\303(' '' > "$image.other"
+printf '.bad' | reject_boot 'bad:4095..4096: invalid UTF-8' --unit "bad=$image.other"
 sh compiler/run-guest.sh ir answer 0 --import-u32 other \
     < book/src/examples/return-word.sigmal > "$image.import.ll"
 grep -Fq 'define i32 @answer()' "$image.import.ll"
@@ -129,8 +139,8 @@ reject_boot 'expected NAME/ARITY' foo 0 --callback-u32 fail < "$image.unit"
 reject_boot 'invalid boot export binding' foo bytes --store-u8 store < "$image.unit"
 reject_boot 'cannot mix operations and import_u32' foo 0 --import-u32 other --load-u8 load < "$image.unit"
 reject_boot 'boot binding exceeds 4096 bytes' foo 0 --load-u8 "$(printf '%4096s' x)" < "$image.unit"
-reject_boot 'boot source exceeds 4096 bytes' < "$image.big"
-printf '.big' | reject_boot 'big: boot source exceeds 4096 bytes' --unit "big=$image.big"
+reject_boot 'source byte limit exceeded' < "$image.big"
+printf '.big' | reject_boot 'big: source byte limit exceeded' --unit "big=$image.big"
 printf 'missing' | reject_boot 'unbound name "missing"'
 printf '.b' > "$image.unit"
 printf '.a' | reject_boot 'a:1..2: missing compile unit "b"' --unit "a=$image.unit"

@@ -87,6 +87,24 @@ printf '.theorem\n' | "$cli" prove --unit "theorem=$theorem" > "$tmp/other"
 cmp "$tmp/proof" "$tmp/other"
 "$cli" replay "$claim" < "$tmp/proof"
 
+# The byte just past the limit must trigger an error, even if dropping
+# it leaves a complete unit. No command may return a partial proof.
+printf '%1048576s' '.theorem' > "$tmp/limit"
+"$cli" prove --unit "theorem=$theorem" < "$tmp/limit" > "$tmp/other"
+cmp "$tmp/proof" "$tmp/other"
+printf ' ' >> "$tmp/limit"
+reject_large() {
+    expected=$1
+    shift
+    if "$cli" "$@" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    grep -Fq "$expected" "$tmp/err"
+}
+reject_large 'source byte limit exceeded' prove --unit "theorem=$theorem" < "$tmp/limit"
+reject_large 'big:0..0: source byte limit exceeded' check --unit "big=$tmp/limit" < /dev/null
+reject_large 'source byte limit exceeded' replay "$tmp/limit" < "$pack"
+reject_large 'package byte limit exceeded' replay "$claim" < "$tmp/limit"
+
 pred=book/src/examples/predecessor-claim.sigmal
 "$cli" prove < book/src/examples/predecessor-proof.sigmal > "$tmp/pred"
 "$cli" replay "$pred" < "$tmp/pred"

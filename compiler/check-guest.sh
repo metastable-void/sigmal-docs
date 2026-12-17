@@ -189,8 +189,15 @@ grep -Fxq 'Successor proof checked and independent indices kept Same reachable' 
 grep -Fxq 'Short write proved the remaining suffix is [42]' "$work/log"
 grep -Fxq 'Euclid computed gcd(21, 15) = 3 with a decrease proof' "$work/log"
 SIGMAL_GUEST_RAM_MIB=$ram_mib sh "$guest/check-proofs.sh" "$work/kernel" "$cli"
-# Supply the same source after the kernel has been built. The guest reads
-# its bytes from fw_cfg and sends the linked image over a separate port.
+# Pass the conversion library through fw_cfg with the two bindings
+# that the compiler normally supplies. The unit spans several reads.
+{
+    echo 'core = .std.core; distance = { &{ Nat; Bool; } = core;'
+    cat compiler/src/check/cases/coverage.sigmal
+    echo '}.distance;'
+    cat book/src/examples/integer-conversions.sigmal
+} > "$work/convert"
+sed 's/\.std\.low\.convert/.convert/' book/src/examples/checked-byte.sigmal > "$work/checked-byte"
 boot_source=book/src/examples/inspected-field.sigmal
 for format in wasm32 x86_64; do
     if [ "$selected" != both ] && [ "$selected" != "$format" ]; then continue; fi
@@ -256,6 +263,9 @@ EOF
     sh compiler/run-guest.sh "$format" checkedByte 'I64->U16' "$work/kernel" \
         < book/src/examples/checked-byte.sigmal > "$work/boot"
     cmp "$work/guest-convert.$ext" "$work/boot"
+    sh compiler/run-guest.sh "$format" checkedByte 'I64->U16' "$work/kernel" \
+        --unit "convert=$work/convert" < "$work/checked-byte" > "$work/from-source"
+    cmp "$work/guest-convert.$ext" "$work/from-source"
 
     update=book/src/examples/crc32-update.sigmal
     SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh "$format-ir" crcUpdate bytes/1 \
