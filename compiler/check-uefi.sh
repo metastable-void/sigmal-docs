@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 # Run after SIGMAL_GUEST_TARGET=uefi sh compiler/check-guest.sh.
 set -eu
+. ./compiler/tests/guest/cli.sh
 . ./compiler/tests/guest/ovmf.sh
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-uefi.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 work=$(cd "$work" && pwd)
-cli=${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu/release/sigmalc
 src=book/src/examples/firmware-status.sigmal
 export SIGMAL_GUEST_TARGET=uefi
 ovmf_prepare

@@ -28,6 +28,7 @@ static mut BRK: usize = 0;
 static mut MAPPED: usize = 0;
 static mut PEAK: usize = 0;
 static mut COMPILING: bool = false;
+static mut SIGNAL_MASK: u64 = 0;
 
 pub fn start_compilation() {
     unsafe { COMPILING = true }
@@ -121,7 +122,7 @@ unsafe extern "C" fn host_call(
     c: usize,
     d: usize,
     e: usize,
-    _: usize,
+    offset: usize,
     nr: usize,
 ) -> isize {
     // The entry stub passes the six syscall registers and the call number.
@@ -129,13 +130,34 @@ unsafe extern "C" fn host_call(
         let answer = match nr {
             12 => {
                 // brk
-                if (heap_start()..MAP_START).contains(&a) {
+                // A protected first page must stay below the break.
+                let start = heap_start();
+                let floor = if entry(start).read_volatile() == 0 {
+                    start + PAGE
+                } else {
+                    start
+                };
+                if (floor..MAP_START).contains(&a) {
                     for p in BRK..a {
                         (p as *mut u8).write_volatile(0);
                     }
                     BRK = a;
                 }
                 BRK as isize
+            }
+            // musl guards its first heap page with a fixed anonymous
+            // PROT_NONE mapping. No other fixed address is available.
+            9 if !COMPILING
+                && a == heap_start()
+                && b == PAGE
+                && c == 0
+                && d == 0x32
+                && e as i32 == -1
+                && offset == 0
+                && a + PAGE <= BRK =>
+            {
+                set_page(a, 0);
+                a as isize
             }
             9 if a == 0 && c == 3 && d == 0x22 && e as i32 == -1 => map(b),
             11 if a.is_multiple_of(PAGE)
@@ -173,8 +195,32 @@ unsafe extern "C" fn host_call(
                 }
                 b as isize
             }
-            25 => -12,              // mremap unavailable. The allocator can copy the data.
-            228 | 273 | 334 => -38, // No clock, robust list or restartable sequences.
+            // rt_sigprocmask. The single thread can save and restore
+            // its mask during shutdown. The kernel delivers no signals.
+            14 if d == 8 && (b == 0 || a <= 2) => {
+                let prior = SIGNAL_MASK;
+                if b != 0 {
+                    let mask = (b as *const u64).read_unaligned();
+                    const UNBLOCKABLE: u64 = (1 << 8) | (1 << 18); // SIGKILL, SIGSTOP
+                    SIGNAL_MASK = match a {
+                        0 => prior | mask,
+                        1 => prior & !mask,
+                        _ => mask,
+                    } & !UNBLOCKABLE;
+                }
+                if c != 0 {
+                    (c as *mut u64).write_unaligned(prior);
+                }
+                0
+            }
+            25 => -12, // mremap unavailable. The allocator can copy the data.
+            // clock_gettime(CLOCK_REALTIME) during EFI linking. Use the
+            // Unix epoch for both boots, independent of the host clock.
+            228 if a == 0 && b != 0 => {
+                (b as *mut [i64; 2]).write_unaligned([0, 0]);
+                0
+            }
+            228 | 273 | 334 => -38, // No other clocks, robust list or restartable sequences.
             302 if a == 0 && b == 3 && c == 0 && d != 0 => {
                 // stack limits
                 let size = &raw const app_top as usize - &raw const app_stack as usize;
@@ -189,8 +235,9 @@ unsafe extern "C" fn host_call(
                 (c as *mut usize).write(1);
                 8
             }
-            5 | 8 | 16 if !COMPILING => -9, // no descriptors at startup
-            257 | 267 if !COMPILING => -2,  // no paths at startup
+            72 if !COMPILING && a <= 2 && b == 1 => -9, // fcntl(F_GETFD)
+            5 | 8 | 16 if !COMPILING => -9,             // no descriptors at startup
+            257 | 267 if !COMPILING => -2,              // no paths at startup
             60 | 231 if COMPILING && a == 0 => {
                 number(b"peak heap and mappings in bytes ", PEAK);
                 let top = &raw const app_top as usize;

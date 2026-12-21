@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-# Run from the workspace root on x86-64 GNU/Linux.
+# Run from the workspace root on x86-64 Linux.
 set -efu
+. ./compiler/tests/guest/cli.sh
 
 selected=${SIGMAL_GUEST_TARGET-both}
 case $selected in
@@ -28,6 +29,15 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 work=$(cd "$work" && pwd)
 cc=${CC:-cc}
+if [ "$host" = x86_64-unknown-linux-musl ]; then
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:-$cc}"
+    "$cc" -E -x c - > /dev/null <<'EOF'
+#include <features.h>
+#ifdef __GLIBC__
+#error "check-guest.sh --musl needs a musl C compiler. Set CC."
+#endif
+EOF
+fi
 . ./compiler/tests/option.sh
 option_objects
 . ./compiler/tests/ports.sh
@@ -35,9 +45,7 @@ port_objects
 . ./compiler/tests/division.sh
 division_objects
 tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
-target_dir=${CARGO_TARGET_DIR:-target}
 guest=compiler/tests/guest
-host=x86_64-unknown-linux-gnu
 bare=x86_64-unknown-none
 
 # The heap ends where the 28 MiB mapping window begins. Leave 4 MiB above it.
@@ -50,7 +58,6 @@ printf 'ASSERT(ALIGN(_end, 4096) < %s, "guest kernel leaves no heap below the ma
 # Build the static CLI separately so the two hosts can compare results.
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
     cargo build --locked --offline --release --target "$host" -p sigmal --features "cli,$backend" --bin sigmalc
-cli=$target_dir/$host/release/sigmalc
 cargo build --locked --offline --release --target "$bare" --workspace --features "$backend" --lib
 set -- --cfg "feature=\"$backend\""
 if [ "$backend" = llvm-uefi ]; then set -- "$@" --cfg 'feature="llvm-x86"'; fi
@@ -60,8 +67,8 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
     --extern "sigmal_c_api=$target_dir/$bare/release/libsigmal_c_api.rlib" \
     "$guest/kernel.rs" -o "$work/kernel.a"
 
-# Resolve Rust's soft-float helpers privately. The GNU backend uses the
-# hard-float ABI and must resolve its own math calls against the GNU runtime.
+# Keep Rust's soft-float helpers private. The backend uses the hard-float
+# ABI and must resolve its math calls against the selected C runtime.
 "$tools/llvm-ar" p "$work/kernel.a" backend.o > "$work/backend.o"
 "$tools/llvm-ar" d "$work/kernel.a" backend.o
 # Pull each entry out of the archive and keep it visible to the C caller.

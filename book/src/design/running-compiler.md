@@ -3527,7 +3527,7 @@ qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
 test "$status" -eq 85
 ```
 
-The script also checks the signatures of the [Boolean exports](#passing-a-boolean-or-checking-a-word). It boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. It also checks that a 4,096-byte unit compiles and that an extra byte or an unbound name produces a diagnostic and no IR.
+The script also checks the signatures of the [Boolean exports](#passing-a-boolean-or-checking-a-word). It boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. The guest accepts a [1 MiB entry or dependency](#supplying-source-at-boot). With one extra byte or an unbound name, it returns a diagnostic and no IR.
 
 ## Calling the compiler from C in UEFI
 
@@ -3834,13 +3834,13 @@ In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::l
 
 ## Booting a Rust kernel in QEMU
 
-By default the [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 GNU/Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, static glibc development files, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT.
+By default the [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT. The default build also needs static glibc development files. For a [musl build](#booting-with-musl), use `--musl` and the matching toolchain.
 
 ```sh
 sh compiler/check-guest.sh
 ```
 
-To run the same checks with a smaller guest, set the RAM size at build time. For example, this command gives the kernel and QEMU 96 MiB.
+To run the same checks with a smaller guest, set the RAM size at build time. For example, this command gives the glibc build and QEMU 96 MiB. Start with the default 128 MiB when switching toolchains.
 
 ```sh
 SIGMAL_GUEST_RAM_MIB=96 sh compiler/check-guest.sh
@@ -3945,6 +3945,33 @@ test "$status" -eq 85
 
 The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with the [grid example](#exchanging-fields-in-a-branded-record) and gets 42 again. With `.machine.wrapAdd 3` as the entire source, the same adapter receives 43 and QEMU returns 87. The test compares all three executable images byte for byte with the static CLI’s output.
 
+### Booting with musl
+
+Use the [musl toolchain](#building-the-compiler-for-musl) for the C and C++ runtimes, LLVM and LLD. Install the Rust `x86_64-unknown-linux-musl` target for the static CLI that the test uses for comparison. The kernel and the Rust compiler library still target `x86_64-unknown-none`.
+
+Choose a separate target directory to keep the glibc image. Leave it set when you run the guest. This example sends a function to the kernel, saves the linked Wasm module and calls it with 40. The result should be 42.
+
+```sh
+export CARGO_TARGET_DIR=target/musl-guest
+sh compiler/check-guest.sh --musl
+printf '.machine.wrapAdd 2\n' | sh compiler/run-guest.sh wasm32 > add.wasm
+wasm-interp add.wasm -r apply -a i32:40
+```
+
+To boot that same kernel through firmware, set up [OVMF and the Rust loader](#booting-the-compiler-through-uefi) and run the following command.
+
+```sh
+sh compiler/check-loader.sh "$CARGO_TARGET_DIR/x86_64-unknown-none/release/sigmal-kernel"
+```
+
+To have the guest *build* EFI applications, include the musl build of LLD’s COFF driver and use a separate directory for the EFI compiler and its CLI.
+
+```sh
+export CARGO_TARGET_DIR=target/musl-efi
+SIGMAL_GUEST_TARGET=uefi sh compiler/check-guest.sh --musl
+sh compiler/check-uefi.sh --musl
+```
+
 ### Booting with one output target
 
 Set `SIGMAL_GUEST_TARGET` to select the output format. The guest CPU is x86-64 in both runs.
@@ -3956,7 +3983,7 @@ SIGMAL_GUEST_TARGET=x86_64 SIGMAL_GUEST_RAM_MIB=92 sh compiler/check-guest.sh
 
 The script builds a static CLI and kernel for the selected target. The kernel checks the proofs and compiles the examples for that target. Rust and C also request the omitted target. Both must report that it is unavailable, and the C source provider must receive no calls. The script compares the guest’s `apply`, `addTwo`, `answer`, `checkedByte`, `crcUpdate`, `signed_byte` and `unsigned_byte` images with the CLI output. It also compares the relocatable `crcUpdate` object before linking. The guest checks the requested backend before reading the source. A missing compile unit cannot mask an unavailable backend. The host runs the Wasm functions in WABT. The x86-64 guest executes the native `addTwo` and `checkedByte` itself.
 
-The two commands save `sigmal-kernel-wasm32-80M` and `sigmal-kernel-x86_64-92M` in the bare target’s release directory. These RAM sizes worked for the test builds. The required memory depends on the LLVM and runtime archives. Leave `SIGMAL_GUEST_TARGET` unset to run the full comparison of both targets.
+The two commands save `sigmal-kernel-wasm32-80M` and `sigmal-kernel-x86_64-92M` in the bare target’s release directory. These RAM sizes worked for the glibc test builds. The required memory depends on the LLVM and runtime archives. Leave `SIGMAL_GUEST_TARGET` unset to run the full comparison of both targets.
 
 ### Booting the verified image again
 
@@ -3990,9 +4017,13 @@ For direct boot the build script supplies the same RAM size to QEMU and the gues
 
 The compiler’s Rust code and its Rust caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
 
-GNU ld can warn that LLVM code calls `dlopen`, `getpwnam_r` or `getpwuid_r`. The guest has no shared libraries or user database. The test covers the compilation and linking paths above. It does not exercise plugin loading or user lookups.
+At startup the musl build probes the standard file descriptors and reserves a guard page at the start of the heap. The kernel reports the descriptors closed and removes the page from the mapping. It refuses any other fixed mapping. At shutdown the runtime can save and restore the thread’s signal mask. The kernel delivers no signals.
 
-This is a test environment for trusted inputs. The generated x86-64 code can use the [128-byte red zone](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html) below the stack pointer. The kernel keeps interrupts disabled while that code runs. It uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. The [OVMF test](#booting-the-compiler-through-uefi) uses the same runtime after leaving boot services. Other firmware environments need their own startup and runtime checks. The Rust bare target and GNU code exchange only integer and pointer arguments. The script links Rust’s soft-float helpers privately. The native backend uses the GNU floating-point ABI.
+When the EFI linker asks for real time, the guest returns the Unix epoch. This keeps the test independent of the host clock and gives the runtime a valid time on every call. Reporting an unavailable clock would trigger [a fallback in musl](https://github.com/ifduyue/musl/blob/v1.2.5/src/time/clock_gettime.c#L92-L100) that assumes `gettimeofday` succeeds.
+
+When linking glibc, GNU ld can warn that LLVM code calls `dlopen`, `getpwnam_r` or `getpwuid_r`. The guest has no shared libraries or user database. The test covers the compilation and linking paths above. It does not exercise plugin loading or user lookups.
+
+This is a test environment for trusted inputs. The generated x86-64 code can use the [128-byte red zone](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html) below the stack pointer. The kernel keeps interrupts disabled while that code runs. It uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. The [OVMF test](#booting-the-compiler-through-uefi) uses the same runtime after leaving boot services. Other firmware environments need their own startup and runtime checks. The Rust bare target and the native backend exchange only integer and pointer arguments. The script keeps Rust’s soft-float helpers private so the backend can use the hard-float ABI of its C runtime.
 
 The script reports image size, peak combined heap growth and anonymous mappings, and an estimate of application stack use from a fill pattern. The last two measurements exclude page tables, boot and service stacks, and the loaded image.
 
