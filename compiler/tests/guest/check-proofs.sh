@@ -26,6 +26,16 @@ grep -Fq 'ret i32 %arg0' "$work/ir"
 sed 's/pass moved/pass h/' "$client" > "$work/moved"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/moved"
 
+generic=$examples/generic-handle.sigmal
+specialized=$examples/specialize-handle.sigmal
+printf '%s\n' '\ (n : .machine.U32) -> .machine.U32 = .handles.tag (.forward (&{ number = n; }))' > "$work/generic"
+sh compiler/run-guest.sh ir forward 1 "$kernel" --unit "handles=$handles" \
+    --unit "generic=$generic" --unit "forward=$specialized" < "$work/generic" > "$work/ir"
+grep -Fq 'ret i32 %arg0' "$work/ir"
+sed 's/pass _ moved/pass _ h/' "$specialized" > "$work/stale-owner"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" \
+    --unit "generic=$generic" < "$work/stale-owner"
+
 defaults=$examples/owned-default.sigmal
 printf '%s\n' '.handles.tag (.forward (&{ number = 42; }))' > "$work/owned"
 sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \

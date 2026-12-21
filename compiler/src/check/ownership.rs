@@ -9,6 +9,7 @@ type Origins = alloc::collections::BTreeSet<usize>;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Input {
+    Static,
     Move,
     Into(Rc<Symbol>),
     Shared,
@@ -275,17 +276,15 @@ impl Checker<'_> {
         let Some(lib) = self.ownership else {
             return Ok(());
         };
-        let Some((family, [level, ty, subject])) = self.kernel.split_args(item.ty) else {
+        let Some((family, [_, ty, subject])) = self.kernel.split_args(item.ty) else {
             return Ok(());
         };
         let contract = self.field(lib, &"Contract".into())?;
         if !self.kernel.equal(family, contract.value, 0)? {
             return Ok(());
         }
-        if !env.binders.is_empty() || !self.kernel.equal(level, ZERO, 0)? {
-            return Err(Diagnostic::unsupported(
-                "ownership needs a closed level-zero contract",
-            ));
+        if !env.binders.is_empty() {
+            return Err(Diagnostic::unsupported("ownership needs a closed contract"));
         }
         let contract = Contract::read(self.kernel, ty, subject, item.value)?;
         if let Some(prior) = self.contracts.get(&subject) {
@@ -331,6 +330,7 @@ impl Checker<'_> {
         for (i, (name, input)) in params.into_iter().zip(&contract.inputs).enumerate() {
             if let Some(name) = name {
                 let grant = match input {
+                    Input::Static => Static,
                     Input::Move | Input::Into(_) => Owner(i),
                     Input::Shared => View(Origins::from([i])),
                     Input::Exclusive => Unique(Origins::from([i])),
@@ -367,6 +367,7 @@ impl Checker<'_> {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Grant {
+    Static,
     Owner(usize),
     View(Origins),
     Unique(Origins),
@@ -760,11 +761,18 @@ impl Contract {
                     "contract has more uses than parameters",
                 ));
             };
-            if k.mentions(result, var)? {
-                return Err(Diagnostic::unsupported("dependent ownership contract"));
+            let mut tail = domain;
+            while let Node::Pi { result, .. } = *k.get(tail) {
+                k.step(0)?;
+                tail = result;
             }
+            let type_parameter = matches!(k.get(tail), Node::Sort(_));
             let (tag, args) = fields(k, mode)?;
-            inputs.push(match (tag, args.as_slice()) {
+            let input = match (tag, args.as_slice()) {
+                ("Static", []) => Input::Static,
+                _ if type_parameter => {
+                    return Err(Diagnostic::unsupported("a type parameter must use Static"));
+                }
                 ("Into", [key]) if moved.is_none() => {
                     let key = k.symbol(*key)?.ok_or_else(|| {
                         Diagnostic::unsupported("expected a concrete result field")
@@ -783,7 +791,13 @@ impl Contract {
                     self::access(k, *access)?
                 }
                 _ => return Err(Diagnostic::unsupported("unsupported parameter use")),
-            });
+            };
+            if input != Input::Static && k.mentions(result, var)? {
+                return Err(Diagnostic::unsupported(
+                    "ownership types can depend only on static parameters",
+                ));
+            }
+            inputs.push(input);
             domains.push(domain);
             ty = result;
         }
@@ -1083,10 +1097,17 @@ impl<'a> Usage<'a> {
         self.borrowed.suspend(&call.exclusive, None);
         for (_, arg) in args {
             let (input, retained) = self.parameter(call.callee, call.supplied);
-            let demand = match input {
-                Input::Shared => Demand::Shared,
-                Input::Exclusive => Demand::Exclusive,
-                _ => Demand::Value,
+            call.supplied += 1;
+            let (demand, expected) = match input {
+                // The ordinary checker already verified this argument. Its
+                // position counts for loans even though it supplies no grant.
+                Input::Static => continue,
+                Input::Shared => (Demand::Shared, "expected a live shared borrow"),
+                Input::Exclusive => (Demand::Exclusive, "expected a live exclusive borrow"),
+                Input::Copy => (Demand::Value, "expected a copyable scalar"),
+                Input::Move | Input::Into(_) => {
+                    (Demand::Value, "expected ownership of the argument")
+                }
             };
             let actual = self.eval(arg, demand, d)?;
             self.borrowed.reserve(&actual, None, self.kernel)?;
@@ -1126,19 +1147,8 @@ impl<'a> Usage<'a> {
                     }
                 }
                 (Input::Copy, Scalar) => {}
-                (input, _) => {
-                    return Err(Diagnostic::new(
-                        arg.span.clone(),
-                        match input {
-                            Input::Move | Input::Into(_) => "expected ownership of the argument",
-                            Input::Shared => "expected a live shared borrow",
-                            Input::Exclusive => "expected a live exclusive borrow",
-                            Input::Copy => "expected a copyable scalar",
-                        },
-                    ));
-                }
+                _ => return Err(Diagnostic::new(arg.span.clone(), expected)),
             }
-            call.supplied += 1;
         }
         self.borrowed = before;
         if partial {
@@ -1464,6 +1474,7 @@ impl<'a> Usage<'a> {
             }
         }
         let actual = match grant {
+            Static => return Err(error("a static parameter cannot supply a runtime value")),
             Moved => return Err(error("use of a moved handle")),
             Parts(p) if p.incomplete => return Err(error("use of a record with a moved field")),
             Owner(i) if shared => View(Origins::from([*i])),

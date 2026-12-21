@@ -1,0 +1,30 @@
+&{ Contract; Use; Access; Extent; Until; Loan; Outcome; Entries; } = .std.ownership;
+&{ List; Nat; Option; } = .std.core;
+T = \ (A : $ { 0 }) -> A -> A;
+uses = \ (u : Use) -> List Use =
+    List.Cons Use Use.Static (List.Cons Use u (List.Nil Use));
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+
+pass = {
+    pass = \ (A : $ { 0 }) (x : A) -> A = x;
+    _ (Contract 1 T pass) =
+        Contract.Publish 1 T pass (uses Use.Move) done done Entries.NoCallbacks;
+    pass
+};
+
+read = Use.Borrow Access.Shared Extent.Whole;
+held : Outcome = &{
+    retains = List.Cons Loan
+        &{ from = 1; access = Access.Shared; until = Until.Release;
+           narrowed = Option.None Extent; }
+        (List.Nil Loan);
+    keeps = List.Nil Nat;
+};
+lend = {
+    lend = \ (A : $ { 0 }) (x : A) -> A = x;
+    _ (Contract 1 T lend) =
+        Contract.Publish 1 T lend (uses read) held done Entries.NoCallbacks;
+    lend
+};
+
+&{ pass = pass; lend = lend; }

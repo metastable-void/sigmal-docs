@@ -1033,7 +1033,7 @@ fn moving_a_capture_happens_before_invocation() {
         _ (Contract 0 (H -> H) inner) = transfer H inner; h",
     )
     .unwrap_err();
-    assert!(err.message.contains("closed level-zero contract"), "{err}");
+    assert!(err.message.contains("closed contract"), "{err}");
 }
 
 #[test]
