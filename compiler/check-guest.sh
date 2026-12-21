@@ -206,11 +206,17 @@ SIGMAL_GUEST_RAM_MIB=$ram_mib sh "$guest/check-proofs.sh" "$work/kernel" "$cli"
 } > "$work/convert"
 sed 's/\.std\.low\.convert/.convert/' book/src/examples/checked-byte.sigmal > "$work/checked-byte"
 boot_source=book/src/examples/inspected-field.sigmal
+printf '%1048576s' '.machine.wrapAdd 2' > "$work/full.sigmal"
+test "$(wc -c < "$work/full.sigmal")" -eq 1048576
 for format in wasm32 x86_64; do
     if [ "$selected" != both ] && [ "$selected" != "$format" ]; then continue; fi
     sh compiler/run-guest.sh "$format" "$work/kernel" < "$boot_source" > "$work/apply.$format"
     "$cli" "$format" apply 1 < "$boot_source" > "$work/reference"
     cmp "$work/reference" "$work/apply.$format"
+    # Pad a small expression to the exact source byte limit.
+    sh compiler/run-guest.sh "$format" "$work/kernel" < "$work/full.sigmal" > "$work/full"
+    "$cli" "$format" apply 1 < "$work/full.sigmal" > "$work/reference-full"
+    cmp "$work/reference-full" "$work/full"
     sh compiler/run-guest.sh "$format" "$work/kernel" < book/src/examples/packet-tag.sigmal > "$work/tagged.$format"
     cmp "$work/reference" "$work/tagged.$format"
     sh compiler/run-guest.sh "$format" "$work/kernel" --unit gcd=book/src/examples/bounded-euclid.sigmal \
@@ -364,11 +370,11 @@ grep -Fq 'export expects more parameters' "$work/rejected"
 echo 'Boot sources and objects matched the static CLI. Separate links returned 42. Failed requests produced no bytes.'
 
 save_kernel() {
-    image=$target_dir/$bare/release/sigmal-kernel
-    if [ "$selected" != both ]; then image=$image-$SIGMAL_GUEST_TARGET; fi
-    if [ "$ram_mib" != 128 ]; then image=$image-${ram_mib}M; fi
-    mv "$work/kernel" "$image"
-    printf 'Verified kernel image at %s\n' "$image"
+    # An interrupted replacement must not leave a stale runtime label.
+    : > "$guest_image.host"
+    mv "$work/kernel" "$guest_image"
+    printf '%s\n' "$host" > "$guest_image.host"
+    printf 'Verified kernel image at %s\n' "$guest_image"
 }
 
 . ./compiler/tests/scalars.sh

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use alloc::{rc::Rc, string::String, vec::Vec};
 use core::ops::Range;
 
 use crate::{
@@ -30,13 +30,17 @@ pub(crate) fn parse_unit(source: &str, origin: Origin) -> Result<Expr, Diagnosti
 }
 
 fn matching_delimiters(tokens: &[Token]) -> Result<Vec<usize>, Diagnostic> {
-    let mut closers = vec![0; tokens.len()];
+    let mut closers = Vec::new();
+    closers
+        .try_reserve_exact(tokens.len())
+        .map_err(|_| Diagnostic::limit("cannot allocate delimiter table"))?;
+    closers.resize(tokens.len(), 0);
     let mut stack = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
-        if token.kind != Kind::Punct {
+        let Kind::Punct(text) = &token.kind else {
             continue;
-        }
-        match token.text.as_str() {
+        };
+        match text.as_str() {
             "(" | "{" => {
                 if stack.len() == MAX_DEPTH {
                     return Err(depth_error(token.span.clone()));
@@ -44,8 +48,11 @@ fn matching_delimiters(tokens: &[Token]) -> Result<Vec<usize>, Diagnostic> {
                 stack.push(index);
             }
             ")" | "}" => {
-                let expected = if token.text == ")" { "(" } else { "{" };
-                let Some(open) = stack.pop().filter(|&open| tokens[open].text == expected) else {
+                let expected = if text == ")" { "(" } else { "{" };
+                let Some(open) = stack
+                    .pop()
+                    .filter(|&open| is_punct(&tokens[open], expected))
+                else {
                     return Err(Diagnostic::new(
                         token.span.clone(),
                         "unexpected closing delimiter",
@@ -172,7 +179,10 @@ impl Parser {
     }
 
     fn take_text(&mut self) -> String {
-        let text = core::mem::take(&mut self.tokens[self.next].text);
+        let (Kind::Name(text) | Kind::Punct(text)) = &mut self.tokens[self.next].kind else {
+            unreachable!()
+        };
+        let text = core::mem::take(text);
         self.next += 1;
         text
     }
@@ -396,9 +406,9 @@ impl Parser {
     }
 
     fn starts_argument(&self, context: Context) -> bool {
-        match self.token().kind {
-            Kind::Name | Kind::Number | Kind::Literal(_) => true,
-            Kind::Punct => match self.token().text.as_str() {
+        match &self.token().kind {
+            Kind::Name(_) | Kind::Number(_) | Kind::Literal(_) => true,
+            Kind::Punct(text) => match text.as_str() {
                 "{" => !context.match_header,
                 "(" | "&" | "$" | "#" | "@" | "^" | "&@" | "#@" | "_" => true,
                 _ => false,
@@ -584,15 +594,12 @@ impl Parser {
             let (key, depth) = self.lookup_key()?;
             return Parsed::new(start..self.previous_end(), Form::Var(key), depth);
         }
-        let kind = if let Kind::Literal(value) = &self.token().kind {
-            let literal = Form::Literal(value.clone());
-            self.next += 1;
-            literal
-        } else if self.token().kind == Kind::Number {
-            Form::Number(self.take_text())
-        } else {
-            return Err(self.error("expected an expression"));
+        let kind = match core::mem::replace(&mut self.tokens[self.next].kind, Kind::Eof) {
+            Kind::Literal(value) => Form::Literal(value),
+            Kind::Number(text) => Form::Number(text),
+            _ => return Err(self.error("expected an expression")),
         };
+        self.next += 1;
         Parsed::new(start..self.previous_end(), kind, 0)
     }
 
@@ -769,16 +776,15 @@ impl Parser {
 }
 
 fn is_punct(token: &Token, spelling: &str) -> bool {
-    token.kind == Kind::Punct && token.text == spelling
+    matches!(&token.kind, Kind::Punct(text) if text == spelling)
 }
 
 fn is_name(token: &Token) -> bool {
-    token.kind == Kind::Name
-        || (token.kind == Kind::Punct
-            && matches!(
-                token.text.as_str(),
-                "#" | "&" | "$" | "@" | "^" | "&@" | "#@"
-            ))
+    match &token.kind {
+        Kind::Name(_) => true,
+        Kind::Punct(text) => matches!(text.as_str(), "#" | "&" | "$" | "@" | "^" | "&@" | "#@"),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

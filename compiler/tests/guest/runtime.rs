@@ -76,7 +76,20 @@ pub unsafe fn install(slot: usize, code: &[u8]) -> *const u8 {
     }
 }
 
-unsafe fn map(size: usize) -> isize {
+// Non-present page with a software flag. The allocator cannot reuse it
+// until munmap, and mprotect can distinguish it from a free page.
+const RESERVED: usize = 1 << 9;
+
+unsafe fn enable_page(page: usize) {
+    unsafe {
+        set_page(page, 3);
+        for word in (page..page + PAGE).step_by(8) {
+            (word as *mut u64).write_volatile(0);
+        }
+    }
+}
+
+unsafe fn map(size: usize, writable: bool) -> isize {
     if size == 0 || size > MAP_END - MAP_START {
         return -12;
     }
@@ -87,10 +100,13 @@ unsafe fn map(size: usize) -> isize {
             start = address + PAGE;
         } else if address + PAGE - start == size {
             for page in (start..start + size).step_by(PAGE) {
-                unsafe { set_page(page, 3) };
-            }
-            for word in (start..start + size).step_by(8) {
-                unsafe { (word as *mut u64).write_volatile(0) };
+                unsafe {
+                    if writable {
+                        enable_page(page);
+                    } else {
+                        set_page(page, RESERVED);
+                    }
+                }
             }
             unsafe { MAPPED += size };
             return start as isize;
@@ -159,7 +175,20 @@ unsafe extern "C" fn host_call(
                 set_page(a, 0);
                 a as isize
             }
-            9 if a == 0 && c == 3 && d == 0x22 && e as i32 == -1 => map(b),
+            // If brk cannot grow, musl reserves anonymous PROT_NONE
+            // pages and enables one metadata page at a time.
+            9 if a == 0 && matches!(c, 0 | 3) && d == 0x22 && e as i32 == -1 && offset == 0 => {
+                map(b, c == 3)
+            }
+            10 if a.is_multiple_of(PAGE)
+                && (MAP_START..MAP_END).contains(&a)
+                && b == PAGE
+                && c == 3
+                && entry(a).read_volatile() & RESERVED != 0 =>
+            {
+                enable_page(a);
+                0
+            }
             11 if a.is_multiple_of(PAGE)
                 && (MAP_START..MAP_END).contains(&a)
                 && b > 0
@@ -174,8 +203,12 @@ unsafe extern "C" fn host_call(
                 0
             }
             10 if a.is_multiple_of(PAGE) && c == 1 && a < MAP_START && b <= MAP_START - a => {
-                // The runtime makes its relocated data read-only.
-                for page in (a..a + b).step_by(PAGE) {
+                // Check the whole range before changing any relocated data.
+                let pages = (a..a + b).step_by(PAGE);
+                if pages.clone().any(|p| entry(p).read_volatile() & 1 == 0) {
+                    return -12;
+                }
+                for page in pages {
                     set_page(page, 1);
                 }
                 0
@@ -286,6 +319,19 @@ unsafe extern "C" fn start_runtime() -> ! {
             (&raw mut pd[i]).write_volatile(0);
         }
         asm!("mov rax, cr3", "mov cr3, rax", "mov rax, cr0", "bts rax, 16", "mov cr0, rax", out("rax") _);
+
+        // Exercise the allocator fallback even when the heap has room to grow.
+        assert_eq!(host_call(0, PAGE, 1, 0, 0, 0, 10), -12);
+        assert_eq!(entry(0).read_volatile(), 0);
+        let base = MAP_START;
+        assert_eq!(host_call(0, 2 * PAGE, 0, 0x22, !0, 0, 9), base as isize);
+        assert_eq!(map(PAGE, true), (base + 2 * PAGE) as isize);
+        assert_eq!(host_call(base + PAGE, PAGE, 3, 0, 0, 0, 10), 0);
+        assert_eq!(entry(base).read_volatile() & 1, 0);
+        assert_eq!(((base + PAGE) as *const u64).read_volatile(), 0);
+        assert_eq!(host_call(base, 3 * PAGE, 0, 0, 0, 0, 11), 0);
+        assert!(MAPPED == 0 && entry(base).read_volatile() == 0);
+        PEAK = 0;
 
         let top = &raw const app_top as usize;
         for p in (&raw const app_stack as usize)..top {

@@ -2,7 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 # Run after SIGMAL_GUEST_TARGET=uefi sh compiler/check-guest.sh.
 set -eu
+export SIGMAL_GUEST_TARGET=uefi
 . ./compiler/tests/guest/cli.sh
+if [ ! -f "$guest_image.host" ] || ! grep -Fxq "$host" "$guest_image.host"; then
+    echo "Rebuild the EFI kernel for $host with SIGMAL_GUEST_TARGET=uefi sh compiler/check-guest.sh ${1-}" >&2
+    exit 1
+fi
 . ./compiler/tests/guest/ovmf.sh
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-uefi.XXXXXXXX")
@@ -10,14 +15,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 work=$(cd "$work" && pwd)
 src=book/src/examples/firmware-status.sigmal
-export SIGMAL_GUEST_TARGET=uefi
 ovmf_prepare
 cp book/src/examples/firmware-parent.rs "$work/"
 
 boot() {
     expected=$1
     shift
-    sh compiler/run-guest.sh x86_64-exe run 'U64->U64' --startup uefi "$@" > "$work/child.efi"
+    sh compiler/run-guest.sh x86_64-exe run 'U64->U64' "$guest_image" --startup uefi "$@" > "$work/child.efi"
     if [ "$#" -gt 0 ]; then
         ovmf_build --cfg console_child "$work/firmware-parent.rs"
     else

@@ -7,3 +7,6 @@ case $#:${1-} in
 esac
 target_dir=${CARGO_TARGET_DIR:-target}
 cli=$target_dir/$host/release/sigmalc
+guest_image=$target_dir/x86_64-unknown-none/release/sigmal-kernel
+if [ "${SIGMAL_GUEST_TARGET-both}" != both ]; then guest_image=$guest_image-$SIGMAL_GUEST_TARGET; fi
+if [ "${SIGMAL_GUEST_RAM_MIB-128}" != 128 ]; then guest_image=$guest_image-${SIGMAL_GUEST_RAM_MIB}M; fi

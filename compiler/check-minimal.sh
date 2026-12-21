@@ -121,6 +121,24 @@ printf '_ = .empty; .@{ .std.core.TextSym "plus,七" }' | \
     TMPDIR="$out/boot, inputs" sh compiler/run-guest.sh ir --unit empty=/dev/null \
         --unit "plus,七=$image.unit" --unit "big=$image.big" > "$image.units.ll"
 cmp "$image.ll" "$image.units.ll"
+
+# Each discarded binding has 128 tokens, including 62 pairs of parentheses.
+awk 'BEGIN {
+    value = "1"
+    for (i = 0; i < 62; i++) value = "(" value ")"
+    for (i = 0; i < 256; i++) print "_ = " value ";"
+}' > "$image.tokens"
+sh compiler/run-guest.sh check < "$image.tokens"
+printf 7 >> "$image.tokens"
+if sh compiler/run-guest.sh check < "$image.tokens" > "$image.bad" 2> "$image.error"; then exit 1; fi
+test ! -s "$image.bad"
+grep -Fq '<input>:33536..33537: token limit exceeded' "$image.error"
+# Keep the same count with nearly 1 MiB of spelling. The parser should
+# see the long application even when EOF follows a full token buffer.
+awk 'BEGIN { for (i = 0; i < 32768; i++) printf "abcdefghijklmnopqrstuvwxyzABCD " }' > "$image.tokens"
+reject_boot 'expression nesting limit exceeded' < "$image.tokens"
+echo 'Checked 32768 tokens in 16 MiB and rejected the next token.'
+
 # A 4096-byte key and its terminator fill the key buffer.
 key=$(printf '%4096s' '' | tr ' ' k)
 printf '.%s' "$key" | sh compiler/run-guest.sh ir --unit "$key=$image.unit" > "$image.units.ll"

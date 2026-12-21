@@ -16,16 +16,15 @@ mod unicode;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Token {
-    pub text: String,
     pub span: Range<usize>,
     pub kind: Kind,
 }
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub(crate) enum Kind {
     Literal(Literal),
-    Name,
-    Number,
-    Punct,
+    Name(String),
+    Number(String),
+    Punct(String),
     Eof,
 }
 
@@ -120,6 +119,8 @@ fn run_len(s: &str, accepts: impl Fn(char) -> bool) -> usize {
     s.find(|c| !accepts(c)).unwrap_or(s.len())
 }
 
+const MAX_TOKENS: usize = 32_768;
+
 pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
     let mut out = Vec::new();
     let mut i = if input.starts_with('\u{feff}') { 3 } else { 0 };
@@ -142,7 +143,7 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
             i = source.offset;
             continue;
         }
-        let (kind, text) = if let Some((form, len)) = Quote::prefix(s) {
+        let kind = if let Some((form, len)) = Quote::prefix(s) {
             let mut source = comments::Source {
                 chars: s[len..].chars().map(Ok::<_, quoted::Error>).peekable(),
                 offset: i + len,
@@ -162,16 +163,13 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
             i = source.offset;
             // Only byte and C strings admit raw byte escapes.
             match form {
-                Quote::Name => (Kind::Name, String::from_utf8(bytes).unwrap()),
-                Quote::Text => (
-                    Kind::Literal(Literal::Text(String::from_utf8(bytes).unwrap())),
-                    String::new(),
-                ),
-                Quote::Bytes => (Kind::Literal(Literal::Bytes(bytes)), String::new()),
-                Quote::C => (Kind::Literal(Literal::CString(bytes)), String::new()),
+                Quote::Name => Kind::Name(String::from_utf8(bytes).unwrap()),
+                Quote::Text => Kind::Literal(Literal::Text(String::from_utf8(bytes).unwrap())),
+                Quote::Bytes => Kind::Literal(Literal::Bytes(bytes)),
+                Quote::C => Kind::Literal(Literal::CString(bytes)),
             }
         } else {
-            let (kind, n) = if s.starts_with("...") {
+            let (kind, n): (fn(String) -> Kind, usize) = if s.starts_with("...") {
                 (Kind::Punct, 3)
             } else if c.is_ascii_digit() {
                 (Kind::Number, number(s, start)?)
@@ -207,27 +205,46 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                 ));
             };
             i += n;
-            (kind, s[..n].to_string())
+            kind(s[..n].to_string())
         };
-        if out.len() >= 32768 {
+        if out.len() >= MAX_TOKENS {
             return Err(crate::Diagnostic {
                 span: start..i,
                 ..crate::Diagnostic::limit("token limit exceeded")
             });
         }
+        // Leave room for EOF on the last doubling. Reallocating a full
+        // buffer just for that marker costs another 2 MiB in the small guest.
+        if out.len() == MAX_TOKENS / 2 {
+            out.try_reserve_exact(MAX_TOKENS + 1 - out.len())
+        } else {
+            out.try_reserve(1)
+        }
+        .map_err(|_| crate::Diagnostic::limit("cannot allocate tokens"))?;
         out.push(Token {
-            text,
             span: start..i,
             kind,
         });
     }
+    out.try_reserve(1)
+        .map_err(|_| crate::Diagnostic::limit("cannot allocate tokens"))?;
     out.push(Token {
-        text: String::new(),
         span: i..i,
         kind: Kind::Eof,
     });
     Ok(out)
 }
+#[cfg(test)]
+impl Token {
+    fn spelling(&self) -> &str {
+        match &self.kind {
+            Kind::Name(text) | Kind::Number(text) | Kind::Punct(text) => text,
+            Kind::Eof => "",
+            Kind::Literal(_) => panic!("expected a spelling"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,14 +252,14 @@ mod tests {
     fn boundaries() {
         let t = lex("\u{feff}foo :: hi\n &[x = `a\\n`]; 1.2e-3").unwrap();
         assert_eq!(
-            t.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(),
+            t.iter().map(Token::spelling).collect::<Vec<_>>(),
             ["foo", "&[", "x", "=", "a\n", "]", ";", "1.2e-3", ""]
         );
         assert_eq!(t[0].span, 3..6);
     }
     #[test]
     fn comments_and_errors() {
-        assert_eq!(lex("::[[ x ]]::a").unwrap()[0].text, "a");
+        assert_eq!(lex("::[[ x ]]::a").unwrap()[0].spelling(), "a");
         assert!(lex("::[ oops").is_err());
         assert!(lex("0b102").is_err());
         assert!(lex("`\\z`").is_err());
@@ -270,7 +287,7 @@ mod boundary_tests {
     fn identifiers_take_priority_over_symbols() {
         let t = lex("a℘b+℘b+℮b ⊕≤ ->→ → +`->` _α x\u{fe0f} \u{16ea0}").unwrap();
         assert_eq!(
-            t.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+            t.iter().map(Token::spelling).collect::<Vec<_>>(),
             [
                 "a℘b",
                 "+",
@@ -288,16 +305,20 @@ mod boundary_tests {
                 ""
             ]
         );
-        assert!(t[..t.len() - 1].iter().all(|t| t.kind == Kind::Name));
+        assert!(
+            t[..t.len() - 1]
+                .iter()
+                .all(|t| matches!(t.kind, Kind::Name(_)))
+        );
     }
 
     #[test]
     fn unicode_offsets_and_quoted_punctuation() {
         let tokens = lex("\u{feff}:: µ\n`::}` `\\u{1f980}`").unwrap();
-        assert_eq!(tokens[0].text, "::}");
-        assert_eq!(tokens[0].kind, Kind::Name);
+        assert_eq!(tokens[0].spelling(), "::}");
+        assert!(matches!(tokens[0].kind, Kind::Name(_)));
         assert_eq!(tokens[0].span, 9..14);
-        assert_eq!(tokens[1].text, "🦀");
+        assert_eq!(tokens[1].spelling(), "🦀");
         assert_eq!(tokens[1].span, 15..26);
         assert_eq!(tokens[2].span, 26..26);
     }
@@ -319,34 +340,35 @@ mod boundary_tests {
             Kind::Literal(Literal::CString(alloc::vec![0]))
         );
         assert_eq!(tokens[3].kind, Kind::Literal(Literal::Text("é".into())));
-        assert_eq!(tokens[4].text, "b");
+        assert_eq!(tokens[4].spelling(), "b");
         assert_eq!(tokens[5].kind, Kind::Literal(Literal::Text("A".into())));
     }
 
     #[test]
     fn comment_fences_consume_or_fail() {
-        assert_eq!(lex("::[ ]::: ignored ]::next").unwrap()[0].text, "next");
+        assert_eq!(
+            lex("::[ ]::: ignored ]::next").unwrap()[0].spelling(),
+            "next"
+        );
         assert!(lex("::[[ ]:: ]:::").is_err());
-        assert_eq!(lex(":::: comment\rname").unwrap()[0].text, "name");
+        assert_eq!(lex(":::: comment\rname").unwrap()[0].spelling(), "name");
     }
     #[test]
     fn symbol_runs_are_maximal() {
         let t = lex("[ ] [] -> ->> = == &@ &@@").unwrap();
         assert_eq!(
-            t.iter()
-                .map(|x| (x.text.as_str(), x.kind.clone()))
-                .collect::<Vec<_>>(),
+            t.iter().map(|x| x.kind.clone()).collect::<Vec<_>>(),
             [
-                ("[", Kind::Name),
-                ("]", Kind::Name),
-                ("[]", Kind::Name),
-                ("->", Kind::Punct),
-                ("->>", Kind::Name),
-                ("=", Kind::Punct),
-                ("==", Kind::Name),
-                ("&@", Kind::Punct),
-                ("&@@", Kind::Name),
-                ("", Kind::Eof)
+                Kind::Name("[".into()),
+                Kind::Name("]".into()),
+                Kind::Name("[]".into()),
+                Kind::Punct("->".into()),
+                Kind::Name("->>".into()),
+                Kind::Punct("=".into()),
+                Kind::Name("==".into()),
+                Kind::Punct("&@".into()),
+                Kind::Name("&@@".into()),
+                Kind::Eof
             ]
         );
     }

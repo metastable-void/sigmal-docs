@@ -72,3 +72,16 @@ fn lexical_diagnostics_cover_the_whole_bad_token_in_bytes() {
         assert_eq!(&src[e.span], bad);
     }
 }
+
+#[test]
+fn the_token_budget_excludes_the_end_marker() {
+    let compiler = Compiler::new();
+    let mut source = "_ = \"abcdefghijklmnopqrstuvwxyzABCD\";\n".repeat(8192);
+    compiler.check(source.as_bytes()).unwrap();
+    let end = source.len();
+    source.push('7');
+    let error = compiler.check(source.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert_eq!(error.span, end..end + 1);
+    assert_eq!(error.message, "token limit exceeded");
+}

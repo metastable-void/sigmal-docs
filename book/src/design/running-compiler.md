@@ -3529,6 +3529,10 @@ test "$status" -eq 85
 
 The script also checks the signatures of the [Boolean exports](#passing-a-boolean-or-checking-a-word). It boots the same image again with a [function that adds one twice](../examples/inspected-field.sigmal). It then checks that a [direct call](#using-a-later-argument-to-select-a-branch) and [separate partial applications](#selecting-a-branch-after-partial-application) produce identical IR. The guest accepts a [1 MiB entry or dependency](#supplying-source-at-boot). With one extra byte or an unbound name, it returns a diagnostic and no IR.
 
+The lexer accepts up to 32,768 tokens per unit, excluding the end marker. The boot test checks 256 bindings with 128 tokens each. Appending `7` gives `token limit exceeded` at the new byte. A second input has 32,768 names of 30 bytes each. It reaches the parser, which rejects the deeply nested application.
+
+Both the host and the small kernel accept a 1 MiB unit consisting of one discarded text literal and its binding. The same token limit still allows a program to exceed the guest’s memory budget. For example, the hosted compiler accepts 8,192 bindings of the form `_ = "abcdefghijklmnopqrstuvwxyzABCD";`. Those bindings fill the token budget and their parsed expressions exhaust the small guest’s arena.
+
 ## Calling the compiler from C in UEFI
 
 An EFI application can use Sigmal’s checker before it hands control to a kernel. Build the C archive for the firmware target and define `SIGMAL_FREESTANDING` before including `sigmal.h`. The application supplies `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. The library uses Rust’s `core` and `alloc` and needs no Rust startup code.
@@ -3974,7 +3978,10 @@ To have the guest *build* EFI applications, include the musl build of LLD’s CO
 export CARGO_TARGET_DIR=target/musl-efi
 SIGMAL_GUEST_TARGET=uefi sh compiler/check-guest.sh --musl
 sh compiler/check-uefi.sh --musl
+SIGMAL_GUEST_BOOT=ovmf sh compiler/check-uefi.sh --musl
 ```
+
+The first EFI check starts the compiler directly. The second starts it through OVMF. Both run the resulting EFI applications in fresh VMs. Keep the `.host` file next to the EFI compiler kernel. The test reads it to verify that the selected CLI targets the same C runtime. Rebuild the kernel if the file is missing or records another target.
 
 ### Booting with one output target
 
@@ -4021,7 +4028,9 @@ For direct boot the build script supplies the same RAM size to QEMU and the gues
 
 The compiler’s Rust code and its Rust caller use `core` and `alloc`. LLVM and LLD still use native runtime services. This image includes the matching static C and C++ runtimes. A short assembly entry sets up long mode and the system call entry point. Rust supplies heap space, anonymous mappings, thread-local storage and the single-threaded operations the runtime uses. The guest rejects startup probes for paths and file descriptors. Once compilation begins, any such request fails the test.
 
-At startup the musl build probes the standard file descriptors and reserves a guard page at the start of the heap. The kernel reports the descriptors closed and removes the page from the mapping. It refuses any other fixed mapping. At shutdown the runtime can save and restore the thread’s signal mask. The kernel delivers no signals.
+The musl build probes the standard file descriptors at startup. The kernel reports them closed. When the heap can grow by two pages, musl protects the first page and uses the second for allocator metadata. The kernel accepts a fixed mapping only for that guard page during startup.
+
+If the heap cannot grow, [musl’s allocator](https://github.com/ifduyue/musl/blob/v1.2.5/src/malloc/mallocng/malloc.c) can reserve inaccessible pages in the anonymous mapping window. The kernel keeps those pages out of the free pool. When the allocator requests read and write access to one of them, the kernel maps and clears that page. Each boot tests this sequence before starting the runtime. The kernel also verifies that a request to make the null page read-only leaves it unmapped. At shutdown the runtime can save and restore the thread’s signal mask. The kernel delivers no signals.
 
 When the EFI linker asks for real time, the guest returns the Unix epoch. This keeps the test independent of the host clock and gives the runtime a valid time on every call. Reporting an unavailable clock would trigger [a fallback in musl](https://github.com/ifduyue/musl/blob/v1.2.5/src/time/clock_gettime.c#L92-L100) that assumes `gettimeofday` succeeds.
 
@@ -4029,7 +4038,7 @@ When linking glibc, GNU ld can warn that LLVM code calls `dlopen`, `getpwnam_r` 
 
 This is a test environment for trusted inputs. The generated x86-64 code can use the [128-byte red zone](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html) below the stack pointer. The kernel keeps interrupts disabled while that code runs. It uses fixed startup bytes and has no process isolation. The service list depends on the runtime build. The [OVMF test](#booting-the-compiler-through-uefi) uses the same runtime after leaving boot services. Other firmware environments need their own startup and runtime checks. The Rust bare target and the native backend exchange only integer and pointer arguments. The script keeps Rust’s soft-float helpers private so the backend can use the hard-float ABI of its C runtime.
 
-The script reports image size, peak combined heap growth and anonymous mappings, and an estimate of application stack use from a fill pattern. The last two measurements exclude page tables, boot and service stacks, and the loaded image.
+The script reports image size, peak combined heap growth and anonymous mappings, and an estimate of application stack use from a fill pattern. The peak includes reserved pages even before the allocator uses them. Both memory measurements exclude page tables, boot and service stacks, and the loaded image.
 
 ## What the prototype accepts
 
