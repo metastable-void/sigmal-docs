@@ -1,7 +1,9 @@
-&{ List; Option; Nat; Bool; } = .std.core;
+&{ List; Option; Nat; Bool; Sym; } = .std.core;
 Access = #@{} { Shared; Exclusive; };
 Extent = #@{} { Whole; Bytes(start : Nat)(length : Nat); };
-Use = #@{} { Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
+Use = #@{} {
+    Static; Copy; Borrow(access : Access)(extent : Extent); Move; Into(field : Sym);
+};
 Until = #@{} { Release; Completion; };
 Loan = &@{} { from : Nat; access : Access; until : Until; narrowed : Option Extent; };
 Outcome = &@{} { retains : List Loan; keeps : List Nat; };

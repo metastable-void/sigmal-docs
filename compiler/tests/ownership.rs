@@ -1322,3 +1322,210 @@ fn opening_a_record_selects_from_the_original_places() {
         assert!(err.message.contains("cleanup"), "{body}: {err}");
     }
 }
+
+const PACK: &str = include_str!("../../book/src/examples/pack-handles.sigmal");
+const FORWARD_PAIR: &str = include_str!("../../book/src/examples/forward-pair.sigmal");
+
+fn with_pair(body: &str) -> Result<sigmal::Checked, Diagnostic> {
+    let (start, _) = FORWARD_PAIR.split_once("p = pack a b;").unwrap();
+    let (_, end) = FORWARD_PAIR.split_once("\n};").unwrap();
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes())?;
+    c.add_unit("pairs", PACK.as_bytes())?;
+    c.check(format!("{start}{body}\n}};{end}").as_bytes())
+}
+
+#[test]
+fn each_input_reaches_its_promised_field_across_units() {
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("pairs", PACK.as_bytes()).unwrap();
+    c.add_unit("forward", FORWARD_PAIR.as_bytes()).unwrap();
+    for (key, expected) in [("left", 42), ("right", 7)] {
+        let entry = format!(
+            "p = .forward (&{{ number = 42; }}) (&{{ number = 7; }}); .handles.tag p.{key}"
+        );
+        let checked = c.check(entry.as_bytes()).unwrap();
+        let ir = checked.llvm_ir("answer", 0).unwrap();
+        assert!(ir.contains(&format!("ret i32 {expected}")), "{ir}");
+    }
+
+    for body in [
+        "pack a b",
+        "p = pack a b; &{ left; right; } = p; pack left right",
+        "p = pack a b; &{ ... } = p; pack left right",
+        "p = pack a b; &{ left = x; } = p; pack x p.right",
+        "p = &{ inner = pack a b; n = 1; }; x = pass p.inner.left; pack x p.inner.right",
+        "p = pack a b; x = p.left; &{ left = x; right = p.right; }",
+        "p = pack a b; _ (H) = p.left; pack _ p.right",
+        "p = pack a b; wait = pack p.left; wait p.right",
+        r"p = pack a b; take = \ (_ : Unit) -> H = p.left; q = &{ later = take; now = p.right; }; pack (q.later unit) q.now",
+        "f = ^ 0 { Zero => pack a; S(_) => pack (pass a); }; f b",
+        "p = ^ 0 { Zero => pack a b; S(_) => pack (pass a) b; }; p",
+        "^ 0 { Zero => pack a b; S(_) => &{ left = a; right = b; }; }",
+        r"w = pack a; f = \ (_ : Unit) -> Pair = w b; f unit",
+        "p = pack a b; ^ 0 { Zero => p; S(_) => pack p.left p.right; }",
+        r"f = \ (_ : Unit) -> Pair = pack a b; f unit",
+        r"p = pack a b; f = \ (_ : Unit) -> Pair = p; f unit",
+        r"p = pack a b; f = \ (_ : Unit) -> H = p.right; pack p.left (f unit)",
+    ] {
+        with_pair(body).unwrap_or_else(|err| panic!("{body}: {err}"));
+    }
+}
+
+#[test]
+fn moving_into_a_field_never_duplicates_or_loses_an_owner() {
+    for (body, reason) in [
+        ("pack b a", "promised ownership"),
+        ("pack a a", "moved"),
+        ("p = pack a b; pack p.right p.left", "promised ownership"),
+        ("p = pack a b; x = p.left; pack x p.left", "moved"),
+        ("p = pack a b; x = p.right; q = p; pack q.left x", "moved"),
+        ("p = pack a b; &{ left; } = p; p", "moved"),
+        ("x = (pack a b).left; pack x b", "cleanup"),
+        ("_ = pack a b; pack a b", "cleanup"),
+        ("n = { p = pack a b; x = p.left; x }; pack n b", "cleanup"),
+        ("&{ left; } = pack a b; pack left b", "cleanup"),
+        ("next = pack a; next a", "moved"),
+        (
+            r"f = ^ 0 { Zero => \ (_ : Unit) -> Pair = pack a b; S(_) => \ (_ : Unit) -> Pair = pack b a; }; f unit",
+            "incompatible grants",
+        ),
+        ("next = pack a; p = next b; next p.right", "moved"),
+        (
+            r"f = \ (_ : Unit) -> Pair = pack a b; p = f unit; f unit",
+            "moved",
+        ),
+        (
+            "^ 0 { Zero => pack a b; S(_) => pack b a; }",
+            "incompatible grants",
+        ),
+    ] {
+        let err = with_pair(body).unwrap_err();
+        assert!(err.message.contains(reason), "{body}: {err}");
+    }
+}
+
+#[test]
+fn a_destination_is_a_checked_symbol_not_a_field_number() {
+    for key in [
+        "key = .std.core.NatSym 7;",
+        r#"key = .std.core.BytesSym b"left";"#,
+        "key = @{};",
+    ] {
+        let src = PACK
+            .replace("Pair = &@", &format!("{key} Pair = &@"))
+            .replace("left :", "@{ key } :")
+            .replace("left = pass", "@{ key } = pass")
+            .replace(r#"TextSym "left""#, "key");
+        client(HANDLES, &src).unwrap_or_else(|err| panic!("{key}: {err}"));
+    }
+    let structural = PACK.replace("Pair = &@{}", "Pair = &");
+    client(HANDLES, &structural).unwrap();
+    let applied = PACK.replace(
+        "Pair = &@{} { left : H; right : H; };",
+        r"Two = \ (A : $ { 0 }) -> $ { 0 } = &@{} { left : A; right : A; }; Pair = Two H;",
+    );
+    client(HANDLES, &applied).unwrap();
+    for (from, to, reason) in [
+        (
+            r#"(Use.Into (TextSym "left"))"#,
+            "Use.Move",
+            "unsupported parameter use",
+        ),
+        (
+            r#"(Use.Into (TextSym "right"))"#,
+            "Use.Move",
+            "unsupported parameter use",
+        ),
+        (
+            r#"TextSym "right""#,
+            r#"TextSym "left""#,
+            "distinct result field",
+        ),
+        (r#"TextSym "right""#, r#"TextSym "missing""#, "result field"),
+        ("left = pass a;", "left = pass b;", "moved"),
+        (
+            "right = pass b; left = pass a;",
+            "right = a; left = b;",
+            "promised ownership",
+        ),
+        ("left : H;", "left : Nat;", "result field"),
+        ("right : H;", "right : H; extra : Nat;", "result field"),
+    ] {
+        let mut src = PACK.replace(from, to);
+        if to == "left : Nat;" {
+            src = src.replace("left = pass a;", "left = 0;");
+        }
+        if to.contains("extra") {
+            src = src.replace("left = pass a;", "left = pass a; extra = 0;");
+        }
+        let err = client(HANDLES, &src).unwrap_err();
+        assert!(!err.span.is_empty(), "{to}: {err}");
+        assert!(err.message.contains(reason), "{to}: {err}");
+    }
+}
+
+#[test]
+fn a_packed_sibling_can_move_during_a_loan() {
+    for body in [
+        r"p = pack a b; x = { read = \ (_ : Unit) -> .machine.U32 = .handles.tag p.right;
+           left = p.left; _ = read unit; left }; pack x p.right",
+        r"p = pack a b; x = { read = \ (_ : Unit) -> .machine.U32 = .handles.tag p.left;
+           right = p.right; _ = read unit; right }; pack p.left x",
+    ] {
+        with_pair(body).unwrap_or_else(|err| panic!("{body}: {err}"));
+    }
+    for expr in ["p", "pack p.left p.right", "pack p.right p.left"] {
+        let body = format!(
+            r"p = pack a b; read = \ (_ : Unit) -> .machine.U32 = .handles.tag p.right; {expr}"
+        );
+        let err = with_pair(&body).unwrap_err();
+        assert!(err.message.contains("live shared view"), "{body}: {err}");
+    }
+}
+
+#[test]
+fn branches_cannot_hide_an_owner_that_only_one_arm_moves() {
+    let prefix = "p = &{ inner = pack a b; n = 0; };";
+    for arms in [
+        "Zero => p.inner.left; S(_) => { q = p.inner; q.left };",
+        "Zero => { q = p.inner; q.left }; S(_) => p.inner.left;",
+    ] {
+        let err = with_pair(&format!(
+            "{prefix} x = ^ 0 {{ {arms} }}; pack x p.inner.right"
+        ))
+        .unwrap_err();
+        assert!(err.message.contains("cleanup"), "{err}");
+    }
+    let err = with_pair(&format!(
+        "{prefix} x = ^ 0 {{ Zero => p.inner.left; S(_) => p.inner.right; }}; pack x p.inner.right"
+    ))
+    .unwrap_err();
+    assert!(err.message.contains("different owners"), "{err}");
+}
+
+#[test]
+fn a_partial_can_hold_several_owners_through_the_last_argument() {
+    let packed = PACK
+        .replace("(b : H)", "(b : H) (_ : Nat)")
+        .replace("H -> H -> Pair", "H -> H -> Nat -> Pair")
+        .replace("(List.Nil Use)", "(List.Cons Use Use.Copy (List.Nil Use))");
+    let client = FORWARD_PAIR
+        .replace("pack; uses; done;", "pack;")
+        .replace("p = pack a b;", "f = pack a b; p = f 0;")
+        .replace(
+            "forward uses done done",
+            "forward (.plain.uses) (.plain.done) (.plain.done)",
+        );
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("pairs", packed.as_bytes()).unwrap();
+    c.add_unit("plain", PACK.as_bytes()).unwrap();
+    c.check(client.as_bytes()).unwrap();
+    for stale in ["q = f 1;", "q = pass b;", "q = pass a;"] {
+        let src = client.replace("p = f 0;", &format!("p = f 0; {stale}"));
+        let err = c.check(src.as_bytes()).unwrap_err();
+        assert!(err.message.contains("moved"), "{stale}: {err}");
+    }
+}

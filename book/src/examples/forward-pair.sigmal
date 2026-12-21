@@ -1,0 +1,13 @@
+&{ Contract; Entries; } = .std.ownership;
+&{ Unit; unit; } = .std.core;
+&{ H; pass; } = .handles;
+&{ Pair; pack; uses; done; } = .pairs;
+
+forward = \ (a : H) (b : H) -> Pair = {
+    p = pack a b;
+    take = \ (_ : Unit) -> H = pass p.left;
+    &{ right = pass p.right; left = take unit; }
+};
+_ (Contract 0 (H -> H -> Pair) forward) =
+    Contract.Publish 0 (H -> H -> Pair) forward uses done done Entries.NoCallbacks;
+forward

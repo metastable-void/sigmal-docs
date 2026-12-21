@@ -5,9 +5,10 @@ use core::{cell::RefCell, ops::Range};
 
 type Origins = alloc::collections::BTreeSet<usize>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Input {
     Move,
+    Into(Rc<Symbol>),
     Shared,
     Copy,
 }
@@ -267,7 +268,7 @@ impl Checker<'_> {
         for (i, (name, input)) in params.into_iter().zip(&contract.inputs).enumerate() {
             if let Some(name) = name {
                 let grant = match input {
-                    Input::Move => Owner(i),
+                    Input::Move | Input::Into(_) => Owner(i),
                     Input::Shared => View(Origins::from([i])),
                     Input::Copy => Scalar,
                 };
@@ -278,6 +279,7 @@ impl Checker<'_> {
         let valid = match (&result, &contract.result) {
             (Never, _) => true,
             (View(actual), View(allowed)) => actual.is_subset(allowed),
+            (Parts(actual), Parts(allowed)) => actual.fields == allowed.fields,
             _ => result == contract.result,
         };
         if !valid {
@@ -304,16 +306,60 @@ enum Grant {
 }
 use Grant::*;
 
-// Only a literal can pack independent grants. An opaque owner with the
-// same record type still needs a checked split.
+// A matching record type alone never splits an opaque owner.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct RecordGrants {
     fields: BTreeMap<Rc<Symbol>, Grant>,
-    owner: Option<usize>,
+    owners: Origins,
     loans: Origins,
     incomplete: bool,
     depth: usize,
     cost: usize,
+}
+
+impl RecordGrants {
+    fn insert_owner(&mut self, key: Rc<Symbol>, i: usize) -> Result<()> {
+        if self.fields.insert(key, Owner(i)).is_some() || !self.owners.insert(i) {
+            return Err(Diagnostic::new(
+                0..0,
+                "each owner needs a distinct result field",
+            ));
+        }
+        self.depth = 1;
+        self.cost += 2; // One field and one entry in the owner set.
+        Ok(())
+    }
+
+    fn check_result(&self, k: &mut Kernel, ty: Id, domains: &[Id]) -> Result<()> {
+        let (head, args) = k.spine(ty)?;
+        let ty = match args.as_slice() {
+            [_, row] if nominal::wrapper_level(k, head, *row)?.is_some() => *row,
+            _ => ty,
+        };
+        let bad = || {
+            Diagnostic::new(
+                0..0,
+                "expected one result field of the right type per moved argument",
+            )
+        };
+        let Node::Row(row) = k.get(ty) else {
+            return Err(bad());
+        };
+        if row.len() != self.fields.len() {
+            return Err(bad());
+        }
+        let row = row.clone();
+        k.spend(row.len())?;
+        for field in row {
+            let Some(Owner(i)) = self.fields.get(&field.name) else {
+                return Err(bad());
+            };
+            if !k.equal(field.ty, domains[*i], 0)? {
+                return Err(bad());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -328,21 +374,8 @@ enum Callee {
 struct Applied {
     callee: Callee,
     supplied: usize,
-    owner: Option<usize>,
+    result: Grant,
     loans: Origins,
-    sources: Origins,
-}
-
-impl Applied {
-    fn new(callee: Id) -> Self {
-        Self {
-            callee: Callee::Named(callee),
-            supplied: 0,
-            owner: None,
-            loans: Origins::new(),
-            sources: Origins::new(),
-        }
-    }
 }
 
 // Each arm starts with the same places. One can move a containing
@@ -354,12 +387,12 @@ fn join_places<K: Ord>(left: &mut BTreeMap<K, Grant>, right: &BTreeMap<K, Grant>
                 return false;
             }
             match (&mut *a, b) {
-                (Moved, Parts(r)) if r.incomplete => true,
-                (Parts(r), Moved) if r.incomplete => {
+                (Moved, Parts(r)) if r.incomplete && r.owners.is_empty() => true,
+                (Parts(r), Moved) if r.incomplete && r.owners.is_empty() => {
                     *a = Moved;
                     true
                 }
-                (Parts(x), Parts(y)) if x.incomplete && y.incomplete => {
+                (Parts(x), Parts(y)) if x.incomplete && y.incomplete && x.owners == y.owners => {
                     join_places(&mut x.fields, &y.fields)
                 }
                 _ => a == b,
@@ -368,13 +401,21 @@ fn join_places<K: Ord>(left: &mut BTreeMap<K, Grant>, right: &BTreeMap<K, Grant>
 }
 
 impl Grant {
-    fn owner(&self) -> Option<usize> {
-        match self {
-            Owner(i) => Some(*i),
-            Callable(call) => call.owner,
-            Parts(row) => row.owner,
-            _ => None,
-        }
+    fn owners(&self) -> impl Iterator<Item = usize> + '_ {
+        let held = match self {
+            Callable(call) => &call.result,
+            other => other,
+        };
+        let (one, many) = match held {
+            Owner(i) => (Some(*i), None),
+            Parts(row) => (None, Some(&row.owners)),
+            _ => (None, None),
+        };
+        one.into_iter().chain(many.into_iter().flatten().copied())
+    }
+
+    fn owns(&self) -> bool {
+        self.owners().next().is_some()
     }
 
     fn loans(&self) -> Option<&Origins> {
@@ -389,7 +430,7 @@ impl Grant {
     fn copy_cost(&self) -> usize {
         match self {
             View(origins) => origins.len(),
-            Callable(call) => call.loans.len() + call.sources.len(),
+            Callable(call) => call.loans.len() + call.result.copy_cost(),
             Parts(row) => row.cost,
             _ => 0,
         }
@@ -500,6 +541,7 @@ impl Contract {
         expect_tag(k, failed, "Nil")?;
         let mut inputs = Vec::new();
         let mut moved = None;
+        let mut packed = RecordGrants::default();
         let mut domains = Vec::new();
         for mode in list(k, *uses)? {
             let Node::Pi {
@@ -518,7 +560,15 @@ impl Contract {
             }
             let (tag, args) = fields(k, mode)?;
             inputs.push(match (tag, args.as_slice()) {
-                ("Move", []) if moved.is_none() => {
+                ("Into", [key]) if moved.is_none() => {
+                    let key = k.symbol(*key)?.ok_or_else(|| {
+                        Diagnostic::unsupported("expected a concrete result field")
+                    })?;
+                    let key = Rc::new(key);
+                    packed.insert_owner(key.clone(), inputs.len())?;
+                    Input::Into(key)
+                }
+                ("Move", []) if moved.is_none() && packed.fields.is_empty() => {
                     moved = Some(inputs.len());
                     Input::Move
                 }
@@ -549,7 +599,15 @@ impl Contract {
                 ));
             }
         }
-        let result = if let Some(i) = moved {
+        let result = if !packed.fields.is_empty() {
+            if !sources.is_empty() {
+                return Err(Diagnostic::unsupported(
+                    "returning owners with borrowed fields",
+                ));
+            }
+            packed.check_result(k, ty, &domains)?;
+            Parts(Box::new(packed))
+        } else if let Some(i) = moved {
             if !sources.is_empty() || !k.equal(domains[i], ty, 0)? {
                 return Err(Diagnostic::unsupported(
                     "a move must return the owner without retained loans",
@@ -601,6 +659,21 @@ impl<'a> Usage<'a> {
         }
     }
 
+    fn named(&self, id: Id) -> Box<Applied> {
+        // A partial call can return a view even before its first source arrives.
+        let result = match self.contract(id).result {
+            View(_) => View(Origins::new()),
+            Parts(_) => Parts(Box::default()),
+            _ => Scalar,
+        };
+        Box::new(Applied {
+            callee: Callee::Named(id),
+            supplied: 0,
+            result,
+            loans: Origins::new(),
+        })
+    }
+
     fn arity(&self, callee: Callee) -> usize {
         match callee {
             Callee::Named(id) => self.contract(id).inputs.len(),
@@ -614,7 +687,7 @@ impl<'a> Usage<'a> {
         };
         let c = self.contract(id);
         (
-            c.inputs[i],
+            c.inputs[i].clone(),
             matches!(&c.result, View(formals) if formals.contains(&i)),
         )
     }
@@ -622,30 +695,22 @@ impl<'a> Usage<'a> {
     // Earlier arguments have already transferred their grants. Compare
     // each remaining use and whether the result keeps that argument lent.
     fn same_usage(&mut self, a: &Applied, b: &Applied) -> Result<bool> {
-        if a.owner != b.owner {
-            return Ok(false);
-        }
         let n = self.arity(a.callee) - a.supplied;
         if n != self.arity(b.callee) - b.supplied {
             return Ok(false);
         }
         self.kernel.spend(n)?;
-        let mut retains_argument = false;
-        for i in 0..n {
-            let use_a = self.parameter(a.callee, a.supplied + i);
-            if use_a != self.parameter(b.callee, b.supplied + i) {
-                return Ok(false);
-            }
-            retains_argument |= use_a.1;
-        }
-        // A retained argument guarantees a view on both paths. Otherwise
-        // distinguish a view of a capture from a copy of the same type.
-        Ok(retains_argument || a.sources.is_empty() == b.sources.is_empty())
+        Ok((0..n).all(|i| {
+            self.parameter(a.callee, a.supplied + i) == self.parameter(b.callee, b.supplied + i)
+        }))
     }
 
     fn capture(&mut self, grant: Grant) -> Result<Grant> {
         if let Some(captures) = &mut self.captures {
-            captures.moved.extend(grant.owner());
+            for owner in grant.owners() {
+                self.kernel.spend(1)?;
+                captures.moved.insert(owner);
+            }
             if let Some(loans) = grant.loans() {
                 self.kernel.spend(loans.len())?;
                 captures.loans.extend(loans);
@@ -693,38 +758,39 @@ impl<'a> Usage<'a> {
         for slot in params.into_iter().flatten() {
             self.slots.remove(&slot);
         }
-        let (owner, sources) = match result {
-            Owner(i) => {
-                loans.remove(&i);
-                (Some(i), Origins::new())
+        match &result {
+            Owner(_) | Scalar => {}
+            View(sources) => {
+                self.kernel.spend(sources.len())?;
+                if !sources.is_subset(&loans) {
+                    return Err(
+                        Diagnostic::unsupported("missing capture for a returned loan")
+                            .at(&body.span),
+                    );
+                }
             }
-            View(sources) => (None, sources),
-            Scalar => (None, Origins::new()),
+            Parts(row) if row.fields.values().all(|g| matches!(g, Owner(_))) => {}
             _ => {
                 return Err(
                     Diagnostic::unsupported("unsupported local lambda result").at(&body.span)
                 );
             }
-        };
+        }
         // A nonreturning arm can still require a capture at formation.
-        if !moved.iter().copied().eq(owner) {
+        if !moved.iter().copied().eq(result.owners()) {
             return Err(
-                Diagnostic::unsupported("a local lambda must return its captured owner")
+                Diagnostic::unsupported("a local lambda must return its captured owners")
                     .at(&body.span),
             );
         }
-        self.kernel.spend(sources.len())?;
-        if !sources.is_subset(&loans) {
-            return Err(
-                Diagnostic::unsupported("missing capture for a returned loan").at(&body.span),
-            );
+        for owner in moved {
+            loans.remove(&owner);
         }
         self.capture(Callable(Box::new(Applied {
             callee: Callee::Local(arity),
             supplied: 0,
-            owner,
+            result,
             loans,
-            sources,
         })))
     }
 
@@ -735,7 +801,7 @@ impl<'a> Usage<'a> {
         let mut call = if let (Some((marker, _)), Form::Var(key)) = (self.recursive, &head.kind)
             && self.facts.get(&key.span.start) == Some(&Fact::External(marker))
         {
-            Box::new(Applied::new(marker))
+            self.named(marker)
         } else {
             match self.eval(head, false, d)? {
                 Never => return Ok(Never),
@@ -781,7 +847,13 @@ impl<'a> Usage<'a> {
                     self.borrowed = before;
                     return Ok(Never);
                 }
-                (Input::Move, Owner(origin)) => call.owner = Some(origin),
+                (Input::Move, grant @ Owner(_)) => call.result = grant,
+                (Input::Into(key), Owner(i)) => {
+                    let Parts(row) = &mut call.result else {
+                        return Err(Diagnostic::unsupported("missing result record").at(&arg.span));
+                    };
+                    row.insert_owner(key, i).map_err(|err| err.at(&arg.span))?;
+                }
                 (Input::Shared, View(origins)) => {
                     self.kernel.spend(origins.len())?;
                     self.borrowed.extend(&origins);
@@ -789,15 +861,20 @@ impl<'a> Usage<'a> {
                         call.loans.extend(&origins);
                     }
                     if retained {
-                        call.sources.extend(origins);
+                        let View(sources) = &mut call.result else {
+                            return Err(
+                                Diagnostic::unsupported("missing shared result").at(&arg.span)
+                            );
+                        };
+                        sources.extend(origins);
                     }
                 }
                 (Input::Copy, Scalar) => {}
-                _ => {
+                (input, _) => {
                     return Err(Diagnostic::new(
                         arg.span.clone(),
                         match input {
-                            Input::Move => "expected ownership of the argument",
+                            Input::Move | Input::Into(_) => "expected ownership of the argument",
                             Input::Shared => "expected a live shared borrow",
                             Input::Copy => "expected a copyable scalar",
                         },
@@ -809,12 +886,8 @@ impl<'a> Usage<'a> {
         self.borrowed = before;
         if partial {
             Ok(Callable(call))
-        } else if let Some(i) = call.owner {
-            Ok(Owner(i))
-        } else if !call.sources.is_empty() {
-            Ok(View(call.sources))
         } else {
-            Ok(Scalar)
+            Ok(call.result)
         }
     }
 
@@ -827,14 +900,14 @@ impl<'a> Usage<'a> {
                 all.extend(next);
             }
             (Callable(a), Callable(b)) if self.same_usage(a, &b)? => {
-                self.kernel.spend(b.loans.len() + b.sources.len())?;
+                self.kernel.spend(b.loans.len())?;
                 a.loans.extend(b.loans);
-                a.sources.extend(b.sources);
+                self.join_result(&mut a.result, b.result, span)?;
             }
-            (Parts(a), Parts(b)) if a.owner == b.owner && a.fields.len() == b.fields.len() => {
+            (Parts(a), Parts(b)) if a.owners == b.owners && a.fields.len() == b.fields.len() => {
                 self.kernel.spend(b.fields.len() + b.loans.len())?;
                 a.loans.extend(b.loans);
-                a.cost = a.loans.len();
+                a.cost = a.loans.len() + a.owners.len();
                 for ((key, grant), (other, next)) in a.fields.iter_mut().zip(b.fields) {
                     if *key != other {
                         return Err(incompatible());
@@ -949,10 +1022,14 @@ impl<'a> Usage<'a> {
             if let Parts(p) = &grant {
                 row.depth = row.depth.max(p.depth);
             }
-            if let Some(owner) = grant.owner()
-                && row.owner.replace(owner).is_some()
-            {
-                return Err(Diagnostic::unsupported("multiple owners in a record").at(&key.span));
+            for owner in grant.owners() {
+                self.kernel.spend(1)?;
+                if !row.owners.insert(owner) {
+                    return Err(Diagnostic::new(
+                        key.span.clone(),
+                        "duplicate owner in a record",
+                    ));
+                }
             }
             if let Some(loans) = grant.loans() {
                 self.kernel.spend(loans.len())?;
@@ -962,7 +1039,7 @@ impl<'a> Usage<'a> {
             row.fields.insert(self.facts.label(key)?, grant);
         }
         self.borrowed = before;
-        if row.owner.is_some_and(|i| row.loans.contains(&i)) {
+        if !row.owners.is_disjoint(&row.loans) {
             return Err(Diagnostic::unsupported(
                 "a record cannot retain a loan of its own owner",
             ));
@@ -970,7 +1047,7 @@ impl<'a> Usage<'a> {
         // A long chain of local aliases can build a deeper row than the syntax.
         row.depth += 1;
         self.kernel.step(row.depth)?;
-        row.cost += row.loans.len();
+        row.cost += row.loans.len() + row.owners.len();
         Ok(Parts(Box::new(row)))
     }
 
@@ -990,8 +1067,9 @@ impl<'a> Usage<'a> {
                 .get_mut(key)
                 .ok_or_else(|| Diagnostic::unsupported("missing field grant").at(span))?;
             let value = self.read(field, rest, borrow, span)?;
-            if value.owner().is_some() {
-                row.owner = None;
+            for owner in value.owners() {
+                self.kernel.spend(1)?;
+                row.owners.remove(&owner);
                 row.incomplete = true;
             }
             return Ok(value);
@@ -1001,10 +1079,17 @@ impl<'a> Usage<'a> {
             Moved => return Err(error("use of a moved handle")),
             Parts(p) if p.incomplete => return Err(error("use of a record with a moved field")),
             Owner(i) if borrow || !path.is_empty() => View(Origins::from([*i])),
-            value if value.owner().is_some_and(|i| self.borrowed.contains(&i)) => {
-                return Err(error("cannot move a handle with a live shared view"));
+            value if value.owns() => {
+                if !self.borrowed.is_empty() {
+                    for owner in value.owners() {
+                        self.kernel.spend(1)?;
+                        if self.borrowed.contains(&owner) {
+                            return Err(error("cannot move a handle with a live shared view"));
+                        }
+                    }
+                }
+                core::mem::replace(value, Moved)
             }
-            other if other.owner().is_some() => core::mem::replace(other, Moved),
             other => {
                 self.kernel.spend(other.copy_cost())?;
                 other.clone()
@@ -1054,7 +1139,7 @@ impl<'a> Usage<'a> {
     fn finish_receiver(&mut self, value: Receiver, span: &Range<usize>) -> Result<()> {
         if let Some(slot) = value.slot {
             self.slots.insert(slot, value.grant);
-        } else if value.grant.owner().is_some() {
+        } else if value.grant.owns() {
             return Err(Diagnostic::unsupported(
                 "leaving a temporary owner behind requires cleanup",
             )
@@ -1137,7 +1222,7 @@ impl<'a> Usage<'a> {
                 let slot = Slot::Local(span.start);
                 self.bind(slot, grant)?;
                 locals.push((slot, span));
-            } else if grant.owner().is_some() {
+            } else if grant.owns() {
                 return Err(
                     Diagnostic::unsupported("discarding an owner requires cleanup").at(&expr.span),
                 );
@@ -1151,8 +1236,13 @@ impl<'a> Usage<'a> {
             return Ok(Never);
         }
         for (slot, span) in locals {
-            if let Some(i) = self.slots.remove(&slot).and_then(|grant| grant.owner()) {
-                if result.loans().is_some_and(|origins| origins.contains(&i)) {
+            if let Some(grant) = self.slots.remove(&slot)
+                && grant.owns()
+            {
+                if result
+                    .loans()
+                    .is_some_and(|origins| grant.owners().any(|i| origins.contains(&i)))
+                {
                     return Err(Diagnostic::new(
                         tail.map_or_else(|| span.clone(), |expr| expr.span.clone()),
                         "shared view escapes its local owner",
@@ -1188,7 +1278,7 @@ impl<'a> Usage<'a> {
                         Node::Constructor(BOOL | UNIT_TYPE, _) | Node::Natural(_) => Ok(Scalar),
                         Node::Constructor(NAT, _) => Ok(Successor),
                         Node::Lam { .. } if self.contracts.contains_key(id) => {
-                            Ok(Callable(Box::new(Applied::new(*id))))
+                            Ok(Callable(self.named(*id)))
                         }
                         Node::Lam { .. } => {
                             Err(error("function has no checked ownership contract"))

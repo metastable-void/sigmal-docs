@@ -1,0 +1,13 @@
+&{ Contract; Use; Entries; Outcome; Loan; } = .std.ownership;
+&{ List; Nat; TextSym; } = .std.core;
+&{ H; pass; } = .handles;
+
+Pair = &@{} { left : H; right : H; };
+pack = \ (a : H) (b : H) -> Pair = &{ right = pass b; left = pass a; };
+
+uses = List.Cons Use (Use.Into (TextSym "left"))
+    (List.Cons Use (Use.Into (TextSym "right")) (List.Nil Use));
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+_ (Contract 0 (H -> H -> Pair) pack) =
+    Contract.Publish 0 (H -> H -> Pair) pack uses done done Entries.NoCallbacks;
+&{ Pair = Pair; pack = pack; uses = uses; done = done; }

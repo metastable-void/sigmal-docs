@@ -131,7 +131,7 @@ A safe caller also needs the provenance of an operation that reaches raw memory.
 
 ### Writing and publishing a usage contract
 
-A usage contract is an ordinary value. The standard ownership library uses one [nominal family](core/kernel-inductives.md#expansion-of-a-nominal-family) for the contract and another for the callbacks it describes. The [library](../examples/usage-contracts.sigmal) imports `List`, `Option`, `Nat`, and `Bool` from `.std.core`. The Rust compiler loads these declarations as `.std.ownership`. The [handle example](running-compiler.md#checking-a-handle-transfer) uses its `transfer` and `inspect` builders.
+A usage contract is an ordinary value. The standard ownership library uses one [nominal family](core/kernel-inductives.md#expansion-of-a-nominal-family) for the contract and another for the callbacks it describes. The [library](../examples/usage-contracts.sigmal) imports `List`, `Option`, `Nat`, `Bool`, and `Sym` from `.std.core`. The Rust compiler loads these declarations as `.std.ownership`. The [handle example](running-compiler.md#checking-a-handle-transfer) uses its `transfer` and `inspect` builders.
 
 ```sigmal
 {{#include ../examples/usage-contracts.sigmal}}
@@ -139,13 +139,26 @@ A usage contract is an ordinary value. The standard ownership library uses one [
 
 The [parameter rule](core/kernel-inductives.md#inferring-the-parameter-prefix) gives `Contract` three source parameters. The result of `Publish` repeats `u`, `A`, and `f` unchanged. A particular `Contract u A f` lives in `$ { 0 }` because each stored field fits there. The type of the whole family ranges over `u` and has [inferred level ω](core/universes.md#functions-over-finite-universe-levels).
 
-`uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. Each outcome lists the loans its result retains, by parameter position from zero. A borrow that no outcome retains ends when the call returns.
+`uses` gives one entry for each parameter in order. `Static` marks a parameter that only types mention. `Copy` requires a copyable argument. `Borrow` lends the argument with the given access, and `Move` transfers it. `Into` also specifies a destination in the result. Each outcome lists the loans its result retains, by parameter position from zero. A borrow that no outcome retains ends when the call returns.
 
 A borrow covers the whole argument or a byte range inside it. `Bytes` names two other parameters by position. Their arguments give the first byte and the byte count, and the contract must mark both `Copy`. Two independent byte loans on one owner conflict exactly when they share a byte and at least one loan is exclusive. A count of zero rules out overlap even when the start is unknown. The position must still [lie within the parent](region-borrows.md#reborrowing-a-range). When the caller cannot rule out overlap by computation, it needs [evidence of disjointness](#checking-the-actual-sources-at-a-call) or must allow for overlap.
 
 A retained loan covers the extent its parameter borrows, unless `narrowed` gives a range inside it. The producer proves that the narrowed range lies inside the borrowed one. For example, a caller can ask a function to fill the first two bytes of an eight-byte exclusive borrow and return a shared view of those two. The caller can write the other six while the view lives. Here the requested count is an input. This contract has no position for a count learned only from the result.
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
+
+#### Returning an owner in a field
+
+`Use.Into k` moves one argument into the field with key `k` in the returned record. Like `Use.Move`, it takes ownership when the caller supplies that argument. The [pair example](running-compiler.md#returning-several-owners) uses this contract to give each handle its own destination.
+
+For this form of `Contract.Publish`, check the following conditions.
+
+- Each destination reduces to a concrete `Sym`. The keys must be distinct after reduction. Together they name exactly the fields of the structural or nominal result record.
+- The type of each destination must convert to its argument type. The prototype checks independent parameter and field types. Other parameters may be copied or borrowed for the call.
+- Every returning path must put the original grant in the promised field. The checker rejects a copy of the handle’s number, a swap of two arguments of the same type, or a closure in place of the owner.
+- The result carries the owners independently. This contract cannot also promise a whole-record transfer or require an intact record for cleanup. The current form has no callbacks, retained loans, or transfers conditional on failure. Both outcomes have empty `retains` and `keeps` lists.
+
+A caller can [move one field](owned-fields.md#moving-one-field-of-a-record) and keep using the others. It must account for every remaining owner. If a parameter accepts one opaque owner of the same record type, its body needs a checked split to obtain independent field grants. A matching type alone gives no such permission.
 
 #### When a callback takes a function
 
@@ -235,7 +248,7 @@ A value of type `Contract u A f` therefore grants no authority by itself. Anyone
 
 #### Checking callers
 
-The [Rust model](../examples/usage-contracts.rs) stores the lists as vectors. A contract’s `callbacks` holds its `Calls` entries. A callback’s `functions` holds its `Offers` entries, each with a nested contract. The model checks positions and use modes on supplied contracts. It assumes the producer has checked the body. For a callback’s byte ranges it recognizes containment in a whole argument or an identical range.
+The [Rust model](../examples/usage-contracts.rs) covers callbacks and stores the lists as vectors. The [compiler tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/ownership.rs) cover `Into` on direct calls and partial applications. A contract’s `callbacks` holds its `Calls` entries. A callback’s `functions` holds its `Offers` entries, each with a nested contract. The model checks positions and use modes on supplied contracts. It assumes the producer has checked the body. For a callback’s byte ranges it recognizes containment in a whole argument or an identical range.
 
 For `Kept`, the model checks each exit independently. It accepts a loan covering the whole borrow or [the exact interval passed to the callback](#keeping-the-range-lent-to-a-callback). Success can retain the interval and failure the whole borrow. The model checks the forwarded positions and assumes the producer proved the storage and offset conditions. Equal numbers in one call cannot justify a different mapping. A callback that keeps only one byte of an eight-byte argument still needs coverage for all eight bytes it was offered.
 

@@ -57,6 +57,16 @@ grep -Fq 'ret i32 42' "$work/ir"
 sed 's/take p.mark/take (tag p.handle)/' "$fields" > "$work/stale-field"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/stale-field"
 
+pairs=$examples/pack-handles.sigmal
+forward=$examples/forward-pair.sigmal
+printf '%s\n' 'p = .forward (&{ number = 42; }) (&{ number = 7; }); .handles.tag p.left' > "$work/pair-owner"
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "pairs=$pairs" --unit "forward=$forward" < "$work/pair-owner" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/pack a b/pack b a/' "$forward" > "$work/swapped"
+reject 'promised ownership' check "$kernel" --unit "handles=$handles" \
+    --unit "pairs=$pairs" < "$work/swapped"
+
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal
 printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"
