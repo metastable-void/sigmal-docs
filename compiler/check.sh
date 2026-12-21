@@ -409,11 +409,14 @@ set -- "$@" --unit revInto=book/src/examples/vector-reverse.sigmal
 cmp "$work/digits.wasm" "$work/reversed.wasm"
 cmp "$work/libdigits.so" "$work/reversed.so"
 
-for src in book/src/examples/add-two.sigmal book/src/examples/list-add-two.sigmal book/src/examples/default-add.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal book/src/examples/injected-name.sigmal book/src/examples/rational-add.sigmal book/src/examples/tree-change.sigmal book/src/examples/stack-add-two.sigmal; do
+for src in book/src/examples/add-two.sigmal book/src/examples/list-add-two.sigmal book/src/examples/default-add.sigmal book/src/examples/checked-unpack.sigmal book/src/examples/counted-add.sigmal book/src/examples/injected-name.sigmal book/src/examples/rational-add.sigmal book/src/examples/tree-change.sigmal book/src/examples/stack-add-two.sigmal book/src/examples/packet-client.sigmal; do
     set --
     if [ "$src" = book/src/examples/stack-add-two.sigmal ]; then
         set -- --unit stack=book/src/examples/typed-stack.sigmal
         "$cli" check "$@" < book/src/examples/typed-stack-proof.sigmal
+    elif [ "$src" = book/src/examples/packet-client.sigmal ]; then
+        "$cli" prove-library < book/src/examples/packet-read.sigmal > "$work/read.cbor"
+        set -- --unit read=book/src/examples/packet-read-claim.sigmal --evidence "read=$work/read.cbor"
     elif [ "$src" = book/src/examples/counted-add.sigmal ]; then
         set -- --unit naturals=book/src/examples/naturals.sigmal --unit gcd=book/src/examples/bounded-euclid.sigmal
     fi

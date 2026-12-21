@@ -2,6 +2,34 @@
 use super::*;
 
 impl Replay<'_, '_> {
+    pub(super) fn unwrap_record(
+        &mut self,
+        subject: &Term,
+        motive: &Term,
+        arm: &Term,
+        d: usize,
+    ) -> Result<Item> {
+        let input = self.term(subject, d)?;
+        let Some((head, args)) = self.checker.wrapper(input.ty)? else {
+            return Err(Diagnostic::new(0..0, "expected a nominal record"));
+        };
+        let family = self.checker.instance(input)?;
+        let motive = self.term(motive, d)?;
+        self.checker.motive_level(&family, motive)?;
+        let k = &mut *self.checker.kernel;
+        let ctor = k.constructor(head, 0, &args)?;
+        let (ty, _) = branch_type(k, ctor, 0, motive.value)?;
+        let arm = self.at(arm, ty, d)?;
+        let result = self.checker.kernel.apply_motive(motive.value, input, 0)?;
+        self.checker.finish_match(
+            &family,
+            Some(motive.value),
+            result,
+            alloc::vec![arm.value],
+            false,
+        )
+    }
+
     pub(super) fn eliminate(&mut self, args: &[Term], d: usize) -> Result<Item> {
         let [
             Uint(n),

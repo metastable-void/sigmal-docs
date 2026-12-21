@@ -30,7 +30,7 @@ struct Scope<'a> {
     visible: usize, // families that can be named; the last may lack constructors
     definitions: u64,
     locals: u64,
-    functions: bool,
+    first_version: u64,
 }
 
 // Only naturals above 2^64 - 1 use a byte string, with no leading zero.
@@ -149,9 +149,13 @@ impl<'a> Scope<'a> {
                 [Uint(1), Uint(_)] => return Err("definition reference out of scope".into()),
                 [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => {}
                 [Uint(19), carrier, payload] => literal(carrier, payload)?,
-                [Uint(21), Text(name)] if scope.functions &&
+                [Uint(21), Text(name)] if scope.first_version >= 3 &&
                     (SYMBOL_FUNCTIONS.contains(&name.as_str()) ||
                      CASTS.iter().any(|(n, _, _)| n == name) || word_operation(name).is_some()) => {}
+                [Uint(22 | 23), brand, row] if scope.first_version >= 4 =>
+                    pending.extend([(scope, row), (scope, brand)]),
+                [Uint(24), subject, motive, arm] if scope.first_version >= 4 =>
+                    pending.extend([(scope, arm), (scope, motive), (scope, subject)]),
                 // Form 20 carries a level expression. Direct numeral levels use form 2.
                 [Uint(20), level] => {
                     if matches!(list(level)?, [Uint(19), ..]) {
@@ -327,7 +331,7 @@ impl Contents<'_> {
 }
 
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(version @ 1..=3), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
+    let [Text(magic), Uint(version @ 1..=4), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
@@ -345,16 +349,16 @@ fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a
     if !imports.is_empty() {
         return Err("link the imports first".into());
     }
-    let functions = input.version == 3 && input.profile == "first";
+    let first_version = if input.profile == "first" { input.version } else { 0 };
     let mut seen = Vec::new();
     for family in families {
-        let header = Scope { functions, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
+        let header = Scope { first_version, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
         seen.push(match input.profile_family(family)? {
             Some(role) => ConstructorKeys::Profile(role.keys()),
             None => ConstructorKeys::Declared(header.declaration(family)?),
         });
     }
-    let mut closed = Scope { functions, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
+    let mut closed = Scope { first_version, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     for definition in definitions {
         // One item declares an opaque constant. Two items give its transparent body.
         let ([ty] | [ty, _]) = list(definition)? else { return Err("definition expected".into()) };

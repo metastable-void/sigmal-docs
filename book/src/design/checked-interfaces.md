@@ -562,7 +562,7 @@ Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derive
 
 A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
-The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 4. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 5. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
 The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
@@ -702,11 +702,38 @@ The [checked definitions](../examples/machine-words.sigmal) read the private bit
 
 As with conversions, the function and its partial application have known lambda bodies. For example, `wrapAdd 2` converts to `\ (x : U32) -> U32 = wrapAdd 2 x`. Exchanging the operands requires a proof. A reader must check applications that the writer would have folded, including a product of two literal words.
 
+### Reconstructing a nominal record
+
+The [packet reader](running-compiler.md#importing-a-packet-reader) accepts a function `f` and a packet whose field `Cell` has type `$ { f n i }`. The [wrapper](core/kernel-inductives.md#expansion-of-a-nominal-record) lives at the universe of the record payload. Its level still mentions `f`. A family slot has no access to that binder, and adding a parameter to the declaration would change the type that a client must supply.
+
+Experimental version 4 of the `first` profile adds three terms. Every operand is a term in the surrounding scope. The forms introduce no binders, so a motive or branch that binds an argument still contains its own lambda.
+
+| Form | Checked meaning |
+| --- | --- |
+| `[22, b, R]` | The type `W b R` |
+| `[23, b, R]` | The constructor `Wrap` with both parameters supplied, of type `R -> W b R` |
+| `[24, x, P, a]` | Eliminate `x` with motive `P` and the single branch `a` for `Wrap` |
+
+For forms 22 and 23, check `b : Sym` and check that `R` exposes a structural record type. Use the [record formation rule](core/kernel-records.md#declaring-the-length-and-position-directly) to obtain its exact sort `U L` in this context. Build the usual two-parameter declaration `W` at that sort. The package supplies no level or constructor signature. When the same syntax occurs under a different binder, the reader must use that binder’s type. Apply the constructor to a payload with ordinary application (form 5).
+
+For form 24, infer the type of `x`. Require the exact wrapper declaration, including its parameter telescope, constructor key and signature. Take its level, brand and payload from that checked instance. An unrelated one-constructor family with a field of type `R` fails this check even if the constructor is named `Wrap`.
+
+Check `P : W b R -> U M` for one inferred level `M` independent of the subject. The branch must have type `(r : R) -> P (Wrap b R r)`. Check it even when the subject is already a constructor application. The result has type `P x` and uses the ordinary [constructor step](core/kernel-inductives.md#computing-one-constructor-step). To read a field, the source checker can use the constant motive returning `R`, the identity branch, and a projection from the result. A match with a projection *inside* the branch retains that distinction.
+
+For example, let `b` stand for the term `[5, [21, "TextSym"], [19, [4], "Box"]]` and `R` for `[7, []]`, the empty record type. This judgment also checks when the consumer supplies the type `&@ Box {}` through a closed family declaration.
+
+```text
+claim     [22, b, R]
+evidence  [5, [23, b, R], [8, R, []]]
+```
+
+Changing the brand in the evidence alone invalidates the proof. Changing it in both terms proves a different claim. These forms do not encode an arbitrary inferred universe as a term or establish the provenance of a local symbol.
+
 ### Selecting the package version
 
-The writer selects the lowest version that can express the reduced judgment. A symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+The reference writer keeps the earlier encoding for a wrapper when it can name the closed family in a slot. It uses version 4 for a wrapper whose declaration captures variables or whose level needs an inferred bound or maximum. It also uses form 24 when the wrapper’s motive level cannot be written as a 64-bit unsigned integer. In the absence of these forms, a symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
 
-A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference and profile function must be legal in the package that contains it. The joined package keeps the root version. All three versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
+A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference, profile function and nominal record term must be legal in the package that contains it. A version 4 client cannot authorize form 22 in a version 3 dependency. The joined package keeps the root version. All four versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
 
 ### A lambda as the proof
 

@@ -291,7 +291,7 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
     let p = profile_package("Nat", universe(1), universe(0));
     for (path, replacement, reason) in [
         (&[1][..], Uint(1), "invalid profile"),
-        (&[1][..], Uint(4), "package header"),
+        (&[1][..], Uint(5), "package header"),
         (&[4, 0, 0][..], Text("library".into()), "invalid profile"),
         (&[4, 0, 1][..], Text("nat".into()), "unknown profile"),
         (&[4, 0, 1][..], Text("Integer".into()), "unknown profile"),
@@ -331,18 +331,17 @@ fn replay_checks_each_field_at_its_own_selector_arguments() {
     let src = include_str!("../../../book/src/examples/grid-level.sigmal");
     let (_, rest) = src.split_once("forward = ").unwrap();
     let (signature, _) = rest.split_once(" = p;").unwrap();
-    // The structural version needs no local symbol table.
-    let claim = format!(
-        "Nat = .std.core.Nat; {}",
-        signature.replace("&@ Grid ", "&")
-    );
-    let proof = round_trip(&format!("{claim} = p"), &claim);
-    let wrong = claim.replacen("level row column", "level column row", 1);
-    let e = Compiler::new()
-        .replay(&proof, wrong.as_bytes())
-        .unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Invalid);
-    assert!(e.message.contains("requested type"));
+    let structural = signature.replace("&@ Grid ", "&");
+    for row in [signature, &structural] {
+        let claim = format!("Nat = .std.core.Nat; {row}");
+        let proof = round_trip(&format!("{claim} = p"), &claim);
+        let wrong = claim.replacen("level row column", "level column row", 1);
+        let e = Compiler::new()
+            .replay(&proof, wrong.as_bytes())
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid);
+        assert!(e.message.contains("requested type"));
+    }
 }
 
 #[test]

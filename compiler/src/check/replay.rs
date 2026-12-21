@@ -552,6 +552,27 @@ impl<'a, 'b> Replay<'a, 'b> {
                 let n = self.at(level, NAT, d)?;
                 self.sort(n.value)
             }
+            [Uint(tag @ (22 | 23)), brand, payload] => {
+                let sym = self.checker.kernel.key_profile()?.sym;
+                let brand = self.at(brand, sym, d)?;
+                let row = self.term(payload, d)?;
+                let k = &mut *self.checker.kernel;
+                if !matches!(k.get(row.value), Node::Row(_))
+                    || !matches!(k.get(row.ty), Node::Sort(_))
+                {
+                    return Err(Diagnostic::new(0..0, "expected a record type for Wrap"));
+                }
+                let head = k.record_wrapper(row.ty)?;
+                let args = [brand.value, row.value];
+                if *tag == 23 {
+                    return k.constructor(head, 0, &args);
+                }
+                Ok(Item {
+                    value: k.specialize(head, &args, d)?,
+                    ty: row.ty,
+                })
+            }
+            [Uint(24), subject, motive, arm] => self.unwrap_record(subject, motive, arm, d),
             _ => Err(invalid()),
         }
     }

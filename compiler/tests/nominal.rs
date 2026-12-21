@@ -484,20 +484,22 @@ fn specialization_can_remove_a_position_from_a_record_level() {
     );
     assert_eq!(check(&nested).as_nat(), Some(42));
     let structural = src.replace("&@ Packet", "&");
-    let (producer, client) = structural.split_once("\n\ng =").unwrap();
-    let (header, body) = producer.split_once("forward = ").unwrap();
-    let function = format!("{header}{}", body.trim_end_matches(';'));
-    let claim = function.strip_suffix(" = r").unwrap();
-    let mut compiler = Compiler::new();
-    compiler.add_unit("forward", claim.as_bytes()).unwrap();
-    compiler
-        .add_evidence("forward", check(&function).into_proof_package().unwrap())
-        .unwrap();
-    let client = format!("{header}forward = .forward; g ={client}");
-    assert_eq!(
-        compiler.check(client.as_bytes()).unwrap().as_nat(),
-        Some(42)
-    );
+    for source in [src, &structural] {
+        let (producer, client) = source.split_once("\n\ng =").unwrap();
+        let (header, body) = producer.split_once("forward = ").unwrap();
+        let function = format!("{header}{}", body.trim_end_matches(';'));
+        let claim = function.strip_suffix(" = r").unwrap();
+        let mut compiler = Compiler::new();
+        compiler.add_unit("forward", claim.as_bytes()).unwrap();
+        compiler
+            .add_evidence("forward", check(&function).into_proof_package().unwrap())
+            .unwrap();
+        let client = format!("{header}forward = .forward; g ={client}");
+        assert_eq!(
+            compiler.check(client.as_bytes()).unwrap().as_nat(),
+            Some(42)
+        );
+    }
 }
 
 #[test]

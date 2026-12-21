@@ -238,7 +238,7 @@ fn print_term(
 // Tele's header follows Nat, Zero and S. The assumed split is [u | len].
 fn scoped_level(input: &[u8]) -> Checked<Item> {
     let form = decode(input)?;
-    let header = Scope { functions: false, families: &[], visible: 0, definitions: 0, locals: 5 };
+    let header = Scope { first_version: 1, families: &[], visible: 0, definitions: 0, locals: 5 };
     header.term(&form)?;
     let [Uint(20), level] = list(&form)? else { return Err("term level expected".into()) };
     Ok(level.clone())
@@ -290,7 +290,7 @@ fn tele(level: Item, carrier: Item, parameter: Item) -> Item {
 fn tele_fragment(input: &[u8]) -> Checked<String> {
     const OUTSIDE: &str = "outside the Tele template, so replay is incomplete";
     let family = decode(input)?;
-    let ambient = Scope { functions: false, families: &[], visible: 0, definitions: 0, locals: 3 };
+    let ambient = Scope { first_version: 1, families: &[], visible: 0, definitions: 0, locals: 3 };
     ambient.declaration(&family)?;
     let [header, result, constructors] = list(&family)? else { return Err(OUTSIDE.into()) };
     let entries = keyed(constructors)?;
@@ -913,7 +913,7 @@ mod tests {
             (zero.clone(), node(0, vec![Uint(0)]), "variable out of scope"),
             (node(1, vec![Uint(0)]), node(1, vec![Uint(1)]), "definition reference out of scope"),
             (zero.clone(), node(14, vec![Uint(0), text("Zero")]), "unknown term form"),
-            (Uint(1), Uint(4), "package header"),
+            (Uint(1), Uint(5), "package header"),
         ] {
             let error = patched(&from, &to).err().unwrap_or_else(|| panic!("{message} was accepted"));
             assert!(error.contains(message), "{message}: {error}");

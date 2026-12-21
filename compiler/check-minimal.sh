@@ -150,6 +150,10 @@ sh compiler/run-guest.sh ir < book/src/examples/partial-call.sigmal > "$image.pa
 cmp "$image.ll" "$image.partial.ll"
 sh compiler/run-guest.sh ir < book/src/examples/grid-level.sigmal > "$image.grid.ll"
 cmp "$image.ll" "$image.grid.ll"
+sh compiler/run-guest.sh prove-library < book/src/examples/packet-read.sigmal > "$image.read"
+sh compiler/run-guest.sh ir --unit read=book/src/examples/packet-read-claim.sigmal \
+    --evidence "read=$image.read" < book/src/examples/packet-client.sigmal > "$image.packet.ll"
+cmp "$image.ll" "$image.packet.ll"
 # The expression takes 26 bytes outside the literal. Its closing quote
 # is the final byte of a 1 MiB entry supplied through a pipe.
 printf '.std.core.bytes.length b"%1048550s"' '' | sh compiler/run-guest.sh prove > "$image.length"

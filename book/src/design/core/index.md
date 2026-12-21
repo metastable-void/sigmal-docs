@@ -14,11 +14,11 @@ Brackets denote a finite list, possibly empty. The grammar distinguishes bound v
 t ::= x | c | (U L) | (localSym s)
     | (Pi x A B) | (lam x A B t) | (app f a) | (let x A v t)
     | (RecT [(k, x, A)]) | (rec R [(k, v)]) | (get r k)
-    | (ctor D k) | (elim D ℓ [a] P [(k, b)] [i] t)
+    | (ctor D k) | (elim D L [a] P [(k, b)] [i] t)
 
 Δ ::= [(x, A)]
 d ::= (def c A v)
-    | (family D Δparams Δindices ℓ [(k, Δfields, R)])
+    | (family D Δparams Δindices L [(k, Δfields, R)])
 
 k ::= text(scalars) | number(n) | bytes(octets) | site(s)
 ```
@@ -32,7 +32,7 @@ Check declarations `d` in dependency order. A transparent definition enters scop
 | [Family](kernel-inductives.md#replaying-the-recorded-split) | Check indices under the parameters and the result level under the parameters alone. A constructor starts with the outer declarations, the family head and the parameters in scope. Its fields bind in `R`. The header’s index variables are out of scope. |
 | [`ctor`, `elim`](kernel-inductives.md#core-forms) | Apply a constructor by ordinary application. The eliminator takes parameters, motive, branches, indices and scrutinee in the enclosing scope. A branch receives its arguments through its function type. Its key binds no variables. |
 
-The family head takes the parameters and indices and returns `(U ℓ)`. Make that head available for checking constructor signatures. Require each result to apply it to the unchanged parameters and well-typed indices. Check [field levels and strict positivity](kernel-inductives.md#checking-a-directly-recursive-declaration) before installing constructors or the eliminator.
+The family head takes the parameters and indices and returns `(U L)`. Make that head available for checking constructor signatures. Require each result to apply it to the unchanged parameters and well-typed indices. Check [field levels and strict positivity](kernel-inductives.md#checking-a-directly-recursive-declaration) before installing constructors or the eliminator.
 
 Each key `k` carries a [tag and exact payload](symbols.md). A [site reference](symbols.md#identity-of-a-local-symbol) identifies the introduction in the producing unit, including through re-exports. Once the profile’s `Sym` is available, `(localSym s)` denotes that site’s symbol. Normalize [source key expressions](#generic-projection-keys) before putting a key in a label slot. Reject duplicates after resolution. Require exactly one entry per field in a literal and one branch per constructor in an elimination.
 
@@ -43,7 +43,7 @@ Each key `k` carries a [tag and exact payload](symbols.md). A [site reference](s
 L ::= ℓ | ω | (S L) | (max L L) | (sup Δ L)
 ```
 
-A finite input `ℓ` is a mathematical natural number `n` or a checked static term of the [profile’s `Nat`](kernel.md#checking-nat-before-elaborating-source-numerals). The checker can use `n` before that declaration exists. If `t` reduces to `n` applications of successor to zero, `(nat t)` denotes `n`. An open term keeps its binder references. Source `$ { e }`, family result levels and [eliminator motive levels](kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller) require finite inputs. Check the motive level outside the motive’s binders.
+A finite input `ℓ` is a mathematical natural number `n` or a checked static term of the [profile’s `Nat`](kernel.md#checking-nat-before-elaborating-source-numerals). The checker can use `n` before that declaration exists. If `t` reduces to `n` applications of successor to zero, `(nat t)` denotes `n`. An open term keeps its binder references. Source `$ { e }`, declared family result levels and [caller-supplied motive levels](kernel-inductives.md#matching-at-a-finite-level-supplied-by-the-caller) require finite inputs. Check the motive level outside the motive’s binders. The [generated nominal record wrapper](kernel-inductives.md#expansion-of-a-nominal-record) and its nonrecursive eliminator can instead use a level inferred by the checker.
 
 The wider grammar `L` records **inferred levels** in types and annotations. For example, a [generic identity type](universes.md#functions-over-finite-universe-levels) `G` gives `G : (U ω)` and `(U ω) : (U (S ω))`. Recompute these levels on replay. A stored annotation cannot justify itself. The level [maximum](universes.md#maximum-of-two-levels) follows the checker’s equations even if a program’s function named `max` stays stuck.
 
@@ -53,7 +53,7 @@ In `(sup Δ L)`, the telescope binds in the pointwise finite body. The book abbr
 
 [Nominal types](kernel-inductives.md#nominal-type-expressions) apply a family to a brand. Typeclass implementations use records. [Well-founded recursion](well-founded-recursion.md#surface-shorthand) expands to a library call. A [compact literal](kernel-literals.md#replaying-a-payload) must validate and expand to an ordinary value.
 
-The [version 1 package](../checked-interfaces.md#a-portable-proof-package) encodes a subset of these inputs. [Experimental version 2](../checked-interfaces.md#referring-to-a-standard-family) adds references to `Nat`, `Int`, `Rat`, `Bool`, `Unit`, `Text`, `ByteString`, `CString`, `List`, `Vec`, `Option`, `Fin`, `Scalar`, `Holds`, `Result`, `BoundsError` and [machine scalar types](../checked-interfaces.md#reading-words-and-floating-point-bits). [Experimental version 3](../checked-interfaces.md#referring-to-a-scalar-conversion) adds references to checked scalar conversions and [word operations](../checked-interfaces.md#referring-to-a-word-operation). All three versions can encode [a universe with a term for its level](../checked-interfaces.md#a-level-that-is-a-term), but an eliminator’s motive level must fit an unsigned 64-bit integer. The checker [infers each lambda’s result type](../checked-interfaces.md#a-lambda-as-the-proof) from its body under the written parameter. It derives the [parameter split](kernel-inductives.md#inferring-the-parameter-prefix) and rechecks constructor signatures in the smaller scope. A [signature without a body](../checked-interfaces.md#when-a-library-omits-a-definitions-body) supplies no trusted definition in the first profile.
+The [version 1 package](../checked-interfaces.md#a-portable-proof-package) encodes a subset of these inputs. [Experimental version 2](../checked-interfaces.md#referring-to-a-standard-family) adds references to `Nat`, `Int`, `Rat`, `Bool`, `Unit`, `Text`, `ByteString`, `CString`, `List`, `Vec`, `Option`, `Fin`, `Scalar`, `Holds`, `Result`, `BoundsError` and [machine scalar types](../checked-interfaces.md#reading-words-and-floating-point-bits). [Experimental version 3](../checked-interfaces.md#referring-to-a-scalar-conversion) adds references to checked scalar conversions and [word operations](../checked-interfaces.md#referring-to-a-word-operation). All three versions can encode [a universe with a term for its level](../checked-interfaces.md#a-level-that-is-a-term), but an eliminator’s motive level must fit an unsigned 64-bit integer. [Experimental version 4](../checked-interfaces.md#reconstructing-a-nominal-record) also lets a reader reconstruct a nominal record’s wrapper and infer the level of a match on it. The checker [infers each lambda’s result type](../checked-interfaces.md#a-lambda-as-the-proof) from its body under the written parameter. It derives the [parameter split](kernel-inductives.md#inferring-the-parameter-prefix) and rechecks constructor signatures in the smaller scope. A [signature without a body](../checked-interfaces.md#when-a-library-omits-a-definitions-body) supplies no trusted definition in the first profile.
 
 ## Evaluation
 

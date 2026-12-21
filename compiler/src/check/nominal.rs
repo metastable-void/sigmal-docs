@@ -73,36 +73,12 @@ impl Checker<'_> {
             .or_else(|| env.key_refinements.get(&value).cloned()))
     }
 
-    // Compare the unapplied declaration. A different family may happen to
-    // take the same field at one particular payload type.
     pub(super) fn wrapper(&mut self, ty: Id) -> Result<Option<(Id, [Id; 2])>> {
         let (head, args) = self.kernel.spine(ty)?;
         let [key, payload] = args.as_slice() else {
             return Ok(None);
         };
-        if !matches!(self.kernel.get(*payload), Node::Row(_)) {
-            return Ok(None);
-        }
-        let Node::Family(family) = self.kernel.get(head) else {
-            return Ok(None);
-        };
-        let Node::Pi { domain, result, .. } = *self.kernel.get(family.head_type) else {
-            return Ok(None);
-        };
-        if !self.kernel.is_symbol_type(domain) {
-            return Ok(None);
-        }
-        let Node::Pi { domain: sort, .. } = *self.kernel.get(result) else {
-            return Ok(None);
-        };
-        if !matches!(self.kernel.get(sort), Node::Sort(_)) {
-            return Ok(None);
-        }
-        let expected = self.kernel.record_wrapper(sort)?;
-        Ok(self
-            .kernel
-            .equal(head, expected, 0)?
-            .then_some((head, [*key, *payload])))
+        Ok(wrapper_level(self.kernel, head, *payload)?.map(|_| (head, [*key, *payload])))
     }
 
     pub(super) fn payload(&mut self, value: Item) -> Result<Item> {
@@ -114,4 +90,29 @@ impl Checker<'_> {
         let branch = self.kernel.put(Node::Lam { var, body: var })?;
         self.finish_match(&family, None, row, alloc::vec![branch], false)
     }
+}
+
+// Compare the unapplied declaration. A different family may happen to
+// take the same field at one particular payload type.
+pub(super) fn wrapper_level(k: &mut Kernel, head: Id, payload: Id) -> Result<Option<Id>> {
+    if !matches!(k.get(payload), Node::Row(_)) {
+        return Ok(None);
+    }
+    let Node::Family(family) = k.get(head) else {
+        return Ok(None);
+    };
+    let Node::Pi { domain, result, .. } = *k.get(family.head_type) else {
+        return Ok(None);
+    };
+    if !k.is_symbol_type(domain) {
+        return Ok(None);
+    }
+    let Node::Pi { domain: sort, .. } = *k.get(result) else {
+        return Ok(None);
+    };
+    let Node::Sort(level) = *k.get(sort) else {
+        return Ok(None);
+    };
+    let expected = k.record_wrapper(sort)?;
+    Ok(k.equal(head, expected, 0)?.then_some(level))
 }

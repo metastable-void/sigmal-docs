@@ -1,0 +1,8 @@
+&{ Nat; Fin; } = .std.core;
+&{ U32; wrapAdd; } = .machine;
+small = \ (n : Nat) (_ : Fin n) -> Nat = 0;
+Packet = &@ Packet { n : Nat; i : Fin n; Cell : $ { 0 }; item : Cell; };
+\ (x : U32) -> U32 = {
+    p : Packet = &{ n = 1; i = Fin.First 0; Cell = U32; item = x; };
+    wrapAdd 2 (.read small p)
+}

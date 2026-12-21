@@ -9,6 +9,198 @@ fn check(src: &str, claim: &str) -> Vec<u8> {
 }
 
 #[test]
+fn replay_nominal_construction_and_elimination_at_an_inferred_level() {
+    let args = r"\ (n : Nat) (A : $ { n })";
+    let row = "&{ value : A; }";
+    let nominal = "&@ Box { value : A; }";
+    for (rest, body) in [
+        (format!("(x : A) -> {nominal}"), "&{ value = x; }"),
+        (
+            format!("-> {row} -> {nominal}"),
+            "(&@ Box { value : A; }).Wrap",
+        ),
+        (format!("(r : {nominal}) -> A"), "r.value"),
+        (format!("(r : {nominal}) -> Nat"), "^ r { Wrap(_) => 0; }"),
+        (
+            format!("(r : {nominal}) -> A"),
+            "^ r { Wrap(p) => p.value; }",
+        ),
+    ] {
+        let ty = format!("{args} {rest}");
+        check(&format!("{ty} = {body}"), &ty);
+    }
+    let ty = r"\ (r : &@ Packet { n : Nat; T : $ { n }; item : T; }) -> Nat";
+    check(&format!("{ty} = r.n"), ty);
+    let generic = r"\ (n : Nat) (A : $ { n }) (x : A) (r : &@ Toggle { a : Nat; }) -> A";
+    let proof = check(&format!("{generic} = ^ r {{ Wrap(_) => x; }}"), generic);
+    // Only the match needs v4. The receiver has a closed declaration.
+    let mut downgraded = decode(&proof).unwrap();
+    *edit(&mut downgraded, &[1]) = Uint(3);
+    reject(
+        &downgraded,
+        format!("{CORE} {generic}").as_bytes(),
+        ErrorKind::Invalid,
+        "unknown term form",
+    );
+    let nested = r"\ (n : Nat) (m : Nat) (A : $ { n }) (B : $ { m })
+        (p : &@ Outer { x : &@ Inner { t : A; }; y : B; }) -> A";
+    check(&format!("{nested} = p.x.t"), nested);
+}
+
+#[test]
+fn replay_nominal_producers_and_consumers_specialize_to_the_same_type() {
+    let make = r"\ (n : Nat) (A : $ { n }) (x : A) -> &@ Box { value : A; }";
+    let get = r"Box = \ (n : Nat) (A : $ { n }) -> $ { n } = &@ Box { value : A; };
+        \ (n : Nat) (A : $ { n }) (r : Box n A) -> A";
+    let mut c = Compiler::new();
+    for (name, ty, body) in [("make", make, "&{ value = x; }"), ("get", get, "r.value")] {
+        let data = check(&format!("{ty} = {body}"), ty);
+        c.add_unit(name, format!("{CORE} {ty}").as_bytes()).unwrap();
+        c.add_evidence(name, data).unwrap();
+    }
+    for value in ["(.make 0 Nat 7)", "(&{ value = 7; })"] {
+        let client = format!("Nat = .std.core.Nat; .get 0 Nat {value}");
+        let result = c.check(client.as_bytes()).unwrap();
+        assert_eq!(result.as_nat(), Some(7));
+        let proof = result.into_proof_package().unwrap();
+        let replayed = Compiler::new().replay(&proof, b".std.core.Nat").unwrap();
+        assert_eq!(replayed.as_nat(), Some(7));
+    }
+}
+
+#[test]
+fn replay_nominal_motive_must_have_one_level_for_every_packet() {
+    let ty = r"\ (r : &@ Packet { n : Nat; T : $ { n }; item : T; }) -> Nat";
+    let mut proof = decode(&check(&format!("{ty} = r.n"), ty)).unwrap();
+    let unpack = edit(&mut proof, &[7, 2, 1]);
+    let mut wrong_domain = unpack.clone();
+    *edit(&mut wrong_domain, &[2, 1]) = family(0);
+    let other = unpack.clone();
+    // The copied unpack now refers to the fresh subject bound by the motive.
+    // Its field T lives at the level selected by that subject's n.
+    *edit(unpack, &[2, 2]) = a![Uint(9), other, key("T")];
+    let claim = format!("{CORE} {ty}");
+    reject(
+        &proof,
+        claim.as_bytes(),
+        ErrorKind::Invalid,
+        "motive universe varies",
+    );
+    *edit(&mut proof, &[7, 2, 1]) = wrong_domain;
+    reject(
+        &proof,
+        claim.as_bytes(),
+        ErrorKind::Invalid,
+        "motive has the wrong domain",
+    );
+}
+
+#[test]
+fn replay_nominal_terms_must_expand_to_the_exact_wrapper() {
+    let row = a![Uint(7), a![]];
+    let value = a![Uint(8), row.clone(), a![]];
+    let brand = |name: &str| {
+        app(
+            a![Uint(21), Text("TextSym".into())],
+            a![Uint(19), a![Uint(4)], Text(name.into())],
+        )
+    };
+    let claim = a![Uint(22), brand("Box"), row.clone()];
+    let wrap = a![Uint(23), brand("Box"), row.clone()];
+    let mut p = package(claim, app(wrap, value));
+    *edit(&mut p, &[1]) = Uint(4);
+    let c = Compiler::new();
+    let wanted = b"&@ Box {}";
+    let repacked = c
+        .replay(&bytes(&p), wanted)
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let mut closed = decode(&repacked).unwrap();
+    assert_eq!(list(&closed).unwrap()[1], Uint(3));
+    // Form 23 needs v4 even when the claim uses a closed declaration.
+    *edit(&mut closed, &[7, 1]) = edit(&mut p, &[7, 1]).clone();
+    reject(&closed, wanted, ErrorKind::Invalid, "unknown term form");
+    *edit(&mut closed, &[1]) = Uint(4);
+    c.replay(&bytes(&closed), wanted).unwrap();
+    let again = c.replay(&repacked, wanted).unwrap();
+    assert_eq!(again.into_proof_package().unwrap(), repacked);
+    let mut bad_arm = package(
+        row.clone(),
+        a![
+            Uint(24),
+            edit(&mut p, &[7]).clone(),
+            lam(edit(&mut p, &[6]).clone(), row.clone()),
+            lam(row.clone(), universe(0))
+        ],
+    );
+    *edit(&mut bad_arm, &[1]) = Uint(4);
+    reject(
+        &bad_arm,
+        b"R : $ { 0 } = &{}; R",
+        ErrorKind::Invalid,
+        "wrong type",
+    );
+    *edit(&mut p, &[7, 1, 1]) = brand("Other");
+    reject(&p, wanted, ErrorKind::Invalid, "wrong type");
+
+    // This family has both parameters and Wrap, but also a second constructor.
+    let source = br#"&{ Sym; TextSym; } = .std.core;
+        F = \ (b : Sym) (R : $ { 0 }) -> $ { 0 } = #{ Wrap : R -> F b R; Bad : F b R; };
+        Empty : $ { 0 } = &{};
+        T = F (TextSym "Box") Empty;
+        T.Bad"#;
+    let mut fake = decode(&c.check(source).unwrap().into_proof_package().unwrap()).unwrap();
+    let input = edit(&mut fake, &[7]).clone();
+    let ty = edit(&mut fake, &[6]).clone();
+    *edit(&mut fake, &[1]) = Uint(4);
+    *edit(&mut fake, &[6]) = row.clone();
+    *edit(&mut fake, &[7]) = a![Uint(24), input, lam(ty, row.clone()), lam(row, var(0))];
+    reject(
+        &fake,
+        b"R : $ { 0 } = &{}; R",
+        ErrorKind::Invalid,
+        "expected a nominal record",
+    );
+}
+
+#[test]
+fn replay_nominal_package_rechecks_the_brand_payload_and_match() {
+    let claim = r"\ (n : Nat) (A : $ { n }) (r : &@ Box { value : A; }) -> A";
+    let proof = check(&format!("{claim} = r.value"), claim);
+    let mut original = decode(&proof).unwrap();
+    assert_eq!(*edit(&mut original, &[1]), Uint(4));
+    let ty = format!("{CORE} {claim}");
+    let wrong = ty.replace("&@ Box", "&@ Other");
+    reject(
+        &original,
+        wrong.as_bytes(),
+        ErrorKind::Invalid,
+        "requested type",
+    );
+    // Under n, A and r, project from the match that exposes r's payload.
+    let subject = edit(&mut original, &[7, 2, 2, 2, 1]);
+    assert_eq!(*edit(subject, &[0]), Uint(24));
+    for (path, value, message) in [
+        (&[1][..], Uint(3), "unknown term form"),
+        (&[7, 2, 2, 1, 1][..], var(0), "wrong type"),
+        (&[7, 2, 2, 1, 2][..], var(0), "expected a record type"),
+        (&[7, 2, 2, 2, 1, 1][..], var(1), "expected a nominal record"),
+        (
+            &[7, 2, 2, 2, 1, 2][..],
+            var(0),
+            "motive has the wrong domain",
+        ),
+        (&[7, 2, 2, 2, 1, 3][..], var(0), "wrong type"),
+        (&[7, 2, 2, 2, 1, 3][..], var(3), "out of scope"),
+    ] {
+        let mut forged = original.clone();
+        *edit(&mut forged, path) = value;
+        reject(&forged, ty.as_bytes(), ErrorKind::Invalid, message);
+    }
+}
+
+#[test]
 fn an_open_gcd_exports_the_ordinary_recursor() {
     let ty = "Nat -> Nat -> Nat";
     let ordinary = check("gcd", ty);

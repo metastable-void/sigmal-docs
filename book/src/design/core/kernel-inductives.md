@@ -1,6 +1,6 @@
 # Constructors and recursors
 
-A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. The motive takes values in one finite universe, whose level may depend on an enclosing static parameter. [Inductive families](type-system.md#inductive-families-and-elimination)
+A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. The motive takes values in one universe, independent of the indices and the subject. A caller can supply a finite level that depends on an enclosing static parameter. For a [nominal record](#expansion-of-a-nominal-record), the checker can infer the level of the payload and of a match on the wrapper. [Inductive families](type-system.md#inductive-families-and-elimination)
 
 ## Core forms
 
@@ -8,14 +8,14 @@ A [family declaration](index.md#abstract-grammar) determines how to check these 
 
 ```text
 (ctor D k)
-(elim D ℓ params P branches indices t)
+(elim D L params P branches indices t)
 ```
 
 `D` identifies a checked family declaration. Its interface distinguishes uniform parameters from indices and gives a type for each constructor. `(ctor D k)` has the declared constructor type abstracted over the family's parameters. Applying it to parameters and constructor fields uses ordinary application. Its result determines the indices. A constructor name in the equations below abbreviates its reference with the indicated parameters supplied. In source, [family qualification](matches.md#referring-to-constructors) produces this constructor reference. A bare constructor in an expression requires a lexical binding.
 
 For example, deriving a reflexivity constructor's signature keeps its endpoint parameter under the binders. A separately stored signature can have the right arity and agree at zero while giving the wrong result at a variable. [Replaying the signature under binders](kernel.md#replaying-reflexivity-with-distinct-variables)
 
-In `elim`, first check the parameters against the family parameter telescope (an ordered list in which later types can use earlier arguments). The motive `P` takes the family's indices and a value at those indices and returns a type in `(U ℓ)`. Check each branch against its generated type, with one branch per constructor key. Check the supplied indices and the scrutinee `t : D params indices`. The result type is `P indices t`. Looking up branches by key makes the term independent of constructor declaration order.
+In `elim`, first check the parameters against the family parameter telescope (an ordered list in which later types can use earlier arguments). The motive `P` takes the family's indices and a value at those indices and returns a type in `(U L)`. Check each branch against its generated type, with one branch per constructor key. Check the supplied indices and the scrutinee `t : D params indices`. The result type is `P indices t`. Looking up branches by key makes the term independent of constructor declaration order.
 
 When the scrutinee reduces to a saturated constructor, select its branch and apply the computation equation for that constructor. When the scrutinee stays neutral, such as a bound variable, the elimination can stay neutral at its checked result type. Surface coverage may omit impossible arms. Kernel elimination still accounts for every constructor through its motive and branches.
 
@@ -1015,16 +1015,18 @@ Aliasing or re-exporting the type value preserves its identity. The brand parame
 
 ### Expansion of a nominal record
 
-First form the structural payload type `R` from the fields and determine its exact universe level ℓ. At that level, the expansion uses the following ordinary inductive declaration. `W` stands for its bound family head. The constructor key is the text symbol `Wrap` (capital W).
+First form the structural payload type `R` from the fields and determine its exact universe level `L`. At that level, the expansion uses the following ordinary inductive declaration. `W` stands for its bound family head. The constructor key is the text symbol `Wrap` (capital W).
 
 ```text
-W (brand : Sym) (Payload : U ℓ) : U ℓ
+W (brand : Sym) (Payload : U L) : U L
   Wrap : Payload -> W brand Payload
 ```
 
 Both arguments are uniform parameters, in the order shown. There are no indices. The constructor stores one value. For a normalized identity `b`, the nominal record type is `W b R`. Free variables of `R` stay in that argument. Even a closed or empty record supplies its payload type here. Hard-coding the fields into a new family declaration would change its parameter telescope.
 
-The level ℓ above is notation for the checked payload level. The family has no extra term parameter for it. At a finite level `u`, the parameter `Payload` ranges over `$ { u }`. The stored field has type `Payload`, and the family result lies in `$ { u }`. The universe `$ { u }` itself lives one level higher. For `&@ Item { v : Nat; }` the payload level is zero. Checking it where a type in `$ { 1 }` is required still needs an explicit lift. The payload in `&@ Item { T : $ { 0 }; }` lives at level one. Replay uses the level in the family declaration and checks the supplied payload at that level. The same schema at an inferred level requires the ordinary formation judgment there. [Universe formation](universes.md) · [Checking a directly recursive declaration](#checking-a-directly-recursive-declaration)
+The level `L` above is notation for the checked payload level. The family has no extra term parameter for it. At a finite level `u`, the parameter `Payload` ranges over `$ { u }`. The stored field has type `Payload`, and the family result lies in `$ { u }`. The universe `$ { u }` itself lives one level higher. For `&@ Item { v : Nat; }` the payload level is zero. Checking it where a type in `$ { 1 }` is required still needs an explicit lift. The payload in `&@ Item { T : $ { 0 }; }` lives at level one. Replay uses the level in the family declaration and checks the supplied payload at that level. The same schema at an inferred level requires the ordinary formation judgment there. [Universe formation](universes.md) · [Checking a directly recursive declaration](#checking-a-directly-recursive-declaration)
+
+For example, the payload of `&@ Packet { n : Nat; T : $ { n }; item : T; }` lives at ω. The sole field of `Wrap` has the payload type, so its level fits exactly. Recovering that payload from a packet uses a constant motive returning the payload type, also at ω. For a match with another motive, infer its level separately and check that the level stays fixed for a fresh subject. These inferred levels add no level argument to the source. [Replay of a nominal record](../checked-interfaces.md#reconstructing-a-nominal-record)
 
 Let `Id` denote `W b R`. At expected type `Id`, check a record literal against `R` and apply `Id.Wrap` to the result. In an explicit call `Id.Wrap r`, the receiver already supplies both parameters, so the constructor takes only `r : R`. Matching `Wrap(r)` binds that same payload. Project a field from a wrapped value by eliminating the wrapper and projecting from the payload. Dependent field types use earlier projections from that payload. These record operations require the checker to expose the relevant structural record shape.
 

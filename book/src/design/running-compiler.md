@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry [symbol constructors](#importing-the-standard-prelude), scalar conversions and word operations even when the client supplies the operands.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry [symbol constructors](#importing-the-standard-prelude), scalar conversions and word operations even when the client supplies the operands. [Experimental version 4](#importing-a-packet-reader) carries nominal records whose universe depends on an enclosing parameter.
 
 ### Checking predecessor without a recursive call
 
@@ -709,7 +709,35 @@ target/release/sigmalc check < book/src/examples/selector-level.sigmal
 
 Change the client’s declaration to `Cell : $ { 0 };`. The packet initializer still checks, but passing it to `forward` fails. The two record types would have to agree for a variable length. The checker cannot replace `g n` with zero by observing that every actual position has a positive length.
 
-The test also exports the structural version of `forward` as a proof package and uses the same client after replay. Both versions return 42. The package format still cannot export this generic nominal wrapper with its open universe bound.
+The test exports both the nominal and structural versions of `forward` as proof packages. The client returns 42 after replay in each case.
+
+### Importing a packet reader
+
+The [producer](../examples/packet-read.sigmal) reads the item at the type stored in the same packet. It leaves the level function `f` to its caller.
+
+```sigmal
+{{#include ../examples/packet-read.sigmal}}
+```
+
+The [client](../examples/packet-client.sigmal) chooses level zero for every position and stores a machine word. The caller can declare its own `Packet` using the same brand and the specialized field types.
+
+```sigmal
+{{#include ../examples/packet-client.sigmal}}
+```
+
+Export the reader, then give the client only the [requested type](../examples/packet-read-claim.sigmal) and the package. The file names here belong to the CLI. The library accepts the same inputs as buffers.
+
+```sh
+cli=target/release/sigmalc
+examples=book/src/examples
+"$cli" prove-library < "$examples/packet-read.sigmal" > read.cbor
+"$cli" ir addTwo 1 --unit "read=$examples/packet-read-claim.sigmal" \
+    --evidence read=read.cbor < "$examples/packet-client.sigmal"
+```
+
+The IR adds 2 to the argument. The [small QEMU kernel](#booting-the-compiler-without-a-c-runtime) produces the package on one boot and compiles the client on another. Its output matches the [grid example](#exchanging-fields-in-a-branded-record) byte for byte. Changing `Packet` to `Other` in the request fails before the client can use the reader.
+
+[Experimental package version 4](checked-interfaces.md#reconstructing-a-nominal-record) lets the consumer reconstruct the wrapper under the binder for `f`. The compiler can also export `Wrap` as a function, construct a packet, or match one at an inferred level. A fresh [local brand](checked-interfaces.md#a-local-key-behind-a-re-export) still needs evidence of its defining site.
 
 ### Checking a shared function type
 

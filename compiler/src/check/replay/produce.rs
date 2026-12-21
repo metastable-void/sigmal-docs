@@ -118,7 +118,7 @@ impl Writer<'_> {
     }
 
     fn profile_function(&mut self, name: impl Into<String>) -> Term {
-        self.version = 3;
+        self.version = self.version.max(3);
         Array(vec![Uint(21), Text(name.into())])
     }
 
@@ -286,7 +286,9 @@ impl Writer<'_> {
                     return Ok(numeral);
                 }
                 let (head, args) = self.k.spine(id)?;
-                let (mut t, hidden) = if matches!(self.k.get(head), Node::Family(_)) {
+                let (mut t, hidden) = if let Some(t) = self.wrapper_reference(head, &args, d)? {
+                    (t, 2)
+                } else if matches!(self.k.get(head), Node::Family(_)) {
                     let (ty, hidden) = self.public_family(head, &args)?;
                     (Array(vec![Uint(10), Uint(self.family(ty, d)?)]), hidden)
                 } else if let Node::Constructor(owner, index) = *self.k.get(head) {
@@ -352,6 +354,34 @@ impl Writer<'_> {
                 "proof export needs a checked profile expansion",
             )),
         }
+    }
+
+    // A family slot cannot refer to enclosing variables or name an inferred bound.
+    fn inline_level(&mut self, level: Id) -> Result<bool> {
+        let base = self.k.open_successors(level).0;
+        Ok(
+            matches!(self.k.get(base), Node::Bound { .. } | Node::Max(..))
+                || !self.k.free_variables(level)?.is_empty(),
+        )
+    }
+
+    fn wrapper_reference(&mut self, head: Id, args: &[Id], d: usize) -> Result<Option<Term>> {
+        let (family, tag) = match *self.k.get(head) {
+            Node::Family(_) => (head, 22),
+            Node::Constructor(family, 0) => (family, 23),
+            _ => return Ok(None),
+        };
+        let [_, row, ..] = args else { return Ok(None) };
+        let Some(level) = nominal::wrapper_level(self.k, family, *row)? else {
+            return Ok(None);
+        };
+        if !self.inline_level(level)? {
+            return Ok(None);
+        }
+        self.version = 4;
+        let brand = self.term(args[0], None, d)?;
+        let row = self.term(args[1], None, d)?;
+        Ok(Some(Array(vec![Uint(tag), brand, row])))
     }
 
     fn profile(&self, id: Id) -> Option<wire::ProfileFamily> {
@@ -569,13 +599,41 @@ impl Writer<'_> {
 
     fn elimination(&mut self, subject: Id, elim: Eliminator, d: usize) -> Result<Term> {
         let (head, args) = self.k.spine(elim.family)?;
+        let parameters = self.k.family(head)?.parameters;
+        let fixed = &args[..parameters];
+        let (motive_ty, n) = self.motive_type(head, fixed, elim.motive, d)?;
+        let level = match self.k.get(n) {
+            Node::Natural(n) => n.as_u128().and_then(|n| u64::try_from(n).ok()),
+            _ => None,
+        };
+        if let [_, row] = args.as_slice()
+            && let Some(l) = nominal::wrapper_level(self.k, head, *row)?
+            && (level.is_none() || self.inline_level(l)?)
+        {
+            self.version = 4;
+            let input = self.term(subject, Some(elim.family), d)?;
+            let motive = self.term(elim.motive, Some(motive_ty), d)?;
+            let ctor = self.k.constructor(head, 0, fixed)?;
+            let (ty, _) = elimination::branch_type(self.k, ctor, 0, elim.motive)?;
+            let [arm] = elim.arms.as_slice() else {
+                return Err(unavailable());
+            };
+            let arm = self.k.force_arm(*arm, d)?;
+            return Ok(Array(vec![
+                Uint(24),
+                input,
+                motive,
+                self.term(arm, Some(ty), d)?,
+            ]));
+        }
+        let level = level.ok_or_else(|| {
+            Diagnostic::unsupported("proof export needs a concrete 64-bit motive level")
+        })?;
         let (ty, hidden) = self.public_family(head, &args)?;
         let slot = self.family(ty, d)?;
-        let parameters = self.k.family(head)?.parameters;
         let mut params = self.arguments(head, &args, hidden, d)?;
         let indices = params.split_off(parameters - hidden);
-        let fixed = &args[..parameters];
-        let (motive, level) = self.motive(head, fixed, elim.motive, d)?;
+        let motive = self.term(elim.motive, Some(motive_ty), d)?;
         let mut branches = Vec::new();
         for (i, arm) in elim.arms.into_iter().enumerate() {
             let arm = self.k.force_arm(arm, d)?;
@@ -606,7 +664,7 @@ impl Writer<'_> {
 
     // Recover the motive's erased domains by applying it at fresh indices,
     // then at a fresh member of that family instance.
-    fn motive(&mut self, head: Id, params: &[Id], motive: Id, d: usize) -> Result<(Term, u64)> {
+    fn motive_type(&mut self, head: Id, params: &[Id], motive: Id, d: usize) -> Result<(Id, Id)> {
         let start = self.locals.len();
         let mut ty = self.k.family(head)?.head_type;
         let mut instance = head;
@@ -639,14 +697,6 @@ impl Writer<'_> {
         let Node::Sort(n) = *self.k.get(ty) else {
             return Err(unavailable());
         };
-        let Node::Natural(Nat::Small(level)) = *self.k.get(n) else {
-            return Err(Diagnostic::unsupported(
-                "proof export needs a concrete motive level",
-            ));
-        };
-        let level = u64::try_from(level).map_err(|_| {
-            Diagnostic::unsupported("motive level exceeds the package's 64-bit limit")
-        })?;
         for Item {
             value: var,
             ty: domain,
@@ -658,7 +708,7 @@ impl Writer<'_> {
                 result: ty,
             })?;
         }
-        Ok((self.term(motive, Some(ty), d)?, level))
+        Ok((ty, n))
     }
 }
 

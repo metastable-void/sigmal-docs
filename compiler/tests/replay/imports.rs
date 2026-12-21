@@ -44,7 +44,16 @@ fn replay(
 fn a_library_exports_its_checked_value_as_definition_zero() {
     let twice = include_bytes!("../../../book/src/examples/twice.sigmal");
     let ty = include_bytes!("../../../book/src/examples/twice-claim.sigmal");
-    for (source, claim) in [(twice.as_slice(), ty.as_slice()), (b"$ { 0 }", TYPE)] {
+    let header = r"Nat = .std.core.Nat;
+        Packet = &@ Packet { n : Nat; T : $ { n }; item : T; };
+        Holder = \ (p : Packet) -> $ { 0 } = #{ Make : Holder p; };";
+    let make = format!("{header} Holder.Make");
+    let make_ty = format!(r"{header} \ (p : Packet) -> Holder p");
+    for (source, claim) in [
+        (twice.as_slice(), ty.as_slice()),
+        (b"$ { 0 }", TYPE),
+        (make.as_bytes(), make_ty.as_bytes()),
+    ] {
         let c = Compiler::new();
         let plain = c.check(source).unwrap().into_proof_package().unwrap();
         let library = c.check(source).unwrap().into_proof_library().unwrap();
@@ -532,6 +541,35 @@ fn each_import_checks_the_declaring_version_even_after_placement() {
 }
 
 #[test]
+fn replay_nominal_library_at_a_concrete_level() {
+    let c = Compiler::new();
+    let source = include_bytes!("../../../book/src/examples/packet-read.sigmal");
+    let claim = include_bytes!("../../../book/src/examples/packet-read-claim.sigmal");
+    let client = include_bytes!("../../../book/src/examples/packet-client.sigmal");
+    let lib = c.check(source).unwrap().into_proof_library().unwrap();
+    let reference = c.check(claim).unwrap().into_proof_reference(&lib).unwrap();
+    let read = replay(&reference, claim, &[&lib]).unwrap();
+    assert_eq!(read.into_proof_library().unwrap(), lib);
+
+    let mut consumer = Compiler::new();
+    consumer.add_unit("read", claim).unwrap();
+    consumer.add_evidence("read", lib.as_slice()).unwrap();
+    consumer.add_unit("client", client).unwrap();
+    assert_eq!(consumer.check(b".client 40").unwrap().as_u32(), Some(42));
+
+    let mut root = package(universe(1), universe(0));
+    *edit(&mut root, &[1]) = Uint(3);
+    let e = replay(&pin(root.clone(), &[&lib]), TYPE, &[&lib]).unwrap_err();
+    assert!(e.message.contains("newer package version"));
+    *edit(&mut root, &[1]) = Uint(4);
+    let mut forged = decode(&lib).unwrap();
+    *edit(&mut forged, &[1]) = Uint(3);
+    let child = bytes(&forged);
+    let err = replay(&pin(root, &[&child]), TYPE, &[&child]).unwrap_err();
+    assert!(err.message.contains("unknown term form"));
+}
+
+#[test]
 fn a_conversion_requires_version_three_on_every_import_path() {
     let c = Compiler::new();
     let ty = b".machine.U32 -> .machine.U8";
@@ -621,7 +659,7 @@ fn both_scalar_replays_share_the_import_snapshot() {
 #[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
-        (1, Uint(4), ErrorKind::Invalid),
+        (1, Uint(5), ErrorKind::Invalid),
         (2, Text("later".into()), ErrorKind::Unsupported),
         (3, a![Bytes(vec![0; 31])], ErrorKind::Invalid),
         (3, a![Uint(0)], ErrorKind::Invalid),

@@ -1,0 +1,5 @@
+&{ Nat; Fin; } = .std.core;
+LevelAt = \ (n : Nat) -> Fin n -> Nat;
+\ (f : LevelAt)
+    (p : &@ Packet { n : Nat; i : Fin n; Cell : $ { f n i }; item : Cell; })
+    -> p.Cell = p.item
