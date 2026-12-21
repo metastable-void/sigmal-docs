@@ -1,0 +1,21 @@
+&{ Contract; Use; Access; Extent; Entries; Outcome; Loan; } = .std.ownership;
+&{ List; Bool; Nat; } = .std.core;
+&{ H; tag; } = .handles;
+sample = .access.sample;
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+write = Use.Borrow Access.Exclusive Extent.Whole;
+flag = List.Cons Use Use.Copy (List.Nil Use);
+uses = List.Cons Use write (List.Cons Use write flag);
+
+other = \ (a : H) (b : H) (found : Bool) -> .machine.U32 = {
+    result = .lookup a b found;
+    saved = result;
+    ^ saved {
+        Err(miss) => sample a (tag miss);
+        Ok(hit) => sample b (tag hit);
+    }
+};
+T = H -> H -> Bool -> .machine.U32;
+_ (Contract 0 T other) =
+    Contract.Publish 0 T other uses done done Entries.NoCallbacks;
+other

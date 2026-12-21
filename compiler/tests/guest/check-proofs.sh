@@ -95,6 +95,20 @@ sed 's/read first/read (tag view)/' "$reborrow" > "$work/suspended"
 reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles" \
     --unit "access=$access" < "$work/suspended"
 
+lookup=$examples/lookup-view.sigmal
+other=$examples/saved-result.sigmal
+for flag in True False; do
+    expected=7
+    if [ "$flag" = False ]; then expected=42; fi
+    printf '%s\n' ".other (&{ number = 42; }) (&{ number = 7; }) (.std.core.Bool.$flag)" > "$work/other"
+    sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+        --unit "access=$access" --unit "lookup=$lookup" --unit "other=$other" < "$work/other" > "$work/ir"
+    grep -Fq "ret i32 $expected" "$work/ir"
+done
+sed 's/sample b (tag hit)/sample a (tag hit)/' "$other" > "$work/wrong-source"
+reject 'exclusive access conflicts with a live shared view' check "$kernel" --unit "handles=$handles" \
+    --unit "access=$access" --unit "lookup=$lookup" < "$work/wrong-source"
+
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal
 printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"

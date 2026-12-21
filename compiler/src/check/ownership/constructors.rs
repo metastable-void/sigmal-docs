@@ -14,8 +14,111 @@ pub(super) struct Constructor {
 pub(super) struct Variants {
     arms: BTreeMap<Rc<Symbol>, Vec<Grant>>,
     pub(super) owners: Origins,
+    pub(super) loans: Origins,
     pub(super) depth: usize,
     pub(super) cost: usize,
+}
+
+// Publish lists success before failure, regardless of constructor sort order.
+const OUTCOMES: [&str; 2] = ["Ok", "Err"];
+
+impl Variants {
+    pub(super) fn contract(
+        k: &mut Kernel,
+        ty: Id,
+        [success, failure]: [&[Id]; 2],
+        inputs: &[Input],
+        domains: &[Id],
+    ) -> Result<Option<Grant>> {
+        let (Some(profile), Some((_, types))) = (k.indices, k.split_args::<2>(ty)) else {
+            return Ok(None);
+        };
+        let expected = k.specialize(profile.result.value, &types, 0)?;
+        if !k.equal(ty, expected, 0)? {
+            return Ok(None);
+        }
+        // A whole Result can itself be the handle in a plain share contract.
+        if failure.is_empty()
+            && let Some(&loan) = success.first()
+            && let Some(&domain) = domains.get(origin(k, loan)?.0)
+            && k.equal(domain, ty, 0)?
+        {
+            return Ok(None);
+        }
+        let ok = outcome(k, success, types[0], inputs, domains)?;
+        let err = outcome(k, failure, types[1], inputs, domains)?;
+        if matches!(ok, Unique(_)) || matches!(err, Unique(_)) {
+            return Err(Diagnostic::unsupported("exclusive Result payload"));
+        }
+        Ok(Some(Self::result([ok, err])))
+    }
+
+    fn result(payloads: [Grant; 2]) -> Grant {
+        let mut loans = Origins::new();
+        let mut arms = BTreeMap::new();
+        let mut cost = 2 * OUTCOMES.len();
+        for (key, payload) in OUTCOMES.into_iter().zip(payloads) {
+            if let View(sources) = &payload {
+                loans.extend(sources);
+                cost += sources.len();
+            }
+            arms.insert(Rc::new(key.into()), alloc::vec![payload]);
+        }
+        Sum(Box::new(Self {
+            cost: cost + loans.len(),
+            arms,
+            owners: Origins::new(),
+            loans,
+            depth: 1,
+        }))
+    }
+
+    pub(super) fn empty_result(&self) -> Grant {
+        Self::result(
+            OUTCOMES.map(|key| match self.arms[&Symbol::from(key)].as_slice() {
+                [Scalar] => Scalar,
+                _ => View(Origins::new()),
+            }),
+        )
+    }
+
+    pub(super) fn covers(&self, actual: &Self) -> bool {
+        actual.arms.iter().all(|(key, fields)| {
+            match (self.arms.get(key).map(Vec::as_slice), fields.as_slice()) {
+                (Some([Scalar]), [Scalar]) => true,
+                (Some([View(allowed)]), [View(sources)]) => {
+                    !sources.is_empty() && sources.is_subset(allowed)
+                }
+                _ => false,
+            }
+        })
+    }
+
+    pub(super) fn retains(&self, i: usize) -> [bool; 2] {
+        OUTCOMES.map(|tag| {
+            matches!(self.arms.get(&Symbol::from(tag)).map(Vec::as_slice),
+                     Some([View(sources)]) if sources.contains(&i))
+        })
+    }
+
+    pub(super) fn retain(&mut self, outcomes: [bool; 2], origins: &Origins) -> Result<()> {
+        for (tag, held) in OUTCOMES.into_iter().zip(outcomes) {
+            if !held {
+                continue;
+            }
+            let Some([View(set)]) = self.arms.get_mut(&Symbol::from(tag)).map(Vec::as_mut_slice)
+            else {
+                return Err(Diagnostic::unsupported("missing Result loan payload"));
+            };
+            self.cost -= set.len();
+            set.extend(origins);
+            self.cost += set.len();
+        }
+        self.cost -= self.loans.len();
+        self.loans.extend(origins);
+        self.cost += self.loans.len();
+        Ok(())
+    }
 }
 
 impl Usage<'_> {
@@ -81,6 +184,9 @@ impl Usage<'_> {
                 "supply all stored constructor fields together",
             ));
         }
+        self.kernel.spend(self.borrowed.len())?;
+        let before = self.borrowed.clone();
+        let mut loans = Origins::new();
         let mut owners = Origins::new();
         let mut fields = Vec::with_capacity(ctor.fields);
         let mut depth = 0;
@@ -88,15 +194,22 @@ impl Usage<'_> {
         for (_, arg) in &args[ctor.types..] {
             let value = self.eval(arg, Demand::Value, d)?;
             match &value {
-                Never => return Ok(Never),
-                Scalar | Owner(_) | Sum(_) => {}
-                Parts(row) if row.loans.is_empty() && row.exclusive.is_empty() => {}
+                Never => {
+                    self.borrowed = before;
+                    return Ok(Never);
+                }
+                Scalar | Owner(_) | Sum(_) | View(_) => {}
+                Parts(row) if row.exclusive.is_empty() => {}
                 _ => {
                     return Err(Diagnostic::unsupported(
-                        "expected an owned or copied constructor field",
+                        "expected an owner, a shared view or a copyable constructor field",
                     )
                     .at(&arg.span));
                 }
+            }
+            if let Some(sources) = value.shared() {
+                self.borrowed.reserve(&value, None, self.kernel)?;
+                loans.extend(sources);
             }
             for owner in value.owners() {
                 self.kernel.spend(1)?;
@@ -111,10 +224,12 @@ impl Usage<'_> {
             cost += value.copy_cost();
             fields.push(value);
         }
+        self.borrowed = before;
         self.kernel.step(depth + 1)?;
         Ok(Sum(Box::new(Variants {
             arms: BTreeMap::from([(ctor.key, fields)]),
-            cost: cost + owners.len(),
+            cost: cost + owners.len() + loans.len(),
+            loans,
             depth: depth + 1,
             owners,
         })))
@@ -134,6 +249,7 @@ impl Usage<'_> {
             ));
         }
         a.depth = a.depth.max(b.depth);
+        a.loans.extend(b.loans);
         for (key, fields) in b.arms {
             if let Some(prior) = a.arms.get_mut(&key) {
                 if fields.len() != prior.len() {
@@ -149,7 +265,7 @@ impl Usage<'_> {
                 a.arms.insert(key, fields);
             }
         }
-        a.cost = a.owners.len() + a.arms.len();
+        a.cost = a.owners.len() + a.loans.len() + a.arms.len();
         for field in a.arms.values().flatten() {
             a.cost += 1 + field.copy_cost();
         }

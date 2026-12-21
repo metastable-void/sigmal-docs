@@ -521,7 +521,7 @@ In a second call the first parameter borrows all of `A[4,8)` exclusively. Succes
 
 The producer must trace the returned borrow to a permitted input. Matching an allocation and its offsets cannot establish that origin by itself. For adjacent inputs `A[1,2)` and `A[2,3)`, returning `A[1,3)` would exceed each offered range. The Agda fixture composes possible sources through a wrapper. For a contract that permits either input range in full or any subrange of one input, it proves that a write misses every permitted result exactly when it misses both inputs. This checks byte conflicts. The caller still needs live authority for the write. [Source and range proofs](../examples/ByteRanges.agda)
 
-Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. Whether the first profile will publish a more precise borrow contract for each constructor remains open.
+Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. The prototype can distinguish [success and failure for the standard `Result`](running-compiler.md#matching-a-saved-result) when its contract supplies that evidence. A general way to publish this information for other families remains open.
 
 #### Borrowing through two named views
 
@@ -619,7 +619,9 @@ The payload needs a fresh binding identity. Suppose a second call has returned `
 
 The proof starts with the producer’s promised loans and assumes that each result keeps its constructor until the match. It leaves checking the producer’s body, intervening operations and the Rust implementation to separate checks.
 
-This experiment covers release loans on shared inputs returned by a two-arm lookup. It assumes the ordinary type checker has resolved the constructors and verified match coverage. Whether to adopt this refinement for stored results, and how to express it for other enums, remain open.
+The [Rust compiler](running-compiler.md#matching-a-saved-result) checks this distinction for the standard `Result` family. It checks the family identity before associating `Ok` with success and `Err` with failure. It then checks every payload against its outcome. The caller substitutes the actual sources separately for each outcome, including when it supplies the arguments in stages. A copied scalar holds no loan. A shared view keeps all sources the producer lists for that outcome.
+
+The runnable example takes exclusive access to the other handle in each arm. Both arms leave the same owners available. The example above moves different owners on the two paths, which the prototype still rejects at the join. A result held in a record or closure can keep both sources borrowed through the scope of that holder. General contracts for user-defined families and exclusive payloads remain open.
 
 #### Returning a position and borrowing it later
 

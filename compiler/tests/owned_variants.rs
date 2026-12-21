@@ -187,16 +187,53 @@ fn partial_payloads_and_loans_have_no_implicit_transfer() {
             "partial = Route.Direct a; pack a b",
             "all stored constructor fields",
         ),
-        (
-            "Put(h) = Box.Put (lend a); pack h b",
-            "owned or copied constructor field",
-        ),
+        ("Put(h) = Box.Put (lend a); pack h b", "expected ownership"),
         (
             "v = Route.Direct a b; ^ v { Direct(x, y) => pack x y; Reversed(y, x) => pack x y; }",
             "no tracked payload",
         ),
     ] {
         let err = body(defs, expr).expect_err("untracked payload");
+        assert!(err.message.contains(reason), "{expr}: {err}");
+    }
+}
+
+#[test]
+fn a_stored_view_blocks_moves_and_cannot_outlive_its_source() {
+    let defs = r"&{ share; } = .std.ownership;
+        lend = \ (h : H) -> H = h;
+        _ (Contract 0 (H -> H) lend) = share H lend;
+        Box = #@{} { Put(x : H); };
+        Both = #@{} { Pair(x : H)(y : H); };
+        tag = .handles.tag;";
+    for expr in [
+        "_ = { v = Box.Put (lend a); Put(x) = v; tag x }; pack a b",
+        "v = Box.Put (lend a); _ = { Put(x) = v; tag x }; pack a b",
+        "v = Both.Pair (lend a) b; moved = { Pair(view, owned) = v; _ = tag view; owned }; pack a moved",
+        "v = Box.Put (lend a); Put(_) = v; pack a b",
+        "v = Box.Put (lend a); _ = { take = \\ (_ : Bool) -> H = { Put(x) = v; x }; tag (take flip) }; pack a b",
+    ] {
+        body(defs, expr).unwrap_or_else(|err| panic!("{expr}: {err}"));
+    }
+    for (expr, reason) in [
+        ("v = Box.Put (lend a); pack a b", "live shared"),
+        ("v = Box.Put (lend a); Put(x) = v; pack a b", "live shared"),
+        ("v = { m = a; Box.Put (lend m) }; pack a b", "escapes"),
+        ("v = Route.Direct (lend a) a; pack a b", "live shared"),
+        (
+            "v = Box.Put (lend a); row = &{ x = v; }; pack a b",
+            "live shared",
+        ),
+        (
+            r"v = Box.Put (lend a); take = \ (_ : Bool) -> Box = v; pack a b",
+            "live shared",
+        ),
+        (
+            r"get = \ (_ : Bool) -> Box = Box.Put (lend a); v = get flip; pack a b",
+            "live shared",
+        ),
+    ] {
+        let err = body(defs, expr).expect_err("view without its owner");
         assert!(err.message.contains(reason), "{expr}: {err}");
     }
 }
