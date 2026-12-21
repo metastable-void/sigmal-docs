@@ -5,7 +5,7 @@ mod literals;
 use super::*;
 use alloc::vec;
 
-pub(crate) fn produce(unit: Checked) -> Result<Vec<u8>> {
+pub(crate) fn produce(unit: Checked, library: bool) -> Result<Vec<u8>> {
     let Checked {
         mut kernel,
         result,
@@ -19,7 +19,7 @@ pub(crate) fn produce(unit: Checked) -> Result<Vec<u8>> {
         slots: BTreeMap::new(),
         self_var: None,
     }
-    .package(result)?;
+    .package(result, library)?;
     if bytes.len() > limits.source_bytes {
         return Err(Diagnostic::limit("package byte limit exceeded"));
     }
@@ -97,16 +97,21 @@ fn key(k: &mut Kernel, name: Symbol) -> Result<Term> {
 }
 
 impl Writer<'_> {
-    fn package(mut self, result: Item) -> Result<Vec<u8>> {
+    fn package(mut self, result: Item, library: bool) -> Result<Vec<u8>> {
         let claim = self.term(result.ty, None, 0)?;
-        let proof = self.term(result.value, Some(result.ty), 0)?;
+        let mut proof = self.term(result.value, Some(result.ty), 0)?;
+        let mut definitions = Vec::new();
+        if library {
+            definitions.push(Array(vec![claim.clone(), proof]));
+            proof = Array(vec![Uint(1), Uint(0)]);
+        }
         Ok(wire::serialize(&Array(vec![
             Text("sigmal-proof".into()),
             Uint(self.version),
             Text("first".into()),
             Array(vec![]),
             Array(self.families),
-            Array(vec![]),
+            Array(definitions),
             claim,
             proof,
         ])))

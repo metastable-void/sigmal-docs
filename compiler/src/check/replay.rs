@@ -50,6 +50,33 @@ pub(super) enum Role<'a> {
     Unit(&'a str),
 }
 
+impl Role<'_> {
+    fn requested_type(&self, kernel: &Kernel, claim: Item, len: usize) -> Result<Id> {
+        if matches!(kernel.get(claim.ty), Node::Sort(_)) {
+            return Ok(claim.value);
+        }
+        let id = match *self {
+            Role::Request(id) => id,
+            Role::Unit(id) => Some(id),
+        };
+        Err(Diagnostic {
+            unit: id.map(Into::into),
+            ..Diagnostic::new(0..len, "the requested claim must be a type")
+        })
+    }
+
+    fn error(&self, len: usize, error: Diagnostic) -> Diagnostic {
+        Diagnostic {
+            unit: Some(match self {
+                Role::Unit(id) => format!("{id} (evidence)"),
+                Role::Request(_) => "<proof>".into(),
+            }),
+            span: 0..len,
+            ..error
+        }
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn verify_package(
         &mut self,
@@ -58,16 +85,7 @@ impl Checker<'_> {
         role: Role<'_>,
         bytes: &[u8],
     ) -> Result<Item> {
-        let id = match role {
-            Role::Request(id) => id,
-            Role::Unit(id) => Some(id),
-        };
-        if !matches!(self.kernel.get(claim.ty), Node::Sort(_)) {
-            return Err(Diagnostic {
-                unit: id.map(Into::into),
-                ..Diagnostic::new(0..len, "the requested claim must be a type")
-            });
-        }
+        let wanted = role.requested_type(self.kernel, claim, len)?;
         let mut verify = || {
             if let Role::Unit(_) = role {
                 if bytes.len() > self.compiler.limits.source_bytes {
@@ -81,19 +99,42 @@ impl Checker<'_> {
             }
             // A package can only name its dependencies by digest.
             let source = self.inputs.provider.take();
-            let result = Replay::new(self).package(bytes, claim.value);
+            let result = Replay::new(self).package(bytes, wanted);
             self.inputs.provider = source;
             result
         };
-        verify().map_err(|e| Diagnostic {
-            unit: Some(match role {
-                Role::Unit(id) => format!("{id} (evidence)"),
-                Role::Request(_) => "<proof>".into(),
-            }),
-            span: 0..bytes.len(),
-            ..e
-        })
+        verify().map_err(|e| role.error(bytes.len(), e))
     }
+}
+
+pub(crate) fn reference(unit: Checked, library: &[u8]) -> Result<Vec<u8>> {
+    let Checked {
+        mut kernel,
+        result,
+        limits,
+    } = unit;
+    let role = Role::Request(None);
+    let wanted = role.requested_type(&kernel, result, 0)?;
+    let at_library = |e| role.error(library.len(), e);
+    if library.len() > limits.source_bytes {
+        return Err(at_library(Diagnostic::limit("package byte limit exceeded")));
+    }
+    let bytes = wire::reference(library, &mut kernel).map_err(at_library)?;
+    if bytes.len() > limits.source_bytes {
+        return Err(at_library(Diagnostic::limit("package byte limit exceeded")));
+    }
+    let compiler = Compiler {
+        limits,
+        ..Compiler::new()
+    };
+    let mut supply = |_: &[u8; 32], offer: &mut dyn FnMut(&[u8]) -> ProviderResult| offer(library);
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    checker.inputs.remaining = limits.resolver_bytes;
+    checker.inputs.imports = Some(&mut supply);
+    Replay::new(&mut checker)
+        .package(&bytes, wanted)
+        .map_err(at_library)?;
+    Ok(bytes)
 }
 
 struct Replay<'a, 'b> {

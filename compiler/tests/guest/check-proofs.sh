@@ -50,6 +50,26 @@ reject 'proof claim differs' ir addTwo 1 "$kernel" --unit "twice=$work/wrong" \
     --evidence "twice=$work/twice" < "$examples/twice-client.sigmal"
 echo 'A new guest imported twice, reproduced addTwo and rejected a different claim.'
 
+# The guest publishes the definition, then another boot pins its exact bytes.
+twice_claim=$examples/twice-claim.sigmal
+twice_digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5
+sh compiler/run-guest.sh prove-library "$kernel" < "$examples/twice.sigmal" > "$work/lib"
+sh compiler/run-guest.sh proof-reference "$twice_claim" "$kernel" < "$work/lib" > "$work/ref"
+if [ "$#" -ge 2 ]; then
+    "$2" prove-library < "$examples/twice.sigmal" > "$work/host"
+    cmp "$work/lib" "$work/host"
+    "$2" proof-reference "$twice_claim" < "$work/lib" > "$work/host"
+    cmp "$work/ref" "$work/host"
+fi
+sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "twice=$twice_claim" \
+    --evidence "twice=$work/ref" --package "$twice_digest=$work/lib" \
+    < "$examples/twice-client.sigmal" > "$work/from-ref"
+cmp "$work/direct" "$work/from-ref"
+reject 'proof claim differs' proof-reference "$work/wrong" "$kernel" < "$work/lib"
+reject 'single-definition' proof-reference "$twice_claim" "$kernel" < "$work/twice"
+reject 'digest differs' replay "$twice_claim" "$kernel" --package "$twice_digest=$work/twice" < "$work/ref"
+echo 'Separate boots produced a library and its reference and checked the pinned definition.'
+
 # Replay at the last source block depth. The CBOR body applies the identity
 # on $ { 1 } repeatedly to $ { 0 }. One more application exceeds depth 80.
 printf '$ { 1 }' > "$work/type"

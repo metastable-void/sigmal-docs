@@ -147,10 +147,12 @@ pub(crate) fn check(
         result =
             checker.verify_package(result, source.len(), replay::Role::Request(entry_id), bytes)?;
     }
+    let mut limits = compiler.limits;
+    limits.resolver_bytes = checker.inputs.remaining;
     Ok(Checked {
         kernel,
         result,
-        limits: compiler.limits,
+        limits,
     })
 }
 

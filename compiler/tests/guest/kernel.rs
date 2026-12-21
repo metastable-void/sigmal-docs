@@ -36,7 +36,13 @@ unsafe extern "C" {
     fn check_external(target: i32, cases: *const Bytes, refuse: extern "C" fn()) -> i32;
     fn check_object_failure(target: i32, source: *const Bytes) -> i32;
     fn check_handle_failure() -> i32;
-    fn check_producer(source: Bytes, expected: Bytes, claim: Bytes) -> i32;
+    fn check_producer(
+        source: Bytes,
+        expected: Bytes,
+        claim: Bytes,
+        library: Bytes,
+        reference: Bytes,
+    ) -> i32;
     fn check_replay(package: Bytes, claim: Bytes, client: Bytes, library: Bytes) -> i32;
     fn check_missing_target(target: i32) -> i32;
     fn check_output_failure(target: i32, entry: *const Bytes, other: *const Bytes) -> i32;
@@ -236,8 +242,26 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
             .into_proof_package()
             .unwrap();
         compiler.replay(&generated, request).unwrap();
+        let library = compiler
+            .check(source)
+            .unwrap()
+            .into_proof_library()
+            .unwrap();
+        let reference = compiler
+            .check(request)
+            .unwrap()
+            .into_proof_reference(&library)
+            .unwrap();
         assert_eq!(
-            unsafe { check_producer(range(source), range(&generated), range(request)) },
+            unsafe {
+                check_producer(
+                    range(source),
+                    range(&generated),
+                    range(request),
+                    range(&library),
+                    range(&reference),
+                )
+            },
             1
         );
     }

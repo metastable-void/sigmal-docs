@@ -48,7 +48,8 @@ enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
    profile's literal types, Bool, Unit, List, Fin, Scalar, Holds, Result or BoundsError
    requires experimental version 2. Other judgments use version 1.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
-enum { SIGMAL_PROVE = 8 };
+/* PROVE_LIBRARY also exports the result as transparent definition zero. */
+enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation
@@ -77,7 +78,7 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
    Empty callback ranges always have a null pointer and zero length.
-   SIGMAL_CHECK and SIGMAL_PROVE ignore export_name, arity and target.
+   SIGMAL_CHECK, SIGMAL_PROVE and SIGMAL_PROVE_LIBRARY ignore export_name, arity and target.
    SIGMAL_IR uses target only for records containing a byte fold. All
    other operations use target. The compiler validates the operation,
    target and export request before checking source. Object and link requests for a
@@ -97,6 +98,13 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
 sigmal_status sigmal_replay(sigmal_bytes package, sigmal_bytes expected,
                             const sigmal_unit *units, size_t count,
                             sigmal_receiver receiver, void *ctx);
+
+/* Use the same input and receiver rules as sigmal_replay. On success
+   output is a proof that imports definition zero of the supplied
+   SIGMAL_PROVE_LIBRARY package by its SHA-256 digest. */
+sigmal_status sigmal_proof_reference(sigmal_bytes library, sigmal_bytes expected,
+                                     const sigmal_unit *units, size_t count,
+                                     sigmal_receiver receiver, void *ctx);
 
 /* For build requests. Zero-initialize the request. Each key names one
    required object. A null contents pointer means missing unless sigmal_link_into

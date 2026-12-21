@@ -292,6 +292,35 @@ With `--evidence`, the corresponding `--unit` supplies a type. The checker resol
 
 Replace `f (f x)` in the producer with `f x` and rebuild the package. It still has the requested type. The same client now returns `41` for input `40`. Pin the package bytes to reproduce a build. To require a particular behavior from any provider, ask for a value and a proof of that behavior in the interface.
 
+### Publishing a definition by digest
+
+Use `prove-library` when several clients should refer to the same implementation. It exports the checked result as [definition zero](checked-interfaces.md#importing-another-package). A client with only those bytes and an independently chosen claim can run `proof-reference`. This writes a proof that names the definition by the library’s digest.
+
+```sh
+src=book/src/examples
+cli=target/release/sigmalc
+"$cli" prove-library < "$src/twice.sigmal" > twice.lib.cbor
+"$cli" proof-reference "$src/twice-claim.sigmal" < twice.lib.cbor > twice.ref.cbor
+digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5
+"$cli" ir addTwo 1 --unit "twice=$src/twice-claim.sigmal" \
+    --evidence twice=twice.ref.cbor --package "$digest=twice.lib.cbor" \
+    < "$src/twice-client.sigmal"
+```
+
+For this example the library occupies 141 bytes and the reference 93. The reference carries the claim and the SHA-256 digest of the library. The consumer retrieves the library and checks its definition on each request. Change the implementation to apply `f` once, rebuild only the library and repeat the last command. The digest check fails even though the new implementation has the right type.
+
+In Rust, check the implementation and the claim separately.
+
+```rust,ignore
+let library = compiler.check(producer)?.into_proof_library()?;
+let reference = compiler.check(claim)?.into_proof_reference(&library)?;
+let proof = compiler.replay_with(&reference, claim, |_, offer| offer(&library))?;
+```
+
+In C, use `SIGMAL_PROVE_LIBRARY` to produce the library. Pass it to `sigmal_proof_reference` with the same arguments as `sigmal_replay`. The C entry point resolves names in the claim through the supplied unit table. On success, the receiver gets the reference bytes.
+
+The compiler replays the reference before returning it. Each package must fit in `source_bytes`. Loading the library during replay uses the `resolver_bytes` left after checking the claim. This operation forwards one complete definition. Running `prove` on a program that uses it still exports the reduced result as a closed proof.
+
 ### Supplying the package from memory
 
 ```rust,ignore
@@ -3695,6 +3724,8 @@ The kernel checks 8,192 bindings of the form `_ = "abcdefghijklmnopqrstuvwxyzABC
 
 Memory use depends on how the source is written. Both the host and the small kernel accept a 1 MiB unit containing one discarded text literal. Spread the same source budget across 8,192 bindings with 120 spaces per string and the host still accepts it. In the 8 MiB arena, the parser reports `cannot allocate block bindings` at the binding that needs a larger buffer.
 
+A short proof input can also require more memory than the guest has. The boot test supplies a CBOR array of 500,000 zeros. The input takes 500,005 bytes, but each decoded item occupies a separate slot. When the decoder cannot grow the array, it reports `cannot allocate CBOR array` and returns no proof. Other allocations can still exhaust the heap and abort the guest.
+
 ## Calling the compiler from C in UEFI
 
 An EFI application can use Sigmal’s checker before it hands control to a kernel. Build the C archive for the firmware target and define `SIGMAL_FREESTANDING` before including `sigmal.h`. The application supplies `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. The library uses Rust’s `core` and `alloc` and needs no Rust startup code.
@@ -3808,13 +3839,16 @@ sh compiler/run-guest.sh prove < "$examples/closed-identity.sigmal" |
 
 `check` verifies the source. `prove` checks it and writes a binary proof package. The last guest receives that package on standard input and a [claim](../examples/identity-claim.sigmal) chosen by the caller. It has no access to the producer’s source or memory. Both `check` and `replay` finish silently on success. Try changing the last `Unary.Zero` in a copy of the claim to `(Unary.Next Unary.Zero)`. The same evidence then fails the final comparison.
 
-One boot can also produce a function for the next guest to [import by its type](#importing-a-checked-function). The second guest receives the client, claim and package. Its output contains two additions.
+Three fresh boots can [publish a definition](#publishing-a-definition-by-digest), check a reference to it and compile a client. Only the first guest reads `twice.sigmal`. The others read the checked definition from the library. Look for two additions in the final guest’s output.
 
 ```sh
 src=book/src/examples
-sh compiler/run-guest.sh prove < "$src/twice.sigmal" > twice.cbor
+sh compiler/run-guest.sh prove-library < "$src/twice.sigmal" > twice.lib.cbor
+sh compiler/run-guest.sh proof-reference "$src/twice-claim.sigmal" < twice.lib.cbor > twice.ref.cbor
+digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5
 sh compiler/run-guest.sh ir addTwo 1 --unit "twice=$src/twice-claim.sigmal" \
-    --evidence twice=twice.cbor < "$src/twice-client.sigmal"
+    --evidence twice=twice.ref.cbor --package "$digest=twice.lib.cbor" \
+    < "$src/twice-client.sigmal"
 ```
 
 The boot reader loads all `--evidence` buffers up front. It reads claim sources and [imports by digest](#using-a-proof-that-imports-a-library) on demand. The [larger kernel](#booting-a-rust-kernel-in-qemu) can also link the client. Its test calls the Wasm export and boots the x86-64 executable in a fresh guest. Both return `42` for input `40`.
@@ -4038,7 +4072,7 @@ The boot code maps memory in 2 MiB units up to 1 GiB. Choose an even number of M
 
 The kernel exports the [identity proof](#exporting-a-proof-from-source), the [predecessor proof](#checking-predecessor-without-a-recursive-call) and the [list copy function](#exporting-a-local-family) through both Rust and C. It exports the [function that carries a vector of length `f m`](#carrying-a-vector-with-a-computed-length) and the [header and payload function](#when-the-second-length-depends-on-the-first-vector) before the caller supplies either length calculation. It also exports the [record function](#carrying-a-record-through-a-match) while the index type and both field types are still abstract. For each example it compares the bytes and replays the package against a separate claim. It also evaluates the [payload sum](../examples/dependent-lengths-client.sigmal) on `17` and `25` and checks that its object bytes match direct addition on each enabled target.
 
-The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
+The kernel also embeds the [195-byte package and request](#replaying-a-proof-from-bytes) in its image. Both the Rust and C callers replay the proof from memory. For six source examples the kernel also compares the [library and reference](#publishing-a-definition-by-digest) produced through each interface byte for byte. Each then requests a different type, `$ { 0 }`, and checks that the same bytes fail. Both also stream the [separate library](#supplying-a-proof-import) from memory. Supplying the original 195-byte proof in its place must fail the digest check.
 
 For each enabled target, the kernel compiles [a direct computation of 42](../examples/answer.sigmal). It compares that object file byte for byte with the versions that use [explicit conversions](#converting-copies-of-standard-types), [the vector head](#inferring-a-type-across-a-constructor-binding), [the vector tail](#reading-a-vector-before-its-element-type-and-length-are-known) and [the sum of two vector heads](#carrying-two-vectors-through-a-match). It also checks that a value of the copied natural-number type fails as a universe level.
 
@@ -4228,7 +4262,7 @@ These limits describe this implementation. The [language specification](index.md
 
 | Area | Current support |
 | --- | --- |
-| Proofs | [Export a checked result](#exporting-a-proof-from-source) as a closed package. [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports computed universe levels and [imports by digest](#using-a-proof-that-imports-a-library) in both source checks and standalone replay. |
+| Proofs | [Export a checked result](#exporting-a-proof-from-source) as a closed package or [publish a definition by digest](#publishing-a-definition-by-digest). [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports computed universe levels and [imports by digest](#using-a-proof-that-imports-a-library) in both source checks and standalone replay. |
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |

@@ -295,6 +295,32 @@ pub unsafe extern "C" fn sigmal_replay(
     }
 }
 
+/// Build a checked reference to a single-definition proof library.
+///
+/// # Safety
+/// Follow sigmal_replay's input and receiver contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_proof_reference(
+    library: Bytes,
+    expected: Bytes,
+    units: *const Unit,
+    count: usize,
+    receiver: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    let Some(receiver) = receiver else { return 5 };
+    unsafe {
+        respond(receiver, ctx, || {
+            let library = read(library).map_err(invalid)?;
+            let expected = read(expected).map_err(invalid)?;
+            let claim = with_units(units, count)?.check(expected).map_err(diag)?;
+            let output = claim.into_proof_reference(library).map_err(diag)?;
+            receiver(ctx, 0, bytes(&output), bytes(&[]), bytes(&[]), 0, 0);
+            Ok(())
+        })
+    }
+}
+
 type ReadPackage = unsafe extern "C" fn(*mut c_void, Bytes, resolver::Offer, *mut c_void) -> i32;
 
 #[derive(Default)]
@@ -441,7 +467,8 @@ unsafe fn run(
     const BYTES_OBJECT: i32 = 6;
     const BYTES_LINK: i32 = 7;
     const PROVE: i32 = 8;
-    let checking = matches!(operation, 0 | PROVE);
+    const PROVE_LIBRARY: i32 = 9;
+    let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY);
     let target_required = matches!(operation, 2..=BYTES_LINK);
     let executable = target == 2 && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
@@ -451,7 +478,7 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=PROVE)
+    if !matches!(operation, 0..=PROVE_LIBRARY)
         || (target_required && !matches!(target, 0 | 1) && !executable && startup.is_none())
     {
         return Err(invalid("invalid operation or target"));
@@ -718,11 +745,13 @@ unsafe fn run(
         ),
     }
     .map_err(diag)?;
-    if operation == PROVE {
-        return checked
-            .into_proof_package()
-            .map(Artifact::from)
-            .map_err(diag);
+    if matches!(operation, PROVE | PROVE_LIBRARY) {
+        let output = if operation == PROVE_LIBRARY {
+            checked.into_proof_library()
+        } else {
+            checked.into_proof_package()
+        };
+        return output.map(Artifact::from).map_err(diag);
     }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if let Some(startup) = startup {

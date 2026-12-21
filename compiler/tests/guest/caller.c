@@ -37,7 +37,8 @@ static sigmal_status read_library(void *ctx, sigmal_bytes digest, sigmal_offer o
     return offer(sink, (sigmal_bytes){library->ptr + 1, library->len - 1});
 }
 
-int check_producer(sigmal_bytes source, sigmal_bytes expected, sigmal_bytes claim) {
+int check_producer(sigmal_bytes source, sigmal_bytes expected, sigmal_bytes claim,
+                   sigmal_bytes library, sigmal_bytes reference) {
     struct comparison test = {expected, 0, 0};
     sigmal_bytes empty = {0};
     int status = sigmal_compile(source, NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &test);
@@ -45,7 +46,15 @@ int check_producer(sigmal_bytes source, sigmal_bytes expected, sigmal_bytes clai
         return 0;
     test.expected = empty;
     status = sigmal_replay(expected, claim, NULL, 0, receive, &test);
-    return status == SIGMAL_OK && test.calls == 2 && test.equal;
+    if (status != SIGMAL_OK || test.calls != 2 || !test.equal)
+        return 0;
+    test.expected = library;
+    status = sigmal_compile(source, NULL, 0, SIGMAL_PROVE_LIBRARY, empty, 0, -1, receive, &test);
+    if (status != SIGMAL_OK || test.calls != 3 || !test.equal)
+        return 0;
+    test.expected = reference;
+    status = sigmal_proof_reference(library, claim, NULL, 0, receive, &test);
+    return status == SIGMAL_OK && test.calls == 4 && test.equal;
 }
 
 static sigmal_status read_claim(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,

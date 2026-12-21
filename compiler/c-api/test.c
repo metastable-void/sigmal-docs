@@ -62,6 +62,20 @@ static sigmal_status oversized_id(void *ctx, int32_t kind, sigmal_bytes key,
     return SIGMAL_OK;
 }
 
+static sigmal_status provide_library(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
+    assert(key.len == 32);
+    return offer(sink, *(sigmal_bytes *)ctx);
+}
+
+static void replay_reference(void *ctx, int32_t status, sigmal_bytes output,
+                             sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    assert(status == SIGMAL_OK && output.len && !message.len && !unit.len && !start && !end);
+    result r = {0};
+    sigmal_bytes claim = {expected_claim, sizeof expected_claim};
+    assert(sigmal_replay_with(output, claim, NULL, 0, provide_library, ctx, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && !r.output_len);
+}
+
 static sigmal_status provide_package(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
     static const uint8_t digest[] = {
         0x1a, 0x65, 0x22, 0xf5, 0x63, 0x61, 0x32, 0x7e,
@@ -1058,6 +1072,22 @@ int main(void) {
     proof.object_count = 1;
     assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
     assert(r.called == 10 && !r.output_len);
+    proof.object_count = 0;
+    proof.operation = SIGMAL_PROVE_LIBRARY;
+    proof.import_u32 = B("bad");
+    owned = NULL;
+    r = (result){0};
+    assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
+    proof.import_u32 = empty;
+    proof.source = (sigmal_bytes){identity_source, sizeof identity_source};
+    assert(sigmal_build_into(&proof, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    generated.ptr = sigmal_artifact_view(owned, &generated.len);
+    assert(sigmal_proof_reference(generated, B(".claim"), claims, 1, replay_reference, &generated) == SIGMAL_OK);
+    assert(sigmal_proof_reference(empty, claim, NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.called == 2 && !r.output_len);
+    assert(sigmal_proof_reference(generated, B("$ { 0 }"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    assert(r.called == 3 && !r.output_len && !r.start && r.end == generated.len);
+    sigmal_artifact_release(owned);
     r = (result){0};
     sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
         "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");

@@ -51,6 +51,7 @@ impl Clone for Item {
 type Checked<T> = Result<T, String>;
 const DEPTH_LIMIT: usize = 4096;
 const DEPTH_EXHAUSTED: &str = "array nesting limit, check incomplete";
+const ARRAY_EXHAUSTED: &str = "cannot allocate CBOR array, check incomplete";
 
 #[allow(dead_code)]
 fn encode(item: &Item, out: &mut Vec<u8>) {
@@ -124,6 +125,10 @@ fn decode(mut input: &[u8]) -> Checked<Item> {
                     return Err(DEPTH_EXHAUSTED.into());
                 }
                 if len != 0 {
+                    if arrays.try_reserve(1).is_err() {
+                        drop(arrays); // Release the partial input before allocating the diagnostic.
+                        return Err(ARRAY_EXHAUSTED.into());
+                    }
                     arrays.push((len, Vec::new()));
                     continue;
                 }
@@ -132,6 +137,10 @@ fn decode(mut input: &[u8]) -> Checked<Item> {
             _ => return Err("unsupported major type".into()),
         };
         while let Some((len, children)) = arrays.last_mut() {
+            if children.try_reserve(1).is_err() {
+                drop(arrays);
+                return Err(ARRAY_EXHAUSTED.into());
+            }
             children.push(value);
             if children.len() < *len {
                 continue 'read;

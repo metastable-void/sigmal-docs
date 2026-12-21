@@ -979,7 +979,20 @@ impl Checked {
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {
-        check::replay::produce(self)
+        check::replay::produce(self, false)
+    }
+
+    /// Export the same judgment with the value available to importers
+    /// as transparent definition zero. The root refers to that definition.
+    pub fn into_proof_library(self) -> Result<Vec<u8>> {
+        check::replay::produce(self, true)
+    }
+
+    /// Treat this checked unit as the expected type. Return a proof that
+    /// imports definition zero of an [Self::into_proof_library] package.
+    /// Replay the reference with the supplied bytes and the remaining budget.
+    pub fn into_proof_reference(self, library: &[u8]) -> Result<Vec<u8>> {
+        check::replay::reference(self, library)
     }
 
     fn word(&self, expected: kernel::Id) -> Option<u64> {

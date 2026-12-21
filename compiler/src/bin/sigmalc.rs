@@ -16,7 +16,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc {check|prove} [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|x86_64-exe} --link-objects NAME[,NAME...] --object ENTRY=PATH [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir} --export NAME=SPEC [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]... [--unit KEY=PATH]... [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nx86_64-exe run 'U64->U64' --startup uefi links an EFI application (requires llvm-uefi) with optional --callback 'outputChar=U32->U64'.\nFor custom ELF startup supply --object KEY=PATH defining _start instead. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are Bool, U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64. A Unit result corresponds to C void.\nEach field SPEC is an arity, a scalar signature or bytes[/ARITY]. Operations apply to the preceding scalar field. Use target-specific IR for byte folds.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay) from stdin and writes generated output to stdout.\n--evidence ID=PATH supplies a proof package for --unit ID=CLAIM on any source request.\n--package SHA256=PATH supplies a pinned import of that package or the proof being replayed.\nReplay checks the type. Pin the bytes to select a particular implementation.\n--link-objects skips stdin. The first object must define all named exports.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc {check|prove|prove-library} [--unit KEY=PATH]...\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc proof-reference EXPECTED.sigmal [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|x86_64-exe} --link-objects NAME[,NAME...] --object ENTRY=PATH [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir} --export NAME=SPEC [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]... [--unit KEY=PATH]... [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64}[-ir|-object] EXPORT bytes[/ARITY] [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nx86_64-exe run 'U64->U64' --startup uefi links an EFI application (requires llvm-uefi) with optional --callback 'outputChar=U32->U64'.\nFor custom ELF startup supply --object KEY=PATH defining _start instead. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are Bool, U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64. A Unit result corresponds to C void.\nEach field SPEC is an arity, a scalar signature or bytes[/ARITY]. Operations apply to the preceding scalar field. Use target-specific IR for byte folds.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY or --fold-u8 KEY.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nReads the entry source (binary proof package for replay or proof-reference) from stdin and writes generated output to stdout.\nprove-library exports definition zero. proof-reference checks its library and writes a pinned reference.\n--evidence ID=PATH supplies a proof package for --unit ID=CLAIM on any source request.\n--package SHA256=PATH supplies a pinned import of that package or the proof being replayed.\nReplay checks the type. Pin the bytes to select a particular implementation.\n--link-objects skips stdin. The first object must define all named exports.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (x86_64) or llvm (both). Use only trusted relocatable object files.";
 
 // Keep one extra byte so the checker can reject an oversized input
 // without waiting for EOF or accepting a truncated unit.
@@ -55,10 +55,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let command = args.first().ok_or(USAGE)?;
-    let checking = matches!(command.as_str(), "check" | "prove" | "replay");
+    let checking = matches!(
+        command.as_str(),
+        "check" | "prove" | "prove-library" | "replay" | "proof-reference"
+    );
     let mut pos = match command.as_str() {
-        "check" | "prove" => 1,
-        "replay" if args.len() >= 2 => 2,
+        "check" | "prove" | "prove-library" => 1,
+        "replay" | "proof-reference" if args.len() >= 2 => 2,
         _ if !checking && args.len() >= 3 => 3,
         _ => return Err(USAGE.into()),
     };
@@ -137,17 +140,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let path = packages.get(hash).ok_or(sigmal::ProviderError::Missing)?;
         offer_file(path, offer)
     };
-    if command == "replay" {
+    if matches!(command.as_str(), "replay" | "proof-reference") {
         let claim = read_input(File::open(&args[1])?, limit)?;
-        compiler.replay_with(&source, &claim, imports)?;
+        if command == "replay" {
+            compiler.replay_with(&source, &claim, imports)?;
+        } else {
+            let checked = compiler.check_with_packages(&claim, imports)?;
+            io::stdout()
+                .lock()
+                .write_all(&checked.into_proof_reference(&source)?)?;
+        }
         return Ok(());
     }
     let checked = compiler.check_with_packages(&source, imports)?;
     drop(source);
-    if command == "prove" {
-        io::stdout()
-            .lock()
-            .write_all(&checked.into_proof_package()?)?;
+    if matches!(command.as_str(), "prove" | "prove-library") {
+        let bytes = if command == "prove-library" {
+            checked.into_proof_library()?
+        } else {
+            checked.into_proof_package()?
+        };
+        io::stdout().lock().write_all(&bytes)?;
         return Ok(());
     }
     if let Some(build) = build {

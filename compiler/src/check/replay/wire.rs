@@ -14,10 +14,63 @@ pub(super) fn serialize(package: &Item) -> Vec<u8> {
     bytes
 }
 
+// The library's final judgment repeats the type of definition zero and
+// refers directly to it. Replaying the reference checks that same judgment.
+pub(super) fn reference(bytes: &[u8], kernel: &mut Kernel) -> crate::Result<Vec<u8>> {
+    kernel.spend(bytes.len())?;
+    let mut input = decode(bytes).map_err(LinkError::from)?;
+    let c = validate(&input, &[]).map_err(LinkError::from)?;
+    let expected = || Diagnostic::new(0..0, "expected a single-definition proof library");
+    let [Array(def)] = c.definitions else {
+        return Err(expected());
+    };
+    if def.len() != 2
+        || !matches!(list(c.evidence), Ok([Uint(1), Uint(0)]))
+        || serialize(&def[0]) != serialize(c.claim)
+    {
+        return Err(expected());
+    }
+
+    // The first declaration cannot reference a definition. Outside literal
+    // payloads only family, constructor and eliminator terms start with 10..12.
+    let Array(root) = &mut input else {
+        return Err(expected());
+    };
+    let [_, _, _, imports, families, definitions, claim, evidence] = root.as_mut_slice() else {
+        return Err(expected());
+    };
+    *imports = Array(vec![Bytes(sha256(bytes).to_vec())]);
+    *families = Array(vec![]);
+    *definitions = Array(vec![]);
+    *evidence = Array(vec![Uint(16), Uint(0), Uint(0)]);
+    let mut pending = vec![claim];
+    while let Some(term) = pending.pop() {
+        let Array(fields) = term else { continue };
+        match fields.first() {
+            Some(Uint(19)) => continue,
+            Some(Uint(tag @ 10..=12)) => {
+                fields[0] = Uint(match tag {
+                    10 => 14,
+                    11 => 15,
+                    _ => 17,
+                });
+                fields.insert(1, Uint(0));
+            }
+            _ => {}
+        }
+        pending.extend(fields);
+    }
+    Ok(serialize(&input))
+}
+
 impl From<LinkError> for Diagnostic {
     fn from(error: LinkError) -> Self {
         let kind = match &error {
-            LinkError::Invalid(message) if message == DEPTH_EXHAUSTED => ErrorKind::Limit,
+            LinkError::Invalid(message)
+                if matches!(message.as_str(), DEPTH_EXHAUSTED | ARRAY_EXHAUSTED) =>
+            {
+                ErrorKind::Limit
+            }
             LinkError::Invalid(_) => ErrorKind::Invalid,
             LinkError::Site(_) => ErrorKind::Unsupported,
             LinkError::Mismatch(_) => ErrorKind::ProviderFailed,

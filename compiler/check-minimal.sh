@@ -158,6 +158,17 @@ if ! sh compiler/run-guest.sh check < "$image.tokens" > "$image.bad" 2> "$image.
 fi
 echo 'Checked 32768 tokens in 16 MiB and rejected the next token.'
 
+# Half a million small integers fit on the wire but exceed the 8 MiB heap.
+{
+    printf '\232\000\007\241\040'
+    dd if=/dev/zero bs=1000 count=500 2>/dev/null
+} > "$image.wide"
+if sh compiler/run-guest.sh proof-reference book/src/examples/twice-claim.sigmal \
+    < "$image.wide" > "$image.bad" 2> "$image.error"; then exit 1; fi
+test ! -s "$image.bad"
+grep -Fq 'cannot allocate CBOR array' "$image.error"
+if grep -Fq 'kernel panic' "$image.error"; then exit 1; fi
+
 # A 4096-byte key and its terminator fill the key buffer.
 key=$(printf '%4096s' '' | tr ' ' k)
 printf '.%s' "$key" | sh compiler/run-guest.sh ir --unit "$key=$image.unit" > "$image.units.ll"

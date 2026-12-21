@@ -37,6 +37,8 @@ const LIMIT: usize = 4096;
 enum Request {
     Check,
     Prove,
+    Library,
+    Reference,
     Replay,
     Emit(Format),
 }
@@ -46,6 +48,8 @@ impl Request {
         Some(match name {
             "check" => Self::Check,
             "prove" => Self::Prove,
+            "prove-library" => Self::Library,
+            "proof-reference" => Self::Reference,
             "replay" => Self::Replay,
             _ => Self::Emit(Format::parse(name)?),
         })
@@ -221,8 +225,8 @@ pub fn run() -> bool {
         }
         return false;
     };
-    if !matches!(command, Request::Replay)
-        && (proof.is_some() || (!packages.is_empty() && evidence.is_empty()))
+    if (proof.is_some() && !matches!(command, Request::Replay | Request::Reference))
+        || (!matches!(command, Request::Replay) && !packages.is_empty() && evidence.is_empty())
     {
         fail("unexpected proof input");
     }
@@ -324,13 +328,24 @@ pub fn run() -> bool {
         let bytes = unsafe { build.emit(Some(&unit), &inputs, |item, offer| item.send(offer)) }
             .unwrap_or_else(|error| fail(&error.to_string()));
         write(0x580, &bytes);
-    } else if matches!(command, Request::Prove) {
-        let proof = unit
-            .into_proof_package()
-            .unwrap_or_else(|error| fail(&error.to_string()));
-        write(0x580, &proof);
     } else {
-        write(0x580, b"ok");
+        let result = match command {
+            Request::Prove => unit.into_proof_package(),
+            Request::Library => unit.into_proof_library(),
+            Request::Reference => {
+                let library = proof.unwrap_or_else(|| fail("missing boot proof"));
+                unit.into_proof_reference(&library.root(limit, "package byte limit exceeded"))
+            }
+            Request::Check => {
+                write(0x580, b"ok");
+                return true;
+            }
+            _ => unreachable!(),
+        };
+        write(
+            0x580,
+            &result.unwrap_or_else(|error| fail(&error.to_string())),
+        );
     }
     true
 }

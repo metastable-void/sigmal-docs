@@ -74,7 +74,7 @@ WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type
 # Pull each entry out of the archive and keep it visible to the C caller.
 set --
 for name in main host_call start_runtime sigmal_compile sigmal_replay \
-    sigmal_replay_with sigmal_replay_resolved sigmal_build sigmal_build_calls \
+    sigmal_proof_reference sigmal_replay_with sigmal_replay_resolved sigmal_build sigmal_build_calls \
     sigmal_build_operations sigmal_build_resolved sigmal_link_into sigmal_build_into \
     sigmal_build_scalars_into sigmal_build_typed_into sigmal_build_exports_into sigmal_build_bound_exports_into \
     sigmal_build_with_evidence_into sigmal_build_with_packages_into sigmal_artifact_view \
@@ -206,8 +206,11 @@ SIGMAL_GUEST_RAM_MIB=$ram_mib sh "$guest/check-proofs.sh" "$work/kernel" "$cli"
     cat book/src/examples/integer-conversions.sigmal
 } > "$work/convert"
 sed 's/\.std\.low\.convert/.convert/' book/src/examples/checked-byte.sigmal > "$work/checked-byte"
-SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh prove "$work/kernel" \
-    < book/src/examples/twice.sigmal > "$work/twice.cbor"
+twice_digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5
+SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh prove-library "$work/kernel" \
+    < book/src/examples/twice.sigmal > "$work/twice.lib"
+SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh proof-reference \
+    book/src/examples/twice-claim.sigmal "$work/kernel" < "$work/twice.lib" > "$work/twice.cbor"
 boot_source=book/src/examples/inspected-field.sigmal
 printf '%1048576s' '.machine.wrapAdd 2' > "$work/full.sigmal"
 test "$(wc -c < "$work/full.sigmal")" -eq 1048576
@@ -218,7 +221,7 @@ for format in wasm32 x86_64; do
     cmp "$work/reference" "$work/apply.$format"
     sh compiler/run-guest.sh "$format" addTwo 1 "$work/kernel" \
         --unit twice=book/src/examples/twice-claim.sigmal --evidence "twice=$work/twice.cbor" \
-        < book/src/examples/twice-client.sigmal > "$work/twice.$format"
+        --package "$twice_digest=$work/twice.lib" < book/src/examples/twice-client.sigmal > "$work/twice.$format"
     "$cli" "$format" addTwo 1 < book/src/examples/add-two.sigmal > "$work/direct"
     cmp "$work/direct" "$work/twice.$format"
     if [ "$format" = wasm32 ]; then
@@ -454,7 +457,7 @@ else
     "$cc" -c "$guest/program.S" -o "$work/start.o"
     sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" --object "entry=$work/start.o" \
         --unit twice=book/src/examples/twice-claim.sigmal --evidence "twice=$work/twice.cbor" \
-        < book/src/examples/twice-client.sigmal > "$work/program"
+        --package "$twice_digest=$work/twice.lib" < book/src/examples/twice-client.sigmal > "$work/program"
     check_program 42
     echo 'Booted the program compiled with the imported twice function.'
     printf '.machine.wrapAdd 3\n' > "$work/plus3"

@@ -4,8 +4,9 @@
 set -eu
 
 usage() {
-    echo 'usage: sh compiler/run-guest.sh check|prove [kernel] [--unit KEY=PATH]...
+    echo 'usage: sh compiler/run-guest.sh check|prove|prove-library [kernel] [--unit KEY=PATH]...
        sh compiler/run-guest.sh replay EXPECTED.sigmal [kernel] [--unit KEY=PATH]... [--package SHA256=PATH]...
+       sh compiler/run-guest.sh proof-reference EXPECTED.sigmal [kernel] [--unit KEY=PATH]...
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         [EXPORT ARITY] [kernel] [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...]
         [--object KEY=PATH]... [--max-link-bytes N]
@@ -14,6 +15,7 @@ usage() {
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         --export NAME=SPEC [kernel] [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]...
         [--unit KEY=PATH]... [--object KEY=PATH]...
+prove-library exports definition zero. proof-reference checks its library and writes a pinned reference.
 For any source request, pair --evidence ID=PACKAGE with --unit ID=CLAIM to import a checked value.
 Supply its imports with --package SHA256=PATH.
 Each field SPEC is an arity, a scalar signature or bytes[/ARITY]. Operations apply to the preceding scalar field.
@@ -30,7 +32,7 @@ root=${CARGO_TARGET_DIR:-target}
 bare=x86_64-unknown-none/release
 checking=no
 case ${1-} in
-    check|prove|replay) checking=yes
+    check|prove|prove-library|replay|proof-reference) checking=yes
         ram=16
         image=$root/minimal/$bare/sigmal-kernel ;;
     ir|wasm32-ir|x86_64-ir)
@@ -49,7 +51,7 @@ shift
 symbol=apply
 arity=1
 import=
-if [ "$format" = replay ]; then
+if [ "$format" = replay ] || [ "$format" = proof-reference ]; then
     case ${1-} in --*|'') usage ;; esac
     claim=$1
     shift
@@ -131,7 +133,7 @@ while [ "$left" -gt 0 ]; do
     set -- "$@" -fw_cfg "name=opt/sigmal/$kind/$slot,file=input$slot"
 done
 
-if [ "$format" = replay ]; then
+if [ "$format" = replay ] || [ "$format" = proof-reference ]; then
     copy_input < "$claim" > "$work/source"
     copy_input > "$work/proof"
     set -- "$@" -fw_cfg name=opt/sigmal/proof,file=proof

@@ -17,6 +17,16 @@ if "$cli" check --unit "twice=$src/identity-claim.sigmal" --evidence "twice=$tmp
 test ! -s "$tmp/out"
 grep -Fq 'twice (evidence):0..' "$tmp/err"
 
+digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5
+"$cli" prove-library < "$src/twice.sigmal" > "$tmp/library"
+"$cli" proof-reference "$src/twice-claim.sigmal" < "$tmp/library" > "$tmp/ref"
+"$cli" replay "$src/twice-claim.sigmal" --package "$digest=$tmp/library" < "$tmp/ref"
+if "$cli" proof-reference "$src/identity-claim.sigmal" < "$tmp/library" > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+test ! -s "$tmp/out"
+grep -Fq 'proof claim differs' "$tmp/err"
+
 api=book/src/examples/arithmetic-exports.sigmal
 "$cli" ir --export answer=0 --export add=2 --export 'echo=I8->I8' < "$api" > "$tmp/fields"
 test "$(grep -c '^define ' "$tmp/fields")" -eq 3

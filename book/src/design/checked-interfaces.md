@@ -715,6 +715,8 @@ For example, define `D₀ = U 0` and `Dᵢ₊₁ = Dᵢ -> Dᵢ`. A [557-byte te
 
 An import is the SHA-256 digest of the imported package’s bytes. Forms 14 through 17 name a family, constructor, definition, or eliminated family of an import by the import’s position in the list and the declaration’s position in that package. An import supplies the declarations it lists itself. To use a declaration of a transitive dependency, a package imports that dependency directly. A client can use a proof exported as a definition. The import’s final claim and evidence contribute no declaration. [SHA-256, FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
 
+The [reference compiler](running-compiler.md#publishing-a-definition-by-digest) can publish a value as a library with no imports and one transparent definition `[A, v]`. Its final claim repeats the encoding of `A` and its evidence is `[1, 0]`. The corresponding reference keeps the version and profile, imports the library at position zero and declares no families or definitions. In `A`, forms 10, 11 and 12 become forms 14, 15 and 17 with import position zero. The evidence is `[16, 0, 0]`. Joining the two packages recovers the library’s original judgment. Other package layouts remain valid inputs to the general reader.
+
 A checker joins the declarations before it checks scopes and types.
 
 1. Read the root package’s profile before following imports. Require every package to name exactly that profile. A checker that lacks the named profile reports incomplete replay.

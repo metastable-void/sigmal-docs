@@ -41,6 +41,130 @@ fn replay(
 }
 
 #[test]
+fn a_library_exports_its_checked_value_as_definition_zero() {
+    let twice = include_bytes!("../../../book/src/examples/twice.sigmal");
+    let ty = include_bytes!("../../../book/src/examples/twice-claim.sigmal");
+    for (source, claim) in [(twice.as_slice(), ty.as_slice()), (b"$ { 0 }", TYPE)] {
+        let c = Compiler::new();
+        let plain = c.check(source).unwrap().into_proof_package().unwrap();
+        let library = c.check(source).unwrap().into_proof_library().unwrap();
+        let mut package = decode(&plain).unwrap();
+        let annotation = edit(&mut package, &[6]).clone();
+        let body = std::mem::replace(edit(&mut package, &[7]), a![Uint(1), Uint(0)]);
+        *edit(&mut package, &[5]) = a![a![annotation, body]];
+        assert_eq!(library, bytes(&package));
+        let read = c.replay(&library, claim).unwrap();
+        assert_eq!(read.into_proof_package().unwrap(), plain);
+        let link = |data: &[u8]| c.check(claim).unwrap().into_proof_reference(data);
+        let reference = link(&library).unwrap();
+        assert_eq!(
+            c.replay(&reference, claim).unwrap_err().kind,
+            ErrorKind::InputMissing
+        );
+        let read = replay(&reference, claim, &[&library]).unwrap();
+        assert_eq!(read.into_proof_package().unwrap(), plain);
+        assert_eq!(link(&plain).unwrap_err().kind, ErrorKind::Invalid);
+        assert_eq!(link(&reference).unwrap_err().kind, ErrorKind::Invalid);
+        *edit(&mut package, &[5, 0, 1]) = universe(1);
+        assert_eq!(
+            c.replay(&bytes(&package), claim).unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+        assert_eq!(link(&bytes(&package)).unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn a_reference_uses_the_library_families_and_checks_its_root() {
+    let c = Compiler::new();
+    let source = include_bytes!("../../../book/src/examples/closed-identity.sigmal");
+    let library = c.check(source).unwrap().into_proof_library().unwrap();
+    let link = |data: &[u8]| c.check(CLAIM).unwrap().into_proof_reference(data);
+    let reference = link(&library).unwrap();
+    let mut p = decode(&reference).unwrap();
+    assert_eq!(*edit(&mut p, &[3]), a![Bytes(sha256(&library).to_vec())]);
+    assert_eq!(*edit(&mut p, &[4]), a![]);
+    assert_eq!(*edit(&mut p, &[5]), a![]);
+    assert_eq!(*edit(&mut p, &[7]), a![Uint(16), Uint(0), Uint(0)]);
+    let read = replay(&reference, CLAIM, &[&library]).unwrap();
+    assert_eq!(read.into_proof_library().unwrap(), library);
+    let mut bad = decode(&library).unwrap();
+    *edit(&mut bad, &[6]) = universe(0);
+    let bad = bytes(&bad);
+    let error = link(&bad).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(error.unit.as_deref(), Some("<proof>"));
+    assert_eq!(error.span, 0..bad.len());
+    let mut bad = decode(&library).unwrap();
+    *edit(&mut bad, &[7]) = universe(0);
+    assert_eq!(link(&bytes(&bad)).unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn a_reference_requires_one_transparent_definition_and_the_exact_judgment() {
+    let c = Compiler::new();
+    let ty = universe(1);
+    let value = universe(0);
+    let def = a![ty.clone(), value.clone()];
+    let mut p = package(ty.clone(), a![Uint(1), Uint(0)]);
+    let reject = |data: &[u8]| {
+        let result = c.check(TYPE).unwrap().into_proof_reference(data);
+        assert_eq!(result.unwrap_err().kind, ErrorKind::Invalid);
+    };
+    reject(&[]);
+    *edit(&mut p, &[5]) = a![a![ty.clone()]];
+    reject(&bytes(&p));
+    *edit(&mut p, &[5]) = a![def.clone(), a![ty.clone(), a![Uint(1), Uint(0)]]];
+    c.replay(&bytes(&p), TYPE).unwrap();
+    reject(&bytes(&p));
+    *edit(&mut p, &[5]) = a![def];
+    let mut trailing = bytes(&p);
+    trailing.push(0);
+    reject(&trailing);
+    // The identity application converts to the right type but uses a different encoding.
+    *edit(&mut p, &[6]) = app(lam(universe(2), var(0)), ty);
+    c.replay(&bytes(&p), TYPE).unwrap();
+    reject(&bytes(&p));
+}
+
+#[test]
+fn the_reference_and_claim_share_the_request_limits() {
+    let library = Compiler::new()
+        .check(b"$ { 0 }")
+        .unwrap()
+        .into_proof_library()
+        .unwrap();
+    let mut c = Compiler::new();
+    let wrong = c
+        .check(b"$ { 0 }")
+        .unwrap()
+        .into_proof_reference(&library)
+        .unwrap_err();
+    assert_eq!(wrong.unit.as_deref(), Some("<proof>"));
+    assert_eq!(wrong.span, 0..library.len());
+    let link = |c: &Compiler| {
+        c.check_with(b".t", None, |query, offer| match query {
+            Lookup::Text("t") => offer(b"t"),
+            Lookup::Read("t") => offer(TYPE),
+            _ => unreachable!(),
+        })
+        .unwrap()
+        .into_proof_reference(&library)
+    };
+    c.limits.resolver_bytes = 1 + TYPE.len() + library.len();
+    let reference = link(&c).unwrap();
+    c.limits.resolver_bytes -= 1;
+    assert_eq!(link(&c).unwrap_err().kind, ErrorKind::Limit);
+    c.limits.resolver_bytes += 1;
+    for size in [library.len(), reference.len()] {
+        c.limits.source_bytes = size - 1;
+        assert_eq!(link(&c).unwrap_err().kind, ErrorKind::Limit);
+    }
+    c.limits.source_bytes = library.len().max(reference.len());
+    assert_eq!(link(&c).unwrap(), reference);
+}
+
+#[test]
 fn digest_matches_the_book_and_chunk_boundaries_do_not_matter() {
     assert_eq!(sha256(LIBRARY), DIGEST);
     let mut c = Compiler::new();
@@ -636,12 +760,18 @@ fn a_client_can_supply_the_offset_after_importing_the_page_checker() {
             .unwrap()
     };
     let source = include_str!("../../../book/src/examples/page-index-proof.sigmal");
-    let mut child = decode(&prove(source)).unwrap();
-    let ty = edit(&mut child, &[6]).clone();
-    let body = edit(&mut child, &[7]).clone();
-    *edit(&mut child, &[5]) = a![a![ty, body]];
-    *edit(&mut child, &[7]) = a![Uint(1), Uint(0)];
-    let child = bytes(&child);
+    let child = c
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_library()
+        .unwrap();
+    let claim = include_bytes!("../../../book/src/examples/page-index-claim.sigmal");
+    let reference = c
+        .check(claim)
+        .unwrap()
+        .into_proof_reference(&child)
+        .unwrap();
+    replay(&reference, claim, &[&child]).unwrap();
     let page = a![Uint(16), Uint(0), Uint(0)];
     let at = a![Uint(9), page, key("at")];
     for request in [0, 1, 65535, 65536, 65537] {
