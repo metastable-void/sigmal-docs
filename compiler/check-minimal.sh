@@ -40,6 +40,12 @@ if sh compiler/run-guest.sh ir --export answer=0 --export missing=0 \
 test ! -s "$image.bad"
 grep -q 'export missing' "$image.err"
 
+sh compiler/run-guest.sh ir --export peek=1 --load-u8 access --call-u32 report/1 \
+    --export 'poke=U32,U8->U32' --call 'report=U32->U32' --store-u8 access \
+    < book/src/examples/byte-access.sigmal > "$image.access.ll"
+test "$(grep -c '^declare hidden i32 @report(i32)' "$image.access.ll")" -eq 1
+test "$(grep -c 'call i32 @report' "$image.access.ll")" -eq 2
+
 sh compiler/run-guest.sh ir --export 'from_bool=Bool->U32' --export 'invert=Bool->Bool' \
     < book/src/examples/flag-bindings.sigmal > "$image.flags.ll"
 grep -Fq 'define i32 @from_bool(i1 zeroext %arg0)' "$image.flags.ll"

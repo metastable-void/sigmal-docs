@@ -310,7 +310,77 @@ static void test_delivery_selection(void) {
     sigmal_artifact_release(slot);
 }
 
+static void test_bound_exports(int32_t operation, int32_t target) {
+    sigmal_request request = {0};
+    request.operation = operation;
+    request.target = target;
+    request.source = B(".api");
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("api"), {access_source, sizeof access_source}, 0, 0, 0};
+    sigmal_resolver resolver = {B("client"), lookup, &row};
+    struct observed obs = {0};
+    sigmal_artifact *slot = NULL;
+    sigmal_delivery output = {&slot, NULL, report, &obs};
+    const uint8_t words[] = {SIGMAL_U32, SIGMAL_U32};
+    const uint8_t write[] = {SIGMAL_U32, SIGMAL_U8, SIGMAL_U32};
+    const uint8_t fold[] = {SIGMAL_BYTES, SIGMAL_U32};
+    uint8_t reply[] = {SIGMAL_U32, SIGMAL_I32};
+    sigmal_typed_binding read_ops[] = {
+        {B("access"), SIGMAL_LOAD_U8, {0}}, {B("report"), SIGMAL_CALL, {words, sizeof words}}
+    };
+    sigmal_typed_binding write_ops[] = {
+        {B("report"), SIGMAL_CALL, {reply, sizeof reply}}, {B("access"), SIGMAL_STORE_U8, {0}}
+    };
+    sigmal_bound_field_export fields[] = {
+        {{B("peek"), {words, sizeof words}}, read_ops, 2},
+        {{B("poke"), {write, sizeof write}}, write_ops, 2},
+        {{B("sum"), {fold, sizeof fold}}, read_ops, 1}
+    };
+    /* A shared external symbol has conflicting results of the same width. */
+    assert(sigmal_build_bound_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    reply[1] = SIGMAL_U32;
+    assert(sigmal_build_bound_exports_into(&request, &resolver, fields, 3, output) == SIGMAL_REQUEST_FAILED);
+    fields[2].bindings = NULL;
+    assert(sigmal_build_bound_exports_into(&request, &resolver, fields, 3, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && !row.reads && obs.errors == 3);
+    fields[2].binding_count = 0;
+    read_ops[1].kind = write_ops[0].kind = SIGMAL_CALLBACK;
+    assert(sigmal_build_bound_exports_into(&request, &resolver, fields, 3, output) == SIGMAL_OK);
+    assert(slot && row.reads == 1);
+    sigmal_artifact_release(slot);
+
+    if (operation == SIGMAL_LINK) {
+        sigmal_request provider = {0};
+        provider.source = B(".machine.wrapAdd 1");
+        provider.operation = SIGMAL_OBJECT;
+        provider.target = target;
+        provider.export_name = B("report");
+        provider.arity = 1;
+        sigmal_artifact *object = NULL;
+        sigmal_delivery store = {&object, NULL, report, &obs};
+        assert(sigmal_build_into(&provider, NULL, NULL, 0, store) == SIGMAL_OK);
+        sigmal_bytes buffer;
+        buffer.ptr = sigmal_artifact_view(object, &buffer.len);
+        sigmal_object input = {B("provider"), &buffer};
+        request.objects = &input;
+        request.object_count = 1;
+        read_ops[1].kind = write_ops[0].kind = SIGMAL_CALL;
+        request.operation = SIGMAL_OBJECT;
+        assert(sigmal_build_bound_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+        assert(!slot && row.reads == 1);
+        request.operation = SIGMAL_LINK;
+        if (target == SIGMAL_WASM32) {
+            assert(sigmal_build_bound_exports_into(&request, &resolver, fields, 3, output) == SIGMAL_REQUEST_FAILED);
+            assert(!slot && row.reads == 1);
+        }
+        assert(sigmal_build_bound_exports_into(&request, &resolver, fields, target == SIGMAL_WASM32 ? 2 : 3, output) == SIGMAL_OK);
+        assert(slot && row.reads == 2);
+        sigmal_artifact_release(slot);
+        sigmal_artifact_release(object);
+    }
+}
+
 static void test_exports(int32_t operation, int32_t target) {
+    test_bound_exports(operation, target);
     sigmal_request request = {0};
     request.operation = operation;
     request.target = target;

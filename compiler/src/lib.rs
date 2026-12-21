@@ -4,7 +4,11 @@
 
 extern crate alloc;
 
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
 use core::ops::Range;
 use kernel::{Item, Kernel};
 
@@ -608,6 +612,37 @@ pub struct BoundExport<'a> {
 }
 
 impl<'a> BoundExport<'a> {
+    fn linked_calls(&self) -> impl Iterator<Item = (&'a str, &[Scalar], Scalar)> {
+        let single = self
+            .export
+            .import_u32
+            .map(|name| (name, &[][..], Scalar::U32));
+        single.into_iter().chain(
+            self.imports
+                .iter()
+                .filter_map(|(&name, binding)| match binding {
+                    Binding::Call {
+                        parameters,
+                        result,
+                        callback: None,
+                    } => Some((name, parameters.as_slice(), *result)),
+                    _ => None,
+                }),
+        )
+    }
+
+    fn has_callbacks(&self) -> bool {
+        self.imports.values().any(|b| {
+            matches!(
+                b,
+                Binding::Call {
+                    callback: Some(_),
+                    ..
+                }
+            )
+        })
+    }
+
     /// Add one operation field. With any fields present, the entry must
     /// take R, a continuation for the export result and the exact operation
     /// record before its ordinary scalar parameters.
@@ -735,8 +770,8 @@ impl<'a> BoundExport<'a> {
     }
 }
 
-fn validate_exports<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
-    let mut seen = alloc::collections::BTreeSet::new();
+fn validate_exports<'a>(names: impl Iterator<Item = &'a str>) -> Result<BTreeSet<&'a str>> {
+    let mut seen = BTreeSet::new();
     for name in names {
         validate_export(name, 0)?;
         if !seen.insert(name) {
@@ -746,7 +781,7 @@ fn validate_exports<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
     if seen.is_empty() {
         return Err(Diagnostic::unsupported("select at least one export"));
     }
-    Ok(())
+    Ok(seen)
 }
 
 /// One selected field. A byte fold takes a borrowed slice followed by
@@ -779,23 +814,45 @@ impl<'a> RecordExports<'a> {
     }
 
     pub fn from_fields(entries: Vec<FieldExport<'a>>) -> Result<Self> {
-        validate_exports(entries.iter().map(FieldExport::name))?;
+        let names = validate_exports(entries.iter().map(FieldExport::name))?;
+        let mut imports = BTreeMap::new();
         for entry in &entries {
             match entry {
-                FieldExport::Scalar(s)
-                    if s.export.import_u32.is_some() || !s.imports.is_empty() =>
-                {
-                    return Err(Diagnostic::unsupported(
-                        "record fields cannot import operations",
-                    ));
+                FieldExport::Scalar(s) => {
+                    if s.export.import_u32.is_some() {
+                        return Err(Diagnostic::unsupported(
+                            "use an operation binding for a record import",
+                        ));
+                    }
+                    for (name, params, result) in s.linked_calls() {
+                        if names.contains(name) {
+                            return Err(Diagnostic::unsupported(alloc::format!(
+                                "linked function {name} conflicts with an export"
+                            )));
+                        }
+                        let signature = (params, result);
+                        if imports
+                            .insert(name, signature)
+                            .is_some_and(|old| old != signature)
+                        {
+                            return Err(Diagnostic::unsupported(alloc::format!(
+                                "conflicting signatures for linked function {name}"
+                            )));
+                        }
+                    }
                 }
-                FieldExport::Scalar(_) => {}
                 FieldExport::ByteFold { name, words } => {
                     Export::new(name, *words).validate_byte_fold()?
                 }
             }
         }
         Ok(Self { entries })
+    }
+
+    pub fn has_byte_folds(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|f| matches!(f, FieldExport::ByteFold { .. }))
     }
 
     /// Lower every selected field in the same checked arena. An error in

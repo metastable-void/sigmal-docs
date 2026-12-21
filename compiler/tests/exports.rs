@@ -177,6 +177,88 @@ fn record_wrappers_and_dependent_fields_use_ordinary_projection() {
     }
 }
 
+const ACCESS: &[u8] = include_bytes!("../../book/src/examples/byte-access.sigmal");
+
+fn access(callback: bool) -> RecordExports<'static> {
+    let report = |entry: BoundExport<'static>| {
+        if callback {
+            entry.with_callback("report", &[Scalar::U32], Scalar::U32)
+        } else {
+            entry.with_call("report", &[Scalar::U32], Scalar::U32)
+        }
+        .unwrap()
+    };
+    let peek = words("peek", 1)
+        .with_operation("access", Operation::LoadU8)
+        .unwrap();
+    let poke = Export::new("poke", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U8], Scalar::U32)
+        .unwrap();
+    RecordExports::new(vec![
+        report(peek),
+        report(poke)
+            .with_operation("access", Operation::StoreU8)
+            .unwrap(),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn each_field_has_its_own_operation_record_and_pointer_order() {
+    let unit = Compiler::new().check(ACCESS).unwrap();
+    let ir = access(false).llvm_ir(&unit).unwrap();
+    assert_eq!(ir.matches("declare hidden i32 @report(i32)").count(), 1);
+    assert_eq!(ir.matches("call i32 @report(").count(), 2);
+    assert!(!ir.contains("sigmal.callbacks"));
+    let ir = access(true).llvm_ir(&unit).unwrap();
+    assert!(ir.contains("call i32 %ptr1(ptr %ptr2, i32"));
+    assert!(ir.contains("call i32 %ptr0(ptr %ptr1, i32"));
+    assert!(ir.contains("!\"sigmal.callbacks\", !\"peek,poke\""));
+    let wrong = RecordExports::new(vec![
+        words("peek", 1)
+            .with_operation("access", Operation::LoadU8)
+            .unwrap(),
+    ])
+    .unwrap();
+    assert!(
+        wrong
+            .llvm_ir(&unit)
+            .unwrap_err()
+            .message
+            .contains("export peek")
+    );
+}
+
+#[test]
+fn linked_names_require_the_same_signature_even_at_the_same_width() {
+    for other in [Scalar::I32, Scalar::Float32, Scalar::U8] {
+        let first = words("a", 1)
+            .with_call("report", &[Scalar::U32], Scalar::U32)
+            .unwrap();
+        let second = words("b", 1)
+            .with_call("report", &[other], Scalar::U32)
+            .unwrap();
+        let err = RecordExports::new(vec![first, second]).unwrap_err();
+        assert!(err.message.contains("report"));
+    }
+    let a = words("a", 1)
+        .with_call("report", &[], Scalar::Unit)
+        .unwrap();
+    let b = words("b", 1).with_call("report", &[], Scalar::U32).unwrap();
+    assert!(RecordExports::new(vec![a, b]).is_err());
+    let a = words("a", 1).with_call("sum", &[], Scalar::U32).unwrap();
+    assert!(
+        RecordExports::from_fields(vec![
+            FieldExport::Scalar(a),
+            FieldExport::ByteFold {
+                name: "sum",
+                words: 0
+            },
+        ])
+        .is_err()
+    );
+}
+
 #[test]
 fn validate_the_entire_selection_before_returning_ir() {
     for entries in [
@@ -192,9 +274,10 @@ fn validate_the_entire_selection_before_returning_ir() {
             .unwrap(),
         ],
         vec![
-            Export::new("run", 0)
-                .with_operations(&[("get", Operation::LoadU8)])
+            words("run", 0)
+                .with_operation("get", Operation::CallU32(0))
                 .unwrap(),
+            words("get", 0),
         ],
     ] {
         assert_eq!(

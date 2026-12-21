@@ -57,7 +57,15 @@ pub struct TypedBinding {
     signature: Bytes,
 }
 
+#[repr(C)]
+pub struct BoundFieldExport {
+    field: FieldExport,
+    bindings: *const TypedBinding,
+    binding_count: usize,
+}
+
 enum Bindings {
+    BoundExports(*const BoundFieldExport),
     Typed(Bytes, *const TypedBinding),
     Exports(*const FieldExport),
     Words(*const WordImport),
@@ -181,6 +189,64 @@ fn scalar_binding<'a>(name: &'a str, tags: &[u8]) -> Result<sigmal::BoundExport<
     sigmal::Export::new(name, params.len())
         .with_scalars(&params, result)
         .map_err(diag)
+}
+
+unsafe fn bind_operations<'a>(
+    mut bound: sigmal::BoundExport<'a>,
+    fields: &'a [TypedBinding],
+) -> Result<sigmal::BoundExport<'a>, Failure> {
+    for field in fields {
+        let name = unsafe { text(field.name)? };
+        bound = match field.kind {
+            5 | 6 => {
+                let (params, result) =
+                    signature_types(unsafe { signature_tags(field.signature)? })?;
+                if field.kind == 5 {
+                    bound.with_call(name, &params, result)
+                } else {
+                    bound.with_callback(name, &params, result)
+                }
+            }
+            2..=4 if field.signature.len == 0 => {
+                let op = match field.kind {
+                    2 => Operation::LoadU8,
+                    3 => Operation::StoreU8,
+                    _ => Operation::FoldU8,
+                };
+                bound.with_operation(name, op)
+            }
+            _ => return Err(invalid("invalid typed operation or signature")),
+        }
+        .map_err(diag)?;
+    }
+    Ok(bound)
+}
+
+unsafe fn record_field<'a>(
+    field: &'a FieldExport,
+    bindings: &'a [TypedBinding],
+) -> Result<sigmal::FieldExport<'a>, Failure> {
+    const BYTES: u8 = 12;
+    const U32: u8 = 0;
+    let name = unsafe { text(field.name)? };
+    let tags = unsafe { signature_tags(field.signature)? };
+    if let [BYTES, rest @ ..] = tags {
+        if !bindings.is_empty() {
+            return Err(invalid("a byte fold cannot take operation bindings"));
+        }
+        if !(1..=63).contains(&rest.len()) || rest.iter().any(|&tag| tag != U32) {
+            return Err(invalid("expected Bytes, up to 62 words and a U32 result"));
+        }
+        Ok(sigmal::FieldExport::ByteFold {
+            name,
+            words: rest.len() - 1,
+        })
+    } else {
+        let entry = scalar_binding(name, tags)?;
+        Ok(sigmal::FieldExport::Scalar(unsafe {
+            bind_operations(entry, bindings)?
+        }))
+    }
 }
 
 unsafe fn with_units(units: *const Unit, unit_count: usize) -> Result<sigmal::Compiler, Failure> {
@@ -378,16 +444,17 @@ unsafe fn run(
     }
     if let Some((ref kind, count)) = bindings {
         let fields = matches!(kind, Bindings::Exports(_));
+        let bound_fields = matches!(kind, Bindings::BoundExports(_));
         if count == 0
             || import_u32.len != 0
             || !(matches!(operation, 1..=3) || (fields && operation == 4))
         {
             return Err(invalid("invalid request for a binding table"));
         }
-        if fields
+        if (fields || bound_fields)
             && (export_name.len != 0
                 || arity != 0
-                || (operation != 4 && !executable && object_count != 0))
+                || (fields && operation != 4 && !executable && object_count != 0))
         {
             return Err(invalid(
                 "record exports take their names and signatures only from the field table",
@@ -465,28 +532,19 @@ unsafe fn run(
                 } else {
                     let mut exports = Vec::new();
                     for field in fields {
-                        let name = unsafe { text(field.name)? };
-                        let tags = unsafe { signature_tags(field.signature)? };
-                        const BYTES: u8 = 12;
-                        exports.push(if let [BYTES, rest @ ..] = tags {
-                            if operation == 1 && !ir_target {
-                                return Err(invalid("byte fold IR requires a target"));
-                            }
-                            if !(1..=63).contains(&rest.len()) || rest.iter().any(|&tag| tag != 0) {
-                                return Err(invalid(
-                                    "expected Bytes, up to 62 words and a U32 result",
-                                ));
-                            }
-                            sigmal::FieldExport::ByteFold {
-                                name,
-                                words: rest.len() - 1,
-                            }
-                        } else {
-                            sigmal::FieldExport::Scalar(scalar_binding(name, tags)?)
-                        });
+                        exports.push(unsafe { record_field(field, &[])? });
                     }
                     record = Some(sigmal::RecordExports::from_fields(exports).map_err(diag)?);
                 }
+                None
+            }
+            Some((Bindings::BoundExports(ptr), n)) => {
+                let mut exports = Vec::new();
+                for field in unsafe { table(ptr, n)? } {
+                    let ops = unsafe { table(field.bindings, field.binding_count)? };
+                    exports.push(unsafe { record_field(&field.field, ops)? });
+                }
+                record = Some(sigmal::RecordExports::from_fields(exports).map_err(diag)?);
                 None
             }
             Some((Bindings::Typed(signature, ptr), n)) => {
@@ -495,33 +553,8 @@ unsafe fn run(
                         "expected one scalar type per argument and a result",
                     ));
                 }
-                let mut bound =
-                    scalar_binding(binding.name, unsafe { signature_tags(signature)? })?;
-                for field in unsafe { table(ptr, n)? } {
-                    let name = unsafe { text(field.name)? };
-                    bound = match field.kind {
-                        5 | 6 => {
-                            let (params, result) =
-                                signature_types(unsafe { signature_tags(field.signature)? })?;
-                            if field.kind == 5 {
-                                bound.with_call(name, &params, result)
-                            } else {
-                                bound.with_callback(name, &params, result)
-                            }
-                        }
-                        2..=4 if field.signature.len == 0 => {
-                            let op = match field.kind {
-                                2 => Operation::LoadU8,
-                                3 => Operation::StoreU8,
-                                _ => Operation::FoldU8,
-                            };
-                            bound.with_operation(name, op)
-                        }
-                        _ => return Err(invalid("invalid typed operation or signature")),
-                    }
-                    .map_err(diag)?;
-                }
-                Some(bound)
+                let bound = scalar_binding(binding.name, unsafe { signature_tags(signature)? })?;
+                Some(unsafe { bind_operations(bound, table(ptr, n)?)? })
             }
             Some((Bindings::Scalars(ptr), n)) => {
                 if arity > 64 || n != arity + 1 {
@@ -563,6 +596,19 @@ unsafe fn run(
         None
     };
 
+    if record
+        .as_ref()
+        .is_some_and(sigmal::RecordExports::has_byte_folds)
+    {
+        if operation == 1 && !ir_target {
+            return Err(invalid("byte fold IR requires a target"));
+        }
+        if target == sigmal::Target::Wasm32 && object_count != 0 {
+            return Err(invalid(
+                "a Wasm byte fold requires one self-contained object",
+            ));
+        }
+    }
     if let Some(adapter) = startup {
         adapter
             .validate(
@@ -675,7 +721,7 @@ unsafe fn run(
                 .map(Artifact::from)
                 .map_err(diag),
             #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
-            3 => link.link_record(&record, &checked, target).map_err(diag),
+            3 => unsafe { link.link_record_with(&record, &checked, target, &inputs) }.map_err(diag),
             _ => Err(invalid("invalid record export request")),
         };
     }

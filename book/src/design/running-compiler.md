@@ -2123,7 +2123,7 @@ wasm-interp arithmetic.wasm -r add -a i32:40 -a i32:2
 wasm-interp arithmetic.wasm -r answer
 ```
 
-Both calls return `42`. Use `wasm32-object` or `x86_64-object` to stop after emitting the relocatable object. Use the single-function adapter for operation bindings or calls to a separate object.
+Both calls return `42`. Use `wasm32-object` or `x86_64-object` to stop after emitting the relocatable object.
 
 ### Exporting checksums together
 
@@ -2146,6 +2146,56 @@ wasm-interp checksums.wasm -r update -a i32:65536 -a i32:0 -a i32:42
 
 The empty slice at the end of Wasm memory leaves the seed at `42`. In the [Rust kernel](#supplying-source-at-boot), pass the same arguments to `sh compiler/run-guest.sh`. The small kernel can emit `wasm32-ir` and `x86_64-ir`. The kernel with LLVM and LLD can also produce the two linked images.
 
+### Binding operations to each export
+
+A single library can read and write a byte. In this [example](../examples/byte-access.sigmal), `peek` reports the byte it read. `poke` stores the new byte before reporting it. The caller chooses how each function reports the value.
+
+```sigmal
+{{#include ../examples/byte-access.sigmal}}
+```
+
+Each `--export` starts a new set of [operation bindings](#calling-foreign-functions-in-sequence). The bindings must match that field’s whole operation record. Pure fields and `bytes` fields take no operation bindings. Supply `--unit`, `--object` and `--max-link-bytes` for the build as a whole.
+
+```sh
+src=book/src/examples/byte-access.sigmal
+set -- --export peek=1 --load-u8 access --callback-u32 report/1 \
+       --export 'poke=U32,U8->U32' --callback 'report=U32->U32' --store-u8 access \
+       --export sum=bytes
+target/release/sigmalc x86_64 "$@" < "$src" > libaccess.so
+target/release/sigmalc wasm32 "$@" < "$src" > access.wasm
+cc book/src/examples/byte-access.c ./libaccess.so -o call-access
+./call-access
+```
+
+Pointer arguments start over at each export and follow the order of its bindings. Here `report` takes a function pointer and a state pointer. `access` needs one base pointer. The ordinary scalar parameters come last.
+
+| Export | Argument order |
+| --- | --- |
+| `peek` | base, callback, state, offset |
+| `poke` | callback, state, base, offset, byte |
+| `sum` | base, length |
+
+The [C caller](../examples/byte-access.c) and [Wasm caller](../examples/byte-access.wast) use a callback that adds the byte at the state pointer to the reported word. For `peek`, the state holds `25` and the input holds `17`, giving `42`. For `poke`, the caller grants the callback read access to the byte being written and uses its address as the state pointer. Storing `255` before the callback gives `510`. A subsequent call to `sum` reads both bytes and returns `272`.
+
+The Wasm instance exports a [growable function table](#calling-from-another-wasm-instance) and the [fixed one-page memory](#folding-a-borrowed-byte-slice). The caller can change the buffer between folds. It must keep the borrowed bytes stable throughout each fold, including across any reentry. Only `peek` and `poke` can call the callback. The fold’s step is pure.
+
+### Sharing a linked function
+
+Both fields can also call one external function. Compile the provider, then supply its object once.
+
+```sh
+printf '.machine.wrapAdd 1\n' | target/release/sigmalc wasm32-object report 1 > report.o
+target/release/sigmalc wasm32 --export peek=1 --load-u8 access --call-u32 report/1 \
+    --export 'poke=U32,U8->U32' --call 'report=U32->U32' --store-u8 access \
+    --object report=report.o < book/src/examples/byte-access.sigmal > linked.wasm
+```
+
+Both fields declare `report : U32 -> U32`. The compiler emits one declaration. A linked name must have the same scalar parameter and result types everywhere, even when two types use the same machine width. A linked name must differ from every selected export name. RAM and callback keys belong to the individual field. For example, the two `access` keys above have different signatures.
+
+The [Wasm caller](../examples/byte-access-linked.wast) stores `255` with `poke` and reads it back with `peek`. Both calls return `256`. A Wasm byte fold needs a self-contained entry object, so this link with `report.o` omits `sum`. A saved Wasm object can still contain all three functions. Selecting just `peek` at link time permits `report.o`. On x86-64 the [C caller](../examples/byte-access.c) built with `-DLINKED_REPORT` uses all three functions together.
+
+For a nullary linked call in a record, use `--call-u32 name/0` with the corresponding continuation. The `--import-u32` shortcut applies only to single-function requests.
+
 ### Selecting fields from Rust and C
 
 For a Rust caller, `source` holds the [arithmetic record](../examples/arithmetic-exports.sigmal). The request below selects only `add` and `echo`. The fields can also belong to a nominal record. The compiler uses the same projections as Sigmal source, including substitution of earlier fields into dependent field types.
@@ -2163,9 +2213,13 @@ let image = exports.link(&unit, Target::Wasm32)?;
 
 For the [checksum record](#exporting-checksums-together), pass `sigmal::FieldExport` values to `RecordExports::from_fields`. Use `FieldExport::ByteFold { name: "update", words: 1 }` for the seeded fold and `FieldExport::Scalar` for a scalar binding. Call `exports.llvm_ir_for(&unit, target)` to emit IR. The target-independent `llvm_ir` method accepts only scalar fields.
 
-Use `LinkOptions::link_record` to keep the [owned artifact](#keeping-or-borrowing-an-artifact) or limit its size. To relink saved objects, pass the names to `LinkOptions::link_object_exports`. The first object must define every requested function. A later object that defines a missing entry cannot fill that position. These name checks apply to trusted objects and cannot establish the original Sigmal types. On ELF, a saved object may expose other visible symbols too. Select the fields when generating the object to control which functions it contains.
+Use `LinkOptions::link_record` to keep the [owned artifact](#keeping-or-borrowing-an-artifact) or limit its size. For [per-field operations](#binding-operations-to-each-export), apply `with_operation`, `with_callback` and `with_call` to each `BoundExport` before passing it to `RecordExports::new`. Pass any trusted dependencies to `LinkOptions::link_record_with` in an `unsafe` block.
 
-In C, pass an array of `sigmal_field_export` to `sigmal_build_exports_into`. Each entry contains two byte ranges, the name and the signature. The last signature byte gives the result type. For `echo` both bytes are `SIGMAL_I8`. For `update` use `{ SIGMAL_BYTES, SIGMAL_U32, SIGMAL_U32 }`. The first tag represents both the pointer and the length. A fold requires a target even for `SIGMAL_IR`. Leave the request’s single name, arity and import empty. Only a custom executable link takes extra objects when compiling a record. The call uses the same [source resolver](#reading-source-on-demand) and [delivery options](#keeping-or-borrowing-an-artifact) as `sigmal_build_into`. For `SIGMAL_LINK_OBJECTS`, supply trusted objects, empty signatures and a null source resolver.
+To relink saved objects, pass the names to `LinkOptions::link_object_exports`. The first object must define every requested function. A later object that defines a missing entry cannot fill that position. These name checks apply to trusted objects and cannot establish the original Sigmal types. On ELF, a saved object may expose other visible symbols too. Select the fields when generating the object to control which functions it contains.
+
+In C, pass an array of `sigmal_field_export` to `sigmal_build_exports_into`. Each entry contains two byte ranges, the name and the signature. The last signature byte gives the result type. For `echo` both bytes are `SIGMAL_I8`. For `update` use `{ SIGMAL_BYTES, SIGMAL_U32, SIGMAL_U32 }`. The first tag represents both the pointer and the length. A fold requires a target even for `SIGMAL_IR`. Leave the request’s single name, arity and import empty. With this entry point only custom executable links accept extra objects. The call uses the same [source resolver](#reading-source-on-demand) and [delivery options](#keeping-or-borrowing-an-artifact) as `sigmal_build_into`. For `SIGMAL_LINK_OBJECTS`, supply trusted objects, empty signatures and a null source resolver.
+
+For operation bindings in C, use `sigmal_build_bound_exports_into`. Each `sigmal_bound_field_export` holds the field descriptor, a pointer to its `sigmal_typed_binding` array and the number of bindings. Use the same [operation tags](#calling-c-with-different-scalar-types) as for `sigmal_build_typed_into`. Supply a null pointer and zero count for a pure field or byte fold. On a link request, `request.objects` supplies the trusted dependencies shared by the fields. A Wasm byte fold still requires a single input.
 
 ## Linking a separately compiled function
 
@@ -2876,7 +2930,7 @@ Replace `x86_64` in the two build commands with `wasm32`. A RAM pointer or state
 
 When an entry takes a callback, the compiler directs LLD to [export a growable function table](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lld/wasm/Options.td#L182-L186). The caller imports `__indirect_function_table`, grows it with a function of the required signature and passes the new index. Table index zero is reserved for null. The function receives its state offset as its first argument. A table index is meaningful only in the table that supplied it. The export exposes the whole table. Use a trusted caller that fills only its own slots.
 
-The compiler records the entry name in a `sigmal.callbacks` [custom section](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Target/WebAssembly/WebAssemblyAsmPrinter.cpp#L385-L400) of the Wasm object. Keep each entry in its original object with this section intact. Combining multiple entries into a single relocatable object can concatenate their names and lose the table export. Supply the other objects separately at link time. The linker exports the table only when the section in the first object names the selected entry. This works even if optimization removes every callback call. A callback used only inside a dependency leaves the table private. The final module may still contain the section and the dependency’s name. Check the module’s exports to see which tables a caller can use.
+The compiler lists the comma-separated names of the exports that take callbacks in a `sigmal.callbacks` [custom section](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Target/WebAssembly/WebAssemblyAsmPrinter.cpp#L385-L400) of the Wasm object. Keep each entry in its original object with this section intact. Combining multiple entries into a single relocatable object can concatenate their names and lose the table export. Supply the other objects separately at link time. The linker exports the table only when the section in the first object names the selected entry. This works even if optimization removes every callback call. A callback used only inside a dependency leaves the table private. The final module may still contain the section and the dependency’s name. Check the module’s exports to see which tables a caller can use.
 
 ## Passing bytes across a call
 
@@ -3767,7 +3821,12 @@ One boot can also compile [several fields](#exporting-several-functions-together
 ```sh
 sh compiler/run-guest.sh ir --export add=2 --export 'echo=I8->I8' \
     < book/src/examples/arithmetic-exports.sigmal
+sh compiler/run-guest.sh ir --export peek=1 --load-u8 access --call-u32 report/1 \
+    --export 'poke=U32,U8->U32' --call 'report=U32->U32' --store-u8 access \
+    < book/src/examples/byte-access.sigmal
 ```
+
+In the second example, `peek` and `poke` [share a linked function](#sharing-a-linked-function). Look for one declaration of `report` and two calls in the IR.
 
 With the larger kernel, use `wasm32` or `x86_64` to link the selected functions in one image. If you supply a kernel path, put it after the first `--export NAME=SPEC` pair. The [proof commands](#checking-a-proof-across-boots) take no export bindings or object files.
 
@@ -3830,7 +3889,7 @@ wasm-interp answer.wasm -r answer
 
 The call returns `42`. For an ELF shared library use `x86_64-object` and `x86_64` in the two commands. Rebuild the provider for that target. You can also inspect the call with the small kernel by running `sh compiler/run-guest.sh ir answer 0 --import-u32 other < book/src/examples/return-word.sigmal`.
 
-Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. When compiling source to a Wasm module or ELF shared library, only a single function with a word or scalar signature accepts additional objects. A saved link can select several functions. A [static executable](#linking-a-static-executable) with several exports or a byte fold needs a caller-supplied startup object. For `run 0`, you can instead [select a built-in adapter](#running-one-program-on-linux-and-qemu).
+Use only objects from trusted toolchains. LLVM and LLD parse them in the guest. The host stages the files before boot. After LLVM emits the entry, the [link request](#reading-objects-on-demand) reads each object in chunks of at most 4,096 bytes before calling LLD. A single object can span several chunks. Pass `--object KEY=PATH` once per occurrence, in link order. Two occurrences with the same key can supply different objects. A single function or [several fields](#sharing-a-linked-function) can use the same object list. A standalone byte fold or a Wasm record that includes a byte fold takes no extra objects in a library build. A [static executable](#linking-a-static-executable) with several exports or a byte fold needs a caller-supplied startup object. For `run 0`, you can instead [select a built-in adapter](#running-one-program-on-linux-and-qemu).
 
 ### Relinking a saved entry
 
@@ -4095,7 +4154,7 @@ These limits describe this implementation. The [language specification](index.md
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar, including [`Bool`](#passing-a-boolean-or-checking-a-word), even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types), including [calls that return `void`](#calling-a-writer-that-returns-void). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console). |
-| Exports | One function or [several selected record fields](#exporting-several-functions-together). Each can take up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and return a scalar or `Unit`, or [fold a byte slice](#exporting-checksums-together) with up to 62 `U32` arguments and return `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One function or [several selected record fields](#exporting-several-functions-together). A function with a scalar or `Unit` result can take up to 64 arguments, counting both [scalar parameters](#passing-a-floating-point-value-across-a-call) and pointers from its own [operation bindings](#binding-operations-to-each-export). A [byte fold](#exporting-checksums-together) takes a slice and up to 62 `U32` arguments and returns `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.
 

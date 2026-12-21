@@ -30,6 +30,7 @@ write_fixture() {
     printf "};\n"
 }
 {
+    write_fixture access_source book/src/examples/byte-access.sigmal
     write_fixture identity_source "$fixture"
     write_fixture invalid_identity_source "$work/invalid.sigmal"
     write_fixture proof_package book/src/examples/closed-identity.cbor

@@ -272,14 +272,29 @@ impl LinkOptions<'_> {
         unit: &Checked,
         target: Target,
     ) -> crate::Result<Artifact> {
+        // The only object is generated here from a checked unit.
+        unsafe { self.link_record_with(exports, unit, target, &[]) }
+    }
+
+    /// Link the selected fields against the same ordered dependencies.
+    ///
+    /// # Safety
+    /// The trust requirement of [Self::link_objects] applies to every input.
+    pub unsafe fn link_record_with(
+        self,
+        exports: &RecordExports<'_>,
+        unit: &Checked,
+        target: Target,
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        if target == Target::Wasm32 && !dependencies.is_empty() && exports.has_byte_folds() {
+            return Err(Diagnostic::unsupported(
+                "a Wasm byte fold requires one self-contained object",
+            ));
+        }
         let obj = exports.object(unit, target)?;
-        let input = LinkInput {
-            key: "sigmal.o",
-            bytes: Some(&obj),
-        };
         let names: Vec<_> = exports.entries.iter().map(|entry| entry.name()).collect();
-        // The only object was generated above from a checked unit.
-        unsafe { self.link_object_exports(target, &names, &[input]) }
+        unsafe { self.link_generated(target, &names, &obj, dependencies) }
     }
 
     /// Emit the entry before requesting its dependencies in order.
@@ -294,13 +309,23 @@ impl LinkOptions<'_> {
         dependencies: &[LinkInput<'_>],
     ) -> crate::Result<Artifact> {
         let obj = entry.object(unit, target)?;
+        unsafe { self.link_generated(target, &[entry.export.name], &obj, dependencies) }
+    }
+
+    unsafe fn link_generated(
+        self,
+        target: Target,
+        names: &[&str],
+        object: &[u8],
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
         let mut inputs = Vec::with_capacity(1 + dependencies.len());
         inputs.push(LinkInput {
             key: "sigmal.o",
-            bytes: Some(&obj),
+            bytes: Some(object),
         });
         inputs.extend_from_slice(dependencies);
-        unsafe { self.link_objects(target, entry.export.name, &inputs) }
+        unsafe { self.link_object_exports(target, names, &inputs) }
     }
 
     /// Link a self-contained byte fold. Only the output limit applies.

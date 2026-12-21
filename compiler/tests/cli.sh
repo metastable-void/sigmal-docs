@@ -31,6 +31,16 @@ for bad in update=bytes update=bytes/ update=bytes/63 update=bytes/2 combine=byt
     test -s "$tmp/err"
 done
 
+# Resolve conflicts before reading the source or delivering any IR.
+if "$cli" ir --export peek=1 --call-u32 report/1 --export poke=1 --call 'report=U32->I32' \
+    < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -q 'conflicting signatures.*report' "$tmp/err"
+test ! -s "$tmp/out"
+if "$cli" wasm32-ir --export sum=bytes --load-u8 access \
+    < "$folds" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -q 'byte fold cannot take operation bindings' "$tmp/err"
+test ! -s "$tmp/out"
+
 # Invalid parameter tags must fail even when the source itself is unusable.
 (
     for kind in export record call callback; do

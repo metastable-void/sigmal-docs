@@ -312,6 +312,24 @@ sigmal_status sigmal_build_exports_into(const sigmal_request *request,
                                        const sigmal_field_export *fields, size_t count,
                                        sigmal_delivery delivery);
 
+/* As for sigmal_build_exports_into, with a separate operation record per
+   field. Use IR, OBJECT or LINK. Each scalar field accepts the same bindings
+   as sigmal_build_typed_into. Set binding_count to zero for a pure field
+   or a byte fold. Pointers start at slot zero for each field in table order.
+   The caller keeps each nested table and its byte ranges live through return.
+   All uses of the same linked name must agree on the exact scalar tags.
+   Link requests may supply trusted objects, except when a Wasm fold is
+   selected. Relink saved objects by name using sigmal_build_exports_into. */
+typedef struct {
+    sigmal_field_export field;
+    const sigmal_typed_binding *bindings;
+    size_t binding_count;
+} sigmal_bound_field_export;
+sigmal_status sigmal_build_bound_exports_into(const sigmal_request *request,
+                                             const sigmal_resolver *resolver,
+                                             const sigmal_bound_field_export *fields,
+                                             size_t count, sigmal_delivery delivery);
+
 /* Link with per-request limits and an optional provider of trusted objects.
    Zero-initialize options. Set each byte limit to SIZE_MAX for no limit.
    provider_bytes counts all chunks from read_object. output_bytes counts

@@ -213,11 +213,6 @@ impl<'a> Build<'a> {
         let mut operations = Vec::new();
         let mut fields = Vec::new();
         if name == "--export" {
-            if has_objects && !executable {
-                return Err(
-                    "only x86_64-exe accepts additional objects with record exports".into(),
-                );
-            }
             fields.push(record_field(spec)?);
         }
         let slice = fold_words(spec)?;
@@ -249,10 +244,14 @@ impl<'a> Build<'a> {
                 }
                 limit = Some(digits(value, "invalid link size limit")?);
             } else if !fields.is_empty() {
-                if option != "--export" {
-                    return Err("record exports cannot import operations".into());
+                if option == "--export" {
+                    fields.push(record_field(value)?);
+                } else {
+                    let Some(FieldExport::Scalar(field)) = fields.pop() else {
+                        return Err("a byte fold cannot take operation bindings".into());
+                    };
+                    fields.push(FieldExport::Scalar(bind(field, option, value)?));
                 }
-                fields.push(record_field(value)?);
             } else if slice.is_some() {
                 return Err(usage.into());
             } else if option == "--import-u32" {
@@ -269,17 +268,21 @@ impl<'a> Build<'a> {
         if executable && startup.is_none() && !has_objects {
             return Err("x86_64-exe requires --startup or an object defining _start".into());
         }
-        if matches!(format, Format::Ir)
-            && (slice.is_some()
-                || fields
-                    .iter()
-                    .any(|f| matches!(f, FieldExport::ByteFold { .. })))
-        {
-            return Err("a byte fold needs a target-specific IR format".into());
-        }
         let binding = if !fields.is_empty() {
-            Binding::Record(RecordExports::from_fields(fields)?)
+            let record = RecordExports::from_fields(fields)?;
+            if record.has_byte_folds() {
+                if matches!(format, Format::Ir) {
+                    return Err("a byte fold needs a target-specific IR format".into());
+                }
+                if has_objects && matches!(format, Format::Link(Target::Wasm32)) {
+                    return Err("a Wasm byte fold requires one self-contained object".into());
+                }
+            }
+            Binding::Record(record)
         } else if let Some(n) = slice {
+            if matches!(format, Format::Ir) {
+                return Err("a byte fold needs a target-specific IR format".into());
+            }
             let export = Export::new(name, n);
             export.validate_byte_fold()?;
             Binding::Slice(export)
@@ -383,7 +386,9 @@ impl<'a> Build<'a> {
                 (Format::Executable, Objects(names), None) => unsafe {
                     link.link_executable_objects(names, &plan)
                 },
-                (Format::Link(t), Record(fields), Some(u)) => link.link_record(fields, u, t),
+                (Format::Link(t), Record(fields), Some(u)) => unsafe {
+                    link.link_record_with(fields, u, t, &plan)
+                },
                 (Format::Link(t), Slice(f), Some(u)) => link.link_byte_fold(*f, u, t),
                 (Format::Link(t), Function(f), Some(u)) => unsafe { link.link(f, u, t, &plan) },
                 (Format::Executable, binding, Some(u)) => {

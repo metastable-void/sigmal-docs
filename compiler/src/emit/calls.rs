@@ -26,7 +26,16 @@ fn abi_parameter(ir: &mut String, ty: Scalar) {
 }
 
 pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
-    function(&mut unit.kernel.clone(), unit.result, bound)
+    let mut ir = function(
+        &mut unit.kernel.clone(),
+        unit.result,
+        bound,
+        &mut BTreeSet::new(),
+    )?;
+    if bound.has_callbacks() {
+        mark_exports(&mut ir, &[bound.export.name], &[]);
+    }
+    Ok(ir)
 }
 
 pub(crate) fn record_ir(
@@ -37,6 +46,8 @@ pub(crate) fn record_ir(
     let mut k = unit.kernel.clone();
     let (obj, row) = crate::check::export_record(&mut k, unit.result)?;
     let mut module = String::new();
+    let mut declared = BTreeSet::new();
+    let mut callbacks = Vec::new();
     let mut folds = Vec::new();
     for entry in entries {
         let name = entry.name();
@@ -46,12 +57,19 @@ pub(crate) fn record_ir(
             let value = k.project(obj, &field)?;
             let item = Item { value, ty };
             match entry {
-                FieldExport::Scalar(bound) => function(&mut k, item, bound),
+                FieldExport::Scalar(bound) => {
+                    if bound.has_callbacks() {
+                        callbacks.push(name);
+                    }
+                    function(&mut k, item, bound, &mut declared)
+                }
                 FieldExport::ByteFold { words, .. } => {
                     let target = target.ok_or_else(|| {
                         Diagnostic::unsupported("a byte fold needs a target-specific IR format")
                     })?;
-                    folds.push(name);
+                    if target == Target::Wasm32 {
+                        folds.push(name);
+                    }
                     fold_function(&mut k, item, name, *words, target)
                 }
             }
@@ -67,13 +85,16 @@ pub(crate) fn record_ir(
         })?;
         module.push_str(&ir);
     }
-    if target == Some(Target::Wasm32) {
-        mark_folds(&mut module, &folds);
-    }
+    mark_exports(&mut module, &callbacks, &folds);
     Ok(module)
 }
 
-fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<String> {
+fn function<'a>(
+    k: &mut Kernel,
+    item: Item,
+    bound: &BoundExport<'a>,
+    declared: &mut BTreeSet<&'a str>,
+) -> Result<String> {
     let export = bound.export;
     let calls = &bound.imports;
     let mut ir = String::new();
@@ -158,17 +179,12 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
         }
     };
 
-    for &(symbol, binding) in imports.values() {
-        let Binding::Call {
-            parameters,
-            result,
-            callback: None,
-        } = binding
-        else {
+    for (symbol, parameters, result) in bound.linked_calls() {
+        if !declared.insert(symbol) {
             continue;
-        };
+        }
         ir.push_str("declare hidden ");
-        abi_result(&mut ir, *result);
+        abi_result(&mut ir, result);
         write!(ir, " @{symbol}(").unwrap();
         for (i, &ty) in parameters.iter().enumerate() {
             if i > 0 {
@@ -217,25 +233,7 @@ fn function(k: &mut Kernel, item: Item, bound: &BoundExport<'_>) -> Result<Strin
         !calls.is_empty(),
     )?;
     ir.push_str("}\n");
-    // Keep the table requirement with its entry, even if the optimizer
-    // eliminates every call. A private table used by a dependency does
-    // not grant the host permission to replace its functions.
-    if calls.values().any(|b| {
-        matches!(
-            b,
-            Binding::Call {
-                callback: Some(_),
-                ..
-            }
-        )
-    }) {
-        writeln!(
-            ir,
-            "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.callbacks\", !\"{}\"}}",
-            export.name
-        )
-        .unwrap();
-    }
+
     Ok(ir)
 }
 

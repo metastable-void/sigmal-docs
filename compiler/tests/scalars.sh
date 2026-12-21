@@ -61,6 +61,63 @@ EOF
     fi
     echo "Called all four record exports on $format."
     check_fold_exports "$format" "$kernel"
+    check_access_exports "$format" "$kernel"
+)
+
+check_access_exports() (
+    format=$1
+    kernel=$2
+    source=book/src/examples/byte-access.sigmal
+    image=$work/access.$format
+    build_record peek,poke,sum peek=1 --load-u8 access --callback-u32 report/1 \
+        --export 'poke=U32,U8->U32' --callback 'report=U32->U32' --store-u8 access --export sum=bytes
+    if [ "$format" = wasm32 ]; then
+        for name in peek poke sum; do
+            relink_record "$name" > "$work/access-one.wasm"
+            wasm-objdump -x "$work/access-one.wasm" > "$work/access-one.txt"
+            if [ "$name" = sum ]; then
+                if grep -Fq -e '-> "__indirect_function_table"' "$work/access-one.txt"; then exit 1; fi
+                grep -Fq 'pages: initial=1 max=1' "$work/access-one.txt"
+            else
+                grep -Fq -e '-> "__indirect_function_table"' "$work/access-one.txt"
+                if grep -Fq 'pages: initial=1 max=1' "$work/access-one.txt"; then exit 1; fi
+            fi
+        done
+    fi
+    printf '.machine.wrapAdd 1\n' | "$cli" "$format-object" report 1 > "$work/report.o"
+    set -- --load-u8 access --call-u32 report/1 --export 'poke=U32,U8->U32' \
+        --call 'report=U32->U32' --store-u8 access
+    if [ "$format" = x86_64 ]; then
+        set -- "$@" --export sum=bytes
+    else
+        "$cli" wasm32-object --export peek=1 "$@" --export sum=bytes < "$source" > "$work/fields.o"
+        relink_record sum > "$work/sum.wasm"
+        test "$(wasm-interp "$work/sum.wasm" -r sum -a i32:32768 -a i32:1)" = 'sum(i32:32768, i32:1) => i32:0'
+        if relink_record peek,sum > "$work/unresolved" 2> "$work/unresolved.err"; then exit 1; fi
+        test ! -s "$work/unresolved"
+        grep -q 'undefined symbol: report' "$work/unresolved.err"
+        "$cli" wasm32 --link-objects peek --object "api=$work/fields.o" --object "report=$work/report.o" > "$work/peek.wasm"
+        test "$(wasm-interp "$work/peek.wasm" -r peek -a i32:32768 -a i32:0)" = 'peek(i32:32768, i32:0) => i32:1'
+    fi
+    set -- "$@" --object "report=$work/report.o"
+    "$cli" "$format" --export peek=1 "$@" < "$source" > "$work/access-linked.$format"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$format" --export peek=1 "$kernel" "$@" < "$source" > "$work/linked.guest"
+        cmp "$work/linked.guest" "$work/access-linked.$format"
+    fi
+    for suffix in '' -linked; do
+        image=$work/access$suffix.$format
+        if [ "$format" = x86_64 ]; then
+            set --
+            if [ -n "$suffix" ]; then set -- -DLINKED_REPORT; fi
+            "$cc" -std=c11 -Wall -Wextra -Werror "$@" book/src/examples/byte-access.c "$image" -o "$work/access"
+            "$work/access"
+        else
+            { wasm_module "$image"; cat "book/src/examples/byte-access$suffix.wast"; } > "$work/access.wast"
+            (cd "$work" && wast2json access.wast -o access.json && cmp access.0.wasm "$image" && spectest-interp access.json)
+        fi
+    done
+    echo "Per-field RAM, callbacks and a shared linked function passed on $format."
 )
 
 check_fold_exports() (

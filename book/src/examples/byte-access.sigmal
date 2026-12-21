@@ -1,0 +1,18 @@
+&{ U8; U32; Bytes; M; foldBytes; wrapAdd; widen; } = .machine;
+Unit = .std.core.Unit;
+&{
+    peek = \ (R : $ { 0 }) (done : U32 -> R) (io : &{
+        access : U32 -> (U8 -> R) -> R;
+        report : U32 -> (U32 -> R) -> R;
+    }) (offset : U32) -> R =
+        io.access offset \ (byte : U8) -> R = io.report (widen byte) done;
+
+    poke = \ (R : $ { 0 }) (done : U32 -> R) (io : &{
+        access : U32 -> U8 -> (Unit -> R) -> R;
+        report : U32 -> (U32 -> R) -> R;
+    }) (offset : U32) (byte : U8) -> R =
+        io.access offset byte \ (_ : Unit) -> R = io.report (widen byte) done;
+
+    sum = \ (input : Bytes) -> M U32 =
+        foldBytes (\ (n : U32) (b : U8) -> U32 = wrapAdd n (widen b)) 0 input;
+}

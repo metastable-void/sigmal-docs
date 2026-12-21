@@ -1,0 +1,11 @@
+(register "access")
+(module
+  (import "access" "memory" (memory 1))
+  (import "access" "peek" (func $peek (param i32 i32) (result i32)))
+  (import "access" "poke" (func $poke (param i32 i32 i32) (result i32)))
+  (func (export "run") (result i32 i32)
+    (local $base i32)
+    (local.set $base (i32.shl (memory.grow (i32.const 1)) (i32.const 16)))
+    (call $poke (local.get $base) (i32.const 1) (i32.const 255))
+    (call $peek (local.get $base) (i32.const 1))))
+(assert_return (invoke "run") (i32.const 256) (i32.const 256))

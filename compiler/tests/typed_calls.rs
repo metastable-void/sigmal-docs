@@ -43,7 +43,10 @@ fn exact_signatures_cover_every_field_even_when_a_branch_is_dead() {
             .unwrap()
     };
     for source in [LOG.to_owned(), LOG.replace("eqWord live 0", "eqWord 1 0")] {
-        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        let mut compiler = Compiler::new();
+        compiler.add_unit("logger", source.as_bytes()).unwrap();
+        let unit = compiler.check(b".logger").unwrap();
+        let record = compiler.check(b"&{ logSample = .logger; }").unwrap();
         for bad in [
             bind(U8, I16, I8, I16),
             bind(I8, U16, I8, I16),
@@ -51,6 +54,11 @@ fn exact_signatures_cover_every_field_even_when_a_branch_is_dead() {
             bind(I8, I16, I8, U16),
         ] {
             assert_eq!(bad.llvm_ir(&unit).unwrap_err().kind, ErrorKind::Unsupported);
+            let fields = RecordExports::new(vec![bad]).unwrap();
+            assert_eq!(
+                fields.llvm_ir(&record).unwrap_err().kind,
+                ErrorKind::Unsupported
+            );
         }
         let valid = bind(I8, I16, I8, I16);
         let ir = valid.llvm_ir(&unit).unwrap();
@@ -64,7 +72,8 @@ fn exact_signatures_cover_every_field_even_when_a_branch_is_dead() {
         );
         assert_eq!(ir.contains("phi i64"), source == LOG);
         assert_eq!(ir.contains("call double @lastSample"), source == LOG);
-        assert!(RecordExports::new(vec![valid]).is_err());
+        let fields = RecordExports::new(vec![valid]).unwrap();
+        assert_eq!(fields.llvm_ir(&record).unwrap(), ir);
     }
 }
 

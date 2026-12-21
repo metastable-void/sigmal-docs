@@ -533,21 +533,25 @@ fn instruction(op: WordOp) -> &'static str {
 pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
     let mut ir = fold_function(&mut unit.kernel.clone(), unit.result, name, arity, target)?;
     if target == Target::Wasm32 {
-        mark_folds(&mut ir, &[name]);
+        mark_exports(&mut ir, &[], &[name]);
     }
     Ok(ir)
 }
 
-// LLVM concatenates custom sections with the same name. Emit one list per
-// object, keeping the original spelling for a single fold.
-fn mark_folds(ir: &mut String, names: &[&str]) {
-    if !names.is_empty() {
-        let names = names.join(",");
-        writeln!(
-            ir,
-            "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.byte_fold\", !\"{names}\"}}"
-        )
-        .unwrap();
+// LLVM concatenates repeated custom sections. Keep one list per requirement,
+// even if optimization removes every call through a callback pointer.
+fn mark_exports(ir: &mut String, callbacks: &[&str], folds: &[&str]) {
+    let lists = [("sigmal.callbacks", callbacks), ("sigmal.byte_fold", folds)];
+    let mut sections = lists.into_iter().filter(|(_, names)| !names.is_empty());
+    let Some(first) = sections.next() else { return };
+    let second = sections.next();
+    ir.push_str(if second.is_some() {
+        "!wasm.custom_sections = !{!0, !1}\n"
+    } else {
+        "!wasm.custom_sections = !{!0}\n"
+    });
+    for (i, (key, names)) in core::iter::once(first).chain(second).enumerate() {
+        writeln!(ir, "!{i} = !{{!\"{key}\", !\"{}\"}}", names.join(",")).unwrap();
     }
 }
 
