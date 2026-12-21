@@ -2,11 +2,19 @@
 use super::*;
 use core::{cell::RefCell, ops::Range};
 
+type Origins = alloc::collections::BTreeSet<usize>;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mode {
-    Transfer,
-    Inspect,
-    Share,
+enum Input {
+    Move,
+    Shared,
+    Copy,
+}
+
+pub(super) struct Contract {
+    value: Id,
+    inputs: Vec<Input>,
+    result: Grant,
 }
 
 // DECISION(2026-12-21): Track holders by binder and calls by declaration. Why: reduction can erase a move or equate functions with different contracts.
@@ -79,18 +87,18 @@ impl Trace {
 }
 
 pub(super) struct Body<'a> {
-    parameter: usize,
+    params: &'a [(Option<Key>, Expr)],
     expr: &'a Expr,
     facts: Rc<RefCell<Facts>>,
 }
 
 impl<'a> Body<'a> {
-    pub(super) fn record(env: &mut Env, param: &Key, expr: &'a Expr) -> Self {
+    pub(super) fn record(env: &mut Env, params: &'a [(Option<Key>, Expr)], expr: &'a Expr) -> Self {
         let trace = Trace::default();
         let facts = trace.facts.clone();
         env.usage = Some(alloc::boxed::Box::new(trace));
         Self {
-            parameter: param.span.start,
+            params,
             expr,
             facts,
         }
@@ -136,21 +144,9 @@ impl Checker<'_> {
                 "ownership needs a closed level-zero contract",
             ));
         }
-        let (head, args) = self.kernel.spine(item.value)?;
-        if !matches!(self.kernel.get(head), Node::Constructor(_, _)) {
-            return Err(Diagnostic::unsupported(
-                "ownership needs a concrete Publish value",
-            ));
-        }
-        if !matches!(&args[..], [.., f, _, _, _, _] if *f == subject) {
-            return Err(Diagnostic::new(
-                0..0,
-                "contract names a different function declaration",
-            ));
-        }
-        let mode = self.contract_mode(lib, ty, subject, item.value)?;
+        let contract = Contract::read(self.kernel, ty, subject, item.value)?;
         if let Some(prior) = self.contracts.get(&subject) {
-            if *prior != mode {
+            if !self.kernel.equal(prior.value, contract.value, 0)? {
                 return Err(Diagnostic::new(
                     0..0,
                     "contract conflicts with the published contract",
@@ -159,99 +155,238 @@ impl Checker<'_> {
             return Ok(());
         }
         let body = bodies.get(&subject).ok_or_else(|| {
-            Diagnostic::unsupported("publish a named unary function in its defining block")
+            Diagnostic::unsupported("publish a named function in its defining block")
         })?;
+        if body.params.len() != contract.inputs.len() {
+            return Err(Diagnostic::new(
+                0..0,
+                "expected one use per function parameter",
+            ));
+        }
         let mut usage = Usage {
             contracts: &self.contracts,
             facts: &body.facts.borrow(),
             slots: BTreeMap::new(),
-            borrowed: false,
+            borrowed: Origins::new(),
             kernel: self.kernel,
         };
-        usage.slots.insert(body.parameter, mode.input());
+        // Shared inputs can alias. Each index names a possible source at a call.
+        for (i, ((name, _), input)) in body.params.iter().zip(&contract.inputs).enumerate() {
+            if let Some(name) = name {
+                let grant = match input {
+                    Input::Move => Owner(i),
+                    Input::Shared => View(Origins::from([i])),
+                    Input::Copy => Scalar,
+                };
+                usage.slots.insert(name.span.start, grant);
+            }
+        }
         let result = usage.eval(body.expr, false, 0)?;
-        if result != mode.result() {
+        let valid = match (&result, &contract.result) {
+            (View(actual), View(allowed)) => actual.is_subset(allowed),
+            _ => result == contract.result,
+        };
+        if !valid {
             return Err(Diagnostic::new(
                 body.expr.span.clone(),
                 "result does not provide the promised ownership",
             ));
         }
-        self.contracts.insert(subject, mode);
+        self.contracts.insert(subject, contract);
         Ok(())
-    }
-
-    fn contract_mode(&mut self, lib: Item, ty: Id, subject: Id, value: Id) -> Result<Mode> {
-        let Node::Pi {
-            var,
-            domain,
-            result,
-        } = *self.kernel.get(ty)
-        else {
-            return Err(Diagnostic::new(
-                0..0,
-                "expected a function for an ownership contract",
-            ));
-        };
-        if !self.kernel.mentions(result, var)? {
-            if self.kernel.equal(domain, result, 0)? {
-                for (name, mode) in [("transfer", Mode::Transfer), ("share", Mode::Share)] {
-                    let builder = self.field(lib, &name.into())?;
-                    let expected = self
-                        .kernel
-                        .specialize(builder.value, &[domain, subject], 0)?;
-                    if self.kernel.equal(value, expected, 0)? {
-                        return Ok(mode);
-                    }
-                }
-            }
-            if scalar(result) {
-                let inspect = self.field(lib, &"inspect".into())?;
-                let expected =
-                    self.kernel
-                        .specialize(inspect.value, &[domain, result, subject], 0)?;
-                if self.kernel.equal(value, expected, 0)? {
-                    return Ok(Mode::Inspect);
-                }
-            }
-        }
-        Err(Diagnostic::unsupported(
-            "expected a transfer, inspect or share contract",
-        ))
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Grant {
-    Owner,
-    View,
+    Owner(usize),
+    View(Origins),
     Scalar,
-    Callable(Mode),
+    Callable(Id),
     Moved,
 }
 use Grant::*;
 
-impl Mode {
-    fn input(self) -> Grant {
-        match self {
-            Self::Transfer => Owner,
-            Self::Share | Self::Inspect => View,
+// The ordinary checker has already established the nominal Contract type.
+// Read only constructor fields, after all uniform parameters (including brands).
+fn fields(k: &mut Kernel, value: Id) -> Result<(&str, Vec<Id>)> {
+    let (head, mut args) = k.spine(value)?;
+    if let Node::Constructor(family, index) = *k.get(head) {
+        let def = k.family(family)?;
+        if let Some((Symbol::Text(key), _)) = def.constructors.get(index)
+            && args.len() >= def.parameters
+        {
+            args.drain(..def.parameters);
+            return Ok((key, args));
         }
     }
+    Err(Diagnostic::unsupported(
+        "expected a concrete ownership contract",
+    ))
+}
 
-    fn result(self) -> Grant {
-        match self {
-            Self::Transfer => Owner,
-            Self::Share => View,
-            Self::Inspect => Scalar,
+fn expect_tag(k: &mut Kernel, value: Id, expected: &str) -> Result<()> {
+    let (tag, args) = fields(k, value)?;
+    if tag == expected && args.is_empty() {
+        Ok(())
+    } else {
+        Err(Diagnostic::unsupported(format!(
+            "ownership needs {expected} here"
+        )))
+    }
+}
+
+fn list(k: &mut Kernel, mut xs: Id) -> Result<Vec<Id>> {
+    let mut values = Vec::new();
+    loop {
+        let (tag, args) = fields(k, xs)?;
+        match (tag, args.as_slice()) {
+            ("Nil", []) => return Ok(values),
+            ("Cons", [value, tail]) => {
+                values.push(*value);
+                xs = *tail;
+            }
+            _ => return Err(Diagnostic::unsupported("expected a concrete contract list")),
         }
     }
 }
 
+fn payload(k: &mut Kernel, value: Id) -> Result<Id> {
+    let (tag, args) = fields(k, value)?;
+    if let ("Wrap", [row]) = (tag, args.as_slice()) {
+        return Ok(*row);
+    }
+    Err(Diagnostic::unsupported(
+        "expected a concrete contract record",
+    ))
+}
+
+fn retains(k: &mut Kernel, value: Id) -> Result<Id> {
+    let row = payload(k, value)?;
+    let keeps = k.project(row, &"keeps".into())?;
+    expect_tag(k, keeps, "Nil")?;
+    k.project(row, &"retains".into())
+}
+
+fn origin(k: &mut Kernel, loan: Id) -> Result<usize> {
+    let row = payload(k, loan)?;
+    for (name, tag) in [
+        ("access", "Shared"),
+        ("until", "Release"),
+        ("narrowed", "None"),
+    ] {
+        let field = k.project(row, &name.into())?;
+        expect_tag(k, field, tag)?;
+    }
+    let index = k.project(row, &"from".into())?;
+    if let Node::Natural(Nat::Small(i)) = k.get(index)
+        && let Ok(i) = usize::try_from(*i)
+    {
+        return Ok(i);
+    }
+    Err(Diagnostic::new(0..0, "invalid loan source"))
+}
+
+impl Contract {
+    fn read(k: &mut Kernel, mut ty: Id, subject: Id, value: Id) -> Result<Self> {
+        let (head, args) = k.spine(value)?;
+        let [.., f, uses, success, failure, callbacks] = args.as_slice() else {
+            return Err(Diagnostic::unsupported(
+                "ownership needs a concrete Publish value",
+            ));
+        };
+        if !matches!(k.get(head), Node::Constructor(..)) {
+            return Err(Diagnostic::unsupported(
+                "ownership needs a concrete Publish value",
+            ));
+        }
+        if *f != subject {
+            return Err(Diagnostic::new(
+                0..0,
+                "contract names a different function declaration",
+            ));
+        }
+        expect_tag(k, *callbacks, "NoCallbacks")?;
+        let failed = retains(k, *failure)?;
+        expect_tag(k, failed, "Nil")?;
+        let mut inputs = Vec::new();
+        let mut moved = None;
+        let mut domains = Vec::new();
+        for mode in list(k, *uses)? {
+            let Node::Pi {
+                var,
+                domain,
+                result,
+            } = *k.get(ty)
+            else {
+                return Err(Diagnostic::new(
+                    0..0,
+                    "contract has more uses than parameters",
+                ));
+            };
+            if k.mentions(result, var)? {
+                return Err(Diagnostic::unsupported("dependent ownership contract"));
+            }
+            let (tag, args) = fields(k, mode)?;
+            inputs.push(match (tag, args.as_slice()) {
+                ("Move", []) if moved.is_none() => {
+                    moved = Some(inputs.len());
+                    Input::Move
+                }
+                ("Copy", []) if scalar(domain) => Input::Copy,
+                ("Borrow", [access, extent]) => {
+                    expect_tag(k, *access, "Shared")?;
+                    expect_tag(k, *extent, "Whole")?;
+                    Input::Shared
+                }
+                _ => return Err(Diagnostic::unsupported("unsupported parameter use")),
+            });
+            domains.push(domain);
+            ty = result;
+        }
+        let retained = retains(k, *success)?;
+        let mut sources = Origins::new();
+        for loan in list(k, retained)? {
+            let i = origin(k, loan)?;
+            if inputs.get(i) != Some(&Input::Shared) || !sources.insert(i) {
+                return Err(Diagnostic::new(
+                    0..0,
+                    "expected a distinct shared parameter for each loan",
+                ));
+            }
+            if !k.equal(domains[i], ty, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "expected a view of the whole argument",
+                ));
+            }
+        }
+        let result = if let Some(i) = moved {
+            if !sources.is_empty() || !k.equal(domains[i], ty, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "a move must return the owner without retained loans",
+                ));
+            }
+            Owner(i)
+        } else if !sources.is_empty() {
+            View(sources)
+        } else if scalar(ty) {
+            Scalar
+        } else {
+            return Err(Diagnostic::unsupported("expected a copyable scalar result"));
+        };
+        Ok(Self {
+            value,
+            inputs,
+            result,
+        })
+    }
+}
+
 struct Usage<'a> {
-    contracts: &'a BTreeMap<Id, Mode>,
+    contracts: &'a BTreeMap<Id, Contract>,
     facts: &'a Facts,
     slots: BTreeMap<usize, Grant>,
-    borrowed: bool,
+    borrowed: Origins,
     kernel: &'a mut Kernel,
 }
 
@@ -265,6 +400,55 @@ fn local(binding: &Binding) -> Option<(Option<&Range<usize>>, &Expr)> {
 }
 
 impl Usage<'_> {
+    fn call(&mut self, e: &Expr, d: usize) -> Result<Grant> {
+        let (head, args) = functions::split_call(e);
+        self.kernel.spend(args.len())?;
+        let Callable(id) = self.eval(head, false, d)? else {
+            return Err(Diagnostic::unsupported("expected a checked function").at(&head.span));
+        };
+        let contract = &self.contracts[&id];
+        if args.len() != contract.inputs.len() {
+            return Err(
+                Diagnostic::unsupported("ownership needs a fully applied call").at(&e.span),
+            );
+        }
+        // A loan for an earlier argument also covers evaluation of later arguments.
+        self.kernel.spend(self.borrowed.len())?;
+        let before = self.borrowed.clone();
+        let mut output = match &contract.result {
+            View(_) => View(Origins::new()),
+            _ => Scalar,
+        };
+        for (i, ((_, arg), input)) in args.into_iter().zip(&contract.inputs).enumerate() {
+            let actual = self.eval(arg, *input == Input::Shared, d)?;
+            match (input, actual) {
+                (Input::Move, Owner(origin)) => output = Owner(origin),
+                (Input::Shared, View(origins)) => {
+                    self.kernel.spend(origins.len())?;
+                    self.borrowed.extend(&origins);
+                    if let (View(formals), View(result)) = (&contract.result, &mut output)
+                        && formals.contains(&i)
+                    {
+                        result.extend(origins);
+                    }
+                }
+                (Input::Copy, Scalar) => {}
+                _ => {
+                    return Err(Diagnostic::new(
+                        arg.span.clone(),
+                        match input {
+                            Input::Move => "expected ownership of the argument",
+                            Input::Shared => "expected a live shared borrow",
+                            Input::Copy => "expected a copyable scalar",
+                        },
+                    ));
+                }
+            }
+        }
+        self.borrowed = before;
+        Ok(output)
+    }
+
     fn eval(&mut self, e: &Expr, borrow: bool, depth: usize) -> Result<Grant> {
         self.kernel.step(depth)?;
         let d = depth + 1;
@@ -283,15 +467,14 @@ impl Usage<'_> {
                     Some(Fact::External(id))
                         if matches!(self.kernel.get(*id), Node::Lam { .. }) =>
                     {
-                        let mode = self
-                            .contracts
-                            .get(id)
-                            .ok_or_else(|| error("function has no checked ownership contract"))?;
-                        return Ok(Callable(*mode));
+                        if !self.contracts.contains_key(id) {
+                            return Err(error("function has no checked ownership contract"));
+                        }
+                        return Ok(Callable(*id));
                     }
                     Some(Fact::Field(ty)) if scalar(*ty) => {
                         if let Form::Project(base, _) = &e.kind
-                            && self.eval(base, true, d)? == View
+                            && matches!(self.eval(base, true, d)?, View(_))
                         {
                             return Ok(Scalar);
                         }
@@ -300,46 +483,36 @@ impl Usage<'_> {
                     _ => return Err(unsupported()),
                 };
                 let grant = self.slots.get_mut(slot).ok_or_else(unsupported)?;
-                match *grant {
+                match grant {
                     Moved => Err(error("use of a moved handle")),
-                    Owner if borrow => Ok(View),
-                    Owner if self.borrowed => {
+                    Owner(i) if borrow => Ok(View(Origins::from([*i]))),
+                    Owner(i) if self.borrowed.contains(i) => {
                         Err(error("cannot move a handle with a live shared view"))
                     }
-                    Owner => {
-                        *grant = Moved;
-                        Ok(Owner)
+                    Owner(_) => Ok(core::mem::replace(grant, Moved)),
+                    other => {
+                        if let View(sources) = other {
+                            self.kernel.spend(sources.len())?;
+                        }
+                        Ok(other.clone())
                     }
-                    other => Ok(other),
                 }
             }
             Form::Number(_) => Ok(Scalar),
-            Form::Apply(f, arg) => {
-                let Callable(mode) = self.eval(f, false, d)? else {
-                    return Err(unsupported());
-                };
-                let shared = mode.input() == View;
-                if self.eval(arg, shared, d)? != mode.input() {
-                    return Err(Diagnostic::new(
-                        arg.span.clone(),
-                        if shared {
-                            "expected a live shared borrow"
-                        } else {
-                            "expected ownership of the argument"
-                        },
-                    ));
-                }
-                Ok(mode.result())
-            }
+            Form::Apply(..) => self.call(e, d),
             Form::Block(bindings, Some(tail)) => {
-                let before = self.borrowed;
+                self.kernel.spend(self.borrowed.len())?;
+                let before = self.borrowed.clone();
                 for binding in bindings {
                     let (name, expr) = local(binding).ok_or_else(unsupported)?;
                     let grant = self.eval(expr, false, d)?;
                     if let Some(span) = name {
+                        if let View(sources) = &grant {
+                            self.kernel.spend(sources.len())?;
+                            self.borrowed.extend(sources);
+                        }
                         self.slots.insert(span.start, grant);
-                        self.borrowed |= grant == View;
-                    } else if grant == Owner {
+                    } else if matches!(grant, Owner(_)) {
                         return Err(Diagnostic::unsupported(
                             "discarding an owner requires cleanup",
                         )
@@ -349,9 +522,9 @@ impl Usage<'_> {
                 let result = self.eval(tail, borrow, d)?;
                 for binding in bindings {
                     if let Some((Some(span), _)) = local(binding)
-                        && self.slots.remove(&span.start) == Some(Owner)
+                        && let Some(Owner(i)) = self.slots.remove(&span.start)
                     {
-                        if result == View {
+                        if matches!(&result, View(origins) if origins.contains(&i)) {
                             return Err(Diagnostic::new(
                                 tail.span.clone(),
                                 "shared view escapes its local owner",

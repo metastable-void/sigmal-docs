@@ -84,10 +84,9 @@ impl Checker<'_> {
                     let item = if registering
                         && name.is_some()
                         && let Form::Lambda(params, _, body) = &expr.kind
-                        && let [(Some(param), _)] = params.as_slice()
                     {
                         let outer = scope.usage.take();
-                        let candidate = ownership::Body::record(scope, param, body);
+                        let candidate = ownership::Body::record(scope, params, body);
                         let item = initializer(self, scope, expr, ty, symbol.as_ref());
                         scope.usage = outer;
                         let item = item?;

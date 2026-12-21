@@ -456,6 +456,8 @@ With the precise result contract, only `v` retains a loan after the call, and it
 
 A safe interface may promise that a returned shared view comes from either input and keep the choice private. The producer must establish on every returning path that the view borrows within one of the two declared input grants and ranges. A wrapper whose result always comes from its right input can publish this less precise contract. A wrapper checking a call with only the either-source contract needs further evidence to promise the right input alone.
 
+In the [compiler example](running-compiler.md#checking-a-view-with-two-possible-sources), the result is a single shared view. Its success outcome lists one whole shared loan for each possible source in `retains`. A producer that returns the first input can list both. A wrapper can narrow that set only when its actual arguments justify the narrower claim.
+
 At the call, substitute the actual sources for the two formal inputs. While the view can still be used, keep both possible owners live and preserve shared access to both advertised ranges. Shared reads remain valid. Moving an owner with `pass`, closing it, or writing bytes covered by either possible loan would conflict. If both fields borrow the same range of one grant, there is only one source to protect. Equal bytes in separate grants still give two possible sources. The result gives its caller one shared view.
 
 Substitution also applies when one input is itself a returned view. If the left input can borrow from `a` or `b` and the right input borrows from `c`, a caller must keep all three possible owners live. A result that might borrow a block-local owner cannot escape its scope, even on a run where the function selected the outer owner.

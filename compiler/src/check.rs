@@ -81,7 +81,7 @@ struct Checker<'a> {
     foundation: Option<Vec<(Symbol, Item)>>,
     core: Option<Item>,
     ownership: Option<Item>,
-    contracts: BTreeMap<Id, ownership::Mode>,
+    contracts: BTreeMap<Id, ownership::Contract>,
     byte_vector: Option<collections::ByteVector>,
     coverage_library: Option<Item>,
     scalars: replay::ScalarProfile,

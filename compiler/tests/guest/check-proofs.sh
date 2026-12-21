@@ -34,6 +34,16 @@ grep -Fq 'ret i32 42' "$work/ir"
 sed 's/^    moved$/    later = tag _; moved/' "$defaults" > "$work/moved"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/moved"
 
+choose=$examples/view-chooser.sigmal
+keep=$examples/keep-handle.sigmal
+printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "choose=$choose" --unit "keep=$keep" < "$work/pair" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/\.choose b b/.choose b a/' "$keep" > "$work/conflict"
+reject 'live shared view' check "$kernel" --unit "handles=$handles" \
+    --unit "choose=$choose" < "$work/conflict"
+
 identity_claim=$examples/identity-claim.sigmal
 theorem=$examples/closed-identity.sigmal
 printf '.claim' > "$work/request"

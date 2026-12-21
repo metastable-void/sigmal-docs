@@ -60,7 +60,7 @@ sed 's/pass moved/pass h/' "$ex/forward-handle.sigmal" |
 
 The checker reports `use of a moved handle` at `h` in the final call to `pass`. Both programs reduce to the same pure function. The checker records the original uses while resolving names, so it can still tell which binding owns the handle.
 
-The prototype checks one grant in a named function with one parameter. Register its contract in the defining block. The function and its parameter type must be closed, and the function type must live in `$ { 0 }`. The three builders in `.std.ownership` describe these cases.
+Register a named function’s contract in its defining block. The prototype requires a closed function of a type in `$ { 0 }`. For a single parameter, `.std.ownership` provides three builders.
 
 | Contract | What the caller can do |
 | --- | --- |
@@ -86,6 +86,43 @@ printf '%s\n' '.handles.tag (.forward (&{ number = 42; }))' |
 The generated function returns `42`. In [the client](../examples/owned-default.sigmal), insert `later = tag _;` just after `moved = pass _;`. The checker reports `use of a moved handle` at the new hole. Writing `later = tag moved;` succeeds.
 
 The prototype tracks defaults registered inside the checked function. An inner registration can take the outer handle with `_ (H) = pass _;` because [the initializer sees the outer scope](core/lexical-defaults.md#initializing-a-default-from-an-outer-scope). A function that captures an owned default from outside its body still needs a capture contract.
+
+### Checking a view with two possible sources
+
+The [chooser](../examples/view-chooser.sigmal) takes two shared arguments. Its current body returns the first. Its contract lets it return either one. The two entries in `either.retains` name the possible sources of the same view, numbered from zero.
+
+```sigmal
+{{#include ../examples/view-chooser.sigmal}}
+```
+
+The [caller](../examples/keep-handle.sigmal) owns `a` and borrows `b`. It passes `b` twice. Both possible sources of `v` lead to `b`, so it can move `a` before reading `v`.
+
+```sigmal
+{{#include ../examples/keep-handle.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' |
+    target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+        --unit "choose=$ex/view-chooser.sigmal" --unit "keep=$ex/keep-handle.sigmal"
+```
+
+The result is `42`. Change only the second argument to `a`.
+
+```sh
+sed 's/\.choose b b/.choose b a/' "$ex/keep-handle.sigmal" |
+    target/release/sigmalc check --unit "handles=$ex/handles.sigmal" \
+        --unit "choose=$ex/view-chooser.sigmal"
+```
+
+The checker rejects `pass a` because `v` could still refer to `a`. The caller relies on the [published sources](ownership.md#a-shared-view-with-either-of-two-sources) even when the compiler can reduce the call. To move `a` after the read, replace the bindings of `v` and `mark` with `mark = tag (.choose b a);` before `moved = pass a;`. The call to `tag` ends the temporary loan.
+
+For a call with several arguments, the prototype checks the function and then each argument from left to right. A move takes effect at that argument. A borrow stays live through all later arguments, even if the result retains no loan.
+
+A checked function can accept copied scalars, whole shared borrows and at most one owner. Each parameter has one entry in `uses`. A function that takes an owner must return it. Otherwise it can return a copied scalar or a shared view of the declared inputs. The prototype requires a complete application, independent parameter types, and loans that end on release. It rejects partial applications inside checked bodies, callback invocation and contracts with outstanding obligations on failure.
+
+The contract determines which permissions travel with a value. For example, a handle can have type `U32`. A caller can pass `3` to a `Copy` parameter, but lending a handle requires a live grant even when its number is `3`. Returning the borrowed handle keeps a loan alive. Likewise, a function can transfer a handle of type `U32 -> U32` without permission to call it.
 
 ## Computing a local name
 
@@ -4540,7 +4577,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | [Check a single grant](#checking-a-handle-transfer) through [lexical defaults](#moving-a-default-handle), moves, temporary borrows and returned shared views. Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
@@ -4567,4 +4604,4 @@ When embedding the checker, account for temporary allocations as well as the ret
 
 The prototype compares [several indices together](#checking-several-indices-together). It recognizes `Nat`, standard `Bool` and [user-defined inductive types](core/indexed-elimination.md#inspecting-a-constructor-inside-an-index) in `$ { 0 }`. A Boolean match can select the index type. Two positions can force incompatible values for the same field, even under different numbers of successors. To [distinguish two byte strings](core/indexed-elimination.md#comparing-indices-through-a-record-field), the checker can follow a record field inside a constructor payload. It can also detect a repeated expression when both occurrences agree by conversion at the same type. A stuck comparison leaves the arm required unless another comparison rules it out. Deep proofs can reach the checker’s depth limit. [Long successor prefixes](#proving-a-lower-bound-from-an-open-expression) consume steps and nodes. The checker can handle thousands of predecessors without a nested call for each one. For `Nat`, the [induction proof](core/indexed-elimination.md#when-a-number-would-equal-its-own-successor) covers a term and any fixed positive number of successors of that same term. For other small inductive types, the checker can [follow a path through recursive fields](core/indexed-elimination.md#when-a-tree-would-contain-itself) and reduce the contradiction to the same induction. It stops at function fields and still needs help with comparisons that require transporting a field to a different type.
 
-Local symbols keep their identity across calls and imports within one request. A [saved interface](#checking-an-interface-against-source) uses the current producer’s sites. Comparing brands across revisions still needs verified site identities. A [computed `#@` key](#choosing-a-nominal-identity-with-a-parameter) can use uniform parameters. The checker still cannot use a key that depends on a varying index. The prototype [checks one handle at a time](#checking-a-handle-transfer). It still lacks the full standard library, general ownership and effect checking, and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a length computed from another vector](#when-the-second-length-depends-on-the-first-vector). A [record can travel as one argument](#carrying-a-record-through-a-match) so its projected fields stay related. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.
+Local symbols keep their identity across calls and imports within one request. A [saved interface](#checking-an-interface-against-source) uses the current producer’s sites. Comparing brands across revisions still needs verified site identities. A [computed `#@` key](#choosing-a-nominal-identity-with-a-parameter) can use uniform parameters. The checker still cannot use a key that depends on a varying index. The prototype [tracks one owner and multiple shared arguments](#checking-a-view-with-two-possible-sources). It still lacks the full standard library, general ownership and effect checking, and arbitrary foreign signatures. Inference remains partial. When a match equates two indices, the checker can [detect competing defaults](core/lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) at a new hole. It can also [carry a local value across the match](#checking-a-choice-after-an-index-changes) when its type depends on [several variable indices](#carrying-two-vectors-through-a-match) or [a length computed from another vector](#when-the-second-length-depends-on-the-first-vector). A [record can travel as one argument](#carrying-a-record-through-a-match) so its projected fields stay related. The [implementation gaps](implementation-gaps.md) and the [separate backend fixtures](embedded-backend-tests.md) track the work beyond these tests.

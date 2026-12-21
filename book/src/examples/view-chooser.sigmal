@@ -1,0 +1,17 @@
+&{ Contract; Use; Access; Extent; Entries; Outcome; Loan; Until; } = .std.ownership;
+&{ H; } = .handles;
+&{ List; Nat; Option; } = .std.core;
+read = Use.Borrow Access.Shared Extent.Whole;
+two = List.Cons Use read (List.Cons Use read (List.Nil Use));
+view = \ (i : Nat) -> Loan =
+    &{ from = i; access = Access.Shared; until = Until.Release;
+       narrowed = Option.None Extent; };
+none : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+either : Outcome = &{
+    retains = List.Cons Loan (view 0) (List.Cons Loan (view 1) (List.Nil Loan));
+    keeps = List.Nil Nat;
+};
+choose = \ (a : H) (b : H) -> H = a;
+_ (Contract 0 (H -> H -> H) choose) =
+    Contract.Publish 0 (H -> H -> H) choose two either none Entries.NoCallbacks;
+choose
