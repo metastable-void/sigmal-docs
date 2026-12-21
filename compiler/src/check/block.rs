@@ -81,18 +81,20 @@ impl Checker<'_> {
                         .as_ref()
                         .map(|a| self.type_of(a, scope, d).map(|(t, _)| t))
                         .transpose()?;
-                    let item =
-                        if registering && name.is_some() && matches!(expr.kind, Form::Lambda(..)) {
-                            let outer = scope.usage.take();
-                            let candidate = ownership::Body::record(scope, expr);
-                            let item = initializer(self, scope, expr, ty, symbol.as_ref());
-                            scope.usage = outer;
-                            let item = item?;
-                            bodies.insert(item.value, candidate);
-                            item
-                        } else {
-                            initializer(self, scope, expr, ty, symbol.as_ref())?
-                        };
+                    let item = if registering
+                        && scope.usage.is_none()
+                        && name.is_some()
+                        && matches!(expr.kind, Form::Lambda(..))
+                    {
+                        let candidate = ownership::Body::record(scope, expr);
+                        let item = initializer(self, scope, expr, ty, symbol.as_ref());
+                        scope.usage = None;
+                        let item = item?;
+                        bodies.insert(item.value, candidate);
+                        item
+                    } else {
+                        initializer(self, scope, expr, ty, symbol.as_ref())?
+                    };
                     if let (Some(key), Some(name)) = (symbol, name) {
                         define(scope, &mut defined, &key, item, &name.span)?;
                         if let Some(trace) = &mut scope.usage {

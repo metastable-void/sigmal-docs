@@ -161,6 +161,36 @@ Suppose another unit exports `other` with the same parameter uses and result gra
 
 The prototype checks one contract across consecutive parameters, including [directly nested lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A computation between lambdas or a function that returns a new closure needs a separate capture contract. If a block ends while a local function still owns a handle, the prototype rejects the program because it cannot yet arrange cleanup.
 
+### Capturing a handle in a local lambda
+
+In [this unit](../examples/local-captures.sigmal), `read` calls `tag`, which borrows its input. The caller can use `read` twice. The inner block returns only a number, so the borrow ends there.
+
+```sigmal
+{{#include ../examples/local-captures.sigmal}}
+```
+
+The body of `take` passes `h` to a function that takes ownership. Defining `take` therefore moves `h` into the closure. Calling `take token` transfers the handle to the result. This gives the same ownership behavior as [supplying the first argument to `saved`](#passing-a-handle-before-the-last-argument).
+
+```sh
+ex=book/src/examples
+printf '%s\n' '.handles.tag (.forward (&{ number = 42; }))' |
+    target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+        --unit "forward=$ex/local-captures.sigmal"
+```
+
+The function returns `42`. Try reading the tag after defining `take`.
+
+```sh
+sed 's/take token/take (tag h)/' "$ex/local-captures.sigmal" |
+    target/release/sigmalc check --unit "handles=$ex/handles.sigmal"
+```
+
+The checker reports `use of a moved handle` at `h`. For a different error, move the definition of `read` just above `token = {`. Its loan now lasts for the whole body of `forward`. The checker rejects `pass h` when `take` tries to capture `h`.
+
+The checker follows [resolved names](ownership.md#one-typing-judgment-with-usage-information) through defaults, nested lambdas and match arms. A name used only in a type needs no runtime capture. A closure that returns a shared view keeps the source borrowed while the closure can run. If the view outlives the closure, the view keeps its own loan.
+
+For now, local lambdas in a checked body take copied scalar arguments, including `Unit`. They can return a scalar, a shared view or the captured owner. The checker counts captures even in an arm that eliminates an impossible case. It still needs a result on at least one path to describe what a call returns. Capturing an [independently owned field](owned-fields.md#capturing-one-owned-field-in-a-closure) and exporting a newly created closure still require more information about the environment.
+
 ### Transferring a handle through a match
 
 The [list walker](../examples/recursive-transfer.sigmal) borrows a list and owns a handle. Each arm must return that handle. The empty case returns it directly. In the other arm, `tail` borrows from the list and `pass h` transfers the handle to the recursive call.
@@ -4646,7 +4676,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

@@ -52,6 +52,7 @@ _ (Contract 0 (H -> H) lend) = share H lend;
 fn transfer(body: &str) -> Result<sigmal::Checked, Diagnostic> {
     let test = format!(
         r"{HEADER} {{
+        U = .std.core.Unit; u = .std.core.unit; N = .std.core.Nat; T = .machine.U32;
         run = \ (h : H) -> H = {{ {body} }};
         _ (Contract 0 (H -> H) run) = transfer H run;
         run
@@ -202,6 +203,26 @@ fn ownership_follows_coverage_and_empty_elimination() {
     client(HANDLES, &empty).unwrap();
     let nested = empty.replace("^ bad {}", "{ m = pass h; n = Nat.S (^ bad {}); h }");
     client(HANDLES, &nested).unwrap();
+
+    let closure = empty.replace(
+        "^ xs { No => pass h; Dead(bad) => ^ bad {}; }",
+        r"{ take = \ (_ : Nat) -> H = ^ xs { No => pass h; Dead(bad) => ^ bad {}; }; take 0 }",
+    );
+    client(HANDLES, &closure).unwrap();
+    let hidden = closure.replace(
+        r"take = \ (_ : Nat) -> H = ^ xs { No => pass h; Dead(bad) => ^ bad {}; }; take 0",
+        r"f = \ (_ : Nat) -> Nat = ^ xs {
+            No => 0; Dead(bad) => { m = pass h; ^ bad {} };
+        }; pass h",
+    );
+    let err = client(HANDLES, &hidden).unwrap_err();
+    assert!(err.message.contains("captured owner"), "{err}");
+    let impossible = empty.replace(
+        "^ bad {}",
+        r"{ f = \ (_ : Nat) -> H = ^ bad {}; moved = pass h; h }",
+    );
+    let err = client(HANDLES, &impossible).unwrap_err();
+    assert!(err.message.contains("local lambda result"), "{err}");
 }
 
 #[test]
@@ -229,6 +250,7 @@ fn a_recursive_call_checks_its_own_contract_before_the_answer_reduces() {
     let check = |call: &str| client(HANDLES, &src.replace("keep tail (pass h)", call));
     check("{ _ (H) = h; keep tail _ }").unwrap();
     check("{ next = keep tail; next h }").unwrap();
+    check(r"{ f = \ (_ : Nat) -> H = keep tail (pass h); f 0 }").unwrap();
     for (call, reason) in [
         ("{ m = keep tail h; pass h }", "moved handle"),
         ("{ next = keep tail; m = next h; next h }", "moved handle"),
@@ -782,6 +804,29 @@ fn a_match_can_preserve_the_usage_common_to_two_checked_functions() {
     c.add_unit("handles", HANDLES.as_bytes()).unwrap();
     c.add_unit("first", first.as_bytes()).unwrap();
     c.add_unit("choose", CHOOSE.as_bytes()).unwrap();
+    let pick = first
+        .replace(
+            "List.Cons Use read (List.Cons Use read flag)",
+            "List.Cons Use read flag",
+        )
+        .replace("(b : H) ", "")
+        .replace("H -> H -> Bool", "H -> Bool");
+    c.add_unit("pick", pick.as_bytes()).unwrap();
+    for arms in [
+        "Zero => .choose b; S(_) => .pick;",
+        "Zero => .pick; S(_) => .choose b;",
+    ] {
+        let body = format!("{{ f = ^ 0 {{ {arms} }}; f b Bool.True }}");
+        let src = KEEP.replace(".choose b b Bool.True", &body);
+        c.check(src.as_bytes()).unwrap();
+        for conflict in [
+            src.replace(".choose b", ".choose a"),
+            src.replace("f b", "f a"),
+        ] {
+            let err = c.check(conflict.as_bytes()).unwrap_err();
+            assert!(err.message.contains("live shared view"), "{err}");
+        }
+    }
     c.add_unit("other", CHOOSE.as_bytes()).unwrap();
     let pick = "p = ^ 0 { Zero => .choose b; S(_) => .other a; };";
     for expr in [
@@ -880,4 +925,174 @@ fn partials_keep_possible_sources_separate_from_call_only_borrows() {
     let err = pair(&first, &joined).unwrap_err();
     assert!(err.message.contains("live shared view"), "{err}");
     pair(&first, &joined.replace(".choose a", ".choose b")).unwrap();
+}
+
+const CAPTURES: &str = include_str!("../../book/src/examples/local-captures.sigmal");
+
+#[test]
+fn a_local_reader_can_run_twice_before_a_closure_takes_the_handle() {
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("forward", CAPTURES.as_bytes()).unwrap();
+    let checked = c
+        .check(br".handles.tag (.forward (&{ number = 42; }))")
+        .unwrap();
+    assert!(checked.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
+    for call in [
+        "take (tag h)",
+        "x = take token; take token",
+        "next = take; take token",
+    ] {
+        let src = CAPTURES.replace("take token", call);
+        let err = client(HANDLES, &src).unwrap_err();
+        assert!(err.message.contains("moved handle"), "{call}: {err}");
+    }
+}
+
+#[test]
+fn a_local_lambda_captures_its_runtime_reads_until_release() {
+    for body in [
+        r"read = \ (_ : U) -> T = tag h; pass h",
+        r"read = \ (_ : U) -> T = h.number; pass h",
+        r"read = { v = lend h; \ (_ : U) -> T = tag v }; pass h",
+        r"g = { r = \ (_ : U) -> T = tag h; \ (_ : U) -> T = r u }; moved = pass h; n = g u; moved",
+        r"read = \ (x : U) -> T = { inner = \ (_ : U) -> T = tag h; inner x }; pass h",
+        r"f = \ (_ : N) -> T = (\ (_ : N) -> T = tag h) 0; moved = pass h; n = f 0; moved",
+        r"read = \ (n : N) -> T = ^ n { Zero => 0; S(_) => tag h; }; pass h",
+        r"read = ^ 0 { Zero => \ (_ : U) -> T = 0; S(_) => \ (_ : U) -> T = tag h; }; pass h",
+        r"v = { read = \ (_ : U) -> H = lend h; read u }; pass h",
+        r"_ (H) = h; read = \ (_ : U) -> T = tag _; pass _",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("live shared view"), "{body}: {err}");
+    }
+    let err = transfer(r"read = { x = h; \ (_ : U) -> T = tag x }; h").unwrap_err();
+    assert!(err.message.contains("escapes its local owner"), "{err}");
+}
+
+#[test]
+fn moving_a_capture_happens_before_invocation() {
+    for body in [
+        r"take = \ (_ : U) -> H = h; alias = take; alias u",
+        r"take = \ (_ : U) -> H = { t = tag h; pass h }; take u",
+        r"take = \ (x : U) -> H = { inner = \ (_ : U) -> H = pass h; inner x }; take u",
+        r"_ (H) = h; take = \ (_ : U) -> H = pass _; take u",
+        r"take = \ (n : N) (_ : U) -> H = ^ n { Zero => h; S(_) => pass h; }; f = take 0; f u",
+        r"take = \ (_ : N) -> U -> H = \ (_ : U) -> H = h; f = take 0; f u",
+        r"take = ^ 0 { Zero => \ (_ : U) -> H = pass h; S(_) => \ (_ : U) -> H = h; }; take u",
+        r"id = \ (h : T) -> T = h; m = pass h; seen = id 7; m",
+        r"t = { read : U -> T = \ (_ : U) -> T = tag h; read u }; pass h",
+    ] {
+        transfer(body).unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    for body in [
+        r"(\ (_ : T) -> H = h) (tag h)",
+        r"take = \ (_ : U) -> H = h; t = tag h; take u",
+        r"take = \ (_ : N) (_ : U) -> H = h; f = take 0; take 0 u",
+        r"take = \ (_ : U) -> H = { m = h; h }; take u",
+        r"_ (H) = h; take = \ (_ : U) -> H = pass _; pass _",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("moved handle"), "{body}: {err}");
+    }
+    let err = transfer(r"_ = \ (_ : U) -> H = h; h").unwrap_err();
+    assert!(err.message.contains("cleanup"), "{err}");
+    for body in [
+        r"f = \ (x : H) -> H = x; f h",
+        r"f = \ (n : N) (_ : ^ n { Zero => T; S(_) => H; }) -> T = 0; h",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("copyable scalar parameters"), "{err}");
+    }
+    let err = transfer(
+        r"inner = \ (g : H) -> H = pass g;
+        _ (Contract 0 (H -> H) inner) = transfer H inner; h",
+    )
+    .unwrap_err();
+    assert!(err.message.contains("closed level-zero contract"), "{err}");
+}
+
+#[test]
+fn a_lambda_keeps_the_grants_of_a_captured_function() {
+    saved(r"p = saved h; f = \ (x : .machine.U32) -> H = p x; f 1").unwrap();
+    let stale = saved(r"p = saved h; f = \ (x : .machine.U32) -> H = p x; p 1").unwrap_err();
+    assert!(stale.message.contains("moved handle"), "{stale}");
+    let twice =
+        saved(r"g = { s = saved h; \ (_ : .machine.U32) -> H = s 7 }; x = g 1; g 2").unwrap_err();
+    assert!(twice.message.contains("moved handle"), "{twice}");
+    let held = saved(
+        r"read = {
+        p = .choose h h;
+        \ (_ : .std.core.Unit) -> .machine.U32 = tag (p (.std.core.Bool.True))
+    }; h",
+    )
+    .unwrap_err();
+    assert!(held.message.contains("live shared view"), "{held}");
+    transfer(
+        r"read = \ (_ : U) -> ((\ (_ : T) -> $ { 0 } = T) (tag h)) = 7;
+        moved = pass h; t = read u; moved",
+    )
+    .unwrap();
+}
+
+#[test]
+fn scalar_parameters_and_results_do_not_turn_a_loan_into_a_copy() {
+    let check = |body: &str| {
+        let src = format!(
+            r"&{{ ... }} = .std.ownership;
+            T = .machine.U32;
+            lend = \ (h : T) -> T = h;
+            _ (Contract 0 (T -> T) lend) = share T lend;
+            {{
+                run = \ (h : T) -> T = {{ {body} }};
+                _ (Contract 0 (T -> T) run) = transfer T run;
+                run
+            }}"
+        );
+        client(HANDLES, &src)
+    };
+    check(r"f = \ (_ : T) -> T = h; f 0").unwrap();
+    let owner = check(r"id = \ (x : T) -> T = x; id h").unwrap_err();
+    assert!(owner.message.contains("copyable scalar"), "{owner}");
+    let loan = check(r"id = \ (x : T) -> T = x; n = id (lend h); h").unwrap_err();
+    assert!(loan.message.contains("copyable scalar"), "{loan}");
+    let mixed = check(
+        r"_ = ^ 0 {
+        Zero => \ (_ : T) -> T = 3;
+        S(_) => \ (_ : T) -> T = lend h;
+    }; h",
+    )
+    .unwrap_err();
+    assert!(mixed.message.contains("incompatible grants"), "{mixed}");
+}
+
+#[test]
+fn a_match_compares_the_remaining_parameters_of_local_and_named_functions() {
+    transfer(
+        r"n = {
+        r = \ (_ : N) (_ : U) -> T = tag h;
+        f = ^ 0 { Zero => r 0; S(_) => \ (_ : U) -> T = 0; };
+        f u
+    }; pass h",
+    )
+    .unwrap();
+    for arms in [
+        r"Zero => saved h; S(_) => \ (_ : .machine.U32) -> H = h;",
+        r"Zero => \ (_ : .machine.U32) -> H = .handles.pass h; S(_) => saved h;",
+    ] {
+        let f = format!("f = ^ 0 {{ {arms} }};");
+        saved(&format!("{f} f 7")).unwrap();
+        let stale = saved(&format!("{f} x = f 7; f 8")).unwrap_err();
+        assert!(stale.message.contains("moved handle"), "{stale}");
+    }
+    let read = r"p = ^ 0 {
+        Zero => .choose h h;
+        S(_) => \ (_ : .std.core.Bool) -> H = .choose h h (.std.core.Bool.True);
+    };";
+    let held = saved(&format!("n = {{ {read} p (.std.core.Bool.True) }}; h")).unwrap_err();
+    assert!(held.message.contains("live shared view"), "{held}");
+    saved(&format!(
+        "n = {{ {read} tag (p (.std.core.Bool.True)) }}; h"
+    ))
+    .unwrap();
 }

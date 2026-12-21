@@ -1,0 +1,16 @@
+&{ Contract; transfer; } = .std.ownership;
+&{ Unit; unit; } = .std.core;
+&{ H; pass; tag; } = .handles;
+Tag = .machine.U32;
+
+forward = \ (h : H) -> H = {
+    token = {
+        read = \ (_ : Unit) -> Tag = tag h;
+        _ = read unit;
+        read unit
+    };
+    take = \ (_ : Tag) -> H = pass h;
+    take token
+};
+_ (Contract 0 (H -> H) forward) = transfer H forward;
+forward

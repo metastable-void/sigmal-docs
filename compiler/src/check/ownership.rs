@@ -24,6 +24,7 @@ enum Fact {
     Holder(usize),
     External(Id),
     Definition(Id),
+    Lambda(Id),
     Field(Id),
     Ambiguous,
 }
@@ -73,6 +74,7 @@ impl Trace {
     pub(super) fn checked(&self, e: &Expr, item: Item) {
         match &e.kind {
             Form::Root(key) => self.note(key.span.start, Fact::External(item.value)),
+            Form::Lambda(..) => self.note(e.span.start, Fact::Lambda(item.ty)),
             Form::Project(base, key) => {
                 // A projection can name a callee only along a chain of external names.
                 // A block or call in the receiver can itself move a grant.
@@ -193,6 +195,7 @@ impl Checker<'_> {
             facts: &facts,
             slots: BTreeMap::new(),
             borrowed: Origins::new(),
+            captures: None,
             kernel: self.kernel,
         };
         // Shared inputs can alias. Each index names a possible source at a call.
@@ -228,19 +231,24 @@ enum Grant {
     Owner(usize),
     View(Origins),
     Scalar,
-    Callable(Id),
-    Partial(Box<Applied>),
+    Callable(Box<Applied>),
     Successor,
     Moved,
     Never,
 }
 use Grant::*;
 
-// A named function's contiguous parameters have one checked contract.
-// A prefix carries the actual grants already supplied to those parameters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Callee {
+    Named(Id),
+    Local(usize),
+}
+
+// A local lambda starts with its captures. Each application adds the
+// arguments supplied so far to the same set of grants.
 #[derive(Clone, PartialEq, Eq)]
 struct Applied {
-    callee: Id,
+    callee: Callee,
     supplied: usize,
     owner: Option<usize>,
     loans: Origins,
@@ -250,7 +258,7 @@ struct Applied {
 impl Applied {
     fn new(callee: Id) -> Self {
         Self {
-            callee,
+            callee: Callee::Named(callee),
             supplied: 0,
             owner: None,
             loans: Origins::new(),
@@ -263,7 +271,7 @@ impl Grant {
     fn owner(&self) -> Option<usize> {
         match self {
             Owner(i) => Some(*i),
-            Partial(call) => call.owner,
+            Callable(call) => call.owner,
             _ => None,
         }
     }
@@ -271,7 +279,7 @@ impl Grant {
     fn loans(&self) -> Option<&Origins> {
         match self {
             View(origins) => Some(origins),
-            Partial(call) => Some(&call.loans),
+            Callable(call) => Some(&call.loans),
             _ => None,
         }
     }
@@ -279,7 +287,7 @@ impl Grant {
     fn copy_cost(&self) -> usize {
         match self {
             View(origins) => origins.len(),
-            Partial(call) => call.loans.len() + call.sources.len(),
+            Callable(call) => call.loans.len() + call.sources.len(),
             _ => 0,
         }
     }
@@ -460,12 +468,19 @@ impl Contract {
     }
 }
 
+#[derive(Default)]
+struct Captures {
+    moved: Origins,
+    loans: Origins,
+}
+
 struct Usage<'a> {
     contracts: &'a BTreeMap<Id, Contract>,
     recursive: Option<(Id, &'a Contract)>,
     facts: &'a Facts,
     slots: BTreeMap<usize, Grant>,
     borrowed: Origins,
+    captures: Option<Captures>,
     kernel: &'a mut Kernel,
 }
 
@@ -486,15 +501,131 @@ impl<'a> Usage<'a> {
         }
     }
 
-    // Each arm already checked its own declaration. Only their usage has
-    // to agree for the caller to use the selected function.
-    fn same_usage(&mut self, a: Id, b: Id) -> Result<bool> {
-        if a == b {
-            return Ok(true);
+    fn arity(&self, callee: Callee) -> usize {
+        match callee {
+            Callee::Named(id) => self.contract(id).inputs.len(),
+            Callee::Local(n) => n,
         }
-        let (a, b) = (self.contract(a), self.contract(b));
-        self.kernel.spend(a.inputs.len())?;
-        Ok(a.inputs == b.inputs && a.result == b.result)
+    }
+
+    fn parameter(&self, callee: Callee, i: usize) -> (Input, bool) {
+        let Callee::Named(id) = callee else {
+            return (Input::Copy, false);
+        };
+        let c = self.contract(id);
+        (
+            c.inputs[i],
+            matches!(&c.result, View(formals) if formals.contains(&i)),
+        )
+    }
+
+    // Earlier arguments have already transferred their grants. Compare
+    // each remaining use and whether the result keeps that argument lent.
+    fn same_usage(&mut self, a: &Applied, b: &Applied) -> Result<bool> {
+        if a.owner != b.owner {
+            return Ok(false);
+        }
+        let n = self.arity(a.callee) - a.supplied;
+        if n != self.arity(b.callee) - b.supplied {
+            return Ok(false);
+        }
+        self.kernel.spend(n)?;
+        let mut retains_argument = false;
+        for i in 0..n {
+            let use_a = self.parameter(a.callee, a.supplied + i);
+            if use_a != self.parameter(b.callee, b.supplied + i) {
+                return Ok(false);
+            }
+            retains_argument |= use_a.1;
+        }
+        // A retained argument guarantees a view on both paths. Otherwise
+        // distinguish a view of a capture from a copy of the same type.
+        Ok(retains_argument || a.sources.is_empty() == b.sources.is_empty())
+    }
+
+    fn capture(&mut self, grant: Grant) -> Result<Grant> {
+        if let Some(captures) = &mut self.captures {
+            captures.moved.extend(grant.owner());
+            if let Some(loans) = grant.loans() {
+                self.kernel.spend(loans.len())?;
+                captures.loans.extend(loans);
+            }
+        }
+        Ok(grant)
+    }
+
+    fn closure(&mut self, lambda: &Expr, d: usize) -> Result<Grant> {
+        let mut body = lambda;
+        let mut params = Vec::new();
+        while let Form::Lambda(group, _, tail) = &body.kind {
+            let Some(&Fact::Lambda(mut ty)) = self.facts.get(&body.span.start) else {
+                return Err(Diagnostic::unsupported("missing lambda type").at(&body.span));
+            };
+            self.kernel.spend(group.len())?;
+            for (name, domain) in group {
+                let Node::Pi {
+                    domain: input,
+                    result,
+                    ..
+                } = *self.kernel.get(ty)
+                else {
+                    return Err(Diagnostic::unsupported("expected a function").at(&body.span));
+                };
+                if !scalar(input) {
+                    return Err(Diagnostic::unsupported(
+                        "a local lambda needs copyable scalar parameters",
+                    )
+                    .at(&domain.span));
+                }
+                params.push(name.as_ref().map(|key| key.span.start));
+                ty = result;
+            }
+            body = tail;
+        }
+        for slot in params.iter().flatten() {
+            self.slots.insert(*slot, Scalar);
+        }
+        // DECISION(2026-12-21): Check local captures at formation. Why: arguments are copies, loans are shared and any captured owner must be returned.
+        let outer = self.captures.replace(Captures::default());
+        let result = self.eval(body, false, d)?;
+        let Captures { moved, mut loans } = core::mem::replace(&mut self.captures, outer).unwrap();
+        let arity = params.len();
+        for slot in params.into_iter().flatten() {
+            self.slots.remove(&slot);
+        }
+        let (owner, sources) = match result {
+            Owner(i) => {
+                loans.remove(&i);
+                (Some(i), Origins::new())
+            }
+            View(sources) => (None, sources),
+            Scalar => (None, Origins::new()),
+            _ => {
+                return Err(
+                    Diagnostic::unsupported("unsupported local lambda result").at(&body.span)
+                );
+            }
+        };
+        // A nonreturning arm can still require a capture at formation.
+        if !moved.iter().copied().eq(owner) {
+            return Err(
+                Diagnostic::unsupported("a local lambda must return its captured owner")
+                    .at(&body.span),
+            );
+        }
+        self.kernel.spend(sources.len())?;
+        if !sources.is_subset(&loans) {
+            return Err(
+                Diagnostic::unsupported("missing capture for a returned loan").at(&body.span),
+            );
+        }
+        self.capture(Callable(Box::new(Applied {
+            callee: Callee::Local(arity),
+            supplied: 0,
+            owner,
+            loans,
+            sources,
+        })))
     }
 
     fn call(&mut self, e: &Expr, d: usize) -> Result<Grant> {
@@ -504,12 +635,11 @@ impl<'a> Usage<'a> {
         let mut call = if let (Some((marker, _)), Form::Var(key)) = (self.recursive, &head.kind)
             && self.facts.get(&key.span.start) == Some(&Fact::External(marker))
         {
-            Applied::new(marker)
+            Box::new(Applied::new(marker))
         } else {
             match self.eval(head, false, d)? {
                 Never => return Ok(Never),
-                Callable(id) => Applied::new(id),
-                Partial(prefix) => *prefix,
+                Callable(prefix) => prefix,
                 Successor => {
                     let [(_, n)] = args.as_slice() else {
                         return Err(Diagnostic::new(e.span.clone(), "expected one predecessor"));
@@ -529,24 +659,28 @@ impl<'a> Usage<'a> {
                 }
             }
         };
-        let contract = self.contract(call.callee);
+        let arity = self.arity(call.callee);
         let end = call.supplied + args.len();
-        let Some(inputs) = contract.inputs.get(call.supplied..end) else {
+        if end > arity {
             return Err(Diagnostic::unsupported(
                 "calling a returned value needs an invocation contract",
             )
             .at(&e.span));
-        };
+        }
         // Protect all captures while evaluating the remaining arguments. Only
         // the sources promised by the result contract survive a completed call.
-        let partial = end < contract.inputs.len();
+        let partial = end < arity;
         self.kernel.spend(self.borrowed.len() + call.loans.len())?;
         let before = self.borrowed.clone();
         self.borrowed.extend(&call.loans);
-        for ((_, arg), input) in args.into_iter().zip(inputs) {
-            let actual = self.eval(arg, *input == Input::Shared, d)?;
+        for (_, arg) in args {
+            let (input, retained) = self.parameter(call.callee, call.supplied);
+            let actual = self.eval(arg, input == Input::Shared, d)?;
             match (input, actual) {
-                (_, Never) => return Ok(Never),
+                (_, Never) => {
+                    self.borrowed = before;
+                    return Ok(Never);
+                }
                 (Input::Move, Owner(origin)) => call.owner = Some(origin),
                 (Input::Shared, View(origins)) => {
                     self.kernel.spend(origins.len())?;
@@ -554,9 +688,7 @@ impl<'a> Usage<'a> {
                     if partial {
                         call.loans.extend(&origins);
                     }
-                    if let View(formals) = &contract.result
-                        && formals.contains(&call.supplied)
-                    {
+                    if retained {
                         call.sources.extend(origins);
                     }
                 }
@@ -576,7 +708,7 @@ impl<'a> Usage<'a> {
         }
         self.borrowed = before;
         if partial {
-            Ok(Partial(Box::new(call)))
+            Ok(Callable(call))
         } else if let Some(i) = call.owner {
             Ok(Owner(i))
         } else if !call.sources.is_empty() {
@@ -612,6 +744,7 @@ impl<'a> Usage<'a> {
                 facts: self.facts,
                 slots: self.slots.clone(),
                 borrowed: self.borrowed.clone(),
+                captures: self.captures.take(),
                 kernel: self.kernel,
             };
             for key in arm.binders.iter().flatten() {
@@ -631,6 +764,7 @@ impl<'a> Usage<'a> {
                 path.slots.insert(key.span.start, grant);
             }
             let value = path.eval(&arm.body, borrow, d)?;
+            self.captures = path.captures.take();
             if value == Never {
                 continue;
             }
@@ -652,12 +786,7 @@ impl<'a> Usage<'a> {
                     path.kernel.spend(next.len())?;
                     all.extend(next);
                 }
-                (Callable(a), Callable(b)) if path.same_usage(*a, b)? => {}
-                (Partial(a), Partial(b))
-                    if a.supplied == b.supplied
-                        && a.owner == b.owner
-                        && path.same_usage(a.callee, b.callee)? =>
-                {
+                (Callable(a), Callable(b)) if path.same_usage(a, &b)? => {
                     path.kernel.spend(b.loans.len() + b.sources.len())?;
                     a.loans.extend(b.loans);
                     a.sources.extend(b.sources);
@@ -699,7 +828,7 @@ impl<'a> Usage<'a> {
                             Node::Constructor(BOOL | UNIT_TYPE, _) | Node::Natural(_) => Ok(Scalar),
                             Node::Constructor(NAT, _) => Ok(Successor),
                             Node::Lam { .. } if self.contracts.contains_key(id) => {
-                                Ok(Callable(*id))
+                                Ok(Callable(Box::new(Applied::new(*id))))
                             }
                             Node::Lam { .. } => {
                                 Err(error("function has no checked ownership contract"))
@@ -720,20 +849,22 @@ impl<'a> Usage<'a> {
                     _ => return Err(unsupported()),
                 };
                 let grant = self.slots.get_mut(slot).ok_or_else(unsupported)?;
-                match grant {
-                    Moved => Err(error("use of a moved handle")),
-                    Owner(i) if borrow => Ok(View(Origins::from([*i]))),
+                let actual = match grant {
+                    Moved => return Err(error("use of a moved handle")),
+                    Owner(i) if borrow => View(Origins::from([*i])),
                     Owner(i) if self.borrowed.contains(i) => {
-                        Err(error("cannot move a handle with a live shared view"))
+                        return Err(error("cannot move a handle with a live shared view"));
                     }
-                    other if other.owner().is_some() => Ok(core::mem::replace(other, Moved)),
+                    other if other.owner().is_some() => core::mem::replace(other, Moved),
                     other => {
                         self.kernel.spend(other.copy_cost())?;
-                        Ok(other.clone())
+                        other.clone()
                     }
-                }
+                };
+                self.capture(actual)
             }
             Form::Number(_) => Ok(Scalar),
+            Form::Lambda(..) => self.closure(e, d),
             Form::Apply(..) => self.call(e, d),
             Form::Match(subject, _, arms) => self.branches(subject, arms, borrow, d),
             Form::Block(bindings, tail) => {
