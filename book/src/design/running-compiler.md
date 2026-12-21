@@ -246,7 +246,7 @@ let proof = compiler.replay_with(client, request, |_digest, offer| {
 })?;
 ```
 
-The C entry point `sigmal_replay_with` takes a package reader and its context. In both interfaces the reader receives 32 raw digest bytes and can reuse a chunk as soon as the offer returns. It must propagate the first refused offer. The checker requests each dependency once per replay in [depth-first order](checked-interfaces.md#importing-another-package), retaining every position in the import lists. `source_bytes` limits each package. `resolver_bytes` limits the total imported bytes. Reading and checking the packages also costs steps.
+The C entry point `sigmal_replay_with` takes a package reader and its context. In both interfaces the reader receives 32 raw digest bytes and can reuse a chunk as soon as the offer returns. It must propagate the first refused offer. For each root package, the checker requests each digest once in [depth-first order](checked-interfaces.md#importing-another-package), retaining every position in the import lists. `source_bytes` limits each package. `resolver_bytes` limits the total imported bytes. Reading and checking the packages also costs steps.
 
 The checker verifies the scope of every claim and witness. It checks the types and bodies of all definitions, including unused ones. Only the [root’s final claim and evidence](checked-interfaces.md#which-claims-did-replay-check) go through type checking. To use a library theorem in another proof, export the theorem as a definition.
 
@@ -254,7 +254,7 @@ The checker verifies the scope of every claim and witness. It checks the types a
 
 A caller can keep the requested type in a source store and its evidence in a separate package store. In Rust, call `compiler.replay_resolved(package, expected_type, entry_id, resolve, imports)` with an empty unit table. The entry ID names the claim’s source unit. Pass `None` for an anonymous claim. In C, pass a `sigmal_resolver` and a package reader to `sigmal_replay_resolved`. Each callback has its own context.
 
-The checker first reads the claim’s dependencies through the [source resolver](#reading-source-on-demand). If the claim refers back to its own entry ID, the checker reports the cycle before requesting any proof imports. Once the claim checks as a type, the package reader supplies imports by digest. The evidence can refer only to declarations available in the proof package and its imports under the selected profile.
+The checker first reads the claim’s dependencies through the [source resolver](#reading-source-on-demand). A dependency can itself [require a proof import](#using-a-proof-that-imports-a-library). If the claim then refers back to its own entry ID, the checker reports the cycle. It asks for the final proof’s imports only after the whole claim checks as a type. The evidence can refer only to declarations available in the proof package and its imports under the selected profile.
 
 Both readers draw from the same `resolver_bytes` limit. For example, if `.claim` selects the three-byte ID `row`, the source occupies 157 bytes and the proof imports a 132-byte library, the readers need 292 bytes. A budget of 291 stops replay. The root package and claim arrive as arguments and each has its own `source_bytes` limit. [Try the two readers in QEMU](#checking-a-proof-across-boots)
 
@@ -309,7 +309,33 @@ With a [resolver](#reading-source-on-demand), leave the unit table empty, call `
 
 In C, pass an array of `sigmal_evidence` entries to `sigmal_build_with_evidence_into`. Each entry pairs a `unit_id` with `package` bytes. Supply claim sources through the request’s unit table or a resolver. Keep the entries and their buffers live until the call returns. This C entry point accepts the basic request, including a word export or a byte fold. It has no parameters for custom scalar signatures, operation bindings or multiple exports. The [delivery rules](#keeping-or-borrowing-an-artifact) are the same as for `sigmal_build_into`.
 
-Each package must fit in `source_bytes`. The compiler charges its length to `resolver_bytes` on first use. Replay shares the request’s step and node limits. Budget memory for all registered packages, including unused ones. The [checker limits](#what-the-prototype-accepts) do not bound total heap use. This interface accepts closed packages, including those written by `prove`. For a proof that imports definitions by digest, use [standalone replay](#supplying-a-proof-import).
+Each package must fit in `source_bytes`. The compiler charges its length to `resolver_bytes` on first use. Replay shares the request’s step and node limits. Budget memory for all registered packages, including unused ones. The [checker limits](#what-the-prototype-accepts) do not bound total heap use.
+
+### Using a proof that imports a library
+
+A source client can match the [identity proof](#supplying-a-proof-import) even when its definitions live in a separate package. Here the only constructor is `Refl`. The [client](../examples/imported-identity.sigmal) returns a function that adds two.
+
+```sigmal
+{{#include ../examples/imported-identity.sigmal}}
+```
+
+```sh
+src=book/src/examples
+digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
+target/release/sigmalc ir addTwo 1 \
+    --unit "theorem=$src/identity-claim.sigmal" \
+    --evidence "theorem=$src/identity-client.cbor" \
+    --package "$digest=$src/identity-library.cbor" \
+    < "$src/imported-identity.sigmal"
+```
+
+The source name `.theorem` selects a unit. Its evidence names the library by digest. The checker verifies the library’s bytes, checks the definitions and uses them to check the proof against the requested type. The CLI accepts `--package` with `--evidence` or `replay`. It opens each file when the checker requests that digest. Dropping `--package` leaves the import missing. Substituting another package under that digest fails before code generation. A source binding with the digest as its name cannot supply the library.
+
+To re-export the theorem, use `prove` in place of `ir addTwo 1` and supply `.theorem` on standard input. Keep the three input options. The resulting 158-byte package replays against `identity-claim.sigmal` on its own. The writer reduces the call to `identity` before export.
+
+In Rust, use `compiler.check_with_packages(source, imports)` with a unit table or `compiler.check_resolved(source, entry_id, resolve, imports)` with a source resolver. In C, `sigmal_build_with_packages_into` takes the same arguments as `sigmal_build_with_evidence_into` with a [package reader](#supplying-a-proof-import) and its context immediately before `delivery`. The source and package callbacks can alternate. Each returns before the compiler calls the next one. A missing import gives `InputMissing` (`SIGMAL_INPUT_MISSING` in C). A partial read or a digest mismatch gives `ProviderFailed` (`SIGMAL_PROVIDER_FAILED`).
+
+Each unit’s evidence starts a separate traversal. Within one traversal, two paths to the same digest share a single read. Two different units can request the same digest twice. The reader must supply the same bytes each time. Each read counts against `resolver_bytes`. For example, using two distinct units with the same 136-byte evidence and 132-byte library costs 536 bytes in addition to any source lookups. Two aliases of one unit cost 268 bytes. The compiler drops the temporary copies it read by digest. The registered evidence and the terms checked so far still occupy memory.
 
 ## Converting copies of standard types
 
@@ -3628,7 +3654,9 @@ sh compiler/check-wasm-host.sh
 
 The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), [their general proofs](#checking-a-position-before-lookup), the [page checker](#exporting-a-page-checker), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
-The guest also compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
+The guest [imports the identity proof](#using-a-proof-that-imports-a-library), calls the resulting function at `40` and gets `42`. A new request to the same compiler omits the library. It must report `InputMissing`.
+
+The guest compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
 
 Finally, the guest calls the offset function with a base of 39 and an index of 1. The script calls `verify` twice in the same instance to exercise the allocator across calls. Look for two lines of `verify() => i32:42`.
 
@@ -3789,7 +3817,7 @@ sh compiler/run-guest.sh ir addTwo 1 --unit "twice=$src/twice-claim.sigmal" \
     --evidence twice=twice.cbor < "$src/twice-client.sigmal"
 ```
 
-The boot reader loads all the evidence buffers up front and reads claim sources on demand. The [larger kernel](#booting-a-rust-kernel-in-qemu) can also link the client. Its test calls the Wasm export and boots the x86-64 executable in a fresh guest. Both return `42` for input `40`.
+The boot reader loads all `--evidence` buffers up front. It reads claim sources and [imports by digest](#using-a-proof-that-imports-a-library) on demand. The [larger kernel](#booting-a-rust-kernel-in-qemu) can also link the client. Its test calls the Wasm export and boots the x86-64 executable in a fresh guest. Both return `42` for input `40`.
 
 Both kernels repeat the [induction test](#checking-a-proof-by-induction) across boots. The consumer has to recover the same standard `Nat` from its own profile. The test also checks that the structural copy fails.
 
@@ -3849,7 +3877,7 @@ sh compiler/run-guest.sh replay request.sigmal \
     < "$examples/identity-client.cbor"
 ```
 
-The host supplies the files at boot. The guest reads each dependency’s key first and requests its contents only when needed. A `--unit` binding cannot satisfy a proof import, even if you use the digest as the unit name. The [two readers](#resolving-the-claim-and-its-proof) share a byte budget.
+The host supplies the files at boot. The guest reads the keys of `--unit` and `--package` inputs first and requests their contents only when needed. To compile the [source client](#using-a-proof-that-imports-a-library) in the guest, replace `target/release/sigmalc` in that example with `sh compiler/run-guest.sh`. A `--unit` binding cannot satisfy a proof import, even if you use the digest as the unit name. The [two readers](#resolving-the-claim-and-its-proof) share a byte budget.
 
 The claim and each proof package have separate 1 MiB limits. The guest still needs room to decode the package and check its terms. The [boot test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/check-proofs.sh) checks a package larger than 4,096 bytes. It also supplies an oversized dependency that a closed proof never reads.
 
@@ -4200,7 +4228,7 @@ These limits describe this implementation. The [language specification](index.md
 
 | Area | Current support |
 | --- | --- |
-| Proofs | [Export a checked result](#exporting-a-proof-from-source) as a closed package. [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports [imports by digest](#supplying-a-proof-import) and computed universe levels. |
+| Proofs | [Export a checked result](#exporting-a-proof-from-source) as a closed package. [Replay a proof](#replaying-a-proof-from-bytes) against a caller-supplied type. The checker supports computed universe levels and [imports by digest](#using-a-proof-that-imports-a-library) in both source checks and standalone replay. |
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |

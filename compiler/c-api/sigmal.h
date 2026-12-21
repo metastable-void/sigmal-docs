@@ -263,6 +263,17 @@ sigmal_status sigmal_build_with_evidence_into(const sigmal_request *request,
                                               const sigmal_evidence *evidence,
                                               size_t count, sigmal_delivery delivery);
 
+/* As for sigmal_build_with_evidence_into, with a reader for imports of
+   each package. Follow sigmal_replay_with for the reader and context.
+   The source and package callbacks may alternate. Neither calls the other.
+   Each unit starts a separate graph. Supply the same bytes if two graphs
+   request the same digest. A null reader makes all imports missing. */
+sigmal_status sigmal_build_with_packages_into(const sigmal_request *request,
+                                              const sigmal_resolver *resolver,
+                                              const sigmal_evidence *evidence,
+                                              size_t count, sigmal_read_package read_package,
+                                              void *provider_ctx, sigmal_delivery delivery);
+
 /* For a pure scalar entry, pass arity + 1 bytes. Each byte is one tag
    below, in argument order followed by the result. Use SIGMAL_IR,
    SIGMAL_OBJECT or SIGMAL_LINK and leave import_u32 empty. The resolver,

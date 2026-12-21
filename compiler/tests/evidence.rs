@@ -169,8 +169,9 @@ fn check_the_original_claim_before_any_application_or_discard() {
             _ => panic!("unit evidence requested {query:?}"),
         })
         .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.message.contains("closed package"));
+    assert_eq!(error.kind, ErrorKind::InputMissing);
+    assert!(error.message.contains("missing proof import"));
+    assert_eq!(error.unit.as_deref(), Some("proof (evidence)"));
     let mut cycle = library("twice", b".next", bytes);
     cycle.add_unit("next", b".twice").unwrap();
     let error = cycle.check(b".twice").unwrap_err();

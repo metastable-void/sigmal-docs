@@ -1,0 +1,1 @@
+^ .theorem { Refl => .machine.wrapAdd 2; }

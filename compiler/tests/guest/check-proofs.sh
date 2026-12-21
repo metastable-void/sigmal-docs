@@ -384,6 +384,21 @@ reject 'duplicate proof package digest' replay "$identity_claim" "$kernel" \
     --package "$library" --package "$library" < "$client"
 reject 'expected 64 hex digits' replay "$identity_claim" "$kernel" --package "ab=$identity_claim" < "$client"
 
+consumer=$examples/imported-identity.sigmal
+sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "theorem=$theorem" < "$consumer" > "$work/plain"
+sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "theorem=$identity_claim" \
+    --evidence "theorem=$client" --package "$library" < "$consumer" > "$work/split"
+cmp "$work/plain" "$work/split"
+# A claim and its final proof can each request the same library.
+printf '%s\n' '^ .theorem { Refl => .claim; }' > "$work/shared"
+sh compiler/run-guest.sh replay "$work/shared" "$kernel" --unit "claim=$identity_claim" \
+    --unit "theorem=$identity_claim" --evidence "theorem=$client" --package "$library" < "$client"
+reject "missing proof import $digest" ir addTwo 1 "$kernel" \
+    --unit "theorem=$identity_claim" --evidence "theorem=$client" < "$consumer"
+reject 'digest differs' ir addTwo 1 "$kernel" --unit "theorem=$identity_claim" \
+    --evidence "theorem=$client" --package "$digest=$work/proof" < "$consumer"
+echo 'A source client matched a proof with a pinned library and rejected substituted bytes.'
+
 # Repeating the field name in the claim and evidence takes the proof
 # past 4096 bytes even though each source is smaller.
 key=$(printf 'k%03000d' 0)

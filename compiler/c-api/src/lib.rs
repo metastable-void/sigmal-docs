@@ -297,6 +297,28 @@ pub unsafe extern "C" fn sigmal_replay(
 
 type ReadPackage = unsafe extern "C" fn(*mut c_void, Bytes, resolver::Offer, *mut c_void) -> i32;
 
+#[derive(Default)]
+struct EvidenceInputs {
+    entries: *const Evidence,
+    count: usize,
+    reader: Option<ReadPackage>,
+    ctx: *mut c_void,
+}
+
+// The caller keeps the callback and its context live for this request.
+unsafe fn package_reader(
+    reader: Option<ReadPackage>,
+    ctx: *mut c_void,
+) -> impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult) -> sigmal::ProviderResult
+{
+    move |digest, append| {
+        let read = reader.ok_or(sigmal::ProviderError::Missing)?;
+        resolver::supply(append, |offer, sink| unsafe {
+            read(ctx, bytes(digest), offer, sink)
+        })
+    }
+}
+
 /// Replay the requested proof with a provider for pinned imports.
 ///
 /// # Safety
@@ -372,13 +394,7 @@ unsafe fn replay(
         respond(receiver, ctx, || {
             let package = read(package).map_err(invalid)?;
             let expected = read(expected).map_err(invalid)?;
-            let imports =
-                |digest: &[u8; 32], append: &mut dyn FnMut(&[u8]) -> sigmal::ProviderResult| {
-                    let read_package = read_package.ok_or(sigmal::ProviderError::Missing)?;
-                    resolver::supply(append, |offer, sink| {
-                        read_package(provider_ctx, bytes(digest), offer, sink)
-                    })
-                };
+            let imports = package_reader(read_package, provider_ctx);
             match inputs {
                 ClaimInputs::Table(units, count) => {
                     with_units(units, count)?.replay_with(package, expected, imports)
@@ -406,7 +422,7 @@ unsafe fn run(
     bindings: Option<(Bindings, usize)>,
     resolver: Option<*const Resolver>,
     options: Option<artifact::LinkOptions>,
-    evidence: Option<(*const Evidence, usize)>,
+    evidence: Option<EvidenceInputs>,
 ) -> Result<Artifact, Failure> {
     let Request {
         source,
@@ -685,18 +701,21 @@ unsafe fn run(
 
     let source = unsafe { read(source) }.map_err(invalid)?;
     let mut compiler = unsafe { with_units(units, unit_count)? };
-    if let Some((entries, n)) = evidence {
-        for entry in unsafe { table(entries, n)? } {
-            let id = unsafe { text(entry.unit_id)? };
-            let data = unsafe { read(entry.package) }.map_err(invalid)?;
-            compiler.add_evidence(id, data).map_err(diag)?;
-        }
+    let evidence = evidence.unwrap_or_default();
+    for entry in unsafe { table(evidence.entries, evidence.count)? } {
+        let id = unsafe { text(entry.unit_id)? };
+        let data = unsafe { read(entry.package) }.map_err(invalid)?;
+        compiler.add_evidence(id, data).map_err(diag)?;
     }
+    let imports = unsafe { package_reader(evidence.reader, evidence.ctx) };
     let checked = match provider {
-        None => compiler.check(source),
-        Some((entry, lookup, ctx)) => compiler.check_with(source, entry, |query, offer| unsafe {
-            resolver::fetch(lookup, ctx, query, offer)
-        }),
+        None => compiler.check_with_packages(source, imports),
+        Some((entry, lookup, ctx)) => compiler.check_resolved(
+            source,
+            entry,
+            |query, offer| unsafe { resolver::fetch(lookup, ctx, query, offer) },
+            imports,
+        ),
     }
     .map_err(diag)?;
     if operation == PROVE {

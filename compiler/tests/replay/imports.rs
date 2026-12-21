@@ -81,6 +81,190 @@ fn digest_matches_the_book_and_chunk_boundaries_do_not_matter() {
 }
 
 #[test]
+fn a_client_applies_a_definition_from_a_pinned_library() {
+    // Position 0 in the library is identity. It is polymorphic at level zero.
+    let id = a![Uint(16), Uint(1), Uint(0)];
+    let ty = pi(universe(0), pi(var(0), var(1)));
+    let mut c = Compiler::new();
+    c.add_unit("id", br"\ (A : $ { 0 }) -> A -> A").unwrap();
+    // The first import already brings in the second. Both paths share it.
+    let parent = trivial(&[LIBRARY]);
+    c.add_evidence("id", pin(package(ty, id), &[&parent, LIBRARY]))
+        .unwrap();
+    let source = b".id (.std.core.Nat) 42";
+    let mut reads = Vec::new();
+    let result = c
+        .check_with_packages(source, |hash, offer| {
+            reads.push(*hash);
+            offer(if *hash == DIGEST { LIBRARY } else { &parent })
+        })
+        .unwrap();
+    assert_eq!(reads, [sha256(&parent), DIGEST]);
+    assert_eq!(result.as_nat(), Some(42));
+    let proof = result.into_proof_package().unwrap();
+    assert_eq!(
+        Compiler::new()
+            .replay(&proof, b".std.core.Nat")
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+    let error = c
+        .check_with_packages(source, |_, offer| offer(IDENTITY))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::ProviderFailed);
+    assert_eq!(error.unit.as_deref(), Some("id (evidence)"));
+}
+
+#[test]
+fn a_unit_and_its_alias_share_one_replay_and_one_budget() {
+    let mut c = Compiler::new();
+    c.add_evidence("row", CLIENT).unwrap();
+    let bytes = 2 * "row".len() + CLAIM.len() + CLIENT.len() + LIBRARY.len();
+    let short_import = bytes - "row".len() - 1;
+    for limit in [bytes, bytes - 1, short_import] {
+        c.limits.resolver_bytes = limit;
+        let mut reads = 0;
+        let mut imports = 0;
+        let result = c.check_resolved(
+            b"_ = .a; ^ .b { Refl => 42; }",
+            Some("main"),
+            |key, offer| match key {
+                Lookup::Text("a" | "b") => offer(b"row"),
+                Lookup::Read("row") => {
+                    reads += 1;
+                    offer(CLAIM)
+                }
+                _ => panic!("unexpected source query {key:?}"),
+            },
+            |hash, offer| {
+                assert_eq!(hash, &DIGEST);
+                imports += 1;
+                for chunk in LIBRARY.chunks(5) {
+                    offer(chunk)?;
+                }
+                Ok(())
+            },
+        );
+        assert_eq!((reads, imports), (1, 1));
+        if limit == bytes {
+            assert_eq!(result.unwrap().as_nat(), Some(42));
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit);
+            let label = if limit == short_import {
+                "row (evidence)"
+            } else {
+                "main"
+            };
+            assert_eq!(error.unit.as_deref(), Some(label));
+        }
+    }
+}
+
+#[test]
+fn separate_units_do_not_share_an_import_read() {
+    let mut c = Compiler::new();
+    for id in ["a", "b"] {
+        c.add_unit(id, CLAIM).unwrap();
+        c.add_evidence(id, CLIENT).unwrap();
+    }
+    let source = b"^ .a { Refl => .b; }";
+    c.limits.resolver_bytes = 2 * (CLIENT.len() + LIBRARY.len());
+    let mut reads = 0;
+    let result = c
+        .check_with_packages(source, |_, offer| {
+            reads += 1;
+            offer(LIBRARY)
+        })
+        .unwrap();
+    assert_eq!(reads, 2);
+    let proof = result.into_proof_package().unwrap();
+    Compiler::new().replay(&proof, CLAIM).unwrap();
+    c.limits.resolver_bytes -= 1;
+    let error = c
+        .check_with_packages(source, |_, offer| offer(LIBRARY))
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert_eq!(error.unit.as_deref(), Some("b (evidence)"));
+}
+
+#[test]
+fn the_claim_and_final_proof_each_pin_their_own_imports() {
+    let mut c = Compiler::new();
+    c.add_unit("witness", CLAIM).unwrap();
+    c.add_evidence("witness", CLIENT).unwrap();
+    c.add_unit("type", CLAIM).unwrap();
+    let request = b"^ .witness { Refl => .type; }";
+    let exact = CLIENT.len() + 2 * LIBRARY.len();
+    for limit in [exact, exact - 1] {
+        c.limits.resolver_bytes = limit;
+        let mut reads = 0;
+        let result = c.replay_with(CLIENT, request, |hash, offer| {
+            assert_eq!(hash, &DIGEST);
+            reads += 1;
+            offer(LIBRARY)
+        });
+        assert_eq!(reads, 2);
+        if limit == exact {
+            let direct = Compiler::new().replay(IDENTITY, CLAIM).unwrap();
+            assert_eq!(
+                result.unwrap().into_proof_package().unwrap(),
+                direct.into_proof_package().unwrap()
+            );
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit);
+            assert_eq!(error.unit.as_deref(), Some("<proof>"));
+        }
+    }
+}
+
+#[test]
+fn a_cycle_after_a_verified_sibling_stops_before_the_final_proof() {
+    let mut c = Compiler::new();
+    c.add_evidence("row", CLIENT).unwrap();
+    let mut reads = 0;
+    let error = c
+        .replay_resolved(
+            CLIENT,
+            b"_ = .theorem; .again",
+            Some("main"),
+            |q, offer| match q {
+                Lookup::Text("theorem") => offer(b"row"),
+                Lookup::Read("row") => offer(CLAIM),
+                Lookup::Text("again") => offer(b"main"),
+                _ => panic!("unexpected source query {q:?}"),
+            },
+            |hash, offer| {
+                assert_eq!(hash, &DIGEST);
+                reads += 1;
+                offer(LIBRARY)
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::DependencyCycle);
+    assert_eq!(reads, 1);
+}
+
+#[test]
+fn imports_wait_for_a_well_formed_claim_and_room_for_the_package() {
+    let mut c = Compiler::new();
+    c.add_unit("bad", b"7").unwrap();
+    c.add_unit("ok", CLAIM).unwrap();
+    for id in ["bad", "ok"] {
+        c.add_evidence(id, CLIENT).unwrap();
+    }
+    c.limits.resolver_bytes = CLIENT.len() - 1;
+    let check = |source: &[u8]| c.check_with_packages(source, |_, _| panic!("premature import"));
+    check(b"42").unwrap();
+    assert_eq!(check(b".bad").unwrap_err().kind, ErrorKind::Invalid);
+    let error = check(b".ok").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert_eq!(error.unit.as_deref(), Some("ok (evidence)"));
+}
+
+#[test]
 fn claim_resolution_and_proof_imports_share_the_input_budget() {
     let mut compiler = Compiler::new();
     let exact = b"row".len() + CLAIM.len() + LIBRARY.len();

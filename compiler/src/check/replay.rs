@@ -45,28 +45,9 @@ impl wire::ProfileFamily {
     }
 }
 
-pub(crate) fn check_package(
-    compiler: &Compiler,
-    bytes: &[u8],
-    expected: &[u8],
-    entry_id: Option<&str>,
-    mut resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
-    provider: &mut crate::PackageProvider<'_>,
-) -> Result<Checked> {
-    if bytes.len() > compiler.limits.source_bytes {
-        return Err(Diagnostic::limit("package byte limit exceeded"));
-    }
-    let mut kernel = Kernel::new(compiler.limits)?;
-    let mut checker = Checker::new(compiler, &mut kernel);
-    checker.inputs.provider = Some(&mut resolve);
-    let wanted = checker.entry(expected, entry_id)?;
-    checker.inputs.provider = None;
-    let result = checker.verify_package(wanted, expected.len(), entry_id, bytes, Some(provider))?;
-    Ok(Checked {
-        kernel,
-        result,
-        limits: compiler.limits,
-    })
+pub(super) enum Role<'a> {
+    Request(Option<&'a str>),
+    Unit(&'a str),
 }
 
 impl Checker<'_> {
@@ -74,19 +55,21 @@ impl Checker<'_> {
         &mut self,
         claim: Item,
         len: usize,
-        id: Option<&str>,
+        role: Role<'_>,
         bytes: &[u8],
-        imports: Option<&mut crate::PackageProvider<'_>>,
     ) -> Result<Item> {
+        let id = match role {
+            Role::Request(id) => id,
+            Role::Unit(id) => Some(id),
+        };
         if !matches!(self.kernel.get(claim.ty), Node::Sort(_)) {
             return Err(Diagnostic {
                 unit: id.map(Into::into),
                 ..Diagnostic::new(0..len, "the requested claim must be a type")
             });
         }
-        let companion = imports.is_none();
-        let verify = || {
-            if companion {
+        let mut verify = || {
+            if let Role::Unit(_) = role {
                 if bytes.len() > self.compiler.limits.source_bytes {
                     return Err(Diagnostic::limit("package byte limit exceeded"));
                 }
@@ -96,12 +79,16 @@ impl Checker<'_> {
                     .checked_sub(bytes.len())
                     .ok_or_else(|| Diagnostic::limit("resolver input byte limit exceeded"))?;
             }
-            Replay::new(self).package(bytes, claim.value, imports)
+            // A package can only name its dependencies by digest.
+            let source = self.inputs.provider.take();
+            let result = Replay::new(self).package(bytes, claim.value);
+            self.inputs.provider = source;
+            result
         };
         verify().map_err(|e| Diagnostic {
-            unit: Some(match (companion, id) {
-                (true, Some(id)) => format!("{id} (evidence)"),
-                _ => "<proof>".into(),
+            unit: Some(match role {
+                Role::Unit(id) => format!("{id} (evidence)"),
+                Role::Request(_) => "<proof>".into(),
             }),
             span: 0..bytes.len(),
             ..e
@@ -165,15 +152,14 @@ impl<'a, 'b> Replay<'a, 'b> {
         }
     }
 
-    fn package(
-        &mut self,
-        bytes: &[u8],
-        wanted: Id,
-        provider: Option<&mut crate::PackageProvider<'_>>,
-    ) -> Result<Item> {
+    fn package(&mut self, bytes: &[u8], wanted: Id) -> Result<Item> {
         let data = wire::parse(
             bytes,
-            provider,
+            self.checker
+                .inputs
+                .imports
+                .as_deref_mut()
+                .unwrap_or(&mut |_, _| Err(ProviderError::Missing)),
             self.checker.kernel,
             self.checker.compiler.limits.source_bytes,
             &mut self.checker.inputs.remaining,

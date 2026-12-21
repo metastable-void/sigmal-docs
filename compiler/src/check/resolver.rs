@@ -9,6 +9,7 @@ type Provider<'a> =
 #[derive(Default)]
 pub(super) struct Inputs<'a> {
     pub(super) provider: Option<&'a mut Provider<'a>>,
+    pub(super) imports: Option<&'a mut crate::PackageProvider<'a>>,
     pub(super) sites: BTreeMap<Id, (Origin, usize)>,
     // Only caller-supplied units have logical IDs. Builtins live in the
     // separate root field map, even if the caller has a row named "std".
@@ -158,7 +159,7 @@ impl Checker<'_> {
             .unit(source, Origin::Unit(id.clone()), depth)
             .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
                 None => Ok(item),
-                Some(bytes) => self.verify_package(item, len, Some(&id), bytes, None),
+                Some(bytes) => self.verify_package(item, len, replay::Role::Unit(&id), bytes),
             });
         self.inputs.path.pop();
         result.map_err(|mut e| {

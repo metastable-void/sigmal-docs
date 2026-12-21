@@ -221,7 +221,9 @@ pub fn run() -> bool {
         }
         return false;
     };
-    if !matches!(command, Request::Replay) && (proof.is_some() || !packages.is_empty()) {
+    if !matches!(command, Request::Replay)
+        && (proof.is_some() || (!packages.is_empty() && evidence.is_empty()))
+    {
         fail("unexpected proof input");
     }
     // Reject unavailable targets and invalid bindings before reading the source.
@@ -291,28 +293,29 @@ pub fn run() -> bool {
         }
         _ => Err(ProviderError::Missing),
     };
+    let mut imports = BTreeMap::new();
+    for package in packages {
+        let (key, item) = package.named();
+        let hash = digest(&key).unwrap_or_else(|error| fail(error));
+        if imports.insert(hash, item).is_some() {
+            fail("duplicate proof package digest");
+        }
+    }
+    let read_package = |hash: &[u8; 32], offer: &mut dyn FnMut(&[u8]) -> ProviderResult| {
+        imports.get(hash).ok_or(ProviderError::Missing)?.send(offer)
+    };
     if matches!(command, Request::Replay) {
         let proof = proof.unwrap_or_else(|| fail("missing boot proof"));
         let bytes = proof.root(limit, "package byte limit exceeded");
-        let mut imports = BTreeMap::new();
-        for package in packages {
-            let (key, item) = package.named();
-            let hash = digest(&key).unwrap_or_else(|error| fail(error));
-            if imports.insert(hash, item).is_some() {
-                fail("duplicate proof package digest");
-            }
-        }
         compiler
-            .replay_resolved(&bytes, &source, None, resolve, |hash, offer| {
-                imports.get(hash).ok_or(ProviderError::Missing)?.send(offer)
-            })
+            .replay_resolved(&bytes, &source, None, resolve, read_package)
             .unwrap_or_else(|error| fail(&error.to_string()));
         write(0x580, b"ok");
         return true;
     }
 
     let unit = compiler
-        .check_with(&source, None, resolve)
+        .check_resolved(&source, None, resolve, read_package)
         .unwrap_or_else(|error| fail(&error.to_string()));
     drop(source);
     if let Some(build) = build {

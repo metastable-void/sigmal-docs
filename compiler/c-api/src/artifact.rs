@@ -61,15 +61,40 @@ pub unsafe extern "C" fn sigmal_build_with_evidence_into(
     delivery: Delivery,
 ) -> i32 {
     unsafe {
-        build_into(
+        sigmal_build_with_packages_into(
             request,
             resolver,
+            evidence,
+            count,
             None,
-            None,
-            Some((evidence, count)),
+            ptr::null_mut(),
             delivery,
         )
     }
+}
+
+/// Supply digest-pinned imports for the evidence of source dependencies.
+///
+/// # Safety
+/// Follow [sigmal_build_with_evidence_into]. The reader and context must
+/// remain valid until return. Follow the offer rules in sigmal.h.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_with_packages_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    evidence: *const super::Evidence,
+    count: usize,
+    read_package: Option<super::ReadPackage>,
+    provider_ctx: *mut c_void,
+    delivery: Delivery,
+) -> i32 {
+    let inputs = super::EvidenceInputs {
+        entries: evidence,
+        count,
+        reader: read_package,
+        ctx: provider_ctx,
+    };
+    unsafe { build_into(request, resolver, None, None, Some(inputs), delivery) }
 }
 
 /// Select scalar functions and byte folds from a checked record, or relink named exports.
@@ -186,7 +211,7 @@ unsafe fn build_into(
     resolver: *const Resolver,
     table: Option<(Bindings, usize)>,
     options: Option<LinkOptions>,
-    evidence: Option<(*const super::Evidence, usize)>,
+    evidence: Option<super::EvidenceInputs>,
     delivery: Delivery,
 ) -> i32 {
     let Delivery {

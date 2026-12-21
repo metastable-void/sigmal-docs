@@ -276,7 +276,7 @@ impl Compiler {
         })
     }
 
-    /// Pair a resolved unit ID with a closed proof package. Its source now
+    /// Pair a resolved unit ID with a proof package. Its source now
     /// specifies the required type. Replay the package on first use in each
     /// request, sharing that request's budgets and kernel. Aliases share a value.
     /// Pass an owned buffer to transfer it or a slice to copy its bytes.
@@ -324,8 +324,25 @@ impl Compiler {
 
     /// Check the entry and all referenced units, including discarded definitions.
     pub fn check(&self, source: &[u8]) -> Result<Checked> {
+        self.check_with_packages(source, |_, _| Err(ProviderError::Missing))
+    }
+
+    /// Check using the unit table. Supply digest-pinned imports of the
+    /// registered evidence on demand, once per digest per package graph.
+    pub fn check_with_packages(
+        &self,
+        source: &[u8],
+        imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
         self.require_claims()?;
-        check::check(self, source, None, |_, _| Err(ProviderError::Missing))
+        check::check(
+            self,
+            source,
+            None,
+            |_, _| Err(ProviderError::Missing),
+            imports,
+            None,
+        )
     }
 
     /// Replay a closed proof package against a caller-supplied Sigmal type.
@@ -336,23 +353,23 @@ impl Compiler {
         self.replay_with(package, expected_type, |_, _| Err(ProviderError::Missing))
     }
 
-    /// Replay the root with its pinned imports. The provider receives a
-    /// digest once per dependency, in first-visit order. The source unit
-    /// table remains available for the independently supplied request.
+    /// Replay the root with its pinned imports. Each unit's evidence and
+    /// the final proof start separate graphs. Each graph requests a digest
+    /// once in first-visit order. The provider must support repeated reads.
     pub fn replay_with(
         &self,
         package: &[u8],
         expected_type: &[u8],
-        mut provider: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        provider: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
         self.require_claims()?;
-        check::replay::check_package(
+        check::check(
             self,
-            package,
             expected_type,
             None,
             |_, _| Err(ProviderError::Missing),
-            &mut provider,
+            provider,
+            Some(package),
         )
     }
 
@@ -366,16 +383,16 @@ impl Compiler {
         expected_type: &[u8],
         entry_id: Option<&str>,
         resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
-        mut imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
         self.require_empty_table()?;
-        check::replay::check_package(
+        check::check(
             self,
-            package,
             expected_type,
             entry_id,
             resolve,
-            &mut imports,
+            imports,
+            Some(package),
         )
     }
 
@@ -389,8 +406,23 @@ impl Compiler {
         entry_id: Option<&str>,
         provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
+        self.check_resolved(source, entry_id, provider, |_, _| {
+            Err(ProviderError::Missing)
+        })
+    }
+
+    /// As in [Self::check_with], with a separate reader for imports of
+    /// [Self::add_evidence] packages. The two callbacks can alternate but
+    /// never overlap. As in [Self::replay_with], pin both stores per request.
+    pub fn check_resolved(
+        &self,
+        source: &[u8],
+        entry_id: Option<&str>,
+        resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
         self.require_empty_table()?;
-        check::check(self, source, entry_id, provider)
+        check::check(self, source, entry_id, resolve, imports, None)
     }
 
     fn require_empty_table(&self) -> Result<()> {

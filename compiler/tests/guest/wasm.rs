@@ -91,6 +91,23 @@ pub extern "C" fn verify() -> u32 {
     assert!(compiler.check(proof).unwrap().into_proof_package().unwrap() == native);
     reader.replay(native, claim).unwrap();
 
+    let claim = include_bytes!("../../../book/src/examples/identity-claim.sigmal");
+    let evidence = include_bytes!("../../../book/src/examples/identity-client.cbor");
+    let library = include_bytes!("../../../book/src/examples/identity-library.cbor");
+    let client = include_bytes!("../../../book/src/examples/imported-identity.sigmal");
+    compiler.add_unit("theorem", claim).unwrap();
+    compiler.add_evidence("theorem", evidence).unwrap();
+    compiler.add_unit("step", client).unwrap();
+    let result = compiler
+        .check_with_packages(b".step 40", |_, offer| offer(library))
+        .unwrap();
+    assert_eq!(result.as_u32(), Some(42));
+    drop(result);
+    assert_eq!(
+        compiler.check(b".step 40").unwrap_err().kind,
+        ErrorKind::InputMissing
+    );
+
     // The target determines the length argument's width.
     compiler
         .add_unit(

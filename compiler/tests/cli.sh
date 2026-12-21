@@ -219,6 +219,26 @@ client=book/src/examples/identity-client.cbor
 library=book/src/examples/identity-library.cbor
 digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18
 "$cli" replay "$tmp/request" --unit "claim=$claim" --package "$digest=$library" < "$client"
+consumer=book/src/examples/imported-identity.sigmal
+"$cli" ir addTwo 1 --unit "theorem=$theorem" < "$consumer" > "$tmp/plain"
+"$cli" ir addTwo 1 --unit "theorem=$claim" --evidence "theorem=$client" \
+    --package "$digest=$library" < "$consumer" > "$tmp/split"
+cmp "$tmp/plain" "$tmp/split"
+printf '.theorem\n' | "$cli" prove --unit "theorem=$claim" --evidence "theorem=$client" \
+    --package "$digest=$library" > "$tmp/closed"
+cmp "$tmp/proof" "$tmp/closed"
+if "$cli" check --unit "theorem=$claim" --evidence "theorem=$client" \
+    < "$consumer" 2> "$tmp/err"; then exit 1; fi
+grep -Fq "missing proof import $digest" "$tmp/err"
+if "$cli" check --package "$digest=$library" < "$consumer" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'requires replay or --evidence' "$tmp/err"
+if "$cli" ir addTwo 1 --unit "theorem=$claim" --evidence "theorem=$client" \
+    --package "$digest=$pack" < "$consumer" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'theorem (evidence)' "$tmp/err"
+grep -Fq 'digest differs' "$tmp/err"
+"$cli" check --unit "theorem=$claim" --evidence "theorem=$client" \
+    --package "$digest=$tmp/no-such-file" < /dev/null
 if "$cli" replay "$claim" < "$client" 2> "$tmp/err"; then exit 1; fi
 grep -Fq "missing proof import $digest" "$tmp/err"
 if "$cli" replay "$claim" --package "$digest=$pack" < "$client" 2> "$tmp/err"; then exit 1; fi

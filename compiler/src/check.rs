@@ -132,11 +132,21 @@ pub(crate) fn check(
     source: &[u8],
     entry_id: Option<&str>,
     mut provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    mut imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    proof: Option<&[u8]>,
 ) -> Result<Checked> {
+    if proof.is_some_and(|p| p.len() > compiler.limits.source_bytes) {
+        return Err(Diagnostic::limit("package byte limit exceeded"));
+    }
     let mut kernel = Kernel::new(compiler.limits)?;
     let mut checker = Checker::new(compiler, &mut kernel);
     checker.inputs.provider = Some(&mut provider);
-    let result = checker.entry(source, entry_id)?;
+    checker.inputs.imports = Some(&mut imports);
+    let mut result = checker.entry(source, entry_id)?;
+    if let Some(bytes) = proof {
+        result =
+            checker.verify_package(result, source.len(), replay::Role::Request(entry_id), bytes)?;
+    }
     Ok(Checked {
         kernel,
         result,

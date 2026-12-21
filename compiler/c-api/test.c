@@ -79,6 +79,13 @@ static sigmal_status provide_package(void *ctx, sigmal_bytes key, sigmal_offer o
     return SIGMAL_OK;
 }
 
+static sigmal_status partial_package(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
+    (void)ctx;
+    (void)key;
+    assert(offer(sink, B("x")) == SIGMAL_OK);
+    return SIGMAL_INPUT_MISSING;
+}
+
 static sigmal_status broken_package(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
     (void)ctx;
     (void)key;
@@ -345,6 +352,36 @@ static void test_evidence(int32_t operation, int32_t target) {
     row.source = B(".machine.U32");
     assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, compare) == SIGMAL_REJECTED);
     assert(obs.offers == 2 && obs.errors == 2 && row.reads == 2);
+    sigmal_artifact_release(direct);
+
+    /* Only the package reader can supply the imported definition. */
+    int reads = 0;
+    request.source = (sigmal_bytes){identity_consumer, sizeof identity_consumer};
+    unit = (sigmal_unit){B("theorem"), {identity_source, sizeof identity_source}};
+    request.units = &unit;
+    request.unit_count = 1;
+    direct = NULL;
+    assert(sigmal_build_into(&request, NULL, NULL, 0, output) == SIGMAL_OK);
+    obs.expected.ptr = sigmal_artifact_view(direct, &obs.expected.len);
+    entry.package = (sigmal_bytes){proof_client, sizeof proof_client};
+    entry.unit_id = unit.name;
+    unit.source = (sigmal_bytes){expected_claim, sizeof expected_claim};
+    assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, compare) == SIGMAL_INPUT_MISSING);
+    assert(sigmal_build_with_packages_into(&request, NULL, &entry, 1, provide_package,
+                                           &reads, compare) == SIGMAL_OK);
+    request.units = NULL;
+    request.unit_count = 0;
+    row = (struct row){SIGMAL_LOOKUP_TEXT, unit.name, unit.source, 0, 0, 0};
+    entry.unit_id = B("test");
+    assert(sigmal_build_with_packages_into(&request, &resolver, &entry, 1, provide_package,
+                                           &reads, compare) == SIGMAL_OK);
+    assert(sigmal_build_with_packages_into(&request, &resolver, &entry, 1, broken_package,
+                                           NULL, compare) == SIGMAL_PROVIDER_FAILED);
+    assert(sigmal_build_with_packages_into(&request, &resolver, &entry, 1, NULL,
+                                           NULL, compare) == SIGMAL_INPUT_MISSING);
+    assert(sigmal_build_with_packages_into(&request, &resolver, &entry, 1, partial_package,
+                                           NULL, compare) == SIGMAL_PROVIDER_FAILED);
+    assert(reads == 2 && row.reads == 4 && obs.offers == 4 && obs.errors == 6);
     sigmal_artifact_release(direct);
     sigmal_artifact_release(proof);
 }
