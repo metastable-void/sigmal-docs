@@ -1,6 +1,14 @@
 :: SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-:: Check the three equations before installing the shortcut for closed inputs.
+:: Check both lookup equations before skipping unused recursive answers.
 S = Nat.S;
+Same = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Same A x x; };
+first = \ (A : $ { 0 }) (k : Nat) (x : A) (xs : Vec A k) ->
+    Same A (lookup A (S k) (Vec.Cons A k x xs) (Fin.First k)) x = Same.Refl A x;
+next = \ (A : $ { 0 }) (k : Nat) (x : A) (xs : Vec A k) (i : Fin k) ->
+    Same A (lookup A (S k) (Vec.Cons A k x xs) (Fin.Next k i)) (lookup A k xs i) =
+    Same.Refl A (lookup A k xs i);
+
+:: Check the three equations for checkIndex on closed inputs.
 Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
 hit = \ (n : Nat) (i : Fin n) -> Index n = Result.Ok (Fin n) BoundsError i;
 miss = \ (n : Nat) -> Index n = Result.Err (Fin n) BoundsError BoundsError.OutOfBounds;

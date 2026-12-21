@@ -82,12 +82,21 @@ impl Kernel {
         Some((owner, slot, brand))
     }
 
-    // Read the bound from First b or from the partial application Next b.
-    fn fin_argument(&self, term: Id, expected: Id) -> Option<Id> {
-        let Node::App(f, arg) = *self.get(term) else {
-            return None;
-        };
-        (self.branded_constructor(f)? == self.branded_constructor(expected)?).then_some(arg)
+    // Read a fixed number of arguments after the hidden brand.
+    pub(super) fn branded_args<const N: usize>(
+        &self,
+        mut term: Id,
+        expected: Id,
+    ) -> Option<[Id; N]> {
+        let mut args = [0; N];
+        for slot in args.iter_mut().rev() {
+            let Node::App(f, arg) = *self.get(term) else {
+                return None;
+            };
+            *slot = arg;
+            term = f;
+        }
+        (self.branded_constructor(term)? == self.branded_constructor(expected)?).then_some(args)
     }
 
     // position b 0 = First b
@@ -95,13 +104,13 @@ impl Kernel {
     // Check the bound too. The special case last k uses k for plus 0 k.
     fn position_base(&self, zero: Id, step: Id) -> Option<(Id, Id)> {
         let profile = self.sequences.as_ref()?;
-        let base = self.fin_argument(zero, profile.first)?;
+        let [base] = self.branded_args(zero, profile.first)?;
         let (k, body) = self.lambda(step)?;
         let (answer, body) = self.lambda(body)?;
         let Node::App(prefix, tail) = *self.get(body) else {
             return None;
         };
-        let bound = self.fin_argument(prefix, profile.next)?;
+        let [bound] = self.branded_args(prefix, profile.next)?;
         let (sum, 1) = self.open_successors(bound) else {
             return None;
         };

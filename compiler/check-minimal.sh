@@ -65,6 +65,33 @@ sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U1
 grep -q 'phi i64' "$image.log-sample.ll"
 grep -q 'call signext i16 %ptr0(ptr %ptr1, i16 zeroext' "$image.log-sample.ll"
 
+# Pick both ends of a 4 KiB packet, once by constructor and once by a checked offset.
+{
+    printf '%s\n' '&{ Vec; Fin; bytes; lookup; checkIndex; } = .std.core;' \
+        '&{ U8; widen; wrapAdd; } = .machine;'
+    printf 'xs : Vec U8 4096 = bytes.toVec b"\\x11%4091s\\x01\\x02\\x04\\x19";\n' ''
+    printf '%s\n' 'first = Fin.First 4095;' \
+        'last = ^ checkIndex 4096 4095 { Ok(i) => i; Err(_) => first; };' \
+        'wrapAdd (widen (lookup U8 _ xs first)) (widen (lookup U8 _ xs last))'
+} > "$image.packet"
+sh compiler/run-guest.sh ir answer 0 < "$image.packet" > "$image.packet.ll"
+grep -Fq 'ret i32 42' "$image.packet.ll"
+sed 's/checkIndex 4096 4095/checkIndex 4096 4096/' "$image.packet" |
+    sh compiler/run-guest.sh ir answer 0 > "$image.past.ll"
+grep -Fq 'ret i32 34' "$image.past.ll"
+# Reading several late offsets must not expand each Fin into thousands of terms.
+{
+    sed '/^last = /,$d' "$image.packet"
+    for n in 4092 4093 4094 4095; do
+        printf 'i%s = ^ checkIndex 4096 %s { Ok(i) => i; Err(_) => first; };\n' "$n" "$n"
+        printf 'b%s = widen (lookup U8 _ xs i%s);\n' "$n" "$n"
+    done
+    printf '%s\n' 'wrapAdd (wrapAdd b4092 b4093) (wrapAdd b4094 b4095)'
+} > "$image.trailer"
+sh compiler/run-guest.sh ir answer 0 < "$image.trailer" > "$image.trailer.ll"
+grep -Fq 'ret i32 32' "$image.trailer.ll"
+echo 'Read both ends and the four-byte trailer of a 4 KiB packet in 16 MiB.'
+
 # Check both sides of a 2^4096 bound at compile time in the 16 MiB guest.
 range=book/src/examples/range-status.sigmal
 sh compiler/run-guest.sh ir rangeStatus 0 < "$range" > "$image.range.ll"

@@ -809,7 +809,15 @@ The last command compiles a function that chooses its input string at runtime. A
 
 The vector length is `bytes.length s` on both paths. The checker uses this expression for the `_` in `list.fromVec`. Writing `3` there would fail on the empty path. The generated function compares the flag with zero and selects 255 or 42. It needs no memory access because the compiler knows both strings.
 
-The compiler can evaluate the two [standard functions](collections.md#converting-a-byte-string-to-a-vector) directly on a compact literal. It recognizes the checked functions by identity. A user function with the same name keeps its own behavior. The tests in `compiler/tests/byte_strings.rs` rewrap the octets to force ordinary reduction and compare both results with independently built vectors for all 256 byte values. The compiler uses the literal’s length as the vector index, so checking the result type takes no second pass over the octets. A separate test converts 4,096 bytes and looks up the first element within the default checking budget.
+The compiler can evaluate the two [standard functions](collections.md#converting-a-byte-string-to-a-vector) directly on a compact literal. It recognizes the checked functions by identity. A user function with the same name keeps its own behavior. The tests in `compiler/tests/byte_strings.rs` rewrap the octets to force ordinary reduction and compare both results with independently built vectors for all 256 byte values. The compiler uses the literal’s length as the vector index, so checking the result type takes no second pass over the octets. A separate test converts 4,096 bytes and reads positions 0, 1 and 4,095 in separate requests, each with a budget of 32,768 terms.
+
+The [16 MiB guest](#booting-the-compiler-without-a-c-runtime) reads both ends of a 4 KiB packet. The first byte is 17 and the last is 25. It selects the first with `Fin.First 4095` and gets the last position from `checkIndex 4096 4095`. The resulting IR returns 42. Requesting position 4,096 instead takes the error branch, which selects the first byte again and gives 34. The trailer contains the bytes 1, 2, 4 and 25. Reading all four in one request gives 32. After running `sh compiler/check-minimal.sh`, repeat both requests with the generated inputs.
+
+```sh
+image=target/minimal/x86_64-unknown-none/release/sigmal-kernel
+sh compiler/run-guest.sh ir answer 0 < "$image.packet"
+sh compiler/run-guest.sh ir answer 0 < "$image.trailer"
+```
 
 ## Reading a terminated C string
 
@@ -896,6 +904,10 @@ The compiler checks [`Fin`, `List` and the three string types](../examples/seque
 A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-natural) selects an element of a vector of length `n`. When the vector is empty, the [lookup function](../examples/vector-lookup.sigmal) receives `i : Fin 0`. Both position constructors require a positive bound, so `^ i {}` covers every possibility.
 
 For a nonempty vector, `First` selects the head. In the `Next(_, prev)` arm, the constructor’s bound matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
+
+The compiler checks both equations before it accelerates a call to the standard `lookup` with all four arguments. For each `Next` it skips one `Cons`. At `First` it returns the head without computing a lookup function for every remaining tail. For a [compact position](#replaying-a-257-bit-position), the compiler reads the offset directly. The [packet example](#reading-a-byte-string-as-a-vector) still builds the full vector and visits the prefix for each lookup. Partial applications and calls with an unknown position or vector prefix use ordinary reduction.
+
+For the 4 KiB packet, keep `lookup U8 _ xs i` together. Binding `read = lookup U8 _ xs;` or defining a function that captures `xs` before it gets `i` can exhaust the guest’s 8 MiB heap. A local alias such as `read = lookup;` preserves the shortcut. A function reconstructed from a proof package can have a different identity and use ordinary reduction even when its body is identical.
 
 ```sh
 target/release/sigmalc check < book/src/examples/vector-lookup-proof.sigmal

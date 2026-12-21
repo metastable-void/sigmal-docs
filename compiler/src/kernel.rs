@@ -1056,6 +1056,13 @@ impl Kernel {
     // A closed argument can select a branch that skips work on earlier inputs.
     // FAILED(2026-12-17): Substituting the final open argument with the rest -> the countdown grew from 72 branches to 210. Now: apply the open suffix separately to share continuations.
     pub fn apply_arguments(&mut self, f: Id, args: &[Id], depth: usize) -> Result<Id> {
+        if let [_, _, xs, i] = *args
+            && let Some(profile) = self.indices
+            && profile.lookup == f
+            && let Some(element) = profile.vector_element(self, xs, i, depth)?
+        {
+            return Ok(element);
+        }
         let mut body = f;
         let mut count = 0;
         for (i, &arg) in args.iter().enumerate() {

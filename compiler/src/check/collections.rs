@@ -149,13 +149,16 @@ impl Checker<'_> {
         for key in ["Scalar", "Holds", "validScalar"].map(Symbol::from) {
             fields.push((key.clone(), self.field(types, &key)?));
         }
-        // Check the open equations using ordinary reduction. The resulting
-        // functions wrap a position or error in this profile's Result type.
+        // Neither accelerated operation may discharge its own equations.
+        debug_assert!(self.kernel.indices.is_none());
         let equations = parser::parse(include_str!("index.sigmal"))?;
         let index = self.term(&equations, &mut exports, None, 0)?;
         let vector = exports.names[&Symbol::from("Vec")];
+        let cons = self.field(vector, &"Cons".into())?;
         self.kernel.indices = Some(IndexProfile {
             vector,
+            cons: cons.value,
+            lookup: exports.names[&Symbol::from("lookup")].value,
             option: exports.names[&Symbol::from("Option")],
             result: exports.names[&Symbol::from("Result")],
             error: exports.names[&Symbol::from("BoundsError")],
@@ -168,7 +171,6 @@ impl Checker<'_> {
         let length = self.field(bytes, &"length".into())?;
         let convert = self.field(bytes, &"toVec".into())?;
         let nil = self.field(vector, &"Nil".into())?;
-        let cons = self.field(vector, &"Cons".into())?;
         let nil = self.kernel.apply(nil.value, U8, 0)?;
         let cons = self.kernel.apply(cons.value, U8, 0)?;
         let family = self.kernel.apply(vector.value, U8, 0)?;

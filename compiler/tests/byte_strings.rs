@@ -195,6 +195,44 @@ fn a_runtime_byte_string_can_change_length() {
 }
 
 #[test]
+fn each_position_agrees_with_the_partially_applied_lookup() {
+    let c = Compiler::new();
+    let vector = format!(
+        r#"{PRE}
+        xs = bytes.toVec b"\x11\0\xff\x19";
+        read = lookup U8 4 xs;
+        Eq = \ (x : U8) (y : U8) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};"#
+    );
+    for (i, want) in [17, 0, 255, 25].into_iter().enumerate() {
+        let src = format!(
+            r"{vector}
+            first = Fin.First 3;
+            i = ^ .std.core.checkIndex 4 {i} {{ Ok(j) => j; Err(_) => first; }};
+            p : Eq (lookup U8 _ xs i) (read i) = Eq.Refl (read i);
+            lookup U8 _ xs i"
+        );
+        assert_eq!(c.check(src.as_bytes()).unwrap().as_u8(), Some(want));
+    }
+    let mixed = format!(
+        r"{vector}
+        i = ^ .std.core.checkIndex 3 1 {{ Ok(j) => j; Err(_) => Fin.First 2; }};
+        lookup U8 _ xs (Fin.Next 3 i)"
+    );
+    assert_eq!(c.check(mixed.as_bytes()).unwrap().as_u8(), Some(255));
+}
+
+#[test]
+fn a_local_lookup_keeps_its_own_equations() {
+    let src = br#"
+        &{ Vec; bytes; Fin; } = .std.core;
+        U8 = .machine.U8;
+        lookup = \ (_ : $ { 0 }) (_ : .std.core.Nat) (_ : Vec U8 1) (_ : Fin 1) -> U8 = 7;
+        lookup U8 1 (bytes.toVec b"*") (Fin.First 0)
+    "#;
+    assert_eq!(Compiler::new().check(src).unwrap().as_u8(), Some(7));
+}
+
+#[test]
 fn a_long_literal_uses_the_existing_budget() {
     let mut c = Compiler::new();
     let literal: String = (0..=255).rev().map(|b| format!("\\x{b:02x}")).collect();
@@ -202,7 +240,16 @@ fn a_long_literal_uses_the_existing_budget() {
         r#"{PRE} xs : Vec U8 4096 = bytes.toVec b"{}"; lookup U8 _ xs (Fin.First 4095)"#,
         literal.repeat(16)
     );
+    // Enough for the vector, but not a recursive answer for every unused tail.
+    c.limits.nodes = 32_768;
     assert_eq!(c.check(src.as_bytes()).unwrap().as_u8(), Some(255));
+    let second = src.replace("Fin.First 4095", "Fin.Next 4095 (Fin.First 4094)");
+    assert_eq!(c.check(second.as_bytes()).unwrap().as_u8(), Some(254));
+    let last = src.replace(
+        "lookup U8 _ xs (Fin.First 4095)",
+        "read = lookup; i = ^ .std.core.checkIndex 4096 4095 { Ok(j) => j; Err(_) => Fin.First 4095; }; read U8 _ xs i",
+    );
+    assert_eq!(c.check(last.as_bytes()).unwrap().as_u8(), Some(0));
     c.limits.nodes = 16_384;
     let err = c.check(src.as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Limit);

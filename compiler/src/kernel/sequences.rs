@@ -38,10 +38,12 @@ impl SequenceProfile {
     }
 }
 
-// Only the checked checkIndex definition can take this shortcut.
+// Only the checked lookup and checkIndex definitions can take these shortcuts.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct IndexProfile {
     pub vector: Item,
+    pub cons: Id,
+    pub lookup: Id,
     pub option: Item,
     pub result: Item,
     pub error: Item,
@@ -52,6 +54,52 @@ pub(crate) struct IndexProfile {
 }
 
 impl IndexProfile {
+    // Count explicit Next constructors and read any compact suffix in place.
+    // Expanding each position would allocate a fresh chain on every lookup.
+    pub(super) fn vector_element(
+        self,
+        k: &mut Kernel,
+        mut xs: Id,
+        mut i: Id,
+        depth: usize,
+    ) -> Result<Option<Id>> {
+        let profile = k.sequence_profile()?;
+        let (first, next) = (profile.first, profile.next);
+        let mut offset = 0u128;
+        loop {
+            k.step(depth)?;
+            if let Node::Position { index, .. } = *k.get(i) {
+                let Node::Natural(Nat::Small(n)) = *k.get(index) else {
+                    return Ok(None);
+                };
+                let Some(skip) = offset.checked_add(n) else {
+                    return Ok(None);
+                };
+                offset = skip;
+                break;
+            }
+            if k.branded_args::<1>(i, first).is_some() {
+                break;
+            }
+            let Some([_, previous]) = k.branded_args(i, next) else {
+                return Ok(None);
+            };
+            i = previous;
+            offset += 1;
+        }
+        loop {
+            k.step(depth)?;
+            let Some([_, _, x, tail]) = k.branded_args(xs, self.cons) else {
+                return Ok(None);
+            };
+            if offset == 0 {
+                return Ok(Some(x));
+            }
+            xs = tail;
+            offset -= 1;
+        }
+    }
+
     pub(crate) fn arguments(self, k: &Kernel, term: Id) -> Option<(Id, Option<Id>)> {
         match *k.get(term) {
             Node::App(f, n) if f == self.check.value => Some((n, None)),
