@@ -6,6 +6,17 @@ cli=${1:?usage: cli.sh PATH_TO_SIGMALC}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
+src=book/src/examples
+"$cli" prove < "$src/twice.sigmal" > "$tmp/twice.cbor"
+"$cli" ir addTwo 1 --evidence "twice=$tmp/twice.cbor" --unit "twice=$src/twice-claim.sigmal" \
+    < "$src/twice-client.sigmal" > "$tmp/import"
+"$cli" ir addTwo 1 < "$src/add-two.sigmal" > "$tmp/direct"
+cmp "$tmp/import" "$tmp/direct"
+if "$cli" check --unit "twice=$src/identity-claim.sigmal" --evidence "twice=$tmp/twice.cbor" \
+    < "$src/twice-client.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'twice (evidence):0..' "$tmp/err"
+
 api=book/src/examples/arithmetic-exports.sigmal
 "$cli" ir --export answer=0 --export add=2 --export 'echo=I8->I8' < "$api" > "$tmp/fields"
 test "$(grep -c '^define ' "$tmp/fields")" -eq 3

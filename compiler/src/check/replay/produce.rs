@@ -29,15 +29,13 @@ pub(crate) fn produce(unit: Checked) -> Result<Vec<u8>> {
     };
     let mut checker = Checker::new(&compiler, &mut kernel);
     let mut reader = Replay::new(&mut checker);
-    let proof = reader
-        .package(&bytes, result.ty, &mut |_, _| Err(ProviderError::Missing))
-        .map_err(|e| {
-            if e.kind == crate::ErrorKind::Invalid {
-                Diagnostic::unsupported(format!("cannot replay the exported proof: {}", e.message))
-            } else {
-                e
-            }
-        })?;
+    let proof = reader.package(&bytes, result.ty, None).map_err(|e| {
+        if e.kind == crate::ErrorKind::Invalid {
+            Diagnostic::unsupported(format!("cannot replay the exported proof: {}", e.message))
+        } else {
+            e
+        }
+    })?;
     if !kernel.equal(proof.value, result.value, 0)? {
         return Err(Diagnostic::unsupported(
             "the exported proof changed the checked value",

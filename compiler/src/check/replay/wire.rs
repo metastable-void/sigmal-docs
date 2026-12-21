@@ -31,7 +31,7 @@ impl From<LinkError> for Diagnostic {
 
 pub(super) fn parse(
     bytes: &[u8],
-    provider: &mut PackageProvider<'_>,
+    provider: Option<&mut PackageProvider<'_>>,
     kernel: &mut Kernel,
     source_bytes: usize,
     remaining: &mut usize,
@@ -48,6 +48,9 @@ pub(super) fn parse(
             import_terms: Vec::new(),
         });
     }
+    let provider = provider.ok_or_else(|| {
+        Diagnostic::unsupported("unit evidence must be a closed package without imports")
+    })?;
     join(bytes, input, |hash| {
         let chunked = resolver::collect(
             remaining,

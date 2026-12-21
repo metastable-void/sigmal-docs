@@ -500,6 +500,8 @@ The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bit
 
 ## A portable proof package
 
+A [source client](running-compiler.md#importing-a-checked-function) can import a function from a package. The consumer supplies the expected type independently. Replay checks the package’s own judgment and compares its type with the requested one before the client applies the function. Keep the dependency’s role, claim source and exact package in the [build snapshot](compilation.md#comparing-build-inputs). Two functions can have the same type and produce different answers.
+
 A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. Its reader reconstructs the [core inputs](core/index.md#from-source-or-a-package) before replay. It names the kernel profile and carries no source text, names of binders, or host code. Ownership and usage contracts travel separately. The consumer checks the terms under the named profile.
 
 Two packages can establish the same claim and have different digests. For example, the [reference compiler](running-compiler.md#exporting-a-proof-from-source) reduces `identity Unary Unary.Zero` to `Unary.Zero` before writing the claim. The [fixture](../examples/closed-identity.cbor) preserves the call. Replaying the reduced proof checks the result. To check the definition of `identity` itself, read the source or replay a package that includes the definition and its body.
@@ -989,6 +991,8 @@ fromFacts
 The producer writes the record type in form 7 and the projection in form 9. The consumer names the imported function in form 16 and supplies a record literal in form 8. The [Rust reader](../examples/proof-records.rs) links the two packages, checks scopes and assigns one slot per distinct tagged key across the joined terms. In the package, a field type sees the earlier fields. Each initializer sees only the enclosing scope. The elaborator has already translated [references to earlier initializers](core/syntax.md#scope-of-record-initializers) into local bindings.
 
 The [replay script](../examples/check-identity-source.sh) requires the expected `Unary` and `Same` declarations. It sends the declared type, the lambda annotations, the selected key, the arguments and the claim to the [projection check](core/kernel-records.md#checking-a-function-that-projects-one-field). No host implementation runs.
+
+The [reference compiler](running-compiler.md#importing-a-checked-function) can import `fromFacts` as a closed value and check a source client. The test in `compiler/tests/evidence.rs` passes reflexivity at zero, exports the result and replays it in a fresh compiler. It also substitutes the successor of zero for the argument. The unchanged field initializer then fails at the call.
 
 | Input | Outcome |
 | --- | --- |

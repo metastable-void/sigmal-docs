@@ -15,7 +15,10 @@ fn verify(source: &str, name: &str, expected: Item) -> sigmal::Checked {
     assert_eq!(proof, bytes(&expected), "{source}");
     let checked = Compiler::new().replay(&proof, claim.as_bytes()).unwrap();
     assert_eq!(checked.into_proof_package().unwrap(), proof);
-    Compiler::new().replay(&proof, claim.as_bytes()).unwrap()
+    let mut consumer = Compiler::new();
+    consumer.add_unit("value", claim.as_bytes()).unwrap();
+    consumer.add_evidence("value", proof).unwrap();
+    consumer.check(b".value").unwrap()
 }
 
 #[test]

@@ -30,6 +30,9 @@ write_fixture() {
     printf "};\n"
 }
 {
+    write_fixture twice_source book/src/examples/twice.sigmal
+    write_fixture twice_claim book/src/examples/twice-claim.sigmal
+    write_fixture twice_client book/src/examples/twice-client.sigmal
     write_fixture access_source book/src/examples/byte-access.sigmal
     write_fixture identity_source "$fixture"
     write_fixture invalid_identity_source "$work/invalid.sigmal"

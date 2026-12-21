@@ -310,6 +310,45 @@ static void test_delivery_selection(void) {
     sigmal_artifact_release(slot);
 }
 
+static void test_evidence(int32_t operation, int32_t target) {
+    struct observed obs = {0};
+    sigmal_artifact *proof = NULL, *direct = NULL;
+    sigmal_delivery output = {&proof, NULL, report, &obs};
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){twice_source, sizeof twice_source};
+    request.operation = SIGMAL_PROVE;
+    assert(sigmal_build_with_evidence_into(&request, NULL, NULL, 0, output) == SIGMAL_OK);
+    sigmal_evidence entry = {B("twice"), {0}};
+    entry.package.ptr = sigmal_artifact_view(proof, &entry.package.len);
+
+    sigmal_unit unit = {B("twice"), request.source};
+    request.source = (sigmal_bytes){twice_client, sizeof twice_client};
+    request.units = &unit;
+    request.unit_count = 1;
+    request.operation = operation;
+    request.target = target;
+    request.export_name = B("addTwo");
+    request.arity = 1;
+    output.out = &direct;
+    assert(sigmal_build_into(&request, NULL, NULL, 0, output) == SIGMAL_OK);
+    obs.expected.ptr = sigmal_artifact_view(direct, &obs.expected.len);
+    unit.source = (sigmal_bytes){twice_claim, sizeof twice_claim};
+    sigmal_delivery compare = {NULL, accept_artifact, report, &obs};
+    assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, compare) == SIGMAL_OK);
+    assert(sigmal_build_with_evidence_into(&request, NULL, NULL, 1, compare) == SIGMAL_REQUEST_FAILED);
+    request.units = NULL;
+    request.unit_count = 0;
+    struct row row = {SIGMAL_LOOKUP_TEXT, unit.name, unit.source, 0, 0, 0};
+    sigmal_resolver resolver = {B("client"), lookup, &row};
+    entry.unit_id = B("test");
+    assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, compare) == SIGMAL_OK);
+    row.source = B(".machine.U32");
+    assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, compare) == SIGMAL_REJECTED);
+    assert(obs.offers == 2 && obs.errors == 2 && row.reads == 2);
+    sigmal_artifact_release(direct);
+    sigmal_artifact_release(proof);
+}
+
 static void test_bound_exports(int32_t operation, int32_t target) {
     sigmal_request request = {0};
     request.operation = operation;
@@ -380,6 +419,7 @@ static void test_bound_exports(int32_t operation, int32_t target) {
 }
 
 static void test_exports(int32_t operation, int32_t target) {
+    test_evidence(operation, target);
     test_bound_exports(operation, target);
     sigmal_request request = {0};
     request.operation = operation;

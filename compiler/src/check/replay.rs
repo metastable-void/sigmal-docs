@@ -61,25 +61,52 @@ pub(crate) fn check_package(
     checker.inputs.provider = Some(&mut resolve);
     let wanted = checker.entry(expected, entry_id)?;
     checker.inputs.provider = None;
-    if !matches!(checker.kernel.get(wanted.ty), Node::Sort(_)) {
-        return Err(Diagnostic {
-            unit: entry_id.map(Into::into),
-            ..Diagnostic::new(0..expected.len(), "the requested claim must be a type")
-        });
-    }
-    let mut reader = Replay::new(&mut checker);
-    let result = reader
-        .package(bytes, wanted.value, provider)
-        .map_err(|e| Diagnostic {
-            unit: Some("<proof>".into()),
-            span: 0..bytes.len(),
-            ..e
-        })?;
+    let result = checker.verify_package(wanted, expected.len(), entry_id, bytes, Some(provider))?;
     Ok(Checked {
         kernel,
         result,
         limits: compiler.limits,
     })
+}
+
+impl Checker<'_> {
+    pub(super) fn verify_package(
+        &mut self,
+        claim: Item,
+        len: usize,
+        id: Option<&str>,
+        bytes: &[u8],
+        imports: Option<&mut crate::PackageProvider<'_>>,
+    ) -> Result<Item> {
+        if !matches!(self.kernel.get(claim.ty), Node::Sort(_)) {
+            return Err(Diagnostic {
+                unit: id.map(Into::into),
+                ..Diagnostic::new(0..len, "the requested claim must be a type")
+            });
+        }
+        let companion = imports.is_none();
+        let verify = || {
+            if companion {
+                if bytes.len() > self.compiler.limits.source_bytes {
+                    return Err(Diagnostic::limit("package byte limit exceeded"));
+                }
+                self.inputs.remaining = self
+                    .inputs
+                    .remaining
+                    .checked_sub(bytes.len())
+                    .ok_or_else(|| Diagnostic::limit("resolver input byte limit exceeded"))?;
+            }
+            Replay::new(self).package(bytes, claim.value, imports)
+        };
+        verify().map_err(|e| Diagnostic {
+            unit: Some(match (companion, id) {
+                (true, Some(id)) => format!("{id} (evidence)"),
+                _ => "<proof>".into(),
+            }),
+            span: 0..bytes.len(),
+            ..e
+        })
+    }
 }
 
 struct Replay<'a, 'b> {
@@ -142,7 +169,7 @@ impl<'a, 'b> Replay<'a, 'b> {
         &mut self,
         bytes: &[u8],
         wanted: Id,
-        provider: &mut crate::PackageProvider<'_>,
+        provider: Option<&mut crate::PackageProvider<'_>>,
     ) -> Result<Item> {
         let data = wire::parse(
             bytes,
@@ -167,6 +194,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             self.definitions.clear();
             self.judgment(&package)?;
         }
+        // Keep the package's shared family declarations when exporting it again.
         Ok(proof)
     }
 

@@ -40,6 +40,42 @@ printf '$ { 0 }' > "$work/wrong"
 reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/proof"
 reject 'truncated input' replay "$identity_claim" "$kernel" < /dev/null
 
+# The next boot gets only the caller's claim and the previous boot's package.
+sh compiler/run-guest.sh prove "$kernel" < "$examples/twice.sigmal" > "$work/twice"
+sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "twice=$examples/twice-claim.sigmal" \
+    --evidence "twice=$work/twice" < "$examples/twice-client.sigmal" > "$work/from-proof"
+sh compiler/run-guest.sh ir addTwo 1 "$kernel" < "$examples/add-two.sigmal" > "$work/direct"
+cmp "$work/direct" "$work/from-proof"
+reject 'proof claim differs' ir addTwo 1 "$kernel" --unit "twice=$work/wrong" \
+    --evidence "twice=$work/twice" < "$examples/twice-client.sigmal"
+echo 'A new guest imported twice, reproduced addTwo and rejected a different claim.'
+
+# Replay at the last source block depth. The CBOR body applies the identity
+# on $ { 1 } repeatedly to $ { 0 }. One more application exceeds depth 80.
+printf '$ { 1 }' > "$work/type"
+client=.t
+i=0
+while [ "$i" -lt 29 ]; do client="{ $client }"; i=$((i + 1)); done
+printf '%s\n' "$client" > "$work/deep-client"
+for depth in 79 80; do
+    {
+        printf '\210\154sigmal-proof\001\145first\200\200\200\202\002\001'
+        i=0
+        while [ "$i" -lt "$depth" ]; do
+            printf '\203\005\203\004\202\002\001\202\000\000'
+            i=$((i + 1))
+        done
+        printf '\202\002\000'
+    } > "$work/deep"
+    if [ "$depth" = 79 ]; then
+        sh compiler/run-guest.sh check "$kernel" --unit "t=$work/type" \
+            --evidence "t=$work/deep" < "$work/deep-client"
+    else
+        reject 'normalization depth limit' check "$kernel" --unit "t=$work/type" \
+            --evidence "t=$work/deep" < "$work/deep-client"
+    fi
+done
+
 # The profile supplies the same nominal Nat on both boots. A structural
 # copy with the same two constructors cannot stand in for the claim.
 sh compiler/run-guest.sh prove "$kernel" < "$examples/zero-left.sigmal" > "$work/zero"

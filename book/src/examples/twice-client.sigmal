@@ -1,0 +1,2 @@
+&{ U32; wrapAdd; } = .machine;
+.twice 0 U32 (wrapAdd 1)

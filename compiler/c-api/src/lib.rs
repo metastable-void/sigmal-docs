@@ -26,6 +26,11 @@ pub struct Unit {
     source: Bytes,
 }
 #[repr(C)]
+pub struct Evidence {
+    unit_id: Bytes,
+    package: Bytes,
+}
+#[repr(C)]
 pub struct Object {
     key: Bytes,
     contents: *const Bytes,
@@ -401,6 +406,7 @@ unsafe fn run(
     bindings: Option<(Bindings, usize)>,
     resolver: Option<*const Resolver>,
     options: Option<artifact::LinkOptions>,
+    evidence: Option<(*const Evidence, usize)>,
 ) -> Result<Artifact, Failure> {
     let Request {
         source,
@@ -461,7 +467,13 @@ unsafe fn run(
             ));
         }
     }
-    if operation == 4 && (import_u32.len != 0 || arity != 0 || unit_count != 0 || source.len != 0) {
+    if operation == 4
+        && (import_u32.len != 0
+            || arity != 0
+            || unit_count != 0
+            || source.len != 0
+            || evidence.is_some())
+    {
         return Err(invalid(
             "linking saved objects takes no source, import or arity",
         ));
@@ -672,7 +684,14 @@ unsafe fn run(
     let _ = (objects, options);
 
     let source = unsafe { read(source) }.map_err(invalid)?;
-    let compiler = unsafe { with_units(units, unit_count)? };
+    let mut compiler = unsafe { with_units(units, unit_count)? };
+    if let Some((entries, n)) = evidence {
+        for entry in unsafe { table(entries, n)? } {
+            let id = unsafe { text(entry.unit_id)? };
+            let data = unsafe { read(entry.package) }.map_err(invalid)?;
+            compiler.add_evidence(id, data).map_err(diag)?;
+        }
+    }
     let checked = match provider {
         None => compiler.check(source),
         Some((entry, lookup, ctx)) => compiler.check_with(source, entry, |query, offer| unsafe {
@@ -888,7 +907,7 @@ unsafe fn build(
     let Some(receiver) = receiver else { return 5 };
     unsafe {
         execute(request, receiver, ctx, |request| {
-            let output = run(request, bindings, resolver, None)?;
+            let output = run(request, bindings, resolver, None, None)?;
             receiver(
                 ctx,
                 0,

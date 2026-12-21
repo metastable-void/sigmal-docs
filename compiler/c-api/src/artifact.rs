@@ -44,7 +44,32 @@ pub unsafe extern "C" fn sigmal_build_into(
     delivery: Delivery,
 ) -> i32 {
     let table = (count != 0).then_some((Bindings::Operations(bindings), count));
-    unsafe { build_into(request, resolver, table, None, delivery) }
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
+}
+
+/// Resolve checked values by their logical unit IDs.
+///
+/// # Safety
+/// Follow [sigmal_build_into]. Keep the table, IDs and packages readable
+/// and unchanged through return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_with_evidence_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    evidence: *const super::Evidence,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    unsafe {
+        build_into(
+            request,
+            resolver,
+            None,
+            None,
+            Some((evidence, count)),
+            delivery,
+        )
+    }
 }
 
 /// Select scalar functions and byte folds from a checked record, or relink named exports.
@@ -61,7 +86,7 @@ pub unsafe extern "C" fn sigmal_build_exports_into(
     delivery: Delivery,
 ) -> i32 {
     let table = Some((Bindings::Exports(fields), count));
-    unsafe { build_into(request, resolver, table, None, delivery) }
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
 /// Bind each selected field to its own operation record.
@@ -78,7 +103,7 @@ pub unsafe extern "C" fn sigmal_build_bound_exports_into(
     delivery: Delivery,
 ) -> i32 {
     let table = Some((Bindings::BoundExports(fields), count));
-    unsafe { build_into(request, resolver, table, None, delivery) }
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
 /// Bind a continuation-based entry with explicit scalar signatures.
@@ -96,7 +121,7 @@ pub unsafe extern "C" fn sigmal_build_typed_into(
     delivery: Delivery,
 ) -> i32 {
     let table = Some((Bindings::Typed(signature, bindings), count));
-    unsafe { build_into(request, resolver, table, None, delivery) }
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
 /// Build a pure entry with explicit scalar argument and result types.
@@ -112,7 +137,7 @@ pub unsafe extern "C" fn sigmal_build_scalars_into(
     delivery: Delivery,
 ) -> i32 {
     let table = Some((Bindings::Scalars(signature.ptr), signature.len));
-    unsafe { build_into(request, resolver, table, None, delivery) }
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
 type ReadObject =
@@ -153,7 +178,7 @@ pub unsafe extern "C" fn sigmal_link_into(
             options.binding_count,
         ))
     };
-    unsafe { build_into(request, resolver, table, Some(options), delivery) }
+    unsafe { build_into(request, resolver, table, Some(options), None, delivery) }
 }
 
 unsafe fn build_into(
@@ -161,6 +186,7 @@ unsafe fn build_into(
     resolver: *const Resolver,
     table: Option<(Bindings, usize)>,
     options: Option<LinkOptions>,
+    evidence: Option<(*const super::Evidence, usize)>,
     delivery: Delivery,
 ) -> i32 {
     let Delivery {
@@ -193,7 +219,7 @@ unsafe fn build_into(
             _ => return Err(invalid("select exactly one artifact destination")),
         };
         let inputs = (!resolver.is_null()).then_some(resolver);
-        let output = unsafe { run(request, table, inputs, options)? };
+        let output = unsafe { run(request, table, inputs, options, evidence)? };
         if let Some(mut handle) = owner {
             *handle = output;
             unsafe { out.write(Box::into_raw(handle)) };

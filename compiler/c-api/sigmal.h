@@ -247,6 +247,22 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
                                 const sigmal_binding *bindings, size_t count,
                                 sigmal_delivery delivery);
 
+/* As for sigmal_build_into, with closed packages for selected dependencies.
+   Each unit_id names the source of the expected type in the unit table or
+   the logical ID returned by the resolver. Leave the entry ID out. Each
+   such unit evaluates to the value checked against that type. Keep the
+   table and both byte ranges readable and unchanged through return.
+   Use 1 to 4096 UTF-8 bytes per ID. Package diagnostics append " (evidence)"
+   to the ID. Treat the result as a display label and use the supplied length.
+   This call takes no operation table or custom scalar signatures and
+   requires source. Replay checks the requested type. Pin the package bytes
+   to specify which implementation the caller is using. */
+typedef struct { sigmal_bytes unit_id, package; } sigmal_evidence;
+sigmal_status sigmal_build_with_evidence_into(const sigmal_request *request,
+                                              const sigmal_resolver *resolver,
+                                              const sigmal_evidence *evidence,
+                                              size_t count, sigmal_delivery delivery);
+
 /* For a pure scalar entry, pass arity + 1 bytes. Each byte is one tag
    below, in argument order followed by the result. Use SIGMAL_IR,
    SIGMAL_OBJECT or SIGMAL_LINK and leave import_u32 empty. The resolver,

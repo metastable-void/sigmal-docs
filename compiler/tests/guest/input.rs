@@ -78,6 +78,7 @@ impl Item {
             .unwrap_or_else(|_| fail("cannot allocate boot input"));
         bytes.resize(self.size, 0);
         select(self.selector);
+        read(&mut [0; LIMIT + 1][..self.skip]);
         read(&mut bytes);
         bytes
     }
@@ -159,6 +160,7 @@ pub fn run() -> bool {
     let mut proof = None;
     let mut packages = Vec::new();
     let mut units = Vec::new();
+    let mut evidence = Vec::new();
     let mut objects = BTreeMap::new();
     for _ in 0..entries {
         let mut entry = [0; 64];
@@ -190,6 +192,8 @@ pub fn run() -> bool {
                     }
                 } else if name.starts_with(b"unit/") {
                     units.push(item);
+                } else if name.starts_with(b"evidence/") {
+                    evidence.push(item);
                 } else if name.starts_with(b"package/") {
                     packages.push(item);
                 } else if let Some(slot) = name.strip_prefix(b"object/") {
@@ -211,6 +215,7 @@ pub fn run() -> bool {
             || !packages.is_empty()
             || !objects.is_empty()
             || !units.is_empty()
+            || !evidence.is_empty()
         {
             fail("missing boot entry");
         }
@@ -242,7 +247,7 @@ pub fn run() -> bool {
         _ => None,
     };
     if let Some(build) = build.as_ref().filter(|b| b.objects_only()) {
-        if entry.size != 0 || !units.is_empty() {
+        if entry.size != 0 || !units.is_empty() || !evidence.is_empty() {
             fail("a saved link takes no source units");
         }
         let inputs: Vec<_> = objects.into_values().map(Item::named).collect();
@@ -262,8 +267,17 @@ pub fn run() -> bool {
             fail("duplicate resolver key");
         }
     }
-    let compiler = Compiler::new();
+    let mut compiler = Compiler::new();
     let limit = compiler.limits.source_bytes;
+    for item in evidence {
+        let (id, item) = item.named();
+        if !index.contains_key(&id) {
+            fail("unit evidence requires a claim source");
+        }
+        compiler
+            .add_evidence(&id, item.root(limit, "package byte limit exceeded"))
+            .unwrap_or_else(|error| fail(&error.to_string()));
+    }
     let source = entry.root(limit, "source byte limit exceeded");
     let resolve = |query: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| match query {
         Lookup::Text(key) if index.contains_key(key) => offer(key.as_bytes()),

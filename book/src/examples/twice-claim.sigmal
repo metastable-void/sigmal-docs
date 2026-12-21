@@ -1,0 +1,1 @@
+\ (n : .std.core.Nat) (A : $ { n }) (f : A -> A) (x : A) -> A

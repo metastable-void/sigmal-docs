@@ -14,6 +14,7 @@ usage() {
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         --export NAME=SPEC [kernel] [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]...
         [--unit KEY=PATH]... [--object KEY=PATH]...
+For any source request, pair --evidence ID=PACKAGE with --unit ID=CLAIM to import a checked value.
 Each field SPEC is an arity, a scalar signature or bytes[/ARITY]. Operations apply to the preceding scalar field.
 Use target-specific IR for byte folds.
 For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
@@ -108,7 +109,7 @@ while [ "$left" -gt 0 ]; do
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;
-        --unit) [ "$symbol" != --link-objects ] || usage; kind=unit ;;
+        --unit|--evidence) [ "$symbol" != --link-objects ] || usage; kind=${option#--} ;;
         --object)
             case $format in wasm32|x86_64|x86_64-exe) kind=object ;; *) usage ;; esac ;;
         *) usage ;;

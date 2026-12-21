@@ -258,6 +258,59 @@ The checker first reads the claim’s dependencies through the [source resolver]
 
 Both readers draw from the same `resolver_bytes` limit. For example, if `.claim` selects the three-byte ID `row`, the source occupies 157 bytes and the proof imports a 132-byte library, the readers need 292 bytes. A budget of 291 stops replay. The root package and claim arrive as arguments and each has its own `source_bytes` limit. [Try the two readers in QEMU](#checking-a-proof-across-boots)
 
+## Importing a checked function
+
+A library can supply a value without shipping its source. The producer checks [`twice`](../examples/twice.sigmal), a function that applies its argument twice at any finite universe level.
+
+```sigmal
+{{#include ../examples/twice.sigmal}}
+```
+
+The consumer supplies [the type it expects](../examples/twice-claim.sigmal).
+
+```sigmal
+{{#include ../examples/twice-claim.sigmal}}
+```
+
+The [client](../examples/twice-client.sigmal) specializes the function to 32-bit words. The addition operation comes from the client, so the package can carry the generic function without encoding a machine operation.
+
+```sigmal
+{{#include ../examples/twice-client.sigmal}}
+```
+
+```sh
+src=book/src/examples
+cli=target/release/sigmalc
+"$cli" prove < "$src/twice.sigmal" > twice.cbor
+"$cli" ir addTwo 1 --unit "twice=$src/twice-claim.sigmal" --evidence twice=twice.cbor \
+    < "$src/twice-client.sigmal" > imported.ll
+"$cli" ir addTwo 1 < "$src/add-two.sigmal" > direct.ll
+cmp imported.ll direct.ll
+```
+
+With `--evidence`, the corresponding `--unit` supplies a type. The checker resolves its dependencies, checks the package in the same kernel and compares its claim with the requested type. Only then can the client use the value. A package with a different type fails even if the client discards the result. The diagnostic for a bad claim points into `twice`. For a bad package the range in `twice (evidence)` covers the package bytes.
+
+Replace `f (f x)` in the producer with `f x` and rebuild the package. It still has the requested type. The same client now returns `41` for input `40`. Pin the package bytes to reproduce a build. To require a particular behavior from any provider, ask for a value and a proof of that behavior in the interface.
+
+### Supplying the package from memory
+
+```rust,ignore
+let package = sigmal::Compiler::new().check(producer)?.into_proof_package()?;
+let mut compiler = sigmal::Compiler::new();
+compiler.add_unit("twice", claim)?;
+compiler.add_evidence("twice", package)?;
+let function = compiler.check(client)?;
+let ir = sigmal::Export::new("addTwo", 1).llvm_ir(&function)?;
+```
+
+Pass a `Vec<u8>` to transfer the buffer to `add_evidence` or a slice to copy it. The compiler checks the size at registration and parses the package only when a client uses that unit.
+
+With a [resolver](#reading-source-on-demand), leave the unit table empty, call `add_evidence` with the **resolved unit ID** and supply the claim on `Lookup::Read`. The ID must occupy 1 to 4,096 UTF-8 bytes. Two keys selecting that ID share one replay per request. Pin the key-to-ID mapping together with the claim source and package. A different ID selects a different unit, even if both sources have the same text. The compiler rejects a duplicate package for an ID or a package for the entry itself. With a unit table, every package needs a matching row.
+
+In C, pass an array of `sigmal_evidence` entries to `sigmal_build_with_evidence_into`. Each entry pairs a `unit_id` with `package` bytes. Supply claim sources through the request’s unit table or a resolver. Keep the entries and their buffers live until the call returns. This C entry point accepts the basic request, including a word export or a byte fold. It has no parameters for custom scalar signatures, operation bindings or multiple exports. The [delivery rules](#keeping-or-borrowing-an-artifact) are the same as for `sigmal_build_into`.
+
+Each package must fit in `source_bytes`. The compiler charges its length to `resolver_bytes` on first use. Replay shares the request’s step and node limits. Budget memory for all registered packages, including unused ones. The [checker limits](#what-the-prototype-accepts) do not bound total heap use. This interface accepts closed packages, including those written by `prove`. For a proof that imports definitions by digest, use [standalone replay](#supplying-a-proof-import).
+
 ## Converting copies of standard types
 
 The compiler checks [the natural numbers](../examples/nat-profile.sigmal) and [the Boolean and unit types](../examples/bool-unit-profile.sigmal) from embedded Sigmal source. If you supply the same sources as two new units, each `#@{}` introduces a fresh brand. The [client](../examples/base-profile-client.sigmal) converts one value of each type by matching on its constructors.
@@ -1877,9 +1930,9 @@ For a [local key](compile-units.md#looking-up-a-root-field-with-an-imported-loca
 
 Offer the answer in order. The host can reuse each buffer as soon as `offer` returns. Stop if the compiler refuses a chunk. In Rust, `?` propagates the error. In C, return the nonzero status from `offer`. Only a successful return from the lookup completes the answer. A successful read with no bytes gives the empty unit. Report a confirmed absent key with `ProviderError::Missing` or `SIGMAL_INPUT_MISSING` before offering any bytes. If a lookup fails or a selected unit cannot be read in full, the compiler reports `ProviderFailed` or `SIGMAL_PROVIDER_FAILED` and discards the bytes. [Callback lifetimes](compiler-library.md#how-long-a-callback-can-use-the-bytes)
 
-The default limits allow 1 MiB of source per unit and 16 MiB of IDs and source bytes offered by the resolver per check. A dependency chain can have up to 16 units below the entry. The checker also limits expression depth across units. Rust callers can set `limits.source_bytes` and `limits.resolver_bytes`. The caller supplies the entry source as a complete buffer. Object inputs can also come from a [provider](#reading-objects-on-demand).
+The default limits allow 1 MiB of source per unit and 16 MiB per check for IDs and source bytes offered by the resolver, proof imports and [unit evidence](#importing-a-checked-function) used by the client. A dependency chain can have up to 16 units below the entry. The checker also limits expression depth across units. Rust callers can set `limits.source_bytes` and `limits.resolver_bytes`. The caller supplies the entry source as a complete buffer. Object inputs can also come from a [provider](#reading-objects-on-demand).
 
-The CLI applies the same 1 MiB limit to the entry, each `--unit` source, the claim and the root proof package. It keeps one extra byte to detect overflow. If a pipe delivers 1,048,577 bytes, the CLI can report the error while the writer still has the pipe open. At exactly 1,048,576 bytes it needs the next byte or end-of-file to decide. The CLI reads every named source before checking the entry. A [booted kernel](#supplying-compile-units-at-boot) reads a dependency’s source only when the checker asks for it.
+The CLI applies the same 1 MiB limit to the entry, each `--unit` source, each claim and each proof package. It keeps one extra byte to detect overflow. If a pipe delivers 1,048,577 bytes, the CLI can report the error while the writer still has the pipe open. At exactly 1,048,576 bytes it needs the next byte or end-of-file to decide. The CLI reads every named source and `--evidence` file before checking the entry. It opens a `--package` file only when replay requests its digest. A [booted kernel](#supplying-compile-units-at-boot) reads a dependency’s source only when the checker asks for it.
 
 ## When a later field determines a type
 
@@ -3726,6 +3779,17 @@ sh compiler/run-guest.sh prove < "$examples/closed-identity.sigmal" |
 ```
 
 `check` verifies the source. `prove` checks it and writes a binary proof package. The last guest receives that package on standard input and a [claim](../examples/identity-claim.sigmal) chosen by the caller. It has no access to the producer’s source or memory. Both `check` and `replay` finish silently on success. Try changing the last `Unary.Zero` in a copy of the claim to `(Unary.Next Unary.Zero)`. The same evidence then fails the final comparison.
+
+One boot can also produce a function for the next guest to [import by its type](#importing-a-checked-function). The second guest receives the client, claim and package. Its output contains two additions.
+
+```sh
+src=book/src/examples
+sh compiler/run-guest.sh prove < "$src/twice.sigmal" > twice.cbor
+sh compiler/run-guest.sh ir addTwo 1 --unit "twice=$src/twice-claim.sigmal" \
+    --evidence twice=twice.cbor < "$src/twice-client.sigmal"
+```
+
+The boot reader loads all the evidence buffers up front and reads claim sources on demand. The [larger kernel](#booting-a-rust-kernel-in-qemu) can also link the client. Its test calls the Wasm export and boots the x86-64 executable in a fresh guest. Both return `42` for input `40`.
 
 Both kernels repeat the [induction test](#checking-a-proof-by-induction) across boots. The consumer has to recover the same standard `Nat` from its own profile. The test also checks that the structural copy fails.
 

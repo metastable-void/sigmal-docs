@@ -5,6 +5,7 @@
 extern crate alloc;
 
 use alloc::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     string::String,
     vec::Vec,
@@ -190,7 +191,7 @@ type Result<T> = core::result::Result<T, Diagnostic>;
 pub struct Limits {
     /// Maximum size of one source unit or proof package, including the root.
     pub source_bytes: usize,
-    /// Total bytes offered by the source or proof provider in one check.
+    /// Total provider bytes and attached evidence used in one check.
     pub resolver_bytes: usize,
     pub nodes: usize,
     pub steps: usize,
@@ -206,6 +207,8 @@ impl Default for Limits {
         }
     }
 }
+
+const MAX_ID_BYTES: usize = 4096;
 
 /// A query within a caller-pinned snapshot. The key variants select a
 /// nonempty UTF-8 unit ID. Only `Read` asks for that unit's source bytes.
@@ -246,6 +249,7 @@ pub type PackageProvider<'a> =
 #[derive(Default)]
 pub struct Compiler {
     units: BTreeMap<String, Vec<u8>>,
+    evidence: BTreeMap<String, Vec<u8>>,
     pub limits: Limits,
 }
 
@@ -272,8 +276,55 @@ impl Compiler {
         })
     }
 
+    /// Pair a resolved unit ID with a closed proof package. Its source now
+    /// specifies the required type. Replay the package on first use in each
+    /// request, sharing that request's budgets and kernel. Aliases share a value.
+    /// Pass an owned buffer to transfer it or a slice to copy its bytes.
+    pub fn add_evidence<'a>(&mut self, id: &str, package: impl Into<Cow<'a, [u8]>>) -> Result<()> {
+        if id.is_empty() || id.len() > MAX_ID_BYTES {
+            return Err(Diagnostic::unsupported("invalid evidence unit ID"));
+        }
+        let at_id = |e| Diagnostic {
+            unit: Some(id.into()),
+            ..e
+        };
+        if self.evidence.contains_key(id) {
+            return Err(at_id(Diagnostic::unsupported("duplicate unit evidence")));
+        }
+        let package = package.into();
+        if package.len() > self.limits.source_bytes {
+            return Err(at_id(Diagnostic::limit("package byte limit exceeded")));
+        }
+        let bytes = match package {
+            Cow::Owned(bytes) => bytes,
+            Cow::Borrowed(data) => {
+                let mut bytes = Vec::new();
+                bytes
+                    .try_reserve_exact(data.len())
+                    .map_err(|_| at_id(Diagnostic::limit("cannot allocate unit evidence")))?;
+                bytes.extend_from_slice(data);
+                bytes
+            }
+        };
+        self.evidence.insert(id.into(), bytes);
+        Ok(())
+    }
+
+    fn require_claims(&self) -> Result<()> {
+        for id in self.evidence.keys() {
+            if !self.units.contains_key(id) {
+                return Err(Diagnostic {
+                    unit: Some(id.clone()),
+                    ..Diagnostic::unsupported("unit evidence requires a claim source")
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Check the entry and all referenced units, including discarded definitions.
     pub fn check(&self, source: &[u8]) -> Result<Checked> {
+        self.require_claims()?;
         check::check(self, source, None, |_, _| Err(ProviderError::Missing))
     }
 
@@ -294,6 +345,7 @@ impl Compiler {
         expected_type: &[u8],
         mut provider: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
+        self.require_claims()?;
         check::replay::check_package(
             self,
             package,

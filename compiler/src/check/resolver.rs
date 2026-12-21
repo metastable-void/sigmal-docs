@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use crate::ErrorKind;
+use crate::{ErrorKind, MAX_ID_BYTES};
 use alloc::rc::Rc;
 
-const MAX_ID_BYTES: usize = 4096;
 type Provider<'a> =
     dyn FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
 
@@ -145,13 +144,22 @@ impl Checker<'_> {
             Some(id) if id.is_empty() || id.len() > MAX_ID_BYTES => {
                 Err(Diagnostic::unsupported("invalid entry unit ID"))
             }
+            Some(id) if self.compiler.evidence.contains_key(id) => Err(Diagnostic::unsupported(
+                "the entry cannot supply unit evidence",
+            )),
             Some(id) => self.named_unit(id.into(), source.into(), 0),
         }
     }
 
     fn named_unit(&mut self, id: Rc<str>, source: Cow<'_, [u8]>, depth: usize) -> Result<Item> {
         self.inputs.path.push(id.clone());
-        let result = self.unit(source, Origin::Unit(id.clone()), depth);
+        let len = source.len();
+        let result = self
+            .unit(source, Origin::Unit(id.clone()), depth)
+            .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
+                None => Ok(item),
+                Some(bytes) => self.verify_package(item, len, Some(&id), bytes, None),
+            });
         self.inputs.path.pop();
         result.map_err(|mut e| {
             if e.unit.is_none() {

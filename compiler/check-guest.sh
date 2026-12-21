@@ -77,7 +77,7 @@ for name in main host_call start_runtime sigmal_compile sigmal_replay \
     sigmal_replay_with sigmal_replay_resolved sigmal_build sigmal_build_calls \
     sigmal_build_operations sigmal_build_resolved sigmal_link_into sigmal_build_into \
     sigmal_build_scalars_into sigmal_build_typed_into sigmal_build_exports_into sigmal_build_bound_exports_into \
-    sigmal_artifact_view \
+    sigmal_build_with_evidence_into sigmal_artifact_view \
     sigmal_artifact_release
 do
     set -- "$@" -u "$name"
@@ -206,6 +206,8 @@ SIGMAL_GUEST_RAM_MIB=$ram_mib sh "$guest/check-proofs.sh" "$work/kernel" "$cli"
     cat book/src/examples/integer-conversions.sigmal
 } > "$work/convert"
 sed 's/\.std\.low\.convert/.convert/' book/src/examples/checked-byte.sigmal > "$work/checked-byte"
+SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh prove "$work/kernel" \
+    < book/src/examples/twice.sigmal > "$work/twice.cbor"
 boot_source=book/src/examples/inspected-field.sigmal
 printf '%1048576s' '.machine.wrapAdd 2' > "$work/full.sigmal"
 test "$(wc -c < "$work/full.sigmal")" -eq 1048576
@@ -214,6 +216,14 @@ for format in wasm32 x86_64; do
     sh compiler/run-guest.sh "$format" "$work/kernel" < "$boot_source" > "$work/apply.$format"
     "$cli" "$format" apply 1 < "$boot_source" > "$work/reference"
     cmp "$work/reference" "$work/apply.$format"
+    sh compiler/run-guest.sh "$format" addTwo 1 "$work/kernel" \
+        --unit twice=book/src/examples/twice-claim.sigmal --evidence "twice=$work/twice.cbor" \
+        < book/src/examples/twice-client.sigmal > "$work/twice.$format"
+    "$cli" "$format" addTwo 1 < book/src/examples/add-two.sigmal > "$work/direct"
+    cmp "$work/direct" "$work/twice.$format"
+    if [ "$format" = wasm32 ]; then
+        test "$(wasm-interp "$work/twice.wasm32" -r addTwo -a i32:40)" = 'addTwo(i32:40) => i32:42'
+    fi
     # Pad a small expression to the exact source byte limit.
     sh compiler/run-guest.sh "$format" "$work/kernel" < "$work/full.sigmal" > "$work/full"
     "$cli" "$format" apply 1 < "$work/full.sigmal" > "$work/reference-full"
@@ -442,6 +452,11 @@ else
     # Boot the output as a kernel in its own right. Only the Sigmal function
     # changes between boots. The same startup code calls it with 40.
     "$cc" -c "$guest/program.S" -o "$work/start.o"
+    sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" --object "entry=$work/start.o" \
+        --unit twice=book/src/examples/twice-claim.sigmal --evidence "twice=$work/twice.cbor" \
+        < book/src/examples/twice-client.sigmal > "$work/program"
+    check_program 42
+    echo 'Booted the program compiled with the imported twice function.'
     printf '.machine.wrapAdd 3\n' > "$work/plus3"
     for program in book/src/examples/add-two.sigmal book/src/examples/grid-level.sigmal "$work/plus3"; do
         answer=42
