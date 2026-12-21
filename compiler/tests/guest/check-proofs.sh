@@ -131,6 +131,18 @@ sed 's/sample child 0/sample parent 0/' "$use_loan" > "$work/conflicting-parent"
 reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles" \
     --unit "access=$access" --unit "tryLend=$try_lend" < "$work/conflicting-parent"
 
+take=$examples/try-take.sigmal
+recover=$examples/recover-handle.sigmal
+for flag in True False; do
+    printf '%s\n' ".handles.tag (.recover (&{ number = 42; }) (.std.core.Bool.$flag))" > "$work/recover"
+    sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+        --unit "tryTake=$take" --unit "recover=$recover" < "$work/recover" > "$work/ir"
+    grep -Fxq '  ret i32 42' "$work/ir"
+done
+sed 's/pass taken/pass h/' "$recover" > "$work/stale-on-success"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" \
+    --unit "tryTake=$take" < "$work/stale-on-success"
+
 optional=$examples/optional-view.sigmal
 reader=$examples/read-option.sigmal
 check_saved_loan '.read (&{ number = 42; })' 42 0 "lookup=$optional" "read=$reader"

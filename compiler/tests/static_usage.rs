@@ -75,7 +75,7 @@ fn static_parameters_do_not_supply_authority_or_copyability() {
         (
             "keeps = List.Nil Nat",
             "keeps = List.Cons Nat 0 (List.Nil Nat)",
-            "needs Nil",
+            "keeps must name the moved parameter",
         ),
         ("Contract 1 T pass", "Contract 0 T pass", "expected type"),
         (

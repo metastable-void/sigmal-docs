@@ -151,6 +151,21 @@ A retained loan covers the extent its parameter borrows, unless `narrowed` gives
 
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
+#### Keeping an owner on one outcome
+
+In a [fallible transfer](running-compiler.md#recovering-a-handle-after-failure), the caller gives up access when it supplies the `Move` argument. Each outcome must account for the grant exactly once. The standard `Result` and `Option` families associate the first outcome with `Ok` or `Some` and the second with `Err` or `None`.
+
+| Outcome | What the producer must establish | What a consuming match gives the caller |
+| --- | --- | --- |
+| The argument position appears in `keeps` | The original parameter still owns the grant. The payload, if any, is a copied scalar. | Access through the binding that supplied the argument. |
+| The argument position is absent from `keeps` | The payload type converts to the argument type and the payload owns its grant. | Ownership through the payload binding. The old binding stays moved. |
+
+The checker validates the two outcomes before specialization. For example, in `Result U32 U32` an error number and an owned handle can have the same type. Only the contract and the checked uses tell the caller where the grant went. A function can also return an owner in either payload of `Result H H` with both `keeps` lists empty.
+
+When one arm constructs `Ok h` and another constructs `Err 7`, the checker records where the owner went as it joins the arms. The producer can save the result in a local binding before returning it. Moving the result moves the obligation too. A partial call that already took the owner can run only once. When an outcome promises to leave the owner with the caller, the checker remembers the exact argument binding. Rebinding the result preserves that identity. Moving the handle to a new local before forwarding a fallible call cannot justify a promise about the original parameter.
+
+The prototype accepts one moved argument and at most one outcome that keeps it. That outcome lists the position once. Supply a named binding or a [lexical default](#registering-an-owned-handle-as-a-default) that stays in scope through the match. Bind a temporary or projected field first. A wrapper can forward a checked result if it preserves the original binding. These transfers cannot also retain loans. Discarding an unresolved result would require [cleanup](#scope-exit-cleanup).
+
 #### Returning an owner in a field
 
 `Use.Into k` moves one argument into the field with key `k` in the returned record. Like `Use.Move`, it takes ownership when the caller supplies that argument. The [pair example](running-compiler.md#returning-several-owners) uses this contract to give each handle its own destination.

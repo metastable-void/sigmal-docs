@@ -8,11 +8,13 @@ pub(super) struct Constructor {
     fields: usize,
 }
 
-// Every alternative owns the same grants. Only the constructor tells the
-// consumer which payload position holds each one.
+// Every alternative accounts for the same owners. A kept owner returns
+// to its original binding instead of occupying a payload field.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Variants {
     arms: BTreeMap<Rc<Symbol>, Vec<Grant>>,
+    kept: Option<Rc<Symbol>>,
+    pub(super) home: Option<Slot>,
     pub(super) owners: Origins,
     pub(super) loans: Origins,
     pub(super) exclusive: Origins,
@@ -27,6 +29,7 @@ impl Variants {
         [success, failure]: [&[Id]; 2],
         inputs: &[Input],
         domains: &[Id],
+        moved: Option<(usize, [bool; 2])>,
     ) -> Result<Option<Grant>> {
         let Some(profile) = k.indices else {
             return Ok(None);
@@ -42,6 +45,41 @@ impl Variants {
         let expected = k.specialize(family.value, types, 0)?;
         if !k.equal(ty, expected, 0)? {
             return Ok(None);
+        }
+        if let Some((i, keeps)) = moved {
+            let mut sum = Self::default();
+            sum.owners.insert(i);
+            for (index, key) in keys.into_iter().enumerate() {
+                let key = Rc::new(Symbol::from(key));
+                let fields = if keeps[index] {
+                    if sum.kept.replace(key.clone()).is_some() {
+                        return Err(Diagnostic::unsupported("both outcomes keep the owner"));
+                    }
+                    match types.get(index) {
+                        Some(&ty) if scalar(ty) => alloc::vec![Scalar],
+                        None => Vec::new(),
+                        _ => {
+                            return Err(Diagnostic::unsupported(
+                                "expected a copyable error or result",
+                            ));
+                        }
+                    }
+                } else {
+                    let Some(&payload) = types.get(index) else {
+                        return Err(Diagnostic::new(0..0, "Option.None must keep the owner"));
+                    };
+                    if !k.equal(domains[i], payload, 0)? {
+                        return Err(Diagnostic::new(
+                            0..0,
+                            "outcome must return the owner or keep it",
+                        ));
+                    }
+                    alloc::vec![Owner(i)]
+                };
+                sum.arms.insert(key, fields);
+            }
+            sum.summarize();
+            return Ok(Some(Sum(Box::new(sum))));
         }
         // A plain share contract can lend the entire container as one handle.
         if failure.is_empty()
@@ -103,10 +141,72 @@ impl Variants {
         Sum(Box::new(sum))
     }
 
+    // A single known alternative can leave an owner in its original
+    // binding. Carry that fact with the value across joins and local moves.
+    pub(super) fn keep(&mut self, owner: usize, slots: &mut BTreeMap<Slot, Grant>) {
+        if !self.owners.is_empty() || self.arms.len() != 1 {
+            return;
+        }
+        let Some((key, fields)) = self.arms.first_key_value() else {
+            return;
+        };
+        if !matches!(fields.as_slice(), [] | [Scalar]) {
+            return;
+        }
+        let Some((&slot, grant)) = slots.iter_mut().find(|(_, g)| **g == Owner(owner)) else {
+            return;
+        };
+        *grant = Moved;
+        self.kept = Some(key.clone());
+        self.home = Some(slot);
+        self.owners.insert(owner);
+        self.summarize();
+    }
+
+    pub(super) fn only_owner(&self) -> Option<usize> {
+        if self.owners.len() == 1 {
+            return self.owners.first().copied();
+        }
+        None
+    }
+
+    pub(super) fn kept_owner(&self) -> Option<usize> {
+        self.kept.as_ref()?;
+        self.only_owner()
+    }
+
+    // The declaration fixes each outcome before specialization. Substitute
+    // the caller's owner even when both payload types now happen to agree.
+    pub(super) fn transfer(&self, owner: usize, home: Option<Slot>) -> Result<Grant> {
+        let mut sum = self.clone();
+        if sum.kept.is_some() {
+            if home.is_none() {
+                return Err(Diagnostic::unsupported(
+                    "conditional moves need a named binding",
+                ));
+            }
+            sum.home = home;
+        }
+        sum.owners = Origins::from([owner]);
+        for field in sum.arms.values_mut().flatten() {
+            if let Owner(i) = field {
+                *i = owner;
+            }
+        }
+        Ok(Sum(Box::new(sum)))
+    }
+
     pub(super) fn covers(&self, actual: &Self) -> bool {
+        if self.owners != actual.owners {
+            return false;
+        }
         actual.arms.iter().all(|(key, fields)| {
+            if (self.kept.as_ref() == Some(key)) != (actual.kept.as_ref() == Some(key)) {
+                return false;
+            }
             match (self.arms.get(key).map(Vec::as_slice), fields.as_slice()) {
                 (Some([]), []) | (Some([Scalar]), [Scalar]) => true,
+                (Some([Owner(i)]), [Owner(j)]) => i == j,
                 (Some([View(allowed)]), [View(sources)])
                 | (Some([Unique(allowed)]), [Unique(sources)]) => {
                     !sources.is_empty() && sources.is_subset(allowed)
@@ -121,8 +221,11 @@ impl Variants {
     pub(super) fn retains(&self, i: usize) -> [bool; 2] {
         let mut flags = [false; 2];
         for (held, fields) in flags.iter_mut().zip(self.arms.values()) {
-            *held = matches!(fields.as_slice(),
-                [View(sources) | Unique(sources)] if sources.contains(&i));
+            *held = match fields.as_slice() {
+                [View(sources) | Unique(sources)] => sources.contains(&i),
+                [Owner(owner)] => i == *owner,
+                _ => false,
+            };
         }
         flags
     }
@@ -263,6 +366,21 @@ impl Usage<'_> {
                 "match arms return incompatible owners",
             ));
         }
+        if a.kept != b.kept || a.home != b.home {
+            match (&a.kept, &b.kept) {
+                (None, Some(k)) if !a.arms.contains_key(k) => {
+                    a.kept = b.kept;
+                    a.home = b.home;
+                }
+                (Some(k), None) if !b.arms.contains_key(k) => {}
+                _ => {
+                    return Err(Diagnostic::new(
+                        span.clone(),
+                        "incompatible owner destinations",
+                    ));
+                }
+            }
+        }
         for (key, fields) in b.arms {
             if let Some(prior) = a.arms.get_mut(&key) {
                 if fields.len() != prior.len() {
@@ -310,6 +428,17 @@ impl Usage<'_> {
                 Diagnostic::unsupported("no tracked payload for this constructor").at(&key.span),
             );
         };
+        // DECISION(2026-12-21): Restore a moved binding only on a consuming match. Why: the result holds its sole grant until the constructor is known.
+        if sum.kept.as_ref() == Some(&tag) {
+            let home = sum.home.and_then(|slot| self.slots.get_mut(&slot));
+            let (Some(slot @ Moved), Some(owner)) = (home, sum.kept_owner()) else {
+                return Err(Diagnostic::new(
+                    key.span.clone(),
+                    "original owner binding is unavailable",
+                ));
+            };
+            *slot = Owner(owner);
+        }
         if fields.len() != binders.len() {
             return Err(Diagnostic::new(
                 key.span.clone(),

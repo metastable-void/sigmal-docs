@@ -327,7 +327,7 @@ impl Checker<'_> {
             kernel: self.kernel,
         };
         // Shared inputs can alias. Each index names a possible source at a call.
-        for (i, (name, input)) in params.into_iter().zip(&contract.inputs).enumerate() {
+        for (i, (name, input)) in params.iter().zip(&contract.inputs).enumerate() {
             if let Some(name) = name {
                 let grant = match input {
                     Input::Static => Static,
@@ -344,14 +344,31 @@ impl Checker<'_> {
             Unique(_) => Demand::Exclusive,
             _ => Demand::Value,
         };
-        let result = usage.eval(expr, demand, 0)?;
-        let valid = match (&result, &contract.result) {
+        let mut result = usage.eval(expr, demand, 0)?;
+        let valid = match (&mut result, &contract.result) {
             (Never, _) => true,
             (View(actual), View(allowed)) | (Unique(actual), Unique(allowed)) => {
                 actual.is_subset(allowed)
             }
             (Parts(actual), Parts(allowed)) => actual.fields == allowed.fields,
-            (Sum(actual), Sum(allowed)) => allowed.covers(actual),
+            (Sum(actual), Sum(allowed)) => {
+                if let Some(i) = allowed.kept_owner() {
+                    let name = params[i].ok_or_else(|| {
+                        Diagnostic::new(0..0, "the kept owner needs a parameter binding")
+                    })?;
+                    actual.keep(i, &mut usage.slots);
+                    if actual
+                        .home
+                        .is_some_and(|slot| slot != Slot::Local(name.span.start))
+                    {
+                        return Err(Diagnostic::new(
+                            expr.span.clone(),
+                            "kept owner changed binding",
+                        ));
+                    }
+                }
+                allowed.covers(actual)
+            }
             _ => result == contract.result,
         };
         if !valid {
@@ -653,12 +670,28 @@ fn payload(k: &mut Kernel, value: Id) -> Result<Id> {
     ))
 }
 
-fn retains(k: &mut Kernel, value: Id) -> Result<Vec<Id>> {
+fn position(k: &Kernel, index: Id) -> Option<usize> {
+    let Node::Natural(Nat::Small(i)) = k.get(index) else {
+        return None;
+    };
+    usize::try_from(*i).ok()
+}
+
+fn outcome_fields(k: &mut Kernel, value: Id, moved: Option<usize>) -> Result<(Vec<Id>, bool)> {
     let row = payload(k, value)?;
     let keeps = k.project(row, &"keeps".into())?;
-    expect_tag(k, keeps, "Nil")?;
+    let kept = match list(k, keeps)?.as_slice() {
+        [] => false,
+        [i] if moved.is_some() && position(k, *i) == moved => true,
+        _ => {
+            return Err(Diagnostic::new(
+                0..0,
+                "keeps must name the moved parameter once",
+            ));
+        }
+    };
     let loans = k.project(row, &"retains".into())?;
-    list(k, loans)
+    Ok((list(k, loans)?, kept))
 }
 
 fn access(k: &mut Kernel, value: Id) -> Result<Input> {
@@ -677,12 +710,8 @@ fn origin(k: &mut Kernel, loan: Id) -> Result<(usize, Input)> {
     }
     let mode = k.project(row, &"access".into())?;
     let index = k.project(row, &"from".into())?;
-    if let Node::Natural(Nat::Small(i)) = k.get(index)
-        && let Ok(i) = usize::try_from(*i)
-    {
-        return Ok((i, access(k, mode)?));
-    }
-    Err(Diagnostic::new(0..0, "invalid loan source"))
+    let i = position(k, index).ok_or_else(|| Diagnostic::new(0..0, "invalid loan source"))?;
+    Ok((i, access(k, mode)?))
 }
 
 fn outcome(
@@ -801,8 +830,8 @@ impl Contract {
             domains.push(domain);
             ty = result;
         }
-        let retained = retains(k, *success)?;
-        let failed = retains(k, *failure)?;
+        let (retained, keep_ok) = outcome_fields(k, *success, moved)?;
+        let (failed, keep_err) = outcome_fields(k, *failure, moved)?;
         if (moved.is_some() || !packed.fields.is_empty())
             && !(retained.is_empty() && failed.is_empty())
         {
@@ -813,17 +842,25 @@ impl Contract {
         let result = if !packed.fields.is_empty() {
             packed.check_result(k, ty, &domains)?;
             Parts(Box::new(packed))
-        } else if let Some(i) = moved {
-            if !k.equal(domains[i], ty, 0)? {
-                return Err(Diagnostic::unsupported(
-                    "a move must return the owner without retained loans",
-                ));
-            }
-            Owner(i)
-        } else if let Some(result) =
-            Variants::contract(k, ty, [&retained, &failed], &inputs, &domains)?
+        } else if let Some(i) = moved
+            && !keep_ok
+            && !keep_err
+            && k.equal(domains[i], ty, 0)?
         {
+            Owner(i)
+        } else if let Some(result) = Variants::contract(
+            k,
+            ty,
+            [&retained, &failed],
+            &inputs,
+            &domains,
+            moved.map(|i| (i, [keep_ok, keep_err])),
+        )? {
             result
+        } else if moved.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a move must return the owner directly or through Result or Option",
+            ));
         } else if failed.is_empty() {
             outcome(k, &retained, ty, &inputs, &domains)?
         } else {
@@ -876,7 +913,7 @@ impl<'a> Usage<'a> {
             View(_) => View(Origins::new()),
             Unique(_) => Unique(Origins::new()),
             Parts(_) => Parts(Box::default()),
-            Sum(sum) => sum.empty_result(),
+            Sum(sum) if sum.owners.is_empty() => sum.empty_result(),
             _ => Scalar,
         };
         Box::new(Applied {
@@ -1116,7 +1153,16 @@ impl<'a> Usage<'a> {
                     self.borrowed = before;
                     return Ok(Never);
                 }
-                (Input::Move, grant @ Owner(_)) => call.result = grant,
+                (Input::Move, Owner(i)) => {
+                    call.result = if let Callee::Named(id) = call.callee
+                        && let Sum(sum) = &self.contract(id).result
+                    {
+                        sum.transfer(i, self.holder(arg))
+                            .map_err(|err| err.at(&arg.span))?
+                    } else {
+                        Owner(i)
+                    };
+                }
                 (Input::Into(key), Owner(i)) => {
                     let Parts(row) = &mut call.result else {
                         return Err(Diagnostic::unsupported("missing result record").at(&arg.span));
@@ -1297,7 +1343,7 @@ impl<'a> Usage<'a> {
                 kernel: self.kernel,
             };
             path.bind_pattern(&arm.binders, &input, &arm.key)?;
-            let value = path.eval(&arm.body, demand, d)?;
+            let mut value = path.eval(&arm.body, demand, d)?;
             self.captures = path.captures.take();
             if value == Never {
                 continue;
@@ -1314,6 +1360,14 @@ impl<'a> Usage<'a> {
                 joined = Some((path.slots, value));
                 continue;
             };
+            if let (Sum(a), Sum(b)) = (&mut *result, &mut value) {
+                if let Some(i) = a.only_owner() {
+                    b.keep(i, &mut path.slots);
+                }
+                if let Some(i) = b.only_owner() {
+                    a.keep(i, slots);
+                }
+            }
             if !join_places(slots, &path.slots) {
                 return Err(Diagnostic::new(
                     arm.body.span.clone(),

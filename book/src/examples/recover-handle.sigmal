@@ -1,0 +1,18 @@
+&{ Contract; Use; Outcome; Loan; Entries; } = .std.ownership;
+&{ List; Nat; Bool; } = .std.core;
+&{ H; pass; } = .handles;
+
+recover = \ (h : H) (ready : Bool) -> H = {
+    result = .tryTake h ready;
+    saved = result;
+    ^ saved {
+        Ok(taken) => pass taken;
+        Err(_) => pass h;
+    }
+};
+uses = List.Cons Use Use.Move (List.Cons Use Use.Copy (List.Nil Use));
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+T = H -> Bool -> H;
+_ (Contract 0 T recover) =
+    Contract.Publish 0 T recover uses done done Entries.NoCallbacks;
+recover

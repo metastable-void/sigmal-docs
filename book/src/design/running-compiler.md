@@ -151,7 +151,7 @@ The checker rejects `pass a`. With `Bool.True` this implementation returns a vie
 
 For a call with several arguments, the prototype checks the function and then each argument from left to right. A move takes effect at that argument. A borrow stays live through all later arguments, even if the result retains no loan.
 
-Each parameter has one entry in `uses`. The prototype accepts copied scalars and shared or exclusive borrows of whole arguments. A function that takes ownership must return the owner as its whole result with `Use.Move` or return each owner in a [separate field](#returning-several-owners) with `Use.Into`. Otherwise it can return a copied scalar or a view of the declared inputs. The standard [result](#matching-a-saved-result) and [option](#borrowing-through-an-optional-lookup) types allow a separate contract for each outcome. Each source must grant at least the access the result promises. Parameter and result types may depend on earlier `Use.Static` arguments. The prototype requires retained loans to end on release. It checks arguments as the caller supplies them. Callback invocation, pending work and conditional ownership transfers remain unsupported.
+Each parameter has one entry in `uses`. The prototype accepts copied scalars and shared or exclusive borrows of whole arguments. With `Use.Move`, a function can return the owner directly or [account for it on each outcome](#recovering-a-handle-after-failure). With `Use.Into`, it returns each owner in a [separate field](#returning-several-owners). Otherwise it can return a copied scalar or a view of the declared inputs. The standard [result](#matching-a-saved-result) and [option](#borrowing-through-an-optional-lookup) types allow a separate contract for each outcome. Each source must grant at least the access the result promises. Parameter and result types may depend on earlier `Use.Static` arguments. The prototype requires retained loans to end on release. It checks arguments as the caller supplies them. Callback invocation and pending work remain unsupported.
 
 The contract determines which permissions travel with a value. For example, a handle can have type `U32`. A caller can pass `3` to a `Copy` parameter, but lending a handle requires a live grant even when its number is `3`. Returning the borrowed handle keeps a loan alive. Likewise, a function can transfer a handle of type `U32 -> U32` without permission to call it.
 
@@ -189,7 +189,7 @@ sed 's/sample b (tag hit)/sample a (tag hit)/' "$ex/saved-result.sigmal" |
 
 The checker reports `exclusive access conflicts with a live shared view`. Matching a result consumes that binding. Another saved result, a partial call or a named view can still hold a loan on the same handle.
 
-For the standard `Result A E`, each outcome can carry a shared or [exclusive view](#returning-an-exclusive-view-on-success) of a whole input or a copied scalar. For example, `Result H U32` can lend the entry on success and return an error number on failure. Give the error outcome an empty list of loans. A caller can also [borrow an entire result](#checking-a-handle-transfer) as one opaque value. For `T = Result H U32;`, a contract built with `share T f` lends the whole input of type `T`. It lists that loan under success and leaves the failure list empty. Matching the borrowed value keeps that loan on either path.
+For the standard `Result A E`, each outcome can carry a shared or [exclusive view](#returning-an-exclusive-view-on-success) of a whole input, a copied scalar or an [owner](#recovering-a-handle-after-failure). For example, `Result H U32` can lend the entry on success and return an error number on failure. Give the error outcome an empty list of loans. A caller can also [borrow an entire result](#checking-a-handle-transfer) as one opaque value. For `T = Result H U32;`, a contract built with `share T f` lends the whole input of type `T`. It lists that loan under success and leaves the failure list empty. Matching the borrowed value keeps that loan on either path.
 
 ### Borrowing through an optional lookup
 
@@ -224,6 +224,39 @@ sed 's/tag view/sample entry 0/' "$ex/read-option.sigmal" |
 ```
 
 The checker reports `exclusive access conflicts with a live shared view`. A lookup can also return an [exclusive view](#returning-an-exclusive-view-on-success) if it borrows the source exclusively. In either case, a [loan of the whole option](ownership.md#borrowing-through-an-option) has a different lifetime.
+
+### Recovering a handle after failure
+
+Suppose an operation can take a handle only when it is ready. Who owns the handle if the operation fails? In [`tryTake`](../examples/try-take.sigmal), the caller supplies the handle at position zero. On success, `Ok` carries it. On failure, `Err` carries a number and `keeps` lists position zero. The caller can use the original binding again in that arm.
+
+```sigmal
+{{#include ../examples/try-take.sigmal}}
+```
+
+The [client](../examples/recover-handle.sigmal) moves the result to `saved`. The old `result` binding stays moved. The caller must match `saved` before it knows whether it can use `h` again. Each arm transfers the same grant to the caller of `recover`.
+
+```sigmal
+{{#include ../examples/recover-handle.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+for flag in True False; do
+    printf '%s\n' ".handles.tag (.recover (&{ number = 42; }) (.std.core.Bool.$flag))" |
+        target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+            --unit "tryTake=$ex/try-take.sigmal" --unit "recover=$ex/recover-handle.sigmal"
+done
+```
+
+Both calls return `42`. Try passing the old binding on success.
+
+```sh
+sed 's/pass taken/pass h/' "$ex/recover-handle.sigmal" |
+    target/release/sigmalc check --unit "handles=$ex/handles.sigmal" \
+        --unit "tryTake=$ex/try-take.sigmal"
+```
+
+The checker reports `use of a moved handle`. Only `taken` owns the handle on that path. With [`Option H`](ownership.md#keeping-an-owner-on-one-outcome), use `Some` to transfer the handle and list its position in the `None` outcome to keep it.
 
 ### Returning several owners
 
@@ -510,7 +543,7 @@ The prototype reads the scrutinee once. The standard `Nat`, `Bool` and `Unit` co
 
 When the caller holds an opaque handle, a pattern can copy scalar fields. Naming a nonscalar field keeps the handle borrowed throughout the arm. For example, `Wrap(row) = h;` borrows the handle for the rest of the block. To end that loan sooner, write `n = { Wrap(row) = h; row.number };`. A nested read such as `row.inner.number` borrows from the original owner until it copies the number. In `^ h { Wrap(_) => pass h; }` the pattern binds nothing, so the arm can move `h` if no earlier loan is live. Matching an owned temporary such as `^ (pass h) { Wrap(row) => row.number; }` would need to account for the remaining owner. Bind the handle first so you can return it after the read.
 
-Every written arm must check, even when the scrutinee is constant. An omitted constructor needs a [coverage proof](ownership.md#which-constructor-arms-can-reach-a-later-move). A checked empty match has no returning path. The prototype requires the same owners on every returning path. Suppose one arm takes `p.inner.handle` directly and another moves `p.inner` into `q` and takes `q.handle`. Both arms leave `p.mark` available. A read of `p.inner.mark` after the match fails because the second arm moved all of `p.inner`. A view keeps the union of its possible sources. An exclusive view prevents access through any of those sources. If one arm returns `&{ v = a; }` and another returns `&{ v = b; }` for borrowed handles `a` and `b`, the caller must keep both sources live while it uses `v`. [Branch rules](ownership.md#branches-loops-and-closures)
+Every written arm must check, even when the scrutinee is constant. An omitted constructor needs a [coverage proof](ownership.md#which-constructor-arms-can-reach-a-later-move). A checked empty match has no returning path. Every returning path must account for the same owners. A [fallible transfer](#recovering-a-handle-after-failure) can put the owner in a payload on one path and keep it with the caller on the other. Suppose one arm takes `p.inner.handle` directly and another moves `p.inner` into `q` and takes `q.handle`. Both arms leave `p.mark` available. A read of `p.inner.mark` after the match fails because the second arm moved all of `p.inner`. A view keeps the union of its possible sources. An exclusive view prevents access through any of those sources. If one arm returns `&{ v = a; }` and another returns `&{ v = b; }` for borrowed handles `a` and `b`, the caller must keep both sources live while it uses `v`. [Branch rules](ownership.md#branches-loops-and-closures)
 
 ## Computing a local name
 
@@ -4965,7 +4998,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |
