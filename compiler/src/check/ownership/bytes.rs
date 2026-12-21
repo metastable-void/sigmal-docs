@@ -44,13 +44,11 @@ impl Extent {
 
     pub(super) fn narrowing(
         k: &mut Kernel,
-        success: &[Retained],
-        failure: &[Retained],
+        retained: &[Retained],
         inputs: &[Input],
         domains: &[Id],
-        result: &Grant,
     ) -> Result<Option<Rc<Self>>> {
-        for loan in success.iter().chain(failure) {
+        for loan in retained {
             let Some(id) = loan.narrowed else { continue };
             let source = &inputs[loan.from];
             let Input::Bytes(inner) = Self::input(k, loan.access, id, domains[loan.from])? else {
@@ -63,11 +61,10 @@ impl Extent {
                 continue;
             };
             inner.validate(inputs, domains)?;
-            if !failure.is_empty()
-                || success.len() != 1
-                || !matches!(result, View(_) | Unique(_) | Ranged(_))
-            {
-                return Err(Diagnostic::unsupported("return one byte view directly"));
+            if retained.len() != 1 {
+                return Err(Diagnostic::unsupported(
+                    "a byte view needs one source per outcome",
+                ));
             }
             if let Input::Bytes(outer) = source
                 && outer.start == inner.start
@@ -221,7 +218,7 @@ impl Usage<'_> {
             if shared && !loan.exclusive || !loan.sources.contains(&source) {
                 continue;
             }
-            if slot.is_some_and(|s| !matches!(self.slots.get(&s), Some(Ranged(_)))) {
+            if slot.is_some_and(|s| !matches!(self.slots.get(&s), Some(Ranged(_) | Sum(_)))) {
                 continue;
             }
             if let (Demand::Bytes(wanted, _), Some(held)) = (demand, &loan.window)

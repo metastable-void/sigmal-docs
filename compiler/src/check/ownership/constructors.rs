@@ -95,9 +95,6 @@ impl Variants {
             None => return Err(Diagnostic::unsupported("Option.None cannot retain a loan")),
         };
         let first = outcome(k, success, types[0], inputs, domains)?;
-        if matches!(first, Ranged(_)) || matches!(second.as_slice(), [Ranged(_)]) {
-            return Err(Diagnostic::unsupported("return a byte view directly"));
-        }
         let mut sum = Self::default();
         for (key, fields) in keys.into_iter().zip([alloc::vec![first], second]) {
             sum.arms.insert(Rc::new(key.into()), fields);
@@ -130,6 +127,23 @@ impl Variants {
         self.cost += self.loans.len() + self.exclusive.len();
     }
 
+    // Only flat alternatives can be tracked independently. Aggregates and
+    // captures use the conservative whole-source summary above.
+    pub(super) fn byte_fields(&self) -> Option<impl Iterator<Item = &Grant>> {
+        if self.arms.len() > 2 || !self.owners.is_empty() {
+            return None;
+        }
+        let mut ranged = false;
+        for fields in self.arms.values() {
+            match fields.as_slice() {
+                [Ranged(_)] => ranged = true,
+                [] | [Scalar | View(_) | Unique(_)] => {}
+                _ => return None,
+            }
+        }
+        ranged.then(|| self.arms.values().flatten())
+    }
+
     pub(super) fn empty_result(&self) -> Grant {
         let mut sum = Self::default();
         for (key, fields) in &self.arms {
@@ -138,6 +152,7 @@ impl Variants {
                 .map(|field| match field {
                     View(_) => View(Origins::new()),
                     Unique(_) => Unique(Origins::new()),
+                    Ranged(loan) => Ranged(loan.clone()),
                     _ => Scalar,
                 })
                 .collect();
@@ -197,6 +212,7 @@ impl Variants {
             match (self.arms.get(key).map(Vec::as_slice), fields.as_slice()) {
                 (Some([]), []) | (Some([Scalar]), [Scalar]) => true,
                 (Some([Owner(i)]), [Owner(j)]) => i == j,
+                (Some([Ranged(expected)]), [Ranged(found)]) => expected == found,
                 (Some([View(allowed)]), [View(sources)])
                 | (Some([Unique(allowed)]), [Unique(sources)]) => {
                     !sources.is_empty() && sources.is_subset(allowed)
@@ -206,12 +222,38 @@ impl Variants {
         })
     }
 
-    // The checked contract and its call template have the same two keys,
-    // including the empty arm. Keep these flags in map order in both.
+    // Standard contracts list success before failure, regardless of key order.
+    fn outcome_index(key: &Symbol) -> usize {
+        usize::from(matches!(key, Symbol::Text(s) if s == "Err" || s == "None"))
+    }
+
+    pub(super) fn narrow(
+        &mut self,
+        usage: &mut Usage<'_>,
+        narrowed: [Option<&Extent>; 2],
+        args: &[(&Expr, &Expr)],
+    ) -> Result<()> {
+        if narrowed == [None; 2] {
+            return Ok(());
+        }
+        usage.kernel.spend(self.cost)?;
+        for (key, fields) in &mut self.arms {
+            if let Some(extent) = narrowed[Self::outcome_index(key)] {
+                let [field] = fields.as_mut_slice() else {
+                    return Err(Diagnostic::unsupported("missing byte view payload"));
+                };
+                *field = usage.narrow_result(extent, core::mem::replace(field, Moved), args)?;
+            }
+        }
+        self.summarize();
+        Ok(())
+    }
+
     pub(super) fn retains(&self, i: usize) -> [bool; 2] {
         let mut flags = [false; 2];
-        for (held, fields) in flags.iter_mut().zip(self.arms.values()) {
-            *held = match fields.as_slice() {
+        for (key, fields) in &self.arms {
+            flags[Self::outcome_index(key)] = match fields.as_slice() {
+                [Ranged(loan)] => loan.sources.contains(&i),
                 [View(sources) | Unique(sources)] => sources.contains(&i),
                 [Owner(owner)] => i == *owner,
                 _ => false,
@@ -220,18 +262,18 @@ impl Variants {
         flags
     }
 
-    pub(super) fn retain(&mut self, outcomes: [bool; 2], origins: &Origins) -> Result<()> {
+    pub(super) fn retain(&mut self, outcomes: [bool; 2], actual: &Grant) -> Result<()> {
         if self.arms.len() != outcomes.len() {
             return Err(Diagnostic::unsupported("missing loan outcome"));
         }
-        for (fields, held) in self.arms.values_mut().zip(outcomes) {
-            if !held {
+        for (key, fields) in &mut self.arms {
+            if !outcomes[Self::outcome_index(key)] {
                 continue;
             }
-            let [View(set) | Unique(set)] = fields.as_mut_slice() else {
+            let [field] = fields.as_mut_slice() else {
                 return Err(Diagnostic::unsupported("missing loan payload"));
             };
-            set.extend(origins);
+            field.retain_loan(actual)?;
         }
         self.summarize();
         Ok(())
@@ -391,7 +433,7 @@ impl Usage<'_> {
                     self.borrowed = before;
                     return Ok(Never);
                 }
-                Scalar | Owner(_) | Sum(_) | View(_) | Unique(_) | Parts(_) => {}
+                Scalar | Owner(_) | Sum(_) | View(_) | Unique(_) | Ranged(_) | Parts(_) => {}
                 _ => {
                     return Err(Diagnostic::unsupported(
                         "expected an owner, a view or a copyable constructor field",

@@ -1,0 +1,25 @@
+&{ Contract; Use; Access; Extent; Entries; Outcome; Loan; } = .std.ownership;
+&{ List; Nat; Fin; lookup; Bool; } = .std.core;
+&{ Packet; lend; } = .windows;
+U8 = .machine.U8;
+
+read = \ (xs : Packet) -> U8 = {
+    result = .inspect xs 0 4 2 1 Bool.True;
+    saved = result;
+    gap = lend xs 1 1;
+    ^ saved {
+        Ok(marker) => {
+            header = lend xs 0 1;
+            lookup U8 8 marker (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))
+        };
+        Err(header) => {
+            marker = lend xs 2 1;
+            lookup U8 8 header (Fin.First 7)
+        };
+    }
+};
+uses = List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use);
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+_ (Contract 0 (Packet -> U8) read) =
+    Contract.Publish 0 (Packet -> U8) read uses done done Entries.NoCallbacks;
+read

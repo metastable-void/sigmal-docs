@@ -1,0 +1,23 @@
+&{ Contract; Use; Access; Extent; Until; Outcome; Loan; Entries; } = .std.ownership;
+&{ List; Nat; Option; Bool; Result; } = .std.core;
+Packet = .windows.Packet;
+
+inspect = \ (xs : Packet) (_ : Nat) (_ : Nat) (_ : Nat) (_ : Nat) (ok : Bool) ->
+    Result Packet Packet = ^ ok {
+        True => Result.Ok Packet Packet xs;
+        False => Result.Err Packet Packet xs;
+    };
+T = Packet -> Nat -> Nat -> Nat -> Nat -> Bool -> Result Packet Packet;
+part = Use.Borrow Access.Exclusive (Extent.Bytes 1 2);
+copy = \ (tail : List Use) -> List Use = List.Cons Use Use.Copy tail;
+uses = List.Cons Use part (copy (copy (copy (copy (copy (List.Nil Use))))));
+held = \ (start : Nat) -> Outcome = &{
+    retains = List.Cons Loan
+        &{ from = 0; access = Access.Exclusive; until = Until.Release;
+           narrowed = Option.Some Extent (Extent.Bytes start 4); }
+        (List.Nil Loan);
+    keeps = List.Nil Nat;
+};
+_ (Contract 0 T inspect) =
+    Contract.Publish 0 T inspect uses (held 3) (held 1) Entries.NoCallbacks;
+inspect

@@ -61,6 +61,24 @@ impl Live {
             self.bytes.push((holder, loan.clone()));
             return Ok(());
         }
+        if let Sum(sum) = grant
+            && let Some(fields) = sum.byte_fields()
+        {
+            k.spend(sum.cost)?;
+            for field in fields {
+                let loan = match field {
+                    Ranged(loan) => loan.clone(),
+                    View(sources) | Unique(sources) => Rc::new(Loan {
+                        sources: sources.clone(),
+                        exclusive: matches!(field, Unique(_)),
+                        window: None,
+                    }),
+                    _ => continue,
+                };
+                self.bytes.push((holder, loan));
+            }
+            return Ok(());
+        }
         if let Some(sources) = grant.shared() {
             k.spend(sources.len())?;
             if let (Sum(_), Some(slot)) = (grant, holder) {
@@ -84,7 +102,7 @@ pub(super) struct Contract {
     inputs: Vec<Input>,
     result: Grant,
     // Check the producer against the original grant. Restrict it at each call.
-    narrowed: Option<Rc<Extent>>,
+    narrowed: [Option<Rc<Extent>>; 2],
 }
 
 // DECISION(2026-12-21): Track holders by binder and calls by declaration. Why: reduction can erase a move or equate functions with different contracts.
@@ -565,13 +583,8 @@ fn join_places<K: Ord>(left: &mut BTreeMap<K, Grant>, right: &BTreeMap<K, Grant>
             match (&mut *a, b) {
                 // A release-only view has no cleanup obligation. If either
                 // arm moved it, the continuation must use the new holder.
-                (Moved, Unique(_)) => true,
-                (Unique(_), Moved) => {
-                    *a = Moved;
-                    true
-                }
-                (Moved, Parts(r)) if r.incomplete && !r.held() => true,
-                (Parts(r), Moved) if r.incomplete && !r.held() => {
+                (Moved, other) if other.can_release() => true,
+                (other, Moved) if other.can_release() => {
                     *a = Moved;
                     true
                 }
@@ -603,6 +616,17 @@ impl Grant {
         one.into_iter().chain(many.into_iter().flatten().copied())
     }
 
+    fn can_release(&self) -> bool {
+        match self {
+            Unique(_) | Ranged(_) => true,
+            Parts(row) => row.incomplete && !row.held(),
+            Sum(sum) => sum
+                .byte_fields()
+                .is_some_and(|mut fields| fields.all(|g| g.shared().is_none())),
+            _ => false,
+        }
+    }
+
     fn incomplete(&self) -> bool {
         matches!(self, Moved) || matches!(self, Parts(row) if row.incomplete)
     }
@@ -632,6 +656,15 @@ impl Grant {
                 Sum(sum) => !sum.loans.is_empty() || !sum.exclusive.is_empty(),
                 _ => false,
             }
+    }
+
+    fn retain_loan(&mut self, actual: &Grant) -> Result<()> {
+        match (&mut *self, actual) {
+            (Ranged(expected), Ranged(loan)) => *self = loan.access(expected.exclusive),
+            (View(set) | Unique(set), View(origins) | Unique(origins)) => set.extend(origins),
+            _ => return Err(Diagnostic::unsupported("missing loan payload")),
+        }
+        Ok(())
     }
 
     fn shared(&self) -> Option<&Origins> {
@@ -956,7 +989,10 @@ impl Contract {
                 "failure loans require the standard Result type",
             ));
         };
-        let narrowed = Extent::narrowing(k, &retained, &failed, &inputs, &domains, &result)?;
+        let narrowed = [
+            Extent::narrowing(k, &retained, &inputs, &domains)?,
+            Extent::narrowing(k, &failed, &inputs, &domains)?,
+        ];
         Ok(Self {
             value,
             inputs,
@@ -1024,10 +1060,10 @@ impl<'a> Usage<'a> {
         }
     }
 
-    fn narrowing(&self, callee: Callee) -> Option<&'a Extent> {
+    fn narrowing(&self, callee: Callee) -> [Option<&'a Extent>; 2] {
         match callee {
-            Callee::Named(id) => self.contract(id).narrowed.as_deref(),
-            Callee::Local(_) => None,
+            Callee::Named(id) => self.contract(id).narrowed.each_ref().map(Option::as_deref),
+            Callee::Local(_) => [None; 2],
         }
     }
 
@@ -1233,7 +1269,7 @@ impl<'a> Usage<'a> {
         let narrowed = self.narrowing(call.callee);
         if (partial || call.supplied != 0)
             && let Callee::Named(id) = call.callee
-            && (narrowed.is_some()
+            && (narrowed.iter().any(Option::is_some)
                 || self
                     .contract(id)
                     .inputs
@@ -1252,33 +1288,35 @@ impl<'a> Usage<'a> {
         for &(_, arg) in &args {
             let (input, retained) = self.parameter(call.callee, call.supplied);
             call.supplied += 1;
-            let (demand, expected) = match input {
-                // The ordinary checker already verified this argument. Its
-                // position counts for loans even though it supplies no grant.
+            // A byte borrow needs both selectors, even when they follow the vector.
+            let (actual, expected) = match &input {
                 Input::Static => continue,
-                Input::Bytes(extent) => {
-                    let loan = self
-                        .borrow_bytes(&extent, arg, &args, d)
-                        .map_err(|err| err.at(&arg.span))?;
-                    self.borrowed
-                        .reserve(&Ranged(loan.clone()), None, self.kernel)?;
-                    if retained[0]
-                        && let Ranged(result) = &call.result
-                    {
-                        call.result = loan.access(result.exclusive);
-                    }
-                    continue;
-                }
-                Input::Shared => (Demand::Shared, "expected a live shared borrow"),
-                Input::Exclusive => (Demand::Exclusive, "expected a live exclusive borrow"),
-                Input::Copy => (Demand::Value, "expected a copyable scalar"),
-                Input::Move | Input::Into(_) => {
-                    (Demand::Value, "expected ownership of the argument")
-                }
+                Input::Bytes(extent) => (
+                    Ranged(
+                        self.borrow_bytes(extent, arg, &args, d)
+                            .map_err(|err| err.at(&arg.span))?,
+                    ),
+                    "expected a byte borrow",
+                ),
+                Input::Shared => (
+                    self.eval(arg, Demand::Shared, d)?,
+                    "expected a live shared borrow",
+                ),
+                Input::Exclusive => (
+                    self.eval(arg, Demand::Exclusive, d)?,
+                    "expected a live exclusive borrow",
+                ),
+                Input::Copy => (
+                    self.eval(arg, Demand::Value, d)?,
+                    "expected a copyable scalar",
+                ),
+                Input::Move | Input::Into(_) => (
+                    self.eval(arg, Demand::Value, d)?,
+                    "expected ownership of the argument",
+                ),
             };
-            let actual = self.eval(arg, demand, d)?;
             self.borrowed.reserve(&actual, None, self.kernel)?;
-            match (input, actual) {
+            match (input, &actual) {
                 (_, Never) => {
                     self.borrowed = before;
                     return Ok(Never);
@@ -1287,39 +1325,37 @@ impl<'a> Usage<'a> {
                     call.result = if let Callee::Named(id) = call.callee
                         && let Sum(sum) = &self.contract(id).result
                     {
-                        self.transfer(sum, i, arg)
+                        self.transfer(sum, *i, arg)
                             .map_err(|err| err.at(&arg.span))?
                     } else {
-                        Owner(i)
+                        Owner(*i)
                     };
                 }
                 (Input::Into(key), Owner(i)) => {
                     let Parts(row) = &mut call.result else {
                         return Err(Diagnostic::unsupported("missing result record").at(&arg.span));
                     };
-                    row.insert_owner(key, i).map_err(|err| err.at(&arg.span))?;
+                    row.insert_owner(key, *i).map_err(|err| err.at(&arg.span))?;
                 }
-                (Input::Shared, View(origins)) | (Input::Exclusive, Unique(origins)) => {
-                    if partial {
-                        if demand == Demand::Exclusive {
-                            call.exclusive.extend(&origins);
+                (Input::Shared, View(_))
+                | (Input::Exclusive, Unique(_))
+                | (Input::Bytes(_), Ranged(_)) => {
+                    if partial && let View(origins) | Unique(origins) = &actual {
+                        if matches!(actual, Unique(_)) {
+                            call.exclusive.extend(origins);
                         } else {
-                            call.loans.extend(&origins);
+                            call.loans.extend(origins);
                         }
                     }
                     if retained != [false; 2] {
                         match &mut call.result {
-                            View(sources) | Unique(sources) => sources.extend(origins),
                             Sum(sum) => {
                                 self.kernel.spend(sum.cost)?;
-                                sum.retain(retained, &origins)
-                                    .map_err(|e| e.at(&arg.span))?;
+                                sum.retain(retained, &actual)
                             }
-                            _ => {
-                                return Err(Diagnostic::unsupported("missing borrowed result")
-                                    .at(&arg.span));
-                            }
+                            direct => direct.retain_loan(&actual),
                         }
+                        .map_err(|e| e.at(&arg.span))?;
                     }
                 }
                 (Input::Copy, Scalar) => {}
@@ -1329,7 +1365,11 @@ impl<'a> Usage<'a> {
         self.borrowed = before;
         if partial {
             Ok(Callable(call))
-        } else if let Some(extent) = narrowed {
+        } else if let Sum(sum) = &mut call.result {
+            sum.narrow(self, narrowed, &args)
+                .map_err(|err| err.at(&e.span))?;
+            Ok(call.result)
+        } else if let Some(extent) = narrowed[0] {
             self.narrow_result(extent, call.result, &args)
                 .map_err(|err| err.at(&e.span))
         } else {
@@ -1637,6 +1677,14 @@ impl<'a> Usage<'a> {
         let error = |message| Diagnostic::new(span.clone(), message);
         if !path.is_empty() && matches!(demand, Demand::Bytes(..)) {
             return Err(error("a byte borrow needs an independently held vector"));
+        }
+        // Moving a sealed result transfers its alternatives without accessing
+        // the vector. Only the consuming pattern can expose a payload.
+        if path.is_empty()
+            && let Sum(sum) = grant
+            && sum.byte_fields().is_some()
+        {
+            return self.capture(core::mem::replace(grant, Moved));
         }
         if let Ranged(loan) = grant {
             if !path.is_empty()

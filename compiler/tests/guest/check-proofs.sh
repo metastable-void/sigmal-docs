@@ -137,6 +137,15 @@ sed 's/keep xs 0 4 2 1/keep xs 0 4 4 1/' "$marker" > "$work/too-far"
 reject 'result retains bytes the call did not borrow' check "$kernel" \
     --unit "windows=$windows" --unit "keep=$keep" < "$work/too-far"
 
+inspect=$examples/inspect-bytes.sigmal
+inspected=$examples/read-inspected-byte.sigmal
+sh compiler/run-guest.sh ir payload 'U8->U8' "$kernel" --unit "windows=$windows" \
+    --unit "inspect=$inspect" --unit "read=$inspected" < "$examples/packet-byte.sigmal" > "$work/inspected"
+cmp "$work/ir" "$work/inspected"
+sed 's/gap = lend xs 1 1/gap = lend xs 0 1/' "$inspected" > "$work/held-error"
+reject 'conflicts with a live byte borrow' check "$kernel" \
+    --unit "windows=$windows" --unit "inspect=$inspect" < "$work/held-error"
+
 lookup=$examples/lookup-view.sigmal
 other=$examples/saved-result.sigmal
 check_saved_loan '.other (&{ number = 42; }) (&{ number = 7; })' 7 42 \

@@ -476,8 +476,247 @@ fn matching_functions_must_agree_on_the_retained_positions() {
     }
 }
 
+const INSPECT: &str = include_str!("../../book/src/examples/inspect-bytes.sigmal");
+const INSPECTED: &str = include_str!("../../book/src/examples/read-inspected-byte.sigmal");
+
+fn with_inspect(provider: &str) -> Compiler {
+    let mut c = compiler(WINDOWS);
+    c.add_unit("inspect", provider.as_bytes()).unwrap();
+    c
+}
+
 #[test]
-fn neither_result_arm_can_hide_a_narrowed_loan() {
+fn a_saved_result_holds_both_ranges_until_the_match_selects_one() {
+    for (flag, answer) in [("True", 42), ("False", 97)] {
+        let mut c = with_inspect(INSPECT);
+        c.add_unit("read", INSPECTED.replace("True", flag).as_bytes())
+            .unwrap();
+        let entry = br#".machine.widen (.read (.std.core.bytes.toVec b"ab*defgh"))"#;
+        let ir = c.check(entry).unwrap().llvm_ir("answer", 0).unwrap();
+        assert!(ir.contains(&format!("ret i32 {answer}")), "{ir}");
+    }
+    let c = with_inspect(INSPECT);
+    for (old, new, reason) in [
+        ("gap = lend xs 1 1", "gap = lend xs 0 1", "conflicts"),
+        ("gap = lend xs 1 1", "gap = lend xs 2 1", "conflicts"),
+        ("gap =", "_ = result; gap =", "moved"),
+        ("header = lend xs 0 1", "header = lend xs 2 1", "conflicts"),
+        ("marker = lend xs 2 1", "marker = lend xs 0 1", "conflicts"),
+        (
+            "marker (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))",
+            "marker (Fin.First 7)",
+            "outside",
+        ),
+        (
+            "header (Fin.First 7)",
+            "header (Fin.Next 7 (Fin.First 6))",
+            "outside",
+        ),
+        ("xs 0 4 2 1", "xs 0 4 4 1", "did not borrow"),
+        ("xs 0 4 2 1", "xs 1 4 0 1", "did not borrow"),
+    ] {
+        let err = c.check(INSPECTED.replace(old, new).as_bytes()).unwrap_err();
+        assert!(err.message.contains(reason), "{new}: {err}");
+    }
+}
+
+#[test]
+fn failure_has_its_own_checked_extent_even_on_a_successful_call() {
+    let other = INSPECT.replace("(held 1)", "(held 2)");
+    let err = with_inspect(&other)
+        .check(INSPECTED.as_bytes())
+        .unwrap_err();
+    assert!(err.message.contains("did not borrow"), "{err}");
+    let mut c = with_inspect(INSPECT);
+    c.add_unit("other", other.as_bytes()).unwrap();
+    let choice = INSPECTED.replace(
+        "result = .inspect",
+        "f = ^ 0 { Zero => .inspect; S(_) => .other; }; result = f",
+    );
+    let err = c.check(choice.as_bytes()).unwrap_err();
+    assert!(err.message.contains("incompatible"), "{err}");
+}
+
+#[test]
+fn an_optional_byte_view_releases_the_full_input_on_none() {
+    let provider = INSPECT
+        .replace("Result Packet Packet", "Option Packet")
+        .replace("Result.Ok Packet Packet xs", "Option.Some Packet xs")
+        .replace("Result.Err Packet Packet xs", "Option.None Packet")
+        .replace(
+            "(held 3) (held 1)",
+            "(held 3) (&{ retains = List.Nil Loan; keeps = List.Nil Nat; })",
+        );
+    let c = with_inspect(&provider);
+    let body = "r = .inspect xs 0 4 2 1 (.std.core.Bool.False); a = lend xs 0 2;
+        _ = ^ r { Some(v) => { t = lend xs 3 5; 0 }; None => { t = lend xs 2 6; 1 }; };
+        v = lend xs 2 1; 0";
+    c.check(reader(body).as_bytes()).unwrap();
+    for bad in [body.replace("0 2;", "0 3;"), body.replace("3 5;", "2 6;")] {
+        let err = c.check(reader(&bad).as_bytes()).unwrap_err();
+        assert!(err.message.contains("conflicts"), "{err}");
+    }
+}
+
+#[test]
+fn a_saved_loan_survives_a_record_or_capture_and_ends_on_consumption() {
+    let c = with_inspect(INSPECT);
+    let call = "r = .inspect xs 0 4 2 1 (.std.core.Bool.True);";
+    for (body, valid) in [
+        ("s = { t = r; t }; a = lend xs 0 1; 0", false),
+        ("p = &{ v = r; }; a = lend xs 2 1; 0", false),
+        (
+            "p = &{ v = r; }; s = p.v; t = lend xs 1 1; ^ s { Ok(_) => 0; Err(_) => 1; }",
+            true,
+        ),
+        ("_ = { s = r; _ = s; 0 }; a = lend xs 0 8; 0", true),
+        (
+            r"f = \ (_ : Nat) -> .std.core.Result Packet Packet = r; a = lend xs 2 1; 0",
+            false,
+        ),
+        (
+            r"f = \ (_ : Nat) -> .std.core.Result Packet Packet = r; a = f 0; b = f 0; 0",
+            false,
+        ),
+    ] {
+        let src = reader(&format!("{call} {body}"));
+        let result = c.check(src.as_bytes());
+        assert_eq!(result.is_ok(), valid, "{body}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn consuming_an_exclusive_result_on_one_path_invalidates_its_old_name() {
+    let c = with_inspect(INSPECT);
+    let call = ".inspect xs 0 4 2 1 (.std.core.Bool.True)";
+    let consume = "^ r { Ok(_) => 1; Err(_) => 2; }";
+    for (zero, next) in [(consume, "0"), ("0", consume)] {
+        let prefix = format!("r = {call}; _ = ^ 0 {{ Zero => {zero}; S(_) => {next}; }};");
+        let released = reader(&format!("{prefix} a = lend xs 0 8; 0"));
+        c.check(released.as_bytes()).unwrap();
+        let stale = reader(&format!("{prefix} _ = r; 0"));
+        let err = c.check(stale.as_bytes()).unwrap_err();
+        assert!(err.message.contains("moved"), "{err}");
+    }
+    let escaped = reader(&format!(
+        "r = {call}; s = ^ 0 {{
+            Zero => ^ r {{ Ok(m) => .std.core.Option.Some Packet m; Err(_) => .std.core.Option.None Packet; }};
+            S(_) => .std.core.Option.None Packet;
+        }}; a = lend xs 2 1; 0"
+    ));
+    let err = c.check(escaped.as_bytes()).unwrap_err();
+    assert!(err.message.contains("conflicts"), "{err}");
+}
+
+#[test]
+fn a_join_cannot_discard_a_shared_alternative_or_choose_a_new_window() {
+    let whole = KEEP
+        .replace("(Extent.Bytes 1 2)", "Extent.Whole")
+        .replace("(Extent.Bytes 3 4)", "Extent.Whole")
+        .replace("Access.Exclusive", "Access.Shared");
+    let c = with_keep(&whole);
+    let mixed = "r = ^ 0 {
+        Zero => .std.core.Result.Ok Packet Packet (lend xs 2 1);
+        S(_) => .std.core.Result.Err Packet Packet (.keep xs 0 8 0 8);
+    };";
+    let consume = "^ r { Ok(_) => 1; Err(_) => 0; }";
+    c.check(reader(&format!("{mixed} _ = {consume}; t = lend xs 0 8; 0")).as_bytes())
+        .unwrap();
+    let bad = reader(&format!(
+        "{mixed} _ = ^ 0 {{ Zero => {consume}; S(_) => 0; }}; t = lend xs 0 8; 0"
+    ));
+    let err = c.check(bad.as_bytes()).unwrap_err();
+    assert!(err.message.contains("different owners"), "{err}");
+
+    let different = reader(
+        "r = .inspect xs 0 4 2 1 (.std.core.Bool.True);
+        s = ^ 0 { Zero => r; S(_) => .inspect xs 4 4 6 1 (.std.core.Bool.True); };
+        t = lend xs 2 1; 0",
+    );
+    let err = with_inspect(INSPECT)
+        .check(different.as_bytes())
+        .unwrap_err();
+    assert!(err.message.contains("incompatible"), "{err}");
+}
+
+#[test]
+fn a_forwarded_byte_parameter_stays_suspended_while_either_arm_holds_it() {
+    let full = INSPECT.replace(
+        "Option.Some Extent (Extent.Bytes start 4)",
+        "Option.None Extent",
+    );
+    let c = with_inspect(&full);
+    let (head, _) = full.split_once("^ ok {").unwrap();
+    let (_, tail) = full.split_once("\nT =").unwrap();
+    let head = head.replace(
+        "(_ : Nat) (_ : Nat) (_ : Nat) (_ : Nat)",
+        "(i : Nat) (n : Nat) (j : Nat) (len : Nat)",
+    );
+    let call = ".inspect xs i n j len ok";
+    let wrapper = format!("{head}{call};\nT ={tail}");
+    c.check(wrapper.as_bytes()).unwrap();
+    let bad = wrapper.replace(call, &format!("{{ r = {call}; _ = {call}; r }}"));
+    let err = c.check(bad.as_bytes()).unwrap_err();
+    assert!(err.message.contains("conflicts"), "{err}");
+    let mut client = with_inspect(&full);
+    client.add_unit("wrapper", wrapper.as_bytes()).unwrap();
+    let call = "r = .wrapper xs 2 2 4 0 (.std.core.Bool.True);";
+    for (start, valid) in [(1, true), (2, false), (3, false), (4, true)] {
+        let src = reader(&format!("{call} t = lend xs {start} 1; 0"));
+        let result = client.check(src.as_bytes());
+        assert_eq!(result.is_ok(), valid, "{start}: {:?}", result.err());
+    }
+}
+
+#[test]
+fn two_parameters_can_lend_disjoint_bytes_of_the_same_packet() {
+    let provider = INSPECT
+        .replace("(ok : Bool)", "(ok : Bool) (ys : Packet)")
+        .replace("Err Packet Packet xs", "Err Packet Packet ys")
+        .replace("Bool -> Result", "Bool -> Packet -> Result")
+        .replace(
+            "(List.Nil Use)",
+            "(List.Cons Use (Use.Borrow Access.Exclusive (Extent.Bytes 3 4)) (List.Nil Use))",
+        )
+        .replace("from = 0", "from = start")
+        .replace(
+            "Option.Some Extent (Extent.Bytes start 4)",
+            "Option.None Extent",
+        )
+        .replace("(held 3) (held 1)", "(held 0) (held 6)");
+    let caller = INSPECTED.replace("xs 0 4 2 1 Bool.True", "xs 2 1 0 1 Bool.True xs");
+    let c = with_inspect(&provider);
+    c.check(caller.as_bytes()).unwrap();
+    let overlap = caller.replace("xs 2 1 0 1", "xs 0 1 0 1");
+    let err = c.check(overlap.as_bytes()).unwrap_err();
+    assert!(err.message.contains("conflicts"), "{err}");
+    let wrong = provider.replace("Err Packet Packet ys", "Err Packet Packet xs");
+    let err = compiler(WINDOWS).check(wrong.as_bytes()).unwrap_err();
+    assert!(err.message.contains("promised ownership"), "{err}");
+}
+
+#[test]
+fn a_whole_error_view_keeps_its_access_until_the_tag_is_known() {
+    let mixed = INSPECT
+        .replace("(Extent.Bytes 1 2)", "Extent.Whole")
+        .replace("Option.Some Extent (Extent.Bytes start 4)",
+            "^ start { Zero => Option.None Extent; S(_) => Option.Some Extent (Extent.Bytes start 4); }")
+        .replace("(held 1)", "(held 0)");
+    let c = with_inspect(&mixed);
+    let err = c.check(INSPECTED.as_bytes()).unwrap_err();
+    assert!(err.message.contains("conflicts"), "{err}");
+    let body = "r = .inspect xs 0 4 2 1 (.std.core.Bool.True);
+        ^ r { Ok(m) => { a = lend xs 0 2; 0 }; Err(h) => lookup U8 8 h (Fin.First 7); }";
+    c.check(reader(body).as_bytes()).unwrap();
+    let bad = body.replace(
+        "Err(h) => lookup U8 8 h (Fin.First 7)",
+        "Err(h) => { a = lend xs 1 1; 0 }",
+    );
+    c.check(reader(&bad).as_bytes()).unwrap_err();
+}
+
+#[test]
+fn a_whole_borrow_can_return_a_smaller_view_on_either_outcome() {
     let whole = KEEP
         .replace("(Extent.Bytes 1 2)", "Extent.Whole")
         .replace("Access.Exclusive", "Access.Shared");
@@ -499,11 +738,7 @@ fn neither_result_arm_can_hide_a_narrowed_loan() {
         let missing = src.replace("from = 0", "from = 77");
         let err = compiler(WINDOWS).check(missing.as_bytes()).unwrap_err();
         assert!(err.message.contains("exceeds"), "{err}");
-        let err = compiler(WINDOWS).check(src.as_bytes()).unwrap_err();
-        assert!(
-            err.message.contains("return one byte view directly"),
-            "{constructor}: {err}"
-        );
+        compiler(WINDOWS).check(src.as_bytes()).unwrap();
     }
 }
 
