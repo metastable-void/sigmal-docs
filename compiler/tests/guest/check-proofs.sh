@@ -70,6 +70,37 @@ reject 'single-definition' proof-reference "$twice_claim" "$kernel" < "$work/twi
 reject 'digest differs' replay "$twice_claim" "$kernel" --package "$twice_digest=$work/twice" < "$work/ref"
 echo 'Separate boots produced a library and its reference and checked the pinned definition.'
 
+# Keep the conversion open until the next boot supplies the machine word.
+printf '.machine.U32 -> .machine.U8' > "$work/byte-type"
+printf '.machine.lowByte' | sh compiler/run-guest.sh prove-library "$kernel" > "$work/byte"
+printf '%s' '\ (x : .machine.U32) -> .machine.U32 = .machine.widen (.byte x)' |
+    sh compiler/run-guest.sh ir extract 1 "$kernel" --unit "byte=$work/byte-type" \
+        --evidence "byte=$work/byte" > "$work/extract"
+grep -Fq 'trunc i32 %arg0 to i8' "$work/extract"
+grep -Fq 'zext i8 ' "$work/extract"
+printf '.machine.U32 -> .machine.I8' > "$work/signed"
+reject 'proof claim differs' replay "$work/signed" "$kernel" < "$work/byte"
+echo 'Imported lowByte on a fresh boot and rejected a signed result type.'
+
+# The 42 input files alone exceed the default 32 fw_cfg file slots.
+(
+    set --
+    i=0
+    while [ "$i" -lt 20 ]; do
+        i=$((i + 1))
+        set -- "$@" --unit "b$i=$work/byte-type" --evidence "b$i=$work/byte"
+        printf '_ = .b%s; ' "$i" >> "$work/many"
+    done
+    printf '.machine.widenI8' | sh compiler/run-guest.sh prove-library "$kernel" > "$work/extend"
+    printf '.machine.I8 -> .machine.I32' > "$work/extend-type"
+    printf '.machine.toBitsI32 (.extend (.machine.fromBitsI8 (.b20 384)))' >> "$work/many"
+    set -- "$@" --unit "extend=$work/extend-type"
+    sh compiler/run-guest.sh ir answer 0 "$kernel" "$@" --evidence "extend=$work/extend" \
+        < "$work/many" > "$work/result"
+    grep -Fxq '  ret i32 4294967168' "$work/result"
+    reject 'proof claim differs' ir answer 0 "$kernel" "$@" --evidence "extend=$work/byte" < "$work/many"
+)
+
 # Replay at the last source block depth. The CBOR body applies the identity
 # on $ { 1 } repeatedly to $ { 0 }. One more application exceeds depth 80.
 printf '$ { 1 }' > "$work/type"

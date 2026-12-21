@@ -14,10 +14,7 @@ fn width(id: Id) -> Option<u32> {
     }
 }
 
-fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
-    let private = Compiler::new();
-    let mut checker = Checker::new(&private, kernel);
-    let source = parser::parse(source)?;
+fn environment() -> Env {
     let mut env = Env::default();
     env.names.insert(
         "Bool".into(),
@@ -26,7 +23,14 @@ fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
             ty: TYPE,
         },
     );
-    let exports = checker.term(&source, &mut env, None, 0)?;
+    env
+}
+
+fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
+    let private = Compiler::new();
+    let mut checker = Checker::new(&private, kernel);
+    let source = parser::parse(source)?;
+    let exports = checker.term(&source, &mut environment(), None, 0)?;
     let mut carriers = Carriers::new();
     let mut bits = BOOL;
     for n in [2, 4, 8, 16, 32, 64] {
@@ -68,6 +72,43 @@ fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
     Ok(carriers)
 }
 
+fn check_conversions(
+    kernel: &mut Kernel,
+    carriers: &Carriers,
+) -> Result<BTreeMap<&'static str, Item>> {
+    let private = Compiler::new();
+    let mut checker = Checker::new(&private, kernel);
+    let source = parser::parse(include_str!(
+        "../../../../book/src/examples/machine-casts.sigmal"
+    ))?;
+    let mut env = environment();
+    // Reuse the checked brands, including when a proof has no scalar family slots.
+    for role in wire::ProfileFamily::ALL {
+        if let Some(item) = role
+            .loaded(checker.kernel)
+            .and_then(|i| carriers.get(&i.value))
+        {
+            env.names.insert(role.name().into(), *item);
+        }
+    }
+    let exports = checker.term(&source, &mut env, None, 0)?;
+    let mut functions = BTreeMap::new();
+    for (name, from, to) in casts(checker.kernel) {
+        let f = checker.field(exports, &name.into())?;
+        let ty = checker
+            .kernel
+            .arrows(&[carriers[&from].value], carriers[&to].value)?;
+        if !checker.kernel.equal(f.ty, ty, 0)? {
+            return Err(Diagnostic::new(
+                0..0,
+                format!("invalid standard {name} conversion"),
+            ));
+        }
+        functions.insert(name, f);
+    }
+    Ok(functions)
+}
+
 // The first leaf is bit zero. Recursion depth is at most six.
 fn unpack(checker: &mut Checker<'_>, width: u32, bits: u64) -> Result<Item> {
     if width == 1 {
@@ -79,6 +120,12 @@ fn unpack(checker: &mut Checker<'_>, width: u32, bits: u64) -> Result<Item> {
     let lo = unpack(checker, half, bits)?;
     let hi = unpack(checker, half, bits >> half)?;
     checker.record(vec![("lo".into(), lo), ("hi".into(), hi)])
+}
+
+fn packed(checker: &mut Checker<'_>, carrier: Item, id: Id, bits: u64) -> Result<Item> {
+    let pack = checker.field(carrier, &"Pack".into())?;
+    let payload = unpack(checker, width(id).ok_or_else(invalid)?, bits)?;
+    checker.apply_checked(pack, payload)
 }
 
 impl Replay<'_, '_> {
@@ -100,6 +147,28 @@ impl Replay<'_, '_> {
                 ty: TYPE,
             }
         })
+    }
+
+    pub(super) fn conversion(&mut self, name: &str) -> Result<Item> {
+        if !self.expand {
+            let (_, from, to) = casts(self.checker.kernel)
+                .into_iter()
+                .find(|&(n, _, _)| n == name)
+                .ok_or_else(invalid)?;
+            self.scalar_type(from)?;
+            return cast(self.checker.kernel, from, to);
+        }
+        if self.conversions.is_none() {
+            let carriers = self.carriers.as_ref().ok_or_else(invalid)?;
+            self.conversions = Some(
+                check_conversions(self.checker.kernel, carriers).map_err(numeral::profile_error)?,
+            );
+        }
+        self.conversions
+            .as_ref()
+            .and_then(|c| c.get(name))
+            .copied()
+            .ok_or_else(invalid)
     }
 
     // The scope checker has already checked the payload, including its
@@ -139,9 +208,7 @@ impl Replay<'_, '_> {
         };
         let carrier = self.scalar_type(id)?;
         if self.expand {
-            let pack = self.checker.field(carrier, &"Pack".into())?;
-            let payload = unpack(self.checker, width(id).ok_or_else(invalid)?, bits)?;
-            self.checker.apply_checked(pack, payload)
+            packed(self.checker, carrier, id, bits)
         } else {
             Ok(Item {
                 value: self.checker.kernel.put(node)?,
@@ -166,6 +233,46 @@ mod tests {
             let mut k = Kernel::new(crate::Limits::default())?;
             let e = check_carriers(&mut k, &changed).unwrap_err();
             assert!(e.message.contains("invalid standard"), "{e}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compact_conversions_agree_with_the_checked_definitions() -> Result<()> {
+        let c = Compiler::new();
+        let mut kernel = Kernel::new(c.limits)?;
+        let carriers = check_carriers(&mut kernel, SOURCE)?;
+        let functions = check_conversions(&mut kernel, &carriers)?;
+        let mut pairs = alloc::collections::BTreeSet::new();
+        for (name, from, to) in casts(&kernel) {
+            assert!(pairs.insert((from, to)), "ambiguous conversion {name}");
+            let sign = 1u64 << (width(from).unwrap() - 1);
+            let mask = sign | (sign - 1);
+            let mut k = kernel.clone();
+            let f = cast(&mut k, from, to)?;
+            let mut checker = Checker::new(&c, &mut k);
+            for bits in [0, 1, sign - 1, sign, mask, 0xfff8_0042_7fa0_0001 & mask] {
+                let arg = match from {
+                    FLOAT32 => Node::Float32(bits as u32),
+                    FLOAT64 => Node::Float64(bits),
+                    _ => Node::Word(from, bits),
+                };
+                let k = &mut *checker.kernel;
+                let x = k.put(arg)?;
+                let y = k.apply(f.value, x, 0)?;
+                let expected = match *k.get(y) {
+                    Node::Float32(n) => u64::from(n),
+                    Node::Float64(n) | Node::Word(_, n) => n,
+                    _ => panic!("unreduced {name}"),
+                };
+                let input = packed(&mut checker, carriers[&from], from, bits)?;
+                let actual = checker.apply_checked(functions[name], input)?;
+                let output = packed(&mut checker, carriers[&to], to, expected)?;
+                assert!(
+                    checker.kernel.equal(actual.value, output.value, 0)?,
+                    "{name} {bits:x}"
+                );
+            }
         }
         Ok(())
     }

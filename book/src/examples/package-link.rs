@@ -107,6 +107,8 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Linking<Item> {
         };
         match fields.as_mut_slice() {
             [Uint(0 | 2), _] | [Uint(19), ..] => {}
+            // The joined scope checks the name, but only this pass knows its original version.
+            [Uint(21), Text(_)] if own.version == 3 => {}
             [Uint(13), Uint(slot)] => return Err(LinkError::Site(*slot)),
             [Uint(1), Uint(n)] if *n < base.definitions => *n += base.definition,
             [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),

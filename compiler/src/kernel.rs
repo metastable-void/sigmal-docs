@@ -1701,6 +1701,13 @@ impl Kernel {
                         let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
                         pending.push(Task::Terms(u, v, level));
                     }
+                    // Each cast is a closed lambda. Its body can use the other binder directly.
+                    (Node::Cast(..), &Node::Lam { var, body }) => {
+                        pending.push(Task::Terms(self.apply(a, var, d)?, body, level));
+                    }
+                    (&Node::Lam { var, body }, Node::Cast(..)) => {
+                        pending.push(Task::Terms(body, self.apply(b, var, d)?, level));
+                    }
                     (Node::Bound { result: u, .. }, Node::Bound { result: v, .. })
                         if matches!(self.get(*u), Node::Bound { .. })
                             || matches!(self.get(*v), Node::Bound { .. }) =>

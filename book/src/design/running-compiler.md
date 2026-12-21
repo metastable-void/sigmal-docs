@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. Results that still contain machine operations remain unsupported.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-conversion) can also carry scalar conversions. Machine arithmetic and comparisons must still reduce before export.
 
 ### Checking predecessor without a recursive call
 
@@ -219,7 +219,7 @@ Success produces no output. The checker validates the [package encoding and scop
 
 In Rust, `compiler.replay(package, expected_type)` takes two byte slices and returns the checked evidence. In C, `sigmal_replay(package, expected_type, units, count, receiver, ctx)` reports the verdict through the same callback as `sigmal_compile`. The caller’s unit table and the CLI’s `--unit` options resolve references in the request. The package uses its own declaration positions and profile.
 
-The prototype replays version 1 and experimental version 2 proofs under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. It can expand literals of type `Nat`, `Int`, `Rat`, `Text`, `ByteString`, `CString` and [all ten machine scalar types](checked-interfaces.md#reading-words-and-floating-point-bits). The writer can also export a function that returns `s.scalars` for an unknown `s : Text`. Its signature uses the standard `List` and `Scalar` families. The [encoder example](#checking-an-encoder-for-every-c-string) uses `List (Fin 256)` in a dependent record. Opaque definitions and local symbol sites remain unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
+The prototype replays version 1 proofs and experimental versions 2 and 3 under the `first` profile. It checks transparent definitions, dependent functions and records, structural families, recursors and finite universe expressions. It checks all branches, even when the scrutinee is a known constructor. It validates compact payloads before typing. It can expand literals of type `Nat`, `Int`, `Rat`, `Text`, `ByteString`, `CString` and [all ten machine scalar types](checked-interfaces.md#reading-words-and-floating-point-bits). The writer can also export a function that returns `s.scalars` for an unknown `s : Text`. Its signature uses the standard `List` and `Scalar` families. The [encoder example](#checking-an-encoder-for-every-c-string) uses `List (Fin 256)` in a dependent record. Opaque definitions and local symbol sites remain unsupported. A resource limit leaves the verdict open. Neither case yields evidence.
 
 ### Supplying a proof import
 
@@ -320,6 +320,22 @@ let proof = compiler.replay_with(&reference, claim, |_, offer| offer(&library))?
 In C, use `SIGMAL_PROVE_LIBRARY` to produce the library. Pass it to `sigmal_proof_reference` with the same arguments as `sigmal_replay`. The C entry point resolves names in the claim through the supplied unit table. On success, the receiver gets the reference bytes.
 
 The compiler replays the reference before returning it. Each package must fit in `source_bytes`. Loading the library during replay uses the `resolver_bytes` left after checking the claim. This operation forwards one complete definition. Running `prove` on a program that uses it still exports the reduced result as a closed proof.
+
+### Importing a conversion
+
+The producer can publish `lowByte` before it knows the input word. Give the consumer its signature and the checked library. It needs no copy of the producer’s source.
+
+```sh
+cli=target/release/sigmalc
+printf '.machine.U32 -> .machine.U8' > byte-type.sigmal
+printf '.machine.lowByte' | "$cli" prove-library > byte.cbor
+printf '%s' '\ (x : .machine.U32) -> .machine.U32 = .machine.widen (.byte x)' |
+    "$cli" ir extract 1 --unit byte=byte-type.sigmal --evidence byte=byte.cbor
+```
+
+The IR truncates the input to eight bits and extends it back to 32 bits with zeros. For example, `extract(298)` returns 42. Change the result type in `byte-type.sigmal` to `.machine.I8` and the compiler rejects the library before it emits IR.
+
+This example uses [experimental version 3](checked-interfaces.md#referring-to-a-scalar-conversion). The [QEMU test](#booting-an-executable-built-by-the-guest) runs the producer and consumer in separate boots.
 
 ### Supplying the package from memory
 
@@ -3683,6 +3699,8 @@ sh compiler/check-wasm-host.sh
 
 The script embeds the source and the CLI’s results in the module. The guest checks the [wide offset](#checking-a-wide-offset-by-recursion) and compares the entire proof package with the native one. A fresh checker rejects a claim that adds one to the expected offset, then accepts the original claim. The guest also produces and replays proofs for a [page advance](#advancing-one-page-from-any-starting-offset), the [low byte of −1](#checking-the-low-byte-of-1), a [257-bit position](#replaying-a-257-bit-position), [both index checks](#checking-the-last-element-and-the-end-of-a-range), [their general proofs](#checking-a-position-before-lookup), the [page checker](#exporting-a-page-checker), an [encoded label](#checking-an-encoded-label) and the [encoder itself](#checking-an-encoder-for-every-c-string). Each package must match the CLI’s output byte for byte even though the two compilers use different pointer widths.
 
+The guest also compares the [conversion library](#importing-a-conversion) for `.machine.fromBits64` with the native library byte for byte. It then imports the native library and converts `0xfff8000000000042` and `0x7ff0000000000001` to `Float64`. Both the quiet and signaling NaN must retain every bit. The reader rejects the same library at a signature that returns `Float32`.
+
 The guest [imports the identity proof](#using-a-proof-that-imports-a-library), calls the resulting function at `40` and gets `42`. A new request to the same compiler omits the library. It must report `InputMissing`.
 
 The guest compiles the [checksum](../examples/checksum.sigmal) twice. The slice length is `i32` for Wasm32 and `i64` for x86-64, even though the guest’s own pointers are 32 bits. For each target, the guest and the CLI must emit identical LLVM IR. The guest also checks the IR for the [byte writer](#calling-a-writer-that-returns-void). Its linked functions and callback are needed only when the target runs the writer. The compiler can generate the calls without importing any of them into its own Wasm instance.
@@ -3970,7 +3988,9 @@ sh compiler/run-guest.sh ir \
 
 The checker computes `.gcd 6 4` and the generated function adds one twice. Leave out the `gcd` binding and the guest reports a missing compile unit. With the larger kernel you can replace `ir` with `wasm32` or `x86_64` and redirect the binary output as above.
 
-The host reads each path before boot. It gives QEMU a numbered item containing the UTF-8 key, a zero byte and the source. Paths stay on the host. Keys can contain commas or non-ASCII characters. Each key must occupy 1 to 4,096 bytes. The launcher splits the argument at the first `=`. Duplicate keys and the built-in names `std` and `machine` are errors.
+The host reads each path before boot. It gives QEMU a numbered item containing the UTF-8 key, a zero byte and the source. Paths stay on the host. Each `--unit`, `--evidence`, `--package` or `--object` takes one entry in the firmware directory. The launcher uses QEMU’s `fw_cfg_io.x-file-slots` property to reserve those entries. Check for it with `qemu-system-x86_64 -device fw_cfg_io,help`. Keys can contain commas or non-ASCII characters. Each key must occupy 1 to 4,096 bytes. The launcher splits the argument at the first `=`. Duplicate keys and the built-in names `std` and `machine` are errors.
+
+The boot test supplies 21 claims and 21 proof packages. It takes the low byte of 384, reads the byte as −128 and sign-extends it to 32 bits. The resulting bit pattern is `0xffffff80`. Replacing just the last package with another copy of the `lowByte` package must fail because its type differs from the signature of `widenI8`.
 
 The [guest](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/guest/input.rs) indexes the keys, then uses [`Compiler::check_with`](#reading-source-on-demand) to supply source on demand. The key doubles as the logical unit ID. The compiler checks `.naturals` once and reuses the result. An unused unit can contain invalid or oversized source. If a dependency leads back to a unit still being checked, the diagnostic shows the cycle in terms of these IDs.
 
@@ -4167,6 +4187,8 @@ test "$status" -eq 85
 
 The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with the [grid example](#exchanging-fields-in-a-branded-record) and gets 42 again. With `.machine.wrapAdd 3` as the entire source, the same adapter receives 43 and QEMU returns 87. The test compares all three executable images byte for byte with the static CLI’s output.
 
+In another test one boot publishes [`lowByte`](#importing-a-conversion). A second boot imports the function and links a program that adds 258 to the startup argument 40, then extracts the low byte. A third boot runs the program. It compares the full result with 42 before signaling success because the host exit status alone cannot distinguish 298 from 42.
+
 The guest can also link a freestanding Rust caller with [several Sigmal functions](#exporting-checksums-together). The test compiles `compiler/tests/guest/checksums.rs` for `x86_64-unknown-none` on the host. The compiler kernel reads that object and the PVH startup object, compiles the Sigmal record and links all three objects in memory. A fresh VM boots the result. Its Rust entry sums `[17, 42, 255]` in one call, resumes a sum after the first byte and combines the sums of the two parts. It returns `42` only if all three calculations give `314`. QEMU reports 85 again.
 
 ### Booting with musl
@@ -4258,7 +4280,7 @@ The script reports image size, peak combined heap growth and anonymous mappings,
 
 ## What the prototype accepts
 
-These limits describe this implementation. The [language specification](index.md) covers a wider set of programs. The prototype evaluates machine arithmetic directly. [Proof replay](implementation-gaps.md#k1-a-checkable-core) covers machine types and closed values. To replay an operation that survives reduction, the checker still needs its definition.
+These limits describe this implementation. The [language specification](index.md) covers a wider set of programs. The prototype evaluates machine arithmetic directly. [Proof replay](implementation-gaps.md#k1-a-checkable-core) covers machine types, closed values and [21 scalar conversions](#importing-a-conversion). It cannot yet replay a machine addition or comparison on unknown inputs.
 
 | Area | Current support |
 | --- | --- |

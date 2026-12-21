@@ -562,7 +562,7 @@ Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derive
 
 A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
-The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 3. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 4. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
 The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
@@ -628,9 +628,34 @@ The writer can use [form 19](#a-compact-literal-in-a-package) for a closed value
 
 A scalar slot names a type. The package can use it as a parameter, field or result type and supply [closed literals](#reading-words-and-floating-point-bits) of that type. The representation is private. The scope checker rejects constructor references and eliminators on a scalar slot, including a match with no branches. A private constructor still gives the type inhabitants.
 
-Version 2 can import either version. Version 1 can import only version 1. The [linker](#importing-another-package) checks each edge, including repeated visits to a digest. It checks a family reference against the version of the package that contains it before assigning the joined positions. The result keeps the root version. Neither version carries evidence for arbitrary local symbol sites.
+### Referring to a scalar conversion
 
-The writer uses version 2 only if the reduced judgment needs a standard family slot. The reader can still check existing version 1 proofs with their original bytes and digests. The [Agda translator](../examples/proof-package.rs) still accepts only version 1.
+Suppose a library exports `.machine.lowByte` and a client supplies the input word. Experimental version 3 of the `first` profile’s package format adds one term to version 2. The term `[21, "lowByte"]` denotes a function of type `U32 -> U8`. The package below exports that function directly.
+
+```json
+["sigmal-proof", 3, "first", [], [["profile", "U32"], ["profile", "U8"]], [],
+ [3, [10, 0], [10, 1]], [21, "lowByte"]]
+```
+
+Form 21 takes exactly one text string. The [profile table](../examples/package-scope.rs) fixes its spelling and both types. Ordinary application (form 5) supplies the argument. The reader never looks up this name in the client’s environment. An import cannot add a function to the table or change a reduction rule.
+
+| Name | Input and result | Operation |
+| --- | --- | --- |
+| `widen`, `widen16`, `widenWord` | `U8 -> U32`, `U16 -> U32`, `U32 -> U64` | Fill the new bits with zeros. |
+| `widenI8`, `widenI16`, `widenI32` | `I8 -> I32`, `I16 -> I32`, `I32 -> I64` | Copy the sign bit into the new bits. |
+| `lowByte`, `low16`, `lowWord` | `U32 -> U8`, `U32 -> U16`, `U64 -> U32` | Keep the low bits. |
+| `toBitsI8`, `toBitsI16`, `toBitsI32`, `toBitsI64` | Signed to unsigned at the named width | Keep every bit. |
+| `fromBitsI8`, `fromBitsI16`, `fromBitsI32`, `fromBitsI64` | Unsigned to signed at the named width | Keep every bit. |
+| `toBits`, `toBits64` | `Float32 -> U32`, `Float64 -> U64` | Keep every bit, including the sign of zero and NaN payloads. |
+| `fromBits`, `fromBits64` | `U32 -> Float32`, `U64 -> Float64` | Interpret the bits in the corresponding format. |
+
+The [Sigmal definitions](../examples/machine-casts.sigmal) use the same [branded scalar types](#reading-words-and-floating-point-bits) as the literal reader. For example, `lowByte` opens the word with `Pack`, selects `lo.lo` and packs the resulting eight bits as a `U8`. The compact evaluator folds a conversion only when it has the input bits. An unknown operand leaves an application, even in a dependent claim. The second pass checks the functions at the signatures above and replays the judgment with those ordinary definitions. Both passes share one budget.
+
+The first pass must also recognize each conversion as a known lambda. For example, `lowByte` and `\ (x : U32) -> U8 = lowByte x` convert because unfolding `lowByte` and reducing the application gives the same body. With an unknown `f : U32 -> U8`, the analogous comparison still fails. [Conversion and proofs](core/type-system.md#conversion-and-proofs)
+
+The writer selects the lowest version that can express the reduced judgment. A [conversion that survives reduction](running-compiler.md#importing-a-conversion) requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+
+A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no conversion. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference and conversion must be legal in the package that contains it. The joined package keeps the root version. All three versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
 
 ### A lambda as the proof
 

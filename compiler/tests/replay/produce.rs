@@ -291,7 +291,7 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
     let p = profile_package("Nat", universe(1), universe(0));
     for (path, replacement, reason) in [
         (&[1][..], Uint(1), "invalid profile"),
-        (&[1][..], Uint(3), "package header"),
+        (&[1][..], Uint(4), "package header"),
         (&[4, 0, 0][..], Text("library".into()), "invalid profile"),
         (&[4, 0, 1][..], Text("nat".into()), "unknown profile"),
         (&[4, 0, 1][..], Text("Integer".into()), "unknown profile"),

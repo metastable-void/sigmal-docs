@@ -30,6 +30,7 @@ struct Scope<'a> {
     visible: usize, // families that can be named; the last may lack constructors
     definitions: u64,
     locals: u64,
+    casts: bool,
 }
 
 // Only naturals above 2^64 - 1 use a byte string, with no leading zero.
@@ -148,6 +149,7 @@ impl<'a> Scope<'a> {
                 [Uint(1), Uint(_)] => return Err("definition reference out of scope".into()),
                 [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => {}
                 [Uint(19), carrier, payload] => literal(carrier, payload)?,
+                [Uint(21), Text(name)] if scope.casts && CASTS.iter().any(|(n, _, _)| n == name) => {}
                 // Form 20 carries a level expression. Direct numeral levels use form 2.
                 [Uint(20), level] => {
                     if matches!(list(level)?, [Uint(19), ..]) {
@@ -228,6 +230,34 @@ pub(crate) enum ProfileFamily {
     U8, U16, U32, U64, I8, I16, I32, I64, Float32, Float64,
 }
 
+// The first profile fixes both endpoints. A package supplies only the name.
+pub(crate) const CASTS: [(&str, ProfileFamily, ProfileFamily); 21] = {
+    use ProfileFamily::*;
+    [
+        ("widenI8", I8, I32),
+        ("widenI16", I16, I32),
+        ("widenI32", I32, I64),
+        ("toBitsI8", I8, U8),
+        ("fromBitsI8", U8, I8),
+        ("toBitsI16", I16, U16),
+        ("fromBitsI16", U16, I16),
+        ("toBitsI32", I32, U32),
+        ("fromBitsI32", U32, I32),
+        ("toBitsI64", I64, U64),
+        ("fromBitsI64", U64, I64),
+        ("widen", U8, U32),
+        ("lowByte", U32, U8),
+        ("widen16", U16, U32),
+        ("low16", U32, U16),
+        ("widenWord", U32, U64),
+        ("lowWord", U64, U32),
+        ("toBits", Float32, U32),
+        ("fromBits", U32, Float32),
+        ("toBits64", Float64, U64),
+        ("fromBits64", U64, Float64),
+    ]
+};
+
 impl ProfileFamily {
     pub(crate) const ALL: [Self; 24] = [
         Self::Nat, Self::Bool, Self::Unit,
@@ -268,7 +298,7 @@ impl Contents<'_> {
     // Check against the declaring package before any import changes its slot.
     pub(crate) fn profile_family(&self, family: &Item) -> Checked<Option<ProfileFamily>> {
         let [Text(tag), Text(name)] = list(family)? else { return Ok(None) };
-        if self.version != 2 || self.profile != "first" || tag != "profile" {
+        if self.version < 2 || self.profile != "first" || tag != "profile" {
             return Err("invalid profile family reference".into());
         }
         ProfileFamily::ALL.into_iter().find(|role| role.name() == name)
@@ -277,7 +307,7 @@ impl Contents<'_> {
 }
 
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(version @ (1 | 2)), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
+    let [Text(magic), Uint(version @ 1..=3), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {
@@ -295,15 +325,16 @@ fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a
     if !imports.is_empty() {
         return Err("link the imports first".into());
     }
+    let casts = input.version == 3 && input.profile == "first";
     let mut seen = Vec::new();
     for family in families {
-        let header = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
+        let header = Scope { casts, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
         seen.push(match input.profile_family(family)? {
             Some(role) => ConstructorKeys::Profile(role.keys()),
             None => ConstructorKeys::Declared(header.declaration(family)?),
         });
     }
-    let mut closed = Scope { families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
+    let mut closed = Scope { casts, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     for definition in definitions {
         // One item declares an opaque constant. Two items give its transparent body.
         let ([ty] | [ty, _]) = list(definition)? else { return Err("definition expected".into()) };

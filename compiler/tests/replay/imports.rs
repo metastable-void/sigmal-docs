@@ -532,6 +532,35 @@ fn each_import_checks_the_declaring_version_even_after_placement() {
 }
 
 #[test]
+fn a_conversion_requires_version_three_on_every_import_path() {
+    let c = Compiler::new();
+    let ty = b".machine.U32 -> .machine.U8";
+    let library = c
+        .check(b".machine.lowByte")
+        .unwrap()
+        .into_proof_library()
+        .unwrap();
+    let reference = c.check(ty).unwrap().into_proof_reference(&library).unwrap();
+    let read = replay(&reference, ty, &[&library]).unwrap();
+    assert_eq!(read.into_proof_library().unwrap(), library);
+
+    let mut root = package(universe(1), universe(0));
+    *edit(&mut root, &[1]) = Uint(3);
+    let mut older = root.clone();
+    *edit(&mut older, &[1]) = Uint(2);
+    let indirect = pin(older.clone(), &[&library]);
+    let diamond = pin(root.clone(), &[&library, &indirect]);
+    let e = replay(&diamond, TYPE, &[&library, &indirect]).unwrap_err();
+    assert!(e.message.contains("newer package version"));
+
+    // Check even the discarded judgment against its own version.
+    *edit(&mut older, &[7]) = a![Uint(21), Text("lowByte".into())];
+    let forged = bytes(&older);
+    let e = replay(&pin(root, &[&forged]), TYPE, &[&forged]).unwrap_err();
+    assert!(e.message.contains("unknown term form"));
+}
+
+#[test]
 fn imported_definitions_keep_the_same_literal_types_as_the_claim() {
     for (role, src, other) in [
         ("Int", ".std.core.Int.NegativeStep 0", "Rat"),
@@ -592,7 +621,7 @@ fn both_scalar_replays_share_the_import_snapshot() {
 #[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
-        (1, Uint(3), ErrorKind::Invalid),
+        (1, Uint(4), ErrorKind::Invalid),
         (2, Text("later".into()), ErrorKind::Unsupported),
         (3, a![Bytes(vec![0; 31])], ErrorKind::Invalid),
         (3, a![Uint(0)], ErrorKind::Invalid),

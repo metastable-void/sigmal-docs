@@ -310,32 +310,8 @@ impl<'a> Checker<'a> {
             let ty = k.primitive_type(value)?;
             fields.push((name.into(), Item { value, ty }));
         }
-        for (name, source, dest) in [
-            ("widenI8", I8, I32),
-            ("widenI16", I16, I32),
-            ("widenI32", I32, I64),
-            ("toBitsI8", I8, U8),
-            ("fromBitsI8", U8, I8),
-            ("toBitsI16", I16, U16),
-            ("fromBitsI16", U16, I16),
-            ("toBitsI32", I32, U32),
-            ("fromBitsI32", U32, I32),
-            ("toBitsI64", I64, U64),
-            ("fromBitsI64", U64, I64),
-            ("widen", U8, U32),
-            ("lowByte", U32, U8),
-            ("widen16", U16, U32),
-            ("low16", U32, U16),
-            ("widenWord", U32, U64),
-            ("lowWord", U64, U32),
-            ("toBits", FLOAT32, U32),
-            ("fromBits", U32, FLOAT32),
-            ("toBits64", FLOAT64, U64),
-            ("fromBits64", U64, FLOAT64),
-        ] {
-            let value = k.put(Node::Cast(source, dest))?;
-            let ty = k.arrows(&[source], dest)?;
-            fields.push((name.into(), Item { value, ty }));
+        for (name, source, dest) in replay::casts(k) {
+            fields.push((name.into(), replay::cast(k, source, dest)?));
         }
         for input in [U8, U16, U32, U64, I8, I16, I32, I64] {
             let word = word_type(input).unwrap();

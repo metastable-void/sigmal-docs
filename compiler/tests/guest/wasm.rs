@@ -30,6 +30,24 @@ pub extern "C" fn verify() -> u32 {
     assert!(error.message.contains("proof claim differs"));
     reader.replay(NATIVE, CLAIM).unwrap();
 
+    let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/from-bits.cbor"));
+    let cast = reader.check(b".machine.fromBits64").unwrap();
+    assert!(cast.into_proof_library().unwrap() == native);
+    compiler
+        .add_unit("decode", b".machine.U64 -> .machine.Float64")
+        .unwrap();
+    compiler.add_evidence("decode", native).unwrap();
+    for (source, bits) in [
+        (b".decode 0xfff8000000000042", 0xfff8000000000042),
+        (b".decode 0x7ff0000000000001", 0x7ff0000000000001),
+    ] {
+        assert_eq!(compiler.check(source).unwrap().as_f64_bits(), Some(bits));
+    }
+    let wrong = reader
+        .replay(native, b".machine.U64 -> .machine.Float32")
+        .unwrap_err();
+    assert_eq!(wrong.kind, ErrorKind::Invalid);
+
     let page = include_bytes!("../../../book/src/examples/page-advance-proof.sigmal");
     let claim = include_bytes!("../../../book/src/examples/page-advance-claim.sigmal");
     let native = include_bytes!(concat!(env!("SIGMAL_FIXTURES"), "/page.cbor"));

@@ -151,6 +151,11 @@ if [ "$checking" = no ]; then
         exit 1
     fi
 fi
+# Each numbered input needs a directory entry in addition to QEMU's own
+# firmware files and the request. Running out of slots can abort QEMU.
+if [ "$slot" -gt 0 ]; then
+    set -- -global "fw_cfg_io.x-file-slots=$((32 + slot))" "$@"
+fi
 set -- -fw_cfg "name=opt/sigmal/$format,file=source" "$@" \
     -chardev file,id=result,path=output -device isa-debugcon,iobase=0x580,chardev=result
 status=0

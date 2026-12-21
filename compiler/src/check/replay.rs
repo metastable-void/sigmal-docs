@@ -45,6 +45,23 @@ impl wire::ProfileFamily {
     }
 }
 
+pub(super) fn casts(k: &Kernel) -> [(&'static str, Id, Id); wire::CASTS.len()] {
+    wire::CASTS.map(|(name, from, to)| {
+        (
+            name,
+            from.loaded(k).unwrap().value,
+            to.loaded(k).unwrap().value,
+        )
+    })
+}
+
+pub(super) fn cast(k: &mut Kernel, from: Id, to: Id) -> Result<Item> {
+    Ok(Item {
+        value: k.put(Node::Cast(from, to))?,
+        ty: k.arrows(&[from], to)?,
+    })
+}
+
 pub(super) enum Role<'a> {
     Request(Option<&'a str>),
     Unit(&'a str),
@@ -142,6 +159,7 @@ struct Replay<'a, 'b> {
     families: Vec<Item>,
     definitions: Vec<Item>,
     carriers: Option<scalar::Carriers>,
+    conversions: Option<BTreeMap<&'static str, Item>>,
     expand: bool,
     // Removing indices must leave all other de Bruijn offsets intact.
     locals: Vec<Option<Item>>,
@@ -188,6 +206,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             families: Vec::new(),
             definitions: Vec::new(),
             carriers: None,
+            conversions: None,
             expand: false,
             locals: Vec::new(),
         }
@@ -503,6 +522,7 @@ impl<'a, 'b> Replay<'a, 'b> {
                 Ok(value)
             }
             [Uint(19), carrier, payload] => self.literal(list(carrier)?, payload),
+            [Uint(21), Text(name)] => self.conversion(name),
             [Uint(20), level] => {
                 let n = self.at(level, NAT, d)?;
                 self.sort(n.value)

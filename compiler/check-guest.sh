@@ -460,6 +460,21 @@ else
         --package "$twice_digest=$work/twice.lib" < book/src/examples/twice-client.sigmal > "$work/program"
     check_program 42
     echo 'Booted the program compiled with the imported twice function.'
+
+    # QEMU reports only the low seven bits. Compare the full word inside the guest.
+    printf '.machine.U32 -> .machine.U8' > "$work/byte-type"
+    printf '.machine.lowByte' |
+        SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh prove-library "$work/kernel" > "$work/byte"
+    sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" --object "entry=$work/start.o" \
+        --unit "byte=$work/byte-type" --evidence "byte=$work/byte" > "$work/program" <<'SIGMAL'
+&{ U32; eqWord; widen; wrapAdd; } = .machine;
+\ (x : U32) -> U32 = ^ eqWord (widen (.byte (wrapAdd x 258))) 42 {
+    True => 42;
+    False => 1;
+}
+SIGMAL
+    check_program 42
+    echo 'Booted the program compiled with the imported lowByte function.'
     printf '.machine.wrapAdd 3\n' > "$work/plus3"
     for program in book/src/examples/add-two.sigmal book/src/examples/grid-level.sigmal "$work/plus3"; do
         answer=42

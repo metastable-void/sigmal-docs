@@ -129,6 +129,14 @@ impl Writer<'_> {
         }
         match self.k.get(id).clone() {
             Node::Literal(literal) => self.string(literal),
+            Node::Cast(from, to) => {
+                let (name, _, _) = casts(self.k)
+                    .into_iter()
+                    .find(|&(_, a, b)| (a, b) == (from, to))
+                    .ok_or_else(unavailable)?;
+                self.version = 3;
+                Ok(Array(vec![Uint(21), Text(name.into())]))
+            }
             Node::Word(ty, bits) => {
                 let w = word_type(ty).ok_or_else(unavailable)?;
                 let payload = if !w.signed {
@@ -443,7 +451,7 @@ impl Writer<'_> {
             ));
         }
         if let Some(role) = self.profile(id) {
-            self.version = 2;
+            self.version = self.version.max(2);
             let slot = self.families.len() as u64;
             self.families.push(Array(vec![
                 Text("profile".into()),

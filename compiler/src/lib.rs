@@ -346,7 +346,7 @@ impl Compiler {
     }
 
     /// Replay a closed proof package against a caller-supplied Sigmal type.
-    /// Accept version 1 and experimental version 2 under the first profile.
+    /// Accept version 1 and experimental versions 2 and 3 under the first profile.
     /// The unit table resolves references in the requested type only.
     /// Success returns the checked evidence.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
@@ -973,9 +973,8 @@ pub struct Checked {
 
 impl Checked {
     /// Export the checked result and its type as a closed proof. The writer
-    /// uses experimental version 2 to name the profile's literal types,
-    /// Bool, Unit, List, Fin, Scalar, Holds, Result and BoundsError.
-    /// Other judgments use version 1.
+    /// uses version 1 unless it needs a standard family slot (experimental
+    /// version 2) or a machine scalar conversion (experimental version 3).
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

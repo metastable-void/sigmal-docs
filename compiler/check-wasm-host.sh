@@ -14,6 +14,7 @@ examples=book/src/examples
 
 cargo build --locked --offline --release --target-dir "$build" -p sigmal --features cli --bin sigmalc
 cli=$build/release/sigmalc
+printf '.machine.fromBits64' | "$cli" prove-library > "$work/from-bits.cbor"
 claim=$examples/wide-offset-claim.sigmal
 "$cli" prove --unit "claim=$claim" < "$examples/wide-offset-proof.sigmal" > "$work/offset.cbor"
 sed 's/_0002;/_0003;/' "$claim" > "$work/wrong.sigmal"
