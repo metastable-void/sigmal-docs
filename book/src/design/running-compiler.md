@@ -693,6 +693,24 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/grid-level.sigmal
 
 The original program leaves one addition in the IR. The [small QEMU kernel](#booting-the-compiler-without-a-c-runtime) compares it with the IR for a partially applied addition. The [kernel with LLVM and LLD](#booting-a-rust-kernel-in-qemu) also builds a standalone executable that [returns 42 on a fresh boot](#booting-an-executable-built-by-the-guest).
 
+### When a level stops using a position
+
+The [packet example](../examples/selector-level.sigmal) carries a length, a position in that length, a type and an item. The producer `forward` accepts any level function of the length and position. The client chooses `byLength`, which ignores the position.
+
+```sigmal
+{{#include ../examples/selector-level.sigmal}}
+```
+
+After specialization, `Cell` needs only `n`, so the client can declare `Cell` before `i`. The [bound on its level](core/kernel-records.md#declaring-the-length-and-position-directly) still includes length zero. The compiler keeps the bound symbolic. For this particular packet, `g 1` reduces to 0, so `Cell = Nat` works and `q.item` is 42.
+
+```sh
+target/release/sigmalc check < book/src/examples/selector-level.sigmal
+```
+
+Change the client’s declaration to `Cell : $ { 0 };`. The packet initializer still checks, but passing it to `forward` fails. The two record types would have to agree for a variable length. The checker cannot replace `g n` with zero by observing that every actual position has a positive length.
+
+The test also exports the structural version of `forward` as a proof package and uses the same client after replay. Both versions return 42. The package format still cannot export this generic nominal wrapper with its open universe bound.
+
 ### Checking a shared function type
 
 Start with `Nat`. Replace the current type `T` with `T -> T` at each step. After two steps the type is `(Nat -> Nat) -> (Nat -> Nat)`. Writing it out would double the number of occurrences of `Nat` at every step.

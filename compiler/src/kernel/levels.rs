@@ -90,6 +90,60 @@ impl Kernel {
         Ok((binders, self.rewrite(term, &renaming, depth)?))
     }
 
+    // Test necessary consequences of a bijection only after the first
+    // full comparison fails. All selector domains must be independent.
+    fn marked_levels(
+        &mut self,
+        sides: [(&[Item], Id); 2],
+        depth: usize,
+    ) -> Result<Option<BTreeMap<Id, Id>>> {
+        let mut domains = Vec::new();
+        let mut substitutions = BTreeMap::new();
+        let mut marks = BTreeMap::new();
+        for (slots, _) in sides {
+            self.spend(slots.len())?;
+            for slot in slots {
+                // Equal domains may have different node IDs, as in Fin n.
+                let mut pair = None;
+                for &(ty, vars) in &domains {
+                    if self.equal(ty, slot.ty, depth)? {
+                        pair = Some(vars);
+                        break;
+                    }
+                }
+                let (common, special) = match pair {
+                    Some(vars) => vars,
+                    None => {
+                        let vars = (self.put(Node::Var)?, self.put(Node::Var)?);
+                        domains.push((slot.ty, vars));
+                        vars
+                    }
+                };
+                substitutions.insert(slot.value, common);
+                marks.insert(slot.value, special);
+            }
+        }
+        // Every permutation gives the same substitution on the diagonal.
+        self.spend(2 * substitutions.len())?;
+        let x = self.rewrite(sides[0].1, &substitutions, depth)?;
+        let y = self.rewrite(sides[1].1, &substitutions, depth)?;
+        if !self.equal(x, y, depth)? {
+            return Ok(None);
+        }
+        // Mark one position at a time. Its partner must give the same body.
+        let mut marked = BTreeMap::new();
+        for (slots, body) in sides {
+            for slot in slots {
+                self.spend(substitutions.len())?;
+                let common = substitutions[&slot.value];
+                substitutions.insert(slot.value, marks[&slot.value]);
+                marked.insert(slot.value, self.rewrite(body, &substitutions, depth)?);
+                substitutions.insert(slot.value, common);
+            }
+        }
+        Ok(Some(marked))
+    }
+
     // Specialization can remove a dependency between selectors. Try the
     // original order first, then other typed bijections. The search uses
     // the checking budget and an explicit stack, even for a very wide row.
@@ -100,20 +154,24 @@ impl Kernel {
             return Ok(false);
         }
         let slots: BTreeSet<_> = right.iter().map(|s| s.value).collect();
-        // In S^k (f i j), renaming variables preserves k and the arity.
-        // When both heads are variables, matching variable arguments also
-        // fixes their pairing. Without this test even comparing the levels
-        // of a carrier and its element can visit every permutation.
+        let left_slots: BTreeSet<_> = left.iter().map(|s| s.value).collect();
+        // Renaming preserves the successor count and arguments of f i j
+        // and p.level i j when the head cannot reduce.
         let mut forced = BTreeMap::new();
+        let mut reserved = BTreeMap::new();
         let (a, m) = self.open_successors(x);
         let (b, n) = self.open_successors(y);
         let (f, args) = self.spine(a)?;
         let (g, other) = self.spine(b)?;
-        if matches!((self.get(f), self.get(g)), (Node::Var, Node::Var)) {
+        let rigid = |id| match self.get(id) {
+            Node::Var => true,
+            Node::Projection(receiver, _) => matches!(self.get(*receiver), Node::Var),
+            _ => false,
+        };
+        if rigid(f) && rigid(g) {
             if m != n || args.len() != other.len() {
                 return Ok(false);
             }
-            let left_slots: BTreeSet<_> = left.iter().map(|s| s.value).collect();
             for (u, v) in core::iter::once((f, g)).chain(args.into_iter().zip(other)) {
                 if u == v || !matches!((self.get(u), self.get(v)), (Node::Var, Node::Var)) {
                     continue;
@@ -121,11 +179,24 @@ impl Kernel {
                 if !left_slots.contains(&u)
                     || !slots.contains(&v)
                     || forced.insert(u, v).is_some_and(|old| old != v)
+                    || reserved.insert(v, u).is_some_and(|old| old != u)
                 {
                     return Ok(false);
                 }
             }
         }
+        let mut can_mark = forced.len() < left.len();
+        for slot in left.iter().chain(&right) {
+            if self
+                .free_variables(slot.ty)?
+                .iter()
+                .any(|v| slots.contains(v) || left_slots.contains(v))
+            {
+                can_mark = false;
+                break;
+            }
+        }
+        let mut marked = None;
         let mut pairs = Vec::new();
         let mut map = BTreeMap::new();
         let mut next = 0;
@@ -137,16 +208,32 @@ impl Kernel {
                 if self.equal(x, renamed, depth)? {
                     return Ok(true);
                 }
+                if can_mark && marked.is_none() {
+                    marked = self.marked_levels([(&left, x), (&right, y)], depth)?;
+                    if marked.is_none() {
+                        return Ok(false);
+                    }
+                    pairs.clear();
+                    map.clear();
+                    next = 0;
+                    continue;
+                }
             } else if let Some(&r) = right.get(next) {
                 let index = next;
                 next += 1;
                 let l = left[pairs.len()];
                 if forced.get(&l.value).is_some_and(|&v| v != r.value)
+                    || reserved.get(&r.value).is_some_and(|&v| v != l.value)
                     || map.contains_key(&r.value)
                     || self
                         .free_variables(r.ty)?
                         .iter()
                         .any(|v| slots.contains(v) && !map.contains_key(v))
+                {
+                    continue;
+                }
+                if let Some(bodies) = &marked
+                    && !self.equal(bodies[&l.value], bodies[&r.value], depth)?
                 {
                     continue;
                 }
@@ -158,6 +245,10 @@ impl Kernel {
                     next = 0;
                 }
                 continue;
+            }
+            // Before marking, unreserved slots of equal independent domains are interchangeable.
+            if can_mark && marked.is_none() {
+                return Ok(false);
             }
             let Some(index) = pairs.pop() else {
                 return Ok(false);
@@ -373,6 +464,52 @@ mod tests {
             k.equal(left, right, 0).unwrap_err().kind,
             crate::ErrorKind::Limit
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_permutation_can_hide_under_successors() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let f = k.put(Node::Var)?;
+        let mut vars = Vec::new();
+        let mut args = Vec::new();
+        for _ in 0..10 {
+            let var = k.put(Node::Var)?;
+            vars.push(var);
+            args.push(k.next(var)?);
+        }
+        let bound = |k: &mut Kernel, args: &[Id]| -> Result<Id> {
+            let mut level = k.specialize(f, args, 0)?;
+            for &var in vars.iter().rev() {
+                level = k.bound(var, NAT, level)?;
+            }
+            Ok(level)
+        };
+        // The last argument forces the first slot on the right. No earlier
+        // selector may take it, even before we try a complete permutation.
+        let mut rotated = args.clone();
+        rotated.rotate_left(1);
+        rotated.extend([vars[9], vars[0]]);
+        args.extend([vars[8], vars[9]]);
+        let original = bound(&mut k, &args)?;
+        let shifted = bound(&mut k, &rotated)?;
+        assert!(k.equal(original, shifted, 0)?);
+        *rotated.last_mut().unwrap() = vars[9];
+        let clash = bound(&mut k, &rotated)?;
+        assert!(!k.equal(original, clash, 0)?);
+
+        args.truncate(vars.len());
+        args.push(args[0]);
+        let a = bound(&mut k, &args)?;
+        args[..vars.len()].reverse();
+        args[vars.len()] = args[0];
+        let b = bound(&mut k, &args)?;
+        // All three applications agree when every selector is the same.
+        // Only the first two repeat their first argument at the end.
+        args[vars.len()] = args[1];
+        let c = bound(&mut k, &args)?;
+        assert!(k.equal(a, b, 0)?);
+        assert!(!k.equal(a, c, 0)?);
         Ok(())
     }
 

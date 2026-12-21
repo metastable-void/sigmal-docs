@@ -1,0 +1,12 @@
+&{ Nat; Fin; } = .std.core;
+LevelAt = \ (n : Nat) -> Fin n -> Nat;
+forward = \ (f : LevelAt)
+    (r : &@ Packet { n : Nat; i : Fin n; Cell : $ { f n i }; item : Cell; })
+    -> &@ Packet { n : Nat; i : Fin n; Cell : $ { f n i }; item : Cell; } = r;
+
+g = \ (n : Nat) -> Nat = ^ n { Zero => 5; S(_) => 0; };
+byLength = \ (n : Nat) (_ : Fin n) -> Nat = g n;
+Packet = &@ Packet { n : Nat; Cell : $ { g n }; i : Fin n; item : Cell; };
+p : Packet = &{ n = 1; Cell = Nat; i = Fin.First 0; item = 42; };
+q : Packet = forward byLength p;
+q.item

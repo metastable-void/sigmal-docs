@@ -406,9 +406,98 @@ fn the_carrier_and_element_of_a_wide_table_do_not_need_every_permutation() {
     compiler.limits.nodes = 8_192;
     compiler.limits.steps = 100_000;
     compiler.check(src.as_bytes()).unwrap();
-    let wrong = src.replacen("f i0 i1", "f i1 i0", 1);
-    let error = compiler.check(wrong.as_bytes()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Invalid, "{error}");
+    let call = format!("f {}", args.join(" "));
+    let conditional = src.replace(&call, &format!("^ i0 {{ Zero => 5; S(_) => {call}; }}"));
+    compiler.check(conditional.as_bytes()).unwrap();
+    let projected = src
+        .replace("(f : ", "(p : &{ level : ")
+        .replace("Nat) (x :", "Nat; }) (x :")
+        .replace(&call, &format!("p.level {}", args.join(" ")));
+    compiler.check(projected.as_bytes()).unwrap();
+    for wrong in [
+        src.replacen("f i0 i1", "f i1 i0", 1),
+        conditional.replacen("Zero => 5", "Zero => 6", 1),
+        conditional.replacen("^ i0 ", "^ i1 ", 1),
+        projected.replacen("level i0 i1", "level i1 i0", 1),
+        src.replace("f i0", "f (Nat.S i0)")
+            .replacen("(Nat.S i0)", "(Nat.S (Nat.S i0))", 1),
+    ] {
+        let error = compiler.check(wrong.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid, "{error}");
+    }
+}
+
+#[test]
+fn independent_positions_can_have_two_different_lengths() {
+    let mut fields = String::new();
+    let mut arguments = String::new();
+    let mut domains = String::new();
+    for n in ["m", "n"] {
+        for i in 0..15 {
+            fields.push_str(&format!("{n}{i} : Fin {n}; "));
+            arguments.push_str(&format!(" {n}{i}"));
+            domains.push_str(&format!("Fin {n} -> "));
+        }
+    }
+    let row = format!(
+        "&@ Grid {{ {fields}Cell : $ {{ ^ flag m0 {{ True => 5; False => f{arguments}; }} }}; item : Cell; }}"
+    );
+    let src = format!(
+        r"&{{ Nat; Bool; Fin; }} = .std.core;
+        \ (m : Nat) (n : Nat) (f : {domains}Nat) (flag : Fin m -> Bool)
+          (x : {row}) -> {row} = x"
+    );
+    check(&src);
+    reject(&src.replacen("flag m0", "flag m1", 1));
+    let other = domains.replacen("Fin n ->", "Fin m ->", 1);
+    let unequal = src
+        .replacen("(flag :", &format!("(g : {other}Nat) (flag :"), 1)
+        .replacen("n0 : Fin n;", "n0 : Fin m;", 1)
+        .replacen("False => f", "False => g", 1);
+    reject(&unequal);
+}
+
+#[test]
+fn an_empty_position_type_does_not_lower_a_constant_field_level() {
+    let src = r"&{ Nat; Fin; } = .std.core;
+        h = \ (i : Fin 0) -> Nat = 5;
+        R : $ { 6 } = &{ i : Fin 0; Cell : $ { h i }; };
+        R";
+    check(src);
+    reject(&src.replace("$ { 6 }", "$ { 0 }"));
+    let stuck = src.replace("= 5;", "= ^ i {};");
+    reject(&stuck);
+    reject(&stuck.replace("$ { 6 }", "$ { 0 }"));
+}
+
+#[test]
+fn specialization_can_remove_a_position_from_a_record_level() {
+    let src = include_str!("../../book/src/examples/selector-level.sigmal");
+    assert_eq!(check(src).as_nat(), Some(42));
+    // The initializer happens to use n = 1. Its type must still work for
+    // a record whose length is unknown, without assuming a position exists.
+    reject(&src.replace("Cell : $ { g n }", "Cell : $ { 0 }"));
+
+    let nested = src.replace(
+        "(_ : Fin n) -> Nat = g n;",
+        r"(i : Fin n) -> Nat = (\ (_ : Fin n) -> Nat = g n) i;",
+    );
+    assert_eq!(check(&nested).as_nat(), Some(42));
+    let structural = src.replace("&@ Packet", "&");
+    let (producer, client) = structural.split_once("\n\ng =").unwrap();
+    let (header, body) = producer.split_once("forward = ").unwrap();
+    let function = format!("{header}{}", body.trim_end_matches(';'));
+    let claim = function.strip_suffix(" = r").unwrap();
+    let mut compiler = Compiler::new();
+    compiler.add_unit("forward", claim.as_bytes()).unwrap();
+    compiler
+        .add_evidence("forward", check(&function).into_proof_package().unwrap())
+        .unwrap();
+    let client = format!("{header}forward = .forward; g ={client}");
+    assert_eq!(
+        compiler.check(client.as_bytes()).unwrap().as_nat(),
+        Some(42)
+    );
 }
 
 #[test]

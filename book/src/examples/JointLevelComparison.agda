@@ -31,6 +31,19 @@ atRight : ∀ {m n} → Pairing m n → Fin m → Fin n
 atRight (pair i p) first = i
 atRight (pair i p) (next j) = skip i (atRight p j)
 
+-- If one variable can stand for every selector, all pairings induce the
+-- same renaming. A conversion must survive that renaming.
+module Diagonal {m n : Nat} {Var Term : Set}
+  (converts : Term → Term → Set)
+  (lhs : (Fin m → Var) → Term) (rhs : (Fin n → Var) → Term) where
+
+  agrees : Pairing m n → Set
+  agrees p = (ρ : Fin n → Var) → converts (lhs (λ i → ρ (atRight p i))) (rhs ρ)
+
+  ruleOut : (v : Var) → (converts (lhs (λ _ → v)) (rhs (λ _ → v)) → Empty) →
+            Σ (Pairing m n) agrees → Empty
+  ruleOut v mismatch (p , same) = mismatch (same (λ _ → v))
+
 unNext : ∀ {n} {x y : Fin n} → next x ≡ next y → x ≡ y
 unNext refl = refl
 
@@ -52,6 +65,21 @@ injective (pair i p) first (next y) eq = absurd (skipsChosen i (atRight p y) eq)
 injective (pair i p) (next x) first eq = absurd (skipsChosen i (atRight p x) (sym eq))
 injective (pair i p) (next x) (next y) eq =
   cong next (injective p x y (skipInjective i (atRight p x) (atRight p y) eq))
+
+-- Marking the image of i marks exactly i on the other side of a pairing.
+module Mark {Var : Set} (special common : Var) where
+  record Only {n : Nat} (ρ : Fin n → Var) (i : Fin n) : Set where
+    field
+      here : ρ i ≡ special
+      elsewhere : (j : Fin n) → (j ≡ i → Empty) → ρ j ≡ common
+
+  pullback : ∀ {m n} (p : Pairing m n) (ρ : Fin n → Var) (i : Fin m) →
+             Only ρ (atRight p i) → Only (λ j → ρ (atRight p j)) i
+  pullback p ρ i marked = record
+    { here = Only.here marked
+    ; elsewhere = λ j different → Only.elsewhere marked (atRight p j)
+        (λ eq → different (injective p j i eq))
+    }
 
 locate : ∀ {n} (i j : Fin (suc n)) → Either (i ≡ j) (Σ (Fin n) (λ k → skip i k ≡ j))
 locate first first = left refl

@@ -7,9 +7,9 @@ open import Agda.Builtin.Equality using (_≡_; refl)
 open import Agda.Builtin.Sigma using (_,_; fst; snd)
 open import Agda.Primitive using (Setω)
 open import OptionWire using (Fin; first; next)
-open import UniverseBounds using (_≤_; asLevel)
+open import UniverseBounds using (_≤_; asLevel; Empty; suc≤; zero≤)
 open import BoundedPositionLevels
-  using (Position; Package; place; before; after; decode; encode; decode-encode; pick)
+  using (Position; Package; place; before; after; decode; encode; decode-encode; pick; atLength)
 
 -- The direct declaration. The level of Carrier mentions a position and its length.
 record Direct (f : (n : Nat) → Fin n → Nat) : Setω where
@@ -71,15 +71,31 @@ item-of-first = refl
 back-to-second : Direct.item (fromCounts (toCounts secondDirect)) ≡ 7
 back-to-second = refl
 
--- A selector can leave the bound when its domain is inhabited at every earlier
--- instance. Fin (suc n) always has a first position. Fin n has none at zero.
+-- A bound computed without the unused selector covers every actual record.
+module Support (A : Set) (D : A → Set) (level : A → Nat) (k : Nat) where
+  withSelector withoutSelector : Set
+  withSelector = (x : A) (i : D x) → level x ≤ k
+  withoutSelector = (x : A) → level x ≤ k
+
+  restore : withoutSelector → withSelector
+  restore bounded x _ = bounded x
+
+  drop : ((x : A) → D x) → withSelector → withoutSelector
+  drop choose bounded x = bounded x (choose x)
+
 module Drop (g : Nat → Nat) (k : Nat) where
-  withPosition withoutPosition : Set
-  withPosition = (n : Nat) (i : Fin (suc n)) → g n ≤ k
-  withoutPosition = (n : Nat) → g n ≤ k
+  open Support Nat (λ n → Fin (suc n)) g k
 
-  drop : withPosition → withoutPosition
-  drop bounded n = bounded n first
+  exact : withSelector → withoutSelector
+  exact = drop (λ _ → first)
 
-  restore : withoutPosition → withPosition
-  restore bounded n _ = bounded n
+module Missing where
+  open Support Nat Fin (λ n → suc (atLength n)) 1
+
+  onRecords : withSelector
+  onRecords zero ()
+  onRecords (suc n) _ = suc≤ zero≤
+
+  noConverse : (withSelector → withoutSelector) → Empty
+  noConverse convert with convert onRecords zero
+  ... | suc≤ ()
