@@ -50,6 +50,30 @@ reject 'proof claim differs' ir addTwo 1 "$kernel" --unit "twice=$work/wrong" \
     --evidence "twice=$work/twice" < "$examples/twice-client.sigmal"
 echo 'A new guest imported twice, reproduced addTwo and rejected a different claim.'
 
+# Publish the arithmetic itself, with both calls still open.
+printf '.machine.U32 -> .machine.U32' > "$work/word-type"
+sh compiler/run-guest.sh prove-library "$kernel" < "$examples/add-two.sigmal" > "$work/add"
+printf '.add' | sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "add=$work/word-type" \
+    --evidence "add=$work/add" > "$work/from-add"
+cmp "$work/direct" "$work/from-add"
+printf '.machine.U32 -> .machine.I32' > "$work/wrong-word"
+reject 'proof claim differs' replay "$work/wrong-word" "$kernel" < "$work/add"
+echo 'Imported addTwo with both additions and rejected the signed result type.'
+
+# Leave both factors in the package to exercise the full checked multiplication.
+{
+    printf '\210\154sigmal-proof\003\145first\200\201\202\147profile\143U64\200\202\012\000'
+    printf '\203\005\203\005\202\025\151wrapMul64'
+    for operand in 1 2; do
+        printf '\203\023\203\003\030\100\000\033\377\377\377\377\377\377\377\377'
+    done
+} > "$work/mul"
+printf '.machine.U64' > "$work/u64"
+printf '.product' | sh compiler/run-guest.sh prove "$kernel" \
+    --unit "product=$work/u64" --evidence "product=$work/mul" > "$work/product"
+printf 'one : .machine.U64 = 1; one' | sh compiler/run-guest.sh prove "$kernel" > "$work/one"
+cmp "$work/product" "$work/one"
+
 # The guest publishes the definition, then another boot pins its exact bytes.
 twice_claim=$examples/twice-claim.sigmal
 twice_digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5

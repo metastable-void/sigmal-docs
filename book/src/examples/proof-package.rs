@@ -7,6 +7,7 @@
 
 include!("cbor-items.rs");
 
+include!("word-operations.rs");
 include!("package-scope.rs");
 
 #[derive(Debug)]
@@ -237,7 +238,7 @@ fn print_term(
 // Tele's header follows Nat, Zero and S. The assumed split is [u | len].
 fn scoped_level(input: &[u8]) -> Checked<Item> {
     let form = decode(input)?;
-    let header = Scope { casts: false, families: &[], visible: 0, definitions: 0, locals: 5 };
+    let header = Scope { functions: false, families: &[], visible: 0, definitions: 0, locals: 5 };
     header.term(&form)?;
     let [Uint(20), level] = list(&form)? else { return Err("term level expected".into()) };
     Ok(level.clone())
@@ -289,7 +290,7 @@ fn tele(level: Item, carrier: Item, parameter: Item) -> Item {
 fn tele_fragment(input: &[u8]) -> Checked<String> {
     const OUTSIDE: &str = "outside the Tele template, so replay is incomplete";
     let family = decode(input)?;
-    let ambient = Scope { casts: false, families: &[], visible: 0, definitions: 0, locals: 3 };
+    let ambient = Scope { functions: false, families: &[], visible: 0, definitions: 0, locals: 3 };
     ambient.declaration(&family)?;
     let [header, result, constructors] = list(&family)? else { return Err(OUTSIDE.into()) };
     let entries = keyed(constructors)?;

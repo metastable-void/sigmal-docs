@@ -46,7 +46,7 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 /* Check the source and return a closed proof. The writer uses version 1
    unless it needs a standard family slot (experimental version 2) or
-   a machine scalar conversion (experimental version 3).
+   a scalar conversion or word operation (experimental version 3).
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 /* PROVE_LIBRARY also exports the result as transparent definition zero. */
 enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9 };

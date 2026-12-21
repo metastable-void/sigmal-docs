@@ -660,7 +660,7 @@ fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
     let mut c = Compiler::new();
     for source in [
         "k = @{}; k",
-        r"\ (x : .machine.U32) -> .machine.U32 = .machine.wrapAdd x 1",
+        ".machine.foldBytes",
         "k = @{}; &{ @{ k } = &{}; }",
         r"\ (A : $ { 0 }) -> $ { 0 } = { Box = #@{} { Mk(x : A); }; Box }",
     ] {

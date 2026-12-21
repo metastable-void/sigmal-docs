@@ -461,6 +461,14 @@ else
     check_program 42
     echo 'Booted the program compiled with the imported twice function.'
 
+    SIGMAL_GUEST_RAM_MIB=$ram_mib sh compiler/run-guest.sh prove-library "$work/kernel" \
+        < book/src/examples/add-two.sigmal > "$work/add"
+    printf '.machine.U32 -> .machine.U32' > "$work/add-type"
+    printf '.add' | sh compiler/run-guest.sh x86_64-exe addTwo 1 "$work/kernel" --object "entry=$work/start.o" \
+        --unit "add=$work/add-type" --evidence "add=$work/add" > "$work/program"
+    check_program 42
+    echo 'Booted the program compiled with the imported addTwo function.'
+
     # QEMU reports only the low seven bits. Compare the full word inside the guest.
     printf '.machine.U32 -> .machine.U8' > "$work/byte-type"
     printf '.machine.lowByte' |

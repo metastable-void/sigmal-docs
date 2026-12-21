@@ -30,7 +30,7 @@ struct Scope<'a> {
     visible: usize, // families that can be named; the last may lack constructors
     definitions: u64,
     locals: u64,
-    casts: bool,
+    functions: bool,
 }
 
 // Only naturals above 2^64 - 1 use a byte string, with no leading zero.
@@ -149,7 +149,8 @@ impl<'a> Scope<'a> {
                 [Uint(1), Uint(_)] => return Err("definition reference out of scope".into()),
                 [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => {}
                 [Uint(19), carrier, payload] => literal(carrier, payload)?,
-                [Uint(21), Text(name)] if scope.casts && CASTS.iter().any(|(n, _, _)| n == name) => {}
+                [Uint(21), Text(name)] if scope.functions &&
+                    (CASTS.iter().any(|(n, _, _)| n == name) || word_operation(name).is_some()) => {}
                 // Form 20 carries a level expression. Direct numeral levels use form 2.
                 [Uint(20), level] => {
                     if matches!(list(level)?, [Uint(19), ..]) {
@@ -228,6 +229,19 @@ pub(crate) enum ProfileFamily {
     Nat, Bool, Unit, Int, Rat, Text, ByteString, CString, Fin, List, Scalar, Holds,
     Result, BoundsError,
     U8, U16, U32, U64, I8, I16, I32, I64, Float32, Float64,
+}
+
+pub(crate) fn word_operation(name: &str) -> Option<(Op, ProfileFamily)> {
+    use ProfileFamily::*;
+    for role in [U8, U16, U32, U64, I8, I16, I32, I64] {
+        for op in Op::ALL {
+            let (prefix, suffix) = op.spelling(role.name());
+            if name.strip_prefix(prefix) == Some(suffix) {
+                return Some((op, role));
+            }
+        }
+    }
+    None
 }
 
 // The first profile fixes both endpoints. A package supplies only the name.
@@ -325,16 +339,16 @@ fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a
     if !imports.is_empty() {
         return Err("link the imports first".into());
     }
-    let casts = input.version == 3 && input.profile == "first";
+    let functions = input.version == 3 && input.profile == "first";
     let mut seen = Vec::new();
     for family in families {
-        let header = Scope { casts, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
+        let header = Scope { functions, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
         seen.push(match input.profile_family(family)? {
             Some(role) => ConstructorKeys::Profile(role.keys()),
             None => ConstructorKeys::Declared(header.declaration(family)?),
         });
     }
-    let mut closed = Scope { casts, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
+    let mut closed = Scope { functions, families: &seen, visible: seen.len(), definitions: 0, locals: 0 };
     for definition in definitions {
         // One item declares an opaque constant. Two items give its transparent body.
         let ([ty] | [ty, _]) = list(definition)? else { return Err("definition expected".into()) };

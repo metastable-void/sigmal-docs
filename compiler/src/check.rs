@@ -80,6 +80,7 @@ struct Checker<'a> {
     core: Option<Item>,
     byte_vector: Option<collections::ByteVector>,
     coverage_library: Option<Item>,
+    scalars: replay::ScalarProfile,
 }
 
 // Check domains in order, but keep the arguments together until we need
@@ -180,6 +181,7 @@ impl<'a> Checker<'a> {
             core: None,
             byte_vector: None,
             coverage_library: None,
+            scalars: replay::ScalarProfile::default(),
         }
     }
 
@@ -322,24 +324,10 @@ impl<'a> Checker<'a> {
                     ty: TYPE,
                 },
             ));
-            let suffix = match input {
-                U32 => "",
-                _ => word.name.strip_prefix('U').unwrap_or(word.name),
-            };
             let arithmetic = k.arrows(&[input, input], input)?;
             let comparison = k.arrows(&[input, input], BOOL)?;
-            for (name, kind) in [
-                ("wrapAdd", Op::Add),
-                ("wrapSub", Op::Sub),
-                ("wrapMul", Op::Mul),
-                ("bitAnd", Op::And),
-                ("bitOr", Op::Or),
-                ("bitXor", Op::Xor),
-                ("shiftLeft", Op::Shl),
-                ("shiftRight", Op::Shr),
-                (if word.signed { "eq" } else { "eqWord" }, Op::Eq),
-                (if word.signed { "lt" } else { "ltWord" }, Op::Lt),
-            ] {
+            for kind in Op::ALL {
+                let (name, suffix) = kind.spelling(word.name);
                 let op = WordOp { kind, input };
                 let value = k.put(Node::Builtin(op))?;
                 let ty = if op.result() == BOOL {

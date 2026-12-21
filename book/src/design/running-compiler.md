@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-conversion) can also carry scalar conversions. Machine arithmetic and comparisons must still reduce before export.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry scalar conversions and word operations even when the client supplies the operands.
 
 ### Checking predecessor without a recursive call
 
@@ -336,6 +336,19 @@ printf '%s' '\ (x : .machine.U32) -> .machine.U32 = .machine.widen (.byte x)' |
 The IR truncates the input to eight bits and extends it back to 32 bits with zeros. For example, `extract(298)` returns 42. Change the result type in `byte-type.sigmal` to `.machine.I8` and the compiler rejects the library before it emits IR.
 
 This example uses [experimental version 3](checked-interfaces.md#referring-to-a-scalar-conversion). The [QEMU test](#booting-an-executable-built-by-the-guest) runs the producer and consumer in separate boots.
+
+### Importing a function that adds two
+
+The [producer](../examples/add-two.sigmal) applies `wrapAdd 1` twice. It can publish the whole function while the input is still unknown.
+
+```sh
+cli=target/release/sigmalc
+printf '.machine.U32 -> .machine.U32' > word-type.sigmal
+"$cli" prove-library < book/src/examples/add-two.sigmal > add.cbor
+printf '.add' | "$cli" ir addTwo 1 --unit add=word-type.sigmal --evidence add=add.cbor
+```
+
+The 109-byte library uses [two applications of the same profile function](checked-interfaces.md#referring-to-a-word-operation). The consumer emits the same IR as a compiler given the source directly. Changing the result type to `.machine.I32` makes replay fail even though both types use 32 bits. The [comparison](../examples/compare-words.sigmal), [rotation](../examples/word-shifts.sigmal) and [saturating addition](../examples/saturating-add8.sigmal) examples can also cross this boundary.
 
 ### Supplying the package from memory
 
@@ -2736,7 +2749,7 @@ logger=$examples/log-sample.sigmal
 
 The verifier supplies its own [claim](../examples/log-sample-claim.sigmal) and its own copy of the logger. To test the difference, change `io.readSample channel slot save` to `io.lastSample channel save` in the verifier’s copy alone. That program still type checks. Its live path now reads the cached sample, so the original proof fails the claim comparison.
 
-The two calls use known flags. The checker reduces both comparisons before export. The package still needs the exact types of the channel, slot, samples and status. [Experimental version 2](checked-interfaces.md#referring-to-a-standard-family) names those types. A comparison on an unknown flag would still need a checked definition of the machine operation.
+The two calls use known flags. The checker reduces both comparisons before export. The package still needs the exact types of the channel, slot, samples and status. [Experimental version 2](checked-interfaces.md#referring-to-a-standard-family) names those types. If the flag comes from the caller, [version 3](checked-interfaces.md#referring-to-a-word-operation) can carry the comparison itself.
 
 Give each operation its own [scalar signature](#passing-a-floating-point-value-across-a-call). For a linked function, `--call` uses the field key as the external symbol. For a callback, `--callback` adds a function pointer and a state pointer to the exported parameters. Omit those pointers from the scalar signatures. The callback receives its state first.
 
@@ -3723,6 +3736,8 @@ The guest checks the [header and payload function](#when-the-second-length-depen
 
 The image and log are in `target/minimal/x86_64-unknown-none/release/` by default. The kernel uses the same assembly startup as the [LLVM and LLD test](#booting-a-rust-kernel-in-qemu). Its Rust code uses `core`, `alloc` and an 8 MiB arena. The allocator reuses free blocks of the requested size. When fresh space runs out, it can split a larger free block. This lets the checker reuse memory from the parser’s token buffer. The arena resets when the last allocation is released. The allocator assumes one CPU with interrupts disabled.
 
+The script also checks [word operations](checked-interfaces.md#referring-to-a-word-operation) across boots. One guest exports `addTwo` and another reads the library and reproduces the original IR. A separate package supplies `wrapMul64` and two copies of `0xffffffffffffffff`. Writing out the application forces the guest to check the multiplication. The result must match the package for the `U64` literal `1` byte for byte.
+
 To repeat just that boot, run the saved image with QEMU’s debug console connected to your terminal. The debug exit device encodes the guest’s result as twice the value plus one.
 
 ```sh
@@ -3913,7 +3928,7 @@ sh compiler/run-guest.sh replay "$examples/revision-claim.sigmal" "$@" \
     --unit "answer=$examples/revision-answer.sigmal" < trace.cbor
 ```
 
-Change 100 to 200 in `bias.sigmal` and repeat just the replay command. The proof still describes the original bias. The producer can leave `combine` as a parameter because ordinary function application has a proof term. The writer still needs concrete operands to reduce a machine operation such as `wrapAdd` before export.
+Change 100 to 200 in `bias.sigmal` and repeat just the replay command. The proof still describes the original bias. The producer can leave `combine` as a parameter because ordinary function application has a proof term. If `combine` is `wrapAdd`, [version 3](#importing-a-function-that-adds-two) can also carry the specialized function.
 
 A separate test exports a reflexivity proof for the binary64 NaN with bits `7FF8000000000042`. Replay accepts the same bits and rejects a request ending in `0043`.
 
@@ -4187,6 +4202,8 @@ test "$status" -eq 85
 
 The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with the [grid example](#exchanging-fields-in-a-branded-record) and gets 42 again. With `.machine.wrapAdd 3` as the entire source, the same adapter receives 43 and QEMU returns 87. The test compares all three executable images byte for byte with the static CLI’s output.
 
+The guest also [publishes `addTwo`](#importing-a-function-that-adds-two) with both additions still in its body. A fresh boot imports the library and links the function with the same startup code. The resulting kernel returns 42 when the startup code passes 40.
+
 In another test one boot publishes [`lowByte`](#importing-a-conversion). A second boot imports the function and links a program that adds 258 to the startup argument 40, then extracts the low byte. A third boot runs the program. It compares the full result with 42 before signaling success because the host exit status alone cannot distinguish 298 from 42.
 
 The guest can also link a freestanding Rust caller with [several Sigmal functions](#exporting-checksums-together). The test compiles `compiler/tests/guest/checksums.rs` for `x86_64-unknown-none` on the host. The compiler kernel reads that object and the PVH startup object, compiles the Sigmal record and links all three objects in memory. A fresh VM boots the result. Its Rust entry sums `[17, 42, 255]` in one call, resumes a sum after the first byte and combines the sums of the two parts. It returns `42` only if all three calculations give `314`. QEMU reports 85 again.
@@ -4280,7 +4297,7 @@ The script reports image size, peak combined heap growth and anonymous mappings,
 
 ## What the prototype accepts
 
-These limits describe this implementation. The [language specification](index.md) covers a wider set of programs. The prototype evaluates machine arithmetic directly. [Proof replay](implementation-gaps.md#k1-a-checkable-core) covers machine types, closed values and [21 scalar conversions](#importing-a-conversion). It cannot yet replay a machine addition or comparison on unknown inputs.
+These limits describe this implementation. The [language specification](index.md) covers a wider set of programs. The prototype evaluates machine arithmetic directly. [Proof replay](implementation-gaps.md#k1-a-checkable-core) covers machine types, closed values, [21 scalar conversions](#importing-a-conversion) and [80 word operations](#importing-a-function-that-adds-two). The checker also replays these operations using ordinary Sigmal definitions. Their cost counts against the same request limits.
 
 | Area | Current support |
 | --- | --- |

@@ -142,10 +142,16 @@ fn a_conversion_selects_a_fixed_signature_and_cannot_add_a_rule() {
     let mut p = decode(&proof).unwrap();
     assert_eq!(*edit(&mut p, &[1]), Uint(3));
     assert_eq!(*edit(&mut p, &[7]), a![Uint(21), Text("lowByte".into())]);
-    for name in ["LowByte", "wrapAdd", ".machine.lowByte", "low16"] {
+    for name in [
+        "LowByte",
+        "wrapAdd",
+        "wrapAdd32",
+        ".machine.lowByte",
+        "low16",
+    ] {
         let mut bad = p.clone();
         *edit(&mut bad, &[7, 1]) = Text(name.into());
-        let why = if name == "low16" {
+        let why = if matches!(name, "low16" | "wrapAdd") {
             "wrong type"
         } else {
             "unknown term form"
@@ -173,26 +179,57 @@ fn a_conversion_selects_a_fixed_signature_and_cannot_add_a_rule() {
 }
 
 #[test]
-fn replay_reduces_conversions_that_the_writer_would_have_folded() {
-    for (name, ty, input, result, wrong) in [
+fn replay_reduces_profile_calls_that_the_writer_would_have_folded() {
+    let cases: &[(&str, &str, &[&str], &str, &str)] = &[
         (
             "widenI8",
-            "I32",
-            ".machine.fromBitsI8 128",
+            ".machine.I32",
+            &[".machine.fromBitsI8 128"],
             ".machine.fromBitsI32 0xffffff80",
             "128",
         ),
         (
             "fromBits",
-            "Float32",
-            "n : .machine.U32 = 0x7fa00001; n",
+            ".machine.Float32",
+            &["n : .machine.U32 = 0x7fa00001; n"],
             ".machine.fromBits 0x7fa00001",
             ".machine.fromBits 0x7fa00002",
         ),
-    ] {
-        let pre = format!(
-            r"T = .machine.{ty}; Eq = \ (a : T) (b : T) -> $ {{ 0 }} = #{{ Refl : Eq a a; }};"
-        );
+        (
+            "wrapAdd",
+            ".machine.U32",
+            &["n : .machine.U32 = 2; n", "n : .machine.U32 = 2; n"],
+            "4",
+            "5",
+        ),
+        (
+            "shiftRightI8",
+            ".machine.I8",
+            &[".machine.fromBitsI8 128", ".machine.fromBitsI8 255"],
+            ".machine.fromBitsI8 255",
+            "1",
+        ),
+        (
+            "ltI64",
+            ".std.core.Bool",
+            &[
+                ".machine.fromBitsI64 0x8000000000000000",
+                ".machine.fromBitsI64 0",
+            ],
+            "T.True",
+            "T.False",
+        ),
+        (
+            "ltWord8",
+            ".std.core.Bool",
+            &["n : .machine.U8 = 1; n", "n : .machine.U8 = 128; n"],
+            "T.True",
+            "T.False",
+        ),
+    ];
+    for &(name, ty, inputs, result, wrong) in cases {
+        let pre =
+            format!(r"T = {ty}; Eq = \ (a : T) (b : T) -> $ {{ 0 }} = #{{ Refl : Eq a a; }};");
         let c = Compiler::new();
         let export = |src: &str| {
             decode(
@@ -203,12 +240,17 @@ fn replay_reduces_conversions_that_the_writer_would_have_folded() {
             )
             .unwrap()
         };
-        let input = edit(&mut export(input), &[7]).clone();
+        let call = inputs.iter().fold(a![Uint(21), Text(name.into())], |f, x| {
+            app(f, edit(&mut export(x), &[7]).clone())
+        });
         let mut p = export(&format!("{pre} Eq.Refl ({result})"));
+        let folded = bytes(&p);
+        assert_eq!(*edit(&mut p, &[1]), Uint(2));
         *edit(&mut p, &[1]) = Uint(3);
-        *edit(&mut p, &[7, 2]) = app(a![Uint(21), Text(name.into())], input);
+        *edit(&mut p, &[7, 2]) = call;
         let request = format!("{pre} Eq ({result}) ({result})");
-        c.replay(&bytes(&p), request.as_bytes()).unwrap();
+        let checked = c.replay(&bytes(&p), request.as_bytes()).unwrap();
+        assert_eq!(checked.into_proof_package().unwrap(), folded);
 
         // Require the application to agree with the literal in the package itself.
         let mut changed = export(&format!("{pre} x : T = {wrong}; Eq.Refl x"));
@@ -280,4 +322,121 @@ fn logger_proofs_depend_on_the_program_in_the_requested_claim() {
     let e = compiler(&stale).replay(&bytes, claim).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Invalid);
     assert!(e.message.contains("requested type"));
+}
+
+#[test]
+fn open_word_functions_use_the_profile_spelling_and_ordinary_application() {
+    let ty = ".machine.U32 -> .machine.U32";
+    let mut p = decode(&produce::round_trip(".machine.wrapAdd 2", ty)).unwrap();
+    let add = a![Uint(21), Text("wrapAdd".into())];
+    let two = a![Uint(19), a![Uint(3), Uint(32), Uint(0)], Uint(2)];
+    assert_eq!(*edit(&mut p, &[1]), Uint(3));
+    assert_eq!(*edit(&mut p, &[7]), app(add.clone(), two.clone()));
+    for bad in [
+        "eq",
+        "eq8",
+        "eqWordI8",
+        "wrapAdd32",
+        "wrapadd",
+        "wrapAddU32",
+    ] {
+        let mut q = p.clone();
+        *edit(&mut q, &[7, 1, 1]) = Text(bad.into());
+        reject(&q, ty.as_bytes(), ErrorKind::Invalid, "unknown term form");
+    }
+    *edit(&mut p, &[7, 1, 1]) = Text("eqWord".into());
+    reject(&p, ty.as_bytes(), ErrorKind::Invalid, "wrong type");
+    *edit(&mut p, &[1]) = Uint(2);
+    reject(&p, ty.as_bytes(), ErrorKind::Invalid, "unknown term form");
+}
+
+#[test]
+fn known_binary_and_partial_applications_unfold_only_the_remaining_binders() {
+    for (domain, value, expanded) in [
+        ("W -> W -> W", "add", r"(\ (x : W) (y : W) -> W = add x y)"),
+        ("W -> W", "(add 2)", r"(\ (y : W) -> W = add 2 y)"),
+    ] {
+        let pre = format!(
+            r"W = .machine.U32; add = .machine.wrapAdd; F = {domain};
+            Eq = \ (a : F) (b : F) -> $ {{ 0 }} = #{{ Refl : Eq a a; }};"
+        );
+        for (left, right) in [(value, expanded), (expanded, value)] {
+            let claim = format!("{pre} Eq {left} {right}");
+            let source = format!("{pre} p : Eq {left} {right} = Eq.Refl {left}; p");
+            produce::round_trip(&source, &claim);
+        }
+        let wrong = expanded
+            .replace("add x y", "add y x")
+            .replace("add 2 y", "add y 2");
+        let source = format!("{pre} p : Eq {value} {wrong} = Eq.Refl {value}; p");
+        assert!(Compiler::new().check(source.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn an_open_partial_application_keeps_the_captured_operand() {
+    let pre = r"W = .machine.U32; add = .machine.wrapAdd; F = W -> W;
+        Eq = \ (a : F) (b : F) -> $ { 0 } = #{ Refl : Eq a a; };";
+    let claim = format!(r"{pre} \ (x : W) -> Eq (add x) (\ (y : W) -> W = add x y)");
+    let source = format!("{claim} = Eq.Refl (add x)");
+    let p = produce::round_trip(&source, &claim);
+    let wrong = claim.replace("add x y", "add y y");
+    reject(
+        &decode(&p).unwrap(),
+        wrong.as_bytes(),
+        ErrorKind::Invalid,
+        "requested type",
+    );
+}
+
+#[test]
+fn open_words_survive_composition_comparisons_and_conversions() {
+    for (source, claim) in [
+        (
+            include_str!("../../../book/src/examples/add-two.sigmal"),
+            "W -> W",
+        ),
+        (
+            include_str!("../../../book/src/examples/saturating-add8.sigmal"),
+            "B -> B -> B",
+        ),
+        (
+            include_str!("../../../book/src/examples/compare-words.sigmal"),
+            "W -> W -> W",
+        ),
+        (
+            include_str!("../../../book/src/examples/word-shifts.sigmal"),
+            "&{ rotateLeft : F; rotateRight : F; signedRight : F; }",
+        ),
+        (
+            ".machine.ltI8",
+            ".machine.I8 -> .machine.I8 -> .std.core.Bool",
+        ),
+        (
+            r"\ (x : .machine.U64) -> .machine.U64 -> .std.core.Bool = .machine.eqWord64 x",
+            ".machine.U64 -> .machine.U64 -> .std.core.Bool",
+        ),
+    ] {
+        let claim = format!("W = .machine.U32; B = .machine.U8; F = W -> W -> W; {claim}");
+        produce::round_trip(source, &claim);
+    }
+}
+
+#[test]
+fn several_imports_share_the_checked_profile_within_one_request() {
+    let mut c = Compiler::new();
+    let add = c
+        .check(include_bytes!("../../../book/src/examples/add-two.sigmal"))
+        .unwrap()
+        .into_proof_library()
+        .unwrap();
+    let mut source = String::from("x0 : .machine.U32 = 2;");
+    for i in 1..=20 {
+        let name = format!("f{i}");
+        c.add_unit(&name, b".machine.U32 -> .machine.U32").unwrap();
+        c.add_evidence(&name, add.as_slice()).unwrap();
+        source.push_str(&format!("x{i} = .{name} x{};", i - 1));
+    }
+    source.push_str("x20");
+    assert_eq!(c.check(source.as_bytes()).unwrap().as_u32(), Some(42));
 }

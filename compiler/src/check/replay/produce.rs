@@ -117,6 +117,12 @@ impl Writer<'_> {
         ])))
     }
 
+    fn operation(&mut self, op: WordOp) -> Term {
+        let (prefix, suffix) = op.kind.spelling(op.operands().name);
+        self.version = 3;
+        Array(vec![Uint(21), Text(format!("{prefix}{suffix}"))])
+    }
+
     fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
         self.k.step(depth)?;
         let d = depth + 1;
@@ -136,6 +142,15 @@ impl Writer<'_> {
                     .ok_or_else(unavailable)?;
                 self.version = 3;
                 Ok(Array(vec![Uint(21), Text(name.into())]))
+            }
+            Node::Builtin(op) => Ok(self.operation(op)),
+            Node::Binary(op, a, b) => {
+                self.k.step(d)?;
+                self.k.step(d + 1)?;
+                let f = self.operation(op);
+                let left = self.term(a, Some(op.input), d + 1)?;
+                let right = self.term(b, Some(op.input), d)?;
+                Ok(Array(vec![Uint(5), Array(vec![Uint(5), f, left]), right]))
             }
             Node::Word(ty, bits) => {
                 let w = word_type(ty).ok_or_else(unavailable)?;

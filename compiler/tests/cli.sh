@@ -221,10 +221,15 @@ printf '.machine.U32\n' > "$tmp/type"
 "$cli" replay "$tmp/type" < "$tmp/word"
 if "$cli" replay "$tmp/type" < "$tmp/nat" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'proof claim differs' "$tmp/err"
-if printf '%s\n' '\ (x : .machine.U32) -> .machine.U32 = .machine.wrapAdd x 1' |
+printf '.machine.U32 -> .machine.U32' > "$tmp/word-type"
+"$cli" prove-library < book/src/examples/add-two.sigmal > "$tmp/add"
+printf '.add' | "$cli" ir addTwo 1 --unit "add=$tmp/word-type" --evidence "add=$tmp/add" > "$tmp/added"
+"$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/direct"
+cmp "$tmp/added" "$tmp/direct"
+if printf '.machine.foldBytes\n' |
     "$cli" prove > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
-test -s "$tmp/err"
+grep -Fq 'proof export needs a checked profile expansion' "$tmp/err"
 client=book/src/examples/identity-client.cbor
 library=book/src/examples/identity-library.cbor
 digest=1a6522f56361327ec22f91c712376f64ba83a3de720e7cd5145cac43edc34c18

@@ -41,19 +41,7 @@ pub struct Item {
     pub ty: Id,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Op {
-    Add,
-    Sub,
-    Mul,
-    And,
-    Or,
-    Xor,
-    Shl,
-    Shr,
-    Eq,
-    Lt,
-}
+include!("../../book/src/examples/word-operations.rs");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WordOp {
@@ -1701,12 +1689,16 @@ impl Kernel {
                         let (u, v) = self.open_bodies(*x, *u, *y, *v, d)?;
                         pending.push(Task::Terms(u, v, level));
                     }
-                    // Each cast is a closed lambda. Its body can use the other binder directly.
-                    (Node::Cast(..), &Node::Lam { var, body }) => {
-                        pending.push(Task::Terms(self.apply(a, var, d)?, body, level));
-                    }
-                    (&Node::Lam { var, body }, Node::Cast(..)) => {
-                        pending.push(Task::Terms(body, self.apply(b, var, d)?, level));
+                    // Known profile functions have lambda bodies, including after one
+                    // argument. Open both at a fresh variable in case that argument is open.
+                    (f, Node::Lam { .. }) | (Node::Lam { .. }, f)
+                        if matches!(f, Node::Cast(..) | Node::Builtin(_))
+                            || matches!(f, Node::App(head, _) if matches!(self.get(*head), Node::Builtin(_))) =>
+                    {
+                        let x = self.put(Node::Var)?;
+                        let left = self.apply(a, x, d)?;
+                        let right = self.apply(b, x, d)?;
+                        pending.push(Task::Terms(left, right, level));
                     }
                     (Node::Bound { result: u, .. }, Node::Bound { result: v, .. })
                         if matches!(self.get(*u), Node::Bound { .. })

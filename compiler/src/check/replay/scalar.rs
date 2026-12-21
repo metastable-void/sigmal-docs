@@ -4,7 +4,15 @@ use super::*;
 use alloc::{boxed::Box, vec};
 
 const SOURCE: &str = include_str!("../../../../book/src/examples/machine-carriers.sigmal");
-pub(super) type Carriers = BTreeMap<Id, Item>;
+type Carriers = BTreeMap<Id, Item>;
+
+// Share the private checked definitions across evidence units in one request.
+#[derive(Default)]
+pub(in crate::check) struct ScalarProfile {
+    carriers: Option<Carriers>,
+    conversions: Option<BTreeMap<&'static str, Item>>,
+    words: Option<Item>,
+}
 
 fn width(id: Id) -> Option<u32> {
     match id {
@@ -72,15 +80,8 @@ fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
     Ok(carriers)
 }
 
-fn check_conversions(
-    kernel: &mut Kernel,
-    carriers: &Carriers,
-) -> Result<BTreeMap<&'static str, Item>> {
-    let private = Compiler::new();
-    let mut checker = Checker::new(&private, kernel);
-    let source = parser::parse(include_str!(
-        "../../../../book/src/examples/machine-casts.sigmal"
-    ))?;
+fn check_functions(checker: &mut Checker<'_>, carriers: &Carriers, source: &str) -> Result<Item> {
+    let source = parser::parse(source)?;
     let mut env = environment();
     // Reuse the checked brands, including when a proof has no scalar family slots.
     for role in wire::ProfileFamily::ALL {
@@ -91,7 +92,27 @@ fn check_conversions(
             env.names.insert(role.name().into(), *item);
         }
     }
-    let exports = checker.term(&source, &mut env, None, 0)?;
+    env.names.insert(
+        "Nat".into(),
+        Item {
+            value: NAT,
+            ty: TYPE,
+        },
+    );
+    checker.term(&source, &mut env, None, 0)
+}
+
+fn check_conversions(
+    kernel: &mut Kernel,
+    carriers: &Carriers,
+) -> Result<BTreeMap<&'static str, Item>> {
+    let private = Compiler::new();
+    let mut checker = Checker::new(&private, kernel);
+    let exports = check_functions(
+        &mut checker,
+        carriers,
+        include_str!("../../../../book/src/examples/machine-casts.sigmal"),
+    )?;
     let mut functions = BTreeMap::new();
     for (name, from, to) in casts(checker.kernel) {
         let f = checker.field(exports, &name.into())?;
@@ -130,11 +151,13 @@ fn packed(checker: &mut Checker<'_>, carrier: Item, id: Id, bits: u64) -> Result
 
 impl Replay<'_, '_> {
     pub(super) fn scalar_type(&mut self, id: Id) -> Result<Item> {
-        if self.carriers.is_none() {
-            self.carriers =
+        self.uses_scalars = true;
+        let cache = &mut self.checker.scalars;
+        if cache.carriers.is_none() {
+            cache.carriers =
                 Some(check_carriers(self.checker.kernel, SOURCE).map_err(numeral::profile_error)?);
         }
-        let expanded = self
+        let expanded = cache
             .carriers
             .as_ref()
             .and_then(|c| c.get(&id))
@@ -149,7 +172,45 @@ impl Replay<'_, '_> {
         })
     }
 
-    pub(super) fn conversion(&mut self, name: &str) -> Result<Item> {
+    pub(super) fn profile_function(&mut self, name: &str) -> Result<Item> {
+        if let Some((kind, role)) = wire::word_operation(name) {
+            let input = role.loaded(self.checker.kernel).ok_or_else(invalid)?.value;
+            let op = WordOp { kind, input };
+            let word = self.scalar_type(input)?.value;
+            let result = if op.result() == BOOL { BOOL } else { word };
+            let ty = self.checker.kernel.arrows(&[word, word], result)?;
+            if !self.expand {
+                let value = self.checker.kernel.put(Node::Builtin(op))?;
+                return Ok(Item { value, ty });
+            }
+            let cache = &mut self.checker.scalars;
+            let exports = match cache.words {
+                Some(exports) => exports,
+                None => {
+                    let private = Compiler::new();
+                    let mut checker = Checker::new(&private, self.checker.kernel);
+                    let exports = check_functions(
+                        &mut checker,
+                        cache.carriers.as_ref().ok_or_else(invalid)?,
+                        include_str!("../../../../book/src/examples/machine-words.sigmal"),
+                    )
+                    .map_err(numeral::profile_error)?;
+                    cache.words = Some(exports);
+                    exports
+                }
+            };
+            let ops = self
+                .checker
+                .field(exports, &Symbol::Text(format!("{}Ops", role.name())))?;
+            let f = self.checker.field(ops, &kind.field().into())?;
+            if !self.checker.kernel.equal(f.ty, ty, 0)? {
+                return Err(Diagnostic::new(
+                    0..0,
+                    format!("invalid standard {name} operation"),
+                ));
+            }
+            return Ok(f);
+        }
         if !self.expand {
             let (_, from, to) = casts(self.checker.kernel)
                 .into_iter()
@@ -158,13 +219,15 @@ impl Replay<'_, '_> {
             self.scalar_type(from)?;
             return cast(self.checker.kernel, from, to);
         }
-        if self.conversions.is_none() {
-            let carriers = self.carriers.as_ref().ok_or_else(invalid)?;
-            self.conversions = Some(
+        let cache = &mut self.checker.scalars;
+        if cache.conversions.is_none() {
+            let carriers = cache.carriers.as_ref().ok_or_else(invalid)?;
+            cache.conversions = Some(
                 check_conversions(self.checker.kernel, carriers).map_err(numeral::profile_error)?,
             );
         }
-        self.conversions
+        cache
+            .conversions
             .as_ref()
             .and_then(|c| c.get(name))
             .copied()
@@ -274,6 +337,86 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_compact_match_cannot_hide_a_bad_checked_signature() -> Result<()> {
+        let c = Compiler::new();
+        let bytes = c.check(b".machine.wrapAdd")?.into_proof_package()?;
+        let mut k = Kernel::new(c.limits)?;
+        let mut checker = Checker::new(&c, &mut k);
+        let wanted = checker.kernel.arrows(&[U32, U32], U32)?;
+        Replay::new(&mut checker).package(&bytes, wanted)?;
+
+        // A cached implementation of the right name with a different type.
+        checker.scalars.words = Some(checker.entry(b"&{ U32Ops = &{ wrapAdd = 0; }; }", None)?);
+        let error = Replay::new(&mut checker)
+            .package(&bytes, wanted)
+            .unwrap_err();
+        assert_eq!(error.message, "invalid standard wrapAdd operation");
+        Ok(())
+    }
+
+    #[test]
+    fn word_operations_agree_with_the_checked_definitions() -> Result<()> {
+        let c = Compiler::new();
+        let mut kernel = Kernel::new(c.limits)?;
+        let mut checker = Checker::new(&c, &mut kernel);
+        let mut reader = Replay::new(&mut checker);
+        reader.expand = true;
+        let mut names: alloc::collections::BTreeSet<_> = casts(reader.checker.kernel)
+            .map(|(name, _, _)| String::from(name))
+            .into_iter()
+            .collect();
+        for input in [U8, U16, U32, U64, I8, I16, I32, I64] {
+            let w = word_type(input).unwrap();
+            let sign = 1u64 << (w.bits - 1);
+            let mask = w.mask();
+            let carrier = reader.scalar_type(input)?;
+            for kind in Op::ALL {
+                let (prefix, suffix) = kind.spelling(w.name);
+                let name = format!("{prefix}{suffix}");
+                assert!(names.insert(name.clone()), "{name}");
+                let f = reader.profile_function(&name)?;
+                let op = WordOp { kind, input };
+                for (a, b) in [
+                    (mask, mask),
+                    (sign, sign - 1),
+                    (0, sign),
+                    (1, 2),
+                    (sign | 1, sign | 2),
+                    (sign, 1),
+                    (0x0123_4567_89ab_cdef & mask, w.bits.into()),
+                    (0xaaaa_5555_aaaa_5555 & mask, u64::from(w.bits) + 1),
+                ] {
+                    let mut k = reader.checker.kernel.clone();
+                    let builtin = k.put(Node::Builtin(op))?;
+                    let x = k.put(Node::Word(input, a))?;
+                    let y = k.put(Node::Word(input, b))?;
+                    let expected = k.apply_arguments(builtin, &[x, y], 0)?;
+                    let mut check = Checker::new(&c, &mut k);
+                    let x = packed(&mut check, carrier, input, a)?;
+                    let y = packed(&mut check, carrier, input, b)?;
+                    let partial = check.apply_checked(f, x)?;
+                    let actual = check
+                        .apply_checked(partial, y)
+                        .unwrap_or_else(|e| panic!("{name} {a:x} {b:x}: {e}"));
+                    let expected = match *check.kernel.get(expected) {
+                        Node::Word(id, bits) if id == input => {
+                            packed(&mut check, carrier, input, bits)?.value
+                        }
+                        Node::Constructor(BOOL, _) => expected,
+                        _ => panic!("unreduced {name}"),
+                    };
+                    assert!(
+                        check.kernel.equal(actual.value, expected, 0)?,
+                        "{name} {a:x} {b:x}"
+                    );
+                }
+            }
+        }
+        assert_eq!(names.len(), 101);
         Ok(())
     }
 

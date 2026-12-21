@@ -6,6 +6,7 @@ mod scalar;
 mod wire;
 
 pub(crate) use produce::produce;
+pub(super) use scalar::ScalarProfile;
 
 use super::*;
 use family::Header;
@@ -158,8 +159,7 @@ struct Replay<'a, 'b> {
     checker: &'a mut Checker<'b>,
     families: Vec<Item>,
     definitions: Vec<Item>,
-    carriers: Option<scalar::Carriers>,
-    conversions: Option<BTreeMap<&'static str, Item>>,
+    uses_scalars: bool,
     expand: bool,
     // Removing indices must leave all other de Bruijn offsets intact.
     locals: Vec<Option<Item>>,
@@ -205,8 +205,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             checker,
             families: Vec::new(),
             definitions: Vec::new(),
-            carriers: None,
-            conversions: None,
+            uses_scalars: false,
             expand: false,
             locals: Vec::new(),
         }
@@ -234,13 +233,13 @@ impl<'a, 'b> Replay<'a, 'b> {
         }
         // Check the very same terms with the ordinary branded types and
         // constructors. Reuse the scoped bytes, resolver results and budget.
-        if self.carriers.is_some() {
+        if self.uses_scalars {
             self.expand = true;
             self.families.clear();
             self.definitions.clear();
             self.judgment(&package)?;
         }
-        // Keep the package's shared family declarations when exporting it again.
+        // Clients use the compact representation that matched the requested type.
         Ok(proof)
     }
 
@@ -522,7 +521,7 @@ impl<'a, 'b> Replay<'a, 'b> {
                 Ok(value)
             }
             [Uint(19), carrier, payload] => self.literal(list(carrier)?, payload),
-            [Uint(21), Text(name)] => self.conversion(name),
+            [Uint(21), Text(name)] => self.profile_function(name),
             [Uint(20), level] => {
                 let n = self.at(level, NAT, d)?;
                 self.sort(n.value)

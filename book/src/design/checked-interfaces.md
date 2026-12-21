@@ -637,7 +637,7 @@ Suppose a library exports `.machine.lowByte` and a client supplies the input wor
  [3, [10, 0], [10, 1]], [21, "lowByte"]]
 ```
 
-Form 21 takes exactly one text string. The [profile table](../examples/package-scope.rs) fixes its spelling and both types. Ordinary application (form 5) supplies the argument. The reader never looks up this name in the client’s environment. An import cannot add a function to the table or change a reduction rule.
+Form 21 takes exactly one text string. The [profile table](../examples/package-scope.rs) fixes each spelling and its full signature. Ordinary application (form 5) supplies one argument at a time. The reader never looks up this name in the client’s environment. An import cannot add a function to the table or change a reduction rule.
 
 | Name | Input and result | Operation |
 | --- | --- | --- |
@@ -653,9 +653,34 @@ The [Sigmal definitions](../examples/machine-casts.sigmal) use the same [branded
 
 The first pass must also recognize each conversion as a known lambda. For example, `lowByte` and `\ (x : U32) -> U8 = lowByte x` convert because unfolding `lowByte` and reducing the application gives the same body. With an unknown `f : U32 -> U8`, the analogous comparison still fails. [Conversion and proofs](core/type-system.md#conversion-and-proofs)
 
-The writer selects the lowest version that can express the reduced judgment. A [conversion that survives reduction](running-compiler.md#importing-a-conversion) requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+### Referring to a word operation
 
-A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no conversion. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference and conversion must be legal in the package that contains it. The joined package keeps the root version. All three versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
+Form 21 also names the [binary operations](../examples/word-operations.rs) on the eight integer types in `.machine`. Each takes two operands of the same type `W`. A comparison returns the standard `Bool`. Every other operation returns `W`.
+
+| Operation | Unsigned name | Signed name | Result |
+| --- | --- | --- | --- |
+| Arithmetic | `wrapAdd`, `wrapSub`, `wrapMul` | Same | Sum, difference or product modulo 2 raised to the word width |
+| Bitwise | `bitAnd`, `bitOr`, `bitXor` | Same | Combine each pair of corresponding bits |
+| Shift | `shiftLeft`, `shiftRight` | Same | Shift by the second operand modulo the width. Fill with zeros except on signed right shift, which copies the sign bit. |
+| Comparison | `eqWord`, `ltWord` | `eq`, `lt` | Equality or strict order at the operand type |
+
+Append `8`, `16` or `64` for `U8`, `U16` or `U64`. Leave the name unchanged for `U32`. For signed words append the full type name, including the `I`. For example, `[21, "ltI8"]` has type `I8 -> I8 -> Bool`. The reader rejects `ltWordI8`, `wrapAdd32` and any other spelling outside the table.
+
+Each application supplies one operand. This term adds two to a word that the client will supply.
+
+```json
+[5, [21, "wrapAdd"], [19, [3, 32, 0], 2]]
+```
+
+The [checked definitions](../examples/machine-words.sigmal) read the private bit trees from the least significant bit up. They wait for both words before building the result. Addition carries one bit between steps. Subtraction complements the second input and starts with carry one. Multiplication doubles the product of the remaining bits and adds the other factor when the low bit is set. Packing keeps only the requested width.
+
+As with conversions, the function and its partial application have known lambda bodies. For example, `wrapAdd 2` converts to `\ (x : U32) -> U32 = wrapAdd 2 x`. Exchanging the operands requires a proof. A reader must check applications that the writer would have folded, including a product of two literal words.
+
+### Selecting the package version
+
+The writer selects the lowest version that can express the reduced judgment. A scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+
+A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference and profile function must be legal in the package that contains it. The joined package keeps the root version. All three versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
 
 ### A lambda as the proof
 
@@ -1105,7 +1130,11 @@ A floating-point payload lists bytes from most to least significant. The checked
 
 The Rust compiler checks [ten branded declarations](../examples/machine-carriers.sigmal) on first use. Each has one constructor `Pack` whose argument holds exactly the specified number of Boolean leaves. Each pair stores the lower half in `lo` and the upper half in `hi`. For example, bit zero of an `I8` is at `lo.lo.lo` in the payload and the sign bit is at `hi.hi.hi`. The compiler checks each defining site and the full constructor signature. Even at the same width, `I32`, `U32` and `Float32` have distinct brands.
 
-For a judgment involving these scalars, the compiler first checks the compact terms against the caller’s claim. It then checks the same declarations, definitions, claim and evidence with the ordinary types and packed Boolean values. Both passes use the same resolved inputs and share the request’s remaining budget. The compiler returns evidence only if both succeed. It can [replay the data logger’s two trace proofs](running-compiler.md#calling-c-with-different-scalar-types) this way because the branch tests reduce before export.
+For a judgment involving these scalars, the compiler first checks the compact terms against the caller’s claim. It then checks the same declarations, definitions, claim and evidence with the ordinary types and packed Boolean values. Both passes use the same resolved inputs and share the request’s remaining budget. The compiler returns evidence only if both succeed. It can [replay the data logger’s two trace proofs](running-compiler.md#calling-c-with-different-scalar-types) this way. Their branch tests reduce before export. A [comparison on two parameters](../examples/compare-words.sigmal) keeps the comparison in the package.
+
+The caller’s type has already passed through the source checker. For example, if that checker reduced `wrapAdd 2 3` to `5`, replay receives only `5`. Only the compact pass compares the package claim with the caller’s type. The second pass checks the package terms against the claim written in that package. It cannot recover the caller’s original expression. The prototype therefore relies on the compact evaluator for source reduction and for the value it returns to clients. [Agreement tests](implementation-gaps.md#k1-a-checkable-core) compare both implementations at each word type. Proving agreement for every input remains open.
+
+The backend must also preserve the operation when it [lowers words to LLVM](llvm-lowering.md#checking-all-three-integer-policies-on-two-targets). Package replay cannot check the emitted machine code.
 
 The separate Rust fixture supplies the bytes to Agda in package order. Neither side needs to perform [floating-point arithmetic](core/kernel-literals.md#floating-point-conversion) to check the bits.
 

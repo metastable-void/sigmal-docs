@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use super::{Kernel, resolver};
+use super::{Kernel, Op, resolver};
 use crate::{Diagnostic, ErrorKind, PackageProvider, ProviderError};
 use alloc::{borrow::ToOwned, format, string::String, vec, vec::Vec};
 

@@ -1063,15 +1063,23 @@ int main(void) {
     assert(sigmal_replay(generated, B(".machine.U32"), NULL, 0, receive, &r) == SIGMAL_OK);
     assert(sigmal_replay(generated, B(".machine.I32"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
     sigmal_artifact_release(owned);
-    assert(sigmal_compile(B("\\ (x : .machine.U32) -> .machine.U32 = .machine.wrapAdd x 1"),
+    row.source = B("\\ (x : .machine.U32) -> .machine.U32 = .machine.wrapAdd x 1");
+    owned = NULL;
+    assert(sigmal_build_into(&proof, &provider, NULL, 0, delivery) == SIGMAL_OK);
+    assert(owned && !obs.errors && row.reads == 4);
+    generated.ptr = sigmal_artifact_view(owned, &generated.len);
+    assert(sigmal_replay(generated, B(".machine.U32 -> .machine.U32"), NULL, 0, receive, &r) == SIGMAL_OK);
+    assert(sigmal_replay(generated, B(".machine.U32 -> .machine.I32"), NULL, 0, receive, &r) == SIGMAL_REJECTED);
+    sigmal_artifact_release(owned);
+    assert(sigmal_compile(B(".machine.foldBytes"),
                           NULL, 0, SIGMAL_PROVE, empty, 0, -1, receive, &r) == SIGMAL_REQUEST_FAILED);
-    assert(r.called == 8 && !r.output_len);
+    assert(r.called == 10 && !r.output_len);
     proof.import_u32 = B("bad");
     assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
     proof.import_u32 = empty;
     proof.object_count = 1;
     assert(sigmal_build(&proof, receive, &r) == SIGMAL_REQUEST_FAILED);
-    assert(r.called == 10 && !r.output_len);
+    assert(r.called == 12 && !r.output_len);
     proof.object_count = 0;
     proof.operation = SIGMAL_PROVE_LIBRARY;
     proof.import_u32 = B("bad");

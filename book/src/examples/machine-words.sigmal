@@ -1,0 +1,192 @@
+:: The head is the low bit. Packing fills missing high bits with zeros and discards excess bits.
+Bits = #{ End; Bit(x : Bool)(xs : Bits); };
+end = Bits.End;
+bit = Bits.Bit;
+yes = Bool.True;
+no = Bool.False;
+head = \ (xs : Bits) -> Bool = ^ xs { End => no; Bit(x, _) => x; };
+tail = \ (xs : Bits) -> Bits = ^ xs { End => end; Bit(_, rest) => rest; };
+last = \ (xs : Bits) -> Bool = ^ xs {
+    End => no;
+    Bit(x, rest) => ^ rest { End => x; Bit(_, _) => last rest; };
+};
+
+Pair = \ (T : $ { 0 }) -> $ { 0 } = &{ lo : T; hi : T; };
+Read = \ (T : $ { 0 }) -> $ { 0 } = &{ value : T; rest : Bits; };
+Codec = \ (T : $ { 0 }) -> $ { 0 } = &{
+    push : T -> Bits -> Bits;
+    read : Bits -> Read T;
+};
+one : Codec Bool = &{
+    push = bit;
+    read = \ (xs : Bits) -> Read Bool = &{ value = head xs; rest = tail xs; };
+};
+pair = \ (A : $ { 0 }) (c : Codec A) -> Codec (Pair A) = &{
+    push = \ (x : Pair A) (rest : Bits) -> Bits = c.push x.lo (c.push x.hi rest);
+    read = \ (xs : Bits) -> Read (Pair A) = {
+        lo = c.read xs;
+        hi = c.read lo.rest;
+        &{ value = &{ lo = lo.value; hi = hi.value; }; rest = hi.rest; }
+    };
+};
+T2 = Pair Bool;
+T4 = Pair T2;
+T8 = Pair T4;
+T16 = Pair T8;
+T32 = Pair T16;
+c8 = pair T4 (pair T2 (pair Bool one));
+c16 = pair T8 c8;
+c32 = pair T16 c16;
+c64 = pair T32 c32;
+
+choose = \ (q : Bool) (a : Bool) (b : Bool) -> Bool = ^ q { True => a; False => b; };
+flip = \ (x : Bool) -> Bool = choose x no yes;
+and = \ (x : Bool) (y : Bool) -> Bool = choose x y no;
+or = \ (x : Bool) (y : Bool) -> Bool = choose x yes y;
+xor = \ (x : Bool) (y : Bool) -> Bool = choose x (flip y) y;
+
+zip = \ (f : Bool -> Bool -> Bool) (xs : Bits) -> Bits -> Bits = ^ xs {
+    End => \ (_ : Bits) -> Bits = end;
+    Bit(x, rest) => \ (ys : Bits) -> Bits = bit (f x (head ys)) (zip f rest (tail ys));
+};
+
+:: Each step consumes one low bit and prepends its sum to the reversed output.
+size = \ (xs : Bits) -> Nat = ^ xs { End => 0; Bit(_, rest) => Nat.S (size rest); };
+PairBits = &{ src : Bits; dst : Bits; };
+reverse = \ (xs : Bits) (n : Nat) -> PairBits = ^ n {
+    Zero => &{ src = xs; dst = end; };
+    S(i) => {
+        s = reverse xs i;
+        &{ src = tail s.src; dst = bit (head s.src) s.dst; }
+    };
+};
+State = &{ a : Bits; b : Bits; carry : Bool; out : Bits; };
+sum = \ (sub : Bool) (xs : Bits) (ys : Bits) (n : Nat) -> State = ^ n {
+    Zero => &{ a = xs; b = ys; carry = sub; out = end; };
+    S(i) => {
+        s = sum sub xs ys i;
+        x = head s.a;
+        different = xor x (xor sub (head s.b));
+        &{ a = tail s.a; b = tail s.b; carry = choose different s.carry x;
+           out = bit (xor different s.carry) s.out; }
+    };
+};
+combine = \ (sub : Bool) (xs : Bits) (ys : Bits) -> Bits = {
+    n = size xs;
+    (reverse (sum sub xs ys n).out n).dst
+};
+add = combine no;
+sub = combine yes;
+mul = \ (ys : Bits) (xs : Bits) -> Bits = ^ xs {
+    End => end;
+    Bit(x, rest) => {
+        twice = bit no (mul ys rest);
+        ^ x { True => add ys twice; False => twice; }
+    };
+};
+
+equal = \ (xs : Bits) -> Bits -> Bool = ^ xs {
+    End => \ (_ : Bits) -> Bool = yes;
+    Bit(x, rest) => \ (ys : Bits) -> Bool =
+        choose (xor x (head ys)) no (equal rest (tail ys));
+};
+:: Each more significant difference supersedes the preceding comparison.
+below = \ (xs : Bits) -> Bits -> Bool -> Bool = ^ xs {
+    End => \ (_ : Bits) (acc : Bool) -> Bool = acc;
+    Bit(x, rest) => \ (ys : Bits) (acc : Bool) -> Bool =
+        below rest (tail ys) (choose (xor x (head ys)) (head ys) acc);
+};
+less = \ (signed : Bool) (xs : Bits) (ys : Bits) -> Bool =
+    choose (and signed (xor (last xs) (last ys))) (last xs) (below xs ys no);
+
+:: Only the first log2(width) count bits matter.
+double = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(i) => Nat.S (Nat.S (double i)); };
+count = \ (n : Nat) -> Bits -> Nat = ^ n {
+    Zero => \ (_ : Bits) -> Nat = 0;
+    S(i) => \ (xs : Bits) -> Nat = {
+        high = double (count i (tail xs));
+        ^ head xs { True => Nat.S high; False => high; }
+    };
+};
+pad = \ (b : Bool) (n : Nat) -> Bits = ^ n {
+    Zero => end;
+    S(i) => bit b (pad b i);
+};
+append = \ (xs : Bits) -> Bits -> Bits = ^ xs {
+    End => \ (ys : Bits) -> Bits = ys;
+    Bit(x, rest) => \ (ys : Bits) -> Bits = bit x (append rest ys);
+};
+drop = \ (n : Nat) -> Bits -> Bits = ^ n {
+    Zero => \ (xs : Bits) -> Bits = xs;
+    S(i) => \ (xs : Bits) -> Bits = tail (drop i xs);
+};
+left = \ (log : Nat) (xs : Bits) (ys : Bits) -> Bits =
+    append (pad no (count log ys)) xs;
+right = \ (log : Nat) (signed : Bool) (xs : Bits) (ys : Bits) -> Bits = {
+    n = count log ys;
+    append (drop n xs) (pad (and signed (last xs)) n)
+};
+:: Wait for both input lists before building the result tree.
+Inputs = #{ Ready(xs : Bits)(ys : Bits); };
+inputs = \ (xs : Bits) (ys : Bits) -> Inputs = ^ xs {
+    End => Inputs.Ready end ys;
+    Bit(_, _) => ^ ys {
+        End => Inputs.Ready xs end;
+        Bit(_, _) => Inputs.Ready xs ys;
+    };
+};
+
+Ops = \ (W : $ { 0 }) -> $ { 0 } = &{
+    wrapAdd : W -> W -> W; wrapSub : W -> W -> W; wrapMul : W -> W -> W;
+    bitAnd : W -> W -> W; bitOr : W -> W -> W; bitXor : W -> W -> W;
+    shiftLeft : W -> W -> W; shiftRight : W -> W -> W;
+    eq : W -> W -> Bool; lt : W -> W -> Bool;
+};
+operations = \ (W : $ { 0 }) (log : Nat) (signed : Bool)
+               (read : W -> Bits) (pack : Bits -> W) -> Ops W = {
+    lift = \ (f : Bits -> Bits -> Bits) (x : W) (y : W) -> W = ^ inputs (read x) (read y) {
+        Ready(a, b) => pack (f a b);
+    };
+    &{
+        wrapAdd = lift add;
+        wrapSub = lift sub;
+        wrapMul = lift mul;
+        bitAnd = lift (zip and);
+        bitOr = lift (zip or);
+        bitXor = lift (zip xor);
+        shiftLeft = lift (left log);
+        shiftRight = lift (right log signed);
+        eq = \ (x : W) (y : W) -> Bool = ^ inputs (read x) (read y) {
+            Ready(a, b) => equal a b;
+        };
+        lt = \ (x : W) (y : W) -> Bool = ^ inputs (read x) (read y) {
+            Ready(a, b) => less signed a b;
+        };
+    }
+};
+&{
+    U8Ops = operations U8 3 no
+        (\ (x : U8) -> Bits = ^ x { Pack(b) => c8.push b end; })
+        (\ (xs : Bits) -> U8 = U8.Pack (c8.read xs).value);
+    U16Ops = operations U16 4 no
+        (\ (x : U16) -> Bits = ^ x { Pack(b) => c16.push b end; })
+        (\ (xs : Bits) -> U16 = U16.Pack (c16.read xs).value);
+    U32Ops = operations U32 5 no
+        (\ (x : U32) -> Bits = ^ x { Pack(b) => c32.push b end; })
+        (\ (xs : Bits) -> U32 = U32.Pack (c32.read xs).value);
+    U64Ops = operations U64 6 no
+        (\ (x : U64) -> Bits = ^ x { Pack(b) => c64.push b end; })
+        (\ (xs : Bits) -> U64 = U64.Pack (c64.read xs).value);
+    I8Ops = operations I8 3 yes
+        (\ (x : I8) -> Bits = ^ x { Pack(b) => c8.push b end; })
+        (\ (xs : Bits) -> I8 = I8.Pack (c8.read xs).value);
+    I16Ops = operations I16 4 yes
+        (\ (x : I16) -> Bits = ^ x { Pack(b) => c16.push b end; })
+        (\ (xs : Bits) -> I16 = I16.Pack (c16.read xs).value);
+    I32Ops = operations I32 5 yes
+        (\ (x : I32) -> Bits = ^ x { Pack(b) => c32.push b end; })
+        (\ (xs : Bits) -> I32 = I32.Pack (c32.read xs).value);
+    I64Ops = operations I64 6 yes
+        (\ (x : I64) -> Bits = ^ x { Pack(b) => c64.push b end; })
+        (\ (xs : Bits) -> I64 = I64.Pack (c64.read xs).value);
+}
