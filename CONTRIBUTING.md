@@ -27,6 +27,8 @@ Use `./commit.sh` to create a signed, signed-off commit. List the paths that bel
 
 ## Coding agents
 
+Use one branch per topic. Before switching topics, verify the changes and merge the finished branch into `main`. Start the next topic on a fresh branch from the updated `main`.
+
 Keep the design and the work simple. When several approaches satisfy the same rule, choose the one that gets the specification finished sooner and is easiest to check for correctness.
 
 Both the main agent and its subagents should use scripts to route routine work and automate mechanical tasks. For example, a script can select the checks for each changed file or update a repeated link across chapters. Review the resulting diff and verify the changes before committing.
