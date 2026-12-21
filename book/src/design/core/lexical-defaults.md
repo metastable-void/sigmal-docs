@@ -2,6 +2,8 @@
 
 At a definition boundary in a block or compile unit, `_ (T) = value;` registers a default for any type `T`. The parentheses around `T` are required. The checker verifies that `value` has type `T` using the defaults already in scope, then binds it once to a fresh internal name. The registration is visible after the declaration. An inner scope can shadow it. Reject a new registration if its type is definitionally equal, at that declaration, to one already registered in the same scope. This includes two names for the same type. The word `default` remains an ordinary identifier.
 
+When a default owns a handle, lookup still selects the nearest matching registration. The [ownership check](../ownership.md#registering-an-owned-handle-as-a-default) determines whether that binding can supply the argument. Moving its handle leaves the registration in scope.
+
 ## Initializing a default from an outer scope
 
 With `Nat` and its successor `S` in scope, this unit uses the outer default to compute the inner one. The quoted name `` `_` `` holds a separate value. [Source fixture](../../examples/default-initializer.sigmal)

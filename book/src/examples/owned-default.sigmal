@@ -1,0 +1,11 @@
+&{ Contract; transfer; } = .std.ownership;
+&{ H; pass; tag; } = .handles;
+
+forward = \ (h : H) -> H = {
+    _ (H) = pass h;
+    seen = tag _;
+    moved = pass _;
+    moved
+};
+_ (Contract 0 (H -> H) forward) = transfer H forward;
+forward

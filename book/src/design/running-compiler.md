@@ -72,6 +72,21 @@ For example, given `lend` registered with `share H lend`, the body `{ t = { v = 
 
 Only the registered functions in this example receive ownership checks. The outer word adapter uses the raw language. A contract value alone grants no authority. The compiler checks each dependency from source, including when you supply a [saved interface](#checking-an-interface-against-source). A pure proof cannot supply the missing usage information.
 
+### Moving a default handle
+
+The [second client](ownership.md#registering-an-owned-handle-as-a-default) registers the handle as the local default for `H`. Both `tag _` and `pass _` select that binding. The first call reads its number. The second moves the handle.
+
+```sh
+ex=book/src/examples
+printf '%s\n' '.handles.tag (.forward (&{ number = 42; }))' |
+    target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+        --unit "forward=$ex/owned-default.sigmal"
+```
+
+The generated function returns `42`. In [the client](../examples/owned-default.sigmal), insert `later = tag _;` just after `moved = pass _;`. The checker reports `use of a moved handle` at the new hole. Writing `later = tag moved;` succeeds.
+
+The prototype tracks defaults registered inside the checked function. An inner registration can take the outer handle with `_ (H) = pass _;` because [the initializer sees the outer scope](core/lexical-defaults.md#initializing-a-default-from-an-outer-scope). A function that captures an owned default from outside its body still needs a capture contract.
+
 ## Computing a local name
 
 The [next example](../examples/injected-name.sigmal) defines `advance` by computing its name. The binding `step` holds a symbol. Writing `@{ step }` puts that symbol in a name position.
@@ -4525,7 +4540,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | [Check a single grant](#checking-a-handle-transfer) through moves, temporary borrows and returned shared views. Recheck each producer from source. |
+| Ownership | [Check a single grant](#checking-a-handle-transfer) through [lexical defaults](#moving-a-default-handle), moves, temporary borrows and returned shared views. Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

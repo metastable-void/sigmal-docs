@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use core::cell::RefCell;
+use core::{cell::RefCell, ops::Range};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -31,9 +31,13 @@ impl Trace {
         self.holders.insert(symbol.clone(), key.span.start);
     }
 
-    fn note(&self, key: &Key, fact: Fact) {
+    pub(super) fn selected(&self, hole: &Range<usize>, registration: &Range<usize>) {
+        self.note(hole.start, Fact::Holder(registration.start));
+    }
+
+    fn note(&self, at: usize, fact: Fact) {
         let mut facts = self.facts.borrow_mut();
-        let old = facts.entry(key.span.start).or_insert(fact);
+        let old = facts.entry(at).or_insert(fact);
         if *old != fact {
             *old = Fact::Ambiguous;
         }
@@ -44,12 +48,12 @@ impl Trace {
             Some(&slot) => Fact::Holder(slot),
             None => Fact::External(item.value),
         };
-        self.note(key, fact);
+        self.note(key.span.start, fact);
     }
 
     pub(super) fn checked(&self, e: &Expr, item: Item) {
         match &e.kind {
-            Form::Root(key) => self.note(key, Fact::External(item.value)),
+            Form::Root(key) => self.note(key.span.start, Fact::External(item.value)),
             Form::Project(base, key) => {
                 // A projection can name a callee only along a chain of external names.
                 // A block or call in the receiver can itself move a grant.
@@ -61,7 +65,7 @@ impl Trace {
                     _ => false,
                 };
                 self.note(
-                    key,
+                    key.span.start,
                     if external {
                         Fact::External(item.value)
                     } else {
@@ -251,6 +255,15 @@ struct Usage<'a> {
     kernel: &'a mut Kernel,
 }
 
+// A default takes the grant at registration, even if no hole ever selects it.
+fn local(binding: &Binding) -> Option<(Option<&Range<usize>>, &Expr)> {
+    match binding {
+        Binding::Define(name, _, expr) => Some((name.as_ref().map(|k| &k.span), expr)),
+        Binding::Register(span, _, expr) => Some((Some(span), expr)),
+        _ => None,
+    }
+}
+
 impl Usage<'_> {
     fn eval(&mut self, e: &Expr, borrow: bool, depth: usize) -> Result<Grant> {
         self.kernel.step(depth)?;
@@ -260,9 +273,13 @@ impl Usage<'_> {
             Diagnostic::unsupported("unsupported operation in a checked ownership body").at(&e.span)
         };
         match &e.kind {
-            Form::Var(key) | Form::Root(key) | Form::Project(_, key) => {
-                let slot = match self.facts.get(&key.span.start) {
-                    Some(Fact::Holder(slot)) => slot,
+            Form::Var(_) | Form::Root(_) | Form::Project(..) | Form::Hole => {
+                let at = match &e.kind {
+                    Form::Var(key) | Form::Root(key) | Form::Project(_, key) => key.span.start,
+                    _ => e.span.start,
+                };
+                let slot = match self.facts.get(&at) {
+                    Some(Fact::Holder(slot)) if matches!(e.kind, Form::Var(_) | Form::Hole) => slot,
                     Some(Fact::External(id))
                         if matches!(self.kernel.get(*id), Node::Lam { .. }) =>
                     {
@@ -317,12 +334,10 @@ impl Usage<'_> {
             Form::Block(bindings, Some(tail)) => {
                 let before = self.borrowed;
                 for binding in bindings {
-                    let Binding::Define(name, _, expr) = binding else {
-                        return Err(unsupported());
-                    };
+                    let (name, expr) = local(binding).ok_or_else(unsupported)?;
                     let grant = self.eval(expr, false, d)?;
-                    if let Some(key) = name {
-                        self.slots.insert(key.span.start, grant);
+                    if let Some(span) = name {
+                        self.slots.insert(span.start, grant);
                         self.borrowed |= grant == View;
                     } else if grant == Owner {
                         return Err(Diagnostic::unsupported(
@@ -333,8 +348,8 @@ impl Usage<'_> {
                 }
                 let result = self.eval(tail, borrow, d)?;
                 for binding in bindings {
-                    if let Binding::Define(Some(key), _, _) = binding
-                        && self.slots.remove(&key.span.start) == Some(Owner)
+                    if let Some((Some(span), _)) = local(binding)
+                        && self.slots.remove(&span.start) == Some(Owner)
                     {
                         if result == View {
                             return Err(Diagnostic::new(
@@ -345,7 +360,7 @@ impl Usage<'_> {
                         return Err(Diagnostic::unsupported(
                             "leaving an owner behind requires cleanup",
                         )
-                        .at(&key.span));
+                        .at(span));
                     }
                 }
                 self.borrowed = before;

@@ -58,22 +58,17 @@ The [Agda fixture](../examples/HandleTransfer.agda) models each path with its se
 
 ### Registering an owned handle as a default
 
-Suppose `h : H` owns a handle and the contracts for `pass` and `tag` are as above. When the following body runs, its registration takes ownership just as `owner = pass h;` would. The fresh binding holds the grant even if no later call asks for a default.
+The [producer](../examples/handles.sigmal) supplies a handle type `H` and the functions `pass` and `tag`. In the [client](../examples/owned-default.sigmal), registering the default takes ownership just as `owner = pass h;` would. The fresh binding holds the grant even if no later call asks for a default.
 
 ```sigmal
-{
-    _ (H) = pass h;
-    seen = tag _;
-    moved = pass _;
-    moved
-}
+{{#include ../examples/owned-default.sigmal}}
 ```
 
 The first call through a hole borrows the registered handle until `tag` returns. The second transfers it to `moved`, which the block returns with its cleanup obligation. An additional `tag _` after the move would still select the registered binding and fail the usage check. Writing `tag moved` there would succeed. Writing `tag h` would already fail immediately after registration. Conversion can still inspect the registered value in a type after the move. A use that needs no runtime access requires no live grant.
 
 An outer default does not take over when an inner default has been moved. A hole can select the outer binding again after the inner scope ends. Whether the selected binding can supply the argument depends on the uses and loans on that path. Merely hiding a live binding leaves its owner and cleanup obligation in place. If a scope still owns a registered handle on normal exit, the same [handler cleanup](#scope-exit-cleanup) applies as for any other local owner. Pure type checking performs no close.
 
-The [default lookup fixture](../examples/LexicalDefaults.agda) feeds the selected binding positions into the same single-grant checker used above. It accepts a borrow before the move, rejects a borrow through the default after the move, and accepts the same call through the new owner.
+The [Rust compiler](running-compiler.md#moving-a-default-handle) checks the registration and the two calls using the binding selected for each hole. The [default lookup fixture](../examples/LexicalDefaults.agda) feeds the selected binding positions into the same single-grant checker used above. It accepts a borrow before the move, rejects a borrow through the default after the move, and accepts the same call through the new owner.
 
 ### A callback with the right type and the wrong permissions
 

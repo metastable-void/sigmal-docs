@@ -26,6 +26,14 @@ grep -Fq 'ret i32 %arg0' "$work/ir"
 sed 's/pass moved/pass h/' "$client" > "$work/moved"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/moved"
 
+defaults=$examples/owned-default.sigmal
+printf '%s\n' '.handles.tag (.forward (&{ number = 42; }))' > "$work/owned"
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "forward=$defaults" < "$work/owned" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/^    moved$/    later = tag _; moved/' "$defaults" > "$work/moved"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/moved"
+
 identity_claim=$examples/identity-claim.sigmal
 theorem=$examples/closed-identity.sigmal
 printf '.claim' > "$work/request"

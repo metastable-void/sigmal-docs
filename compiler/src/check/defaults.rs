@@ -78,6 +78,9 @@ impl Checker<'_> {
                         )
                         .at(at));
                     }
+                    if let Some(trace) = &env.usage {
+                        trace.selected(at, &entry.span);
+                    }
                     return Ok(Some(item));
                 }
                 _ => {

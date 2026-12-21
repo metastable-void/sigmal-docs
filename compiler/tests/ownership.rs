@@ -95,6 +95,77 @@ fn loans_end_at_call_return_or_when_the_last_view_leaves_scope() {
 }
 
 #[test]
+fn the_selected_default_holds_the_grant_even_when_its_value_reduces_to_h() {
+    let source = include_str!("../../book/src/examples/owned-default.sigmal");
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("forward", source.as_bytes()).unwrap();
+    let checked = c
+        .check(br".handles.tag (.forward (&{ number = 42; }))")
+        .unwrap();
+    assert!(checked.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
+
+    for (before, after, at) in [
+        ("tag _", "tag h", "tag h"),
+        ("    moved\n", "    later = tag _; moved\n", "tag _"),
+        ("tag _", "pass _", "pass _"),
+    ] {
+        let bad = source.replace(before, after);
+        let err = client(HANDLES, &bad).unwrap_err();
+        assert!(err.message.contains("moved handle"), "{err}");
+        assert_eq!(
+            err.span.start,
+            bad.rfind(at).unwrap() + at.len() - 1,
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn only_runtime_holes_need_a_live_local_holder() {
+    let source = include_str!("../../book/src/examples/owned-default.sigmal");
+    let static_use = source
+        .replace(
+            "forward =",
+            r"Keep = \ (_ : H) -> $ { 0 } = H;
+        forward =",
+        )
+        .replace("    moved\n", "    out : Keep _ = moved; out\n");
+    client(HANDLES, &static_use).unwrap();
+
+    let captured = source
+        .replace("forward =", "_ (H) = &{ number = 42; }; forward =")
+        .replace("_ (H) = pass h;", "")
+        .replace("moved = pass _;", "moved = pass h;");
+    let err = client(HANDLES, &captured).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported, "{err}");
+    assert_eq!(err.span.start, captured.find("tag _").unwrap() + 4);
+}
+
+#[test]
+fn nested_defaults_keep_the_grant_at_the_selected_binding() {
+    transfer("_ (H) = h; { _ (H) = pass _; pass _ }").unwrap();
+    transfer("_ (H) = h; n = tag (_); m = pass (_); later = n; m").unwrap();
+    let unused = transfer("n = { _ (H) = h; 0 }; h").unwrap_err();
+    assert!(unused.message.contains("cleanup"), "{unused}");
+    transfer("_ (H) = h; n = { _ (H) = lend _; tag _ }; pass _").unwrap();
+    transfer("_ (H) = h; m = pass _; seen = tag m; pass m").unwrap();
+    transfer("_ ({ Alias = H; Alias }) = h; pass _").unwrap();
+    let err = transfer("_ (H) = h; _ (H) = h; pass _").unwrap_err();
+    assert!(err.message.contains("duplicate default"), "{err}");
+    for body in [
+        "_ (H) = pass h; pass h",
+        "_ (H) = h; v = lend _; pass _",
+        "_ (H) = h; { _ (H) = lend _; pass _ }",
+        "_ (H) = h; v = { _ (H) = lend _; lend _ }; pass _",
+        "_ (H) = pass h; n = tag _; m = pass _; n2 = tag _; m",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Invalid, "{body}: {err}");
+    }
+}
+
+#[test]
 fn identical_lambda_bodies_do_not_share_authority() {
     let fake = r"fake = \ (h : H) -> H = h; ";
     let source = CLIENT
