@@ -1,0 +1,19 @@
+&{ Contract; Use; Access; Extent; Entries; Outcome; Loan; } = .std.ownership;
+&{ List; Nat; Bool; } = .std.core;
+&{ H; tag; } = .handles;
+sample = .access.sample;
+
+read = \ (entry : H) (found : Bool) -> .machine.U32 = {
+    result = .lookup entry found;
+    saved = result;
+    ^ saved {
+        Some(view) => tag view;
+        None => { _ = sample entry 0; 0 };
+    }
+};
+write = Use.Borrow Access.Exclusive Extent.Whole;
+uses = List.Cons Use write (List.Cons Use Use.Copy (List.Nil Use));
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+T = H -> Bool -> .machine.U32;
+_ (Contract 0 T read) = Contract.Publish 0 T read uses done done Entries.NoCallbacks;
+read

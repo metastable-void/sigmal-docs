@@ -95,33 +95,42 @@ sed 's/read first/read (tag view)/' "$reborrow" > "$work/suspended"
 reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles" \
     --unit "access=$access" < "$work/suspended"
 
+check_saved_loan() (
+    for flag in True False; do
+        expected=$2
+        if [ "$flag" = False ]; then expected=$3; fi
+        printf '%s\n' "$1 (.std.core.Bool.$flag)" > "$work/loan"
+        sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+            --unit "access=$access" --unit "$4" --unit "$5" < "$work/loan" > "$work/ir"
+        grep -Fxq "  ret i32 $expected" "$work/ir"
+    done
+)
+
 lookup=$examples/lookup-view.sigmal
 other=$examples/saved-result.sigmal
-for flag in True False; do
-    expected=7
-    if [ "$flag" = False ]; then expected=42; fi
-    printf '%s\n' ".other (&{ number = 42; }) (&{ number = 7; }) (.std.core.Bool.$flag)" > "$work/other"
-    sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
-        --unit "access=$access" --unit "lookup=$lookup" --unit "other=$other" < "$work/other" > "$work/ir"
-    grep -Fq "ret i32 $expected" "$work/ir"
-done
+check_saved_loan '.other (&{ number = 42; }) (&{ number = 7; })' 7 42 \
+    "lookup=$lookup" "other=$other"
 sed 's/sample b (tag hit)/sample a (tag hit)/' "$other" > "$work/wrong-source"
 reject 'exclusive access conflicts with a live shared view' check "$kernel" --unit "handles=$handles" \
     --unit "access=$access" --unit "lookup=$lookup" < "$work/wrong-source"
 
 try_lend=$examples/try-lend.sigmal
 use_loan=$examples/use-loan.sigmal
-for flag in True False; do
-    expected=42
-    if [ "$flag" = False ]; then expected=7; fi
-    printf '%s\n' ".run (&{ number = 42; }) (.std.core.Bool.$flag)" > "$work/borrow"
-    sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
-        --unit "access=$access" --unit "tryLend=$try_lend" --unit "run=$use_loan" < "$work/borrow" > "$work/ir"
-    grep -Fq "ret i32 $expected" "$work/ir"
-done
+check_saved_loan '.run (&{ number = 42; })' 42 7 "tryLend=$try_lend" "run=$use_loan"
 sed 's/sample child 0/sample parent 0/' "$use_loan" > "$work/conflicting-parent"
 reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles" \
     --unit "access=$access" --unit "tryLend=$try_lend" < "$work/conflicting-parent"
+
+optional=$examples/optional-view.sigmal
+reader=$examples/read-option.sigmal
+check_saved_loan '.read (&{ number = 42; })' 42 0 "lookup=$optional" "read=$reader"
+printf '%s\n' '\ (n : .machine.U32) (flag : .std.core.Bool) -> .machine.U32 = .read (&{ number = n; }) flag' > "$work/read-option"
+sh compiler/run-guest.sh ir get 'U32,Bool->U32' "$kernel" --unit "handles=$handles" \
+    --unit "access=$access" --unit "lookup=$optional" --unit "read=$reader" < "$work/read-option" > "$work/ir"
+grep -Fq 'select i1 %arg1, i32 %arg0, i32 0' "$work/ir"
+sed 's/tag view/sample entry 0/' "$reader" > "$work/conflicting-view"
+reject 'exclusive access conflicts with a live shared view' check "$kernel" --unit "handles=$handles" \
+    --unit "access=$access" --unit "lookup=$optional" < "$work/conflicting-view"
 
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal

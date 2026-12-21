@@ -20,9 +20,6 @@ pub(super) struct Variants {
     pub(super) cost: usize,
 }
 
-// Publish lists success before failure, regardless of constructor sort order.
-const OUTCOMES: [&str; 2] = ["Ok", "Err"];
-
 impl Variants {
     pub(super) fn contract(
         k: &mut Kernel,
@@ -31,14 +28,22 @@ impl Variants {
         inputs: &[Input],
         domains: &[Id],
     ) -> Result<Option<Grant>> {
-        let (Some(profile), Some((_, types))) = (k.indices, k.split_args::<2>(ty)) else {
+        let Some(profile) = k.indices else {
             return Ok(None);
         };
-        let expected = k.specialize(profile.result.value, &types, 0)?;
+        // The first argument is the hidden brand. Conversion checks it too.
+        let (_, args) = k.spine(ty)?;
+        let (family, keys) = match args.as_slice() {
+            [_, _] => (profile.option, ["Some", "None"]),
+            [_, _, _] => (profile.result, ["Ok", "Err"]),
+            _ => return Ok(None),
+        };
+        let types = &args[1..];
+        let expected = k.specialize(family.value, types, 0)?;
         if !k.equal(ty, expected, 0)? {
             return Ok(None);
         }
-        // A whole Result can itself be the handle in a plain share contract.
+        // A plain share contract can lend the entire container as one handle.
         if failure.is_empty()
             && let Some(&loan) = success.first()
             && let Some(&domain) = domains.get(origin(k, loan)?.0)
@@ -46,18 +51,18 @@ impl Variants {
         {
             return Ok(None);
         }
-        let ok = outcome(k, success, types[0], inputs, domains)?;
-        let err = outcome(k, failure, types[1], inputs, domains)?;
-        Ok(Some(Self::result([ok, err])))
-    }
-
-    fn result(payloads: [Grant; 2]) -> Grant {
+        let second = match types.get(1) {
+            Some(&error) => alloc::vec![outcome(k, failure, error, inputs, domains)?],
+            None if failure.is_empty() => Vec::new(),
+            None => return Err(Diagnostic::unsupported("Option.None cannot retain a loan")),
+        };
+        let first = outcome(k, success, types[0], inputs, domains)?;
         let mut sum = Self::default();
-        for (key, payload) in OUTCOMES.into_iter().zip(payloads) {
-            sum.arms.insert(Rc::new(key.into()), alloc::vec![payload]);
+        for (key, fields) in keys.into_iter().zip([alloc::vec![first], second]) {
+            sum.arms.insert(Rc::new(key.into()), fields);
         }
         sum.summarize();
-        Sum(Box::new(sum))
+        Ok(Some(Sum(Box::new(sum))))
     }
 
     // Before a match each source needs the strongest access of any arm.
@@ -82,19 +87,26 @@ impl Variants {
     }
 
     pub(super) fn empty_result(&self) -> Grant {
-        Self::result(
-            OUTCOMES.map(|key| match self.arms[&Symbol::from(key)].as_slice() {
-                [Scalar] => Scalar,
-                [Unique(_)] => Unique(Origins::new()),
-                _ => View(Origins::new()),
-            }),
-        )
+        let mut sum = Self::default();
+        for (key, fields) in &self.arms {
+            let payload = fields
+                .iter()
+                .map(|field| match field {
+                    View(_) => View(Origins::new()),
+                    Unique(_) => Unique(Origins::new()),
+                    _ => Scalar,
+                })
+                .collect();
+            sum.arms.insert(key.clone(), payload);
+        }
+        sum.summarize();
+        Sum(Box::new(sum))
     }
 
     pub(super) fn covers(&self, actual: &Self) -> bool {
         actual.arms.iter().all(|(key, fields)| {
             match (self.arms.get(key).map(Vec::as_slice), fields.as_slice()) {
-                (Some([Scalar]), [Scalar]) => true,
+                (Some([]), []) | (Some([Scalar]), [Scalar]) => true,
                 (Some([View(allowed)]), [View(sources)])
                 | (Some([Unique(allowed)]), [Unique(sources)]) => {
                     !sources.is_empty() && sources.is_subset(allowed)
@@ -104,22 +116,27 @@ impl Variants {
         })
     }
 
+    // The checked contract and its call template have the same two keys,
+    // including the empty arm. Keep these flags in map order in both.
     pub(super) fn retains(&self, i: usize) -> [bool; 2] {
-        OUTCOMES.map(|tag| {
-            matches!(self.arms.get(&Symbol::from(tag)).map(Vec::as_slice),
-                     Some([View(sources) | Unique(sources)]) if sources.contains(&i))
-        })
+        let mut flags = [false; 2];
+        for (held, fields) in flags.iter_mut().zip(self.arms.values()) {
+            *held = matches!(fields.as_slice(),
+                [View(sources) | Unique(sources)] if sources.contains(&i));
+        }
+        flags
     }
 
     pub(super) fn retain(&mut self, outcomes: [bool; 2], origins: &Origins) -> Result<()> {
-        for (tag, held) in OUTCOMES.into_iter().zip(outcomes) {
+        if self.arms.len() != outcomes.len() {
+            return Err(Diagnostic::unsupported("missing loan outcome"));
+        }
+        for (fields, held) in self.arms.values_mut().zip(outcomes) {
             if !held {
                 continue;
             }
-            let Some([View(set) | Unique(set)]) =
-                self.arms.get_mut(&Symbol::from(tag)).map(Vec::as_mut_slice)
-            else {
-                return Err(Diagnostic::unsupported("missing Result loan payload"));
+            let [View(set) | Unique(set)] = fields.as_mut_slice() else {
+                return Err(Diagnostic::unsupported("missing loan payload"));
             };
             set.extend(origins);
         }

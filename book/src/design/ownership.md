@@ -521,7 +521,7 @@ In a second call the first parameter borrows all of `A[4,8)` exclusively. Succes
 
 The producer must trace the returned borrow to a permitted input. Matching an allocation and its offsets cannot establish that origin by itself. For adjacent inputs `A[1,2)` and `A[2,3)`, returning `A[1,3)` would exceed each offered range. The Agda fixture composes possible sources through a wrapper. For a contract that permits either input range in full or any subrange of one input, it proves that a write misses every permitted result exactly when it misses both inputs. This checks byte conflicts. The caller still needs live authority for the write. [Source and range proofs](../examples/ByteRanges.agda)
 
-Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. The prototype can distinguish [success and failure for the standard `Result`](running-compiler.md#matching-a-saved-result) when its contract supplies that evidence. A general way to publish this information for other families remains open.
+Wrapping a view in an ordinary enum does not establish its origin. Suppose a producer returns `Chosen.Left v` and its interface says only that `v` borrows from either input. The producer could have obtained `v` from the right. Matching `Left(v)` therefore still requires keeping both possible sources live. The prototype can distinguish the outcomes of the standard [`Result`](running-compiler.md#matching-a-saved-result) and [`Option`](#borrowing-through-an-option) when its contract supplies that evidence. A general way to publish this information for other families remains open.
 
 #### Borrowing through two named views
 
@@ -624,6 +624,14 @@ The [Rust compiler](running-compiler.md#matching-a-saved-result) checks this dis
 The runnable example takes exclusive access to the other handle in each arm. Both arms leave the same owners available. The example above moves different owners on the two paths, which the prototype still rejects at the join. A result held in a record or closure can keep both sources borrowed through the scope of that holder. Publishing separate loans for each constructor of a user-defined family remains open.
 
 Suppose `Ok` holds an exclusive view and `Err` holds a shared view of the same input. Until the match, the caller must respect the exclusive loan. In the `Err` arm the caller can read through the parent while the shared view lives. If `Err` carries only [an error number](running-compiler.md#returning-an-exclusive-view-on-success), that arm regains exclusive access immediately.
+
+#### Borrowing through an option
+
+For a function that returns the standard `Option A` with a loan in its payload, `Contract.Publish` uses the success outcome for `Some` and the failure outcome for `None`. The second slot describes absence. The function returns normally in both cases. The checker verifies the standard family by conversion, so an alias works. An independently branded copy with the same keys cannot use this rule.
+
+The [optional lookup](running-compiler.md#borrowing-through-an-optional-lookup) returns a shared view. The prototype also accepts an exclusive view or a copied scalar in `Some`. The failure outcome must be empty. Consuming the option in a match transfers the loan to the `Some` payload or ends it in the `None` arm. Other holders keep their loans.
+
+A function can instead borrow an entire option. For example, let `T = Option H;` and give `f : T -> T` the contract `share T f`. Its loan names an input of type `T`. After `v = f x;`, matching `v` and finding `None` still leaves `x` borrowed for the lifetime of `v`. The same rule applies when `Some` carries a view of an entire inner option. Finding `None` inside that view leaves its loan intact. The prototype cannot yet describe separate loans inside a nested payload.
 
 #### Returning a position and borrowing it later
 

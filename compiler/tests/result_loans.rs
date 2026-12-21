@@ -316,3 +316,165 @@ fn scalar_results_allow_a_single_reachable_outcome_and_type_aliases() {
     )
     .unwrap();
 }
+
+const FIND: &str = include_str!("../../book/src/examples/optional-view.sigmal");
+const READ: &str = include_str!("../../book/src/examples/read-option.sigmal");
+
+#[test]
+fn only_some_holds_the_optional_loan() {
+    let mut c = compiler(FIND);
+    c.add_unit("read", READ.as_bytes()).unwrap();
+    for (flag, n) in [("True", 42), ("False", 0)] {
+        let input = format!(".read (&{{ number = 42; }}) (.std.core.Bool.{flag})");
+        let ir = c
+            .check(input.as_bytes())
+            .unwrap()
+            .llvm_ir("answer", 0)
+            .unwrap();
+        assert!(ir.contains(&format!("ret i32 {n}")), "{ir}");
+    }
+    let unique = FIND.replace("Access.Shared", "Access.Exclusive");
+    for (source, reason) in [(FIND, "shared"), (unique.as_str(), "exclusive")] {
+        let c = compiler(source);
+        c.check(READ.as_bytes()).unwrap();
+        let try_call = |call: &str| READ.replace(".lookup entry found", call);
+        c.check(try_call("{ f = .lookup entry; f found }").as_bytes())
+            .unwrap();
+        for bad in [
+            READ.replace("tag view", "sample entry 0"),
+            READ.replace("saved = result;", "saved = result; _ = sample entry 0;"),
+            READ.replace(
+                "result = .lookup entry found;",
+                "f = .lookup entry; result = f found;",
+            ),
+            try_call("^ found { True => .lookup entry found; False => .std.core.Option.None H; }")
+                .replace("tag view", "sample entry 0"),
+        ] {
+            let err = c.check(bad.as_bytes()).expect_err("source still borrowed");
+            assert!(err.message.contains(reason), "{err}");
+        }
+    }
+    let c = compiler(&unique);
+    let duplicate = READ.replace("saved = result;", "saved = result; again = result;");
+    let err = c
+        .check(duplicate.as_bytes())
+        .expect_err("duplicated option");
+    assert!(err.message.contains("moved"), "{err}");
+    c.check(READ.replace("tag view", "sample view 0").as_bytes())
+        .unwrap();
+    let err = c
+        .check(READ.replace("tag view", "tag entry").as_bytes())
+        .expect_err("suspended");
+    assert!(err.message.contains("exclusive"), "{err}");
+}
+
+#[test]
+fn a_joined_lookup_keeps_every_source_on_some_and_neither_on_none() {
+    let unique = FIND.replace("Access.Shared", "Access.Exclusive");
+    let c = compiler(&unique);
+    let client = OTHER
+        .replace(
+            "Err(miss) => sample a (tag miss)",
+            "None => sample a (sample b 0)",
+        )
+        .replace("Ok(hit) => sample b (tag hit)", "Some(hit) => sample hit 0");
+    let local = r"\ (_ : Bool) -> .std.core.Option H = .std.core.Option.Some H (.access.lend b)";
+    for (yes, no) in [
+        (".lookup a", ".lookup b"),
+        (".lookup a", local),
+        (local, ".lookup a"),
+    ] {
+        let call = format!("(^ found {{ True => {yes}; False => {no}; }}) found");
+        let use_both = client.replace(".lookup a b found", &call);
+        c.check(use_both.as_bytes()).unwrap();
+        for read in ["tag a", "tag b"] {
+            let bad = use_both.replace("sample hit 0", read);
+            let err = c
+                .check(bad.as_bytes())
+                .expect_err("either input could be lent");
+            assert!(err.message.contains("exclusive"), "{call}: {err}");
+        }
+    }
+}
+
+#[test]
+fn option_contracts_check_the_brand_and_both_outcomes() {
+    let alias = FIND
+        .replace(
+            "find = ",
+            r"Maybe = \ (A : $ { 0 }) -> $ { 0 } = Option A; find = ",
+        )
+        .replace("Option H", "Maybe H");
+    compiler(&alias).check(READ.as_bytes()).unwrap();
+    let fake = FIND
+        .replace(
+            "find = ",
+            r"Other = \ (A : $ { 0 }) -> $ { 0 } = #@{} { None; Some(x : A); };
+        find = ",
+        )
+        .replace("Option H", "Other H")
+        .replace("Option.Some H", "Other.Some H")
+        .replace("Option.None H", "Other.None H");
+    for (bad, reason) in [
+        (FIND.replace("uses hit miss", "uses hit hit"), "Option.None"),
+        (
+            FIND.replace("uses hit miss", "uses miss miss"),
+            "copyable scalar",
+        ),
+        (
+            FIND.replace("access = Access.Shared", "access = Access.Exclusive"),
+            "exceeds",
+        ),
+        (fake, "whole argument"),
+    ] {
+        let err = compiler(&bad)
+            .check(b".lookup")
+            .expect_err("invalid producer");
+        assert!(err.message.contains(reason), "{err}");
+    }
+    let scalar = FIND
+        .replace("H = .handles.H;", "H = .machine.U32;")
+        .replace("Use read (List.Cons", "Use Use.Copy (List.Cons")
+        .replace("uses hit miss", "uses miss miss");
+    let c = compiler(&scalar);
+    c.check(b".lookup 5 (.std.core.Bool.True)").unwrap();
+    let hidden = scalar.replace("Use Use.Copy (List.Cons", "Use read (List.Cons");
+    let err = compiler(&hidden)
+        .check(b".lookup")
+        .expect_err("unreported loan");
+    assert!(err.message.contains("promised ownership"), "{err}");
+}
+
+#[test]
+fn borrowing_an_entire_option_keeps_the_loan_on_none() {
+    let share = r"&{ Contract; share; } = .std.ownership;
+        T = .std.core.Option (.handles.H);
+        f = \ (x : T) -> T = x;
+        _ (Contract 0 (T -> T) f) = share T f;
+        f";
+    let body = r"&{ Contract; transfer; } = .std.ownership;
+        T = .std.core.Option (.handles.H);
+        g = \ (x : T) -> T = {
+            _ = { v = .lookup x; ^ v { Some(_) => 1; None => 0; } };
+            x
+        };
+        _ (Contract 0 (T -> T) g) = transfer T g;
+        g";
+    let c = compiler(share);
+    c.check(body.as_bytes()).unwrap();
+    let bad = body.replace("None => 0;", "None => { _ = x; 0 };");
+    let err = c
+        .check(bad.as_bytes())
+        .expect_err("whole argument still borrowed");
+    assert!(err.message.contains("live shared"), "{err}");
+    let nested = FIND.replace("H = .handles.H;", "H = .std.core.Option (.handles.H);");
+    let client = body.replace("v = .lookup x; ^ v { Some(_) => 1; None => 0; }",
+        "r = .lookup x (.std.core.Bool.True); ^ r { Some(v) => ^ v { Some(_) => 1; None => 0; }; None => 0; }");
+    let c = compiler(&nested);
+    c.check(client.as_bytes()).unwrap();
+    let bad = client.replacen("None => 0;", "None => { _ = x; 0 };", 1);
+    let err = c
+        .check(bad.as_bytes())
+        .expect_err("inner None still borrows x");
+    assert!(err.message.contains("live shared"), "{err}");
+}
