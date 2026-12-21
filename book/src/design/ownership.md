@@ -334,7 +334,7 @@ At a join, keep the permissions both paths establish and the outstanding obligat
 | A local view leaves scope in one arm | End its release loan when the view is released. |
 | A local handle to a pending write leaves scope in one arm | The executor keeps the loan. The storage must stay live. |
 
-The [Rust compiler](running-compiler.md#transferring-a-handle-through-a-match) checks each arm from the permissions left after reading the scrutinee. An empty elimination contributes no returning path. The prototype can combine different sources of a shared view. It rejects a move on just one path where the other path would still owe cleanup. A recursive call on a checked child uses the same contract that the producer must establish for the whole body.
+The [Rust compiler](running-compiler.md#transferring-a-handle-through-a-match) checks each arm from the permissions left after reading the scrutinee. An empty elimination contributes no returning path. If one arm transfers an exclusive view and the other lets it go, the continuation loses access through the original binding. To use that binding again, pass a reborrow and let the child loan end first. It rejects a move on just one path where the other path would still owe cleanup. A recursive call on a checked child uses the same contract that the producer must establish for the whole body.
 
 A callback selected by a branch needs a contract justified on both paths. In the [Rust model](../examples/usage-contracts.rs), only identical contracts with the same invocation use survive the join. If one alternative spends a capture, selecting the other arm’s shared borrow would let the caller spend that capture twice. Losing the common contract leaves the captures’ loans and cleanup obligations intact. A producer can check a wrapper on each path against a common contract.
 
@@ -619,9 +619,11 @@ The payload needs a fresh binding identity. Suppose a second call has returned `
 
 The proof starts with the producer’s promised loans and assumes that each result keeps its constructor until the match. It leaves checking the producer’s body, intervening operations and the Rust implementation to separate checks.
 
-The [Rust compiler](running-compiler.md#matching-a-saved-result) checks this distinction for the standard `Result` family. It checks the family identity before associating `Ok` with success and `Err` with failure. It then checks every payload against its outcome. The caller substitutes the actual sources separately for each outcome, including when it supplies the arguments in stages. A copied scalar holds no loan. A shared view keeps all sources the producer lists for that outcome.
+The [Rust compiler](running-compiler.md#matching-a-saved-result) checks this distinction for the standard `Result` family. It checks the family identity before associating `Ok` with success and `Err` with failure. It then checks every payload against its outcome. The caller substitutes the actual sources separately for each outcome, including when it supplies the arguments in stages. A copied scalar holds no loan. A shared or exclusive view keeps all sources the producer lists for that outcome.
 
-The runnable example takes exclusive access to the other handle in each arm. Both arms leave the same owners available. The example above moves different owners on the two paths, which the prototype still rejects at the join. A result held in a record or closure can keep both sources borrowed through the scope of that holder. General contracts for user-defined families and exclusive payloads remain open.
+The runnable example takes exclusive access to the other handle in each arm. Both arms leave the same owners available. The example above moves different owners on the two paths, which the prototype still rejects at the join. A result held in a record or closure can keep both sources borrowed through the scope of that holder. Publishing separate loans for each constructor of a user-defined family remains open.
+
+Suppose `Ok` holds an exclusive view and `Err` holds a shared view of the same input. Until the match, the caller must respect the exclusive loan. In the `Err` arm the caller can read through the parent while the shared view lives. If `Err` carries only [an error number](running-compiler.md#returning-an-exclusive-view-on-success), that arm regains exclusive access immediately.
 
 #### Returning a position and borrowing it later
 

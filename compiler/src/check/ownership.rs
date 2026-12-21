@@ -32,12 +32,21 @@ struct Live {
     // A consuming match replaces one result's loans with its payload's loans.
     // Consult its slot so restoring an outer scope cannot revive a moved result.
     variants: Vec<Slot>,
-    exclusive: BTreeMap<usize, Option<Slot>>,
+    // Each validated reborrow suspends the preceding holder of that source.
+    exclusive: BTreeMap<usize, Vec<Option<Slot>>>,
 }
 
 impl Live {
     fn len(&self) -> usize {
-        self.shared.len() + self.variants.len() + self.exclusive.len()
+        self.shared.len()
+            + self.variants.len()
+            + self.exclusive.values().map(Vec::len).sum::<usize>()
+    }
+
+    fn suspend(&mut self, sources: &Origins, holder: Option<Slot>) {
+        for &i in sources {
+            self.exclusive.entry(i).or_default().push(holder);
+        }
     }
 
     fn reserve(&mut self, grant: &Grant, holder: Option<Slot>, k: &mut Kernel) -> Result<()> {
@@ -53,7 +62,7 @@ impl Live {
         }
         if let Some(sources) = grant.exclusive() {
             k.spend(sources.len())?;
-            self.exclusive.extend(sources.iter().map(|&i| (i, holder)));
+            self.suspend(sources, holder);
         }
         Ok(())
     }
@@ -493,6 +502,13 @@ fn join_places<K: Ord>(left: &mut BTreeMap<K, Grant>, right: &BTreeMap<K, Grant>
                 return false;
             }
             match (&mut *a, b) {
+                // A release-only view has no cleanup obligation. If either
+                // arm moved it, the continuation must use the new holder.
+                (Moved, Unique(_)) => true,
+                (Unique(_), Moved) => {
+                    *a = Moved;
+                    true
+                }
                 (Moved, Parts(r)) if r.incomplete && !r.held() => true,
                 (Parts(r), Moved) if r.incomplete && !r.held() => {
                     *a = Moved;
@@ -535,6 +551,7 @@ impl Grant {
             Unique(origins) => Some(origins),
             Callable(call) => Some(&call.exclusive),
             Parts(row) => Some(&row.exclusive),
+            Sum(sum) => Some(&sum.exclusive),
             _ => None,
         }
     }
@@ -545,7 +562,7 @@ impl Grant {
                 Unique(_) => demand == Demand::Value,
                 Callable(call) => demand != Demand::Invoke && !call.exclusive.is_empty(),
                 Parts(row) => !row.exclusive.is_empty(),
-                Sum(sum) => !sum.loans.is_empty(),
+                Sum(sum) => !sum.loans.is_empty() || !sum.exclusive.is_empty(),
                 _ => false,
             }
     }
@@ -962,11 +979,14 @@ impl<'a> Usage<'a> {
                 );
             }
         }
-        if let Some(sources) = result.shared().or_else(|| result.exclusive()) {
+        for (shared, sources) in [(true, result.shared()), (false, result.exclusive())] {
+            let Some(sources) = sources else {
+                continue;
+            };
             self.kernel.spend(sources.len())?;
             if !sources
                 .iter()
-                .all(|i| exclusive.contains(i) || !matches!(result, Unique(_)) && loans.contains(i))
+                .all(|i| exclusive.contains(i) || shared && loans.contains(i))
             {
                 return Err(
                     Diagnostic::unsupported("missing capture for a returned loan").at(&body.span),
@@ -1060,9 +1080,7 @@ impl<'a> Usage<'a> {
             .spend(self.borrowed.len() + call.loans.len() + call.exclusive.len())?;
         let before = self.borrowed.clone();
         self.borrowed.shared.extend(&call.loans);
-        self.borrowed
-            .exclusive
-            .extend(call.exclusive.iter().map(|&i| (i, None)));
+        self.borrowed.suspend(&call.exclusive, None);
         for (_, arg) in args {
             let (input, retained) = self.parameter(call.callee, call.supplied);
             let demand = match input {
@@ -1095,9 +1113,11 @@ impl<'a> Usage<'a> {
                     if retained != [false; 2] {
                         match &mut call.result {
                             View(sources) | Unique(sources) => sources.extend(origins),
-                            Sum(sum) => sum
-                                .retain(retained, &origins)
-                                .map_err(|e| e.at(&arg.span))?,
+                            Sum(sum) => {
+                                self.kernel.spend(sum.cost)?;
+                                sum.retain(retained, &origins)
+                                    .map_err(|e| e.at(&arg.span))?;
+                            }
                             _ => {
                                 return Err(Diagnostic::unsupported("missing borrowed result")
                                     .at(&arg.span));
@@ -1147,22 +1167,25 @@ impl<'a> Usage<'a> {
             (Sum(a), Sum(b)) => self.join_variants(a, *b, span)?,
             (Parts(a), Parts(b)) if a.owners == b.owners && a.fields.len() == b.fields.len() => {
                 a.depth = a.depth.max(b.depth);
-                self.kernel.spend(b.fields.len() + b.loans.len())?;
-                a.loans.extend(b.loans);
+                self.kernel.spend(a.cost + b.cost)?;
+                a.loans.clear();
                 a.exclusive.clear();
-                a.cost = a.loans.len() + a.owners.len();
+                a.cost = a.owners.len();
                 for ((key, grant), (other, next)) in a.fields.iter_mut().zip(b.fields) {
                     if *key != other {
                         return Err(incompatible());
                     }
                     self.join_result(grant, next, span)?;
                     a.cost += 1 + grant.copy_cost();
+                    if let Some(sources) = grant.shared() {
+                        a.loans.extend(sources);
+                    }
                     if let Some(unique) = grant.exclusive() {
                         add_exclusive_fields(&mut a.exclusive, unique, self.kernel, span)?;
                     }
                 }
                 a.check_loans().map_err(|err| err.at(span))?;
-                a.cost += a.exclusive.len();
+                a.cost += a.loans.len() + a.exclusive.len();
             }
             (a, b) if *a == b => {}
             _ => return Err(incompatible()),
@@ -1350,6 +1373,32 @@ impl<'a> Usage<'a> {
         Ok(Parts(Box::new(row)))
     }
 
+    // A scope snapshot can contain a consumed result or a projected-out
+    // field. The receiver currently being read is temporarily outside slots.
+    fn active_exclusive(
+        &mut self,
+        i: usize,
+        receiver: Option<Slot>,
+    ) -> Result<Option<Option<Slot>>> {
+        if let Some(chain) = self.borrowed.exclusive.get(&i) {
+            for &entry in chain.iter().rev() {
+                self.kernel.spend(1)?;
+                if entry.is_none()
+                    || entry == receiver
+                    || entry.is_some_and(|s| {
+                        self.slots
+                            .get(&s)
+                            .and_then(Grant::exclusive)
+                            .is_some_and(|roots| roots.contains(&i))
+                    })
+                {
+                    return Ok(Some(entry));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn shared_loan(&mut self, i: usize) -> Result<bool> {
         self.kernel.spend(self.borrowed.variants.len())?;
         Ok(self.borrowed.shared.contains(&i)
@@ -1394,7 +1443,7 @@ impl<'a> Usage<'a> {
         let shared = demand == Demand::Shared || !path.is_empty();
         for i in grant.owners() {
             self.kernel.spend(1)?;
-            if self.borrowed.exclusive.contains_key(&i) {
+            if self.active_exclusive(i, holder)?.is_some() {
                 return Err(error("handle has a live exclusive borrow"));
             }
             if !(shared && matches!(grant, Owner(_))) && self.shared_loan(i)? {
@@ -1404,8 +1453,8 @@ impl<'a> Usage<'a> {
         if let Some(origins) = grant.exclusive() {
             self.kernel.spend(origins.len())?;
             for i in origins {
-                if let Some(active) = self.borrowed.exclusive.get(i)
-                    && (active.is_none() || holder.is_some() && holder != *active)
+                if let Some(active) = self.active_exclusive(*i, holder)?
+                    && (active.is_none() || holder.is_some() && holder != active)
                 {
                     return Err(error("exclusive borrow is suspended"));
                 }

@@ -91,11 +91,26 @@ fn both_outcomes_are_checked_against_the_published_sources() {
             .expect_err("wrong contract");
         assert_eq!(err.unit.as_deref(), Some("lookup"), "{after}: {err}");
     }
-    let exclusive = LOOKUP.replace("Access.Shared", "Access.Exclusive");
-    let err = compiler(&exclusive)
+    let exclusive = LOOKUP
+        .replace("Access.Shared", "Access.Exclusive")
+        .replace("Ok H H entry", "Ok H H (.access.lend entry)")
+        .replace("Err H H key", "Err H H (.access.lend key)");
+    let c = compiler(&exclusive);
+    c.check(OTHER.as_bytes()).unwrap();
+    for (before, after) in [
+        ("sample b (tag hit)", "tag a"),
+        ("sample a (tag miss)", "tag b"),
+    ] {
+        let err = c
+            .check(OTHER.replace(before, after).as_bytes())
+            .expect_err("exclusive payload");
+        assert!(err.message.contains("exclusive"), "{err}");
+    }
+    let leak = exclusive.replace(".access.lend key", ".access.lend entry");
+    let err = compiler(&leak)
         .check(b".lookup")
-        .expect_err("exclusive payload");
-    assert!(err.message.contains("exclusive Result payload"), "{err}");
+        .expect_err("wrong failure source");
+    assert!(err.message.contains("promised ownership"), "{err}");
     let fake = LOOKUP.replace("Bool; Result;", "Bool;").replace("H = .handles.H;", r"H = .handles.H;
         Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } = #@{} { Ok(value : A); Err(error : E); };");
     let err = compiler(&fake)

@@ -1,0 +1,23 @@
+&{ Contract; Use; Access; Extent; Entries; Outcome; Loan; } = .std.ownership;
+&{ List; Nat; Bool; } = .std.core;
+H = .handles.H;
+&{ lend; sample; } = .access;
+exclusive = Use.Borrow Access.Exclusive Extent.Whole;
+uses = List.Cons Use exclusive (List.Cons Use Use.Copy (List.Nil Use));
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+
+run = \ (h : H) (ready : Bool) -> .machine.U32 = {
+    parent = lend h;
+    result = .tryLend parent ready;
+    saved = result;
+    n = ^ saved {
+        Ok(child) => sample child 0;
+        Err(code) => { _ = sample parent 0; code };
+    };
+    _ = sample parent n;
+    n
+};
+T = H -> Bool -> .machine.U32;
+_ (Contract 0 T run) =
+    Contract.Publish 0 T run uses done done Entries.NoCallbacks;
+run

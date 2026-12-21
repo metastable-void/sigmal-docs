@@ -109,6 +109,20 @@ sed 's/sample b (tag hit)/sample a (tag hit)/' "$other" > "$work/wrong-source"
 reject 'exclusive access conflicts with a live shared view' check "$kernel" --unit "handles=$handles" \
     --unit "access=$access" --unit "lookup=$lookup" < "$work/wrong-source"
 
+try_lend=$examples/try-lend.sigmal
+use_loan=$examples/use-loan.sigmal
+for flag in True False; do
+    expected=42
+    if [ "$flag" = False ]; then expected=7; fi
+    printf '%s\n' ".run (&{ number = 42; }) (.std.core.Bool.$flag)" > "$work/borrow"
+    sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+        --unit "access=$access" --unit "tryLend=$try_lend" --unit "run=$use_loan" < "$work/borrow" > "$work/ir"
+    grep -Fq "ret i32 $expected" "$work/ir"
+done
+sed 's/sample child 0/sample parent 0/' "$use_loan" > "$work/conflicting-parent"
+reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles" \
+    --unit "access=$access" --unit "tryLend=$try_lend" < "$work/conflicting-parent"
+
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal
 printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"

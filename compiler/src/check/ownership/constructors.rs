@@ -10,11 +10,12 @@ pub(super) struct Constructor {
 
 // Every alternative owns the same grants. Only the constructor tells the
 // consumer which payload position holds each one.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Variants {
     arms: BTreeMap<Rc<Symbol>, Vec<Grant>>,
     pub(super) owners: Origins,
     pub(super) loans: Origins,
+    pub(super) exclusive: Origins,
     pub(super) depth: usize,
     pub(super) cost: usize,
 }
@@ -47,36 +48,44 @@ impl Variants {
         }
         let ok = outcome(k, success, types[0], inputs, domains)?;
         let err = outcome(k, failure, types[1], inputs, domains)?;
-        if matches!(ok, Unique(_)) || matches!(err, Unique(_)) {
-            return Err(Diagnostic::unsupported("exclusive Result payload"));
-        }
         Ok(Some(Self::result([ok, err])))
     }
 
     fn result(payloads: [Grant; 2]) -> Grant {
-        let mut loans = Origins::new();
-        let mut arms = BTreeMap::new();
-        let mut cost = 2 * OUTCOMES.len();
+        let mut sum = Self::default();
         for (key, payload) in OUTCOMES.into_iter().zip(payloads) {
-            if let View(sources) = &payload {
-                loans.extend(sources);
-                cost += sources.len();
-            }
-            arms.insert(Rc::new(key.into()), alloc::vec![payload]);
+            sum.arms.insert(Rc::new(key.into()), alloc::vec![payload]);
         }
-        Sum(Box::new(Self {
-            cost: cost + loans.len(),
-            arms,
-            owners: Origins::new(),
-            loans,
-            depth: 1,
-        }))
+        sum.summarize();
+        Sum(Box::new(sum))
+    }
+
+    // Before a match each source needs the strongest access of any arm.
+    // Keep the individual fields intact for the consuming pattern.
+    fn summarize(&mut self) {
+        self.loans.clear();
+        self.exclusive.clear();
+        self.depth = 1;
+        self.cost = self.owners.len() + self.arms.len();
+        for field in self.arms.values().flatten() {
+            self.depth = self.depth.max(1 + field.depth());
+            self.cost += 1 + field.copy_cost();
+            if let Some(sources) = field.shared() {
+                self.loans.extend(sources);
+            }
+            if let Some(sources) = field.exclusive() {
+                self.exclusive.extend(sources);
+            }
+        }
+        self.loans.retain(|i| !self.exclusive.contains(i));
+        self.cost += self.loans.len() + self.exclusive.len();
     }
 
     pub(super) fn empty_result(&self) -> Grant {
         Self::result(
             OUTCOMES.map(|key| match self.arms[&Symbol::from(key)].as_slice() {
                 [Scalar] => Scalar,
+                [Unique(_)] => Unique(Origins::new()),
                 _ => View(Origins::new()),
             }),
         )
@@ -86,7 +95,8 @@ impl Variants {
         actual.arms.iter().all(|(key, fields)| {
             match (self.arms.get(key).map(Vec::as_slice), fields.as_slice()) {
                 (Some([Scalar]), [Scalar]) => true,
-                (Some([View(allowed)]), [View(sources)]) => {
+                (Some([View(allowed)]), [View(sources)])
+                | (Some([Unique(allowed)]), [Unique(sources)]) => {
                     !sources.is_empty() && sources.is_subset(allowed)
                 }
                 _ => false,
@@ -97,7 +107,7 @@ impl Variants {
     pub(super) fn retains(&self, i: usize) -> [bool; 2] {
         OUTCOMES.map(|tag| {
             matches!(self.arms.get(&Symbol::from(tag)).map(Vec::as_slice),
-                     Some([View(sources)]) if sources.contains(&i))
+                     Some([View(sources) | Unique(sources)]) if sources.contains(&i))
         })
     }
 
@@ -106,17 +116,14 @@ impl Variants {
             if !held {
                 continue;
             }
-            let Some([View(set)]) = self.arms.get_mut(&Symbol::from(tag)).map(Vec::as_mut_slice)
+            let Some([View(set) | Unique(set)]) =
+                self.arms.get_mut(&Symbol::from(tag)).map(Vec::as_mut_slice)
             else {
                 return Err(Diagnostic::unsupported("missing Result loan payload"));
             };
-            self.cost -= set.len();
             set.extend(origins);
-            self.cost += set.len();
         }
-        self.cost -= self.loans.len();
-        self.loans.extend(origins);
-        self.cost += self.loans.len();
+        self.summarize();
         Ok(())
     }
 }
@@ -186,11 +193,8 @@ impl Usage<'_> {
         }
         self.kernel.spend(self.borrowed.len())?;
         let before = self.borrowed.clone();
-        let mut loans = Origins::new();
         let mut owners = Origins::new();
         let mut fields = Vec::with_capacity(ctor.fields);
-        let mut depth = 0;
-        let mut cost = 1 + ctor.fields;
         for (_, arg) in &args[ctor.types..] {
             let value = self.eval(arg, Demand::Value, d)?;
             match &value {
@@ -198,19 +202,15 @@ impl Usage<'_> {
                     self.borrowed = before;
                     return Ok(Never);
                 }
-                Scalar | Owner(_) | Sum(_) | View(_) => {}
-                Parts(row) if row.exclusive.is_empty() => {}
+                Scalar | Owner(_) | Sum(_) | View(_) | Unique(_) | Parts(_) => {}
                 _ => {
                     return Err(Diagnostic::unsupported(
-                        "expected an owner, a shared view or a copyable constructor field",
+                        "expected an owner, a view or a copyable constructor field",
                     )
                     .at(&arg.span));
                 }
             }
-            if let Some(sources) = value.shared() {
-                self.borrowed.reserve(&value, None, self.kernel)?;
-                loans.extend(sources);
-            }
+            self.borrowed.reserve(&value, None, self.kernel)?;
             for owner in value.owners() {
                 self.kernel.spend(1)?;
                 if !owners.insert(owner) {
@@ -220,19 +220,17 @@ impl Usage<'_> {
                     ));
                 }
             }
-            depth = depth.max(value.depth());
-            cost += value.copy_cost();
             fields.push(value);
         }
         self.borrowed = before;
-        self.kernel.step(depth + 1)?;
-        Ok(Sum(Box::new(Variants {
+        let mut sum = Variants {
             arms: BTreeMap::from([(ctor.key, fields)]),
-            cost: cost + owners.len() + loans.len(),
-            loans,
-            depth: depth + 1,
             owners,
-        })))
+            ..Variants::default()
+        };
+        sum.summarize();
+        self.kernel.step(sum.depth)?;
+        Ok(Sum(Box::new(sum)))
     }
 
     pub(super) fn join_variants(
@@ -248,8 +246,6 @@ impl Usage<'_> {
                 "match arms return incompatible owners",
             ));
         }
-        a.depth = a.depth.max(b.depth);
-        a.loans.extend(b.loans);
         for (key, fields) in b.arms {
             if let Some(prior) = a.arms.get_mut(&key) {
                 if fields.len() != prior.len() {
@@ -258,17 +254,27 @@ impl Usage<'_> {
                         "constructor payload size mismatch",
                     ));
                 }
+                let mut exclusive = Origins::new();
+                let mut shared = Origins::new();
                 for (old, new) in prior.iter_mut().zip(fields) {
                     self.join_result(old, new, span)?;
+                    if let Some(sources) = old.exclusive() {
+                        add_exclusive_fields(&mut exclusive, sources, self.kernel, span)?;
+                    }
+                    if let Some(sources) = old.shared() {
+                        shared.extend(sources);
+                    }
+                }
+                if !exclusive.is_disjoint(&shared) {
+                    return Err(
+                        Diagnostic::unsupported("overlapping shared and exclusive fields").at(span),
+                    );
                 }
             } else {
                 a.arms.insert(key, fields);
             }
         }
-        a.cost = a.owners.len() + a.loans.len() + a.arms.len();
-        for field in a.arms.values().flatten() {
-            a.cost += 1 + field.copy_cost();
-        }
+        a.summarize();
         Ok(())
     }
 
