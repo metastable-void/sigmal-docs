@@ -432,6 +432,46 @@ Both loans now include byte 2. The checker reports `access conflicts with a live
 
 The reader ends each exclusive loan by discarding its view. A named shared view lasts through its block because discarding a copy leaves the original usable. To end a shared loan earlier, put the binding and its last use in a nested block.
 
+### Returning a smaller byte range
+
+Suppose a parser needs exclusive access to the first four bytes of a packet. Once it returns, its caller needs a shared view of just one marker byte. The [`keep` function](../examples/keep-bytes.sigmal) demonstrates the handoff. It returns the original vector. Its contract changes which bytes the caller may use through the result.
+
+```sigmal
+{{#include ../examples/keep-bytes.sigmal}}
+```
+
+In [the reader](../examples/read-marker.sigmal), `.keep xs 0 4 2 1` borrows four bytes at offset 0 and keeps one byte at offset 2. `Extent.Bytes 1 2` selects the start and count for the call. The `narrowed` field uses `Extent.Bytes 3 4` to select the start and count for the result. Both offsets count from the start of `xs`.
+
+| When | Access |
+| --- | --- |
+| While checking the remaining arguments | The call holds `[0,4)` exclusively. Borrowing the header here would conflict. |
+| After the call returns | The marker keeps `[2,3)` shared. The reader can borrow `[0,2)` and `[3,8)` exclusively. |
+| After the reader returns the byte | The local views have ended. The caller can use the whole packet again. |
+
+```sigmal
+{{#include ../examples/read-marker.sigmal}}
+```
+
+Compile the same [packet input](../examples/packet-byte.sigmal) with this reader.
+
+```sh
+ex=book/src/examples
+target/release/sigmalc ir payload 'U8->U8' \
+    --unit "windows=$ex/borrow-bytes.sigmal" \
+    --unit "keep=$ex/keep-bytes.sigmal" \
+    --unit "read=$ex/read-marker.sigmal" < "$ex/packet-byte.sigmal"
+```
+
+The function still returns `ret i8 %arg0`. Now try keeping byte 4. It exists in the packet, but the original loan ends just before it.
+
+```sh
+sed 's/keep xs 0 4 2 1/keep xs 0 4 4 1/' "$ex/read-marker.sigmal" |
+    target/release/sigmalc check --unit "windows=$ex/borrow-bytes.sigmal" \
+        --unit "keep=$ex/keep-bytes.sigmal"
+```
+
+The checker reports `result retains bytes the call did not borrow`. An [empty view](region-borrows.md#reborrowing-a-range) at offset 4 would fit, but the reader’s `lookup` would then fail because the view contains no bytes. At offset 5 even an empty view fails the containment check.
+
 ### Returning an exclusive view on success
 
 [This producer](../examples/try-lend.sigmal) borrows a handle exclusively. On success, `Ok` takes the view. On failure, `Err` holds only an error number. The producer can pass `h` directly because it has no further use for that view.
@@ -5069,7 +5109,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [byte ranges](#borrowing-disjoint-bytes-of-a-vector), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [byte ranges](#borrowing-disjoint-bytes-of-a-vector), [narrower returned views](#returning-a-smaller-byte-range), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

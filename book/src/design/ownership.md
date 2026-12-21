@@ -153,6 +153,8 @@ The standard `lookup` can read a scalar through a whole vector. A byte view keep
 
 A retained loan covers the extent its parameter borrows, unless `narrowed` gives a range inside it. The producer proves that the narrowed range lies inside the borrowed one. For example, a caller can ask a function to fill the first two bytes of an eight-byte exclusive borrow and return a shared view of those two. The caller can write the other six while the view lives. Here the requested count is an input. This contract has no position for a count learned only from the result.
 
+In the [compiler example](running-compiler.md#returning-a-smaller-byte-range), the producer must return a view of the declared source with enough access for the result. The prototype checks containment at each call using the actual offsets and counts. It accepts a single direct result from a whole vector or a byte range. It rejects a smaller range whose bounds it cannot establish. A match that chooses a function must agree on which arguments specify the returned range, even when both functions have the same type.
+
 `until` says when a retained loan ends. A `Release` loan ends when the caller releases the result. A `Completion` loan belongs to a started operation. It ends when the operation completes or [confirms its cancellation](region-borrows.md#when-a-pending-operation-releases-a-borrow). Dropping the handle first leaves the loan with the executor. `keeps` lists moved parameters that stay with the caller on that path, as when a failed reserve returns without taking the buffer.
 
 #### Keeping an owner on one outcome

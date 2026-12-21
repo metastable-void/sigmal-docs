@@ -128,6 +128,15 @@ sed 's/lookup U8 8 body/lookup U8 8 header/' "$reader" > "$work/outside"
 reject 'outside the borrowed byte range' check "$kernel" \
     --unit "windows=$windows" < "$work/outside"
 
+keep=$examples/keep-bytes.sigmal
+marker=$examples/read-marker.sigmal
+sh compiler/run-guest.sh ir payload 'U8->U8' "$kernel" --unit "windows=$windows" \
+    --unit "keep=$keep" --unit "read=$marker" < "$examples/packet-byte.sigmal" > "$work/marker"
+cmp "$work/ir" "$work/marker"
+sed 's/keep xs 0 4 2 1/keep xs 0 4 4 1/' "$marker" > "$work/too-far"
+reject 'result retains bytes the call did not borrow' check "$kernel" \
+    --unit "windows=$windows" --unit "keep=$keep" < "$work/too-far"
+
 lookup=$examples/lookup-view.sigmal
 other=$examples/saved-result.sigmal
 check_saved_loan '.other (&{ number = 42; }) (&{ number = 7; })' 7 42 \

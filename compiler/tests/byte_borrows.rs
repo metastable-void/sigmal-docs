@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Checked, Compiler, Diagnostic};
+use sigmal::{Checked, Compiler, Diagnostic, Export, Scalar::U8};
 
 const WINDOWS: &str = include_str!("../../book/src/examples/borrow-bytes.sigmal");
 const READ: &str = include_str!("../../book/src/examples/read-borrowed-byte.sigmal");
@@ -142,7 +142,7 @@ fn a_contract_cannot_invent_bounds_or_increase_access() {
         (
             "narrowed = Option.None Extent",
             "narrowed = Option.Some Extent Extent.Whole",
-            "None",
+            "cannot retain the whole",
         ),
         (
             "-> Packet = xs;",
@@ -296,5 +296,238 @@ fn arguments_in_the_same_call_hold_their_loans_until_return() {
         let source = reader(&format!("_ = .two {args}; v = lend xs 0 8; 0"));
         let result = c.check(source.as_bytes());
         assert_eq!(result.is_ok(), expected, "{args}: {:?}", result.err());
+    }
+}
+
+const KEEP: &str = include_str!("../../book/src/examples/keep-bytes.sigmal");
+const MARKER: &str = include_str!("../../book/src/examples/read-marker.sigmal");
+
+fn with_keep(source: &str) -> Compiler {
+    let mut c = compiler(WINDOWS);
+    c.add_unit("keep", source.as_bytes()).unwrap();
+    c
+}
+
+#[test]
+fn only_the_returned_byte_stays_borrowed() {
+    let mut c = with_keep(KEEP);
+    c.add_unit("read", MARKER.as_bytes()).unwrap();
+    let entry = include_bytes!("../../book/src/examples/packet-byte.sigmal");
+    let ir = Export::new("payload", 1)
+        .with_scalars(&[U8], U8)
+        .unwrap()
+        .llvm_ir(&c.check(entry).unwrap())
+        .unwrap();
+    assert!(ir.contains("ret i8 %arg0"), "{ir}");
+    for (old, new, reason) in [
+        ("lend xs 0 2", "lend xs 0 3", "conflicts"),
+        ("lend xs 3 5", "lend xs 2 6", "conflicts"),
+        ("xs 0 4 2 1", "xs 0 4 1 1", "conflicts"),
+        ("xs 0 4 2 1", "xs 0 4 2 0", "outside"),
+        ("xs 0 4 2 1", "xs 0 4 2 3", "did not borrow"),
+        ("xs 0 4 2 1", "xs 3 1 2 1", "did not borrow"),
+    ] {
+        let err = c.check(MARKER.replace(old, new).as_bytes()).unwrap_err();
+        assert!(err.message.contains(reason), "{new}: {err}");
+    }
+}
+
+#[test]
+fn narrow_after_the_last_argument_and_check_empty_endpoints() {
+    let c = with_keep(KEEP);
+    for body in [
+        "v = .keep xs 2 4 2 0; t = lend xs 0 8; 0",
+        "v = .keep xs 2 4 6 0; t = lend xs 0 8; 0",
+        "v = .keep xs 8 0 8 0; t = lend xs 0 8; 0",
+        "v = .keep xs 2 4 2 4; t = lend xs 0 2; 0",
+        "_ (Nat) = 2; v = .keep xs 0 4 _ _; t = lend xs 4 4; 0",
+        "v = .keep xs 0 4 0 { t = lend xs 4 4; 1 }; 0",
+    ] {
+        c.check(reader(body).as_bytes())
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    for (body, reason) in [
+        ("v = .keep xs 2 4 1 0; 0", "did not borrow"),
+        ("v = .keep xs 2 4 7 0; 0", "did not borrow"),
+        ("v = .keep xs 3 0 3 1; 0", "did not borrow"),
+        ("v = .keep xs 0 9 2 1; 0", "exceeds"),
+        (
+            "v = .keep xs 0 4 0 340282366920938463463374607431768211456; 0",
+            "exceeds",
+        ),
+        ("v = .keep xs 0 4 0 { t = lend xs 3 1; 1 }; 0", "conflicts"),
+        ("t = lend xs 3 1; v = .keep xs 0 4 0 1; 0", "conflicts"),
+        ("f = .keep xs 0 4; v = f 2 1; 0", "all arguments"),
+        (
+            "v = .keep xs 0 4 0 1; ^ v { Cons(_, b, _) => b; }",
+            "matching",
+        ),
+    ] {
+        let err = c.check(reader(body).as_bytes()).unwrap_err();
+        assert!(err.message.contains(reason), "{body}: {err}");
+    }
+}
+
+#[test]
+fn narrowing_a_whole_borrow_checks_the_original_access() {
+    let whole = KEEP.replace("(Extent.Bytes 1 2)", "Extent.Whole");
+    let c = with_keep(&whole);
+    c.check(MARKER.as_bytes()).unwrap();
+    for (body, reason) in [
+        ("t = lend xs 6 1; v = .keep xs 0 4 2 1; 0", "conflicts"),
+        (
+            "v = .keep xs 0 4 2 1; lookup U8 8 v (Fin.First 7)",
+            "outside",
+        ),
+        ("lookup U8 8 (.keep xs 0 8 2 1) (Fin.First 7)", "outside"),
+        (
+            "v = .keep xs 0 4 2 1; r = &{ held = v; }; lookup U8 8 r.held (Fin.First 7)",
+            "outside",
+        ),
+        ("v = .keep xs 0 4 2 1; t = lend v 0 2; 0", "within"),
+        ("v = .keep xs 0 4 8 1; 0", "exceeds"),
+        ("f = .keep xs; _ = f 0 8 2 1; 0", "all arguments"),
+    ] {
+        let err = c.check(reader(body).as_bytes()).unwrap_err();
+        assert!(err.message.contains(reason), "{body}: {err}");
+    }
+    let shifted = whole
+        .replace("Access.Exclusive", "Access.Shared")
+        .replace(
+            "-> Packet = xs;",
+            "-> .std.core.Vec (.machine.U8) 7 = ^ xs { Cons(_, _, r) => r; };",
+        )
+        .replace("Nat -> Packet;", "Nat -> .std.core.Vec (.machine.U8) 7;");
+    let err = compiler(WINDOWS).check(shifted.as_bytes()).unwrap_err();
+    assert!(err.message.contains("view of the whole argument"), "{err}");
+    let all = whole.replace("(Extent.Bytes 3 4)", "Extent.Whole");
+    let err = with_keep(&all).check(MARKER.as_bytes()).unwrap_err();
+    assert!(err.message.contains("shared view"), "{err}");
+}
+
+#[test]
+fn a_narrower_result_cannot_strengthen_or_invent_a_loan() {
+    for (before, after, reason) in [
+        ("Bytes 3 4", "Bytes 0 4", "copied Nat"),
+        ("Bytes 3 4", "Bytes 3 5", "copied Nat"),
+        ("from = 0", "from = 77", "exceeds"),
+        ("Until.Release", "Until.Completion", "Release"),
+        (
+            "-> Packet = xs;",
+            "-> Packet = .windows.lend xs 0 1;",
+            "same byte range",
+        ),
+    ] {
+        let provider = KEEP.replace(before, after);
+        let err = compiler(WINDOWS).check(provider.as_bytes()).unwrap_err();
+        assert!(err.message.contains(reason), "{after}: {err}");
+    }
+    let wrong_type = KEEP
+        .replace("(_ : Nat) -> Packet", "(_ : .machine.U32) -> Packet")
+        .replace("Nat -> Packet;", ".machine.U32 -> Packet;");
+    let err = compiler(WINDOWS).check(wrong_type.as_bytes()).unwrap_err();
+    assert!(err.message.contains("copied Nat"), "{err}");
+    let stronger = KEEP
+        .replace("Access.Exclusive", "Access.Shared")
+        .replace("access = Access.Shared", "access = Access.Exclusive");
+    let err = compiler(WINDOWS).check(stronger.as_bytes()).unwrap_err();
+    assert!(err.message.contains("exceeds"), "{err}");
+    let exclusive = KEEP.replace("access = Access.Shared", "access = Access.Exclusive");
+    let c = with_keep(&exclusive);
+    c.check(reader("a = .keep xs 0 8 1 2; b = lend xs 3 5; _ = a; t = lend xs 0 3; 0").as_bytes())
+        .unwrap();
+    let err = c
+        .check(reader("a = .keep xs 0 8 1 2; b = lend xs 2 1; 0").as_bytes())
+        .unwrap_err();
+    assert!(err.message.contains("conflicts"), "{err}");
+}
+
+#[test]
+fn a_wrapper_cannot_assume_which_bytes_a_caller_will_lend() {
+    let wrapper = KEEP.replace(
+        "(_ : Nat) (_ : Nat) (_ : Nat) (_ : Nat) -> Packet = xs;",
+        "(i : Nat) (n : Nat) (_ : Nat) (_ : Nat) -> Packet = .windows.lend xs i n;",
+    );
+    compiler(WINDOWS).check(wrapper.as_bytes()).unwrap();
+    let guessed = wrapper.replace(".windows.lend xs i n", ".keep xs i n 2 1");
+    let err = with_keep(KEEP).check(guessed.as_bytes()).unwrap_err();
+    assert!(err.message.contains("symbolic byte range"), "{err}");
+}
+
+#[test]
+fn matching_functions_must_agree_on_the_retained_positions() {
+    let source = reader(
+        r"pick = ^ 0 { Zero => .keep; S(_) => .other; }; a = pick xs 0 4 2 1; t = lend xs 0 2; 0",
+    );
+    for (narrowed, valid) in [
+        ("(Extent.Bytes 3 4)", true),
+        ("(Extent.Bytes 1 4)", false),
+        ("(Extent.Bytes 3 3)", false),
+        ("(Extent.Bytes 1 2)", false),
+    ] {
+        let mut c = with_keep(KEEP);
+        let other = KEEP.replace("(Extent.Bytes 3 4)", narrowed);
+        c.add_unit("other", other.as_bytes()).unwrap();
+        let result = c.check(source.as_bytes());
+        assert_eq!(result.is_ok(), valid, "{narrowed}: {:?}", result.err());
+        if let Err(err) = result {
+            assert!(err.message.contains("incompatible"), "{err}");
+        }
+    }
+}
+
+#[test]
+fn neither_result_arm_can_hide_a_narrowed_loan() {
+    let whole = KEEP
+        .replace("(Extent.Bytes 1 2)", "Extent.Whole")
+        .replace("Access.Exclusive", "Access.Shared");
+    for (constructor, types, exits) in [
+        ("Ok", "Packet Nat", "held done"),
+        ("Err", "Nat Packet", "done held"),
+    ] {
+        let body =
+            format!("-> .std.core.Result {types} = .std.core.Result.{constructor} {types} xs;");
+        let src = whole
+            .replace("-> Packet = xs;", &body)
+            .replace(
+                "Nat -> Packet;",
+                &format!("Nat -> .std.core.Result {types};"),
+            )
+            .replace("held done", exits);
+        let all = src.replace("(Extent.Bytes 3 4)", "Extent.Whole");
+        compiler(WINDOWS).check(all.as_bytes()).unwrap();
+        let missing = src.replace("from = 0", "from = 77");
+        let err = compiler(WINDOWS).check(missing.as_bytes()).unwrap_err();
+        assert!(err.message.contains("exceeds"), "{err}");
+        let err = compiler(WINDOWS).check(src.as_bytes()).unwrap_err();
+        assert!(
+            err.message.contains("return one byte view directly"),
+            "{constructor}: {err}"
+        );
+    }
+}
+
+#[test]
+fn replay_uses_the_current_retained_extent_for_the_same_pure_function() {
+    let saved = compiler(WINDOWS)
+        .check(KEEP.as_bytes())
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let wider = KEEP.replace(
+        "Option.Some Extent (Extent.Bytes 3 4)",
+        "Option.None Extent",
+    );
+    for (source, valid) in [(KEEP, true), (wider.as_str(), false)] {
+        let mut c = with_keep(source);
+        c.add_interface("keep", saved.as_slice()).unwrap();
+        c.check(b".keep").unwrap();
+        let result = c.check(MARKER.as_bytes());
+        if valid {
+            result.unwrap();
+        } else {
+            let err = result.unwrap_err();
+            assert!(err.message.contains("conflicts"), "{err}");
+        }
     }
 }

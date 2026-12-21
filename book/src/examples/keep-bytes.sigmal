@@ -1,0 +1,19 @@
+&{ Contract; Use; Access; Extent; Until; Outcome; Loan; Entries; } = .std.ownership;
+&{ List; Nat; Option; } = .std.core;
+Packet = .windows.Packet;
+
+keep = \ (xs : Packet) (_ : Nat) (_ : Nat) (_ : Nat) (_ : Nat) -> Packet = xs;
+T = Packet -> Nat -> Nat -> Nat -> Nat -> Packet;
+part = Use.Borrow Access.Exclusive (Extent.Bytes 1 2);
+pair = \ (tail : List Use) -> List Use = List.Cons Use Use.Copy (List.Cons Use Use.Copy tail);
+uses = List.Cons Use part (pair (pair (List.Nil Use)));
+held : Outcome = &{
+    retains = List.Cons Loan
+        &{ from = 0; access = Access.Shared; until = Until.Release;
+           narrowed = Option.Some Extent (Extent.Bytes 3 4); }
+        (List.Nil Loan);
+    keeps = List.Nil Nat;
+};
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+_ (Contract 0 T keep) = Contract.Publish 0 T keep uses held done Entries.NoCallbacks;
+keep

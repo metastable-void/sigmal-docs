@@ -83,6 +83,8 @@ pub(super) struct Contract {
     value: Id,
     inputs: Vec<Input>,
     result: Grant,
+    // Check the producer against the original grant. Restrict it at each call.
+    narrowed: Option<Rc<Extent>>,
 }
 
 // DECISION(2026-12-21): Track holders by binder and calls by declaration. Why: reduction can erase a move or equate functions with different contracts.
@@ -725,7 +727,17 @@ fn position(k: &Kernel, index: Id) -> Option<usize> {
     usize::try_from(*i).ok()
 }
 
-fn outcome_fields(k: &mut Kernel, value: Id, moved: Option<usize>) -> Result<(Vec<Id>, bool)> {
+struct Retained {
+    from: usize,
+    access: Id,
+    narrowed: Option<Id>,
+}
+
+fn outcome_fields(
+    k: &mut Kernel,
+    value: Id,
+    moved: Option<usize>,
+) -> Result<(Vec<Retained>, bool)> {
     let row = payload(k, value)?;
     let keeps = k.project(row, &"keeps".into())?;
     let kept = match list(k, keeps)?.as_slice() {
@@ -739,7 +751,11 @@ fn outcome_fields(k: &mut Kernel, value: Id, moved: Option<usize>) -> Result<(Ve
         }
     };
     let loans = k.project(row, &"retains".into())?;
-    Ok((list(k, loans)?, kept))
+    let retained = list(k, loans)?
+        .into_iter()
+        .map(|loan| origin(k, loan))
+        .collect::<Result<_>>()?;
+    Ok((retained, kept))
 }
 
 fn access(k: &mut Kernel, value: Id) -> Result<Input> {
@@ -750,29 +766,43 @@ fn access(k: &mut Kernel, value: Id) -> Result<Input> {
     }
 }
 
-fn origin(k: &mut Kernel, loan: Id) -> Result<(usize, Input)> {
+fn origin(k: &mut Kernel, loan: Id) -> Result<Retained> {
     let row = payload(k, loan)?;
-    for (name, tag) in [("until", "Release"), ("narrowed", "None")] {
-        let field = k.project(row, &name.into())?;
-        expect_tag(k, field, tag)?;
-    }
-    let mode = k.project(row, &"access".into())?;
+    let until = k.project(row, &"until".into())?;
+    expect_tag(k, until, "Release")?;
+    let opt = k.project(row, &"narrowed".into())?;
+    let (tag, args) = fields(k, opt)?;
+    let narrowed = match (tag, args.as_slice()) {
+        ("None", []) => None,
+        ("Some", [extent]) => Some(*extent),
+        _ => {
+            return Err(Diagnostic::unsupported(
+                "expected an optional retained extent",
+            ));
+        }
+    };
+    let access = k.project(row, &"access".into())?;
     let index = k.project(row, &"from".into())?;
-    let i = position(k, index).ok_or_else(|| Diagnostic::new(0..0, "invalid loan source"))?;
-    Ok((i, access(k, mode)?))
+    let from = position(k, index).ok_or_else(|| Diagnostic::new(0..0, "invalid loan source"))?;
+    Ok(Retained {
+        from,
+        access,
+        narrowed,
+    })
 }
 
 fn outcome(
     k: &mut Kernel,
-    retained: &[Id],
+    retained: &[Retained],
     ty: Id,
     inputs: &[Input],
     domains: &[Id],
 ) -> Result<Grant> {
     let mut sources = Origins::new();
     let mut retained_access = None;
-    for &loan in retained {
-        let (i, mode) = origin(k, loan)?;
+    for loan in retained {
+        let i = loan.from;
+        let mode = access(k, loan.access)?;
         if let Some(Input::Bytes(extent)) = inputs.get(i) {
             if retained.len() != 1 || !k.equal(domains[i], ty, 0)? {
                 return Err(Diagnostic::unsupported(
@@ -926,10 +956,12 @@ impl Contract {
                 "failure loans require the standard Result type",
             ));
         };
+        let narrowed = Extent::narrowing(k, &retained, &failed, &inputs, &domains, &result)?;
         Ok(Self {
             value,
             inputs,
             result,
+            narrowed,
         })
     }
 }
@@ -992,6 +1024,13 @@ impl<'a> Usage<'a> {
         }
     }
 
+    fn narrowing(&self, callee: Callee) -> Option<&'a Extent> {
+        match callee {
+            Callee::Named(id) => self.contract(id).narrowed.as_deref(),
+            Callee::Local(_) => None,
+        }
+    }
+
     fn parameter(&self, callee: Callee, i: usize) -> (Input, [bool; 2]) {
         let Callee::Named(id) = callee else {
             return (Input::Copy, [false; 2]);
@@ -1012,7 +1051,9 @@ impl<'a> Usage<'a> {
     // each remaining use and whether the result keeps that argument lent.
     fn same_usage(&mut self, a: &Applied, b: &Applied) -> Result<bool> {
         let n = self.arity(a.callee) - a.supplied;
-        if n != self.arity(b.callee) - b.supplied {
+        if n != self.arity(b.callee) - b.supplied
+            || self.narrowing(a.callee) != self.narrowing(b.callee)
+        {
             return Ok(false);
         }
         self.kernel.spend(n)?;
@@ -1189,13 +1230,15 @@ impl<'a> Usage<'a> {
         // Protect all captures while evaluating the remaining arguments. Only
         // the sources promised by the result contract survive a completed call.
         let partial = end < arity;
+        let narrowed = self.narrowing(call.callee);
         if (partial || call.supplied != 0)
             && let Callee::Named(id) = call.callee
-            && self
-                .contract(id)
-                .inputs
-                .iter()
-                .any(|input| matches!(input, Input::Bytes(_)))
+            && (narrowed.is_some()
+                || self
+                    .contract(id)
+                    .inputs
+                    .iter()
+                    .any(|input| matches!(input, Input::Bytes(_))))
         {
             return Err(
                 Diagnostic::unsupported("supply all arguments for a byte borrow").at(&e.span),
@@ -1286,6 +1329,9 @@ impl<'a> Usage<'a> {
         self.borrowed = before;
         if partial {
             Ok(Callable(call))
+        } else if let Some(extent) = narrowed {
+            self.narrow_result(extent, call.result, &args)
+                .map_err(|err| err.at(&e.span))
         } else {
             Ok(call.result)
         }

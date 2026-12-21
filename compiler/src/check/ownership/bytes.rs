@@ -42,6 +42,44 @@ impl Extent {
         })))
     }
 
+    pub(super) fn narrowing(
+        k: &mut Kernel,
+        success: &[Retained],
+        failure: &[Retained],
+        inputs: &[Input],
+        domains: &[Id],
+        result: &Grant,
+    ) -> Result<Option<Rc<Self>>> {
+        for loan in success.iter().chain(failure) {
+            let Some(id) = loan.narrowed else { continue };
+            let source = &inputs[loan.from];
+            let Input::Bytes(inner) = Self::input(k, loan.access, id, domains[loan.from])? else {
+                if matches!(source, Input::Bytes(_)) {
+                    return Err(Diagnostic::new(
+                        0..0,
+                        "a byte loan cannot retain the whole vector",
+                    ));
+                }
+                continue;
+            };
+            inner.validate(inputs, domains)?;
+            if !failure.is_empty()
+                || success.len() != 1
+                || !matches!(result, View(_) | Unique(_) | Ranged(_))
+            {
+                return Err(Diagnostic::unsupported("return one byte view directly"));
+            }
+            if let Input::Bytes(outer) = source
+                && outer.start == inner.start
+                && outer.length == inner.length
+            {
+                return Ok(None);
+            }
+            return Ok(Some(inner));
+        }
+        Ok(None)
+    }
+
     pub(super) fn parameters(&self, params: &[Option<&Key>]) -> Option<(Slot, Slot)> {
         Some((
             Slot::Local(params[self.start]?.span.start),
@@ -101,6 +139,19 @@ impl Extent {
 }
 
 impl Loan {
+    fn concrete(sources: Origins, exclusive: bool, window: Window) -> Result<Rc<Self>> {
+        if sources.len() != 1 {
+            return Err(Diagnostic::unsupported(
+                "a byte range needs a single source",
+            ));
+        }
+        Ok(Rc::new(Self {
+            sources,
+            exclusive,
+            window: Some(window),
+        }))
+    }
+
     pub(super) fn access(self: &Rc<Self>, exclusive: bool) -> Grant {
         if self.exclusive && !exclusive {
             Ranged(Rc::new(Self {
@@ -125,6 +176,12 @@ fn natural(k: &Kernel, id: Id) -> Result<Nat> {
 impl Window {
     fn fits(&self, k: &mut Kernel, size: &Nat) -> Result<bool> {
         Ok(&self.start <= size && self.len <= size.distance(k, &self.start)?)
+    }
+
+    fn within(&self, k: &mut Kernel, parent: &Self) -> Result<bool> {
+        Ok(self.start >= parent.start
+            && self.len <= parent.len
+            && self.start.distance(k, &parent.start)? <= parent.len.distance(k, &self.len)?)
     }
 
     fn contains(&self, k: &mut Kernel, index: &Nat) -> Result<bool> {
@@ -180,6 +237,47 @@ impl Usage<'_> {
         Ok(())
     }
 
+    fn window(&mut self, extent: &Extent, args: &[(&Expr, &Expr)]) -> Result<Window> {
+        let window = Window {
+            start: natural(self.kernel, self.facts.value(args[extent.start].1)?)?,
+            len: natural(self.kernel, self.facts.value(args[extent.length].1)?)?,
+        };
+        if !window.fits(self.kernel, &extent.capacity)? {
+            return Err(Diagnostic::new(
+                0..0,
+                "byte range exceeds the vector length",
+            ));
+        }
+        Ok(window)
+    }
+
+    pub(super) fn narrow_result(
+        &mut self,
+        extent: &Extent,
+        result: Grant,
+        args: &[(&Expr, &Expr)],
+    ) -> Result<Grant> {
+        let window = self.window(extent, args)?;
+        let (sources, exclusive) = match result {
+            View(sources) => (sources, false),
+            Unique(sources) => (sources, true),
+            Ranged(loan) => {
+                let parent = loan.window.as_ref().ok_or_else(|| {
+                    Diagnostic::unsupported("cannot narrow a symbolic byte range")
+                })?;
+                if !window.within(self.kernel, parent)? {
+                    return Err(Diagnostic::new(
+                        0..0,
+                        "result retains bytes the call did not borrow",
+                    ));
+                }
+                (loan.sources.clone(), loan.exclusive)
+            }
+            _ => return Err(Diagnostic::unsupported("expected a borrowed vector result")),
+        };
+        Ok(Ranged(Loan::concrete(sources, exclusive, window)?))
+    }
+
     pub(super) fn borrow_bytes(
         &mut self,
         extent: &Extent,
@@ -218,16 +316,7 @@ impl Usage<'_> {
             };
             return Ok(child);
         }
-        let window = Window {
-            start: natural(self.kernel, self.facts.value(args[extent.start].1)?)?,
-            len: natural(self.kernel, self.facts.value(args[extent.length].1)?)?,
-        };
-        if !window.fits(self.kernel, &extent.capacity)? {
-            return Err(Diagnostic::new(
-                0..0,
-                "byte range exceeds the vector length",
-            ));
-        }
+        let window = self.window(extent, args)?;
         let demand = Demand::Bytes(&window, extent.exclusive);
         let grant = self.project(receiver, demand, &arg.span)?;
         let sources = match grant {
@@ -240,16 +329,7 @@ impl Usage<'_> {
                 ));
             }
         };
-        if sources.len() != 1 {
-            return Err(Diagnostic::unsupported(
-                "a byte range needs a single source",
-            ));
-        }
-        Ok(Rc::new(Loan {
-            sources,
-            exclusive: extent.exclusive,
-            window: Some(window),
-        }))
+        Loan::concrete(sources, extent.exclusive, window)
     }
 
     pub(super) fn lookup(&mut self, args: &[(&Expr, &Expr)], d: usize) -> Result<Grant> {

@@ -26,7 +26,7 @@ impl Variants {
     pub(super) fn contract(
         k: &mut Kernel,
         ty: Id,
-        [success, failure]: [&[Id]; 2],
+        [success, failure]: [&[Retained]; 2],
         inputs: &[Input],
         domains: &[Id],
         moved: Option<(usize, [bool; 2])>,
@@ -83,8 +83,8 @@ impl Variants {
         }
         // A plain share contract can lend the entire container as one handle.
         if failure.is_empty()
-            && let Some(&loan) = success.first()
-            && let Some(&domain) = domains.get(origin(k, loan)?.0)
+            && let Some(loan) = success.first()
+            && let Some(&domain) = domains.get(loan.from)
             && k.equal(domain, ty, 0)?
         {
             return Ok(None);

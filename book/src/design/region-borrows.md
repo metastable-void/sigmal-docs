@@ -70,7 +70,7 @@ A caller with unknown offsets can derive the proof for two smaller ranges from a
 
 A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.
 
-The [compiler example](running-compiler.md#borrowing-a-handle-exclusively) reborrows a whole handle through a partial application. The Rust prototype checks whole arguments. The range rules below also let a parent use disjoint bytes.
+The [compiler example](running-compiler.md#borrowing-a-handle-exclusively) reborrows a whole handle through a partial application. A separate [packet reader](running-compiler.md#returning-a-smaller-byte-range) shows how a caller can reuse disjoint bytes after a call returns a smaller view. Reborrowing part of a live byte view through that view still needs support in the compiler.
 
 For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
 
