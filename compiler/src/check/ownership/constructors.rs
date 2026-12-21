@@ -14,7 +14,7 @@ pub(super) struct Constructor {
 pub(super) struct Variants {
     arms: BTreeMap<Rc<Symbol>, Vec<Grant>>,
     kept: Option<Rc<Symbol>>,
-    pub(super) home: Option<Slot>,
+    pub(super) home: Option<Home>,
     pub(super) owners: Origins,
     pub(super) loans: Origins,
     pub(super) exclusive: Origins,
@@ -110,6 +110,9 @@ impl Variants {
         self.exclusive.clear();
         self.depth = 1;
         self.cost = self.owners.len() + self.arms.len();
+        if let Some(home) = &self.home {
+            self.cost += home.path.len();
+        }
         for field in self.arms.values().flatten() {
             self.depth = self.depth.max(1 + field.depth());
             self.cost += 1 + field.copy_cost();
@@ -143,24 +146,29 @@ impl Variants {
 
     // A single known alternative can leave an owner in its original
     // binding. Carry that fact with the value across joins and local moves.
-    pub(super) fn keep(&mut self, owner: usize, slots: &mut BTreeMap<Slot, Grant>) {
-        if !self.owners.is_empty() || self.arms.len() != 1 {
-            return;
+    pub(super) fn keep(
+        &mut self,
+        k: &mut Kernel,
+        owner: usize,
+        slots: &mut BTreeMap<Slot, Grant>,
+    ) -> Result<()> {
+        if self.owners.is_empty()
+            && self.arms.len() == 1
+            && let Some((key, fields)) = self.arms.first_key_value()
+            && matches!(fields.as_slice(), [] | [Scalar])
+        {
+            k.spend(slots.len())?;
+            for (&slot, grant) in slots {
+                if let Some(path) = grant.take_owner(k, owner)? {
+                    self.kept = Some(key.clone());
+                    self.home = Some(Home { slot, path });
+                    self.owners.insert(owner);
+                    self.summarize();
+                    break;
+                }
+            }
         }
-        let Some((key, fields)) = self.arms.first_key_value() else {
-            return;
-        };
-        if !matches!(fields.as_slice(), [] | [Scalar]) {
-            return;
-        }
-        let Some((&slot, grant)) = slots.iter_mut().find(|(_, g)| **g == Owner(owner)) else {
-            return;
-        };
-        *grant = Moved;
-        self.kept = Some(key.clone());
-        self.home = Some(slot);
-        self.owners.insert(owner);
-        self.summarize();
+        Ok(())
     }
 
     pub(super) fn only_owner(&self) -> Option<usize> {
@@ -173,27 +181,6 @@ impl Variants {
     pub(super) fn kept_owner(&self) -> Option<usize> {
         self.kept.as_ref()?;
         self.only_owner()
-    }
-
-    // The declaration fixes each outcome before specialization. Substitute
-    // the caller's owner even when both payload types now happen to agree.
-    pub(super) fn transfer(&self, owner: usize, home: Option<Slot>) -> Result<Grant> {
-        let mut sum = self.clone();
-        if sum.kept.is_some() {
-            if home.is_none() {
-                return Err(Diagnostic::unsupported(
-                    "conditional moves need a named binding",
-                ));
-            }
-            sum.home = home;
-        }
-        sum.owners = Origins::from([owner]);
-        for field in sum.arms.values_mut().flatten() {
-            if let Owner(i) = field {
-                *i = owner;
-            }
-        }
-        Ok(Sum(Box::new(sum)))
     }
 
     pub(super) fn covers(&self, actual: &Self) -> bool {
@@ -248,7 +235,86 @@ impl Variants {
     }
 }
 
+impl Grant {
+    // At a join only an owner held directly or in independent fields can
+    // stay with the caller. An alias or a pending result supplies no owner.
+    fn take_owner(&mut self, k: &mut Kernel, owner: usize) -> Result<Option<Vec<Rc<Symbol>>>> {
+        match self {
+            Owner(i) if *i == owner => {
+                *self = Moved;
+                return Ok(Some(Vec::new()));
+            }
+            Parts(row) if row.owners.contains(&owner) => {
+                k.spend(row.fields.len())?;
+                for (key, grant) in &mut row.fields {
+                    if let Some(mut path) = grant.take_owner(k, owner)? {
+                        row.owners.remove(&owner);
+                        row.incomplete = true;
+                        path.push(key.clone());
+                        return Ok(Some(path));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn restore(&mut self, k: &mut Kernel, path: &[Rc<Symbol>], owner: usize) -> Result<()> {
+        let missing = || Diagnostic::unsupported("original owner binding is unavailable");
+        match (self, path.split_last()) {
+            (slot @ Moved, None) => *slot = Owner(owner),
+            (Parts(row), Some((key, rest))) if row.incomplete => {
+                k.spend(row.fields.len())?;
+                row.fields
+                    .get_mut(key)
+                    .ok_or_else(missing)?
+                    .restore(k, rest, owner)?;
+                if !row.owners.insert(owner) {
+                    return Err(missing());
+                }
+                row.incomplete = row.fields.values().any(Grant::incomplete);
+                row.check_loans()?;
+            }
+            _ => return Err(missing()),
+        }
+        Ok(())
+    }
+}
+
 impl Usage<'_> {
+    // The declaration fixes each outcome before specialization. Substitute
+    // the caller's owner even when both payload types now happen to agree.
+    pub(super) fn transfer(
+        &mut self,
+        declared: &Variants,
+        owner: usize,
+        arg: &Expr,
+    ) -> Result<Grant> {
+        let mut sum = declared.clone();
+        if sum.kept.is_some() {
+            let (_, slot, path) = self.place(arg)?;
+            let slot = slot.ok_or_else(|| {
+                Diagnostic::unsupported(
+                    "conditional moves need a named binding or one of its fields",
+                )
+            })?;
+            self.kernel.spend(path.len())?;
+            sum.home = Some(Home {
+                slot,
+                path: path.into_iter().map(|(key, _)| key).collect(),
+            });
+        }
+        sum.owners = Origins::from([owner]);
+        for field in sum.arms.values_mut().flatten() {
+            if let Owner(i) = field {
+                *i = owner;
+            }
+        }
+        sum.summarize();
+        Ok(Sum(Box::new(sum)))
+    }
+
     pub(super) fn constructor(&mut self, mut value: Id) -> Result<Option<Grant>> {
         // Qualification of a generic nominal family forwards the public
         // parameters after the hidden brand. No stored field may be prefilled.
@@ -430,14 +496,13 @@ impl Usage<'_> {
         };
         // DECISION(2026-12-21): Restore a moved binding only on a consuming match. Why: the result holds its sole grant until the constructor is known.
         if sum.kept.as_ref() == Some(&tag) {
-            let home = sum.home.and_then(|slot| self.slots.get_mut(&slot));
-            let (Some(slot @ Moved), Some(owner)) = (home, sum.kept_owner()) else {
-                return Err(Diagnostic::new(
-                    key.span.clone(),
-                    "original owner binding is unavailable",
-                ));
-            };
-            *slot = Owner(owner);
+            let missing =
+                || Diagnostic::new(key.span.clone(), "original owner binding is unavailable");
+            let home = sum.home.as_ref().ok_or_else(missing)?;
+            let owner = sum.kept_owner().ok_or_else(missing)?;
+            let slot = self.slots.get_mut(&home.slot).ok_or_else(missing)?;
+            slot.restore(self.kernel, &home.path, owner)
+                .map_err(|e| e.at(&key.span))?;
         }
         if fields.len() != binders.len() {
             return Err(Diagnostic::new(

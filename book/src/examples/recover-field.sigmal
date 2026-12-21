@@ -1,0 +1,18 @@
+&{ Contract; Use; Entries; } = .std.ownership;
+&{ Bool; List; } = .std.core;
+&{ Pair; pack; uses; done; } = .pairs;
+H = .handles.H;
+
+recover = \ (ready : Bool) (a : H) (b : H) -> Pair = {
+    p = pack a b;
+    result = .tryTake p.left ready;
+    spare = p.right;
+    ^ result {
+        Ok(taken) => pack taken spare;
+        Err(_) => pack p.left spare;
+    }
+};
+T = Bool -> H -> H -> Pair;
+_ (Contract 0 T recover) =
+    Contract.Publish 0 T recover (List.Cons Use Use.Copy uses) done done Entries.NoCallbacks;
+recover

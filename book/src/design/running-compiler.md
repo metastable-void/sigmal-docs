@@ -291,6 +291,35 @@ Both arguments still have type `H`. The checker reports `result does not provide
 
 The same check applies to `wait = pack a;` followed by `wait b`. The partial call owns `a` while it waits. After the call, the caller can move either field first. Leaving the other behind still requires cleanup, which the prototype cannot arrange yet.
 
+### Recovering a field after failure
+
+The [client](../examples/recover-field.sigmal) passes `p.left` directly to [`tryTake`](#recovering-a-handle-after-failure). It moves `p.right` to `spare` before inspecting the result.
+
+```sigmal
+{{#include ../examples/recover-field.sigmal}}
+```
+
+On success, `taken` owns the left handle. On failure, `p.left` owns it again. Both arms need `spare` for the right handle. Replacing the failure arm with `Err(_) => p;` fails because `p.right` has already moved.
+
+```sh
+ex=book/src/examples
+for flag in True False; do
+    printf '%s\n' "p = .recover (.std.core.Bool.$flag) (&{ number = 42; }) (&{ number = 7; }); .handles.tag p.left" |
+        target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+            --unit "pairs=$ex/pack-handles.sigmal" --unit "tryTake=$ex/try-take.sigmal" \
+            --unit "recover=$ex/recover-field.sigmal"
+done
+```
+
+Both calls return `42`. To return the original pair on failure, move the right handle only on success. Replace the lines from `spare = p.right;` through the match with this expression.
+
+```sigmal
+    ^ result {
+        Ok(taken) => pack taken p.right;
+        Err(_) => p;
+    }
+```
+
 ### Passing a handle before the last argument
 
 The [producer](../examples/save-handle.sigmal) declares two uses. The first argument transfers a handle. The second supplies a copyable tag. The contract applies even when the body ignores the tag.
@@ -4998,7 +5027,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

@@ -133,11 +133,20 @@ reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles"
 
 take=$examples/try-take.sigmal
 recover=$examples/recover-handle.sigmal
+field=$examples/recover-field.sigmal
 for flag in True False; do
     printf '%s\n' ".handles.tag (.recover (&{ number = 42; }) (.std.core.Bool.$flag))" > "$work/recover"
     sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
         --unit "tryTake=$take" --unit "recover=$recover" < "$work/recover" > "$work/ir"
     grep -Fxq '  ret i32 42' "$work/ir"
+    call="p = .recover (.std.core.Bool.$flag) (&{ number = 42; }) (&{ number = 7; });"
+    for key in left right; do
+        case $key in left) expected=42 ;; right) expected=7 ;; esac
+        printf '%s\n' "$call .handles.tag p.$key" > "$work/recover"
+        sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+            --unit "pairs=$pairs" --unit "tryTake=$take" --unit "recover=$field" < "$work/recover" > "$work/ir"
+        grep -Fxq "  ret i32 $expected" "$work/ir"
+    done
 done
 sed 's/pass taken/pass h/' "$recover" > "$work/stale-on-success"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" \

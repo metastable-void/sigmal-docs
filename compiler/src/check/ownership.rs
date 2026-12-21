@@ -96,6 +96,13 @@ enum Slot {
 
 type Selector = (Rc<Symbol>, Id);
 
+#[derive(Clone, PartialEq, Eq)]
+struct Home {
+    slot: Slot,
+    // Innermost key first, as in the receiver used to read the field.
+    path: Vec<Rc<Symbol>>,
+}
+
 #[derive(Default)]
 struct Facts {
     opens: BTreeMap<usize, Option<Vec<Selector>>>,
@@ -356,11 +363,10 @@ impl Checker<'_> {
                     let name = params[i].ok_or_else(|| {
                         Diagnostic::new(0..0, "the kept owner needs a parameter binding")
                     })?;
-                    actual.keep(i, &mut usage.slots);
-                    if actual
-                        .home
-                        .is_some_and(|slot| slot != Slot::Local(name.span.start))
-                    {
+                    actual.keep(usage.kernel, i, &mut usage.slots)?;
+                    if actual.home.as_ref().is_some_and(|home| {
+                        home.slot != Slot::Local(name.span.start) || !home.path.is_empty()
+                    }) {
                         return Err(Diagnostic::new(
                             expr.span.clone(),
                             "kept owner changed binding",
@@ -558,6 +564,10 @@ impl Grant {
             _ => (None, None),
         };
         one.into_iter().chain(many.into_iter().flatten().copied())
+    }
+
+    fn incomplete(&self) -> bool {
+        matches!(self, Moved) || matches!(self, Parts(row) if row.incomplete)
     }
 
     fn owns(&self) -> bool {
@@ -1157,7 +1167,7 @@ impl<'a> Usage<'a> {
                     call.result = if let Callee::Named(id) = call.callee
                         && let Sum(sum) = &self.contract(id).result
                     {
-                        sum.transfer(i, self.holder(arg))
+                        self.transfer(sum, i, arg)
                             .map_err(|err| err.at(&arg.span))?
                     } else {
                         Owner(i)
@@ -1254,17 +1264,14 @@ impl<'a> Usage<'a> {
     fn scrutinee(&mut self, e: &Expr, d: usize) -> Result<Grant> {
         let value = self.receiver(e, d)?;
         let input = if let Some(slot) = value.slot
-            && let Some(Parts(row)) =
-                value
-                    .path
-                    .iter()
-                    .rev()
-                    .try_fold(&value.grant, |g, (key, _)| {
-                        let Parts(p) = g else { return None };
-                        p.fields.get(key)
-                    })
-            && !row.incomplete
-        {
+            && let Some(Parts(_)) = value
+                .path
+                .iter()
+                .rev()
+                .try_fold(&value.grant, |g, (key, _)| {
+                    let Parts(p) = g else { return None };
+                    p.fields.get(key)
+                }) {
             self.slots.insert(slot, value.grant);
             Alias(slot, value.path)
         } else if value.slot.is_none() && value.path.is_empty() {
@@ -1362,10 +1369,10 @@ impl<'a> Usage<'a> {
             };
             if let (Sum(a), Sum(b)) = (&mut *result, &mut value) {
                 if let Some(i) = a.only_owner() {
-                    b.keep(i, &mut path.slots);
+                    b.keep(path.kernel, i, &mut path.slots)?;
                 }
                 if let Some(i) = b.only_owner() {
-                    a.keep(i, slots);
+                    a.keep(path.kernel, i, slots)?;
                 }
             }
             if !join_places(slots, &path.slots) {
@@ -1402,7 +1409,7 @@ impl<'a> Usage<'a> {
                 .slots
                 .remove(&Slot::Local(expr.span.start))
                 .ok_or_else(|| Diagnostic::unsupported("missing field grant").at(&key.span))?;
-            if grant == Moved || matches!(&grant, Parts(p) if p.incomplete) {
+            if grant.incomplete() {
                 return Err(Diagnostic::new(
                     key.span.clone(),
                     "record contains a moved field",
@@ -1562,7 +1569,7 @@ impl<'a> Usage<'a> {
         }
     }
 
-    fn receiver(&mut self, mut expr: &Expr, d: usize) -> Result<Receiver> {
+    fn place<'e>(&mut self, mut expr: &'e Expr) -> Result<(&'e Expr, Option<Slot>, Vec<Selector>)> {
         let mut path = Vec::new();
         while let Form::Project(base, key) = &expr.kind
             && let Some(Fact::Field(ty)) = self.facts.get(&key.span.start)
@@ -1577,6 +1584,11 @@ impl<'a> Usage<'a> {
             self.kernel.step(path.len())?;
             slot = Some(*root);
         }
+        Ok((expr, slot, path))
+    }
+
+    fn receiver(&mut self, expr: &Expr, d: usize) -> Result<Receiver> {
+        let (expr, slot, path) = self.place(expr)?;
         let grant = if let Some(slot) = slot {
             self.slots
                 .remove(&slot)
