@@ -1,0 +1,15 @@
+&{ Nat; ByteString; List; Fin; Vec; bytes; } = .std.core;
+U8 = .machine.U8;
+toU8 = .std.low.bits.toU8;
+Octet = Fin 256;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+pack = \ (xs : List Octet) -> ByteString = &{ octets = xs; };
+
+&{
+    empty : Eq ByteString b"" (pack (List.Nil Octet));
+    zero : Eq ByteString (pack (List.Cons Octet (Fin.First 255) (List.Nil Octet))) b"\0";
+    prepend : \ (x : Octet) (xs : List Octet) ->
+        Eq (Vec U8 (Nat.S (bytes.length (pack xs))))
+            (bytes.toVec (pack (List.Cons Octet x xs)))
+            (Vec.Cons U8 (bytes.length (pack xs)) (toU8 x) (bytes.toVec (pack xs)));
+}

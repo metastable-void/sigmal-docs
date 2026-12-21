@@ -745,10 +745,13 @@ The last line converts the pair back to a list and adds both words to the seed. 
 
 ```sh
 cli=target/release/sigmalc
-"$cli" check < book/src/examples/list-proof.sigmal
+"$cli" prove < book/src/examples/list-proof.sigmal |
+    "$cli" replay book/src/examples/list-claim.sigmal
 "$cli" ir addTwo 1 < book/src/examples/list-add-two.sigmal
 "$cli" ir addTwo 1 < book/src/examples/add-two.sigmal
 ```
+
+The [claim](../examples/list-claim.sigmal) asks for both round trips and the same left fold in both representations. For the return trip to a vector, it compares two records. Each record pairs a length with a vector of that length. The reader checks the length and the elements together. Changing `(step b x)` to `b` in the claim leaves it well typed, but replay rejects it.
 
 Both functions contain the same two additions. The compiler knows the shape of this particular list before it generates code. The example makes no assumption about how a runtime stores an arbitrary list.
 
@@ -790,10 +793,13 @@ The [packet reader](../examples/byte-packet.sigmal) selects the second byte of `
 
 ```sh
 cli=target/release/sigmalc
-"$cli" check < book/src/examples/byte-string-proof.sigmal
+"$cli" prove < book/src/examples/byte-string-proof.sigmal |
+    "$cli" replay book/src/examples/byte-string-claim.sigmal
 "$cli" ir answer 0 < book/src/examples/byte-packet.sigmal
 "$cli" ir chooseByte 1 < book/src/examples/byte-choice.sigmal
 ```
+
+The [claim](../examples/byte-string-claim.sigmal) checks the empty string, a single zero byte and an arbitrary first octet `x : Fin 256`. It uses `.std.low.bits.toU8` to specify the first element of the vector. Replacing that element with `0` fails replay. The [QEMU tests](#booting-a-rust-kernel-in-qemu) boot a fresh guest for each claim, including the [list conversions](#converting-between-lists-and-vectors).
 
 The last command compiles a function that chooses its input string at runtime. A zero flag selects three bytes. A nonzero flag selects the empty string.
 

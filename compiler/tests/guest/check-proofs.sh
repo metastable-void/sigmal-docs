@@ -279,6 +279,24 @@ sed 's/\\xff\\0/\\xff/' "$label" > "$work/no-zero"
 reject 'proof claim differs' replay "$work/no-zero" "$kernel" < "$work/label"
 echo 'Replayed text, a C string and its encoded bytes. Rejected a missing terminator.'
 
+# Keep the producer's list and byte conversions out of the receiving guest.
+for name in list byte-string; do
+    proof=$examples/$name-proof.sigmal
+    claim=$examples/$name-claim.sigmal
+    sh compiler/run-guest.sh prove "$kernel" < "$proof" > "$work/$name"
+    if [ "$#" -ge 2 ]; then
+        "$2" prove < "$proof" > "$work/host"
+        cmp "$work/$name" "$work/host"
+    fi
+    sh compiler/run-guest.sh replay "$claim" "$kernel" < "$work/$name"
+    case $name in
+        list) sed 's/(step b x)/b/' "$claim" > "$work/wrong-law" ;;
+        byte-string) sed 's/(toU8 x)/0/' "$claim" > "$work/wrong-law" ;;
+    esac
+    reject 'proof claim differs' replay "$work/wrong-law" "$kernel" < "$work/$name"
+done
+echo 'Replayed list and vector round trips, fold order and prepending an arbitrary octet.'
+
 # Check the encoder for an arbitrary input, including the recursive tail.
 contract=$examples/encoder-claim.sigmal
 sh compiler/run-guest.sh prove "$kernel" --unit "wire=$encoder" --unit "contract=$contract" \

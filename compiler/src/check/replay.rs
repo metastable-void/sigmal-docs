@@ -21,6 +21,8 @@ impl wire::ProfileFamily {
             Self::List => return Some(k.sequences.as_ref()?.list),
             Self::Scalar => return Some(k.sequences.as_ref()?.scalar),
             Self::Holds => return Some(k.sequences.as_ref()?.holds),
+            Self::Vec => return Some(k.indices?.vector),
+            Self::Option => return Some(k.indices?.option),
             Self::Result => return Some(k.indices?.result),
             Self::BoundsError => return Some(k.indices?.error),
             Self::Int => k.int?,
@@ -254,7 +256,9 @@ impl<'a, 'b> Replay<'a, 'b> {
                     Text | ByteString | CString | Fin | List | Scalar | Holds => {
                         self.checker.sequence_profile()?;
                     }
-                    Result | BoundsError if self.checker.kernel.indices.is_none() => {
+                    Result | BoundsError | Vec | Option
+                        if self.checker.kernel.indices.is_none() =>
+                    {
                         self.checker.standard_core()?;
                     }
                     _ => {}

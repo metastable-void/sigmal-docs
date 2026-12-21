@@ -41,6 +41,8 @@ impl SequenceProfile {
 // Only the checked checkIndex definition can take this shortcut.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct IndexProfile {
+    pub vector: Item,
+    pub option: Item,
     pub result: Item,
     pub error: Item,
     pub check: Item,

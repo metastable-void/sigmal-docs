@@ -580,7 +580,7 @@ package-v2 = ["sigmal-proof", 2, "first", [* import],
               claim: term, evidence: term]
 profile-family = ["profile", "Nat" / "Int" / "Rat" / "Bool" / "Unit" /
                             "Text" / "ByteString" / "CString" /
-                            "List" / "Fin" / "Scalar" / "Holds" /
+                            "List" / "Vec" / "Option" / "Fin" / "Scalar" / "Holds" /
                             "Result" / "BoundsError" / scalar]
 scalar = "U8" / "U16" / "U32" / "U64" /
          "I8" / "I16" / "I32" / "I64" / "Float32" / "Float64"
@@ -595,7 +595,7 @@ For example, the compiler writes the following package for `42`. The claim `[10,
 
 Role names are exact. Two slots for the same role name the same type, even across imports. A package cannot supply a replacement declaration or a brand. For the [three base families](core/kernel.md#checking-the-compact-families), the constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks.
 
-The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload), the [families in their signatures](../examples/sequence-types.sigmal) and the [result and error types](../examples/vector-lookup.sigmal) used by `checkIndex`. The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
+The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload), the [families in their signatures](../examples/sequence-types.sigmal) the [vector](../examples/vector-lookup.sigmal) and [optional result](../examples/list.sigmal) used by the list library, and the [result and error types](../examples/vector-lookup.sigmal) used by `checkIndex`. The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
 
 | Role | Public constructor keys |
 | --- | --- |
@@ -603,7 +603,8 @@ The next roles identify the [literal types](core/kernel-literals.md#replaying-a-
 | `Rat` | `Make` |
 | `Text`, `ByteString` | `Wrap` |
 | `CString` | `End`, `More` |
-| `List` | `Nil`, `Cons` |
+| `List`, `Vec` | `Nil`, `Cons` |
+| `Option` | `None`, `Some` |
 | `Fin` | `First`, `Next` |
 | `Scalar` | `Make` |
 | `Holds` | `Yes` |
@@ -613,6 +614,10 @@ The next roles identify the [literal types](core/kernel-literals.md#replaying-a-
 For example, the constructor reference for `Int.NegativeStep` has type `Nat -> Int`. The producer supplies only the natural argument. To check a match, the reader recovers the hidden arguments from the profile and checks the written parameters, indices and branches against the resulting family. The package cannot insert another brand into the parameter list.
 
 The reader takes each family’s type from its checked declaration. In particular, `List` takes a type, `Fin` takes a natural number and `Holds` takes a Boolean. In a match on `List (Fin 256)`, the parameter list contains `Fin 256` and the index list is empty. In a match on `Fin n`, the parameter list is empty and the index list contains `n`. Omitting either argument changes what the branch checker can assume and fails replay. The [C string encoder](running-compiler.md#checking-an-encoder-for-every-c-string) uses both families.
+
+A match on `Vec A n` has one parameter `A` and one index `n`. The reader rejects a package that puts both in the parameter list. Although `Vec` and `List` share the constructor keys `Nil` and `Cons`, replacing `Vec.Nil A` with `List.Nil A` changes the result type. The [round-trip proofs](running-compiler.md#converting-between-lists-and-vectors) use both families. The result of `list.head A xs` has type `Option A`, with one parameter and no indices.
+
+These roles identify types. A package still carries the checked bodies of functions such as `list.toVec` and `bytes.toVec` where they survive reduction. A claim that calls a different implementation has to convert to the same type. For instance, the [byte-string proof](running-compiler.md#reading-a-byte-string-as-a-vector) defines its own octet conversion. The reader checks that it agrees by reduction with the standard function used in the claim.
 
 In a match on `Result (Fin n) BoundsError`, the parameter list contains both `Fin n` and `BoundsError`, in that order. The index list is empty. An `Ok` arm binds a position and an `Err` arm binds the error. The [range example](running-compiler.md#checking-the-last-element-and-the-end-of-a-range) checks both results at the same type. A separately branded error with a constructor named `OutOfBounds` would give a different type.
 

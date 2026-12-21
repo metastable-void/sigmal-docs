@@ -7,8 +7,8 @@ head = \ (A : $ { 0 }) (xs : List A) -> Option A = ^ xs {
 };
 
 :: Keep the tail and its length together as each element is prepended.
-Packed = \ (A : $ { 0 }) -> $ { 0 } = &@{} { n : Nat; items : Vec A n; };
-pack = \ (A : $ { 0 }) (xs : List A) -> Packed A = ^ xs {
+pack = \ (A : $ { 0 }) (xs : List A) ->
+    &{ n : Nat; items : Vec A n; } = ^ xs {
     Nil => &{ n = 0; items = Vec.Nil A; };
     Cons(x, tail) => {
         rest = pack A tail;

@@ -426,8 +426,7 @@ impl Writer<'_> {
     }
 
     fn inferred(&mut self, id: Id, d: usize) -> Result<Id> {
-        inference::candidate_type(self.k, &Env::default(), id, &mut self.locals, d)?
-            .ok_or_else(unavailable)
+        inference::type_for_export(self.k, id, &mut self.locals, d)?.ok_or_else(unavailable)
     }
 
     fn arguments(&mut self, head: Id, args: &[Id], hidden: usize, d: usize) -> Result<Vec<Term>> {

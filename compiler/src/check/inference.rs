@@ -794,12 +794,33 @@ impl<'a> Call<'a> {
 // Recover the type of a proposed solution in the caller's scope. In
 // particular a fresh binder introduced by product comparison has no entry
 // here. A candidate's own binders are available only inside that candidate.
-pub(super) fn candidate_type(
+fn candidate_type(
     k: &mut Kernel,
     env: &Env,
     term: Id,
     local: &mut Vec<Item>,
     d: usize,
+) -> Result<Option<Id>> {
+    recover_type(k, env, term, local, d, false)
+}
+
+// DECISION(2026-12-21): Recover domains only for export of checked terms. Why: erased record and lambda annotations come from the function signature, and replay checks each argument again.
+pub(super) fn type_for_export(
+    k: &mut Kernel,
+    term: Id,
+    local: &mut Vec<Item>,
+    d: usize,
+) -> Result<Option<Id>> {
+    recover_type(k, &Env::default(), term, local, d, true)
+}
+
+fn recover_type(
+    k: &mut Kernel,
+    env: &Env,
+    term: Id,
+    local: &mut Vec<Item>,
+    d: usize,
+    checked: bool,
 ) -> Result<Option<Id>> {
     k.step(d)?;
     if let Some(item) = local
@@ -816,7 +837,7 @@ pub(super) fn candidate_type(
         Node::Natural(_) => NAT,
         Node::Position { bound, .. } => k.position_type(bound)?,
         Node::Next { base, .. } => {
-            if candidate_type(k, env, base, local, d)? != Some(NAT) {
+            if recover_type(k, env, base, local, d, checked)? != Some(NAT) {
                 return Ok(None);
             }
             NAT
@@ -828,8 +849,9 @@ pub(super) fn candidate_type(
         Node::Atom => k.primitive_type(term)?,
         Node::Builtin(op) => k.arrows(&[op.input, op.input], op.result())?,
         Node::Binary(op, left, right) => {
-            if candidate_type(k, env, left, local, d)? != Some(op.input)
-                || (right != left && candidate_type(k, env, right, local, d)? != Some(op.input))
+            if recover_type(k, env, left, local, d, checked)? != Some(op.input)
+                || (right != left
+                    && recover_type(k, env, right, local, d, checked)? != Some(op.input))
             {
                 return Ok(None);
             }
@@ -840,7 +862,7 @@ pub(super) fn candidate_type(
         // needs to be selected to determine the result type.
         Node::Cases { subject, ref elim } => {
             let (family, motive) = (elim.family, elim.motive);
-            let Some(ty) = candidate_type(k, env, subject, local, d)? else {
+            let Some(ty) = recover_type(k, env, subject, local, d, checked)? else {
                 return Ok(None);
             };
             if !k.equal(ty, family, 0)? {
@@ -867,7 +889,7 @@ pub(super) fn candidate_type(
         Node::Count(_) => k.key_profile()?.count,
         Node::Literal(ref l) => k.sequence_profile()?.literal_type(l),
         Node::Sort(n) => {
-            if candidate_type(k, env, n, local, d)? != Some(NAT) {
+            if recover_type(k, env, n, local, d, checked)? != Some(NAT) {
                 return Ok(None);
             }
             let next = k.next(n)?;
@@ -878,7 +900,7 @@ pub(super) fn candidate_type(
             let mut levels = Vec::new();
             let base = local.len();
             for field in &row {
-                let Some(sort) = candidate_type(k, env, field.ty, local, d)? else {
+                let Some(sort) = recover_type(k, env, field.ty, local, d, checked)? else {
                     return Ok(None);
                 };
                 let Node::Sort(level) = *k.get(sort) else {
@@ -896,7 +918,7 @@ pub(super) fn candidate_type(
         }
         Node::Projection(obj, ref key) => {
             let key = key.clone();
-            let Some(ty) = candidate_type(k, env, obj, local, d)? else {
+            let Some(ty) = recover_type(k, env, obj, local, d, checked)? else {
                 return Ok(None);
             };
             let Node::Row(row) = k.get(ty).clone() else {
@@ -908,11 +930,11 @@ pub(super) fn candidate_type(
         Node::Constructor(f, i) => k.constructor(f, i, &[])?.ty,
         Node::App(..) => {
             let (head, args) = k.spine(term)?;
-            let constructor = matches!(k.get(head), Node::Constructor(..));
-            // A constructor payload was checked against its declared domain.
-            // Records and lambdas need not have independent inferred types.
-            // Check scope over the whole payload before using that domain.
-            if constructor {
+            // The proof writer sees checked applications. During inference only
+            // constructor payloads have that guarantee. Their records and lambdas
+            // need the declared domains, but every free variable must be in scope.
+            let known = checked || matches!(k.get(head), Node::Constructor(..));
+            if known {
                 for &var in k.free_variables(term)? {
                     if !local
                         .iter()
@@ -924,7 +946,7 @@ pub(super) fn candidate_type(
                     }
                 }
             }
-            let Some(mut ty) = candidate_type(k, env, head, local, d)? else {
+            let Some(mut ty) = recover_type(k, env, head, local, d, checked)? else {
                 return Ok(None);
             };
             for arg in args {
@@ -936,8 +958,8 @@ pub(super) fn candidate_type(
                 else {
                     return Ok(None);
                 };
-                if !constructor {
-                    let Some(got) = candidate_type(k, env, arg, local, d)? else {
+                if !known {
+                    let Some(got) = recover_type(k, env, arg, local, d, checked)? else {
                         return Ok(None);
                     };
                     if !k.equal(got, domain, 0)? {
@@ -953,14 +975,14 @@ pub(super) fn candidate_type(
             domain,
             result,
         } => {
-            let Some(a) = candidate_type(k, env, domain, local, d)? else {
+            let Some(a) = recover_type(k, env, domain, local, d, checked)? else {
                 return Ok(None);
             };
             local.push(Item {
                 value: var,
                 ty: domain,
             });
-            let b = candidate_type(k, env, result, local, d)?;
+            let b = recover_type(k, env, result, local, d, checked)?;
             local.pop();
             let Some(b) = b else { return Ok(None) };
             let (Node::Sort(a), Node::Sort(b)) = (k.get(a), k.get(b)) else {

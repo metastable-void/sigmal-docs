@@ -656,6 +656,25 @@ fn a_local_family_can_capture_a_recursive_answer() {
 }
 
 #[test]
+fn nested_motives_recover_domains_for_records_and_lambdas() {
+    let pre = r"&{ Nat; Bool; Vec; } = .std.core;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Pack = &{ n : Nat; xs : Vec Nat n; };
+p : Pack = &{ n = 0; xs = Vec.Nil Nat; };
+f = \ (x : Nat) -> Nat = x;
+Law = &{ rec : Eq Pack p p; fun : Eq (Nat -> Nat) f f; };";
+    let source = r"proof : Law = &{ rec = Eq.Refl Pack p; fun = Eq.Refl (Nat -> Nat) f; };
+\ (b : Bool) -> Nat -> Law = ^ b {
+    True => \ (_ : Nat) -> Law = proof;
+    False => \ (_ : Nat) -> Law = proof;
+}";
+    round_trip(
+        &format!("{pre} {source}"),
+        &format!("{pre} Bool -> Nat -> Law"),
+    );
+}
+
+#[test]
 fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
     let mut c = Compiler::new();
     for source in [

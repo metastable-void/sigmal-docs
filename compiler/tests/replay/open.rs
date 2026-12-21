@@ -57,6 +57,22 @@ valid = \ (p : Int) (q : Nat) -> Bool = ^ q {
 fn checked_dependencies_keep_their_public_domains() {
     for (expr, claim) in [
         ("List", "$ { 0 } -> $ { 0 }"),
+        ("Option", "$ { 0 } -> $ { 0 }"),
+        ("Option.Some Nat", "Nat -> Option Nat"),
+        ("list.head", r"\ (A : $ { 0 }) -> List A -> Option A"),
+        ("Vec", "$ { 0 } -> Nat -> $ { 0 }"),
+        (
+            "Vec.Cons Nat",
+            r"\ (n : Nat) -> Nat -> Vec Nat n -> Vec Nat (Nat.S n)",
+        ),
+        (
+            "list.toVec",
+            r"\ (A : $ { 0 }) (xs : List A) -> Vec A (list.length A xs)",
+        ),
+        (
+            "lookup",
+            r"\ (A : $ { 0 }) (n : Nat) -> Vec A n -> Fin n -> A",
+        ),
         ("Fin", "Nat -> $ { 0 }"),
         ("Holds", "Bool -> $ { 0 }"),
         ("Scalar", "$ { 0 }"),
@@ -126,6 +142,114 @@ fn match_parameters_and_indices_remain_explicit() {
         ErrorKind::Invalid,
         "missing family indices",
     );
+}
+
+#[test]
+fn a_vector_match_has_an_element_parameter_and_a_length_index() {
+    let count = r"\ (n : Nat) (v : Vec Nat n) -> Nat = ^ v {
+        Nil => 0;
+        Cons(k, _, _) => Nat.S k;
+    }";
+    let ty = r"\ (n : Nat) -> Vec Nat n -> Nat";
+    let mut p = decode(&check(count, ty)).unwrap();
+    assert_eq!(*edit(&mut p, &[1]), Uint(2));
+    let arm = edit(&mut p, &[7, 2, 2]);
+    assert_eq!(*edit(arm, &[3]), a![family(0)]);
+    assert_eq!(*edit(arm, &[6]), a![var(1)]);
+    *edit(arm, &[3]) = a![family(0), var(1)];
+    *edit(arm, &[6]) = a![];
+    reject(
+        &p,
+        format!("{CORE} {ty}").as_bytes(),
+        ErrorKind::Invalid,
+        "family parameters",
+    );
+
+    // Nil and Cons also belong to List. The shared keys do not identify the family.
+    let mut p = decode(&check("Vec.Nil Nat", "Vec Nat 0")).unwrap();
+    let Array(slots) = edit(&mut p, &[4]) else {
+        unreachable!()
+    };
+    let list = slots.len() as u64;
+    slots.push(a![Text("profile".into()), Text("List".into())]);
+    *edit(&mut p, &[7, 1, 1]) = Uint(list);
+    reject(
+        &p,
+        format!("{CORE} Vec Nat 0").as_bytes(),
+        ErrorKind::Invalid,
+        "wrong type",
+    );
+}
+
+#[test]
+fn standard_collection_types_keep_their_brand_and_indices() {
+    // The requested universe gives the reader no reason to open .std.core.
+    round_trip(".std.core.Vec (#{ X; }) 18446744073709551616", "$ { 0 }");
+    round_trip(".std.core.Option (#{ X; })", "$ { 0 }");
+    let p = decode(&check("Vec.Nil Nat", "Vec Nat 0")).unwrap();
+    let copy = include_str!("../../../book/src/examples/vector-family.sigmal");
+    for wrong in [
+        format!("{CORE} Vec Nat 1"),
+        format!("V = {{ {copy} }}; V (.std.core.Nat) 0"),
+    ] {
+        reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
+    }
+    let p = decode(&check("Option.Some Nat 42", "Option Nat")).unwrap();
+    reject(
+        &p,
+        br"Copy = \ (A : $ { 0 }) -> $ { 0 } = #@{} { None; Some(x : A); }; Copy (.std.core.Nat)",
+        ErrorKind::Invalid,
+        "requested type",
+    );
+    reject(
+        &profile_package("Packed", family(0), ctor("Wrap")),
+        b"$ { 0 }",
+        ErrorKind::Invalid,
+        "unknown profile family",
+    );
+}
+
+#[test]
+fn a_reader_can_check_the_byte_vector_equation_at_an_unknown_length() {
+    let proof = include_str!("../../../book/src/examples/byte-string-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/byte-string-claim.sigmal");
+    let mut package = decode(&round_trip(proof, claim)).unwrap();
+    for wrong in [claim.replace("toU8 x", "0"), claim.replace(r"\0", "")] {
+        reject(
+            &package,
+            wrong.as_bytes(),
+            ErrorKind::Invalid,
+            "requested type",
+        );
+    }
+    // The octet conversion still contains wrapAdd8.
+    assert_eq!(*edit(&mut package, &[1]), Uint(3));
+    *edit(&mut package, &[1]) = Uint(2);
+    reject(
+        &package,
+        claim.as_bytes(),
+        ErrorKind::Invalid,
+        "unknown term form",
+    );
+}
+
+#[test]
+fn the_lengths_and_both_conversion_directions_survive_replay() {
+    let proof = include_str!("../../../book/src/examples/list-proof.sigmal");
+    let claim = include_str!("../../../book/src/examples/list-claim.sigmal");
+    let package = decode(&round_trip(proof, claim)).unwrap();
+    for wrong in [
+        claim.replace("(step b x)", "b"),
+        claim.replace("xs)) xs;", "xs)) (List.Nil A);"),
+    ] {
+        assert_ne!(wrong, claim);
+        reject(
+            &package,
+            wrong.as_bytes(),
+            ErrorKind::Invalid,
+            "requested type",
+        );
+    }
 }
 
 #[test]

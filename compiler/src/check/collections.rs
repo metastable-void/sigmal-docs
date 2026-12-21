@@ -153,7 +153,10 @@ impl Checker<'_> {
         // functions wrap a position or error in this profile's Result type.
         let equations = parser::parse(include_str!("index.sigmal"))?;
         let index = self.term(&equations, &mut exports, None, 0)?;
+        let vector = exports.names[&Symbol::from("Vec")];
         self.kernel.indices = Some(IndexProfile {
+            vector,
+            option: exports.names[&Symbol::from("Option")],
             result: exports.names[&Symbol::from("Result")],
             error: exports.names[&Symbol::from("BoundsError")],
             check: exports.names[&Symbol::from("checkIndex")],
@@ -161,7 +164,6 @@ impl Checker<'_> {
             miss: self.field(index, &"miss".into())?.value,
             advance: self.field(index, &"advance".into())?.value,
         });
-        let vector = exports.names[&Symbol::from("Vec")];
         let bytes = exports.names[&Symbol::from("bytes")];
         let length = self.field(bytes, &"length".into())?;
         let convert = self.field(bytes, &"toVec".into())?;

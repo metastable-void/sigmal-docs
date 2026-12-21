@@ -1,0 +1,21 @@
+&{ Nat; List; Vec; list; } = .std.core;
+&{ length; toVec; fromVec; foldLeft; } = list;
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+Bundle = \ (A : $ { 0 }) -> $ { 0 } = &{ n : Nat; items : Vec A n; };
+fold = \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+    (n : Nat) (v : Vec A n) -> B -> B = ^ v {
+    Nil => \ (b : B) -> B = b;
+    Cons(k, x, tail) => \ (b : B) -> B = fold A B step k tail (step b x);
+};
+&{
+    listRoundTrip : \ (A : $ { 0 }) (xs : List A) ->
+        Eq (List A) (fromVec A _ (toVec A xs)) xs;
+    vecRoundTrip : \ (A : $ { 0 }) (n : Nat) (v : Vec A n) -> {
+        xs = fromVec A n v;
+        Eq (Bundle A) (&{ n = length A xs; items = toVec A xs; })
+            (&{ n = n; items = v; })
+    };
+    sameFold : \ (A : $ { 0 }) (B : $ { 0 }) (step : B -> A -> B)
+        (xs : List A) (b : B) ->
+        Eq B (fold A B step (length A xs) (toVec A xs) b) (foldLeft A B step b xs);
+}

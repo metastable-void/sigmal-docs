@@ -27,7 +27,7 @@ Use `List A` when the length can vary and `Vec A n` when the caller needs a part
 
 For instance, `list.head Nat (List.Nil Nat)` returns `Option.None Nat`. A caller with a nonempty vector can instead [select the first element](#indexing-a-vector-with-a-bounded-natural) using its length.
 
-`list.toVec A xs` has type `Vec A (list.length A xs)` even when the caller knows nothing about `xs`. The recursive helper `pack` computes the length and the vector together. In the `Cons` arm, `rest.n` is exactly the length that `Vec.Cons` requires for `rest.items`. The helper and its result type stay private.
+`list.toVec A xs` has type `Vec A (list.length A xs)` even when the caller knows nothing about `xs`. The recursive helper `pack` computes the length and the vector together. In the `Cons` arm, `rest.n` is exactly the length that `Vec.Cons` requires for `rest.items`. The helper returns an anonymous record. A reader can [check the conversion proofs](running-compiler.md#converting-between-lists-and-vectors) using the public types alone.
 
 ```sigmal
 {{#include ../examples/list.sigmal:10:23}}
