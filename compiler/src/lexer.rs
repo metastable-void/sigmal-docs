@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Source tokens use Unicode 17.0.0, independent of the compiler host.
 use crate::syntax::Literal;
-use alloc::{
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{string::String, vec::Vec};
 use core::ops::Range;
 use quoted::Quote;
 #[path = "lexer/comments.rs"]
@@ -149,17 +146,31 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                 offset: i + len,
             };
             let mut bytes = Vec::new();
-            source
-                .quoted(form, |byte| bytes.push(byte))
-                .map_err(|error| {
-                    let message = match error {
-                        quoted::Error::InteriorNul => "interior NUL in C string",
-                        quoted::Error::NonAsciiByte => "non-ASCII character in byte string",
-                        quoted::Error::Escape => "invalid escape",
-                        _ => "unterminated quoted token",
-                    };
-                    crate::Diagnostic::new(start..source.offset, message)
-                })?;
+            if let Err(error) = source.quoted(form, |byte| {
+                bytes
+                    .try_reserve(1)
+                    .map_err(|_| quoted::Error::Allocation)?;
+                bytes.push(byte);
+                Ok(())
+            }) {
+                drop(bytes);
+                let span = start..source.offset;
+                let message = match error {
+                    quoted::Error::Allocation => {
+                        return Err(
+                            crate::Diagnostic::limit("cannot allocate quoted token").at(&span)
+                        );
+                    }
+                    quoted::Error::PositionTooLarge => {
+                        return Err(crate::Diagnostic::limit("source position too large").at(&span));
+                    }
+                    quoted::Error::InteriorNul => "interior NUL in C string",
+                    quoted::Error::NonAsciiByte => "non-ASCII character in byte string",
+                    quoted::Error::Escape => "invalid escape",
+                    quoted::Error::Unterminated => "unterminated quoted token",
+                };
+                return Err(crate::Diagnostic::new(span, message));
+            }
             i = source.offset;
             // Only byte and C strings admit raw byte escapes.
             match form {
@@ -205,7 +216,12 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                 ));
             };
             i += n;
-            kind(s[..n].to_string())
+            let mut spelling = String::new();
+            spelling.try_reserve_exact(n).map_err(|_| {
+                crate::Diagnostic::limit("cannot allocate token spelling").at(&(start..i))
+            })?;
+            spelling.push_str(&s[..n]);
+            kind(spelling)
         };
         if out.len() >= MAX_TOKENS {
             return Err(crate::Diagnostic {
@@ -322,6 +338,31 @@ mod boundary_tests {
         assert_eq!(tokens[1].span, 15..26);
         assert_eq!(tokens[2].span, 26..26);
     }
+
+    #[test]
+    fn quoted_tokens_stop_when_the_receiver_refuses_a_byte() {
+        for (form, input, stop, end) in [
+            (Quote::Text, "aé\"", 0xc3, 3),
+            (Quote::Name, "a\\q`", b'a', 1),
+            (Quote::Bytes, "\\xff\"", 0xff, 4),
+            (Quote::C, "a\"", 0, 2),
+        ] {
+            let mut source = comments::Source {
+                chars: input.chars().map(Ok::<_, quoted::Error>).peekable(),
+                offset: 0,
+            };
+            let result = source.quoted(form, |byte| {
+                if byte == stop {
+                    Err(quoted::Error::Allocation)
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(result, Err(quoted::Error::Allocation));
+            assert_eq!(source.offset, end);
+        }
+    }
+
     #[test]
     fn literal_prefixes_and_raw_bytes() {
         let tokens = lex("b\"\\xff\\x00\" c\"é\r\n\" c\"\" \"é\" b::[n]::\"A\"").unwrap();

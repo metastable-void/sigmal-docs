@@ -180,6 +180,27 @@ cmp "$image.ll" "$image.units.ll"
     printf ' ' >> "$chain/u15"
     printf .u00 | reject_boot 'u14:1048573..1048576: resolver input byte limit exceeded' "$@"
     echo 'Read a 16 MiB import chain in the 8 MiB arena and rejected one extra byte.'
+    # These units keep large tokens live while the next unit loads.
+    for token in bytes numeral; do
+        i=0
+        while [ "$i" -lt 15 ]; do
+            key=$(printf 'u%02d' "$i")
+            i=$((i + 1))
+            if [ "$token" = bytes ]; then
+                printf '_ = .u%02d; b"%1048500s"' "$i" '' > "$chain/$key"
+            else
+                printf '_ = .u%02d; %01048500d' "$i" 1 > "$chain/$key"
+            fi
+        done
+        printf '1' > "$chain/u15"
+        printf .u14 | sh compiler/run-guest.sh check "$@"
+        if [ "$token" = bytes ]; then
+            printf .u00 | reject_boot 'cannot allocate quoted token' "$@"
+        else
+            printf .u00 | reject_boot ':10..1048510: cannot allocate token spelling' "$@"
+        fi
+        grep -Eq '^u(0[1-9]|1[0-4]):10\.\.[0-9]+: cannot allocate ' "$image.error"
+    done
 )
 # The first byte of the identifier ends the first 4096-byte chunk.
 printf '%4095s七 = .machine.wrapAdd 7; 七' '' > "$image.unit"

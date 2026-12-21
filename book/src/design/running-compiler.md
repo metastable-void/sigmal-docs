@@ -3768,7 +3768,9 @@ The guest checks a dependency’s size before fetching its source, then supplies
 
 After parsing a dependency, the checker releases its source buffer before following its imports. The [small kernel test](#booting-the-compiler-without-a-c-runtime) follows a chain of 16 units in an 8 MiB arena. Each of the first 15 sources occupies 1 MiB, mostly spaces. The last source leaves 48 bytes for the 16 three-byte IDs. Together they fill the 16 MiB resolver budget. One more byte in the last source causes a limit error even though that source still fits the per-unit limit.
 
-The parsed expressions stay live while the checker follows imports. A chain with large byte strings in place of the spaces can [exhaust the arena](implementation-gaps.md#b5-embedding-in-a-freestanding-host) before reaching the input limit.
+The parsed expressions stay live while the checker follows imports. The next test puts a byte string close to 1 MiB in each of the first 15 units, then repeats the check with a long decimal numeral in its place. Both chains fit the input budget and [exhaust the arena](implementation-gaps.md#b5-embedding-in-a-freestanding-host). The small guest identifies the failing unit and returns no artifact. The [128 MiB musl guest](#booting-with-musl) checked both chains successfully. To run `check` on that guest, supply [its image path and RAM size](#checking-a-proof-across-boots).
+
+For a quoted token, the lexer reports `cannot allocate quoted token` and marks the bytes from the opening prefix through the last character read. It stops there, so a later invalid escape can go undetected. For a bare name or numeral, the lexer already knows the whole token’s extent when it reports `cannot allocate token spelling`. Both diagnostics mean the check is incomplete.
 
 For a larger input, supply the [integer conversion library](../examples/integer-conversions.sigmal) as a compile unit. The block below gives it the same `distance` function that the compiler supplies when checking the standard library. The caller uses `.convert` to select the boot input.
 

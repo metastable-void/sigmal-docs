@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-// PORTED(sigmal-docs@a55fb57:book/src/examples/quoted-token.rs): Decode quoted tokens from a complete UTF-8 unit.
+// PORTED(sigmal-docs@a55fb57:book/src/examples/quoted-token.rs): Decode a complete UTF-8 unit and stop on the first refused byte.
 use super::comments::{FenceError, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,6 +9,7 @@ pub(super) enum Error {
     Escape,
     NonAsciiByte,
     InteriorNul,
+    Allocation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +71,11 @@ impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
 
     // Text and names are compared in their exact UTF-8 encoding. The sink
     // holds provisional bytes until the entire token has passed validation.
-    pub(super) fn quoted(&mut self, form: Quote, mut emit: impl FnMut(u8)) -> Result<(), Error> {
+    pub(super) fn quoted(
+        &mut self,
+        form: Quote,
+        mut emit: impl FnMut(u8) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut has_nul = false;
         loop {
             let raw = self.take()?.ok_or(Error::Unterminated)?;
@@ -79,7 +84,7 @@ impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
                     if has_nul {
                         return Err(Error::InteriorNul);
                     }
-                    emit(0);
+                    emit(0)?;
                 }
                 return Ok(());
             }
@@ -95,7 +100,7 @@ impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
                     'x' if matches!(form, Quote::C | Quote::Bytes) => {
                         let byte = ((self.hex_digit()? << 4) | self.hex_digit()?) as u8;
                         has_nul |= byte == 0;
-                        emit(byte);
+                        emit(byte)?;
                         continue;
                     }
                     _ => return Err(Error::Escape),
@@ -108,7 +113,7 @@ impl<I: Iterator<Item = Result<char, Error>>> Source<I> {
             }
             has_nul |= scalar == '\0';
             for byte in scalar.encode_utf8(&mut [0; 4]).bytes() {
-                emit(byte);
+                emit(byte)?;
             }
         }
     }
