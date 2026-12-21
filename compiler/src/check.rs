@@ -18,7 +18,7 @@ use crate::{
     Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*,
     parser, syntax::*,
 };
-use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
+use alloc::{borrow::Cow, collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use core::cell::OnceCell;
 
 #[derive(Clone)]
@@ -171,7 +171,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn unit(&mut self, source: &[u8], origin: Origin, depth: usize) -> Result<Item> {
+    fn unit(&mut self, input: Cow<'_, [u8]>, origin: Origin, depth: usize) -> Result<Item> {
+        let source = input.as_ref();
         if source.len() > self.compiler.limits.source_bytes {
             return Err(Diagnostic::limit("source byte limit exceeded"));
         }
@@ -183,6 +184,9 @@ impl<'a> Checker<'a> {
             )
         })?;
         let body = parser::parse_unit(source, origin)?;
+        // The syntax owns its text. Release a fetched unit before checking
+        // its imports so a dependency chain can reuse the same buffer space.
+        drop(input);
         self.term(&body, &mut Env::default(), None, depth)
     }
 

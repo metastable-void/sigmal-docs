@@ -141,15 +141,15 @@ impl Checker<'_> {
         self.inputs.remaining = self.compiler.limits.resolver_bytes;
         self.inputs.named_entry = entry_id.is_some();
         match entry_id {
-            None => self.unit(source, Origin::Entry, 0),
+            None => self.unit(source.into(), Origin::Entry, 0),
             Some(id) if id.is_empty() || id.len() > MAX_ID_BYTES => {
                 Err(Diagnostic::unsupported("invalid entry unit ID"))
             }
-            Some(id) => self.named_unit(id.into(), source, 0),
+            Some(id) => self.named_unit(id.into(), source.into(), 0),
         }
     }
 
-    fn named_unit(&mut self, id: Rc<str>, source: &[u8], depth: usize) -> Result<Item> {
+    fn named_unit(&mut self, id: Rc<str>, source: Cow<'_, [u8]>, depth: usize) -> Result<Item> {
         self.inputs.path.push(id.clone());
         let result = self.unit(source, Origin::Unit(id.clone()), depth);
         self.inputs.path.pop();
@@ -190,15 +190,13 @@ impl Checker<'_> {
         if path.len() >= 16 + usize::from(self.inputs.named_entry) {
             return Err(Diagnostic::limit("unit nesting limit exceeded"));
         }
-        let input;
         let source = match table {
-            Some((_, bytes)) => bytes.as_slice(),
-            None => {
-                input =
-                    self.inputs
-                        .fetch(Lookup::Read(&id), self.compiler.limits.source_bytes, key)?;
-                &input
-            }
+            Some((_, bytes)) => Cow::Borrowed(bytes.as_slice()),
+            None => Cow::Owned(self.inputs.fetch(
+                Lookup::Read(&id),
+                self.compiler.limits.source_bytes,
+                key,
+            )?),
         };
         let item = self.named_unit(id.clone(), source, depth)?;
         self.inputs.completed.insert(id, item);

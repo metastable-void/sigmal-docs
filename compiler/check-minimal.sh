@@ -121,6 +121,35 @@ printf '_ = .empty; .@{ .std.core.TextSym "plus,七" }' | \
     TMPDIR="$out/boot, inputs" sh compiler/run-guest.sh ir --unit empty=/dev/null \
         --unit "plus,七=$image.unit" --unit "big=$image.big" > "$image.units.ll"
 cmp "$image.ll" "$image.units.ll"
+# A 4096-byte key and its terminator fill the key buffer.
+key=$(printf '%4096s' '' | tr ' ' k)
+printf '.%s' "$key" | sh compiler/run-guest.sh ir --unit "$key=$image.unit" > "$image.units.ll"
+cmp "$image.ll" "$image.units.ll"
+
+# Sixteen three-byte IDs and their sources fill the 16 MiB resolver budget.
+# Keep each expression small so this tests the lifetime of the raw bytes.
+(
+    chain=$(mktemp -d "$out/chain.XXXXXXXX")
+    trap 'rm -rf "$chain"' 0
+    trap 'exit 1' HUP INT TERM
+    set --
+    i=0
+    while [ "$i" -lt 16 ]; do
+        key=$(printf 'u%02d' "$i")
+        set -- "$@" --unit "$key=$chain/$key"
+        i=$((i + 1))
+        if [ "$i" -lt 16 ]; then
+            printf '%1048576s' "$(printf '.u%02d' "$i")" > "$chain/$key"
+        else
+            printf '%1048528s' '.machine.wrapAdd 7' > "$chain/$key" # 1 MiB minus 48 ID bytes
+        fi
+    done
+    printf .u00 | sh compiler/run-guest.sh ir "$@" > "$image.units.ll"
+    cmp "$image.ll" "$image.units.ll"
+    printf ' ' >> "$chain/u15"
+    printf .u00 | reject_boot 'u14:1048573..1048576: resolver input byte limit exceeded' "$@"
+    echo 'Read a 16 MiB import chain in the 8 MiB arena and rejected one extra byte.'
+)
 # The first byte of the identifier ends the first 4096-byte chunk.
 printf '%4095s七 = .machine.wrapAdd 7; 七' '' > "$image.unit"
 printf '.split' | sh compiler/run-guest.sh ir --unit "split=$image.unit" > "$image.units.ll"
