@@ -75,7 +75,7 @@ impl IndexProfile {
         while let Some([_, previous]) = k.branded_args(i, next) {
             k.step(depth)?;
             let Some([_, n, _, tail]) = k.branded_args(xs, self.cons) else {
-                return Ok(None);
+                break;
             };
             remaining = Some(n);
             xs = tail;
@@ -86,9 +86,12 @@ impl IndexProfile {
                 return Ok(None);
             };
             n
-        } else if k.branded_args::<1>(i, first).is_some() {
+        } else if k.branded_args::<1>(i, first).is_some()
+            && k.branded_args::<4>(xs, self.cons).is_some()
+        {
             0
         } else if let Some(n) = remaining {
+            // First still needs the head of a caller-supplied tail.
             return k
                 .specialize(self.lookup.value, &[a, n, xs, i], depth + 1)
                 .map(Some);

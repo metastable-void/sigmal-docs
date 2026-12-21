@@ -126,14 +126,73 @@ impl Writer<'_> {
     fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
         self.k.step(depth)?;
         let d = depth + 1;
-        let id = self.k.expand_position(id)?;
+        let mut id = self.k.expand_position(id)?;
+        // A suspended call takes work to unfold, but adds no node to the proof.
+        while matches!(self.k.get(id), Node::App(..)) {
+            // Beyond two positions the ordinary application is smaller
+            // than the function obtained by expanding every predecessor.
+            if let Some(p) = self.k.indices
+                && let Some((bound, request)) = p.arguments(self.k, id)
+                && matches!(self.k.get(bound), Node::Natural(n) if n > &Nat::Small(2))
+            {
+                let mut t = self.term(p.check.value, Some(p.check.ty), d)?;
+                for arg in [Some(bound), request].into_iter().flatten() {
+                    t = Array(vec![Uint(5), t, self.term(arg, Some(NAT), d)?]);
+                }
+                return Ok(t);
+            }
+            let expanded = self.k.unfold_profile(id, d)?;
+            if expanded == id {
+                break;
+            }
+            self.k.step(depth)?;
+            id = self.k.expand_position(expanded)?;
+        }
         if matches!(self.k.get(id), Node::Family(_))
             || word_type(id).is_some()
             || matches!(id, FLOAT32 | FLOAT64)
         {
             return Ok(Array(vec![Uint(10), Uint(self.family(id, d)?)]));
         }
+        // Keep each nested binder or match off the larger value-writing frame.
         match self.k.get(id).clone() {
+            Node::Pi {
+                var,
+                domain,
+                result,
+            } => {
+                let annotation = self.term(domain, None, d)?;
+                self.locals.push(Item {
+                    value: var,
+                    ty: domain,
+                });
+                let body = self.term(result, None, d)?;
+                self.locals.pop();
+                Ok(Array(vec![Uint(3), annotation, body]))
+            }
+            Node::Lam { var: value, body } => {
+                let Node::Pi {
+                    var,
+                    domain,
+                    result,
+                } = *self.k.get(expected.ok_or_else(unavailable)?)
+                else {
+                    return Err(unavailable());
+                };
+                let annotation = self.term(domain, None, d)?;
+                let ty = self.k.replace(result, var, value, d)?;
+                self.locals.push(Item { value, ty: domain });
+                let body = self.term(body, Some(ty), d)?;
+                self.locals.pop();
+                Ok(Array(vec![Uint(4), annotation, body]))
+            }
+            Node::Cases { subject, elim } => self.elimination(subject, *elim, d),
+            node => self.value(id, node, expected, d),
+        }
+    }
+
+    fn value(&mut self, id: Id, node: Node, expected: Option<Id>, d: usize) -> Result<Term> {
+        match node {
             Node::Literal(literal) => self.string(literal),
             Node::Cast(from, to) => {
                 let (name, _, _) = casts(self.k)
@@ -209,55 +268,7 @@ impl Writer<'_> {
                 },
                 _ => Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?])),
             },
-            Node::Pi {
-                var,
-                domain,
-                result,
-            } => {
-                let annotation = self.term(domain, None, d)?;
-                self.locals.push(Item {
-                    value: var,
-                    ty: domain,
-                });
-                let body = self.term(result, None, d)?;
-                self.locals.pop();
-                Ok(Array(vec![Uint(3), annotation, body]))
-            }
-            Node::Lam { var: value, body } => {
-                let Node::Pi {
-                    var,
-                    domain,
-                    result,
-                } = *self.k.get(expected.ok_or_else(unavailable)?)
-                else {
-                    return Err(unavailable());
-                };
-                let annotation = self.term(domain, None, d)?;
-                let ty = self.k.replace(result, var, value, d)?;
-                self.locals.push(Item { value, ty: domain });
-                let body = self.term(body, Some(ty), d)?;
-                self.locals.pop();
-                Ok(Array(vec![Uint(4), annotation, body]))
-            }
             Node::App(f, arg) => {
-                // Beyond two positions the ordinary application is smaller
-                // than the function obtained by expanding every predecessor.
-                if let Some(p) = self.k.indices
-                    && let Some((bound, request)) = p.arguments(self.k, id)
-                    && matches!(self.k.get(bound), Node::Natural(n) if n > &Nat::Small(2))
-                {
-                    let mut t = self.term(p.check.value, Some(p.check.ty), d)?;
-                    for arg in [Some(bound), request].into_iter().flatten() {
-                        t = Array(vec![Uint(5), t, self.term(arg, Some(NAT), d)?]);
-                    }
-                    return Ok(t);
-                }
-                // A delayed profile call can still have a lambda at its head.
-                // Export the same ordinary application that conversion sees.
-                let expanded = self.k.unfold_profile(id, d)?;
-                if expanded != id {
-                    return self.term(expanded, expected, d);
-                }
                 if let Some(numeral) = self.numeral(f, arg, d)? {
                     return Ok(numeral);
                 }
@@ -324,7 +335,6 @@ impl Writer<'_> {
                 let name = self.k.family(head)?.constructors[i].0.clone();
                 self.constructor(head, name, d)
             }
-            Node::Cases { subject, elim } => self.elimination(subject, *elim, d),
             _ => Err(Diagnostic::unsupported(
                 "proof export needs a checked profile expansion",
             )),

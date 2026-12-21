@@ -418,7 +418,16 @@ fn index_laws_replay_without_the_producers_local_bindings() {
 fn a_saved_reader_exports_the_ordinary_match() {
     let pair = "xs = Vec.Cons Nat 1 17 (Vec.Cons Nat 0 25 (Vec.Nil Nat));";
     let reader = |body: &str| check(&format!("{pair} {body}"), "Fin 2 -> Nat");
-    let ordinary = reader(r"f = \ (v : Vec Nat 2) -> Fin 2 -> Nat = lookup Nat 2 v; f xs");
+    let at = r"
+        at = \ (n : Nat) (v : Vec Nat n) -> Fin n -> Nat =
+            ^ v : (\ (j : Nat) (_ : Vec Nat j) -> $ { 0 } = Fin j -> Nat) {
+                Nil => \ (i : Fin 0) -> Nat = ^ i {};
+                Cons(k, x, tail) => \ (i : Fin (Nat.S k)) -> Nat = ^ i {
+                    First(_) => x;
+                    Next(_, prev) => at k tail prev;
+                };
+            };";
+    let ordinary = reader(&format!("{at} at 2 xs"));
     for body in [
         "lookup Nat 2 xs",
         "at = lookup Nat; two = at 2; two xs",
@@ -426,6 +435,21 @@ fn a_saved_reader_exports_the_ordinary_match() {
     ] {
         assert_eq!(reader(body), ordinary);
     }
+
+    // The ordinary proof fits just below the depth limit. Suspending the
+    // reader on the closed suffix must not add more levels to the proof.
+    let capture = |name: &str| {
+        check(
+            &format!(
+                r"{pair} {at}
+                \ (x : Nat) (y : Nat) (_ : Vec Nat 2) -> Fin 7 -> Nat =
+                {name} 7 (Vec.Cons Nat 6 x (Vec.Cons Nat 5 (Nat.S x)
+                    (Vec.Cons Nat 4 12 (Vec.Cons Nat 3 y (Vec.Cons Nat 2 x xs)))))"
+            ),
+            "Nat -> Nat -> Vec Nat 2 -> Fin 7 -> Nat",
+        )
+    };
+    assert_eq!(capture("lookup Nat"), capture("at"));
 
     let call = "A = Nat -> Nat; xs = Vec.Cons A 0 Nat.S (Vec.Nil A);
                 lookup A _ xs (Fin.First 0) 41";

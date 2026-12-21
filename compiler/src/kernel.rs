@@ -690,18 +690,19 @@ impl Kernel {
     fn apply_head(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
         if let Some(p) = self.indices {
             if p.lookup_args::<2>(self, f).is_some() {
-                // Only retain a closed reader. The free variables of an open
-                // vector can disappear when the match reduces.
-                if self.terms[f].free.is_empty()
-                    && let Some([_, _, _, tail]) = self.branded_args(arg, p.cons)
-                    && self.terms[tail].free.is_empty()
-                {
-                    let reader = self.put(Node::App(f, arg))?;
-                    if self.terms[arg].free.is_empty() {
-                        return Ok(reader);
+                if self.terms[f].free.is_empty() {
+                    // A match on a variable stays stuck until substitution.
+                    if matches!(self.get(arg), Node::Var) {
+                        return self.put(Node::App(f, arg));
                     }
-                    // Reduce the open head now. Its closed tail can still wait.
-                    return self.unfold_profile(reader, depth + 1);
+                    if self.branded_args::<4>(arg, p.cons).is_some() {
+                        let reader = self.put(Node::App(f, arg))?;
+                        if self.terms[arg].free.is_empty() {
+                            return Ok(reader);
+                        }
+                        // Expose open fields now so reduction can drop unused slots.
+                        return self.unfold_profile(reader, depth + 1);
+                    }
                 }
                 let function = self.unfold_profile(f, depth + 1)?;
                 return self.apply(function, arg, depth + 1);
@@ -836,8 +837,8 @@ impl Kernel {
         if let Some(p) = self.indices {
             if let Some([a, _, _]) = p.lookup_args(self, term) {
                 let reader = self.unfold_profile(f, depth + 1)?;
-                // Unfold just the outer Cons. Its recursive answer is the
-                // same reader on the tail, waiting for the previous index.
+                // Reduce the open prefix with the original arm. The next
+                // reader can wait for its vector or position.
                 if let Some([_, n, x, tail]) = self.branded_args(arg, p.cons)
                     && let Node::Lam { var, body } = *self.get(reader)
                     && let Node::Cases { subject, elim } = self.get(body)
@@ -846,9 +847,22 @@ impl Kernel {
                     && let Some((_, slot, _)) = self.branded_constructor(p.cons)
                 {
                     let arm = elim.arm(slot)?;
-                    let rest = self.specialize(p.lookup.value, &[a, n, tail], depth)?;
                     let arm = self.replace(arm, var, arg, depth)?;
-                    return self.apply_fields(arm, &[n, x, tail, rest], depth);
+                    let mut fields = alloc::vec![[n, x, tail]];
+                    let (mut bound, mut rest) = (n, tail);
+                    while !self.terms[rest].free.is_empty()
+                        && let Some([_, k, y, ys]) = self.branded_args(rest, p.cons)
+                    {
+                        self.step(depth)?;
+                        fields.push([k, y, ys]);
+                        (bound, rest) = (k, ys);
+                    }
+                    let mut result =
+                        self.specialize(p.lookup.value, &[a, bound, rest], depth + 1)?;
+                    for [k, y, ys] in fields.into_iter().rev() {
+                        result = self.apply_fields(arm, &[k, y, ys, result], depth)?;
+                    }
+                    return Ok(result);
                 }
                 return self.apply(reader, arg, depth + 1);
             }

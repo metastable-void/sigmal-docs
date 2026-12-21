@@ -908,11 +908,21 @@ For a nonempty vector, `First` selects the head. In the `Next(_, prev)` arm, the
 
 The compiler checks both equations before it accelerates the standard `lookup`. For each `Next` it skips one `Cons`. At `First` it returns the head. For a [compact position](#replaying-a-257-bit-position), it reads the offset directly. The [packet example](#reading-a-byte-string-as-a-vector) still builds the full vector and visits the prefix for each lookup.
 
-You can bind `read = lookup U8 _ xs;` before you know the position. When the vector is closed and starts with `Cons`, the compiler can wait for `read i` without building a function for every tail. A lambda such as `\ (i : Fin 4096) -> U8 = lookup U8 _ xs i` works too. If the head depends on a parameter but the tail is closed, the checker can reduce the head and save the reader for the tail. If the position starts with a known sequence of `Next` constructors, the checker skips that many elements before it needs the rest of the position.
+You can bind `read = lookup U8 _ xs;` before you know the position. When the vector is closed and starts with `Cons`, the compiler can wait for `read i` without building a function for every tail. A lambda such as `\ (i : Fin 4096) -> U8 = lookup U8 _ xs i` works too. You can also pass the whole vector as a parameter. For example, `get = \ (v : Vec U8 4096) -> Fin 4096 -> U8 = lookup U8 _ v;` lets you write `read = get xs;`.
+
+A packet can combine a header supplied by the caller with a fixed payload. The checker processes the header and saves the reader for the payload. In the opposite direction, a known prefix can lead into a tail supplied by the caller. The checker skips one element per known `Next`. If it reaches the caller’s tail first, it saves the remaining position for that tail.
+
+The test in `compiler/tests/byte_strings.rs` prepends 4,095 bytes to a two-byte parameter and selects the second byte of that parameter. In the 16 MiB guest, `lookup U8 4097 (grow ys 4095) (raise j 4096)` fits the 8 MiB heap. Inferring the length with `_` in that call exhausts the heap. The [128 MiB guest](#booting-with-musl) compiles the same call with `_` for x86-64 and Wasm. To keep the inferred length in the smaller guest, bind the two inputs first.
+
+```sigmal
+xs = grow ys 4095;
+pos = raise j 4096;
+lookup U8 _ xs pos
+```
 
 When an imported unit returns the lookup function itself, the checker first verifies the entire proof package. It reuses the standard operation only if both the type and the function body match by conversion. A function with the same signature that always returns the first element keeps its own behavior.
 
-Proof export uses the ordinary match on positions. For a two-element vector, a saved reader and a lambda that calls it produce identical proof bytes. Exporting a reader that captures the entire 4 KiB packet still exceeds the default normalization depth. For that example, export `lookup` itself and supply the packet in the client.
+Proof export uses the ordinary match on positions. A saved reader and a lambda that calls it produce identical proof bytes for a two-element vector. A test also compares a seven-element reader with a separately written recursive definition. The writer counts the work of unfolding a saved call without adding a level to the proof. Exporting a reader that captures the entire 4 KiB packet still exceeds the default normalization depth. For that example, export `lookup` itself and supply the packet in the client.
 
 ```sh
 target/release/sigmalc check < book/src/examples/vector-lookup-proof.sigmal

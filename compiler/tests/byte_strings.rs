@@ -243,6 +243,21 @@ fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
         "a".repeat(4094)
     );
     assert_eq!(c.check(src.as_bytes()).unwrap().as_u8(), Some(42));
+    let two = format!(
+        r#"{PRE} tail = bytes.toVec b"{}*";
+        read = \ (x : U8) (y : U8) -> Fin 4096 -> U8 =
+            lookup U8 _ (Vec.Cons U8 4095 x (Vec.Cons U8 4094 y tail));
+        i = ^ .std.core.checkIndex 4096 4095 {{ Ok(j) => j; Err(_) => Fin.First 4095; }};
+        read 17 18 i"#,
+        "a".repeat(4093)
+    );
+    for (position, want) in [("0", 17), ("1", 18), ("2", b'a'), ("4095", 42)] {
+        let input = two.replace(
+            "checkIndex 4096 4095",
+            &format!("checkIndex 4096 {position}"),
+        );
+        assert_eq!(c.check(input.as_bytes()).unwrap().as_u8(), Some(want));
+    }
     let shifted = format!(
         r#"{PRE} xs = bytes.toVec b"{}*";
         raise = \ (i : Fin 1) (n : Nat) -> Fin (Nat.S n) =
@@ -255,6 +270,51 @@ fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
         "a".repeat(4095)
     );
     assert_eq!(c.check(shifted.as_bytes()).unwrap().as_u8(), Some(42));
+}
+
+#[test]
+fn a_reader_can_skip_past_a_known_prefix_into_a_parameter() {
+    let grow = r"
+        S = Nat.S;
+        length = \ (n : Nat) -> Nat = ^ n { Zero => 2; S(k) => S (length k); };
+        grow = \ (ys : Vec U8 2) (n : Nat) -> Vec U8 (length n) =
+            ^ n : (\ (k : Nat) -> $ { 0 } = Vec U8 (length k)) {
+                Zero => ys;
+                S(k) => Vec.Cons U8 (length k) 0 (grow ys k);
+            };
+        raise = \ (i : Fin 2) (n : Nat) -> Fin (length n) =
+            ^ n : (\ (m : Nat) -> $ { 0 } = Fin (length m)) {
+                Zero => i;
+                S(k) => Fin.Next (length k) (raise i k);
+            };
+    ";
+    for (body, bound, answer) in [
+        (
+            r"\ (ys : Vec U8 2) (_ : Fin 1) -> U8 =
+                lookup U8 _ (grow ys 4095) (raise (Fin.First 1) 4095)",
+            0,
+            17,
+        ),
+        (
+            r"\ (ys : Vec U8 2) (j : Fin 1) -> U8 =
+                lookup U8 _ (grow ys 4095) (raise (Fin.Next 1 j) 4095)",
+            0,
+            25,
+        ),
+        (
+            r"\ (ys : Vec U8 2) -> Fin 202 -> U8 = lookup U8 _ (grow ys 200)",
+            201,
+            0,
+        ),
+    ] {
+        let src = format!(
+            r#"{PRE} {grow} read = {body}; read (bytes.toVec b"\x11\x19") (Fin.First {bound})"#
+        );
+        assert_eq!(
+            Compiler::new().check(src.as_bytes()).unwrap().as_u8(),
+            Some(answer)
+        );
+    }
 }
 
 #[test]
@@ -278,6 +338,7 @@ fn a_long_literal_uses_the_existing_budget() {
     for reader in [
         "lookup U8 _ xs",
         r"\ (j : Fin 4096) -> U8 = lookup U8 _ xs j",
+        r"(\ (v : Vec U8 4096) -> Fin 4096 -> U8 = lookup U8 _ v) xs",
     ] {
         let deferred = last
             .replace("read = lookup;", &format!("read = {reader};"))
