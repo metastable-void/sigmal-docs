@@ -10,6 +10,7 @@ mod functions;
 mod inference;
 mod nominal;
 mod numeral;
+mod ownership;
 pub(crate) mod replay;
 mod resolver;
 mod symbols;
@@ -44,6 +45,7 @@ struct Env {
     key_refinements: BTreeMap<Id, Symbol>,
     transported: BTreeMap<Id, Rc<ArmSlot>>,
     binders: Vec<Binder>,
+    usage: Option<alloc::boxed::Box<ownership::Trace>>,
 }
 
 impl Env {
@@ -78,6 +80,8 @@ struct Checker<'a> {
     recursion: Vec<functions::Recursion>,
     foundation: Option<Vec<(Symbol, Item)>>,
     core: Option<Item>,
+    ownership: Option<Item>,
+    contracts: BTreeMap<Id, ownership::Mode>,
     byte_vector: Option<collections::ByteVector>,
     coverage_library: Option<Item>,
     scalars: replay::ScalarProfile,
@@ -179,6 +183,8 @@ impl<'a> Checker<'a> {
             recursion: Vec::new(),
             foundation: None,
             core: None,
+            ownership: None,
+            contracts: BTreeMap::new(),
             byte_vector: None,
             coverage_library: None,
             scalars: replay::ScalarProfile::default(),
@@ -294,7 +300,12 @@ impl<'a> Checker<'a> {
                 ))
                 .and_then(|source| self.term(&source, &mut env, None, 0))
                 .map_err(numeral::profile_error)?;
-                self.record(alloc::vec![("core".into(), core), ("low".into(), low)])?
+                let ownership = self.standard_ownership()?;
+                self.record(alloc::vec![
+                    ("core".into(), core),
+                    ("low".into(), low),
+                    ("ownership".into(), ownership)
+                ])?
             }
             _ => return self.dependency(&key, depth),
         };
@@ -405,6 +416,9 @@ impl<'a> Checker<'a> {
             self.infer(e, env, expected, depth + 1, name)
         }
         .map_err(|err| err.at(&e.span))?;
+        if let Some(trace) = &env.usage {
+            trace.checked(e, item);
+        }
         match expected {
             Some(ty) => self.expect_type(e, item, ty),
             None => Ok(item),
@@ -474,12 +488,18 @@ impl<'a> Checker<'a> {
             }
             Form::Apply(..) => self.application(e, env, d),
             Form::Project(base, key) => {
-                // Reading .std.core alone need not check the machine library.
+                // Checking a pure library need not load the machine library.
                 if let Form::Root(std) = &base.kind
                     && matches!(&std.name, Identity::Text(s) if s == "std")
-                    && matches!(&key.name, Identity::Text(s) if s == "core")
+                    && let Identity::Text(name) = &key.name
                 {
-                    return self.standard_core().map_err(|e| e.at(&std.span));
+                    match name.as_str() {
+                        "core" => return self.standard_core().map_err(|e| e.at(&std.span)),
+                        "ownership" => {
+                            return self.standard_ownership().map_err(|e| e.at(&std.span));
+                        }
+                        _ => {}
+                    }
                 }
                 if let Identity::Text(name) = &key.name
                     && let Form::Project(root, core) = &base.kind

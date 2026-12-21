@@ -37,10 +37,15 @@ impl Checker<'_> {
 
     pub(super) fn lexical(&mut self, key: &Key, env: &mut Env, depth: usize) -> Result<Item> {
         let name = self.key(key, env, depth)?;
-        env.names
+        let item = env
+            .names
             .get(&name)
             .copied()
-            .ok_or_else(|| Diagnostic::new(key.span.clone(), format!("unbound name {name}")))
+            .ok_or_else(|| Diagnostic::new(key.span.clone(), format!("unbound name {name}")))?;
+        if let Some(trace) = &env.usage {
+            trace.reference(key, &name, item);
+        }
+        Ok(item)
     }
 
     pub(super) fn binder(

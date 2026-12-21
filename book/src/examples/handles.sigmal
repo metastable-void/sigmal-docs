@@ -1,0 +1,11 @@
+&{ Contract; transfer; inspect; } = .std.ownership;
+U32 = .machine.U32;
+H = &@{} { number : U32; };
+
+pass = \ (h : H) -> H = h;
+_ (Contract 0 (H -> H) pass) = transfer H pass;
+
+tag = \ (h : H) -> U32 = h.number;
+_ (Contract 0 (H -> U32) tag) = inspect H U32 tag;
+
+&{ H = H; pass = pass; tag = tag; }

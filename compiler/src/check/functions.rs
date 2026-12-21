@@ -154,6 +154,9 @@ impl Checker<'_> {
                 if name == Some(&key) {
                     name = None;
                 }
+                if let (Some(trace), Some(param)) = (&mut scope.usage, param) {
+                    trace.bind(&key, param);
+                }
                 scope.names.insert(key, Item { value: var, ty });
             }
             binders.push((var, ty));

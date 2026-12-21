@@ -7,6 +7,13 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
+"$cli" ir forward 1 --unit "handles=$src/handles.sigmal" < "$src/forward-handle.sigmal" > "$tmp/forward"
+grep -Fq 'ret i32 %arg0' "$tmp/forward"
+sed 's/pass moved/pass h/' "$src/forward-handle.sigmal" > "$tmp/moved"
+if "$cli" check --unit "handles=$src/handles.sigmal" < "$tmp/moved" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'use of a moved handle' "$tmp/err"
+
 sites=$src/nominal-sites.sigmal
 "$cli" interface < "$sites" > "$tmp/sites"
 printf '%s\n' 'x : .p.shared.first = &{ value = 42; }; y : .p.shared.second = x; y.value' > "$tmp/use"

@@ -125,7 +125,7 @@ impl Kernel {
         }
     }
 
-    pub(super) fn split_args<const N: usize>(&self, mut term: Id) -> Option<(Id, [Id; N])> {
+    pub(crate) fn split_args<const N: usize>(&self, mut term: Id) -> Option<(Id, [Id; N])> {
         let mut args = [0; N];
         for slot in args.iter_mut().rev() {
             let Node::App(f, arg) = *self.get(term) else {

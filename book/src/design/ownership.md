@@ -4,7 +4,7 @@ The ownership layer checks how a program uses a storage grant or resource handle
 
 ## One typing judgment with usage information
 
-A safe function has one Sigmal type. Elaborate its body once. Resolve its binders, field keys, motives, defaults, and inferred arguments with the ordinary type checker. The ownership layer adds usage information to those same occurrences. The planned Rust reference implementation must run usage analysis on the existing typed term and reuse the kernel operations for substitution, universe levels, and conversion. Its own state describes grants, loans, and cleanup. Generated cleanup terms go through the ordinary checker too. A raw program and a proof can use the underlying calculus without acquiring any authority to run safe resource operations.
+A safe function has one Sigmal type. Elaborate its body once. Resolve its binders, field keys, motives, defaults, and inferred arguments with the ordinary type checker. The ownership layer adds usage information to those same occurrences. The Rust reference implementation must run usage analysis on the existing typed term and reuse the kernel operations for substitution, universe levels, and conversion. Its own state describes grants, loans, and cleanup. Generated cleanup terms go through the ordinary checker too. A raw program and a proof can use the underlying calculus without acquiring any authority to run safe resource operations.
 
 Write the safe judgment schematically as `Γ ; Ω ⊢ t : A ▷ outcomes`. The ordinary part is `Γ ⊢ t : A`. The input `Ω` records the permissions held on entry, existing loans, and outstanding cleanup. For each reachable outcome the usage part accounts for what remains available, what a result or pending operation retains, and who owes cleanup. It refers to the very binders, projection keys, grants, and argument occurrences of the typed term. Two aliases of a grant still refer to the same storage. An implementation may collect these facts during typing or check them in a pass over its output. Both must accept the same safe calls.
 
@@ -136,7 +136,7 @@ A safe caller also needs the provenance of an operation that reaches raw memory.
 
 ### Writing and publishing a usage contract
 
-A usage contract is an ordinary value. The standard ownership library uses one [nominal family](core/kernel-inductives.md#expansion-of-a-nominal-family) for the contract and another for the callbacks it describes. The [declarations](../examples/usage-contracts.sigmal) assume `List`, `Option`, `Nat`, and `Bool` in scope.
+A usage contract is an ordinary value. The standard ownership library uses one [nominal family](core/kernel-inductives.md#expansion-of-a-nominal-family) for the contract and another for the callbacks it describes. The [library](../examples/usage-contracts.sigmal) imports `List`, `Option`, `Nat`, and `Bool` from `.std.core`. The Rust compiler loads these declarations as `.std.ownership`. The [handle example](running-compiler.md#checking-a-handle-transfer) uses its `transfer` and `inspect` builders.
 
 ```sigmal
 {{#include ../examples/usage-contracts.sigmal}}

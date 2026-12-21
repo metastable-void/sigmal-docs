@@ -55,6 +55,8 @@ impl Checker<'_> {
         let mut defined = alloc::collections::BTreeSet::new();
         let mut pending = Vec::new();
         let base = scope.defaults.len();
+        let registering = bindings.iter().any(|b| matches!(b, Binding::Register(..)));
+        let mut bodies = BTreeMap::new();
         let mut initializer =
             |c: &mut Self, scope: &mut Env, expr: &'a Expr, ty, name: Option<&Symbol>| {
                 if let (Some(call), Some(ty), Form::Var(_)) = (call.as_deref_mut(), ty, &expr.kind)
@@ -70,6 +72,8 @@ impl Checker<'_> {
                     let ty = self.type_of(ty, scope, d)?.0;
                     let item = initializer(self, scope, expr, Some(ty), None)?;
                     self.register(scope, base, item, span)?;
+                    self.publish(scope, &bodies, item)
+                        .map_err(|err| err.at(span))?;
                 }
                 Binding::Define(name, ann, expr) => {
                     let symbol = self.binder(name, scope, d)?;
@@ -77,9 +81,26 @@ impl Checker<'_> {
                         .as_ref()
                         .map(|a| self.type_of(a, scope, d).map(|(t, _)| t))
                         .transpose()?;
-                    let item = initializer(self, scope, expr, ty, symbol.as_ref())?;
+                    let item = if registering
+                        && name.is_some()
+                        && let Form::Lambda(params, _, body) = &expr.kind
+                        && let [(Some(param), _)] = params.as_slice()
+                    {
+                        let outer = scope.usage.take();
+                        let candidate = ownership::Body::record(scope, param, body);
+                        let item = initializer(self, scope, expr, ty, symbol.as_ref());
+                        scope.usage = outer;
+                        let item = item?;
+                        bodies.insert(item.value, candidate);
+                        item
+                    } else {
+                        initializer(self, scope, expr, ty, symbol.as_ref())?
+                    };
                     if let (Some(key), Some(name)) = (symbol, name) {
                         define(scope, &mut defined, &key, item, &name.span)?;
+                        if let Some(trace) = &mut scope.usage {
+                            trace.bind(&key, name);
+                        }
                     }
                 }
                 Binding::Destructure(key, names, expr) => {

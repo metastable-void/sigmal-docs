@@ -1,3 +1,4 @@
+&{ List; Option; Nat; Bool; } = .std.core;
 Access = #@{} { Shared; Exclusive; };
 Extent = #@{} { Whole; Bytes(start : Nat)(length : Nat); };
 Use = #@{} { Static; Copy; Borrow(access : Access)(extent : Extent); Move; };
@@ -27,3 +28,40 @@ Contract = \ (u : Nat) (A : $ { u }) (f : A) -> $ { 0 } = #@{} {
     Publish(uses : List Use)(success : Outcome)(failure : Outcome)
            (callbacks : Entries Role.Callbacks);
 };
+
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+view : Outcome = &{
+    retains = List.Cons Loan
+        &{ from = 0; access = Access.Shared; until = Until.Release;
+           narrowed = Option.None Extent; }
+        (List.Nil Loan);
+    keeps = List.Nil Nat;
+};
+read = Use.Borrow Access.Shared Extent.Whole;
+transfer = \ (H : $ { 0 }) (f : H -> H) -> Contract 0 (H -> H) f =
+    Contract.Publish 0 (H -> H) f (List.Cons Use Use.Move (List.Nil Use))
+        done done Entries.NoCallbacks;
+inspect = \ (H : $ { 0 }) (T : $ { 0 }) (f : H -> T) -> Contract 0 (H -> T) f =
+    Contract.Publish 0 (H -> T) f (List.Cons Use read (List.Nil Use))
+        done done Entries.NoCallbacks;
+share = \ (H : $ { 0 }) (f : H -> H) -> Contract 0 (H -> H) f =
+    Contract.Publish 0 (H -> H) f (List.Cons Use read (List.Nil Use))
+        view done Entries.NoCallbacks;
+
+&{
+    Access = Access;
+    Extent = Extent;
+    Use = Use;
+    Until = Until;
+    Loan = Loan;
+    Outcome = Outcome;
+    Retains = Retains;
+    Callback = Callback;
+    Supplied = Supplied;
+    Role = Role;
+    Entries = Entries;
+    Contract = Contract;
+    transfer = transfer;
+    inspect = inspect;
+    share = share;
+}

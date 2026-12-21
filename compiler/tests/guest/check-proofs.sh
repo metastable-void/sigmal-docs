@@ -19,6 +19,13 @@ reject() {
     grep -Fq "$message" "$work/err" || { cat "$work/err" >&2; exit 1; }
 }
 
+handles=$examples/handles.sigmal
+client=$examples/forward-handle.sigmal
+sh compiler/run-guest.sh ir forward 1 "$kernel" --unit "handles=$handles" < "$client" > "$work/ir"
+grep -Fq 'ret i32 %arg0' "$work/ir"
+sed 's/pass moved/pass h/' "$client" > "$work/moved"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/moved"
+
 identity_claim=$examples/identity-claim.sigmal
 theorem=$examples/closed-identity.sigmal
 printf '.claim' > "$work/request"
