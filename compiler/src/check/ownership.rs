@@ -147,11 +147,6 @@ impl Trace {
         self.note(body.span.start, Fact::Definition(marker));
     }
 
-    pub(super) fn pattern(&mut self, symbol: &Symbol, key: &Key, ty: Id) {
-        self.bind(symbol, key);
-        self.note(key.span.start, Fact::Field(ty));
-    }
-
     pub(super) fn selected(&self, hole: &Range<usize>, registration: &Range<usize>) {
         self.note(hole.start, Fact::Holder(Slot::Local(registration.start)));
     }
@@ -202,6 +197,19 @@ impl Trace {
                 );
             }
             _ => {}
+        }
+    }
+}
+
+impl Env {
+    pub(super) fn trace_pattern(&mut self, binders: &[Option<Key>], names: Vec<Option<Symbol>>) {
+        if let Some(trace) = &mut self.usage {
+            for (key, name) in binders.iter().zip(names) {
+                if let (Some(key), Some(name)) = (key, name) {
+                    trace.bind(&name, key);
+                    trace.note(key.span.start, Fact::Field(self.names[&name].ty));
+                }
+            }
         }
     }
 }
@@ -344,6 +352,8 @@ enum Grant {
     Scalar,
     Callable(Box<Applied>),
     Parts(Box<RecordGrants>),
+    Alias(Slot, Vec<Selector>),
+    Wrapper,
     Successor,
     Moved,
     Never,
@@ -538,6 +548,7 @@ impl Grant {
             View(origins) | Unique(origins) => origins.len(),
             Callable(call) => call.loans.len() + call.exclusive.len() + call.result.copy_cost(),
             Parts(row) => row.cost,
+            Alias(_, path) => path.len(),
             _ => 0,
         }
     }
@@ -944,6 +955,21 @@ impl<'a> Usage<'a> {
             match self.eval(head, Demand::Invoke, d)? {
                 Never => return Ok(Never),
                 Callable(prefix) => prefix,
+                Wrapper => {
+                    let [(_, row)] = args.as_slice() else {
+                        return Err(Diagnostic::new(
+                            e.span.clone(),
+                            "expected one record payload",
+                        ));
+                    };
+                    return match self.eval(row, Demand::Value, d)? {
+                        value @ (Parts(_) | Never) => Ok(value),
+                        _ => Err(Diagnostic::unsupported(
+                            "wrapping needs a record with checked fields",
+                        )
+                        .at(&row.span)),
+                    };
+                }
                 Successor => {
                     let [(_, n)] = args.as_slice() else {
                         return Err(Diagnostic::new(e.span.clone(), "expected one predecessor"));
@@ -1082,6 +1108,72 @@ impl<'a> Usage<'a> {
         Ok(())
     }
 
+    // Wrap exposes a row at its original place. Copying its grants here
+    // would let the caller move the same field through two different names.
+    fn scrutinee(&mut self, e: &Expr, d: usize) -> Result<Grant> {
+        let value = self.receiver(e, d)?;
+        let input = if let Some(slot) = value.slot
+            && let Some(Parts(row)) =
+                value
+                    .path
+                    .iter()
+                    .rev()
+                    .try_fold(&value.grant, |g, (key, _)| {
+                        let Parts(p) = g else { return None };
+                        p.fields.get(key)
+                    })
+            && !row.incomplete
+        {
+            self.slots.insert(slot, value.grant);
+            Alias(slot, value.path)
+        } else if value.slot.is_none() && value.path.is_empty() {
+            value.grant
+        } else {
+            self.project(value, Demand::Shared, &e.span)?
+        };
+        match input {
+            Never | Scalar | View(_) | Parts(_) | Alias(..) => Ok(input),
+            _ => Err(Diagnostic::unsupported(
+                "matching an owned temporary requires a split or cleanup",
+            )
+            .at(&e.span)),
+        }
+    }
+
+    fn bind_pattern(
+        &mut self,
+        binders: &[Option<Key>],
+        input: &Grant,
+        span: &Range<usize>,
+    ) -> Result<()> {
+        if matches!(input, Parts(_) | Alias(..)) {
+            let [payload] = binders else {
+                return Err(Diagnostic::unsupported("expected one record payload").at(span));
+            };
+            if payload.is_none() && input.owns() {
+                return Err(
+                    Diagnostic::unsupported("discarding an owner requires cleanup").at(span),
+                );
+            }
+        }
+        for key in binders.iter().flatten() {
+            let grant = match (self.facts.get(&key.span.start), input) {
+                (Some(Fact::Field(ty)), _) if scalar(*ty) => Scalar,
+                (Some(Fact::Field(_)), View(_) | Parts(_) | Alias(..)) => {
+                    self.kernel.spend(input.copy_cost())?;
+                    input.clone()
+                }
+                _ => {
+                    return Err(
+                        Diagnostic::unsupported("unknown pattern field usage").at(&key.span)
+                    );
+                }
+            };
+            self.bind(Slot::Local(key.span.start), grant)?;
+        }
+        Ok(())
+    }
+
     fn branches(
         &mut self,
         subject: &Expr,
@@ -1089,16 +1181,9 @@ impl<'a> Usage<'a> {
         demand: Demand,
         d: usize,
     ) -> Result<Grant> {
-        let input = self.eval(subject, Demand::Shared, d)?;
-        match input {
-            Never => return Ok(Never),
-            Scalar | View(_) => {}
-            _ => {
-                return Err(Diagnostic::unsupported(
-                    "matching an owned temporary requires a split or cleanup",
-                )
-                .at(&subject.span));
-            }
+        let input = self.scrutinee(subject, d)?;
+        if input == Never {
+            return Ok(Never);
         }
 
         // Coverage has already proved every omitted constructor impossible.
@@ -1117,29 +1202,19 @@ impl<'a> Usage<'a> {
                 captures: self.captures.take(),
                 kernel: self.kernel,
             };
-            for key in arm.binders.iter().flatten() {
-                let grant = match (self.facts.get(&key.span.start), &input) {
-                    (Some(Fact::Field(ty)), _) if scalar(*ty) => Scalar,
-                    (Some(Fact::Field(_)), View(origins)) => {
-                        path.kernel.spend(origins.len())?;
-                        path.borrowed.shared.extend(origins);
-                        input.clone()
-                    }
-                    _ => {
-                        return Err(
-                            Diagnostic::unsupported("unknown pattern field usage").at(&key.span)
-                        );
-                    }
-                };
-                path.slots.insert(Slot::Local(key.span.start), grant);
-            }
+            path.bind_pattern(&arm.binders, &input, &arm.key.span)?;
             let value = path.eval(&arm.body, demand, d)?;
             self.captures = path.captures.take();
             if value == Never {
                 continue;
             }
             for key in arm.binders.iter().flatten() {
-                path.slots.remove(&Slot::Local(key.span.start));
+                path.end_local(
+                    Slot::Local(key.span.start),
+                    &key.span,
+                    &value,
+                    &arm.body.span,
+                )?;
             }
             let Some((slots, result)) = &mut joined else {
                 joined = Some((path.slots, value));
@@ -1314,7 +1389,13 @@ impl<'a> Usage<'a> {
             path.push((self.facts.label(key)?, *ty));
             expr = base;
         }
-        let slot = self.holder(expr);
+        let mut slot = self.holder(expr);
+        if let Some(Alias(root, prefix)) = slot.and_then(|s| self.slots.get(&s)) {
+            self.kernel.spend(prefix.len())?;
+            path.extend_from_slice(prefix);
+            self.kernel.step(path.len())?;
+            slot = Some(*root);
+        }
         let grant = if let Some(slot) = slot {
             self.slots
                 .remove(&slot)
@@ -1337,16 +1418,51 @@ impl<'a> Usage<'a> {
         Ok(())
     }
 
-    fn projection(&mut self, e: &Expr, demand: Demand, d: usize) -> Result<Grant> {
-        let mut value = self.receiver(e, d)?;
-        let result = self.read(&mut value.grant, &value.path, value.slot, demand, &e.span)?;
-        self.finish_receiver(value, &e.span)?;
+    fn project(
+        &mut self,
+        mut value: Receiver,
+        demand: Demand,
+        span: &Range<usize>,
+    ) -> Result<Grant> {
+        let result = self.read(&mut value.grant, &value.path, value.slot, demand, span)?;
+        self.finish_receiver(value, span)?;
         Ok(result)
+    }
+
+    fn projection(&mut self, e: &Expr, demand: Demand, d: usize) -> Result<Grant> {
+        let value = self.receiver(e, d)?;
+        self.project(value, demand, &e.span)
     }
 
     fn bind(&mut self, slot: Slot, grant: Grant) -> Result<()> {
         self.borrowed.reserve(&grant, Some(slot), self.kernel)?;
         self.slots.insert(slot, grant);
+        Ok(())
+    }
+
+    fn end_local(
+        &mut self,
+        slot: Slot,
+        span: &Range<usize>,
+        result: &Grant,
+        at: &Range<usize>,
+    ) -> Result<()> {
+        if let Some(grant) = self.slots.remove(&slot)
+            && grant.owns()
+        {
+            if grant.owners().any(|i| {
+                result.shared().is_some_and(|s| s.contains(&i))
+                    || result.exclusive().is_some_and(|s| s.contains(&i))
+            }) {
+                return Err(Diagnostic::new(
+                    at.clone(),
+                    "borrow escapes its local owner",
+                ));
+            }
+            return Err(
+                Diagnostic::unsupported("leaving an owner behind requires cleanup").at(span),
+            );
+        }
         Ok(())
     }
 
@@ -1399,11 +1515,16 @@ impl<'a> Usage<'a> {
                     self.finish_receiver(value, &expr.span)?;
                     continue;
                 }
-                Binding::Destructure(key, ..) => {
-                    return Err(Diagnostic::unsupported(
-                        "consuming constructor binding needs a usage contract",
-                    )
-                    .at(&key.span));
+                Binding::Destructure(key, binders, expr) => {
+                    let input = self.scrutinee(expr, d)?;
+                    if input == Never {
+                        return Ok(Never);
+                    }
+                    self.bind_pattern(binders, &input, &key.span)?;
+                    for k in binders.iter().flatten() {
+                        locals.push((Slot::Local(k.span.start), &k.span));
+                    }
+                    continue;
                 }
             };
             let grant = self.eval(expr, Demand::Value, d)?;
@@ -1428,22 +1549,7 @@ impl<'a> Usage<'a> {
             return Ok(Never);
         }
         for (slot, span) in locals {
-            if let Some(grant) = self.slots.remove(&slot)
-                && grant.owns()
-            {
-                if grant.owners().any(|i| {
-                    result.shared().is_some_and(|s| s.contains(&i))
-                        || result.exclusive().is_some_and(|s| s.contains(&i))
-                }) {
-                    return Err(Diagnostic::new(
-                        tail.map_or_else(|| span.clone(), |expr| expr.span.clone()),
-                        "borrow escapes its local owner",
-                    ));
-                }
-                return Err(
-                    Diagnostic::unsupported("leaving an owner behind requires cleanup").at(span),
-                );
-            }
+            self.end_local(slot, span, &result, tail.map_or(span, |expr| &expr.span))?;
         }
         self.borrowed = before;
         Ok(result)
@@ -1474,6 +1580,16 @@ impl<'a> Usage<'a> {
                         }
                         Node::Lam { .. } => {
                             Err(error("function has no checked ownership contract"))
+                        }
+                        Node::App(..) => {
+                            if let Some((ctor, [_, row])) = self.kernel.split_args(*id)
+                                && let Node::Constructor(family, 0) = *self.kernel.get(ctor)
+                                && nominal::wrapper_level(self.kernel, family, row)?.is_some()
+                            {
+                                Ok(Wrapper)
+                            } else {
+                                Err(unsupported())
+                            }
                         }
                         _ => Err(unsupported()),
                     },

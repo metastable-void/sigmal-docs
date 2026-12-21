@@ -102,16 +102,17 @@ impl Checker<'_> {
                         }
                     }
                 }
-                Binding::Destructure(key, names, expr) => {
+                Binding::Destructure(key, binders, expr) => {
                     let input = self.term(expr, scope, None, d)?;
                     let family = self.instance(input).map_err(|err| err.at(&expr.span))?;
                     let name = self.key(key, scope, d)?;
                     let def = self.kernel.family(family.head)?;
                     let index = def.index(&name).map_err(|err| err.at(&key.span))?;
                     let coverage = self.coverage(&family, expr, cases::Patterns::Binding(index))?;
-                    let names = self.pattern_names(names, scope, d)?;
+                    let names = self.pattern_names(binders, scope, d)?;
                     let pattern =
                         coverage.bind(self.kernel, index, &names, scope, &mut defined, expr)?;
+                    scope.trace_pattern(binders, names);
                     self.refine_arm(&family, &pattern, scope, &mut [])?;
                     pending.push((family, coverage, pattern));
                 }

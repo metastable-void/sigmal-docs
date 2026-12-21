@@ -67,6 +67,14 @@ sed 's/pack a b/pack b a/' "$forward" > "$work/swapped"
 reject 'promised ownership' check "$kernel" --unit "handles=$handles" \
     --unit "pairs=$pairs" < "$work/swapped"
 
+unpack=$examples/unpack-handles.sigmal
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "pairs=$pairs" --unit "forward=$unpack" < "$work/pair-owner" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/p\.right/p.left/' "$unpack" > "$work/alias"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" \
+    --unit "pairs=$pairs" < "$work/alias"
+
 access=$examples/exclusive-borrow.sigmal
 reborrow=$examples/reborrow-handle.sigmal
 sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \

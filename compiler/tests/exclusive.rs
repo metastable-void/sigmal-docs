@@ -205,3 +205,34 @@ fn overlapping_arguments_conflict_in_either_order() {
         }
     }
 }
+
+#[test]
+fn a_wrapper_alias_keeps_the_same_exclusive_holder() {
+    for body in [
+        "^ (pack a b) { Wrap(r) => .access.lend r.left; }",
+        "Wrap(r) = pack a b; .access.lend r.left",
+    ] {
+        let err = pair(CHOOSE, body).unwrap_err();
+        assert!(
+            err.message.contains("escapes its local owner"),
+            "{body}: {err}"
+        );
+    }
+    let start = "p = Pair.Wrap (&{ left = .access.lend a; right = .access.lend b; }); Wrap(r) = p;";
+    for body in [
+        "v = .access.lend r.left; .handles.tag p.right",
+        "read = .access.sample p.left; read (.handles.tag r.right)",
+        "n = { v = .access.lend p.left; .handles.tag v }; .access.sample r.left n",
+    ] {
+        pair(CHOOSE, &format!("{start} {body}")).unwrap_or_else(|err| panic!("{body}: {err}"));
+    }
+    for body in [
+        "v = .access.lend r.left; .handles.tag p.left",
+        "v = .access.lend p.left; .handles.tag r.left",
+        "read = .access.sample r.left; read (.handles.tag p.left)",
+        ".access.sample p.left (.handles.tag r.left)",
+    ] {
+        let err = pair(CHOOSE, &format!("{start} {body}")).unwrap_err();
+        assert!(err.message.contains("exclusive"), "{body}: {err}");
+    }
+}

@@ -1529,3 +1529,157 @@ fn a_partial_can_hold_several_owners_through_the_last_argument() {
         assert!(err.message.contains("moved"), "{stale}: {err}");
     }
 }
+
+#[test]
+fn constructor_bindings_keep_the_same_loans_as_a_single_arm() {
+    for body in [
+        "unit() = u; h",
+        "n = { Wrap(r) = h; r.number }; pass h",
+        "Wrap(_) = h; pass h",
+        "n = { Wrap(r) = lend h; r.number }; pass h",
+        "n = { Wrap(h) = h; h.number }; pass h",
+        "n = { @{ .std.core.TextSym \"Wrap\" }(r) = h; r.number }; h",
+    ] {
+        transfer(body).unwrap_or_else(|err| panic!("{body}: {err}"));
+    }
+    for (body, reason) in [
+        ("Wrap(r) = h; pass h", "live shared view"),
+        ("m = h; Wrap(_) = h; m", "moved"),
+        ("Wrap(x) = pass h; pass h", "owned temporary"),
+        ("v = lend h; Wrap(_) = v; pass h", "live shared view"),
+        ("Wrap(r) = h; H.Wrap r", "record"),
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains(reason), "{body}: {err}");
+    }
+    assert!(transfer("S(_) = 1; h").is_err());
+}
+
+#[test]
+fn a_wrapper_pattern_uses_the_original_field_grants() {
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("pairs", PACK.as_bytes()).unwrap();
+    c.add_unit(
+        "forward",
+        include_bytes!("../../book/src/examples/unpack-handles.sigmal"),
+    )
+    .unwrap();
+    let entry = "p = .forward (&{ number = 42; }) (&{ number = 7; }); .handles.tag p.left";
+    for (key, n) in [("left", 42), ("right", 7)] {
+        let item = c.check(entry.replace("left", key).as_bytes()).unwrap();
+        assert!(
+            item.llvm_ir("answer", 0)
+                .unwrap()
+                .contains(&format!("ret i32 {n}"))
+        );
+    }
+    for body in [
+        "Wrap(r) = pack a b; pack r.left r.right",
+        "p = pack a b; Wrap(r) = (p); pack r.left p.right",
+        "p = pack a b; Wrap(r) = { p }; Pair.Wrap r",
+        "p = pack a b; Wrap(r) = ^ 0 { Zero => p; S(_) => p; }; Pair.Wrap r",
+        "q = &{ only = pack a b; }; { q }.only",
+        "^ (pack a b) { Wrap(r) => Pair.Wrap r; }",
+        "p = pack a b; x = ^ p { Wrap(r) => r.left; }; pack x p.right",
+        "p = pack a b; Wrap(r) = p; &{ left; } = r; pack left p.right",
+        "p = pack a b; Wrap(r) = p; Wrap(t) = p; pack r.left t.right",
+        "p = pack a b; { Wrap(p) = p; Pair.Wrap p }",
+        "p = pack a b; Wrap(r) = p; _ (H) = r.right; pack p.left _",
+        "p = &{ inner = pack a b; }; Wrap(r) = p.inner; pack r.left p.inner.right",
+        "p = pack a b; Wrap(_) = p; p",
+        "p = pack a b; Wrap(r) = p; { p = 7; pack r.left r.right }",
+        "p = pack a b; Wrap(r) = p; Pair.Wrap r",
+        "p = pack a b; Wrap(r) = p; &{ left = x; } = r; pack x p.right",
+        "p = pack a b; Wrap(r) = p; n = .handles.tag r.left; pack p.left r.right",
+        "wrap = Pair.Wrap; wrap (&{ left = a; right = b; })",
+        r"p = pack a b; Wrap(r) = p; f = \ (_ : Unit) -> H = r.left; pack (f unit) p.right",
+        "p = pack a b; x = ^ 0 { Zero => { Wrap(r) = p; r.left }; S(_) => p.left; }; pack x p.right",
+    ] {
+        with_pair(body).unwrap_or_else(|err| panic!("{body}: {err}"));
+    }
+}
+
+#[test]
+fn wrapping_or_matching_cannot_copy_discard_or_reorder_owners() {
+    for (body, reason) in [
+        ("p = pack a b; Wrap(r) = p; pack r.left p.left", "moved"),
+        ("p = pack a b; Wrap(r) = p; pack p.right r.right", "moved"),
+        (
+            "p = pack a b; x = ^ p { Wrap(r) => r.left; }; pack p.left x",
+            "moved",
+        ),
+        ("p = pack a b; Wrap(r) = p; x = r.left; p", "moved"),
+        ("p = pack a b; Wrap(r) = p; x = p; Pair.Wrap r", "moved"),
+        ("p = pack a b; Wrap(r) = { p }; x = p; Pair.Wrap r", "moved"),
+        (
+            "p = pack a b; Wrap(r) = ^ 0 { Zero => p; S(_) => p; }; x = p; Pair.Wrap r",
+            "moved",
+        ),
+        ("q = &{ only = pack a b; }; x = { q }.only; q.only", "moved"),
+        (
+            "p = &{ inner = pack a b; }; Wrap(r) = p.inner; x = p; Pair.Wrap r",
+            "moved",
+        ),
+        ("p = pack a b; Wrap(r) = p; q = Pair.Wrap r; p", "moved"),
+        ("Wrap(_) = pack a b; pack a b", "cleanup"),
+        (
+            "p = pack a b; Wrap(r) = p; x = ^ 0 { Zero => r.left; S(_) => r.left; }; pack x p.left",
+            "moved",
+        ),
+        (
+            "p = pack a b; Wrap(r) = p; x = ^ 0 { Zero => r.left; S(_) => r.right; }; pack x p.left",
+            "different owners",
+        ),
+        (
+            "p = pack a b; Wrap(r) = p; &{ left; } = r; pack left p.left",
+            "moved",
+        ),
+        (
+            "x = ^ (pack a b) { Wrap(r) => r.left; }; pack x b",
+            "cleanup",
+        ),
+        ("x = { Wrap(r) = pack a b; r.right }; pack a x", "cleanup"),
+        (
+            "p = pack a b; Wrap(r) = p; pack p.right r.left",
+            "promised ownership",
+        ),
+        ("Pair.Wrap (&{ left = a; right = a; })", "moved"),
+    ] {
+        let err = with_pair(body).unwrap_err();
+        assert!(err.message.contains(reason), "{body}: {err}");
+    }
+}
+
+#[test]
+fn only_checked_independent_fields_can_move_through_a_pattern() {
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("pairs", PACK.as_bytes()).unwrap();
+    let opaque = r"&{ Pair; pack; } = .pairs;
+        &{ Contract; transfer; } = .std.ownership;
+        f = \ (p : Pair) -> Pair = { Wrap(row) = p; pack row.left row.right };
+        _ (Contract 0 (Pair -> Pair) f) = transfer Pair f;
+        f";
+    let err = c.check(opaque.as_bytes()).unwrap_err();
+    assert!(err.message.contains("expected ownership"), "{err}");
+
+    let manual = r#"&{ Sym; TextSym; } = .std.core;
+        RecordBox = \ (b : Sym) (R : $ { 0 }) -> $ { 0 } = #{
+            Wrap : R -> RecordBox b R;
+        };
+        Box = RecordBox (TextSym "Pair") (&{ left : .handles.H; right : .handles.H; });
+        "#;
+    let source = FORWARD_PAIR.replace(
+        "p = pack a b;",
+        "Wrap(row) = Box.Wrap (&{ left = a; right = b; }); p = Pair.Wrap row;",
+    );
+    let checked = format!("{manual}{source}");
+    c.check(checked.as_bytes()).unwrap();
+    let other = checked
+        .replace("(b : Sym)", "(b : .std.core.Nat)")
+        .replace(r#"(TextSym "Pair")"#, "0");
+    let err = c.check(other.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Unsupported, "{err}");
+    assert_eq!(&other[err.span], "Box.Wrap");
+}
