@@ -228,9 +228,10 @@ fn a_recursive_call_checks_its_own_contract_before_the_answer_reduces() {
     client(HANDLES, &wrapper).unwrap();
     let check = |call: &str| client(HANDLES, &src.replace("keep tail (pass h)", call));
     check("{ _ (H) = h; keep tail _ }").unwrap();
+    check("{ next = keep tail; next h }").unwrap();
     for (call, reason) in [
         ("{ m = keep tail h; pass h }", "moved handle"),
-        ("{ next = keep tail; next h }", "fully applied"),
+        ("{ next = keep tail; m = next h; next h }", "moved handle"),
         ("{ f = keep; f tail h }", "recursive call needs"),
         ("keep xs h", "select a child"),
     ] {
@@ -612,6 +613,12 @@ fn an_earlier_argument_is_still_in_use_while_checking_the_next_one() {
     c.add_unit("handles", HANDLES.as_bytes()).unwrap();
     c.add_unit("choose", CHOOSE.as_bytes()).unwrap();
     c.add_unit("keep", reverse.as_bytes()).unwrap();
+    for call in ["{ f = keep h; f (pass h) }", "({ keep h }) (pass h)"] {
+        let err = c
+            .check(source.replace("keep h h", call).as_bytes())
+            .unwrap_err();
+        assert!(err.message.contains("live shared view"), "{call}: {err}");
+    }
     let src = source.replace("keep h h", "keep h (pass h)");
     for arg in ["pass h", "^ 0 { Zero => pass h; S(_) => h; }"] {
         let err = c
@@ -696,6 +703,181 @@ fn a_copied_word_can_precede_a_transfer_without_conveying_a_grant() {
         forward";
     client(HANDLES, with_copy).unwrap();
     let partial = with_copy.replace("keep (tag h) h", "{ f = keep (tag h); f h }");
-    let err = client(HANDLES, &partial).unwrap_err();
-    assert!(err.message.contains("fully applied"), "{err}");
+    client(HANDLES, &partial).unwrap();
+    client(HANDLES, &partial.replace("f h }", "a = f h; f a }")).unwrap();
+}
+
+const SAVE: &str = include_str!("../../book/src/examples/save-handle.sigmal");
+const SAVED_OWNER: &str = include_str!("../../book/src/examples/saved-owner.sigmal");
+
+fn with_saved(producer: &str, client: &str) -> Result<sigmal::Checked, Diagnostic> {
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes())?;
+    c.add_unit("saved", producer.as_bytes())?;
+    c.add_unit("other", SAVE.as_bytes())?;
+    c.add_unit("choose", CHOOSE.as_bytes())?;
+    c.add_unit("forward", client.as_bytes())?;
+    c.check(b".handles.tag (.forward (&{ number = 42; }))")
+}
+
+fn saved(body: &str) -> Result<sigmal::Checked, Diagnostic> {
+    let (start, rest) = SAVED_OWNER.split_once("token = tag h;").unwrap();
+    let (_, end) = rest.split_once("next token").unwrap();
+    with_saved(SAVE, &format!("{start}{body}{end}"))
+}
+
+#[test]
+fn a_partial_application_holds_the_owner_until_called_or_moved() {
+    let ok = with_saved(SAVE, SAVED_OWNER).unwrap();
+    assert!(ok.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
+    for body in [
+        "t = tag h; saved h t",
+        "wait = { local = h; saved local }; wait 7",
+        "wait = ^ 0 { Zero => saved h; S(_) => saved (.handles.pass h); }; wait 7",
+        "_ (H) = h; wait = saved _; wait 7",
+    ] {
+        saved(body).unwrap();
+    }
+    for body in [
+        "(saved h) (tag h)",
+        "wait = saved h; wait (tag h)",
+        "wait = saved h; x = wait 1; wait 2",
+        "wait = saved h; next = wait; wait 1",
+        "wait = saved h; wait (tag (wait 1))",
+        "_ (H) = h; wait = saved _; wait (tag _)",
+    ] {
+        let err = saved(body).unwrap_err();
+        assert!(err.message.contains("moved"), "{body}: {err}");
+    }
+    for body in [
+        "_ = saved h; h",
+        "wait = saved h; _ = wait; h",
+        "n = { wait = saved h; 0 }; h",
+    ] {
+        let err = saved(body).unwrap_err();
+        assert!(err.message.contains("cleanup"), "{body}: {err}");
+    }
+}
+
+#[test]
+fn a_match_can_preserve_the_usage_common_to_two_checked_functions() {
+    for (choice, call) in [
+        ("^ 0 { Zero => saved h; S(_) => .other h; }", "f 7"),
+        ("^ 0 { Zero => saved; S(_) => .other; }", "f h 7"),
+    ] {
+        saved(&format!("f = {choice}; {call}")).unwrap();
+        let err = saved(&format!("f = {choice}; x = {call}; {call}")).unwrap_err();
+        assert!(err.message.contains("moved handle"), "{err}");
+    }
+    let err = transfer("f = ^ 0 { Zero => pass; S(_) => lend; }; f h").unwrap_err();
+    assert!(err.message.contains("incompatible grants"), "{err}");
+
+    let first = CHOOSE
+        .replace(
+            "(List.Cons Loan (view 1) (List.Nil Loan))",
+            "(List.Nil Loan)",
+        )
+        .replace("False => b;", "False => a;");
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("first", first.as_bytes()).unwrap();
+    c.add_unit("choose", CHOOSE.as_bytes()).unwrap();
+    c.add_unit("other", CHOOSE.as_bytes()).unwrap();
+    let pick = "p = ^ 0 { Zero => .choose b; S(_) => .other a; };";
+    for expr in [
+        format!("{pick} v = .choose b b Bool.True;"),
+        format!("v = {{ {pick} p b Bool.True }};"),
+    ] {
+        let err = c
+            .check(KEEP.replace("v = .choose b b Bool.True;", &expr).as_bytes())
+            .unwrap_err();
+        assert!(err.message.contains("live shared view"), "{expr}: {err}");
+    }
+    let src = KEEP.replace(
+        "v = .choose b b Bool.True;",
+        "p = ^ 0 { Zero => .first b; S(_) => .choose b; }; v = p a Bool.True;",
+    );
+    let err = c.check(src.as_bytes()).unwrap_err();
+    assert!(err.message.contains("incompatible grants"), "{err}");
+}
+
+#[test]
+fn a_partial_can_hold_an_owner_and_a_shared_view_together() {
+    let mixed = SAVE
+        .replace("(_ : Tag)", "(_ : H) (_ : Tag)")
+        .replace("H -> Tag -> H", "H -> H -> Tag -> H")
+        .replace(
+            "Use.Copy (List.Nil Use)",
+            "(Use.Borrow (.std.ownership.Access.Shared) (.std.ownership.Extent.Whole)) (List.Cons Use Use.Copy (List.Nil Use))",
+        );
+    let run = |body: &str| {
+        let (start, _) = KEEP.split_once("v = .choose").unwrap();
+        let (_, end) = KEEP.split_once("moved\n").unwrap();
+        pair(&mixed, &format!("{start}{body}{end}"))
+    };
+    run("f = .choose a b; f 7").unwrap();
+    let stale = run("f = .choose a b; x = f 7; f 8").unwrap_err();
+    assert!(stale.message.contains("moved handle"), "{stale}");
+}
+
+#[test]
+fn extending_a_partial_transfers_its_captures() {
+    let producer = SAVE
+        .replace("(_ : Tag)", "(_ : Tag) (_ : Tag)")
+        .replace("H -> Tag -> H", "H -> Tag -> Tag -> H")
+        .replace(
+            "Use.Copy (List.Nil Use)",
+            "Use.Copy (List.Cons Use Use.Copy (List.Nil Use))",
+        );
+    let client = SAVED_OWNER.replace("next = wait;", "next = wait 7;");
+    with_saved(&producer, &client).unwrap();
+    let stale = client.replace("next token", "wait 8 token");
+    let err = with_saved(&producer, &stale).unwrap_err();
+    assert!(err.message.contains("moved"), "{err}");
+    let nested = SAVE.replace("(_ : Tag)", r"-> Tag -> H = \ (_ : Tag)");
+    with_saved(&nested, SAVED_OWNER).unwrap();
+    let computed = nested.replace(
+        r"\ (_ : Tag) -> H = owner;",
+        r"{ m = .handles.pass owner; \ (_ : Tag) -> H = m };",
+    );
+    let err = with_saved(&computed, SAVED_OWNER).unwrap_err();
+    assert!(
+        err.message.contains("one use per function parameter"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_reusable_partial_keeps_the_borrow_through_its_block() {
+    saved("n = { f = .choose h; g = f h; a = tag (g (.std.core.Bool.True)); tag (g (.std.core.Bool.False)) }; h").unwrap();
+    saved("_ = .choose h; h").unwrap();
+    for body in [
+        "p = .choose h; h",
+        "p = { q = .choose h; q h }; h",
+        "v = { p = .choose h; p h (.std.core.Bool.True) }; h",
+    ] {
+        let err = saved(body).unwrap_err();
+        assert!(err.message.contains("live shared view"), "{body}: {err}");
+    }
+    let err = saved("p = { local = h; .choose local }; h").unwrap_err();
+    assert!(err.message.contains("escapes its local owner"), "{err}");
+}
+
+#[test]
+fn partials_keep_possible_sources_separate_from_call_only_borrows() {
+    let first = CHOOSE
+        .replace(
+            "(List.Cons Loan (view 1) (List.Nil Loan))",
+            "(List.Nil Loan)",
+        )
+        .replace("False => b;", "False => a;");
+    let caller = |expr: &str| KEEP.replace(".choose b b Bool.True", expr);
+    let nested = caller("{ p = .choose b a; p Bool.True }");
+    pair(&first, &nested).unwrap();
+    let err = pair(CHOOSE, &nested).unwrap_err();
+    assert!(err.message.contains("live shared view"), "{err}");
+    let joined = caller("{ p = ^ 0 { Zero => .choose b; S(_) => .choose a; }; p b Bool.True }");
+    let err = pair(&first, &joined).unwrap_err();
+    assert!(err.message.contains("live shared view"), "{err}");
+    pair(&first, &joined.replace(".choose a", ".choose b")).unwrap();
 }

@@ -120,9 +120,46 @@ The checker rejects `pass a`. With `Bool.True` this implementation returns a vie
 
 For a call with several arguments, the prototype checks the function and then each argument from left to right. A move takes effect at that argument. A borrow stays live through all later arguments, even if the result retains no loan.
 
-A checked function can accept copied scalars, whole shared borrows and at most one owner. Each parameter has one entry in `uses`. A function that takes an owner must return it. Otherwise it can return a copied scalar or a shared view of the declared inputs. The prototype requires a complete application, independent parameter types, and loans that end on release. It rejects partial applications inside checked bodies, callback invocation and contracts with outstanding obligations on failure.
+A checked function can accept copied scalars, whole shared borrows and at most one owner. Each parameter has one entry in `uses`. A function that takes an owner must return it. Otherwise it can return a copied scalar or a shared view of the declared inputs. The prototype requires independent parameter types and loans that end on release. It checks arguments as the caller supplies them. Callback invocation and contracts with outstanding obligations on failure remain unsupported.
 
 The contract determines which permissions travel with a value. For example, a handle can have type `U32`. A caller can pass `3` to a `Copy` parameter, but lending a handle requires a live grant even when its number is `3`. Returning the borrowed handle keeps a loan alive. Likewise, a function can transfer a handle of type `U32 -> U32` without permission to call it.
+
+### Passing a handle before the last argument
+
+The [producer](../examples/save-handle.sigmal) declares two uses. The first argument transfers a handle. The second supplies a copyable tag. The contract applies even when the body ignores the tag.
+
+```sigmal
+{{#include ../examples/save-handle.sigmal}}
+```
+
+The [client](../examples/saved-owner.sigmal) reads the tag before it gives the handle to `saved`. The partial application `saved h` owns the handle immediately. The next binding moves the function from `wait` to `next`. Calling `next` transfers the handle to the result.
+
+```sigmal
+{{#include ../examples/saved-owner.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+printf '%s\n' '.handles.tag (.forward (&{ number = 42; }))' |
+    target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+        --unit "saved=$ex/save-handle.sigmal" --unit "forward=$ex/saved-owner.sigmal"
+```
+
+The compiled function returns `42`. Change the final call to use the old name.
+
+```sh
+sed 's/next token/wait token/' "$ex/saved-owner.sigmal" |
+    target/release/sigmalc check --unit "handles=$ex/handles.sigmal" \
+        --unit "saved=$ex/save-handle.sigmal"
+```
+
+The checker reports `use of a moved handle` at `wait`. The same rule explains why `(saved h) (tag h)` fails. By the time the checker reaches `tag h`, the [first application](owned-fields.md#passing-an-owned-argument-before-the-last-call) has already moved `h`.
+
+A partial application that holds only shared borrows and copies can run more than once. Binding it to a name keeps its borrows live through the block. For example, with the [chooser](#checking-a-view-with-two-possible-sources) above, `pick = .choose a b;` keeps both handles borrowed. The caller can use `pick Bool.True` and `pick Bool.False`. Any view that leaves the block keeps its own loans.
+
+Suppose another unit exports `other` with the same parameter uses and result grant as `saved`. The caller can write `wait = ^ n { Zero => saved h; S(_) => other h; };` for a natural number `n`. Either choice puts the same owner in `wait`. If one arm only borrowed `h`, the caller could no longer rely on that transfer.
+
+The prototype checks one contract across consecutive parameters, including [directly nested lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A computation between lambdas or a function that returns a new closure needs a separate capture contract. If a block ends while a local function still owns a handle, the prototype rejects the program because it cannot yet arrange cleanup.
 
 ### Transferring a handle through a match
 
@@ -4609,7 +4646,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

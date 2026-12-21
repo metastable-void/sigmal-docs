@@ -34,6 +34,15 @@ grep -Fq 'ret i32 42' "$work/ir"
 sed 's/^    moved$/    later = tag _; moved/' "$defaults" > "$work/moved"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/moved"
 
+saved=$examples/save-handle.sigmal
+owner=$examples/saved-owner.sigmal
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "saved=$saved" --unit "forward=$owner" < "$work/owned" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/next token/wait token/' "$owner" > "$work/stale-call"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" \
+    --unit "saved=$saved" < "$work/stale-call"
+
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal
 printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"

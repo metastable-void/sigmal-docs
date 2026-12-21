@@ -1,0 +1,12 @@
+&{ Contract; transfer; } = .std.ownership;
+&{ H; tag; } = .handles;
+saved = .saved;
+
+forward = \ (h : H) -> H = {
+    token = tag h;
+    wait = saved h;
+    next = wait;
+    next token
+};
+_ (Contract 0 (H -> H) forward) = transfer H forward;
+forward
