@@ -342,6 +342,9 @@ impl Checker<'_> {
                 .family(family.head)?
                 .index(&key)
                 .map_err(|err| err.at(&arm.key.span))?;
+            if let Some(trace) = &env.usage {
+                trace.label(&arm.key, &key);
+            }
             if ordered[i].replace(arm).is_some() {
                 return Err(Diagnostic::new(arm.key.span.clone(), "duplicate match arm"));
             }

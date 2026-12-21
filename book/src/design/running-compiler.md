@@ -306,11 +306,42 @@ sed 's/p\.right/p.left/' "$ex/unpack-handles.sigmal" |
         --unit "pairs=$ex/pack-handles.sigmal"
 ```
 
-The checker reports `use of a moved handle` at `p.left`. The first move happened in `pass row.left`. The public constructor `Pair.Wrap` carries the permissions of the record it receives. Wrapping the record cannot restore a spent handle. The compiler recognizes the [same wrapper written out by hand](core/kernel-inductives.md#the-same-wrapper-from-another-compile-unit). Giving an unrelated constructor the name `Wrap` does not give it this behavior.
+The checker reports `use of a moved handle` at `p.left`. The first move happened in `pass row.left`. The public constructor `Pair.Wrap` carries the permissions of the record it receives. Wrapping the record cannot restore a spent handle. The compiler recognizes the [same wrapper written out by hand](core/kernel-inductives.md#the-same-wrapper-from-another-compile-unit). An unrelated constructor named `Wrap` follows the [ordinary enum rules](#moving-handles-through-an-enum).
 
 A [constructor binding](core/syntax.md#destructuring-bindings) uses the same check as a single match arm. For example, `first = ^ p { Wrap(row) => pass row.left; };` also leaves `p.right` available. If you write `Wrap(row) = pack a b;` instead, the temporary pair owns both handles. You must transfer both before the block ends. The compiler cannot yet arrange [cleanup](owned-fields.md#cleanup-after-destructuring) for a leftover handle.
 
 The distinction also matters for `Wrap(row) = { p };`. The block returns the owned pair by value. You can transfer both fields through `row`, but `p` has already moved. Parentheses alone preserve the original place.
+
+### Moving handles through an enum
+
+The [router](../examples/route-handles.sigmal) must return `a` on the left and `b` on the right. Both have type `H`. The constructor tells the consumer which position holds each owner.
+
+```sigmal
+{{#include ../examples/route-handles.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+printf '%s\n' 'p = .forward (.std.core.Bool.True) (&{ number = 42; }) (&{ number = 7; }); .handles.tag p.left' |
+    target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+        --unit "pairs=$ex/pack-handles.sigmal" --unit "forward=$ex/route-handles.sigmal"
+```
+
+Both `True` and `False` give `42`. Constructing `route` moves both handles. Binding `saved` moves the entire value. The match consumes it once and gives the two bindings in each arm their original owners.
+
+Try this change to the second match.
+
+```sh
+sed 's/Reversed(y, x) => pack x y/Reversed(y, x) => pack y x/' "$ex/route-handles.sigmal" |
+    target/release/sigmalc check --unit "handles=$ex/handles.sigmal" \
+        --unit "pairs=$ex/pack-handles.sigmal"
+```
+
+The checker reports `match arms return incompatible grants`. The `Reversed` arm now puts `b` on the left. Changing the first match to build `Direct b a` on one path and `Direct a b` on the other also fails. With the same constructor on both paths, the consumer cannot tell which handle comes first.
+
+The prototype tracks locally built variants, including nested records and enums. You can supply type arguments first, as in `put = Box.Put H;`. Pass all stored fields together. The checker cannot yet transfer owners out of an opaque enum parameter, store a loan in the payload or arrange [cleanup](owned-fields.md#cleanup-after-destructuring) for a leftover owner.
+
+One restriction can affect even a constant expression. Replace the first match with `route = Route.Direct a b;` and keep the second match. The checker still visits the `Reversed` arm. It reports `no tracked payload for this constructor` because it has no source for those bindings. Only [checked coverage evidence](ownership.md#which-constructor-arms-can-reach-a-later-move) can rule out an arm.
 
 ### Transferring a handle through a match
 
@@ -4797,7 +4828,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

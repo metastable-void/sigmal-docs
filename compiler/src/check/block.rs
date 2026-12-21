@@ -108,6 +108,9 @@ impl Checker<'_> {
                     let name = self.key(key, scope, d)?;
                     let def = self.kernel.family(family.head)?;
                     let index = def.index(&name).map_err(|err| err.at(&key.span))?;
+                    if let Some(trace) = &scope.usage {
+                        trace.label(key, &name);
+                    }
                     let coverage = self.coverage(&family, expr, cases::Patterns::Binding(index))?;
                     let names = self.pattern_names(binders, scope, d)?;
                     let pattern =

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod constructors;
 use super::*;
 use alloc::boxed::Box;
+use constructors::{Constructor, Variants};
 use core::{cell::RefCell, ops::Range};
 
 type Origins = alloc::collections::BTreeSet<usize>;
@@ -354,6 +356,8 @@ enum Grant {
     Parts(Box<RecordGrants>),
     Alias(Slot, Vec<Selector>),
     Wrapper,
+    Builder(Constructor),
+    Sum(Box<Variants>),
     Successor,
     Moved,
     Never,
@@ -506,6 +510,7 @@ impl Grant {
         let (one, many) = match held {
             Owner(i) => (Some(*i), None),
             Parts(row) => (None, Some(&row.owners)),
+            Sum(sum) => (None, Some(&sum.owners)),
             _ => (None, None),
         };
         one.into_iter().chain(many.into_iter().flatten().copied())
@@ -543,11 +548,21 @@ impl Grant {
         }
     }
 
+    fn depth(&self) -> usize {
+        match self {
+            Parts(row) => row.depth,
+            Sum(sum) => sum.depth,
+            Callable(call) => 1 + call.result.depth(),
+            _ => 0,
+        }
+    }
+
     fn copy_cost(&self) -> usize {
         match self {
             View(origins) | Unique(origins) => origins.len(),
             Callable(call) => call.loans.len() + call.exclusive.len() + call.result.copy_cost(),
             Parts(row) => row.cost,
+            Sum(sum) => sum.cost,
             Alias(_, path) => path.len(),
             _ => 0,
         }
@@ -903,7 +918,7 @@ impl<'a> Usage<'a> {
             self.slots.remove(&slot);
         }
         match &result {
-            Owner(_) | Scalar => {}
+            Owner(_) | Scalar | Sum(_) => {}
             View(sources) | Unique(sources) => {
                 self.kernel.spend(sources.len())?;
                 if !sources.iter().all(|i| {
@@ -955,6 +970,11 @@ impl<'a> Usage<'a> {
             match self.eval(head, Demand::Invoke, d)? {
                 Never => return Ok(Never),
                 Callable(prefix) => prefix,
+                Builder(ctor) => {
+                    return self
+                        .construct(ctor, &args, d)
+                        .map_err(|err| err.at(&e.span));
+                }
                 Wrapper => {
                     let [(_, row)] = args.as_slice() else {
                         return Err(Diagnostic::new(
@@ -1084,7 +1104,9 @@ impl<'a> Usage<'a> {
                 a.loans.retain(|i| !a.exclusive.contains(i));
                 self.join_result(&mut a.result, b.result, span)?;
             }
+            (Sum(a), Sum(b)) => self.join_variants(a, *b, span)?,
             (Parts(a), Parts(b)) if a.owners == b.owners && a.fields.len() == b.fields.len() => {
+                a.depth = a.depth.max(b.depth);
                 self.kernel.spend(b.fields.len() + b.loans.len())?;
                 a.loans.extend(b.loans);
                 a.exclusive.clear();
@@ -1132,7 +1154,7 @@ impl<'a> Usage<'a> {
             self.project(value, Demand::Shared, &e.span)?
         };
         match input {
-            Never | Scalar | View(_) | Parts(_) | Alias(..) => Ok(input),
+            Never | Scalar | View(_) | Parts(_) | Alias(..) | Sum(_) => Ok(input),
             _ => Err(Diagnostic::unsupported(
                 "matching an owned temporary requires a split or cleanup",
             )
@@ -1140,12 +1162,11 @@ impl<'a> Usage<'a> {
         }
     }
 
-    fn bind_pattern(
-        &mut self,
-        binders: &[Option<Key>],
-        input: &Grant,
-        span: &Range<usize>,
-    ) -> Result<()> {
+    fn bind_pattern(&mut self, binders: &[Option<Key>], input: &Grant, key: &Key) -> Result<()> {
+        if let Sum(sum) = input {
+            return self.unpack(key, binders, sum);
+        }
+        let span = &key.span;
         if matches!(input, Parts(_) | Alias(..)) {
             let [payload] = binders else {
                 return Err(Diagnostic::unsupported("expected one record payload").at(span));
@@ -1202,7 +1223,7 @@ impl<'a> Usage<'a> {
                 captures: self.captures.take(),
                 kernel: self.kernel,
             };
-            path.bind_pattern(&arm.binders, &input, &arm.key.span)?;
+            path.bind_pattern(&arm.binders, &input, &arm.key)?;
             let value = path.eval(&arm.body, demand, d)?;
             self.captures = path.captures.take();
             if value == Never {
@@ -1260,9 +1281,7 @@ impl<'a> Usage<'a> {
                     "record contains a moved field",
                 ));
             }
-            if let Parts(p) = &grant {
-                row.depth = row.depth.max(p.depth);
-            }
+            row.depth = row.depth.max(grant.depth());
             for owner in grant.owners() {
                 self.kernel.spend(1)?;
                 if !row.owners.insert(owner) {
@@ -1520,7 +1539,7 @@ impl<'a> Usage<'a> {
                     if input == Never {
                         return Ok(Never);
                     }
-                    self.bind_pattern(binders, &input, &key.span)?;
+                    self.bind_pattern(binders, &input, key)?;
                     for k in binders.iter().flatten() {
                         locals.push((Slot::Local(k.span.start), &k.span));
                     }
@@ -1578,15 +1597,11 @@ impl<'a> Usage<'a> {
                         Node::Lam { .. } if self.contracts.contains_key(id) => {
                             Ok(Callable(self.named(*id)))
                         }
-                        Node::Lam { .. } => {
-                            Err(error("function has no checked ownership contract"))
-                        }
-                        Node::App(..) => {
-                            if let Some((ctor, [_, row])) = self.kernel.split_args(*id)
-                                && let Node::Constructor(family, 0) = *self.kernel.get(ctor)
-                                && nominal::wrapper_level(self.kernel, family, row)?.is_some()
-                            {
-                                Ok(Wrapper)
+                        Node::Constructor(..) | Node::Lam { .. } | Node::App(..) => {
+                            if let Some(ctor) = self.constructor(*id)? {
+                                Ok(ctor)
+                            } else if matches!(self.kernel.get(*id), Node::Lam { .. }) {
+                                Err(error("function has no checked ownership contract"))
                             } else {
                                 Err(unsupported())
                             }

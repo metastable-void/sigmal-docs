@@ -75,6 +75,17 @@ sed 's/p\.right/p.left/' "$unpack" > "$work/alias"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" \
     --unit "pairs=$pairs" < "$work/alias"
 
+route=$examples/route-handles.sigmal
+for flag in True False; do
+    printf '%s\n' "p = .forward (.std.core.Bool.$flag) (&{ number = 42; }) (&{ number = 7; }); .handles.tag p.left" > "$work/routed"
+    sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+        --unit "pairs=$pairs" --unit "forward=$route" < "$work/routed" > "$work/ir"
+    grep -Fq 'ret i32 42' "$work/ir"
+done
+sed 's/Reversed(y, x) => pack x y/Reversed(y, x) => pack y x/' "$route" > "$work/wrong-order"
+reject 'incompatible grants' check "$kernel" --unit "handles=$handles" \
+    --unit "pairs=$pairs" < "$work/wrong-order"
+
 access=$examples/exclusive-borrow.sigmal
 reborrow=$examples/reborrow-handle.sigmal
 sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \

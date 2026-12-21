@@ -1676,10 +1676,16 @@ fn only_checked_independent_fields_can_move_through_a_pattern() {
     );
     let checked = format!("{manual}{source}");
     c.check(checked.as_bytes()).unwrap();
-    let other = checked
+    let named = checked.replace(
+        "Wrap(row) = Box.Wrap (&{ left = a; right = b; });",
+        "saved = Box.Wrap (&{ left = a; right = b; }); Wrap(_) = saved; Wrap(row) = saved;",
+    );
+    c.check(named.as_bytes()).unwrap();
+    let other = named
         .replace("(b : Sym)", "(b : .std.core.Nat)")
         .replace(r#"(TextSym "Pair")"#, "0");
-    let err = c.check(other.as_bytes()).unwrap_err();
-    assert_eq!(err.kind, ErrorKind::Unsupported, "{err}");
-    assert_eq!(&other[err.span], "Box.Wrap");
+    // This family has an ordinary consuming constructor with the same name.
+    let err = c.check(other.as_bytes()).err().unwrap();
+    assert!(err.message.contains("cleanup"), "{err}");
+    assert_eq!(&other[err.span], "Wrap");
 }

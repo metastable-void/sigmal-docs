@@ -1,0 +1,26 @@
+&{ Bool; List; } = .std.core;
+&{ Contract; Use; Entries; } = .std.ownership;
+&{ H; pass; } = .handles;
+&{ Pair; pack; done; } = .pairs;
+
+Route = #@{} {
+    Direct(first : H)(second : H);
+    Reversed(second : H)(first : H);
+};
+
+forward = \ (flip : Bool) (a : H) (b : H) -> Pair = {
+    route = ^ flip {
+        True => Route.Reversed b (pass a);
+        False => Route.Direct a b;
+    };
+    saved = route;
+    ^ saved {
+        Reversed(y, x) => pack x y;
+        Direct(x, y) => pack x y;
+    }
+};
+
+uses = List.Cons Use Use.Copy (.pairs.uses);
+_ (Contract 0 (Bool -> H -> H -> Pair) forward) =
+    Contract.Publish 0 (Bool -> H -> H -> Pair) forward uses done done Entries.NoCallbacks;
+forward
