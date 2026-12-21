@@ -233,6 +233,31 @@ fn a_local_lookup_keeps_its_own_equations() {
 }
 
 #[test]
+fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
+    let c = Compiler::new();
+    let src = format!(
+        r#"{PRE} tail = bytes.toVec b"{}*";
+        read = \ (b : U8) -> Fin 4096 -> U8 = lookup U8 _ (Vec.Cons U8 4095 b tail);
+        i = ^ .std.core.checkIndex 4096 4095 {{ Ok(j) => j; Err(_) => Fin.First 4095; }};
+        read 17 i"#,
+        "a".repeat(4094)
+    );
+    assert_eq!(c.check(src.as_bytes()).unwrap().as_u8(), Some(42));
+    let shifted = format!(
+        r#"{PRE} xs = bytes.toVec b"{}*";
+        raise = \ (i : Fin 1) (n : Nat) -> Fin (Nat.S n) =
+            ^ n : (\ (m : Nat) -> $ {{ 0 }} = Fin (Nat.S m)) {{
+                Zero => i;
+                S(k) => Fin.Next (Nat.S k) (raise i k);
+            }};
+        read = \ (j : Fin 1) -> U8 = lookup U8 _ xs (raise j 4095);
+        read (Fin.First 0)"#,
+        "a".repeat(4095)
+    );
+    assert_eq!(c.check(shifted.as_bytes()).unwrap().as_u8(), Some(42));
+}
+
+#[test]
 fn a_long_literal_uses_the_existing_budget() {
     let mut c = Compiler::new();
     let literal: String = (0..=255).rev().map(|b| format!("\\x{b:02x}")).collect();
@@ -250,6 +275,41 @@ fn a_long_literal_uses_the_existing_budget() {
         "read = lookup; i = ^ .std.core.checkIndex 4096 4095 { Ok(j) => j; Err(_) => Fin.First 4095; }; read U8 _ xs i",
     );
     assert_eq!(c.check(last.as_bytes()).unwrap().as_u8(), Some(0));
+    for reader in [
+        "lookup U8 _ xs",
+        r"\ (j : Fin 4096) -> U8 = lookup U8 _ xs j",
+    ] {
+        let deferred = last
+            .replace("read = lookup;", &format!("read = {reader};"))
+            .replace("read U8 _ xs i", "read i");
+        assert_eq!(c.check(deferred.as_bytes()).unwrap().as_u8(), Some(0));
+    }
+    let skip = src.replace(
+        "lookup U8 _ xs (Fin.First 4095)",
+        r"read = \ (j : Fin 4095) -> U8 = lookup U8 _ xs (Fin.Next 4095 j);
+          read (Fin.First 4094)",
+    );
+    assert_eq!(c.check(skip.as_bytes()).unwrap().as_u8(), Some(254));
+
+    let same = last.replace(
+        "read = lookup;",
+        r"Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+          read = lookup;
+          f = read U8 _ xs;
+          g = \ (j : Fin 4096) -> U8 = lookup U8 _ xs j;
+          proof : Eq (Fin 4096 -> U8) f g = Eq.Refl (Fin 4096 -> U8) f;",
+    );
+    assert_eq!(c.check(same.as_bytes()).unwrap().as_u8(), Some(0));
+    reject(&c, &same.replace("xs j;", "xs (Fin.First 4095);"));
+    let different = same
+        .replace(
+            "f = read U8 _ xs;",
+            r"f = \ (i : Fin 4096) (_ : Fin 4096) -> U8 = read U8 _ xs i;",
+        )
+        .replace(r"g = \ (j", r"g = \ (_ : Fin 4096) (j")
+        .replace("(Fin 4096 -> U8)", "(Fin 4096 -> Fin 4096 -> U8)");
+    reject(&c, &different);
+
     c.limits.nodes = 16_384;
     let err = c.check(src.as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Limit);

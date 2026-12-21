@@ -113,6 +113,18 @@ impl Kernel {
         }
     }
 
+    pub(super) fn split_args<const N: usize>(&self, mut term: Id) -> Option<(Id, [Id; N])> {
+        let mut args = [0; N];
+        for slot in args.iter_mut().rev() {
+            let Node::App(f, arg) = *self.get(term) else {
+                return None;
+            };
+            *slot = arg;
+            term = f;
+        }
+        Some((term, args))
+    }
+
     pub fn spine(&mut self, mut term: Id) -> Result<(Id, Vec<Id>)> {
         let mut args = Vec::new();
         while let Node::App(f, x) = *self.get(term) {

@@ -121,7 +121,21 @@ impl Checker<'_> {
             let source = self.inputs.provider.take();
             let result = Replay::new(self).package(bytes, wanted);
             self.inputs.provider = source;
-            result
+            let proof = result?;
+            // A replayed function has fresh slots. Recover the shortcut only
+            // after checking the complete package and comparing both judgments.
+            if let Role::Unit(_) = role
+                && let Some(p) = self.kernel.indices
+                && matches!(self.kernel.get(proof.value), Node::Lam { .. })
+                && self.kernel.equal(proof.ty, p.lookup.ty, 0)?
+                && self.kernel.equal(proof.value, p.lookup.value, 0)?
+            {
+                return Ok(Item {
+                    value: p.lookup.value,
+                    ..proof
+                });
+            }
+            Ok(proof)
         };
         verify().map_err(|e| role.error(bytes.len(), e))
     }

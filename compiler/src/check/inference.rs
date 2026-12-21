@@ -872,7 +872,14 @@ fn recover_type(
         }
         Node::Lam { .. } => {
             // Suspended calls still have their checked profile signatures.
-            for op in [k.indices.map(|p| p.check), k.gcd].into_iter().flatten() {
+            for op in [
+                k.indices.map(|p| p.check),
+                k.indices.map(|p| p.lookup),
+                k.gcd,
+            ]
+            .into_iter()
+            .flatten()
+            {
                 if op.value == term {
                     return Ok(Some(op.ty));
                 }

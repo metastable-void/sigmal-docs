@@ -72,7 +72,7 @@ impl Kernel {
 
     // A fresh projection of Fin.Next can have a different term number.
     // The declaration, constructor slot and hidden brand must all agree.
-    fn branded_constructor(&self, term: Id) -> Option<(Id, usize, Id)> {
+    pub(super) fn branded_constructor(&self, term: Id) -> Option<(Id, usize, Id)> {
         let Node::App(head, brand) = *self.get(term) else {
             return None;
         };
@@ -83,20 +83,9 @@ impl Kernel {
     }
 
     // Read a fixed number of arguments after the hidden brand.
-    pub(super) fn branded_args<const N: usize>(
-        &self,
-        mut term: Id,
-        expected: Id,
-    ) -> Option<[Id; N]> {
-        let mut args = [0; N];
-        for slot in args.iter_mut().rev() {
-            let Node::App(f, arg) = *self.get(term) else {
-                return None;
-            };
-            *slot = arg;
-            term = f;
-        }
-        (self.branded_constructor(term)? == self.branded_constructor(expected)?).then_some(args)
+    pub(super) fn branded_args<const N: usize>(&self, term: Id, expected: Id) -> Option<[Id; N]> {
+        let (ctor, args) = self.split_args(term)?;
+        (self.branded_constructor(ctor)? == self.branded_constructor(expected)?).then_some(args)
     }
 
     // position b 0 = First b

@@ -90,7 +90,22 @@ grep -Fq 'ret i32 34' "$image.past.ll"
 } > "$image.trailer"
 sh compiler/run-guest.sh ir answer 0 < "$image.trailer" > "$image.trailer.ll"
 grep -Fq 'ret i32 32' "$image.trailer.ll"
-echo 'Read both ends and the four-byte trailer of a 4 KiB packet in 16 MiB.'
+# Save a reader before the four positions arrive. Compare with the direct calls.
+for reader in 'lookup U8 _ xs' '\ (i : Fin 4096) -> U8 = lookup U8 _ xs i'; do
+    {
+        sed '/^i4092 = /,$d' "$image.trailer"
+        printf 'read = %s;\n' "$reader"
+        sed -n '/^i4092 = /,$ { s/lookup U8 _ xs i/read i/; p; }' "$image.trailer"
+    } > "$image.reader"
+    sh compiler/run-guest.sh ir answer 0 < "$image.reader" > "$image.reader.ll"
+    cmp "$image.trailer.ll" "$image.reader.ll"
+done
+printf '%s\n' '.std.core.lookup' | sh compiler/run-guest.sh prove > "$image.lookup"
+printf '%s\n' '&{ Nat; Vec; Fin; } = .std.core; \ (A : $ { 0 }) (n : Nat) -> Vec A n -> Fin n -> A' > "$image.claim"
+sed 's/lookup U8/.read U8/g' "$image.trailer" |
+    sh compiler/run-guest.sh ir answer 0 --unit "read=$image.claim" --evidence "read=$image.lookup" > "$image.imported.ll"
+cmp "$image.trailer.ll" "$image.imported.ll"
+echo 'Direct, partial, wrapped and imported readers agreed on the 4 KiB packet in 16 MiB.'
 
 # Check both sides of a 2^4096 bound at compile time in the 16 MiB guest.
 range=book/src/examples/range-status.sigmal

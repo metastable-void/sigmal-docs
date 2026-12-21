@@ -150,7 +150,9 @@ impl Checker<'_> {
             fields.push((key.clone(), self.field(types, &key)?));
         }
         // Neither accelerated operation may discharge its own equations.
-        debug_assert!(self.kernel.indices.is_none());
+        if self.kernel.indices.is_some() {
+            return Err(Diagnostic::new(0..0, "index operations already registered"));
+        }
         let equations = parser::parse(include_str!("index.sigmal"))?;
         let index = self.term(&equations, &mut exports, None, 0)?;
         let vector = exports.names[&Symbol::from("Vec")];
@@ -158,7 +160,7 @@ impl Checker<'_> {
         self.kernel.indices = Some(IndexProfile {
             vector,
             cons: cons.value,
-            lookup: exports.names[&Symbol::from("lookup")].value,
+            lookup: exports.names[&Symbol::from("lookup")],
             option: exports.names[&Symbol::from("Option")],
             result: exports.names[&Symbol::from("Result")],
             error: exports.names[&Symbol::from("BoundsError")],

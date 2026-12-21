@@ -811,12 +811,13 @@ The vector length is `bytes.length s` on both paths. The checker uses this expre
 
 The compiler can evaluate the two [standard functions](collections.md#converting-a-byte-string-to-a-vector) directly on a compact literal. It recognizes the checked functions by identity. A user function with the same name keeps its own behavior. The tests in `compiler/tests/byte_strings.rs` rewrap the octets to force ordinary reduction and compare both results with independently built vectors for all 256 byte values. The compiler uses the literal’s length as the vector index, so checking the result type takes no second pass over the octets. A separate test converts 4,096 bytes and reads positions 0, 1 and 4,095 in separate requests, each with a budget of 32,768 terms.
 
-The [16 MiB guest](#booting-the-compiler-without-a-c-runtime) reads both ends of a 4 KiB packet. The first byte is 17 and the last is 25. It selects the first with `Fin.First 4095` and gets the last position from `checkIndex 4096 4095`. The resulting IR returns 42. Requesting position 4,096 instead takes the error branch, which selects the first byte again and gives 34. The trailer contains the bytes 1, 2, 4 and 25. Reading all four in one request gives 32. After running `sh compiler/check-minimal.sh`, repeat both requests with the generated inputs.
+The [16 MiB guest](#booting-the-compiler-without-a-c-runtime) reads both ends of a 4 KiB packet. The first byte is 17 and the last is 25. It selects the first with `Fin.First 4095` and gets the last position from `checkIndex 4096 4095`. The resulting IR returns 42. Requesting position 4,096 instead takes the error branch, which selects the first byte again and gives 34. The trailer contains the bytes 1, 2, 4 and 25. Reading all four in one request gives 32. The guest produces identical IR when it saves the reader, wraps it in a lambda or imports `lookup` from a proof package produced on an earlier boot. After running `sh compiler/check-minimal.sh`, try the generated inputs.
 
 ```sh
 image=target/minimal/x86_64-unknown-none/release/sigmal-kernel
 sh compiler/run-guest.sh ir answer 0 < "$image.packet"
 sh compiler/run-guest.sh ir answer 0 < "$image.trailer"
+sh compiler/run-guest.sh ir answer 0 < "$image.reader"
 ```
 
 ## Reading a terminated C string
@@ -905,9 +906,13 @@ A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-nat
 
 For a nonempty vector, `First` selects the head. In the `Next(_, prev)` arm, the constructor’s bound matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
 
-The compiler checks both equations before it accelerates a call to the standard `lookup` with all four arguments. For each `Next` it skips one `Cons`. At `First` it returns the head without computing a lookup function for every remaining tail. For a [compact position](#replaying-a-257-bit-position), the compiler reads the offset directly. The [packet example](#reading-a-byte-string-as-a-vector) still builds the full vector and visits the prefix for each lookup. Partial applications and calls with an unknown position or vector prefix use ordinary reduction.
+The compiler checks both equations before it accelerates the standard `lookup`. For each `Next` it skips one `Cons`. At `First` it returns the head. For a [compact position](#replaying-a-257-bit-position), it reads the offset directly. The [packet example](#reading-a-byte-string-as-a-vector) still builds the full vector and visits the prefix for each lookup.
 
-For the 4 KiB packet, keep `lookup U8 _ xs i` together. Binding `read = lookup U8 _ xs;` or defining a function that captures `xs` before it gets `i` can exhaust the guest’s 8 MiB heap. A local alias such as `read = lookup;` preserves the shortcut. A function reconstructed from a proof package can have a different identity and use ordinary reduction even when its body is identical.
+You can bind `read = lookup U8 _ xs;` before you know the position. When the vector is closed and starts with `Cons`, the compiler can wait for `read i` without building a function for every tail. A lambda such as `\ (i : Fin 4096) -> U8 = lookup U8 _ xs i` works too. If the head depends on a parameter but the tail is closed, the checker can reduce the head and save the reader for the tail. If the position starts with a known sequence of `Next` constructors, the checker skips that many elements before it needs the rest of the position.
+
+When an imported unit returns the lookup function itself, the checker first verifies the entire proof package. It reuses the standard operation only if both the type and the function body match by conversion. A function with the same signature that always returns the first element keeps its own behavior.
+
+Proof export uses the ordinary match on positions. For a two-element vector, a saved reader and a lambda that calls it produce identical proof bytes. Exporting a reader that captures the entire 4 KiB packet still exceeds the default normalization depth. For that example, export `lookup` itself and supply the packet in the client.
 
 ```sh
 target/release/sigmalc check < book/src/examples/vector-lookup-proof.sigmal
@@ -4239,7 +4244,20 @@ printf '.machine.wrapAdd 2\n' | sh compiler/run-guest.sh wasm32 > add.wasm
 wasm-interp add.wasm -r apply -a i32:40
 ```
 
-To boot that same kernel through firmware, set up [OVMF and the Rust loader](#booting-the-compiler-through-uefi) and run the following command.
+If you ran [the small kernel test](#booting-the-compiler-without-a-c-runtime) in the default target directory, the musl guest can also compile its [4 KiB packet reader](#reading-a-byte-string-as-a-vector). Keep `CARGO_TARGET_DIR` set as above. The compiler guest reads the four trailer bytes at compile time and links a bootable program. The next boot runs that program in 16 MiB. Its result is 32, so QEMU exits with status 65.
+
+```sh
+image=target/minimal/x86_64-unknown-none/release/sigmal-kernel
+sh compiler/run-guest.sh x86_64-exe run 0 --startup qemu-pvh \
+    < "$image.reader" > "$CARGO_TARGET_DIR/trailer.elf"
+status=0
+qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+    -nodefaults -nic none -display none -no-reboot -kernel "$CARGO_TARGET_DIR/trailer.elf" \
+    -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+test "$status" -eq 65
+```
+
+To boot the compiler kernel through firmware, set up [OVMF and the Rust loader](#booting-the-compiler-through-uefi) and run the following command.
 
 ```sh
 sh compiler/check-loader.sh "$CARGO_TARGET_DIR/x86_64-unknown-none/release/sigmal-kernel"

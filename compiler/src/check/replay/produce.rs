@@ -254,7 +254,7 @@ impl Writer<'_> {
                 }
                 // A delayed profile call can still have a lambda at its head.
                 // Export the same ordinary application that conversion sees.
-                let expanded = self.k.unfold_binary(id, d)?;
+                let expanded = self.k.unfold_profile(id, d)?;
                 if expanded != id {
                     return self.term(expanded, expected, d);
                 }

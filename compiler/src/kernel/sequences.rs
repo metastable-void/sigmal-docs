@@ -43,7 +43,7 @@ impl SequenceProfile {
 pub(crate) struct IndexProfile {
     pub vector: Item,
     pub cons: Id,
-    pub lookup: Id,
+    pub lookup: Item,
     pub option: Item,
     pub result: Item,
     pub error: Item,
@@ -54,39 +54,47 @@ pub(crate) struct IndexProfile {
 }
 
 impl IndexProfile {
-    // Count explicit Next constructors and read any compact suffix in place.
-    // Expanding each position would allocate a fresh chain on every lookup.
+    pub(super) fn lookup_args<const N: usize>(self, k: &Kernel, term: Id) -> Option<[Id; N]> {
+        let (head, args) = k.split_args(term)?;
+        (head == self.lookup.value).then_some(args)
+    }
+
+    // Consume Next and Cons together. An unknown suffix needs only the
+    // remaining reader, even after thousands of known steps.
     pub(super) fn vector_element(
         self,
         k: &mut Kernel,
+        a: Id,
         mut xs: Id,
         mut i: Id,
         depth: usize,
     ) -> Result<Option<Id>> {
         let profile = k.sequence_profile()?;
         let (first, next) = (profile.first, profile.next);
-        let mut offset = 0u128;
-        loop {
+        let mut remaining = None;
+        while let Some([_, previous]) = k.branded_args(i, next) {
             k.step(depth)?;
-            if let Node::Position { index, .. } = *k.get(i) {
-                let Node::Natural(Nat::Small(n)) = *k.get(index) else {
-                    return Ok(None);
-                };
-                let Some(skip) = offset.checked_add(n) else {
-                    return Ok(None);
-                };
-                offset = skip;
-                break;
-            }
-            if k.branded_args::<1>(i, first).is_some() {
-                break;
-            }
-            let Some([_, previous]) = k.branded_args(i, next) else {
+            let Some([_, n, _, tail]) = k.branded_args(xs, self.cons) else {
                 return Ok(None);
             };
+            remaining = Some(n);
+            xs = tail;
             i = previous;
-            offset += 1;
         }
+        let mut offset = if let Node::Position { index, .. } = *k.get(i) {
+            let Node::Natural(Nat::Small(n)) = *k.get(index) else {
+                return Ok(None);
+            };
+            n
+        } else if k.branded_args::<1>(i, first).is_some() {
+            0
+        } else if let Some(n) = remaining {
+            return k
+                .specialize(self.lookup.value, &[a, n, xs, i], depth + 1)
+                .map(Some);
+        } else {
+            return Ok(None);
+        };
         loop {
             k.step(depth)?;
             let Some([_, _, x, tail]) = k.branded_args(xs, self.cons) else {
@@ -115,6 +123,13 @@ impl IndexProfile {
     // stuck match. It cannot be a variable or a Result constructor.
     // Equal inputs suffice, but different inputs still need reduction.
     pub(super) fn compare(self, k: &mut Kernel, a: Id, b: Id) -> Result<Option<bool>> {
+        // Comparing readers opens both at the same fresh position. Stop
+        // when they reach the same tail rather than traversing it twice.
+        if let Some(args) = self.lookup_args::<4>(k, a)
+            && self.lookup_args(k, b) == Some(args)
+        {
+            return Ok(Some(true));
+        }
         match (self.arguments(k, a), self.arguments(k, b)) {
             (Some(_), None) | (None, Some(_)) => {
                 let other = if self.arguments(k, a).is_some() { b } else { a };
@@ -180,7 +195,7 @@ impl IndexProfile {
         {
             return k.put(Node::App(partial, index));
         }
-        let function = k.unfold_binary(partial, d + 1)?;
+        let function = k.unfold_profile(partial, d + 1)?;
         k.apply(function, index, d + 1)
     }
 }

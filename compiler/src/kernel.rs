@@ -641,7 +641,7 @@ impl Kernel {
     // Keep partially applied profile functions intact until their inputs are known.
     fn lambda(&self, f: Id) -> Option<(Id, Id)> {
         match *self.get(f) {
-            Node::Lam { var, body } if !self.delayed_binary(f) => Some((var, body)),
+            Node::Lam { var, body } if !self.delayed_profile(f) => Some((var, body)),
             _ => None,
         }
     }
@@ -688,6 +688,35 @@ impl Kernel {
     }
 
     fn apply_head(&mut self, f: Id, arg: Id, depth: usize) -> Result<Id> {
+        if let Some(p) = self.indices {
+            if p.lookup_args::<2>(self, f).is_some() {
+                // Only retain a closed reader. The free variables of an open
+                // vector can disappear when the match reduces.
+                if self.terms[f].free.is_empty()
+                    && let Some([_, _, _, tail]) = self.branded_args(arg, p.cons)
+                    && self.terms[tail].free.is_empty()
+                {
+                    let reader = self.put(Node::App(f, arg))?;
+                    if self.terms[arg].free.is_empty() {
+                        return Ok(reader);
+                    }
+                    // Reduce the open head now. Its closed tail can still wait.
+                    return self.unfold_profile(reader, depth + 1);
+                }
+                let function = self.unfold_profile(f, depth + 1)?;
+                return self.apply(function, arg, depth + 1);
+            }
+            if let Some([a, _, xs]) = p.lookup_args(self, f) {
+                if matches!(self.get(arg), Node::Var) {
+                    return self.put(Node::App(f, arg));
+                }
+                if let Some(x) = p.vector_element(self, a, xs, arg, depth)? {
+                    return Ok(x);
+                }
+                let function = self.unfold_profile(f, depth + 1)?;
+                return self.apply(function, arg, depth + 1);
+            }
+        }
         match *self.get(f) {
             Node::Cast(source, dest) => match (source, dest, self.get(arg)) {
                 (FLOAT32, U32, Node::Float32(n)) => self.put(Node::Word(U32, u64::from(*n))),
@@ -729,7 +758,7 @@ impl Kernel {
                 if self.is_bit_call(arg) {
                     return self.put(Node::App(f, arg));
                 }
-                let partial = self.unfold_binary(f, depth + 1)?;
+                let partial = self.unfold_profile(f, depth + 1)?;
                 self.apply(partial, arg, depth + 1)
             }
             Node::App(head, n) if self.indices.is_some_and(|p| p.check.value == head) => {
@@ -745,7 +774,7 @@ impl Kernel {
                 // If it exposes a constructor, unfold even for an unknown
                 // dividend. Otherwise keep the call for later substitution.
                 if matches!(self.get(arg), Node::Natural(_) | Node::Next { .. }) {
-                    let partial = self.unfold_binary(f, depth + 1)?;
+                    let partial = self.unfold_profile(f, depth + 1)?;
                     return self.apply(partial, arg, depth + 1);
                 }
                 self.put(Node::App(f, arg))
@@ -765,19 +794,21 @@ impl Kernel {
     }
 
     // Conversion can compare a suspended call with the ordinary recursor.
-    fn delayed_binary(&self, f: Id) -> bool {
+    fn delayed_profile(&self, f: Id) -> bool {
         self.is_gcd(f)
-            || self.indices.is_some_and(|p| p.check.value == f)
+            || self
+                .indices
+                .is_some_and(|p| p.check.value == f || p.lookup.value == f)
             || self.bits.is_some_and(|p| p.residue == f || p.value == f)
     }
 
-    pub(crate) fn unfold_binary(&mut self, term: Id, depth: usize) -> Result<Id> {
+    pub(crate) fn unfold_profile(&mut self, term: Id, depth: usize) -> Result<Id> {
         let Node::App(f, arg) = *self.get(term) else {
             return Ok(term);
         };
-        if self.delayed_binary(f) {
+        if self.delayed_profile(f) {
             let Node::Lam { var, body } = *self.get(f) else {
-                return Err(Diagnostic::new(0..0, "expected a checked binary function"));
+                return Err(Diagnostic::new(0..0, "expected a checked profile function"));
             };
             // At a positive bound expose just the successor arm. Its
             // induction hypothesis is checkIndex at the preceding bound.
@@ -798,9 +829,33 @@ impl Kernel {
             }
             return self.replace(body, var, arg, depth);
         }
-        if matches!(*self.get(f), Node::App(head, _) if self.delayed_binary(head)) {
-            let partial = self.unfold_binary(f, depth + 1)?;
+        if matches!(*self.get(f), Node::App(head, _) if self.delayed_profile(head)) {
+            let partial = self.unfold_profile(f, depth + 1)?;
             return self.apply(partial, arg, depth + 1);
+        }
+        if let Some(p) = self.indices {
+            if let Some([a, _, _]) = p.lookup_args(self, term) {
+                let reader = self.unfold_profile(f, depth + 1)?;
+                // Unfold just the outer Cons. Its recursive answer is the
+                // same reader on the tail, waiting for the previous index.
+                if let Some([_, n, x, tail]) = self.branded_args(arg, p.cons)
+                    && let Node::Lam { var, body } = *self.get(reader)
+                    && let Node::Cases { subject, elim } = self.get(body)
+                    && *subject == var
+                    && elim.recursive
+                    && let Some((_, slot, _)) = self.branded_constructor(p.cons)
+                {
+                    let arm = elim.arm(slot)?;
+                    let rest = self.specialize(p.lookup.value, &[a, n, tail], depth)?;
+                    let arm = self.replace(arm, var, arg, depth)?;
+                    return self.apply_fields(arm, &[n, x, tail, rest], depth);
+                }
+                return self.apply(reader, arg, depth + 1);
+            }
+            if p.lookup_args::<3>(self, f).is_some() {
+                let reader = self.unfold_profile(f, depth + 1)?;
+                return self.apply(reader, arg, depth + 1);
+            }
         }
         Ok(term)
     }
@@ -823,7 +878,7 @@ impl Kernel {
     ) -> Result<Option<(usize, Vec<Id>)>> {
         let subject = self.expand_string(subject)?;
         let subject = if self.is_bit_call(subject) {
-            self.unfold_binary(subject, depth + 1)?
+            self.unfold_profile(subject, depth + 1)?
         } else {
             subject
         };
@@ -1056,12 +1111,12 @@ impl Kernel {
     // A closed argument can select a branch that skips work on earlier inputs.
     // FAILED(2026-12-17): Substituting the final open argument with the rest -> the countdown grew from 72 branches to 210. Now: apply the open suffix separately to share continuations.
     pub fn apply_arguments(&mut self, f: Id, args: &[Id], depth: usize) -> Result<Id> {
-        if let [_, _, xs, i] = *args
-            && let Some(profile) = self.indices
-            && profile.lookup == f
-            && let Some(element) = profile.vector_element(self, xs, i, depth)?
+        if let Some(p) = self.indices
+            && f == p.lookup.value
+            && let [a, _, xs, i, more @ ..] = args
+            && let Some(x) = p.vector_element(self, *a, *xs, *i, depth)?
         {
-            return Ok(element);
+            return self.specialize(x, more, depth);
         }
         let mut body = f;
         let mut count = 0;
@@ -1670,8 +1725,8 @@ impl Kernel {
                     next = pending.pop();
                     continue;
                 }
-                let a = self.unfold_binary(left, d)?;
-                let b = self.unfold_binary(right, d)?;
+                let a = self.unfold_profile(left, d)?;
+                let b = self.unfold_profile(right, d)?;
                 // Count code unfolding against depth. Exposing a literal's
                 // constructors is structural descent on the same worklist.
                 let level = if (a, b) == (left, right) { depth } else { d };

@@ -415,6 +415,50 @@ fn index_laws_replay_without_the_producers_local_bindings() {
 }
 
 #[test]
+fn a_saved_reader_exports_the_ordinary_match() {
+    let pair = "xs = Vec.Cons Nat 1 17 (Vec.Cons Nat 0 25 (Vec.Nil Nat));";
+    let reader = |body: &str| check(&format!("{pair} {body}"), "Fin 2 -> Nat");
+    let ordinary = reader(r"f = \ (v : Vec Nat 2) -> Fin 2 -> Nat = lookup Nat 2 v; f xs");
+    for body in [
+        "lookup Nat 2 xs",
+        "at = lookup Nat; two = at 2; two xs",
+        r"\ (i : Fin 2) -> Nat = lookup Nat 2 xs i",
+    ] {
+        assert_eq!(reader(body), ordinary);
+    }
+
+    let call = "A = Nat -> Nat; xs = Vec.Cons A 0 Nat.S (Vec.Nil A);
+                lookup A _ xs (Fin.First 0) 41";
+    assert_eq!(check(call, "Nat"), check("42", "Nat"));
+}
+
+#[test]
+fn a_checked_lookup_keeps_its_signature_and_its_body() {
+    let ty = r"\ (A : $ { 0 }) (n : Nat) -> Vec A n -> Fin n -> A";
+    let first = r"\ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A =
+        ^ xs : (\ (j : Nat) (_ : Vec A j) -> $ { 0 } = Fin j -> A) {
+            Nil => \ (i : Fin 0) -> A = ^ i {};
+            Cons(k, x, _) => \ (_ : Fin (Nat.S k)) -> A = x;
+        }";
+    let mut c = Compiler::new();
+    for (name, body) in [("read", "lookup"), ("first", first)] {
+        c.add_unit(name, format!("{CORE} {ty}").as_bytes()).unwrap();
+        c.add_evidence(name, check(body, ty)).unwrap();
+    }
+    let pair = r#"U8 = .machine.U8; xs = bytes.toVec b"\x11\x19";"#;
+    for (name, want) in [("read", 25), ("first", 17)] {
+        let src = format!("{CORE} {pair} .{name} U8 _ xs (Fin.Next 1 (Fin.First 0))");
+        assert_eq!(c.check(src.as_bytes()).unwrap().as_u8(), Some(want));
+    }
+    c.limits.nodes = 32_768;
+    let src = format!(
+        r#"{CORE} xs = bytes.toVec b"{}*"; .read (.machine.U8) _ xs (Fin.First 4095)"#,
+        "a".repeat(4095)
+    );
+    assert_eq!(c.check(src.as_bytes()).unwrap().as_u8(), Some(b'a'));
+}
+
+#[test]
 fn a_pending_index_exports_the_checked_function_and_the_bound() {
     for n in [
         "3",
