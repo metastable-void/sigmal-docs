@@ -189,7 +189,7 @@ type Result<T> = core::result::Result<T, Diagnostic>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Maximum size of one source unit or proof package, including the root.
+    /// Maximum size of one source unit, proof package or saved interface, including the root.
     pub source_bytes: usize,
     /// Total provider bytes and attached evidence used in one check.
     pub resolver_bytes: usize,
@@ -245,11 +245,16 @@ pub type ProviderResult = core::result::Result<(), ProviderError>;
 pub type PackageProvider<'a> =
     dyn FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
 
+struct Evidence {
+    bytes: Vec<u8>,
+    interface: bool,
+}
+
 /// One resolver snapshot. All compilation state belongs to an individual request.
 #[derive(Default)]
 pub struct Compiler {
     units: BTreeMap<String, Vec<u8>>,
-    evidence: BTreeMap<String, Vec<u8>>,
+    evidence: BTreeMap<String, Evidence>,
     pub limits: Limits,
 }
 
@@ -281,17 +286,31 @@ impl Compiler {
     /// request, sharing that request's budgets and kernel. Aliases share a value.
     /// Pass an owned buffer to transfer it or a slice to copy its bytes.
     pub fn add_evidence<'a>(&mut self, id: &str, package: impl Into<Cow<'a, [u8]>>) -> Result<()> {
+        self.attach(id, package.into(), false)
+    }
+
+    /// Require a source unit to reproduce a saved [Checked::into_interface] result.
+    /// The resolver must supply the original producer source, including dependencies.
+    /// Check on first use of the resolved ID. The source supplies all local identities.
+    pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
+        self.attach(id, bytes.into(), true)
+    }
+
+    fn attach(&mut self, id: &str, package: Cow<'_, [u8]>, interface: bool) -> Result<()> {
         if id.is_empty() || id.len() > MAX_ID_BYTES {
-            return Err(Diagnostic::unsupported("invalid evidence unit ID"));
+            return Err(Diagnostic::unsupported(
+                "invalid unit ID for proof or interface",
+            ));
         }
         let at_id = |e| Diagnostic {
             unit: Some(id.into()),
             ..e
         };
         if self.evidence.contains_key(id) {
-            return Err(at_id(Diagnostic::unsupported("duplicate unit evidence")));
+            return Err(at_id(Diagnostic::unsupported(
+                "only one proof or interface is allowed per unit ID",
+            )));
         }
-        let package = package.into();
         if package.len() > self.limits.source_bytes {
             return Err(at_id(Diagnostic::limit("package byte limit exceeded")));
         }
@@ -299,23 +318,28 @@ impl Compiler {
             Cow::Owned(bytes) => bytes,
             Cow::Borrowed(data) => {
                 let mut bytes = Vec::new();
-                bytes
-                    .try_reserve_exact(data.len())
-                    .map_err(|_| at_id(Diagnostic::limit("cannot allocate unit evidence")))?;
+                bytes.try_reserve_exact(data.len()).map_err(|_| {
+                    at_id(Diagnostic::limit("cannot allocate unit proof or interface"))
+                })?;
                 bytes.extend_from_slice(data);
                 bytes
             }
         };
-        self.evidence.insert(id.into(), bytes);
+        self.evidence
+            .insert(id.into(), Evidence { bytes, interface });
         Ok(())
     }
 
     fn require_claims(&self) -> Result<()> {
-        for id in self.evidence.keys() {
+        for (id, evidence) in &self.evidence {
             if !self.units.contains_key(id) {
                 return Err(Diagnostic {
                     unit: Some(id.clone()),
-                    ..Diagnostic::unsupported("unit evidence requires a claim source")
+                    ..Diagnostic::unsupported(if evidence.interface {
+                        "unit interface requires producer source"
+                    } else {
+                        "unit evidence requires a claim source"
+                    })
                 });
             }
         }
@@ -346,7 +370,7 @@ impl Compiler {
     }
 
     /// Replay a closed proof package against a caller-supplied Sigmal type.
-    /// Accept version 1 and experimental versions 2 and 3 under the first profile.
+    /// Accept version 1 and experimental versions 2 through 4 under the first profile.
     /// The unit table resolves references in the requested type only.
     /// Success returns the checked evidence.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
@@ -994,17 +1018,26 @@ pub struct Checked {
 impl Checked {
     /// Export the checked result and its type as a closed proof. The writer
     /// uses version 1 unless it needs a standard family slot (experimental
-    /// version 2) or a profile function (experimental version 3).
+    /// version 2), a profile function (version 3) or an inline nominal record
+    /// (version 4). Versions 2 through 4 are experimental.
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {
-        check::replay::produce(self, false)
+        check::replay::produce(self, check::replay::Export::Proof)
     }
 
     /// Export the same judgment with the value available to importers
     /// as transparent definition zero. The root refers to that definition.
     pub fn into_proof_library(self) -> Result<Vec<u8>> {
-        check::replay::produce(self, true)
+        check::replay::produce(self, check::replay::Export::Library)
+    }
+
+    /// Save this judgment up to renaming of local sites. Equal bytes can
+    /// describe distinct producers. Pin the source and resolver answers separately.
+    /// [Compiler::add_interface] checks it against independently supplied source.
+    /// A standalone proof cannot establish the meaning of a private site number.
+    pub fn into_interface(self) -> Result<Vec<u8>> {
+        check::replay::produce(self, check::replay::Export::Interface)
     }
 
     /// Treat this checked unit as the expected type. Return a proof that

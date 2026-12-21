@@ -40,6 +40,17 @@ printf '$ { 0 }' > "$work/wrong"
 reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/proof"
 reject 'truncated input' replay "$identity_claim" "$kernel" < /dev/null
 
+sites=$examples/nominal-sites.sigmal
+sh compiler/run-guest.sh interface "$kernel" < "$sites" > "$work/sites"
+if [ "$#" -ge 2 ]; then
+    "$2" interface < "$sites" | cmp - "$work/sites"
+fi
+printf '%s\n' 'x : .p.shared.first = &{ value = 42; }; y : .p.shared.second = x; y.value' > "$work/use"
+sh compiler/run-guest.sh prove "$kernel" --unit "p=$sites" --interface "p=$work/sites" \
+    < "$work/use" > "$work/result"
+printf '42' | sh compiler/run-guest.sh prove "$kernel" | cmp - "$work/result"
+reject 'interface differs' prove "$kernel" --unit "p=$sites" --interface "p=$work/result" < "$work/use"
+
 # Open all thirteen exports in a fresh guest and compare with direct use.
 {
     sed '/^:: ANCHOR_END: interface/,$d' "$examples/core-prelude.sigmal"

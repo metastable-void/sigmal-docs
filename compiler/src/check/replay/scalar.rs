@@ -65,6 +65,7 @@ fn check_carriers(kernel: &mut Kernel, source: &str) -> Result<Carriers> {
             self_var,
             parameters: 0,
             constructors: vec![("Pack".into(), pack)],
+            local_order: Box::default(),
         })))?;
         for role in wire::ProfileFamily::ALL {
             let Some(Item { value: id, .. }) = role.loaded(checker.kernel) else {

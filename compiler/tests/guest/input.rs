@@ -38,6 +38,7 @@ enum Request {
     Check,
     Prove,
     Library,
+    Interface,
     Reference,
     Replay,
     Emit(Format),
@@ -49,6 +50,7 @@ impl Request {
             "check" => Self::Check,
             "prove" => Self::Prove,
             "prove-library" => Self::Library,
+            "interface" => Self::Interface,
             "proof-reference" => Self::Reference,
             "replay" => Self::Replay,
             _ => Self::Emit(Format::parse(name)?),
@@ -197,7 +199,9 @@ pub fn run() -> bool {
                 } else if name.starts_with(b"unit/") {
                     units.push(item);
                 } else if name.starts_with(b"evidence/") {
-                    evidence.push(item);
+                    evidence.push((item, false));
+                } else if name.starts_with(b"interface/") {
+                    evidence.push((item, true));
                 } else if name.starts_with(b"package/") {
                     packages.push(item);
                 } else if let Some(slot) = name.strip_prefix(b"object/") {
@@ -226,7 +230,9 @@ pub fn run() -> bool {
         return false;
     };
     if (proof.is_some() && !matches!(command, Request::Replay | Request::Reference))
-        || (!matches!(command, Request::Replay) && !packages.is_empty() && evidence.is_empty())
+        || (!matches!(command, Request::Replay)
+            && !packages.is_empty()
+            && !evidence.iter().any(|(_, interface)| !interface))
     {
         fail("unexpected proof input");
     }
@@ -275,14 +281,22 @@ pub fn run() -> bool {
     }
     let mut compiler = Compiler::new();
     let limit = compiler.limits.source_bytes;
-    for item in evidence {
+    for (item, interface) in evidence {
         let (id, item) = item.named();
         if !index.contains_key(&id) {
-            fail("unit evidence requires a claim source");
+            fail(if interface {
+                "unit interface requires producer source"
+            } else {
+                "unit evidence requires a claim source"
+            });
         }
-        compiler
-            .add_evidence(&id, item.root(limit, "package byte limit exceeded"))
-            .unwrap_or_else(|error| fail(&error.to_string()));
+        let data = item.root(limit, "package byte limit exceeded");
+        if interface {
+            compiler.add_interface(&id, data)
+        } else {
+            compiler.add_evidence(&id, data)
+        }
+        .unwrap_or_else(|error| fail(&error.to_string()));
     }
     let source = entry.root(limit, "source byte limit exceeded");
     let resolve = |query: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> ProviderResult| match query {
@@ -332,6 +346,7 @@ pub fn run() -> bool {
         let result = match command {
             Request::Prove => unit.into_proof_package(),
             Request::Library => unit.into_proof_library(),
+            Request::Interface => unit.into_interface(),
             Request::Reference => {
                 let library = proof.unwrap_or_else(|| fail("missing boot proof"));
                 unit.into_proof_reference(&library.root(limit, "package byte limit exceeded"))

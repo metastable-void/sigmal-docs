@@ -77,7 +77,7 @@ for name in main host_call start_runtime sigmal_compile sigmal_replay \
     sigmal_proof_reference sigmal_replay_with sigmal_replay_resolved sigmal_build sigmal_build_calls \
     sigmal_build_operations sigmal_build_resolved sigmal_link_into sigmal_build_into \
     sigmal_build_scalars_into sigmal_build_typed_into sigmal_build_exports_into sigmal_build_bound_exports_into \
-    sigmal_build_with_evidence_into sigmal_build_with_packages_into sigmal_artifact_view \
+    sigmal_build_with_evidence_into sigmal_build_with_packages_into sigmal_build_with_interfaces_into sigmal_artifact_view \
     sigmal_artifact_release
 do
     set -- "$@" -u "$name"

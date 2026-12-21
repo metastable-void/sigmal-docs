@@ -328,6 +328,8 @@ type ReadPackage = unsafe extern "C" fn(*mut c_void, Bytes, resolver::Offer, *mu
 struct EvidenceInputs {
     entries: *const Evidence,
     count: usize,
+    interfaces: *const Evidence,
+    interface_count: usize,
     reader: Option<ReadPackage>,
     ctx: *mut c_void,
 }
@@ -469,7 +471,8 @@ unsafe fn run(
     const BYTES_LINK: i32 = 7;
     const PROVE: i32 = 8;
     const PROVE_LIBRARY: i32 = 9;
-    let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY);
+    const INTERFACE: i32 = 10;
+    let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE);
     let target_required = matches!(operation, 2..=BYTES_LINK);
     let executable = target == 2 && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
@@ -479,7 +482,7 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=PROVE_LIBRARY)
+    if !matches!(operation, 0..=INTERFACE)
         || (target_required && !matches!(target, 0 | 1) && !executable && startup.is_none())
     {
         return Err(invalid("invalid operation or target"));
@@ -736,6 +739,11 @@ unsafe fn run(
         let data = unsafe { read(entry.package) }.map_err(invalid)?;
         compiler.add_evidence(id, data).map_err(diag)?;
     }
+    for entry in unsafe { table(evidence.interfaces, evidence.interface_count)? } {
+        let id = unsafe { text(entry.unit_id)? };
+        let data = unsafe { read(entry.package) }.map_err(invalid)?;
+        compiler.add_interface(id, data).map_err(diag)?;
+    }
     let imports = unsafe { package_reader(evidence.reader, evidence.ctx) };
     let checked = match provider {
         None => compiler.check_with_packages(source, imports),
@@ -747,11 +755,11 @@ unsafe fn run(
         ),
     }
     .map_err(diag)?;
-    if matches!(operation, PROVE | PROVE_LIBRARY) {
-        let output = if operation == PROVE_LIBRARY {
-            checked.into_proof_library()
-        } else {
-            checked.into_proof_package()
+    if matches!(operation, PROVE | PROVE_LIBRARY | INTERFACE) {
+        let output = match operation {
+            INTERFACE => checked.into_interface(),
+            PROVE_LIBRARY => checked.into_proof_library(),
+            _ => checked.into_proof_package(),
         };
         return output.map(Artifact::from).map_err(diag);
     }

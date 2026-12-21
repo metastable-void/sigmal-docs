@@ -24,11 +24,7 @@ impl Writer<'_> {
             Some(Symbol::Text(s)) => ("TextSym", self.string(Literal::Text(s))?),
             Some(Symbol::Nat(n)) => ("NatSym", literal(0, magnitude(self.k, n)?)),
             Some(Symbol::Bytes(b)) => ("BytesSym", self.string(Literal::Bytes(b))?),
-            Some(Symbol::Local(_)) => {
-                return Err(Diagnostic::unsupported(
-                    "local symbols need a verified site table",
-                ));
-            }
+            Some(Symbol::Local(site)) => return Ok(Array(vec![Uint(13), self.site(site)?])),
         };
         Ok(Array(vec![Uint(5), self.profile_function(name), arg]))
     }

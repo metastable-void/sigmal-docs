@@ -78,7 +78,7 @@ impl Replay<'_, '_> {
                 return Err(invalid());
             };
             let k = &mut *self.checker.kernel;
-            let index = k.family(head)?.index(&key(name)?)?;
+            let index = k.family(head)?.index(&key(name, self.sites)?)?;
             let ctor = k.constructor(head, index, &values[..fixed])?;
             let (ty, uses_children) = branch_type(k, ctor, index, motive.value)?;
             recursive |= uses_children;

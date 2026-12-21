@@ -342,6 +342,7 @@ impl Kernel {
                 head_type: TYPE,
                 self_var,
                 parameters: 0,
+                local_order: Box::default(),
                 constructors: keys.iter().map(|&key| (key.into(), self_var)).collect(),
             })))?;
             assert_eq!(family, slot);
@@ -362,6 +363,7 @@ impl Kernel {
             head_type: TYPE,
             self_var,
             parameters: 0,
+            local_order: Box::default(),
             constructors: alloc::vec![("S".into(), successor), ("Zero".into(), self_var)],
         })))?;
         assert_eq!(nat, NAT);
@@ -2678,6 +2680,7 @@ mod tests {
             head_type: TYPE,
             self_var,
             parameters: 0,
+            local_order: Box::default(),
             constructors: alloc::vec![("Make".into(), signature)],
         })))?;
         let constructor = k.put(Node::Constructor(family, 0))?;

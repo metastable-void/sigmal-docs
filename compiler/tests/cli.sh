@@ -7,11 +7,26 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
+sites=$src/nominal-sites.sigmal
+"$cli" interface < "$sites" > "$tmp/sites"
+printf '%s\n' 'x : .p.shared.first = &{ value = 42; }; y : .p.shared.second = x; y.value' > "$tmp/use"
+"$cli" prove --unit "p=$sites" --interface "p=$tmp/sites" < "$tmp/use" > "$tmp/result"
+printf '42' | "$cli" prove | cmp - "$tmp/result"
+if "$cli" prove --unit "p=$sites" --interface "p=$tmp/result" \
+    < "$tmp/use" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'p (interface):0..' "$tmp/err"
+
 "$cli" prove < "$src/twice.sigmal" > "$tmp/twice.cbor"
 "$cli" ir addTwo 1 --evidence "twice=$tmp/twice.cbor" --unit "twice=$src/twice-claim.sigmal" \
     < "$src/twice-client.sigmal" > "$tmp/import"
 "$cli" ir addTwo 1 < "$src/add-two.sigmal" > "$tmp/direct"
 cmp "$tmp/import" "$tmp/direct"
+printf '%s\n' 'Id = &@{} { value : .machine.U32; }; x : Id = &{ value = 1; }; .twice 0 (.machine.U32) (.machine.wrapAdd x.value)' > "$tmp/inc"
+set -- --unit "twice=$src/twice-claim.sigmal" --evidence "twice=$tmp/twice.cbor"
+"$cli" interface "$@" < "$tmp/inc" > "$tmp/inc.cbor"
+printf '.inc' | "$cli" ir addTwo 1 "$@" --unit "inc=$tmp/inc" --interface "inc=$tmp/inc.cbor" > "$tmp/brand"
+cmp "$tmp/brand" "$tmp/direct"
 if "$cli" check --unit "twice=$src/identity-claim.sigmal" --evidence "twice=$tmp/twice.cbor" \
     < "$src/twice-client.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"

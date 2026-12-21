@@ -13,6 +13,8 @@ pub struct FamilyDef {
     pub self_var: Id,
     pub parameters: usize,
     pub constructors: Vec<(Symbol, Id)>,
+    // Local keys sort last by arena ID. Export them in declaration order instead.
+    pub local_order: Box<[usize]>,
 }
 
 /// A plain match binds just the fields. A recursive match then binds one
@@ -44,6 +46,15 @@ impl Eliminator {
 }
 
 impl FamilyDef {
+    pub fn export_index(&self, position: usize) -> usize {
+        let start = self.constructors.len() - self.local_order.len();
+        if position < start {
+            position
+        } else {
+            self.local_order[position - start]
+        }
+    }
+
     pub fn index(&self, key: &Symbol) -> Result<usize> {
         self.constructors
             .binary_search_by(|(k, _)| k.cmp(key))
@@ -73,6 +84,7 @@ impl Kernel {
             self_var,
             parameters: parameters.len(),
             constructors: vec![("Wrap".into(), signature)],
+            local_order: Box::default(),
         })))
     }
 

@@ -159,7 +159,14 @@ impl Checker<'_> {
             .unit(source, Origin::Unit(id.clone()), depth)
             .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
                 None => Ok(item),
-                Some(bytes) => self.verify_package(item, len, replay::Role::Unit(&id), bytes),
+                Some(evidence) => {
+                    let role = if evidence.interface {
+                        replay::Role::Interface(&id)
+                    } else {
+                        replay::Role::Unit(&id)
+                    };
+                    self.verify_package(item, len, role, &evidence.bytes)
+                }
             });
         self.inputs.path.pop();
         result.map_err(|mut e| {

@@ -1,25 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Turn a checked result into a closed judgment. Only the reader can
+//! Export a checked judgment and replay it in the same arena. Only the reader can
 //! establish that the bytes preserve the type and the value.
 mod literals;
 use super::*;
 use alloc::vec;
 
-pub(crate) fn produce(unit: Checked, library: bool) -> Result<Vec<u8>> {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Export {
+    Proof,
+    Library,
+    Interface,
+}
+
+pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
     let Checked {
         mut kernel,
         result,
         limits,
     } = unit;
+    encode(&mut kernel, result, limits, format)
+}
+
+pub(super) fn encode(
+    kernel: &mut Kernel,
+    result: Item,
+    limits: crate::Limits,
+    format: Export,
+) -> Result<Vec<u8>> {
+    let mut sites = Vec::new();
     let bytes = Writer {
-        k: &mut kernel,
+        k: kernel,
+        sites: (format == Export::Interface).then_some(&mut sites),
+        site_slots: BTreeMap::new(),
         locals: Vec::new(),
         families: Vec::new(),
         version: 1,
         slots: BTreeMap::new(),
         self_var: None,
     }
-    .package(result, library)?;
+    .package(result, format == Export::Library)?;
     if bytes.len() > limits.source_bytes {
         return Err(Diagnostic::limit("package byte limit exceeded"));
     }
@@ -27,8 +46,9 @@ pub(crate) fn produce(unit: Checked, library: bool) -> Result<Vec<u8>> {
         limits,
         ..Compiler::new()
     };
-    let mut checker = Checker::new(&compiler, &mut kernel);
+    let mut checker = Checker::new(&compiler, kernel);
     let mut reader = Replay::new(&mut checker);
+    reader.sites = &sites;
     let proof = reader.package(&bytes, result.ty).map_err(|e| {
         if e.kind == crate::ErrorKind::Invalid {
             Diagnostic::unsupported(format!("cannot replay the exported proof: {}", e.message))
@@ -41,11 +61,25 @@ pub(crate) fn produce(unit: Checked, library: bool) -> Result<Vec<u8>> {
             "the exported proof changed the checked value",
         ));
     }
+    if format == Export::Interface {
+        let bytes = wire::serialize(&Array(vec![
+            Text("sigmal-interface".into()),
+            Uint(1),
+            Uint(sites.len() as u64),
+            Bytes(bytes),
+        ]));
+        if bytes.len() > limits.source_bytes {
+            return Err(Diagnostic::limit("interface byte limit exceeded"));
+        }
+        return Ok(bytes);
+    }
     Ok(bytes)
 }
 
 struct Writer<'a> {
     k: &'a mut Kernel,
+    sites: Option<&'a mut Vec<Id>>,
+    site_slots: BTreeMap<Id, u64>,
     locals: Vec<Item>,
     families: Vec<Term>,
     version: u64,
@@ -77,26 +111,36 @@ fn float(width: u64, bits: &[u8]) -> Term {
     ])
 }
 
-fn key(k: &mut Kernel, name: Symbol) -> Result<Term> {
-    Ok(match name {
-        Symbol::Text(s) => {
-            k.spend(s.len())?;
-            Array(vec![Uint(0), Text(s)])
-        }
-        Symbol::Nat(n) => Array(vec![Uint(1), magnitude(k, n)?]),
-        Symbol::Bytes(b) => {
-            k.spend(b.len())?;
-            Array(vec![Uint(2), Bytes(b)])
-        }
-        Symbol::Local(_) => {
-            return Err(Diagnostic::unsupported(
-                "local keys need a verified site table",
-            ));
-        }
-    })
-}
-
 impl Writer<'_> {
+    fn site(&mut self, id: Id) -> Result<Term> {
+        let sites = self
+            .sites
+            .as_mut()
+            .ok_or_else(|| Diagnostic::unsupported("local symbols need a verified site table"))?;
+        let slot = self.site_slots.entry(id).or_insert_with(|| {
+            let next = sites.len() as u64;
+            sites.push(id);
+            next
+        });
+        Ok(Uint(*slot))
+    }
+
+    fn key(&mut self, name: Symbol) -> Result<Term> {
+        let k = &mut *self.k;
+        Ok(match name {
+            Symbol::Text(s) => {
+                k.spend(s.len())?;
+                Array(vec![Uint(0), Text(s)])
+            }
+            Symbol::Nat(n) => Array(vec![Uint(1), magnitude(k, n)?]),
+            Symbol::Bytes(b) => {
+                k.spend(b.len())?;
+                Array(vec![Uint(2), Bytes(b)])
+            }
+            Symbol::Local(id) => Array(vec![Uint(3), self.site(id)?]),
+        })
+    }
+
     fn package(mut self, result: Item, library: bool) -> Result<Vec<u8>> {
         let claim = self.term(result.ty, None, 0)?;
         let mut proof = self.term(result.value, Some(result.ty), 0)?;
@@ -312,7 +356,7 @@ impl Writer<'_> {
                 let start = self.locals.len();
                 let mut entries = Vec::new();
                 for f in fields {
-                    entries.push(Array(vec![key(self.k, f.name)?, self.term(f.ty, None, d)?]));
+                    entries.push(Array(vec![self.key(f.name)?, self.term(f.ty, None, d)?]));
                     self.locals.push(Item {
                         value: f.var,
                         ty: f.ty,
@@ -334,7 +378,7 @@ impl Writer<'_> {
                     let value = values.remove(&f.name).ok_or_else(unavailable)?;
                     let field_ty = self.k.rewrite(f.ty, &known, d)?;
                     entries.push(Array(vec![
-                        key(self.k, f.name)?,
+                        self.key(f.name)?,
                         self.term(value, Some(field_ty), d)?,
                     ]));
                     known.insert(f.var, value);
@@ -344,7 +388,7 @@ impl Writer<'_> {
             Node::Projection(obj, name) => Ok(Array(vec![
                 Uint(9),
                 self.term(obj, None, d)?,
-                key(self.k, name)?,
+                self.key(name)?,
             ])),
             Node::Constructor(head, i) => {
                 let name = self.k.family(head)?.constructors[i].0.clone();
@@ -457,8 +501,8 @@ impl Writer<'_> {
         let step = Array(vec![Uint(4), nat(), Array(vec![Uint(4), nat(), next])]);
         let base = self.term(base, Some(NAT), d)?;
         let arms = Array(vec![
-            Array(vec![key(self.k, "S".into())?, step]),
-            Array(vec![key(self.k, "Zero".into())?, base]),
+            Array(vec![self.key("S".into())?, step]),
+            Array(vec![self.key("Zero".into())?, base]),
         ]);
         let count = Array(vec![Uint(19), Array(vec![Uint(0)]), Uint(len as u64)]);
         Ok(Array(vec![
@@ -475,7 +519,7 @@ impl Writer<'_> {
 
     fn constructor(&mut self, head: Id, name: Symbol, d: usize) -> Result<Term> {
         let slot = self.family(head, d)?;
-        Ok(Array(vec![Uint(11), Uint(slot), key(self.k, name)?]))
+        Ok(Array(vec![Uint(11), Uint(slot), self.key(name)?]))
     }
 
     fn inferred(&mut self, id: Id, d: usize) -> Result<Id> {
@@ -537,7 +581,8 @@ impl Writer<'_> {
         let (header, sort) = self.telescope(def.head_type, d)?;
         let size = self.locals.len();
         let mut constructors = Vec::new();
-        for (name, mut sig) in def.constructors {
+        for position in 0..def.constructors.len() {
+            let (name, mut sig) = def.constructors[def.export_index(position)].clone();
             // Signature binders may have been freshened by substitution.
             // Index slots still count toward every field's de Bruijn depth.
             for local in &mut self.locals[1..=def.parameters] {
@@ -557,7 +602,7 @@ impl Writer<'_> {
                 sig = result;
             }
             let (fields, result) = self.telescope(sig, d)?;
-            constructors.push(Array(vec![key(self.k, name)?, fields, result]));
+            constructors.push(Array(vec![self.key(name)?, fields, result]));
             self.locals.truncate(size);
         }
         self.locals = outer;
@@ -635,8 +680,9 @@ impl Writer<'_> {
         let indices = params.split_off(parameters - hidden);
         let motive = self.term(elim.motive, Some(motive_ty), d)?;
         let mut branches = Vec::new();
-        for (i, arm) in elim.arms.into_iter().enumerate() {
-            let arm = self.k.force_arm(arm, d)?;
+        for position in 0..elim.arms.len() {
+            let i = self.k.family(head)?.export_index(position);
+            let arm = self.k.force_arm(elim.arms[i], d)?;
             let name = self.k.family(head)?.constructors[i].0.clone();
             let ctor = self.k.constructor(head, i, fixed)?;
             let (ty, uses_children) = elimination::branch_type(self.k, ctor, i, elim.motive)?;
@@ -645,10 +691,7 @@ impl Writer<'_> {
             } else {
                 arm
             };
-            branches.push(Array(vec![
-                key(self.k, name)?,
-                self.term(arm, Some(ty), d)?,
-            ]));
+            branches.push(Array(vec![self.key(name)?, self.term(arm, Some(ty), d)?]));
         }
         Ok(Array(vec![
             Uint(12),

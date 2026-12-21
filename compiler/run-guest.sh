@@ -4,7 +4,7 @@
 set -eu
 
 usage() {
-    echo 'usage: sh compiler/run-guest.sh check|prove|prove-library [kernel] [--unit KEY=PATH]...
+    echo 'usage: sh compiler/run-guest.sh check|prove|prove-library|interface [kernel] [--unit KEY=PATH]...
        sh compiler/run-guest.sh replay EXPECTED.sigmal [kernel] [--unit KEY=PATH]... [--package SHA256=PATH]...
        sh compiler/run-guest.sh proof-reference EXPECTED.sigmal [kernel] [--unit KEY=PATH]...
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
@@ -18,6 +18,7 @@ usage() {
 prove-library exports definition zero. proof-reference checks its library and writes a pinned reference.
 For any source request, pair --evidence ID=PACKAGE with --unit ID=CLAIM to import a checked value.
 Supply its imports with --package SHA256=PATH.
+Pair --interface ID=PATH with --unit ID=SOURCE to check a saved interface.
 Each field SPEC is an arity, a scalar signature or bytes[/ARITY]. Operations apply to the preceding scalar field.
 Use target-specific IR for byte folds.
 For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
@@ -32,7 +33,7 @@ root=${CARGO_TARGET_DIR:-target}
 bare=x86_64-unknown-none/release
 checking=no
 case ${1-} in
-    check|prove|prove-library|replay|proof-reference) checking=yes
+    check|prove|prove-library|interface|replay|proof-reference) checking=yes
         ram=16
         image=$root/minimal/$bare/sigmal-kernel ;;
     ir|wasm32-ir|x86_64-ir)
@@ -111,7 +112,7 @@ while [ "$left" -gt 0 ]; do
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;
-        --unit|--evidence|--package) [ "$symbol" != --link-objects ] || usage; kind=${option#--} ;;
+        --unit|--evidence|--interface|--package) [ "$symbol" != --link-objects ] || usage; kind=${option#--} ;;
         --object)
             case $format in wasm32|x86_64|x86_64-exe) kind=object ;; *) usage ;; esac ;;
         *) usage ;;

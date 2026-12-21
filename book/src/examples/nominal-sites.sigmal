@@ -1,3 +1,4 @@
+Nat = .std.core.Nat;
 Pair = &{ first : $ { 0 }; second : $ { 0 }; };
 twice = \ (T : $ { 0 }) -> Pair = &{ first = T; second = T; };
 &{

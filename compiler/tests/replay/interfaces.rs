@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::*;
+use sigmal::Lookup;
+
+const SITES: &[u8] = include_bytes!("../../../book/src/examples/nominal-sites.sigmal");
+
+fn export(source: &[u8]) -> Vec<u8> {
+    Compiler::new()
+        .check(source)
+        .unwrap()
+        .into_interface()
+        .unwrap()
+}
+
+#[test]
+fn pinned_producer_shares_one_introduction_and_keeps_its_twins_apart() {
+    let saved = export(SITES);
+    assert_eq!(
+        saved,
+        export(&[b":: reformatted\n ".as_slice(), SITES].concat())
+    );
+    let mut c = Compiler::new();
+    for id in ["src", "copy"] {
+        c.add_unit(id, SITES).unwrap();
+        c.add_interface(id, saved.as_slice()).unwrap();
+    }
+    c.add_unit("iface", b".src").unwrap();
+    c.add_unit(
+        "made",
+        br"
+        s : .src.shared.first = &{ value = 5; };
+        a : .src.separate.first = &{ value = 7; };
+        b : .src.separate.second = &{ value = 11; };
+        &{ shared = s; first = a; second = b; }",
+    )
+    .unwrap();
+    let read = br"Nat = .std.core.Nat; &{
+        shared = \ (x : .iface.shared.second) -> Nat = x.value;
+        first = \ (x : .iface.separate.first) -> Nat = x.value;
+        second = \ (x : .iface.separate.second) -> Nat = x.value;
+    }";
+    let reader = c.check(read).unwrap().into_interface().unwrap();
+    c.add_unit("read", read).unwrap();
+    c.add_interface("read", reader).unwrap();
+    for (field, n) in [("shared", 5), ("first", 7), ("second", 11)] {
+        let client = format!(".read.{field} (.made.{field})");
+        assert_eq!(c.check(client.as_bytes()).unwrap().as_nat(), Some(n));
+    }
+    for bad in [
+        ".read.first (.made.second)",
+        ".read.first (.made.shared)",
+        "x : .copy.shared.first = .made.shared; x",
+    ] {
+        assert_eq!(
+            c.check(bad.as_bytes()).unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+    }
+}
+
+#[test]
+fn local_key_and_symbol_share_a_slot_and_the_resolver_budget() {
+    let src = br"k = @{}; &{ key = k; @{ k } = 42; }";
+    let saved = export(src);
+    let mut c = Compiler::new();
+    assert_eq!(*edit(&mut decode(&saved).unwrap(), &[2]), Uint(1));
+    let limit = 2 * "row".len() + src.len() + saved.len();
+    c.add_interface("row", saved).unwrap();
+    for budget in [limit, limit - 1] {
+        c.limits.resolver_bytes = budget;
+        let mut reads = 0;
+        let result = c.check_with(b".a.@{ .b.key }", None, |query, offer| match query {
+            Lookup::Text("a" | "b") => offer(b"row"),
+            Lookup::Read("row") => {
+                reads += 1;
+                offer(src)
+            }
+            _ => panic!("{query:?}"),
+        });
+        assert_eq!(reads, 1);
+        if budget == limit {
+            assert_eq!(result.unwrap().as_nat(), Some(42));
+        } else {
+            assert_eq!(result.unwrap_err().kind, ErrorKind::Limit);
+        }
+    }
+}
+
+#[test]
+fn loading_a_dependency_first_cannot_renumber_constructors_or_arms() {
+    let producer = br"E = #{ @{ .a }; @{ .b }; @{ .c }; Other; };
+        &{ t = E; x = E.@{ .a };
+           read = \ (x : E) -> .std.core.Nat = ^ x {
+               @{ .a } => 7; @{ .b } => 11; @{ .c } => 13; Other => 0;
+           };
+        }";
+    let mut c = Compiler::new();
+    for id in ["a", "b", "c"] {
+        c.add_unit(id, b"k = @{}; k").unwrap();
+    }
+    let saved = c.check(producer).unwrap().into_interface().unwrap();
+    c.add_unit("p", producer).unwrap();
+    c.add_interface("p", saved.as_slice()).unwrap();
+    for first in ["_ = .a;", "_ = .b; _ = .c;", "_ = .c; _ = .b;"] {
+        let unit = format!("{first} .p");
+        assert_eq!(
+            c.check(unit.as_bytes()).unwrap().into_interface().unwrap(),
+            saved
+        );
+        let client = format!("{first} .p.read (.p.x)");
+        assert_eq!(c.check(client.as_bytes()).unwrap().as_nat(), Some(7));
+    }
+}
+
+#[test]
+fn sites_in_labels_binders_and_arms_are_checked_against_source() {
+    for source in [
+        r"k = @{}; T = &{ @{ k } : .std.core.Nat; }; \ (r : T) -> .std.core.Nat = r.@{ k }",
+        r"k = @{}; E = #{ @{ k }; Other; }; \ (x : E) -> .std.core.Nat = ^ x { @{ k } => 9; Other => 1; }",
+        r"\ (A : $ { 0 }) -> $ { 0 } = &@{} { v : A; }",
+        r"X = #@{} { Nil; Cons : X -> X; }; X.Cons X.Nil",
+    ] {
+        let src = source.as_bytes();
+        let mut c = Compiler::new();
+        let result = c.check(src).unwrap_or_else(|e| panic!("{e}: {source}"));
+        assert_eq!(
+            result.into_proof_package().unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+        let saved = c
+            .check(src)
+            .unwrap()
+            .into_interface()
+            .unwrap_or_else(|e| panic!("{e}: {source}"));
+        c.add_unit("p", src).unwrap();
+        c.add_interface("p", saved).unwrap();
+        c.check(b".p").unwrap();
+    }
+}
+
+#[test]
+fn the_interface_records_sharing_but_the_source_supplies_the_sites() {
+    let one = b"T = &@{} {}; &{ a = T; b = T; }";
+    let two = b"&{ a = &@{} {}; b = &@{} {}; }";
+    let mut c = Compiler::new();
+    c.add_unit("q", one).unwrap();
+    let forwarded = c.check(b".q").unwrap().into_interface().unwrap();
+    assert_eq!(forwarded, export(one));
+    assert_ne!(forwarded, export(two));
+    for (source, other) in [
+        (one.as_slice(), two.as_slice()),
+        (two.as_slice(), one.as_slice()),
+    ] {
+        let mut c = Compiler::new();
+        c.add_unit("p", source).unwrap();
+        c.add_interface("p", export(other)).unwrap();
+        assert_eq!(c.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn verification_uses_the_remaining_steps_even_without_local_keys() {
+    let mut c = Compiler::new();
+    let source = b"$ { 0 }";
+    let saved = export(source);
+    c.add_unit("p", source).unwrap();
+    c.limits.steps = saved.len();
+    c.check(b".p").unwrap();
+    c.add_interface("p", saved).unwrap();
+    let err = c.check(b".p").unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Limit);
+    assert_eq!(err.unit.as_deref(), Some("p (interface)"));
+}
+
+#[test]
+fn interfaces_cannot_substitute_for_proofs_or_choose_a_site() {
+    let src = b"a = @{}; b = @{}; &{ x = a; y = b; }";
+    let saved = export(src);
+    let mut envelope = decode(&saved).unwrap();
+    assert_eq!(*edit(&mut envelope, &[2]), Uint(2));
+    let Bytes(proof) = edit(&mut envelope, &[3]) else {
+        panic!()
+    };
+    let mut c = Compiler::new();
+    let claim = b"&{ x : .std.core.Sym; y : .std.core.Sym; }";
+    assert_eq!(
+        c.replay(proof, claim).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    assert!(c.replay(&saved, claim).is_err());
+    let mut terms = decode(proof).unwrap();
+    for (field, slot) in [(0, 1), (1, 0)] {
+        *edit(&mut terms, &[7, 2, field, 1, 1]) = Uint(slot);
+    }
+    *proof = bytes(&terms);
+    c.add_interface("p", bytes(&envelope)).unwrap();
+    assert!(c.add_evidence("p", saved).is_err());
+    assert!(c.check(b".p").is_err());
+    c.add_unit("p", src).unwrap();
+    c.check(b"0").unwrap();
+    let err = c.check(b"_ = .p; 42").unwrap_err();
+    assert_eq!(err.unit.as_deref(), Some("p (interface)"));
+    assert_eq!(err.kind, ErrorKind::Invalid);
+}

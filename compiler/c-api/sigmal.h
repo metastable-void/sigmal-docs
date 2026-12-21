@@ -45,11 +45,14 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
    Empty input permits a null native pointer or the Wasm end offset. */
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 /* Check the source and return a closed proof. The writer uses version 1
-   unless it needs a standard family slot (experimental version 2) or
-   a scalar conversion or word operation (experimental version 3).
+   unless it needs a standard family slot (version 2), a profile function
+   (version 3) or an inline nominal record (version 4). Versions 2 through
+   4 are experimental.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 /* PROVE_LIBRARY also exports the result as transparent definition zero. */
-enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9 };
+/* INTERFACE saves a judgment up to renaming of local sites. The original
+   source must reproduce it. Closed proof readers reject this format. */
+enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation
@@ -78,7 +81,8 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
    Empty callback ranges always have a null pointer and zero length.
-   SIGMAL_CHECK, SIGMAL_PROVE and SIGMAL_PROVE_LIBRARY ignore export_name, arity and target.
+   SIGMAL_CHECK, SIGMAL_PROVE, SIGMAL_PROVE_LIBRARY and SIGMAL_INTERFACE
+   ignore export_name, arity and target.
    SIGMAL_IR uses target only for records containing a byte fold. All
    other operations use target. The compiler validates the operation,
    target and export request before checking source. Object and link requests for a
@@ -91,7 +95,7 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t operation, sigmal_bytes export_name, size_t arity,
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
-/* Replay a closed proof (version 1 or experimental versions 2 and 3) against a
+/* Replay a closed proof (version 1 or experimental versions 2 through 4) against a
    Sigmal type supplied as source. Only that type uses the unit table. Follow the
    borrowing and receiver rules of sigmal_compile. Success has empty output.
    Proof diagnostics name <proof> and span the package. */
@@ -286,6 +290,17 @@ sigmal_status sigmal_build_with_packages_into(const sigmal_request *request,
                                               const sigmal_evidence *evidence,
                                               size_t count, sigmal_read_package read_package,
                                               void *provider_ctx, sigmal_delivery delivery);
+
+/* As above, with an additional table of SIGMAL_INTERFACE results. Supply
+   the original source for each such ID. The checker compares its output on
+   first use. Diagnostics append " (interface)" to the ID. Each ID can occur
+   only once across both tables. Both follow the lifetime rules above. */
+sigmal_status sigmal_build_with_interfaces_into(const sigmal_request *request,
+                                                const sigmal_resolver *resolver,
+                                                const sigmal_evidence *evidence, size_t count,
+                                                const sigmal_evidence *interfaces, size_t interface_count,
+                                                sigmal_read_package read_package,
+                                                void *provider_ctx, sigmal_delivery delivery);
 
 /* For a pure scalar entry, pass arity + 1 bytes. Each byte is one tag
    below, in argument order followed by the result. Use SIGMAL_IR,

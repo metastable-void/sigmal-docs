@@ -88,9 +88,42 @@ pub unsafe extern "C" fn sigmal_build_with_packages_into(
     provider_ctx: *mut c_void,
     delivery: Delivery,
 ) -> i32 {
+    unsafe {
+        sigmal_build_with_interfaces_into(
+            request,
+            resolver,
+            evidence,
+            count,
+            ptr::null(),
+            0,
+            read_package,
+            provider_ctx,
+            delivery,
+        )
+    }
+}
+
+/// Check selected producers against their saved interfaces.
+///
+/// # Safety
+/// Follow [sigmal_build_with_packages_into] for both input tables.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_with_interfaces_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    evidence: *const super::Evidence,
+    count: usize,
+    interfaces: *const super::Evidence,
+    interface_count: usize,
+    read_package: Option<super::ReadPackage>,
+    provider_ctx: *mut c_void,
+    delivery: Delivery,
+) -> i32 {
     let inputs = super::EvidenceInputs {
         entries: evidence,
         count,
+        interfaces,
+        interface_count,
         reader: read_package,
         ctx: provider_ctx,
     };

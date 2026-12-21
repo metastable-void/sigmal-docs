@@ -16,17 +16,33 @@ impl Header {
         prefix: usize,
         mut constructors: Vec<(Symbol, Id)>,
     ) -> Result<Id> {
-        for (_, signature) in &mut constructors {
+        let mut locals = Vec::new();
+        for (key, signature) in &mut constructors {
             *signature = k.products(&self.binders[..prefix], *signature)?;
+            if let Symbol::Local(id) = key {
+                locals.push(*id);
+            }
         }
         constructors.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        k.put(Node::Family(Box::new(FamilyDef {
+        let mut family = FamilyDef {
             expansion: None,
             head_type,
             self_var: self.self_var,
             parameters: prefix,
             constructors,
-        })))
+            local_order: Box::default(),
+        };
+        let start = family.constructors.len() - locals.len();
+        debug_assert!(
+            family.constructors[start..]
+                .iter()
+                .all(|(key, _)| matches!(key, Symbol::Local(_)))
+        );
+        family.local_order = locals
+            .into_iter()
+            .map(|id| family.index(&Symbol::Local(id)))
+            .collect::<Result<_>>()?;
+        k.put(Node::Family(Box::new(family)))
     }
 
     // All constructor results and all recursive occurrences take part in

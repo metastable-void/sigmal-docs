@@ -331,6 +331,30 @@ static void test_delivery_selection(void) {
     sigmal_artifact_release(slot);
 }
 
+static void test_interface(void) {
+    struct observed obs = {0};
+    sigmal_artifact *saved = NULL;
+    sigmal_delivery output = {&saved, NULL, report, &obs};
+    sigmal_request req = {0};
+    req.source = B("&@{} { value : .std.core.Nat; }");
+    req.operation = SIGMAL_INTERFACE;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    sigmal_unit unit = {B("id"), req.source};
+    sigmal_evidence entry = {unit.name, {0}};
+    entry.package.ptr = sigmal_artifact_view(saved, &entry.package.len);
+    req.units = &unit;
+    req.unit_count = 1;
+    req.source = B("x : .id = &{ value = 42; }; x.value");
+    req.operation = SIGMAL_CHECK;
+    output.out = NULL;
+    assert(sigmal_build_with_interfaces_into(&req, NULL, NULL, 0, &entry, 1, NULL, NULL, output) == SIGMAL_OK);
+    assert(sigmal_build_with_interfaces_into(&req, NULL, &entry, 1, &entry, 1, NULL, NULL, output) == SIGMAL_REQUEST_FAILED);
+    entry.package.len--;
+    assert(sigmal_build_with_interfaces_into(&req, NULL, NULL, 0, &entry, 1, NULL, NULL, output) == SIGMAL_REJECTED);
+    assert(obs.errors == 2);
+    sigmal_artifact_release(saved);
+}
+
 static void test_evidence(int32_t operation, int32_t target) {
     struct observed obs = {0};
     sigmal_artifact *proof = NULL, *direct = NULL;
@@ -954,6 +978,7 @@ static void test_streamed_link(int32_t target) {
 #endif
 
 int main(void) {
+    test_interface();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
     test_typed(SIGMAL_IR, SIGMAL_WASM32);
