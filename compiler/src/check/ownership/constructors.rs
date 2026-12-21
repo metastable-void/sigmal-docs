@@ -95,6 +95,9 @@ impl Variants {
             None => return Err(Diagnostic::unsupported("Option.None cannot retain a loan")),
         };
         let first = outcome(k, success, types[0], inputs, domains)?;
+        if matches!(first, Ranged(_)) || matches!(second.as_slice(), [Ranged(_)]) {
+            return Err(Diagnostic::unsupported("return a byte view directly"));
+        }
         let mut sum = Self::default();
         for (key, fields) in keys.into_iter().zip([alloc::vec![first], second]) {
             sum.arms.insert(Rc::new(key.into()), fields);

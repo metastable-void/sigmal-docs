@@ -417,7 +417,7 @@ impl<'a> Checker<'a> {
         }
         .map_err(|err| err.at(&e.span))?;
         if let Some(trace) = &env.usage {
-            trace.checked(e, item);
+            trace.checked(e, item, self.kernel);
         }
         match expected {
             Some(ty) => self.expect_type(e, item, ty),

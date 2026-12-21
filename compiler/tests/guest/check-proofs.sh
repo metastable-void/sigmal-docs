@@ -116,6 +116,18 @@ check_saved_loan() (
     done
 )
 
+windows=$examples/borrow-bytes.sigmal
+reader=$examples/read-borrowed-byte.sigmal
+sh compiler/run-guest.sh ir payload 'U8->U8' "$kernel" --unit "windows=$windows" \
+    --unit "read=$reader" < "$examples/packet-byte.sigmal" > "$work/ir"
+grep -Fxq '  ret i8 %arg0' "$work/ir"
+sed 's/lend xs 0 2/lend xs 0 3/' "$reader" > "$work/overlap"
+reject 'conflicts with a live byte borrow' check "$kernel" \
+    --unit "windows=$windows" < "$work/overlap"
+sed 's/lookup U8 8 body/lookup U8 8 header/' "$reader" > "$work/outside"
+reject 'outside the borrowed byte range' check "$kernel" \
+    --unit "windows=$windows" < "$work/outside"
+
 lookup=$examples/lookup-view.sigmal
 other=$examples/saved-result.sigmal
 check_saved_loan '.other (&{ number = 42; }) (&{ number = 7; })' 7 42 \

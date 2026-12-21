@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+mod bytes;
 mod constructors;
 use super::*;
 use alloc::boxed::Box;
+use bytes::{Extent, Loan, Window};
 use constructors::{Constructor, Variants};
 use core::{cell::RefCell, ops::Range};
 
@@ -12,17 +14,19 @@ enum Input {
     Static,
     Move,
     Into(Rc<Symbol>),
+    Bytes(Rc<Extent>),
     Shared,
     Exclusive,
     Copy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Demand {
+enum Demand<'w> {
     Value,
     Shared,
     Exclusive,
     Invoke,
+    Bytes(&'w Window, bool),
 }
 
 // A child reborrow suspends its parent. A call holds its arguments
@@ -33,6 +37,7 @@ struct Live {
     // A consuming match replaces one result's loans with its payload's loans.
     // Consult its slot so restoring an outer scope cannot revive a moved result.
     variants: Vec<Slot>,
+    bytes: Vec<(Option<Slot>, Rc<Loan>)>,
     // Each validated reborrow suspends the preceding holder of that source.
     exclusive: BTreeMap<usize, Vec<Option<Slot>>>,
 }
@@ -41,6 +46,7 @@ impl Live {
     fn len(&self) -> usize {
         self.shared.len()
             + self.variants.len()
+            + self.bytes.len()
             + self.exclusive.values().map(Vec::len).sum::<usize>()
     }
 
@@ -51,6 +57,10 @@ impl Live {
     }
 
     fn reserve(&mut self, grant: &Grant, holder: Option<Slot>, k: &mut Kernel) -> Result<()> {
+        if let Ranged(loan) = grant {
+            self.bytes.push((holder, loan.clone()));
+            return Ok(());
+        }
         if let Some(sources) = grant.shared() {
             k.spend(sources.len())?;
             if let (Sum(_), Some(slot)) = (grant, holder) {
@@ -108,6 +118,7 @@ struct Facts {
     opens: BTreeMap<usize, Option<Vec<Selector>>>,
     uses: BTreeMap<usize, Fact>,
     labels: BTreeMap<usize, Option<Rc<Symbol>>>,
+    values: BTreeMap<(usize, usize), Option<Id>>,
 }
 
 impl Facts {
@@ -132,7 +143,7 @@ pub(super) struct Trace {
 
 // A deferred expression can be checked more than once. Only reuse a
 // selection if every pass resolved the same fields.
-fn remember<T: PartialEq>(map: &mut BTreeMap<usize, Option<T>>, at: usize, value: T) {
+fn remember<K: Ord, T: PartialEq>(map: &mut BTreeMap<K, Option<T>>, at: K, value: T) {
     map.entry(at)
         .and_modify(|old| {
             if old.as_ref() != Some(&value) {
@@ -179,6 +190,14 @@ impl Trace {
         self.note(hole.start, Fact::Holder(Slot::Local(registration.start)));
     }
 
+    pub(super) fn value(&self, span: &Range<usize>, value: Id) {
+        remember(
+            &mut self.facts.borrow_mut().values,
+            (span.start, span.end),
+            value,
+        );
+    }
+
     fn note(&self, at: usize, fact: Fact) {
         let mut facts = self.facts.borrow_mut();
         let old = facts.uses.entry(at).or_insert(fact);
@@ -195,7 +214,10 @@ impl Trace {
         self.note(key.span.start, fact);
     }
 
-    pub(super) fn checked(&self, e: &Expr, item: Item) {
+    pub(super) fn checked(&self, e: &Expr, item: Item, k: &Kernel) {
+        if item.ty == NAT || scalar(item.value) || matches!(k.get(item.ty), Node::App(_, _)) {
+            self.value(&e.span, item.value);
+        }
         match &e.kind {
             Form::Root(key) => self.note(key.span.start, Fact::External(item.value)),
             Form::Lambda(..) => self.note(e.span.start, Fact::Lambda(item.ty)),
@@ -321,7 +343,16 @@ impl Checker<'_> {
             ));
         }
         let facts = body.facts.borrow();
+        let mut ranges = BTreeMap::new();
+        for (i, input) in contract.inputs.iter().enumerate() {
+            if let Input::Bytes(extent) = input
+                && let Some(pair) = extent.parameters(&params)
+            {
+                ranges.insert(i, pair);
+            }
+        }
         let mut usage = Usage {
+            ranges: &ranges,
             contracts: &self.contracts,
             recursive: match facts.get(&expr.span.start) {
                 Some(Fact::Definition(id)) => Some((*id, &contract)),
@@ -341,14 +372,16 @@ impl Checker<'_> {
                     Input::Move | Input::Into(_) => Owner(i),
                     Input::Shared => View(Origins::from([i])),
                     Input::Exclusive => Unique(Origins::from([i])),
+                    Input::Bytes(extent) => extent.formal(i),
                     Input::Copy => Scalar,
                 };
                 usage.slots.insert(Slot::Local(name.span.start), grant);
             }
         }
-        let demand = match contract.result {
+        let demand = match &contract.result {
             View(_) => Demand::Shared,
             Unique(_) => Demand::Exclusive,
+            Ranged(loan) if !loan.exclusive => Demand::Shared,
             _ => Demand::Value,
         };
         let mut result = usage.eval(expr, demand, 0)?;
@@ -392,6 +425,8 @@ impl Checker<'_> {
 enum Grant {
     Static,
     Owner(usize),
+    Ranged(Rc<Loan>),
+    Lookup,
     View(Origins),
     Unique(Origins),
     Scalar,
@@ -577,6 +612,7 @@ impl Grant {
     fn exclusive(&self) -> Option<&Origins> {
         match self {
             Unique(origins) => Some(origins),
+            Ranged(loan) if loan.exclusive => Some(&loan.sources),
             Callable(call) => Some(&call.exclusive),
             Parts(row) => Some(&row.exclusive),
             Sum(sum) => Some(&sum.exclusive),
@@ -588,6 +624,7 @@ impl Grant {
         self.owns()
             || match self {
                 Unique(_) => demand == Demand::Value,
+                Ranged(loan) => loan.exclusive && demand == Demand::Value,
                 Callable(call) => demand != Demand::Invoke && !call.exclusive.is_empty(),
                 Parts(row) => !row.exclusive.is_empty(),
                 Sum(sum) => !sum.loans.is_empty() || !sum.exclusive.is_empty(),
@@ -598,6 +635,7 @@ impl Grant {
     fn shared(&self) -> Option<&Origins> {
         match self {
             View(origins) => Some(origins),
+            Ranged(loan) if !loan.exclusive => Some(&loan.sources),
             Callable(call) => Some(&call.loans),
             Parts(row) => Some(&row.loans),
             Sum(sum) => Some(&sum.loans),
@@ -735,6 +773,14 @@ fn outcome(
     let mut retained_access = None;
     for &loan in retained {
         let (i, mode) = origin(k, loan)?;
+        if let Some(Input::Bytes(extent)) = inputs.get(i) {
+            if retained.len() != 1 || !k.equal(domains[i], ty, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "expected one retained byte range on the original vector",
+                ));
+            }
+            return extent.retained(i, mode);
+        }
         if !matches!(inputs.get(i), Some(Input::Exclusive))
             && !matches!((inputs.get(i), &mode), (Some(Input::Shared), Input::Shared))
         {
@@ -825,10 +871,7 @@ impl Contract {
                     Input::Move
                 }
                 ("Copy", []) if scalar(domain) => Input::Copy,
-                ("Borrow", [access, extent]) => {
-                    expect_tag(k, *extent, "Whole")?;
-                    self::access(k, *access)?
-                }
+                ("Borrow", [access, extent]) => Extent::input(k, *access, *extent, domain)?,
                 _ => return Err(Diagnostic::unsupported("unsupported parameter use")),
             };
             if input != Input::Static && k.mentions(result, var)? {
@@ -839,6 +882,11 @@ impl Contract {
             inputs.push(input);
             domains.push(domain);
             ty = result;
+        }
+        for input in &inputs {
+            if let Input::Bytes(extent) = input {
+                extent.validate(&inputs, &domains)?;
+            }
         }
         let (retained, keep_ok) = outcome_fields(k, *success, moved)?;
         let (failed, keep_err) = outcome_fields(k, *failure, moved)?;
@@ -894,6 +942,7 @@ struct Captures {
 }
 
 struct Usage<'a> {
+    ranges: &'a BTreeMap<usize, (Slot, Slot)>,
     contracts: &'a BTreeMap<Id, Contract>,
     recursive: Option<(Id, &'a Contract)>,
     facts: &'a Facts,
@@ -922,6 +971,7 @@ impl<'a> Usage<'a> {
         let result = match &self.contract(id).result {
             View(_) => View(Origins::new()),
             Unique(_) => Unique(Origins::new()),
+            Ranged(loan) => Ranged(loan.clone()),
             Parts(_) => Parts(Box::default()),
             Sum(sum) if sum.owners.is_empty() => sum.empty_result(),
             _ => Scalar,
@@ -951,6 +1001,7 @@ impl<'a> Usage<'a> {
             c.inputs[i].clone(),
             match &c.result {
                 View(formals) | Unique(formals) => [formals.contains(&i), false],
+                Ranged(loan) => [loan.sources.contains(&i), false],
                 Sum(sum) => sum.retains(i),
                 _ => [false; 2],
             },
@@ -1087,6 +1138,7 @@ impl<'a> Usage<'a> {
             match self.eval(head, Demand::Invoke, d)? {
                 Never => return Ok(Never),
                 Callable(prefix) => prefix,
+                Lookup => return self.lookup(&args, d).map_err(|err| err.at(&e.span)),
                 Builder(ctor) => {
                     return self
                         .construct(ctor, &args, d)
@@ -1137,18 +1189,43 @@ impl<'a> Usage<'a> {
         // Protect all captures while evaluating the remaining arguments. Only
         // the sources promised by the result contract survive a completed call.
         let partial = end < arity;
+        if (partial || call.supplied != 0)
+            && let Callee::Named(id) = call.callee
+            && self
+                .contract(id)
+                .inputs
+                .iter()
+                .any(|input| matches!(input, Input::Bytes(_)))
+        {
+            return Err(
+                Diagnostic::unsupported("supply all arguments for a byte borrow").at(&e.span),
+            );
+        }
         self.kernel
             .spend(self.borrowed.len() + call.loans.len() + call.exclusive.len())?;
         let before = self.borrowed.clone();
         self.borrowed.shared.extend(&call.loans);
         self.borrowed.suspend(&call.exclusive, None);
-        for (_, arg) in args {
+        for &(_, arg) in &args {
             let (input, retained) = self.parameter(call.callee, call.supplied);
             call.supplied += 1;
             let (demand, expected) = match input {
                 // The ordinary checker already verified this argument. Its
                 // position counts for loans even though it supplies no grant.
                 Input::Static => continue,
+                Input::Bytes(extent) => {
+                    let loan = self
+                        .borrow_bytes(&extent, arg, &args, d)
+                        .map_err(|err| err.at(&arg.span))?;
+                    self.borrowed
+                        .reserve(&Ranged(loan.clone()), None, self.kernel)?;
+                    if retained[0]
+                        && let Ranged(result) = &call.result
+                    {
+                        call.result = loan.access(result.exclusive);
+                    }
+                    continue;
+                }
                 Input::Shared => (Demand::Shared, "expected a live shared borrow"),
                 Input::Exclusive => (Demand::Exclusive, "expected a live exclusive borrow"),
                 Input::Copy => (Demand::Value, "expected a copyable scalar"),
@@ -1341,6 +1418,7 @@ impl<'a> Usage<'a> {
                 self.kernel.spend(grant.copy_cost())?;
             }
             let mut path = Usage {
+                ranges: self.ranges,
                 contracts: self.contracts,
                 recursive: self.recursive,
                 facts: self.facts,
@@ -1511,9 +1589,46 @@ impl<'a> Usage<'a> {
             return Ok(value);
         }
         let error = |message| Diagnostic::new(span.clone(), message);
-        let shared = demand == Demand::Shared || !path.is_empty();
+        if !path.is_empty() && matches!(demand, Demand::Bytes(..)) {
+            return Err(error("a byte borrow needs an independently held vector"));
+        }
+        if let Ranged(loan) = grant {
+            if !path.is_empty()
+                || !matches!(demand, Demand::Value | Demand::Shared | Demand::Exclusive)
+            {
+                return Err(error("expected access within the borrowed byte range"));
+            }
+            let shared = demand == Demand::Shared || !loan.exclusive;
+            for i in &loan.sources {
+                if !shared && self.shared_loan(*i)? {
+                    return Err(error("exclusive access conflicts with a live shared view"));
+                }
+                if loan.window.is_none()
+                    && let Some(active) = self.active_exclusive(*i, holder)?
+                    && active != holder
+                {
+                    return Err(error("exclusive byte borrow is suspended"));
+                }
+                let mode = loan
+                    .window
+                    .as_ref()
+                    .map_or(demand, |w| Demand::Bytes(w, !shared));
+                self.check_bytes(*i, mode, shared).map_err(|e| e.at(span))?;
+            }
+            let value = if demand != Demand::Value {
+                loan.access(!shared)
+            } else if loan.exclusive {
+                core::mem::replace(grant, Moved)
+            } else {
+                grant.clone()
+            };
+            return self.capture(value);
+        }
+        let shared = matches!(demand, Demand::Shared | Demand::Bytes(_, false)) || !path.is_empty();
         for i in grant.owners() {
             self.kernel.spend(1)?;
+            self.check_bytes(i, demand, shared && matches!(grant, Owner(_)))
+                .map_err(|e| e.at(span))?;
             if self.active_exclusive(i, holder)?.is_some() {
                 return Err(error("handle has a live exclusive borrow"));
             }
@@ -1524,6 +1639,8 @@ impl<'a> Usage<'a> {
         if let Some(origins) = grant.exclusive() {
             self.kernel.spend(origins.len())?;
             for i in origins {
+                self.check_bytes(*i, demand, shared && matches!(grant, Unique(_)))
+                    .map_err(|e| e.at(span))?;
                 if let Some(active) = self.active_exclusive(*i, holder)?
                     && (active.is_none() || holder.is_some() && holder != active)
                 {
@@ -1539,7 +1656,9 @@ impl<'a> Usage<'a> {
             Moved => return Err(error("use of a moved handle")),
             Parts(p) if p.incomplete => return Err(error("use of a record with a moved field")),
             Owner(i) if shared => View(Origins::from([*i])),
-            Owner(i) if demand == Demand::Exclusive => Unique(Origins::from([*i])),
+            Owner(i) if matches!(demand, Demand::Exclusive | Demand::Bytes(_, true)) => {
+                Unique(Origins::from([*i]))
+            }
             Unique(sources) if shared => View(sources.clone()),
             value if value.transfers(demand) => core::mem::replace(value, Moved),
             other => {
@@ -1766,6 +1885,9 @@ impl<'a> Usage<'a> {
                         self.projection(e, demand, d)
                     }
                     Some(Fact::External(id)) => match self.kernel.get(*id) {
+                        _ if self.kernel.indices.is_some_and(|p| p.lookup.value == *id) => {
+                            Ok(Lookup)
+                        }
                         Node::Constructor(BOOL | UNIT_TYPE, _) | Node::Natural(_) => Ok(Scalar),
                         Node::Constructor(NAT, _) => Ok(Successor),
                         Node::Lam { .. } if self.contracts.contains_key(id) => {
@@ -1793,6 +1915,7 @@ impl<'a> Usage<'a> {
             Form::Lambda(..) => self.closure(e, d),
             Form::Apply(..) => match self.call(e, d)? {
                 Unique(sources) if demand == Demand::Shared => Ok(View(sources)),
+                Ranged(loan) if demand == Demand::Shared => Ok(loan.access(false)),
                 grant => Ok(grant),
             },
             Form::Match(subject, _, arms) => self.branches(subject, arms, demand, d),

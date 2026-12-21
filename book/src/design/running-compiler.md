@@ -151,7 +151,7 @@ The checker rejects `pass a`. With `Bool.True` this implementation returns a vie
 
 For a call with several arguments, the prototype checks the function and then each argument from left to right. A move takes effect at that argument. A borrow stays live through all later arguments, even if the result retains no loan.
 
-Each parameter has one entry in `uses`. The prototype accepts copied scalars and shared or exclusive borrows of whole arguments. With `Use.Move`, a function can return the owner directly or [account for it on each outcome](#recovering-a-handle-after-failure). With `Use.Into`, it returns each owner in a [separate field](#returning-several-owners). Otherwise it can return a copied scalar or a view of the declared inputs. The standard [result](#matching-a-saved-result) and [option](#borrowing-through-an-optional-lookup) types allow a separate contract for each outcome. Each source must grant at least the access the result promises. Parameter and result types may depend on earlier `Use.Static` arguments. The prototype requires retained loans to end on release. It checks arguments as the caller supplies them. Callback invocation and pending work remain unsupported.
+Each parameter has one entry in `uses`. The prototype accepts copied scalars and shared or exclusive borrows. A borrow can cover a whole argument or a [range of bytes in a vector](#borrowing-disjoint-bytes-of-a-vector). With `Use.Move`, a function can return the owner directly or [account for it on each outcome](#recovering-a-handle-after-failure). With `Use.Into`, it returns each owner in a [separate field](#returning-several-owners). Otherwise it can return a copied scalar or a view of the declared inputs. The standard [result](#matching-a-saved-result) and [option](#borrowing-through-an-optional-lookup) types allow a separate contract for each outcome. Each source must grant at least the access the result promises. Parameter and result types may depend on earlier `Use.Static` arguments. The prototype requires retained loans to end on release. It checks arguments as the caller supplies them. Callback invocation and pending work remain unsupported.
 
 The contract determines which permissions travel with a value. For example, a handle can have type `U32`. A caller can pass `3` to a `Copy` parameter, but lending a handle requires a live grant even when its number is `3`. Returning the borrowed handle keeps a loan alive. Likewise, a function can transfer a handle of type `U32 -> U32` without permission to call it.
 
@@ -389,6 +389,48 @@ sed 's/read first/read (tag view)/' "$ex/reborrow-handle.sigmal" |
 The checker reports `exclusive borrow is suspended` at `view`. It checks the function before the argument. Even without a local name, `sample h (tag h)` would try to read `h` after lending it exclusively.
 
 Assigning an exclusive view to another name transfers access. To keep using the original view later, lend it in a nested block. You can also end an exclusive reborrow early. After `child = lend parent;` and the last use of `child`, writing `_ = child;` consumes that view and restores access through `parent`. A shared reborrow permits reads through the parent but prevents exclusive use. A shared view can never grant exclusive access. If a result might borrow either of two inputs, the checker protects [both possible sources](#checking-a-view-with-two-possible-sources).
+
+### Borrowing disjoint bytes of a vector
+
+An eight-byte packet starts with a two-byte header. The [reader](../examples/read-borrowed-byte.sigmal) keeps both the header and the body on exclusive loan while it reads the first byte of the body.
+
+```sigmal
+{{#include ../examples/read-borrowed-byte.sigmal}}
+```
+
+Both views have type `Vec U8 8`. The index still counts from the start of the packet. The two `Fin.Next` constructors select index 2, which lies in the body’s interval `[2,8)`. Changing `body` to `header` in the call to `lookup` fails. The type establishes that index 2 exists, and the [borrow check](region-borrows.md#deciding-whether-two-ranges-share-a-byte) determines which view can read it.
+
+Once the reader releases both exclusive views, it can read through `xs` again. For example, `lookup _ _ xs (Fin.First 7)` reads the first byte. The checker infers `U8` and `8` from the vector. Within a checked ownership body, pass all four arguments to the standard `lookup` in one call.
+
+The [producer](../examples/borrow-bytes.sigmal) returns the vector unchanged. In its contract, `Extent.Bytes 1 2` names the parameters that supply the start and count. Parameter 0 supplies the vector. The returned view keeps exactly the requested range until release.
+
+```sigmal
+{{#include ../examples/borrow-bytes.sigmal}}
+```
+
+[Put a runtime byte at index 2](../examples/packet-byte.sigmal) and compile the reader.
+
+```sigmal
+{{#include ../examples/packet-byte.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+target/release/sigmalc ir payload 'U8->U8' \
+    --unit "windows=$ex/borrow-bytes.sigmal" \
+    --unit "read=$ex/read-borrowed-byte.sigmal" < "$ex/packet-byte.sigmal"
+```
+
+The IR returns the input byte directly with `ret i8 %arg0`. Extend the header by one byte.
+
+```sh
+sed 's/lend xs 0 2/lend xs 0 3/' "$ex/read-borrowed-byte.sigmal" |
+    target/release/sigmalc check --unit "windows=$ex/borrow-bytes.sigmal"
+```
+
+Both loans now include byte 2. The checker reports `access conflicts with a live byte borrow` at the second call. A zero-length loan at offset 8 would be valid. Moving the packet while that empty loan is live still fails.
+
+The reader ends each exclusive loan by discarding its view. A named shared view lasts through its block because discarding a copy leaves the original usable. To end a shared loan earlier, put the binding and its last use in a nested block.
 
 ### Returning an exclusive view on success
 
@@ -5027,7 +5069,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [byte ranges](#borrowing-disjoint-bytes-of-a-vector), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

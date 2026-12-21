@@ -1,0 +1,18 @@
+&{ Contract; Use; Access; Extent; Until; Outcome; Loan; Entries; } = .std.ownership;
+&{ Vec; List; Nat; Option; } = .std.core;
+Packet = Vec (.machine.U8) 8;
+
+lend = \ (xs : Packet) (_ : Nat) (_ : Nat) -> Packet = xs;
+T = Packet -> Nat -> Nat -> Packet;
+part = Use.Borrow Access.Exclusive (Extent.Bytes 1 2);
+uses = List.Cons Use part (List.Cons Use Use.Copy (List.Cons Use Use.Copy (List.Nil Use)));
+held : Outcome = &{
+    retains = List.Cons Loan
+        &{ from = 0; access = Access.Exclusive; until = Until.Release;
+           narrowed = Option.None Extent; }
+        (List.Nil Loan);
+    keeps = List.Nil Nat;
+};
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+_ (Contract 0 T lend) = Contract.Publish 0 T lend uses held done Entries.NoCallbacks;
+&{ Packet = Packet; lend = lend; }

@@ -1,0 +1,5 @@
+&{ Vec; bytes; } = .std.core;
+U8 = .machine.U8;
+\ (byte : U8) -> U8 =
+    .read (Vec.Cons U8 7 97 (Vec.Cons U8 6 98
+        (Vec.Cons U8 5 byte (bytes.toVec b"defgh"))))

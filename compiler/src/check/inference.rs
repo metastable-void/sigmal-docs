@@ -649,10 +649,14 @@ impl<'a> Call<'a> {
         }
         // A shared solution must be in scope at every hole, including
         // erased arguments. Descendant arms can use their outer binders.
-        if !self.private.is_empty() {
-            for p in requests {
-                let scope = scopes.get(p.scope).unwrap_or(env);
-                for var in c.kernel.free_variables(self.solved[&p.var])? {
+        for p in requests {
+            let scope = scopes.get(p.scope).unwrap_or(env);
+            let value = self.solved[&p.var];
+            if let Some(trace) = &scope.usage {
+                trace.value(&p.source.span, value);
+            }
+            if !self.private.is_empty() {
+                for var in c.kernel.free_variables(value)? {
                     if self.private.contains(var) && !scope.known_binders().any(|x| x.value == *var)
                     {
                         return Err(Diagnostic::new(
