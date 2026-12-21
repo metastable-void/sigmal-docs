@@ -166,6 +166,16 @@ For one connection, the server can use a network capability to obtain request by
 
 An ordinary `Free` request can ask for a `Nat` and then issue exactly that many further requests. Every completed path in this example is finite, even though no natural number bounds their lengths for every possible answer. The [tree recursor](core/kernel-inductives.md#a-tree-with-no-finite-bound-on-branch-length) shows how this works. A server that keeps accepting connections needs a different execution contract. Its handler can return to the accept state after each connection, and the connection-handling function terminates each time it constructs a computation.
 
+### Repeating a scalar step
+
+A [server step](running-compiler.md#repeating-a-server-step) takes a counter and describes one accept, one call to a handler and one close. It ends with one of two results. `done status` stops the server. `again next` asks the handler to run the same step with a new counter. A [pure interpreter](../examples/serve-proof.sigmal) records either result as the last event in a finite trace. Only the execution handler can start another step.
+
+The compiler’s synchronous handler binds one operation field to repetition. For scalar inputs `A` and `B` and answer type `R`, this field has type `A -> B -> R`. It takes every scalar input in order and has no continuation. With no inputs the field has type `R`. The next step receives all the new values together. For example, `again y x` exchanges two inputs of the same type. The caller supplies the same callbacks and memory grants throughout the run.
+
+The contents of ordinary RAM can change between requests. In the [buffer example](../examples/refill.sigmal), a callback writes a byte, the step copies it to a second position, and a fold reads both. The [caller](../examples/check-refill.c) gives all three operations and the callback access to the same two bytes. They must stay unchanged during each fold. The next callback can refill the buffer as soon as that fold completes.
+
+Each finite prefix follows the order of the requests in its steps. A callback can block, and a server can complete any number of steps without ever choosing `done`. This contract promises neither progress nor automatic cleanup. The example explicitly closes each connection before it stops or repeats.
+
 ### A reference execution for a repeating handler
 
 Here is a sequential server protocol that an environment can supply. Its connection function has interface `Connection -> M (Result Unit E)`. The server owns the accepted connection. The callback borrows it for one execution of its returned description, including any pending accesses. Once those accesses have finished and the callback returns, the server releases the description. The final `Result Unit E` retains no borrow. In this example, accept and close can wait, and both succeed if they complete.

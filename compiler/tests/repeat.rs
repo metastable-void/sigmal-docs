@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, ErrorKind, Export, Operation, Scalar::*, Startup};
+
+const SERVER: &str = include_str!("../../book/src/examples/serve.sigmal");
+
+#[test]
+fn a_pure_handler_observes_one_step_and_the_runtime_binding_can_repeat_it() {
+    let proof = include_bytes!("../../book/src/examples/serve-proof.sigmal");
+    let mut compiler = Compiler::new();
+    compiler.add_unit("serve", SERVER.as_bytes()).unwrap();
+    compiler.check(proof).unwrap();
+    let mut bad = Compiler::new();
+    let no_close = SERVER.replace(r"io.closeOne c \ (_ : Unit) -> R =", "");
+    bad.add_unit("serve", no_close.as_bytes()).unwrap();
+    assert_eq!(bad.check(proof).unwrap_err().kind, ErrorKind::Invalid);
+
+    let entry = compiler.check(b".serve").unwrap();
+    let bind = || {
+        Export::new("serve", 1)
+            .with_operations(&[("acceptOne", Operation::CallbackU32(0))])
+            .unwrap()
+            .with_callback("handleOne", &[U32, U32], U32)
+            .unwrap()
+            .with_callback("closeOne", &[U32], Unit)
+            .unwrap()
+    };
+    assert!(bind().llvm_ir(&entry).is_err());
+    assert!(
+        bind()
+            .with_call("again", &[U32], U32)
+            .unwrap()
+            .llvm_ir(&entry)
+            .is_err()
+    );
+    let ir = bind()
+        .with_operation("again", Operation::Repeat)
+        .unwrap()
+        .llvm_ir(&entry)
+        .unwrap();
+    assert_eq!(ir.matches("call ").count(), 3);
+    assert_eq!(ir.matches("phi i32").count(), 1);
+    assert!(!ir.contains("@again"));
+    assert!(ir.contains("call void %ptr4(ptr %ptr5, i32 %import)"));
+}
+
+#[test]
+fn a_call_can_resume_directly_at_the_next_step() {
+    let source = br"&{ U32; eqWord; } = .machine;
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (io : &{ again : U32 -> R; read : U32 -> (U32 -> R) -> R; })
+          (x : U32) -> R = ^ eqWord x 0 { True => done x; False => io.read x io.again; }";
+    let entry = Compiler::new().check(source).unwrap();
+    let ir = Export::new("drive", 1)
+        .with_operations(&[
+            ("read", Operation::CallU32(1)),
+            ("again", Operation::Repeat),
+        ])
+        .unwrap()
+        .llvm_ir(&entry)
+        .unwrap();
+    assert!(ir.contains("call i32 @read(i32 %state0)"));
+    assert!(ir.contains("[ %import, %b0 ]"));
+}
+
+#[test]
+fn a_stateless_restart_needs_no_arguments_or_host_call() {
+    let entry = Compiler::new()
+        .check(br"\ (R : $ { 0 }) (_ : .machine.U32 -> R) (ops : &{ again : R; }) -> R = ops.again")
+        .unwrap();
+    let bind = Export::new("run", 0)
+        .with_operations(&[("again", Operation::Repeat)])
+        .unwrap();
+    Startup::Linux.validate(&bind).unwrap();
+    let ir = bind.llvm_ir(&entry).unwrap();
+    assert!(!ir.contains("call ") && !ir.contains("ret "));
+    assert!(ir.contains("br label"));
+}
+
+#[test]
+fn the_restart_takes_every_scalar_in_the_declared_order() {
+    let src = r"&{ Float64; U8; } = .machine;
+        \ (R : $ { 0 }) (done : U8 -> R) (io : &{ again : U8 -> Float64 -> R; })
+          (i : U8) (_ : Float64) -> R = done i";
+    let bind = Export::new("step", 2)
+        .with_scalars(&[U8, Float64], U8)
+        .unwrap()
+        .with_operation("again", Operation::Repeat)
+        .unwrap();
+    for ty in [
+        "Float64 -> U8 -> R",
+        "U8 -> R",
+        "U8 -> Float64 -> (U8 -> R) -> R",
+    ] {
+        let entry = Compiler::new()
+            .check(src.replace("U8 -> Float64 -> R", ty).as_bytes())
+            .unwrap();
+        assert_eq!(
+            bind.llvm_ir(&entry).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+    }
+    let entry = Compiler::new().check(src.as_bytes()).unwrap();
+    bind.llvm_ir(&entry).unwrap();
+    assert!(
+        Export::new("x", 0)
+            .with_operations(&[("again", Operation::Repeat), ("again", Operation::LoadU8)])
+            .is_err()
+    );
+    assert!(
+        Export::new("x", 0)
+            .with_operations(&[("again", Operation::LoadU8), ("again", Operation::Repeat)])
+            .is_err()
+    );
+}

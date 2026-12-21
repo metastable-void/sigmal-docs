@@ -104,7 +104,9 @@ fn function<'a>(
     let parameters = bound.parameters.iter().copied();
     let (inputs, args) = scalar_inputs(k, parameters.clone())?;
 
-    let action = if !calls.is_empty() {
+    let repeat = bound.repeat.map(|_| k.put(Node::Var)).transpose()?;
+    let operations = repeat.is_some() || !calls.is_empty();
+    let action = if operations {
         let mut fields = Vec::new();
         let mut ops = Vec::new();
         let r = k.put(Node::Var)?;
@@ -134,8 +136,16 @@ fn function<'a>(
             imports.insert(op, (name, binding));
             ops.push((name.into(), op));
         }
-        let row = k.put(Node::Row(fields))?;
         let result = k.arrows(&parameters.map(Scalar::ty).collect::<Vec<_>>(), r)?;
+        if let Some((name, op)) = bound.repeat.zip(repeat) {
+            fields.push(Field {
+                name: name.into(),
+                var: op,
+                ty: result,
+            });
+            ops.push((name.into(), op));
+        }
+        let row = k.put(Node::Row(fields))?;
         let result = k.arrows(&[finish, row], result)?;
         let expected = k.put(Node::Pi {
             var: r,
@@ -153,7 +163,7 @@ fn function<'a>(
     } else {
         let result = export.import_u32.map(|_| k.put(Node::Var)).transpose()?;
         let first = result.into_iter().map(|x| (x, Scalar::U32));
-        let args = first.chain(args.into_iter().zip(parameters));
+        let args = first.chain(args.iter().copied().zip(parameters));
         let Item { value, ty } = apply_scalars(k, item, args)?;
         if ty != bound.result.ty() {
             return Err(Diagnostic::unsupported(format!(
@@ -228,9 +238,10 @@ fn function<'a>(
         Exit::Scalar {
             done,
             ty: bound.result,
+            repeat: repeat.map(|op| (op, args.as_slice())),
         },
         &imports,
-        !calls.is_empty(),
+        operations,
     )?;
     ir.push_str("}\n");
 
@@ -599,13 +610,35 @@ impl Body<'_> {
         &mut self,
         k: &mut Kernel,
         entry: Id,
-        exit: Exit,
+        exit: Exit<'_>,
         imports: &Imports<'_>,
         mut budget_output: bool,
     ) -> Result<()> {
         let mut path = Vec::new();
         let mut work = vec![(None, entry)];
         self.charged = self.ir.len();
+        let mut state = Vec::new();
+        let repeat = match exit {
+            Exit::Scalar { repeat, .. } => repeat,
+            Exit::Slice { .. } => None,
+        };
+        if let Some((_, args)) = repeat {
+            // The header comes last so each phi has every predecessor.
+            self.ir.push_str("  br label %repeat\n");
+            for (i, id) in args.iter().enumerate() {
+                let (ty, input) = self
+                    .inputs
+                    .get_mut(id)
+                    .ok_or_else(|| Diagnostic::unsupported("missing repeat input"))?;
+                let name = format!("%state{i}");
+                let width = scalar_width(*ty);
+                let phi = format!("  {name} = phi {width} [ {input}, %{} ]", self.block);
+                k.spend(phi.len() + 1)?;
+                state.push((*ty, phi));
+                *input = name;
+            }
+            self.label("step".into());
+        }
         let mut pending = BTreeMap::<(Id, Id), Pending>::new();
         loop {
             let (scope, mut action) = if let Some((scope, action)) = work.pop() {
@@ -646,8 +679,25 @@ impl Body<'_> {
                         source
                     }
                     Exit::Scalar {
+                        repeat: Some((op, _)),
+                        ..
+                    } if head == op => {
+                        if args.len() != state.len() {
+                            return Err(Diagnostic::unsupported("wrong repeat arity"));
+                        }
+                        for ((ty, phi), arg) in state.iter_mut().zip(args) {
+                            let next = self.scalar(k, arg, *ty)?;
+                            let before = phi.len();
+                            write!(phi, ", [ {next}, %{} ]", self.block).unwrap();
+                            k.spend(phi.len() - before)?;
+                        }
+                        self.ir.push_str("  br label %repeat\n");
+                        break;
+                    }
+                    Exit::Scalar {
                         done,
                         ty: result_type,
+                        ..
                     } if head == done => {
                         let [result] = args[..] else {
                             return Err(Diagnostic::unsupported("expected one scalar result"));
@@ -729,6 +779,16 @@ impl Body<'_> {
             }
         }
         if budget_output {
+            self.charge_output(k)?;
+        }
+        if repeat.is_some() {
+            self.label("repeat".into());
+            for (_, phi) in state {
+                // The phi was charged incrementally as each edge was added.
+                self.charged += phi.len() + 1;
+                writeln!(self.ir, "{phi}").unwrap();
+            }
+            self.ir.push_str("  br label %step\n");
             self.charge_output(k)?;
         }
         Ok(())

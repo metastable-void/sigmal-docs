@@ -475,7 +475,7 @@ impl Artifact {
 
 /// Bind a field of a continuation-based entry to a target operation.
 /// The target caller supplies pointers in descriptor order, before the
-/// ordinary U32 inputs. Its memory grants must cover every reached access.
+/// ordinary scalar inputs. Its memory grants must cover every reached access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     /// A linked function taking this many U32 arguments and returning U32.
@@ -491,6 +491,10 @@ pub enum Operation {
     /// a pure step and seed. Each offset must fit in U32. Grant stable,
     /// initialized RAM for this request. An empty fold permits a null base.
     FoldU8,
+    /// Start the next step with new values for all scalar arguments.
+    /// This terminal field takes no continuation or ABI slots. Other
+    /// bindings and their grants stay live until the export returns.
+    Repeat,
 }
 
 #[derive(Debug)]
@@ -625,6 +629,7 @@ impl<'a> Export<'a> {
             export: self,
             imports: BTreeMap::new(),
             pointers: 0,
+            repeat: None,
             parameters: parameters.to_vec(),
             result,
         })
@@ -654,6 +659,7 @@ impl<'a> Export<'a> {
             export: self,
             imports: BTreeMap::new(),
             pointers: 0,
+            repeat: None,
             parameters: alloc::vec![Scalar::U32; self.arity],
             result: Scalar::U32,
         };
@@ -690,6 +696,7 @@ impl<'a> Export<'a> {
 pub struct BoundExport<'a> {
     export: Export<'a>,
     imports: BTreeMap<&'a str, Binding>,
+    repeat: Option<&'a str>,
     pointers: usize,
     parameters: Vec<Scalar>,
     result: Scalar,
@@ -730,7 +737,7 @@ impl<'a> BoundExport<'a> {
     /// Add one operation field. With any fields present, the entry must
     /// take R, a continuation for the export result and the exact operation
     /// record before its ordinary scalar parameters.
-    pub fn with_operation(self, name: &'a str, operation: Operation) -> Result<Self> {
+    pub fn with_operation(mut self, name: &'a str, operation: Operation) -> Result<Self> {
         let first = self.pointers;
         let field = match operation {
             Operation::CallU32(n) | Operation::CallbackU32(n) => {
@@ -747,6 +754,13 @@ impl<'a> BoundExport<'a> {
             Operation::LoadU8 => Binding::LoadU8(first),
             Operation::StoreU8 => Binding::StoreU8(first),
             Operation::FoldU8 => Binding::FoldU8(first),
+            Operation::Repeat => {
+                self.check_key(name)?;
+                if self.repeat.replace(name).is_some() {
+                    return Err(Diagnostic::unsupported("only one repeat field per export"));
+                }
+                return Ok(self);
+            }
         };
         self.insert(name, field, 1)
     }
@@ -797,21 +811,27 @@ impl<'a> BoundExport<'a> {
         )
     }
 
-    fn insert(mut self, name: &'a str, field: Binding, slots: usize) -> Result<Self> {
+    fn check_key(&self, name: &str) -> Result<()> {
         if self.export.import_u32.is_some() {
             return Err(Diagnostic::unsupported(
                 "cannot mix operations and import_u32",
             ));
         }
+        if self.repeat == Some(name) || self.imports.contains_key(name) {
+            return Err(Diagnostic::unsupported("duplicate operation key"));
+        }
+        Ok(())
+    }
+
+    fn insert(mut self, name: &'a str, field: Binding, slots: usize) -> Result<Self> {
+        self.check_key(name)?;
         self.pointers += slots;
         if self.pointers + self.export.arity > 64 {
             return Err(Diagnostic::unsupported(
                 "export arity including pointers exceeds 64",
             ));
         }
-        if self.imports.insert(name, field).is_some() {
-            return Err(Diagnostic::unsupported("duplicate operation key"));
-        }
+        self.imports.insert(name, field);
         Ok(self)
     }
 

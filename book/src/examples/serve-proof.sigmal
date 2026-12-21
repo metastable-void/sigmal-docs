@@ -1,0 +1,27 @@
+&{ U32; wrapAdd; } = .machine;
+&{ Unit; unit; } = .std.core.prelude;
+Trace = #{
+    Accept : Trace -> Trace;
+    Handle : U32 -> U32 -> Trace -> Trace;
+    Close : U32 -> Trace -> Trace;
+    Again : U32 -> Trace;
+    Done : U32 -> Trace;
+};
+
+step = \ (c : U32) (status : U32) -> U32 -> Trace =
+    .serve Trace Trace.Done (&{
+        acceptOne = \ (k : U32 -> Trace) -> Trace = Trace.Accept (k c);
+        handleOne = \ (x : U32) (n : U32) (k : U32 -> Trace) -> Trace =
+            Trace.Handle x n (k status);
+        closeOne = \ (x : U32) (k : Unit -> Trace) -> Trace = Trace.Close x (k unit);
+        again = Trace.Again;
+    });
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+ok = \ (c : U32) (n : U32) ->
+    Eq (step c 0 n) (Trace.Accept (Trace.Handle c n (Trace.Close c (Trace.Again (wrapAdd n 1)))))
+    = Eq.Refl (step c 0 n);
+error = \ (c : U32) (n : U32) ->
+    Eq (step c 7 n) (Trace.Accept (Trace.Handle c n (Trace.Close c (Trace.Done 7))))
+    = Eq.Refl (step c 7 n);
+&{ ok = ok; error = error; }

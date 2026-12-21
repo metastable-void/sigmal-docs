@@ -2485,7 +2485,7 @@ test "$status" -eq 85
 
 The PVH adapter switches to long mode and calls `run()`. It sends the low byte of each request to port `0xe9` and replies 1. The console device gives no delivery acknowledgment. The final word goes to the debug exit device at `0xf4`. QEMU prints `OK` and exits with status 85 for the Sigmal result 42. To build the image on the host, replace `sh compiler/run-guest.sh` with `target/release/sigmalc`.
 
-Both adapters require a single export named `run` with no arguments and a `U32` result. For a [pure program](../examples/answer.sigmal), omit `--call-u32 emitByte/1`. For other operations, signatures, or additional objects, [supply your own startup code](#linking-a-static-executable). The names `run` and `emitByte` belong to these two bindings. Neither name has a special meaning in the language.
+Both adapters require a single export named `run` with no arguments and a `U32` result. For a [pure program](../examples/answer.sigmal), omit `--call-u32 emitByte/1`. A [repeat field](#repeating-a-server-step) can restart either program with no scalar arguments. For other operations, signatures, or additional objects, [supply your own startup code](#linking-a-static-executable). The names `run` and `emitByte` belong to these two bindings. Neither name has a special meaning in the language.
 
 In Rust, pass the checked greeting to `link_program`. The compiler checks the binding, supplies the startup bytes and enforces the output limit without calling an object provider.
 
@@ -2789,7 +2789,7 @@ The handler marks foreign declarations and their calls with [LLVM’s `nobuiltin
 
 The compiler supplies fresh placeholders for the operations. It never calls the provider during checking or emission. Reaching `done` returns its argument. Reaching an operation emits one call and applies the continuation to a fresh variable for the reply. A runtime Boolean can choose an operation, its continuation or an entire computation. The compiler carries any pending applications into each branch and emits separate control flow. A pure choice of word arguments can still use `select`.
 
-This adapter handles finite call sequences. When the branches have distinct continuations, the generated code can grow much faster than the source. The adapter charges the emitted function body against the work remaining after source checking. A limit diagnostic leaves the request incomplete.
+Without [an explicit repeat binding](#repeating-a-server-step), each path issues a finite sequence of calls. When the branches have distinct continuations, the generated code can grow much faster than the source. The adapter charges the emitted function body against the work remaining after source checking. A limit diagnostic leaves the request incomplete.
 
 ### Calling C with different scalar types
 
@@ -2855,7 +2855,7 @@ let ir = entry.llvm_ir(&unit)?;
 
 Use `with_operation` to add [RAM operations](#binding-an-operation-record) in the same chain. The `--call-u32` and `--callback-u32` forms still describe calls with `U32` in every scalar position. For example, `--call-u32 samplePort/1` and `--call 'samplePort=U32->U32'` use the same adapter.
 
-In C, give `sigmal_build_typed_into` the entry’s [signature bytes](#passing-a-floating-point-value-across-a-call) and an ordered array of `sigmal_typed_binding`. Use `SIGMAL_CALL` or `SIGMAL_CALLBACK` with the parameter tags followed by the reply tag. Memory operations take an empty signature. The request’s `arity` counts only scalar inputs. The caller must supply trusted objects, matching function signatures and live callback states. On Wasm, `I8` and `U8` both travel in an `i32`, so a successful link alone cannot establish the extension rule.
+In C, give `sigmal_build_typed_into` the entry’s [signature bytes](#passing-a-floating-point-value-across-a-call) and an ordered array of `sigmal_typed_binding`. Use `SIGMAL_CALL` or `SIGMAL_CALLBACK` with the parameter tags followed by the reply tag. Memory operations and [`SIGMAL_REPEAT`](#repeating-a-server-step) take an empty signature. The request’s `arity` counts only scalar inputs. The caller must supply trusted objects, matching function signatures and live callback states. On Wasm, `I8` and `U8` both travel in an `i32`, so a successful link alone cannot establish the extension rule.
 
 ### Calling a writer that returns void
 
@@ -2998,6 +2998,43 @@ Sometimes the test has already computed a value that one arm returns. For exampl
 
 This changes when the checker computes an expression. The rules for comparing two expressions stay the same. For example, when `m` is unknown, the test `eqWord m 1` alone does not make `m` convertible to `1` in the true arm. A proof about two open matches can still require the checker to compare both pairs of arms.
 
+### Repeating a server step
+
+The [server](../examples/serve.sigmal) accepts one connection, handles it and closes it. A status of zero asks for another connection. Any other status ends the run after the close.
+
+```sigmal
+{{#include ../examples/serve.sigmal}}
+```
+
+The first command checks a [pure model](../examples/serve-proof.sigmal) of one step. The model records a trace for an arbitrary connection and counter. It proves the order of events for status zero and for error code 7. The second command gives the same source a [repeating handler](effects.md#repeating-a-scalar-step).
+
+```sh
+cli=target/release/sigmalc
+source=book/src/examples/serve.sigmal
+"$cli" check --unit "serve=$source" < book/src/examples/serve-proof.sigmal
+"$cli" ir serve 1 --callback 'acceptOne=->U32' \
+    --callback 'handleOne=U32,U32->U32' --callback 'closeOne=U32->Unit' \
+    --repeat again < "$source"
+```
+
+Look for three callback calls in the IR. After `closeOne` returns, the server either returns the status or branches back with the next count. LLVM’s `phi` instruction selects the initial count on entry and the updated count on later visits. The loop uses constant stack space between steps. The counter wraps after `0xffffffff`, so it cannot serve as a unique connection ID.
+
+Bind at most one field per scalar export with `--repeat KEY`. In a group of exports, put it after the corresponding `--export`. The key is local to that operation record. Its field takes the export’s scalar inputs in order and returns `R`. With zero inputs, use a field of type `R`. The binding adds no external symbol or argument. The caller must keep the callbacks, their state and any memory grants valid for the entire run.
+
+The Rust API uses `Operation::Repeat`. For example, the following binding has the same argument order as the command above.
+
+```rust,ignore
+use sigmal::{Export, Operation, Scalar::{U32, Unit}};
+
+let server = Export::new("serve", 1)
+    .with_operations(&[("acceptOne", Operation::CallbackU32(0))])?
+    .with_callback("handleOne", &[U32, U32], U32)?
+    .with_callback("closeOne", &[U32], Unit)?
+    .with_operation("again", Operation::Repeat)?;
+```
+
+In C, use `SIGMAL_REPEAT` with an empty signature in a typed table or arity zero in a word table. The compiler derives the state from the export signature. The [C caller](../examples/serve.c) reuses four connection numbers and stops with status 7 after 100,001 closes. Run `sh compiler/check.sh --llvm` to try it on x86-64 and Wasm. The callbacks simulate a server without opening a socket.
+
 ### Supplying the operations from memory
 
 In Rust, pass the pairs to `Export::with_calls`. The returned binding supports `llvm_ir`, `object` and `link` with the same inputs as [the single-call adapter](#linking-buffers-with-rust-and-c).
@@ -3047,10 +3084,11 @@ Use the same generic entry shape as for [linked calls](#calling-foreign-function
 | `--call-u32 name/n` | `CallU32(n)` | `(U32 -> R) -> R` | None |
 | `--callback key=…->T` | `with_callback` | `(T -> R) -> R` | Function pointer, then state pointer |
 | `--call name=…->T` | `with_call` | `(T -> R) -> R` | None |
+| [`--repeat key`](#repeating-a-server-step) | `Repeat` | All export scalars in order, then `R` | None |
 
 The record must have exactly the named fields, including those that execution skips. Each key names one field. Only a linked call needs its field name to be a linker symbol. A callback receives the state pointer first and the scalar arguments in source order. It must use the target C calling convention and return the declared type normally. The caller must keep the callback and its state valid through every call. Each function can take at most 64 parameters, counting pointers. A callback therefore has room for 63 scalar arguments.
 
-For word and memory bindings in Rust, pass the list to `Export::with_operations`. The order of fields in the Sigmal record has no effect on the ABI. The order of the bindings does.
+For word, memory and repeat bindings in Rust, pass the list to `Export::with_operations`. The order of fields in the Sigmal record has no effect on the ABI. The order of the bindings does.
 
 ```rust,ignore
 use sigmal::{Export, Operation};
@@ -3061,7 +3099,7 @@ let entry = Export::new("store_delta", 0).with_operations(&[
 let ir = entry.llvm_ir(&checked)?;
 ```
 
-The [C API](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h) takes an ordered array of `sigmal_binding` entries through `sigmal_build_operations`. Leave `import_u32` empty and set each memory binding’s `arity` to zero.
+The [C API](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h) takes an ordered array of `sigmal_binding` entries through `sigmal_build_operations`. Leave `import_u32` empty and set `arity` to zero for memory and repeat bindings.
 
 To relink saved objects, put the entry first. Use [`--link-objects`](#relinking-a-saved-entry) on the CLI, `sigmal::link_objects` in Rust or `sigmal_build` with `SIGMAL_LINK_OBJECTS` in C. Leave the C request’s source, units and `import_u32` empty and set `arity` to zero, even if the entry takes word arguments. Keep the original signature with the object. The linker cannot reconstruct the Sigmal type or verify pointer order.
 
@@ -4394,7 +4432,7 @@ These limits describe this implementation. The [language specification](index.md
 | Integer conversions | [Explicit conversions](#converting-between-integer-types) between machine integers, `Nat` and `Int` preserve the value or report a range error. |
 | Integer arithmetic | A [dictionary under `.std.low`](#selecting-the-operations) supplies checked, wrapping and saturating addition, subtraction, multiplication and negation for each machine integer type. |
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar, including [`Bool`](#passing-a-boolean-or-checking-a-word), even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
-| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types), including [calls that return `void`](#calling-a-writer-that-returns-void). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
+| Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types), including [calls that return `void`](#calling-a-writer-that-returns-void). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. A [repeat binding](#repeating-a-server-step) starts another step with new scalar inputs. Both backends support ordered input objects. |
 | Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console). |
 | Exports | One function or [several selected record fields](#exporting-several-functions-together). A function with a scalar or `Unit` result can take up to 64 arguments, counting both [scalar parameters](#passing-a-floating-point-value-across-a-call) and pointers from its own [operation bindings](#binding-operations-to-each-export). A [byte fold](#exporting-checksums-together) takes a slice and up to 62 `U32` arguments and returns `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 

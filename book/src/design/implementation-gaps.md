@@ -407,6 +407,8 @@ The [Free dictionary](effects.md#sequencing-across-two-universes) and [reference
 
 ### E2. Unbounded effects and errors
 
+The [synchronous server](running-compiler.md#repeating-a-server-step) can repeat on x86-64 and Wasm. Its pure interpreter checks one step. The C caller checks the order of 100,001 accepts, calls and closes, including the final error. Each callback must finish before the next request can run.
+
 The [sequential server model](effects.md#a-reference-execution-for-a-repeating-handler) specifies the handler type, state, wait, completion, recoverable failure, and abort. Its [checked traces](../examples/ServerExecution.agda) cover arbitrary finite runs, including a pending close that delays error delivery and an abort after close submission. An [abort operation with an empty answer type](errors.md#an-abort-request-with-an-empty-answer-type) has a pure description at every small result type. Its checked model distinguishes a recoverable error delivered to a continuation from a halt that skips it. Concrete target bindings must still specify external resource reclamation on abort and cancellation of pending work. [Repetition](effects.md#unbounded-repetition) · [Recoverable errors and abort](errors.md)
 
 ### M1. Machine primitives and authority

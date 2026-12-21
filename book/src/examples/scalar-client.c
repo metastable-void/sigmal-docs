@@ -4,6 +4,7 @@ extern uint32_t binary32_bits(float);
 extern float binary32_from_bits(uint32_t);
 extern uint64_t binary64_bits(double);
 extern double binary64_from_bits(uint64_t);
+extern uint64_t swapBits(_Bool, _Bool, double, double);
 
 extern int8_t satAddI8(int8_t, int8_t);
 extern int32_t widenI8(int8_t);
@@ -59,6 +60,8 @@ uint32_t checkScalars(void) {
         if (word != large[i]) return 3;
         __builtin_memcpy(&input, &large[i], sizeof input);
         if (binary64_bits(input) != large[i]) return 4;
+        if (swapBits(1, 1, input, 0.0) != large[i] || swapBits(1, 0, 0.0, input) != large[i])
+            return 43;
     }
     const uint64_t words[] = {
         0, 1, 31, 32, 63, 64, 65, UINT32_MAX, UINT64_C(1) << 32,

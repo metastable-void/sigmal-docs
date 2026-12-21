@@ -57,6 +57,12 @@ sh compiler/run-guest.sh ir route 'Bool,U8->Unit' --call 'sendByte=U8->Unit' \
 test "$(grep -c 'call void @flush()' "$image.route.ll")" -eq 1
 grep -Fq 'ret void' "$image.route.ll"
 
+sh compiler/run-guest.sh ir serve 1 --callback 'acceptOne=->U32' \
+    --callback 'handleOne=U32,U32->U32' --callback 'closeOne=U32->Unit' --repeat again \
+    < book/src/examples/serve.sigmal > "$image.serve.ll"
+grep -Fq 'phi i32' "$image.serve.ll"
+test "$(grep -c 'call ' "$image.serve.ll")" -eq 3
+
 sh compiler/run-guest.sh check --unit logSample=book/src/examples/log-sample.sigmal \
     < book/src/examples/log-sample-proof.sigmal
 sh compiler/run-guest.sh ir logSample 'U32,I8,U16->I16' --call 'readSample=I8,U16->Float64' \

@@ -212,6 +212,7 @@ unsafe fn bind_operations<'a>(
                     bound.with_callback(name, &params, result)
                 }
             }
+            7 if field.signature.len == 0 => bound.with_operation(name, Operation::Repeat),
             2..=4 if field.signature.len == 0 => {
                 let op = match field.kind {
                     2 => Operation::LoadU8,
@@ -640,6 +641,7 @@ unsafe fn run(
                         (2, 0) => Operation::LoadU8,
                         (3, 0) => Operation::StoreU8,
                         (4, 0) => Operation::FoldU8,
+                        (7, 0) => Operation::Repeat,
                         _ => return Err(invalid("invalid operation kind or arity")),
                     };
                     operations.push((unsafe { text(entry.name)? }, op));

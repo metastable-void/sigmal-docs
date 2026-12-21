@@ -1240,6 +1240,32 @@ int main(void) {
     {
         sigmal_request req = {0};
         req.operation = SIGMAL_IR;
+        req.export_name = B("loop");
+        req.arity = 1;
+        req.source = B("&{ U32; eqWord; wrapSub; } = .machine; "
+            "\\ (R : $ { 0 }) (done : U32 -> R) (ops : &{ again : U32 -> R; }) (n : U32) -> R = "
+            "^ eqWord n 0 { True => done 42; False => ops.again (wrapSub n 1); }");
+        sigmal_binding again = {B("again"), SIGMAL_REPEAT, 0};
+        r = (result){0};
+        assert(sigmal_build_operations(&req, &again, 1, receive, &r) == SIGMAL_OK);
+        assert(r.output_len && r.called == 1);
+        again.arity = 1;
+        assert(sigmal_build_operations(&req, &again, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
+        const uint8_t tags[] = {SIGMAL_U32, SIGMAL_U32};
+        sigmal_bytes signature = {tags, sizeof tags};
+        sigmal_typed_binding field = {B("again"), SIGMAL_REPEAT, signature};
+        sigmal_artifact *slot = NULL;
+        struct observed obs = {0};
+        sigmal_delivery output = {&slot, NULL, report, &obs};
+        assert(sigmal_build_typed_into(&req, NULL, signature, &field, 1, output) == SIGMAL_REQUEST_FAILED);
+        field.signature = (sigmal_bytes){0};
+        assert(sigmal_build_typed_into(&req, NULL, signature, &field, 1, output) == SIGMAL_OK);
+        assert(slot);
+        sigmal_artifact_release(slot);
+    }
+    {
+        sigmal_request req = {0};
+        req.operation = SIGMAL_IR;
         req.export_name = B("sum");
         req.source = B("&{ U8; U32; wrapAdd; widen; } = .machine; "
             "\\ (R : $ { 0 }) (done : U32 -> R) "

@@ -1,0 +1,19 @@
+&{ U8; U32; widen; wrapAdd; wrapSub8; eqWord8; } = .machine;
+Unit = .std.core.Unit;
+add = \ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b);
+\ (R : $ { 0 }) (done : U32 -> R) (io : &{
+    refill : U8 -> (Unit -> R) -> R;
+    load : U32 -> (U8 -> R) -> R;
+    store : U32 -> U8 -> (Unit -> R) -> R;
+    scan : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R;
+    again : U8 -> U32 -> R;
+}) (n : U8) (sum : U32) -> R = {
+    next = \ (_ : Unit) -> R =
+        io.load 0 \ (byte : U8) -> R =
+        io.store 1 byte \ (_ : Unit) -> R =
+        io.scan 0 2 add sum (io.again (wrapSub8 n 1));
+    ^ eqWord8 n 1 {
+        True => io.refill 42 next;
+        False => ^ eqWord8 n 0 { True => done sum; False => io.refill n next; };
+    }
+}

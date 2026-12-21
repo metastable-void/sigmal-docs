@@ -1,0 +1,18 @@
+&{ U32; eqWord; wrapAdd; } = .machine;
+Unit = .std.core.Unit;
+
+Server = \ (R : $ { 0 }) -> $ { 0 } = &{
+    acceptOne : (U32 -> R) -> R;
+    handleOne : U32 -> U32 -> (U32 -> R) -> R;
+    closeOne : U32 -> (Unit -> R) -> R;
+    again : U32 -> R;
+};
+
+\ (R : $ { 0 }) (done : U32 -> R) (io : Server R) (count : U32) -> R =
+    io.acceptOne \ (c : U32) -> R =
+    io.handleOne c count \ (status : U32) -> R =
+    io.closeOne c \ (_ : Unit) -> R =
+        ^ eqWord status 0 {
+            True => io.again (wrapAdd count 1);
+            False => done status;
+        }

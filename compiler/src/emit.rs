@@ -606,9 +606,16 @@ fn fold_function(
 // The result of a program with operations passes through its continuation.
 // A slice export finishes by folding the original borrow.
 #[derive(Clone, Copy)]
-enum Exit {
-    Scalar { done: Id, ty: Scalar },
-    Slice { input: Id, target: Target },
+enum Exit<'a> {
+    Scalar {
+        done: Id,
+        ty: Scalar,
+        repeat: Option<(Id, &'a [Id])>,
+    },
+    Slice {
+        input: Id,
+        target: Target,
+    },
 }
 
 // A slice comes with its target-sized length. An operation uses a base

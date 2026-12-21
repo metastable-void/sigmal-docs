@@ -249,6 +249,9 @@ EOF
     for t in x86_64 wasm32; do
         "$cli" "$t-object" mix 3 --fold-u8 read --callback-u32 fetch/1 \
             < book/src/examples/fold-choice.sigmal > "$work/$t-mix.o"
+        "$cli" "$t-object" collectBytes 'U8,U32->U32' --callback 'refill=U8->Unit' \
+            --load-u8 load --store-u8 store --fold-u8 scan --repeat again \
+            < book/src/examples/refill.sigmal > "$work/$t-refill.o"
     done
     check_fold() {
         name=$1
@@ -262,5 +265,6 @@ EOF
     }
     check_fold wide "$work/wide.c"
     check_fold mix book/src/examples/check-fold-choice.c
+    check_fold refill book/src/examples/check-refill.c
     echo 'Both targets passed the 62-word slice test and folded a suffix after a branch.'
 )

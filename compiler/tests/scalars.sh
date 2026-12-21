@@ -242,54 +242,59 @@ scalar_provider() (
         -c "$src" -o "$provider"
 )
 
-# Link the same C caller to the writer on both targets. Its callbacks
-# record the selected destination, byte and position of the flush.
-check_route() (
-    target=$1
-    kernel=${2-}
-    source=book/src/examples/route-byte.sigmal
-    caller=$work/route-caller.o
-    writer=$work/route.o
-    image=$work/route.$target
-    scalar_provider "$target" book/src/examples/route-byte.c "$caller"
-    set -- --call 'sendByte=U8->Unit' --callback 'alternate=U8->Unit' --call 'flush=->Unit'
-    "$cli" "$target-object" route 'Bool,U8->Unit' "$@" < "$source" > "$writer"
+# Run the same C caller against host and guest builds on both targets.
+check_actions() (
+    check_action "$1" "${2-}" route 'Bool,U8->Unit' route-byte \
+        --call 'sendByte=U8->Unit' --callback 'alternate=U8->Unit' --call 'flush=->Unit'
+    check_action "$1" "${2-}" serve 1 serve --callback 'acceptOne=->U32' \
+        --callback 'handleOne=U32,U32->U32' --callback 'closeOne=U32->Unit' --repeat again
+)
+
+check_action() (
+    target=$1 kernel=$2 name=$3 signature=$4 fixture=book/src/examples/$5
+    shift 5
+    source=$fixture.sigmal
+    caller=$work/action-caller.o
+    writer=$work/action.o
+    image=$work/action.$target
+    scalar_provider "$target" "$fixture.c" "$caller"
+    "$cli" "$target-object" "$name" "$signature" "$@" < "$source" > "$writer"
     if [ -n "$kernel" ]; then
-        sh compiler/run-guest.sh "$target-object" route 'Bool,U8->Unit' "$kernel" "$@" \
-            < "$source" > "$work/guest-route.o"
-        cmp "$writer" "$work/guest-route.o"
-        writer=$work/guest-route.o
+        sh compiler/run-guest.sh "$target-object" "$name" "$signature" "$kernel" "$@" \
+            < "$source" > "$work/guest-action.o"
+        cmp "$writer" "$work/guest-action.o"
+        writer=$work/guest-action.o
     fi
-    set -- --object "caller=$caller" --object "route=$writer"
+    set -- --object "caller=$caller" --object "entry=$writer"
     "$cli" "$target" --link-objects run "$@" > "$image"
     if [ -n "$kernel" ]; then
-        sh compiler/run-guest.sh "$target" --link-objects run "$kernel" "$@" > "$work/guest-route"
-        cmp "$image" "$work/guest-route"
-        image=$work/guest-route
+        sh compiler/run-guest.sh "$target" --link-objects run "$kernel" "$@" > "$work/guest-action"
+        cmp "$image" "$work/guest-action"
+        image=$work/guest-action
     fi
     if [ "$target" = wasm32 ]; then
         wasm-validate "$image"
         test "$(wasm-interp "$image" -r run)" = 'run() => i32:42'
     else
-        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$image" -o "$work/run-route" <<'EOF'
+        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$image" -o "$work/run-action" <<'EOF'
 #include <stdint.h>
 extern uint32_t run(void);
 int main(void) { return run() != 42; }
 EOF
-        "$work/run-route"
+        "$work/run-action"
         if [ -n "$kernel" ]; then
-            "$cc" -c compiler/native/qemu-pvh.S -o "$work/route-start.o"
+            "$cc" -c compiler/native/qemu-pvh.S -o "$work/action-start.o"
             sh compiler/run-guest.sh x86_64-exe --link-objects run "$kernel" "$@" \
-                --object "startup=$work/route-start.o" > "$work/route.elf"
+                --object "startup=$work/action-start.o" > "$work/action.elf"
             status=0
             timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
-                -nodefaults -nic none -display none -no-reboot -kernel "$work/route.elf" \
+                -nodefaults -nic none -display none -no-reboot -kernel "$work/action.elf" \
                 -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
             test "$status" -eq 85
-            echo 'A fresh VM ran all 512 byte routes and returned 42.'
+            echo "A fresh VM ran $name and returned 42."
         fi
     fi
-    echo "Both void writers flushed once after each byte on $target."
+    echo "Checked $name with a C caller on $target."
 )
 
 # Link two C functions and install a typed callback in the target caller.
@@ -657,7 +662,20 @@ check_scalar_bits() (
             printf '%s\n' "$src" | "$cli" "$t-object" "$op" "$signature" > "$work/$op.o"
             set -- "$@" --object "$op=$work/$op.o"
         done
-        "$cli" "$t" runScalars 0 --import-u32 checkScalars "$@" \
+        "$cli" "$t-object" swapBits 'Bool,Bool,Float64,Float64->U64' --repeat again > "$work/swap.o" <<'EOF'
+&{ Float64; U64; toBits64; } = .machine;
+Bool = .std.core.Bool;
+\ (R : $ { 0 }) (done : U64 -> R) (io : &{ again : Bool -> Bool -> Float64 -> Float64 -> R; })
+  (more : Bool) (swap : Bool) (x : Float64) (y : Float64) -> R =
+    ^ more {
+        False => done (toBits64 y);
+        True => ^ swap {
+            True => io.again Bool.False swap y x;
+            False => io.again Bool.False swap x y;
+        };
+    }
+EOF
+        "$cli" "$t" runScalars 0 --import-u32 checkScalars "$@" --object "swap=$work/swap.o" \
             --object "caller=$work/scalar-$t.o" \
             --object "get32=$work/a32.o" --object "set32=$work/b32.o" \
             --object "get64=$work/a64.o" --object "set64=$work/b64.o" \

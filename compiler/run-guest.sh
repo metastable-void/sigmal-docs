@@ -107,7 +107,7 @@ while [ "$left" -gt 0 ]; do
             [ -z "$import" ] && [ -n "$value" ] || usage
             import=$value
             continue ;;
-        --export|--call|--callback|--call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--max-link-bytes|--startup)
+        --export|--call|--callback|--call-u32|--callback-u32|--load-u8|--store-u8|--fold-u8|--repeat|--max-link-bytes|--startup)
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;

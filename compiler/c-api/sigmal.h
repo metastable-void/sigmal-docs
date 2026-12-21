@@ -160,9 +160,14 @@ sigmal_status sigmal_build_calls(const sigmal_request *request,
    Each byte offset must fit in U32. Grant initialized ordinary RAM, readable
    and unchanged for the duration of the fold. Count zero permits a null
    pointer at any offset. Views may overlap.
+   REPEAT has descriptor arity zero and adds no ABI argument. It takes
+   every ordinary scalar in export order and starts the next step with
+   those values. The field takes no continuation. Bind it at most once.
+   Pointers and their grants must remain valid through all iterations.
    For calls, arity counts uint32_t arguments. Callbacks take the state
    before those arguments. Both kinds of call return uint32_t. */
-enum { SIGMAL_CALL_U32, SIGMAL_CALLBACK_U32, SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8 };
+enum { SIGMAL_CALL_U32, SIGMAL_CALLBACK_U32, SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8,
+       SIGMAL_REPEAT = 7 };
 typedef struct { sigmal_bytes name; int32_t kind; size_t arity; } sigmal_binding;
 sigmal_status sigmal_build_operations(const sigmal_request *request,
                                       const sigmal_binding *bindings, size_t count,
@@ -310,7 +315,8 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
    has a signature of its own, with the result last. A linked function
    uses the field name as its external symbol. A callback receives a state
    pointer before its scalar arguments. Omit that pointer from its signature.
-   Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8 and SIGMAL_FOLD_U8.
+   Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8
+   and SIGMAL_REPEAT. REPEAT uses all scalar inputs of this export.
    Pointers precede scalar arguments in table order as for sigmal_build_operations.
    The 64-argument limit includes pointers on each side of the call.
    Keep all descriptors and their byte ranges readable and unchanged until
