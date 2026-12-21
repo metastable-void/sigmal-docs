@@ -117,10 +117,14 @@ impl Writer<'_> {
         ])))
     }
 
+    fn profile_function(&mut self, name: impl Into<String>) -> Term {
+        self.version = 3;
+        Array(vec![Uint(21), Text(name.into())])
+    }
+
     fn operation(&mut self, op: WordOp) -> Term {
         let (prefix, suffix) = op.kind.spelling(op.operands().name);
-        self.version = 3;
-        Array(vec![Uint(21), Text(format!("{prefix}{suffix}"))])
+        self.profile_function(format!("{prefix}{suffix}"))
     }
 
     fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
@@ -171,6 +175,11 @@ impl Writer<'_> {
                 Ok(Array(vec![Uint(3), annotation, body]))
             }
             Node::Lam { var: value, body } => {
+                if let Some(p) = self.k.symbols.as_ref().and_then(|p| p.adapters)
+                    && let Some((name, _)) = p.functions().into_iter().find(|(_, f)| f.value == id)
+                {
+                    return Ok(self.profile_function(name));
+                }
                 let Node::Pi {
                     var,
                     domain,
@@ -199,8 +208,7 @@ impl Writer<'_> {
                     .into_iter()
                     .find(|&(_, a, b)| (a, b) == (from, to))
                     .ok_or_else(unavailable)?;
-                self.version = 3;
-                Ok(Array(vec![Uint(21), Text(name.into())]))
+                Ok(self.profile_function(name))
             }
             Node::Builtin(op) => Ok(self.operation(op)),
             Node::Binary(op, a, b) => {
@@ -269,6 +277,11 @@ impl Writer<'_> {
                 _ => Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?])),
             },
             Node::App(f, arg) => {
+                if let Node::Constructor(owner, _) = *self.k.get(f)
+                    && self.k.is_symbol_type(owner)
+                {
+                    return self.symbol(id, f, arg, d);
+                }
                 if let Some(numeral) = self.numeral(f, arg, d)? {
                     return Ok(numeral);
                 }

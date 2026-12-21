@@ -1,0 +1,4 @@
+Same = \ (p : .Prelude) (q : .Prelude) -> $ { 1 } = #{ Refl : Same p p; };
+original = .std.core.prelude;
+ok : Same original (.base) = Same.Refl original;
+ok

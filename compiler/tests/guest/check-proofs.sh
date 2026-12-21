@@ -40,6 +40,20 @@ printf '$ { 0 }' > "$work/wrong"
 reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/proof"
 reject 'truncated input' replay "$identity_claim" "$kernel" < /dev/null
 
+# Open all thirteen exports in a fresh guest and compare with direct use.
+{
+    sed '/^:: ANCHOR_END: interface/,$d' "$examples/core-prelude.sigmal"
+    printf '%s\n' Prelude
+} > "$work/prelude-claim"
+printf '%s\n' .std.core.prelude | sh compiler/run-guest.sh prove "$kernel" > "$work/prelude"
+sed 's/\.std\.core\.prelude/.base/' "$examples/core-prelude.sigmal" |
+    sh compiler/run-guest.sh prove "$kernel" --unit "base=$work/prelude-claim" \
+        --evidence "base=$work/prelude" > "$work/client"
+sh compiler/run-guest.sh prove "$kernel" < "$examples/core-prelude.sigmal" > "$work/direct"
+cmp "$work/direct" "$work/client"
+sed 's/NatSym : Nat/NatSym : Text/' "$work/prelude-claim" > "$work/wrong"
+reject 'proof claim differs' replay "$work/wrong" "$kernel" < "$work/prelude"
+
 # The next boot gets only the caller's claim and the previous boot's package.
 sh compiler/run-guest.sh prove "$kernel" < "$examples/twice.sigmal" > "$work/twice"
 sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "twice=$examples/twice-claim.sigmal" \

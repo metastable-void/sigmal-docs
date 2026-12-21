@@ -2,6 +2,16 @@
 use super::*;
 use alloc::boxed::Box;
 
+impl KeyAdapters {
+    pub(super) fn functions(self) -> [(&'static str, Item); 3] {
+        [
+            ("TextSym", self.text),
+            ("NatSym", self.number),
+            ("BytesSym", self.bytes),
+        ]
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn load_symbols(&mut self) -> Result<()> {
         let profile = self.check_symbols().map_err(numeral::profile_error)?;
@@ -64,20 +74,30 @@ impl Checker<'_> {
         })
     }
 
-    pub(super) fn symbol_adapters(&mut self, fields: &mut Vec<(Symbol, Item)>) -> Result<()> {
-        let mut scope = Env::default();
-        for (key, item) in fields.iter() {
-            bind_field(&mut scope, key, *item);
+    // A replay can request a symbol constructor before any unit opens the prelude.
+    pub(super) fn symbol_adapters(&mut self) -> Result<KeyAdapters> {
+        if let Some(functions) = self.kernel.key_profile()?.adapters {
+            return Ok(functions);
         }
+        self.check_adapters().map_err(numeral::profile_error)
+    }
+
+    fn check_adapters(&mut self) -> Result<KeyAdapters> {
+        let sequences = self.sequence_profile()?.types;
+        let mut scope = Env::default();
         let p = self.kernel.key_profile()?;
-        for (key, value) in [("Count", p.count), ("Codes", p.codes)] {
+        for (key, value) in [
+            ("Nat", NAT),
+            ("Sym", p.sym),
+            ("Count", p.count),
+            ("Codes", p.codes),
+        ] {
             scope.names.insert(key.into(), Item { value, ty: TYPE });
         }
         for (key, item) in [("number", p.number), ("text", p.text), ("bytes", p.bytes)] {
             scope.names.insert(key.into(), item);
         }
-        let sequences = self.kernel.sequence_profile()?.types;
-        for key in ["List", "Scalar", "Fin"].map(Symbol::from) {
+        for key in ["List", "Scalar", "Fin", "Text", "ByteString"].map(Symbol::from) {
             bind_field(&mut scope, &key, self.field(sequences, &key)?);
         }
         let source = parser::parse(include_str!(
@@ -99,12 +119,7 @@ impl Checker<'_> {
             raise: raise.value,
         };
         self.kernel.symbols.as_mut().unwrap().adapters = Some(functions);
-        fields.extend([
-            ("TextSym".into(), text),
-            ("NatSym".into(), number),
-            ("BytesSym".into(), bytes),
-        ]);
-        Ok(())
+        Ok(functions)
     }
 }
 
@@ -119,6 +134,25 @@ mod tests {
         k.symbols.as_mut().unwrap().adapters = adapters;
         assert!(k.equal(fast, ordinary, 0)?, "{expected:?}");
         assert_eq!(k.symbol(ordinary)?, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn replay_and_source_share_the_same_symbol_functions() -> Result<()> {
+        let compiler = Compiler::new();
+        let mut k = Kernel::new(compiler.limits)?;
+        let ops = Checker::new(&compiler, &mut k).symbol_adapters()?;
+        assert!(k.int.is_none() && k.rat.is_none());
+        let mut checker = Checker::new(&compiler, &mut k);
+        let fields = checker.foundation()?;
+        for (name, expected) in ops.functions() {
+            let item = fields
+                .iter()
+                .find(|(key, _)| *key == name.into())
+                .unwrap()
+                .1;
+            assert_eq!(expected.value, item.value);
+        }
         Ok(())
     }
 

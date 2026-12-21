@@ -231,8 +231,11 @@ impl<'a> Checker<'a> {
                     ty: UNIT_TYPE,
                 },
             ));
-            self.symbol_adapters(&mut fields)
-                .map_err(numeral::profile_error)?;
+            fields.extend(
+                self.symbol_adapters()?
+                    .functions()
+                    .map(|(name, item)| (name.into(), item)),
+            );
             let mut exports = Env::default();
             for (name, item) in &fields {
                 bind_field(&mut exports, name, *item);

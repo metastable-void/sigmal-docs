@@ -974,7 +974,7 @@ pub struct Checked {
 impl Checked {
     /// Export the checked result and its type as a closed proof. The writer
     /// uses version 1 unless it needs a standard family slot (experimental
-    /// version 2) or a scalar conversion or word operation (experimental version 3).
+    /// version 2) or a profile function (experimental version 3).
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

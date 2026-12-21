@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Express closed values with form 19 or an ordinary checked application.
+//! Express values with form 19 or an ordinary checked application.
 use super::*;
 
 fn literal(tag: u64, payload: Term) -> Term {
@@ -15,6 +15,129 @@ impl Writer<'_> {
         };
         self.k.spend(size)?;
         Ok(literal(tag, payload))
+    }
+
+    // Emit a public application. The Count and Codes families stay private.
+    pub(super) fn symbol(&mut self, id: Id, f: Id, payload: Id, d: usize) -> Result<Term> {
+        let (name, arg) = match self.k.symbol(id)? {
+            None => self.open_symbol(f, payload, d)?,
+            Some(Symbol::Text(s)) => ("TextSym", self.string(Literal::Text(s))?),
+            Some(Symbol::Nat(n)) => ("NatSym", literal(0, magnitude(self.k, n)?)),
+            Some(Symbol::Bytes(b)) => ("BytesSym", self.string(Literal::Bytes(b))?),
+            Some(Symbol::Local(_)) => {
+                return Err(Diagnostic::unsupported(
+                    "local symbols need a verified site table",
+                ));
+            }
+        };
+        Ok(Array(vec![Uint(5), self.profile_function(name), arg]))
+    }
+
+    // Invert the stuck maps in symbol-adapters.sigmal. Replay checks the
+    // reconstructed application against the original normalized value.
+    fn open_symbol(&mut self, f: Id, mut payload: Id, d: usize) -> Result<(&'static str, Term)> {
+        let p = self.k.key_profile()?;
+        if f == p.number.value {
+            let (mut subject, family, steps) = self.open_count(payload, d)?;
+            if family != NAT {
+                return Err(unavailable());
+            }
+            for _ in 0..steps {
+                subject = self.k.next(subject)?;
+            }
+            return Ok(("NatSym", self.term(subject, Some(NAT), d)?));
+        }
+
+        let text = f == p.text.value;
+        let seq = self.k.sequence_profile()?;
+        let (name, domain, wrap, field) = if text {
+            ("TextSym", seq.text, seq.text_wrap, "scalars")
+        } else if f == p.bytes.value {
+            ("BytesSym", seq.byte_string, seq.wrap, "octets")
+        } else {
+            return Err(unavailable());
+        };
+        let (cons, nil) = if text {
+            (seq.text_cons, seq.text_nil)
+        } else {
+            (seq.cons, seq.nil)
+        };
+        let mut prefix = Vec::new();
+        let mut xs = loop {
+            self.k.step(d)?;
+            if let Node::Cases { subject, .. } = *self.k.get(payload) {
+                break subject;
+            }
+            let (_, fields) = self.k.select_arm(payload, d)?.ok_or_else(unavailable)?;
+            match *fields.as_slice() {
+                [] => break nil,
+                [code, tail] => {
+                    prefix.push(self.symbol_element(text, code, d)?);
+                    payload = tail;
+                }
+                _ => return Err(unavailable()),
+            }
+        };
+        for head in prefix.into_iter().rev() {
+            xs = self.k.specialize(cons, &[head, xs], d)?;
+        }
+        let row = self.k.put(Node::Record(vec![(field.into(), xs)]))?;
+        let arg = self.k.apply(wrap, row, d)?;
+        Ok((name, self.term(arg, Some(domain), d)?))
+    }
+
+    // Both lower and octet map one successor to one Count.S.
+    fn open_count(&mut self, mut code: Id, d: usize) -> Result<(Id, Id, u128)> {
+        let p = self.k.key_profile()?;
+        let (count, successor) = (p.count, p.successor);
+        let mut steps = 0;
+        while let Node::App(step, prev) = *self.k.get(code)
+            && matches!(*self.k.get(step), Node::Constructor(h, i) if h == count && i == successor)
+        {
+            self.k.step(d)?;
+            steps += 1;
+            code = prev;
+        }
+        let Node::Cases { subject, ref elim } = *self.k.get(code) else {
+            return Err(unavailable());
+        };
+        Ok((subject, elim.family, steps))
+    }
+
+    fn symbol_element(&mut self, text: bool, code: Id, d: usize) -> Result<Id> {
+        let Some(Nat::Small(n)) = self.k.count_value(code) else {
+            let (mut subject, family, steps) = self.open_count(code, d)?;
+            if text {
+                let scalar = self.k.sequence_profile()?.scalar.value;
+                return if steps == 0 && self.k.equal(family, scalar, d)? {
+                    Ok(subject)
+                } else {
+                    Err(unavailable())
+                };
+            }
+            let start = 256u128.checked_sub(steps).ok_or_else(unavailable)?;
+            let bound = self.k.natural(Nat::Small(start))?;
+            let expected = self.k.position_type(bound)?;
+            if !self.k.equal(family, expected, d)? {
+                return Err(unavailable());
+            }
+            let next = self.k.sequence_profile()?.next;
+            for n in start..256 {
+                let k = self.k.natural(Nat::Small(n))?;
+                subject = self.k.specialize(next, &[k, subject], d)?;
+            }
+            return Ok(subject);
+        };
+        let index = self.k.natural(Nat::Small(n))?;
+        if text && u32::try_from(n).ok().and_then(char::from_u32).is_some() {
+            let seq = self.k.sequence_profile()?;
+            self.k.specialize(seq.make, &[index, seq.yes], d)
+        } else if !text && n < 256 {
+            let bound = self.k.natural(Nat::Small(256))?;
+            self.k.put(Node::Position { bound, index })
+        } else {
+            Err(unavailable())
+        }
     }
 
     fn integer(&mut self, value: Id) -> Result<Option<Term>> {

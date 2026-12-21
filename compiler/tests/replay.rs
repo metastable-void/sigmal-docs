@@ -457,3 +457,5 @@ mod open;
 mod produce;
 #[path = "replay/scalars.rs"]
 mod scalars;
+#[path = "replay/symbols.rs"]
+mod symbols;

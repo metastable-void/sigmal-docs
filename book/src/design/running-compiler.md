@@ -120,7 +120,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry scalar conversions and word operations even when the client supplies the operands.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry [symbol constructors](#importing-the-standard-prelude), scalar conversions and word operations even when the client supplies the operands.
 
 ### Checking predecessor without a recursive call
 
@@ -1926,6 +1926,37 @@ Two more examples use symbols in types. The [single-key example](core/kernel-rec
 target/release/sigmalc check < book/src/examples/one-key.sigmal
 target/release/sigmalc check < book/src/examples/pointwise-keys.sigmal
 ```
+
+### Importing the standard prelude
+
+The [prelude client](../examples/core-prelude.sigmal) opens thirteen fields and looks up three distinct keys, `TextSym "A"`, `NatSym 65` and `BytesSym b"\x41"`. Give a second compiler invocation the record type as a claim and the package as evidence. The client can then open `.base` and produce exactly the same proof.
+
+```sh
+cli=target/release/sigmalc
+src=book/src/examples/core-prelude.sigmal
+{
+    sed '/^:: ANCHOR_END: interface/,$d' "$src"
+    printf '%s\n' Prelude
+} > target/prelude-type.sigmal
+printf '%s\n' .std.core.prelude | "$cli" prove > target/prelude.cbor
+sed 's/\.std\.core\.prelude/.base/' "$src" |
+    "$cli" prove --unit base=target/prelude-type.sigmal --evidence base=target/prelude.cbor \
+    > target/imported.cbor
+"$cli" prove < "$src" > target/direct.cbor
+cmp target/imported.cbor target/direct.cbor
+```
+
+The [QEMU test](#checking-a-proof-across-boots) repeats this comparison across fresh boots. The claim checks that the fields fit together. To check that they also have the standard values, [compare the records by conversion](compile-units.md#exchanging-two-carriers-and-their-symbol-constructors).
+
+```sh
+"$cli" check --unit Prelude=target/prelude-type.sigmal \
+    --unit base=target/prelude-type.sigmal --evidence base=target/prelude.cbor \
+    < book/src/examples/prelude-same.sigmal
+```
+
+The package uses [version 3](checked-interfaces.md#referring-to-a-symbol-constructor) for the three symbol constructors. The writer can also export applications such as `NatSym 65` and `\ (x : Text) -> Sym = TextSym x`. It can reconstruct a byte string even if a byte is `Fin.Next 255 i` for an unknown `i : Fin 255`.
+
+The writer rejects results that still contain a local symbol from `@{}`. Export can also fail when reduction discards evidence. For example, `TextSym` reads the number from `Scalar.Make n valid` and drops `valid`. If `n` remains unknown, the writer may lack the proof it needs to rebuild that scalar. Passing the whole `Scalar` as a parameter preserves it.
 
 ### Checking the Unicode tables
 

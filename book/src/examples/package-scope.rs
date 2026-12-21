@@ -150,7 +150,8 @@ impl<'a> Scope<'a> {
                 [Uint(2), Uint(_)] | [Uint(13), Uint(_)] => {}
                 [Uint(19), carrier, payload] => literal(carrier, payload)?,
                 [Uint(21), Text(name)] if scope.functions &&
-                    (CASTS.iter().any(|(n, _, _)| n == name) || word_operation(name).is_some()) => {}
+                    (SYMBOL_FUNCTIONS.contains(&name.as_str()) ||
+                     CASTS.iter().any(|(n, _, _)| n == name) || word_operation(name).is_some()) => {}
                 // Form 20 carries a level expression. Direct numeral levels use form 2.
                 [Uint(20), level] => {
                     if matches!(list(level)?, [Uint(19), ..]) {
@@ -194,7 +195,7 @@ impl<'a> Scope<'a> {
                     let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
                     let branches = keyed(branches)?;
                     if matches!(family, ConstructorKeys::Profile([])) {
-                        return Err("a scalar has no public eliminator".into());
+                        return Err("this profile family has no public eliminator".into());
                     }
                     if branches.len() != family.len() || branches.iter().any(|b| !family.contains(b.0)) {
                         return Err("branches do not match the constructors".into());
@@ -226,10 +227,12 @@ pub(crate) struct Contents<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum ProfileFamily {
-    Nat, Bool, Unit, Int, Rat, Text, ByteString, CString, Fin, List, Scalar, Holds,
+    Nat, Bool, Unit, Sym, Int, Rat, Text, ByteString, CString, Fin, List, Scalar, Holds,
     Result, BoundsError, Vec, Option,
     U8, U16, U32, U64, I8, I16, I32, I64, Float32, Float64,
 }
+
+pub(crate) const SYMBOL_FUNCTIONS: [&str; 3] = ["TextSym", "NatSym", "BytesSym"];
 
 pub(crate) fn word_operation(name: &str) -> Option<(Op, ProfileFamily)> {
     use ProfileFamily::*;
@@ -273,8 +276,8 @@ pub(crate) const CASTS: [(&str, ProfileFamily, ProfileFamily); 21] = {
 };
 
 impl ProfileFamily {
-    pub(crate) const ALL: [Self; 26] = [
-        Self::Nat, Self::Bool, Self::Unit,
+    pub(crate) const ALL: [Self; 27] = [
+        Self::Nat, Self::Bool, Self::Unit, Self::Sym,
         Self::Int, Self::Rat, Self::Text, Self::ByteString, Self::CString,
         Self::Fin, Self::List, Self::Scalar, Self::Holds, Self::Result, Self::BoundsError,
         Self::Vec, Self::Option,
@@ -285,7 +288,7 @@ impl ProfileFamily {
 
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Nat => "Nat", Self::Bool => "Bool", Self::Unit => "Unit",
+            Self::Nat => "Nat", Self::Bool => "Bool", Self::Unit => "Unit", Self::Sym => "Sym",
             Self::Int => "Int", Self::Rat => "Rat", Self::Text => "Text",
             Self::ByteString => "ByteString", Self::CString => "CString",
             Self::Fin => "Fin", Self::List => "List", Self::Scalar => "Scalar", Self::Holds => "Holds",

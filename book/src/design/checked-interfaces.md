@@ -578,7 +578,7 @@ The experimental format keeps the version 1 terms and adds a choice in the famil
 package-v2 = ["sigmal-proof", 2, "first", [* import],
               [* (family / profile-family)], [* definition],
               claim: term, evidence: term]
-profile-family = ["profile", "Nat" / "Int" / "Rat" / "Bool" / "Unit" /
+profile-family = ["profile", "Nat" / "Int" / "Rat" / "Bool" / "Unit" / "Sym" /
                             "Text" / "ByteString" / "CString" /
                             "List" / "Vec" / "Option" / "Fin" / "Scalar" / "Holds" /
                             "Result" / "BoundsError" / scalar]
@@ -595,7 +595,7 @@ For example, the compiler writes the following package for `42`. The claim `[10,
 
 Role names are exact. Two slots for the same role name the same type, even across imports. A package cannot supply a replacement declaration or a brand. For the [three base families](core/kernel.md#checking-the-compact-families), the constructor keys are the text symbols `Zero` and `S` for `Nat`, `False` and `True` for `Bool`, and `unit` for `Unit`. Constructor references and eliminators use the ordinary scope and type checks.
 
-The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload), the [families in their signatures](../examples/sequence-types.sigmal) the [vector](../examples/vector-lookup.sigmal) and [optional result](../examples/list.sigmal) used by the list library, and the [result and error types](../examples/vector-lookup.sigmal) used by `checkIndex`. The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
+The next roles identify the [literal types](core/kernel-literals.md#replaying-a-payload), the [families in their signatures](../examples/sequence-types.sigmal), the [vector](../examples/vector-lookup.sigmal) and [optional result](../examples/list.sigmal) used by the list library, and the [result and error types](../examples/vector-lookup.sigmal) used by `checkIndex`. The reader supplies each type’s standard brand. For `Text` and `ByteString` it also supplies the record type that `Wrap` expects. Older version 2 readers reject unfamiliar roles. Version 1 has no profile slots.
 
 | Role | Public constructor keys |
 | --- | --- |
@@ -658,6 +658,27 @@ The [Sigmal definitions](../examples/machine-casts.sigmal) use the same [branded
 
 The first pass must also recognize each conversion as a known lambda. For example, `lowByte` and `\ (x : U32) -> U8 = lowByte x` convert because unfolding `lowByte` and reducing the application gives the same body. With an unknown `f : U32 -> U8`, the analogous comparison still fails. [Conversion and proofs](core/type-system.md#conversion-and-proofs)
 
+### Referring to a symbol constructor
+
+A `Sym` slot names the standard symbol type. Its representation is private. The scope checker rejects constructor references and eliminators on this slot, including an empty match.
+
+Version 3 lets a package refer to three [checked functions](../examples/symbol-adapters.sigmal) that produce symbols. The reader uses the same definitions as the source checker.
+
+| Form 21 name | Type |
+| --- | --- |
+| `TextSym` | `Text -> Sym` |
+| `NatSym` | `Nat -> Sym` |
+| `BytesSym` | `ByteString -> Sym` |
+
+For example, the package for `.std.core.NatSym 65` applies the function to a natural literal.
+
+```json
+["sigmal-proof", 3, "first", [], [["profile", "Sym"]], [],
+ [10, 0], [5, [21, "NatSym"], [19, [0], 65]]]
+```
+
+Changing only the name to `BytesSym` fails the argument check. Changing the argument too, to the byte string `b"A"`, gives a different key of the same type. No form 21 name creates a local symbol. Its identity needs [evidence for the declaration site](#a-local-key-behind-a-re-export).
+
 ### Referring to a word operation
 
 Form 21 also names the [binary operations](../examples/word-operations.rs) on the eight integer types in `.machine`. Each takes two operands of the same type `W`. A comparison returns the standard `Bool`. Every other operation returns `W`.
@@ -683,7 +704,7 @@ As with conversions, the function and its partial application have known lambda 
 
 ### Selecting the package version
 
-The writer selects the lowest version that can express the reduced judgment. A scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+The writer selects the lowest version that can express the reduced judgment. A symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
 
 A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference and profile function must be legal in the package that contains it. The joined package keeps the root version. All three versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
 

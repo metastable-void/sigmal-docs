@@ -33,6 +33,7 @@ impl wire::ProfileFamily {
             Self::Nat => NAT,
             Self::Bool => BOOL,
             Self::Unit => UNIT_TYPE,
+            Self::Sym => k.symbols.as_ref()?.sym,
             Self::U8 => U8,
             Self::U16 => U16,
             Self::U32 => U32,
@@ -539,6 +540,13 @@ impl<'a, 'b> Replay<'a, 'b> {
                 Ok(value)
             }
             [Uint(19), carrier, payload] => self.literal(list(carrier)?, payload),
+            [Uint(21), Text(name)] if wire::SYMBOL_FUNCTIONS.contains(&name.as_str()) => self
+                .checker
+                .symbol_adapters()?
+                .functions()
+                .into_iter()
+                .find_map(|(key, item)| (key == name).then_some(item))
+                .ok_or_else(invalid),
             [Uint(21), Text(name)] => self.profile_function(name),
             [Uint(20), level] => {
                 let n = self.at(level, NAT, d)?;

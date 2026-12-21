@@ -598,6 +598,14 @@ The ordinary client returns 19 for `bytes`, 17 for `number`, and the small unive
 
 The [Agda replay fixture](../examples/PreludeReplay.agda) takes the profile declarations as checked inputs. It checks all initializers against the dependent record type, then compares each projected value and its type against the profile reference at that key. Reordering the stored entries preserves all thirteen comparisons. Exchanging the two pairs changes four. A transparent alias passes once conversion has enough reduction steps.
 
+A Sigmal client can ask whether the entire record converts to the standard prelude. Give `.base` the candidate and `.Prelude` the same record type as above.
+
+```sigmal
+{{#include ../examples/prelude-same.sigmal}}
+```
+
+The constructor proves `Same original original`. Checking it at `Same original (.base)` requires the two records to agree by conversion. The [imported standard prelude](running-compiler.md#importing-the-standard-prelude) passes. The paired exchange fails at `ok` even though the compiler accepts the package at the requested record type.
+
 #### Using a symbol constructor as a type index
 
 A caller can use the symbol returned by `NatSym` as a type index. It can also use the function itself as an index. Here `.candidate` supplies a checked prelude record whose `Nat` and `Sym` fields re-export the profile carriers. Its interface exposes the value of `NatSym` to the caller.
