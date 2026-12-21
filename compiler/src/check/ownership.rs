@@ -21,7 +21,7 @@ pub(super) struct Contract {
 // DECISION(2026-12-21): Track holders by binder and calls by declaration. Why: reduction can erase a move or equate functions with different contracts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fact {
-    Holder(usize),
+    Holder(Slot),
     External(Id),
     Definition(Id),
     Lambda(Id),
@@ -29,17 +29,82 @@ enum Fact {
     Ambiguous,
 }
 
-type Facts = BTreeMap<usize, Fact>;
+// Wildcard targets share a source span. The ordinal identifies the local
+// binding, while the resolved key identifies the selected field.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Slot {
+    Local(usize),
+    Selected(usize, usize),
+}
+
+type Selector = (Rc<Symbol>, Id);
+
+#[derive(Default)]
+struct Facts {
+    opens: BTreeMap<usize, Option<Vec<Selector>>>,
+    uses: BTreeMap<usize, Fact>,
+    labels: BTreeMap<usize, Option<Rc<Symbol>>>,
+}
+
+impl Facts {
+    fn get(&self, at: &usize) -> Option<&Fact> {
+        self.uses.get(at)
+    }
+
+    fn label(&self, key: &Key) -> Result<Rc<Symbol>> {
+        self.labels
+            .get(&key.span.start)
+            .cloned()
+            .flatten()
+            .ok_or_else(|| Diagnostic::unsupported("missing or ambiguous field key").at(&key.span))
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Trace {
-    holders: BTreeMap<Symbol, usize>,
+    holders: BTreeMap<Symbol, Slot>,
     facts: Rc<RefCell<Facts>>,
+}
+
+// A deferred expression can be checked more than once. Only reuse a
+// selection if every pass resolved the same fields.
+fn remember<T: PartialEq>(map: &mut BTreeMap<usize, Option<T>>, at: usize, value: T) {
+    map.entry(at)
+        .and_modify(|old| {
+            if old.as_ref() != Some(&value) {
+                *old = None;
+            }
+        })
+        .or_insert(Some(value));
 }
 
 impl Trace {
     pub(super) fn bind(&mut self, symbol: &Symbol, key: &Key) {
-        self.holders.insert(symbol.clone(), key.span.start);
+        self.holders
+            .insert(symbol.clone(), Slot::Local(key.span.start));
+    }
+
+    pub(super) fn initializer(&mut self, name: &Symbol, expr: &Expr) {
+        self.holders
+            .insert(name.clone(), Slot::Local(expr.span.start));
+    }
+
+    pub(super) fn open(&mut self, expr: &Expr, fields: Vec<(Symbol, Symbol, Id)>) {
+        let at = expr.span.start;
+        let mut selectors = Vec::with_capacity(fields.len());
+        for (i, (key, name, ty)) in fields.into_iter().enumerate() {
+            self.holders.insert(name, Slot::Selected(at, i));
+            selectors.push((Rc::new(key), ty));
+        }
+        remember(&mut self.facts.borrow_mut().opens, at, selectors);
+    }
+
+    pub(super) fn label(&self, key: &Key, name: &Symbol) {
+        remember(
+            &mut self.facts.borrow_mut().labels,
+            key.span.start,
+            Rc::new(name.clone()),
+        );
     }
 
     pub(super) fn definition(&self, body: &Expr, marker: Id) {
@@ -52,12 +117,12 @@ impl Trace {
     }
 
     pub(super) fn selected(&self, hole: &Range<usize>, registration: &Range<usize>) {
-        self.note(hole.start, Fact::Holder(registration.start));
+        self.note(hole.start, Fact::Holder(Slot::Local(registration.start)));
     }
 
     fn note(&self, at: usize, fact: Fact) {
         let mut facts = self.facts.borrow_mut();
-        let old = facts.entry(at).or_insert(fact);
+        let old = facts.uses.entry(at).or_insert(fact);
         if *old != fact {
             *old = Fact::Ambiguous;
         }
@@ -206,7 +271,7 @@ impl Checker<'_> {
                     Input::Shared => View(Origins::from([i])),
                     Input::Copy => Scalar,
                 };
-                usage.slots.insert(name.span.start, grant);
+                usage.slots.insert(Slot::Local(name.span.start), grant);
             }
         }
         let result = usage.eval(expr, false, 0)?;
@@ -232,11 +297,24 @@ enum Grant {
     View(Origins),
     Scalar,
     Callable(Box<Applied>),
+    Parts(Box<RecordGrants>),
     Successor,
     Moved,
     Never,
 }
 use Grant::*;
+
+// Only a literal can pack independent grants. An opaque owner with the
+// same record type still needs a checked split.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct RecordGrants {
+    fields: BTreeMap<Rc<Symbol>, Grant>,
+    owner: Option<usize>,
+    loans: Origins,
+    incomplete: bool,
+    depth: usize,
+    cost: usize,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Callee {
@@ -267,11 +345,34 @@ impl Applied {
     }
 }
 
+// Each arm starts with the same places. One can move a containing
+// record where another arm moves just the owner inside it.
+fn join_places<K: Ord>(left: &mut BTreeMap<K, Grant>, right: &BTreeMap<K, Grant>) -> bool {
+    left.len() == right.len()
+        && left.iter_mut().zip(right).all(|((k, a), (l, b))| {
+            if k != l {
+                return false;
+            }
+            match (&mut *a, b) {
+                (Moved, Parts(r)) if r.incomplete => true,
+                (Parts(r), Moved) if r.incomplete => {
+                    *a = Moved;
+                    true
+                }
+                (Parts(x), Parts(y)) if x.incomplete && y.incomplete => {
+                    join_places(&mut x.fields, &y.fields)
+                }
+                _ => a == b,
+            }
+        })
+}
+
 impl Grant {
     fn owner(&self) -> Option<usize> {
         match self {
             Owner(i) => Some(*i),
             Callable(call) => call.owner,
+            Parts(row) => row.owner,
             _ => None,
         }
     }
@@ -280,6 +381,7 @@ impl Grant {
         match self {
             View(origins) => Some(origins),
             Callable(call) => Some(&call.loans),
+            Parts(row) => Some(&row.loans),
             _ => None,
         }
     }
@@ -288,6 +390,7 @@ impl Grant {
         match self {
             View(origins) => origins.len(),
             Callable(call) => call.loans.len() + call.sources.len(),
+            Parts(row) => row.cost,
             _ => 0,
         }
     }
@@ -478,19 +581,16 @@ struct Usage<'a> {
     contracts: &'a BTreeMap<Id, Contract>,
     recursive: Option<(Id, &'a Contract)>,
     facts: &'a Facts,
-    slots: BTreeMap<usize, Grant>,
+    slots: BTreeMap<Slot, Grant>,
     borrowed: Origins,
     captures: Option<Captures>,
     kernel: &'a mut Kernel,
 }
 
-// A default takes the grant at registration, even if no hole ever selects it.
-fn local(binding: &Binding) -> Option<(Option<&Range<usize>>, &Expr)> {
-    match binding {
-        Binding::Define(name, _, expr) => Some((name.as_ref().map(|k| &k.span), expr)),
-        Binding::Register(span, _, expr) => Some((Some(span), expr)),
-        _ => None,
-    }
+struct Receiver {
+    slot: Option<Slot>,
+    grant: Grant,
+    path: Vec<Selector>,
 }
 
 impl<'a> Usage<'a> {
@@ -577,7 +677,7 @@ impl<'a> Usage<'a> {
                     )
                     .at(&domain.span));
                 }
-                params.push(name.as_ref().map(|key| key.span.start));
+                params.push(name.as_ref().map(|key| Slot::Local(key.span.start)));
                 ty = result;
             }
             body = tail;
@@ -718,6 +818,37 @@ impl<'a> Usage<'a> {
         }
     }
 
+    fn join_result(&mut self, result: &mut Grant, value: Grant, span: &Range<usize>) -> Result<()> {
+        let incompatible =
+            || Diagnostic::new(span.clone(), "match arms return incompatible grants");
+        match (result, value) {
+            (View(all), View(next)) => {
+                self.kernel.spend(next.len())?;
+                all.extend(next);
+            }
+            (Callable(a), Callable(b)) if self.same_usage(a, &b)? => {
+                self.kernel.spend(b.loans.len() + b.sources.len())?;
+                a.loans.extend(b.loans);
+                a.sources.extend(b.sources);
+            }
+            (Parts(a), Parts(b)) if a.owner == b.owner && a.fields.len() == b.fields.len() => {
+                self.kernel.spend(b.fields.len() + b.loans.len())?;
+                a.loans.extend(b.loans);
+                a.cost = a.loans.len();
+                for ((key, grant), (other, next)) in a.fields.iter_mut().zip(b.fields) {
+                    if *key != other {
+                        return Err(incompatible());
+                    }
+                    self.join_result(grant, next, span)?;
+                    a.cost += 1 + grant.copy_cost();
+                }
+            }
+            (a, b) if *a == b => {}
+            _ => return Err(incompatible()),
+        }
+        Ok(())
+    }
+
     fn branches(&mut self, subject: &Expr, arms: &[Arm], borrow: bool, d: usize) -> Result<Grant> {
         let input = self.eval(subject, true, d)?;
         match input {
@@ -761,7 +892,7 @@ impl<'a> Usage<'a> {
                         );
                     }
                 };
-                path.slots.insert(key.span.start, grant);
+                path.slots.insert(Slot::Local(key.span.start), grant);
             }
             let value = path.eval(&arm.body, borrow, d)?;
             self.captures = path.captures.take();
@@ -769,36 +900,19 @@ impl<'a> Usage<'a> {
                 continue;
             }
             for key in arm.binders.iter().flatten() {
-                path.slots.remove(&key.span.start);
+                path.slots.remove(&Slot::Local(key.span.start));
             }
             let Some((slots, result)) = &mut joined else {
                 joined = Some((path.slots, value));
                 continue;
             };
-            if path.slots != *slots {
+            if !join_places(slots, &path.slots) {
                 return Err(Diagnostic::new(
                     arm.body.span.clone(),
                     "match arms leave different owners",
                 ));
             }
-            match (result, value) {
-                (View(all), View(next)) => {
-                    path.kernel.spend(next.len())?;
-                    all.extend(next);
-                }
-                (Callable(a), Callable(b)) if path.same_usage(a, &b)? => {
-                    path.kernel.spend(b.loans.len() + b.sources.len())?;
-                    a.loans.extend(b.loans);
-                    a.sources.extend(b.sources);
-                }
-                (a, b) if *a == b => {}
-                _ => {
-                    return Err(Diagnostic::new(
-                        arm.body.span.clone(),
-                        "match arms return incompatible grants",
-                    ));
-                }
-            }
+            path.join_result(result, value, &arm.body.span)?;
         }
         if let Some((slots, value)) = joined {
             self.slots = slots;
@@ -806,6 +920,251 @@ impl<'a> Usage<'a> {
         } else {
             Ok(Never)
         }
+    }
+
+    fn record(&mut self, fields: &[(Key, Expr)], d: usize) -> Result<Grant> {
+        self.kernel.spend(self.borrowed.len() + fields.len())?;
+        let before = self.borrowed.clone();
+        for (_, expr) in fields {
+            let grant = self.eval(expr, false, d)?;
+            if grant == Never {
+                return Ok(Never);
+            }
+            self.bind(Slot::Local(expr.span.start), grant)?;
+        }
+        // The final record needs every field, including earlier fields
+        // referenced by later initializers.
+        let mut row = RecordGrants::default();
+        for (key, expr) in fields {
+            let grant = self
+                .slots
+                .remove(&Slot::Local(expr.span.start))
+                .ok_or_else(|| Diagnostic::unsupported("missing field grant").at(&key.span))?;
+            if grant == Moved || matches!(&grant, Parts(p) if p.incomplete) {
+                return Err(Diagnostic::new(
+                    key.span.clone(),
+                    "record contains a moved field",
+                ));
+            }
+            if let Parts(p) = &grant {
+                row.depth = row.depth.max(p.depth);
+            }
+            if let Some(owner) = grant.owner()
+                && row.owner.replace(owner).is_some()
+            {
+                return Err(Diagnostic::unsupported("multiple owners in a record").at(&key.span));
+            }
+            if let Some(loans) = grant.loans() {
+                self.kernel.spend(loans.len())?;
+                row.loans.extend(loans);
+            }
+            row.cost += 1 + grant.copy_cost();
+            row.fields.insert(self.facts.label(key)?, grant);
+        }
+        self.borrowed = before;
+        if row.owner.is_some_and(|i| row.loans.contains(&i)) {
+            return Err(Diagnostic::unsupported(
+                "a record cannot retain a loan of its own owner",
+            ));
+        }
+        // A long chain of local aliases can build a deeper row than the syntax.
+        row.depth += 1;
+        self.kernel.step(row.depth)?;
+        row.cost += row.loans.len();
+        Ok(Parts(Box::new(row)))
+    }
+
+    fn read(
+        &mut self,
+        grant: &mut Grant,
+        path: &[Selector],
+        borrow: bool,
+        span: &Range<usize>,
+    ) -> Result<Grant> {
+        if let Some(((key, _), rest)) = path.split_last()
+            && let Parts(row) = grant
+        {
+            self.kernel.spend(1)?;
+            let field = row
+                .fields
+                .get_mut(key)
+                .ok_or_else(|| Diagnostic::unsupported("missing field grant").at(span))?;
+            let value = self.read(field, rest, borrow, span)?;
+            if value.owner().is_some() {
+                row.owner = None;
+                row.incomplete = true;
+            }
+            return Ok(value);
+        }
+        let error = |message| Diagnostic::new(span.clone(), message);
+        let actual = match grant {
+            Moved => return Err(error("use of a moved handle")),
+            Parts(p) if p.incomplete => return Err(error("use of a record with a moved field")),
+            Owner(i) if borrow || !path.is_empty() => View(Origins::from([*i])),
+            value if value.owner().is_some_and(|i| self.borrowed.contains(&i)) => {
+                return Err(error("cannot move a handle with a live shared view"));
+            }
+            other if other.owner().is_some() => core::mem::replace(other, Moved),
+            other => {
+                self.kernel.spend(other.copy_cost())?;
+                other.clone()
+            }
+        };
+        let actual = self.capture(actual)?;
+        // A projection inside an opaque handle can only read through a loan.
+        match (actual, path.first()) {
+            (value, None) => Ok(value),
+            (View(_), Some((_, ty))) if scalar(*ty) => Ok(Scalar),
+            (value @ (View(_) | Never), _) => Ok(value),
+            _ => Err(Diagnostic::unsupported("expected a borrowed record").at(span)),
+        }
+    }
+
+    fn holder(&self, e: &Expr) -> Option<Slot> {
+        let at = match &e.kind {
+            Form::Var(key) => key.span.start,
+            Form::Hole => e.span.start,
+            _ => return None,
+        };
+        match self.facts.get(&at)? {
+            Fact::Holder(slot) => Some(*slot),
+            _ => None,
+        }
+    }
+
+    fn receiver(&mut self, mut expr: &Expr, d: usize) -> Result<Receiver> {
+        let mut path = Vec::new();
+        while let Form::Project(base, key) = &expr.kind
+            && let Some(Fact::Field(ty)) = self.facts.get(&key.span.start)
+        {
+            path.push((self.facts.label(key)?, *ty));
+            expr = base;
+        }
+        let slot = self.holder(expr);
+        let grant = if let Some(slot) = slot {
+            self.slots
+                .remove(&slot)
+                .ok_or_else(|| Diagnostic::unsupported("missing local grant").at(&expr.span))?
+        } else {
+            self.eval(expr, true, d)?
+        };
+        Ok(Receiver { slot, grant, path })
+    }
+
+    fn finish_receiver(&mut self, value: Receiver, span: &Range<usize>) -> Result<()> {
+        if let Some(slot) = value.slot {
+            self.slots.insert(slot, value.grant);
+        } else if value.grant.owner().is_some() {
+            return Err(Diagnostic::unsupported(
+                "leaving a temporary owner behind requires cleanup",
+            )
+            .at(span));
+        }
+        Ok(())
+    }
+
+    fn projection(&mut self, e: &Expr, borrow: bool, d: usize) -> Result<Grant> {
+        let mut value = self.receiver(e, d)?;
+        let result = self.read(&mut value.grant, &value.path, borrow, &e.span)?;
+        self.finish_receiver(value, &e.span)?;
+        Ok(result)
+    }
+
+    fn bind(&mut self, slot: Slot, grant: Grant) -> Result<()> {
+        if let Some(loans) = grant.loans() {
+            self.kernel.spend(loans.len())?;
+            self.borrowed.extend(loans);
+        }
+        self.slots.insert(slot, grant);
+        Ok(())
+    }
+
+    fn block(
+        &mut self,
+        bindings: &[Binding],
+        tail: Option<&Expr>,
+        borrow: bool,
+        d: usize,
+    ) -> Result<Grant> {
+        self.kernel.spend(self.borrowed.len())?;
+        let before = self.borrowed.clone();
+        let mut locals = Vec::new();
+        for binding in bindings {
+            let (name, expr) = match binding {
+                Binding::Define(name, _, expr) => (name.as_ref().map(|k| &k.span), expr),
+                // A default takes its grant even if no hole ever selects it.
+                Binding::Register(span, _, expr) => (Some(span), expr),
+                Binding::Open(_, expr) => {
+                    let at = expr.span.start;
+                    let selectors = self
+                        .facts
+                        .opens
+                        .get(&at)
+                        .and_then(Option::as_ref)
+                        .ok_or_else(|| {
+                            Diagnostic::unsupported("missing or ambiguous field selection")
+                                .at(&expr.span)
+                        })?;
+                    let mut value = self.receiver(expr, d)?;
+                    if value.grant == Never {
+                        return Ok(Never);
+                    }
+                    self.kernel
+                        .spend(selectors.len().saturating_mul(value.path.len() + 1))?;
+                    for (i, field) in selectors.iter().enumerate() {
+                        value.path.insert(0, field.clone());
+                        let grant = self.read(&mut value.grant, &value.path, false, &expr.span)?;
+                        value.path.remove(0);
+                        let slot = Slot::Selected(at, i);
+                        self.bind(slot, grant)?;
+                        locals.push((slot, &expr.span));
+                    }
+                    self.finish_receiver(value, &expr.span)?;
+                    continue;
+                }
+                Binding::Destructure(key, ..) => {
+                    return Err(Diagnostic::unsupported(
+                        "consuming constructor binding needs a usage contract",
+                    )
+                    .at(&key.span));
+                }
+            };
+            let grant = self.eval(expr, false, d)?;
+            if grant == Never {
+                return Ok(Never);
+            }
+            if let Some(span) = name {
+                let slot = Slot::Local(span.start);
+                self.bind(slot, grant)?;
+                locals.push((slot, span));
+            } else if grant.owner().is_some() {
+                return Err(
+                    Diagnostic::unsupported("discarding an owner requires cleanup").at(&expr.span),
+                );
+            }
+        }
+        let result = match tail {
+            Some(last) => self.eval(last, borrow, d)?,
+            None => Scalar,
+        };
+        if result == Never {
+            return Ok(Never);
+        }
+        for (slot, span) in locals {
+            if let Some(i) = self.slots.remove(&slot).and_then(|grant| grant.owner()) {
+                if result.loans().is_some_and(|origins| origins.contains(&i)) {
+                    return Err(Diagnostic::new(
+                        tail.map_or_else(|| span.clone(), |expr| expr.span.clone()),
+                        "shared view escapes its local owner",
+                    ));
+                }
+                return Err(
+                    Diagnostic::unsupported("leaving an owner behind requires cleanup").at(span),
+                );
+            }
+        }
+        self.borrowed = before;
+        Ok(result)
     }
 
     fn eval(&mut self, e: &Expr, borrow: bool, depth: usize) -> Result<Grant> {
@@ -821,103 +1180,33 @@ impl<'a> Usage<'a> {
                     Form::Var(key) | Form::Root(key) | Form::Project(_, key) => key.span.start,
                     _ => e.span.start,
                 };
-                let slot = match self.facts.get(&at) {
-                    Some(Fact::Holder(slot)) if matches!(e.kind, Form::Var(_) | Form::Hole) => slot,
-                    Some(Fact::External(id)) => {
-                        return match self.kernel.get(*id) {
-                            Node::Constructor(BOOL | UNIT_TYPE, _) | Node::Natural(_) => Ok(Scalar),
-                            Node::Constructor(NAT, _) => Ok(Successor),
-                            Node::Lam { .. } if self.contracts.contains_key(id) => {
-                                Ok(Callable(Box::new(Applied::new(*id))))
-                            }
-                            Node::Lam { .. } => {
-                                Err(error("function has no checked ownership contract"))
-                            }
-                            _ => Err(unsupported()),
-                        };
+                match self.facts.get(&at) {
+                    Some(Fact::Holder(_)) if matches!(e.kind, Form::Var(_) | Form::Hole) => {
+                        self.projection(e, borrow, d)
                     }
-                    Some(Fact::Field(ty)) => {
-                        let Form::Project(base, _) = &e.kind else {
-                            return Err(unsupported());
-                        };
-                        return match self.eval(base, true, d)? {
-                            View(_) if scalar(*ty) => Ok(Scalar),
-                            value @ (View(_) | Never) => Ok(value),
-                            _ => Err(unsupported()),
-                        };
+                    Some(Fact::External(id)) => match self.kernel.get(*id) {
+                        Node::Constructor(BOOL | UNIT_TYPE, _) | Node::Natural(_) => Ok(Scalar),
+                        Node::Constructor(NAT, _) => Ok(Successor),
+                        Node::Lam { .. } if self.contracts.contains_key(id) => {
+                            Ok(Callable(Box::new(Applied::new(*id))))
+                        }
+                        Node::Lam { .. } => {
+                            Err(error("function has no checked ownership contract"))
+                        }
+                        _ => Err(unsupported()),
+                    },
+                    Some(Fact::Field(_)) if matches!(e.kind, Form::Project(..)) => {
+                        self.projection(e, borrow, d)
                     }
-                    _ => return Err(unsupported()),
-                };
-                let grant = self.slots.get_mut(slot).ok_or_else(unsupported)?;
-                let actual = match grant {
-                    Moved => return Err(error("use of a moved handle")),
-                    Owner(i) if borrow => View(Origins::from([*i])),
-                    Owner(i) if self.borrowed.contains(i) => {
-                        return Err(error("cannot move a handle with a live shared view"));
-                    }
-                    other if other.owner().is_some() => core::mem::replace(other, Moved),
-                    other => {
-                        self.kernel.spend(other.copy_cost())?;
-                        other.clone()
-                    }
-                };
-                self.capture(actual)
+                    _ => Err(unsupported()),
+                }
             }
+            Form::Record(fields) => self.record(fields, d).map_err(|err| err.at(&e.span)),
             Form::Number(_) => Ok(Scalar),
             Form::Lambda(..) => self.closure(e, d),
             Form::Apply(..) => self.call(e, d),
             Form::Match(subject, _, arms) => self.branches(subject, arms, borrow, d),
-            Form::Block(bindings, tail) => {
-                self.kernel.spend(self.borrowed.len())?;
-                let before = self.borrowed.clone();
-                for binding in bindings {
-                    let (name, expr) = local(binding).ok_or_else(unsupported)?;
-                    let grant = self.eval(expr, false, d)?;
-                    if grant == Never {
-                        return Ok(Never);
-                    }
-                    if let Some(span) = name {
-                        if let Some(sources) = grant.loans() {
-                            self.kernel.spend(sources.len())?;
-                            self.borrowed.extend(sources);
-                        }
-                        self.slots.insert(span.start, grant);
-                    } else if grant.owner().is_some() {
-                        return Err(Diagnostic::unsupported(
-                            "discarding an owner requires cleanup",
-                        )
-                        .at(&expr.span));
-                    }
-                }
-                let result = match tail {
-                    Some(last) => self.eval(last, borrow, d)?,
-                    None => Scalar,
-                };
-                if result == Never {
-                    return Ok(Never);
-                }
-                for binding in bindings {
-                    if let Some((Some(span), _)) = local(binding)
-                        && let Some(i) = self
-                            .slots
-                            .remove(&span.start)
-                            .and_then(|grant| grant.owner())
-                    {
-                        if result.loans().is_some_and(|origins| origins.contains(&i)) {
-                            return Err(Diagnostic::new(
-                                tail.as_deref().unwrap_or(e).span.clone(),
-                                "shared view escapes its local owner",
-                            ));
-                        }
-                        return Err(Diagnostic::unsupported(
-                            "leaving an owner behind requires cleanup",
-                        )
-                        .at(span));
-                    }
-                }
-                self.borrowed = before;
-                Ok(result)
-            }
+            Form::Block(bindings, tail) => self.block(bindings, tail.as_deref(), borrow, d),
             _ => Err(unsupported()),
         }
     }

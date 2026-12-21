@@ -156,10 +156,17 @@ impl Checker<'_> {
                             ));
                         }
                     }
+                    let mut opened = Vec::new();
                     for (key, span, target) in selections {
                         let Some((name, at)) = target else { continue };
                         let field = self.field(obj, &key).map_err(|err| err.at(span))?;
                         define(scope, &mut defined, &name, field, at)?;
+                        if scope.usage.is_some() {
+                            opened.push((key, name, field.ty));
+                        }
+                    }
+                    if let Some(trace) = &mut scope.usage {
+                        trace.open(expr, opened);
                     }
                 }
             }

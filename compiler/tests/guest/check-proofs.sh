@@ -50,6 +50,13 @@ grep -Fq 'ret i32 42' "$work/ir"
 sed 's/take token/take (tag h)/' "$captures" > "$work/stale-capture"
 reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/stale-capture"
 
+fields=$examples/capture-field.sigmal
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "forward=$fields" < "$work/owned" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/take p.mark/take (tag p.handle)/' "$fields" > "$work/stale-field"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/stale-field"
+
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal
 printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"

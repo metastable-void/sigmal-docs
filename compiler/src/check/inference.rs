@@ -90,7 +90,7 @@ impl Checker<'_> {
             .collect();
         for &(field, expr) in ordered {
             if let Some(&item) = checked.get(&field.var) {
-                bind_field(&mut scope, &field.name, item);
+                bind_initializer(&mut scope, &field.name, item, expr);
                 // A symbol used in a computed label still owes a type check.
                 if values.insert(field.var, item.value).is_none() {
                     deferred.push((field, expr));
@@ -200,7 +200,7 @@ impl Checker<'_> {
                 }
                 call.scopes.push(local);
             }
-            bind_field(&mut scope, &field.name, item);
+            bind_initializer(&mut scope, &field.name, item, expr);
             values.insert(field.var, item.value);
             checked.insert(field.var, item);
             deferred.push((field, expr));

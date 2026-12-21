@@ -203,6 +203,29 @@ fn ownership_follows_coverage_and_empty_elimination() {
     client(HANDLES, &empty).unwrap();
     let nested = empty.replace("^ bad {}", "{ m = pass h; n = Nat.S (^ bad {}); h }");
     client(HANDLES, &nested).unwrap();
+    let field = empty.replace(
+        "^ bad {}",
+        "(&{ v = xs; n = Nat.S (^ bad {}); owner = h; }).owner",
+    );
+    client(HANDLES, &field).unwrap();
+
+    let join = empty.replace("No; Dead", "No; Other; Last; Dead").replace(
+        "^ xs { No => pass h; Dead(bad) => ^ bad {}; }",
+        r"{
+            p = &{ inner = &{ a = h; k = 1; }; b = 7; };
+            x = ^ xs {
+                No => p.inner.a;
+                Dead(bad) => ^ bad {};
+                Other => { q = p.inner; q.a };
+                Last => p.inner.a;
+            };
+            n = p.b; x
+        }",
+    );
+    client(HANDLES, &join).unwrap();
+    let stale = join.replace("n = p.b", "n = p.inner.k");
+    let err = client(HANDLES, &stale).unwrap_err();
+    assert!(err.message.contains("moved"), "{err}");
 
     let closure = empty.replace(
         "^ xs { No => pass h; Dead(bad) => ^ bad {}; }",
@@ -250,6 +273,7 @@ fn a_recursive_call_checks_its_own_contract_before_the_answer_reduces() {
     let check = |call: &str| client(HANDLES, &src.replace("keep tail (pass h)", call));
     check("{ _ (H) = h; keep tail _ }").unwrap();
     check("{ next = keep tail; next h }").unwrap();
+    check("(&{ k = 1; r = keep tail h; }).r").unwrap();
     check(r"{ f = \ (_ : Nat) -> H = keep tail (pass h); f 0 }").unwrap();
     for (call, reason) in [
         ("{ m = keep tail h; pass h }", "moved handle"),
@@ -1095,4 +1119,206 @@ fn a_match_compares_the_remaining_parameters_of_local_and_named_functions() {
         "n = {{ {read} tag (p (.std.core.Bool.True)) }}; h"
     ))
     .unwrap();
+}
+
+const CAPTURE_FIELD: &str = include_str!("../../book/src/examples/capture-field.sigmal");
+
+#[test]
+fn a_closure_takes_one_field_and_leaves_its_sibling() {
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("forward", CAPTURE_FIELD.as_bytes()).unwrap();
+    let ok = c
+        .check(br".handles.tag (.forward (&{ number = 42; }))")
+        .unwrap();
+    assert!(ok.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
+    let nominal = CAPTURE_FIELD.replace("p = &{", "p : &@{} { handle : H; mark : Tag; } = &{");
+    for source in [CAPTURE_FIELD, &nominal] {
+        client(HANDLES, source).unwrap();
+        for call in [
+            "take (tag p.handle)",
+            "q = p; take q.mark",
+            "x = take p.mark; take 1",
+        ] {
+            let err = client(HANDLES, &source.replace("take p.mark", call)).unwrap_err();
+            assert!(err.message.contains("moved"), "{call}: {err}");
+        }
+    }
+    for body in [
+        r"p = &{ a = h; b = 7; }; q = p; x = q.a; mark = q.b; x",
+        r"p = &{ inner = &{ a = h; n = 1; }; b = 7; };
+          f = \ (_ : N) -> H = pass p.inner.a; x = p.inner.n; f p.b",
+        r"p = &{ a = h; b = 7; }; read = \ (_ : U) -> N = p.b;
+          x = p.a; n = read u; x",
+        r"p = &{ a = h; b = 7; }; n = { read = \ (_ : U) -> T = tag p.a; read u }; p.a",
+        r"p = &{ later = \ (_ : U) -> H = h; n = 1; }; f = p.later; x = p.n; f u",
+        r"p = &{ a = pass h; n = tag a; }; p.a",
+        r"p = &{ later = \ (_ : U) -> H = h; }; p.later u",
+        r"p = &{ inner = &{ a = h; }; n = 7; };
+          f = \ (_ : N) -> H = { q = p.inner; q.a }; f p.n",
+        r"p = &{ a = h; n = 0; }; x = ^ 0 { Zero => p.a; S(_) => pass p.a; }; n = p.n; x",
+        r"(&{ a = pass h; n = 1; }).a",
+    ] {
+        transfer(body).unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+}
+
+#[test]
+fn a_match_keeps_all_sources_of_a_view_inside_a_record() {
+    let choose = CHOOSE.replace(
+        "^ first {\n    True => a;\n    False => b;\n};",
+        r"{
+            p = ^ first {
+                True => &{ inner = &{ v = a; }; n = 0; };
+                False => &{ n = 1; inner = &{ v = b; }; };
+            };
+            p.inner.v
+        };",
+    );
+    assert_ne!(choose, CHOOSE);
+    client(HANDLES, &choose).unwrap();
+    for index in [0, 1] {
+        let one = choose.replace(
+            "(view 0) (List.Cons Loan (view 1) (List.Nil Loan))",
+            &format!("(view {index}) (List.Nil Loan)"),
+        );
+        let err = client(HANDLES, &one).unwrap_err();
+        assert!(err.message.contains("promised ownership"), "{err}");
+    }
+}
+
+#[test]
+fn a_join_keeps_only_fields_available_in_every_arm() {
+    for arms in [
+        "Zero => p.inner.a; S(_) => { q = p.inner; q.a };",
+        "Zero => { q = p.inner; q.a }; S(_) => p.inner.a;",
+    ] {
+        let prefix =
+            format!("p = &{{ inner = &{{ a = h; k = 1; }}; b = 7; }}; x = ^ 0 {{ {arms} }};");
+        transfer(&format!("{prefix} n = p.b; x")).unwrap();
+        let capture = prefix.replace("x = ^ 0", r"f = \ (_ : N) -> H = ^ 0");
+        transfer(&format!("{capture} f p.b")).unwrap();
+        let err = transfer(&format!("{prefix} n = p.inner.k; x")).unwrap_err();
+        assert!(err.message.contains("moved"), "{err}");
+    }
+    let err = transfer("p = &{ a = h; }; ^ 0 { Zero => p.a; S(_) => lend p.a; }").unwrap_err();
+    assert!(err.message.contains("different owners"), "{err}");
+}
+
+#[test]
+fn field_keys_and_initializer_scope_come_from_the_typed_record() {
+    for body in [
+        r"p = &{ h = pass h; n = tag h; }; p.h",
+        r"p = &{ @{ .std.core.NatSym 7 } = h; }; p.@{ .std.core.NatSym 7 }",
+        r#"p = &{ @{ .std.core.TextSym "a" } = h; }; p.a"#,
+        r#"p = &{ a = h; }; p.@{ .std.core.TextSym "a" }"#,
+        r"p = &{ a = h; }; q = &{ p = p.a; n = tag p; }; q.p",
+    ] {
+        transfer(body).unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    for body in [
+        "p = &{ a = pass h; n = tag h; }; p.a",
+        "p : &@{} { n : T; a : H; } = &{ a = pass h; n = tag h; }; p.a",
+        "p = &{ a = h; b = a; }; p.b",
+        "p = &{ a = h; }; x = p.a; p.a",
+        r#"p = &{ a = h; }; x = p.a; p.@{ .std.core.TextSym "a" }"#,
+        "p = &{ inner = &{ a = h; n = 1; }; }; x = p.inner.a; q = p.inner; x",
+        "p = &{ a = h; }; q = p; p.a",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("moved"), "{body}: {err}");
+    }
+}
+
+#[test]
+fn a_record_keeps_its_loans_and_cannot_invent_or_drop_an_owner() {
+    for body in [
+        r"p = &{ get = \ (_ : U) -> T = tag h; n = 7; }; pass h",
+        r"p = &{ v = lend h; }; pass h",
+        "&{ v; } = &{ v = lend h; }; pass h",
+        r"p = &{ v = lend h; x = h; }; p.x",
+        r"p = &{ a = h; }; read = \ (_ : U) -> T = p.a.number; pass p.a",
+        r"p = &{ a = h; }; v = lend p.a; pass p.a",
+        r"p = &{ a = h; }; v = lend p.a; q = p; q.a",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("live shared view"), "{body}: {err}");
+    }
+    for body in [
+        "_ = &{ a = h; }; h",
+        "n = (&{ a = h; b = 1; }).b; h",
+        "n = { p = &{ a = h; }; 0 }; h",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("cleanup"), "{body}: {err}");
+    }
+    for body in [
+        "pass (&{ number = 7; })",
+        "p : H = &{ number = 7; }; pass p",
+        "p : H = &{ number = 7; }; seen = tag p; h",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("expected"), "{body}: {err}");
+    }
+}
+
+#[test]
+fn a_moved_field_and_a_borrowed_sibling_have_independent_sources() {
+    let keep = KEEP.replace(
+        "v = .choose b b Bool.True;\n    moved = pass a;\n    mark = tag v;",
+        r"p = &{ left = pass a; right = b; };
+    take = \ (_ : Nat) -> H = pass p.left;
+    mark = tag p.right;
+    moved = take 0;",
+    );
+    assert_ne!(keep, KEEP);
+    pair(CHOOSE, &keep).unwrap();
+    let err = pair(CHOOSE, &keep.replace("tag p.right", "tag p.left")).unwrap_err();
+    assert!(err.message.contains("moved handle"), "{err}");
+}
+
+#[test]
+fn opening_a_record_selects_from_the_original_places() {
+    for body in [
+        "p = &{ left = h; n = 7; }; &{ left = x; } = p; a = p.n; x",
+        "p = &{ left = h; n = 7; }; &{ ... } = p; a = n; left",
+        "p : &@{} { left : H; n : N; } = &{ left = h; n = 7; }; &{ ... } = p; a = n; left",
+        "p = &{ @{ .std.core.NatSym 7 } = h; }; &{ @{ .std.core.NatSym 7 } = owner; } = p; owner",
+        "p = &{ left = h; n = 7; }; &{ left = _; n; } = p; p.left",
+        "p = &{ left = h; n = 7; }; &{ n; n = b; } = p; p.left",
+        r#"p = &{ left = h; n = 7; }; &{ n = x; @{ .std.core.TextSym "left" } = y; } = p; y"#,
+        "p = &{ inner = &{ left = h; n = 7; }; }; x = { &{ left; } = p.inner; left }; n = p.inner.n; x",
+        "p = &{ left = h; }; &{ left = x; } = { q = p; q }; x",
+        "&{ n; a; } = &{ a = h; n = 1; }; a",
+        "&{ a; n; } = &{ a = h; n = 1; }; a",
+        "p = &{ left = h; }; x = p.left; &{ left = _; } = p; x",
+        "p = &{ left = h; }; q = p; &{ left = _; } = p; q.left",
+        "p = &{ left = h; }; s = tag p.left; p.left",
+        "p = &{ left = h; }; &{ left; } = p; r = &{ left = 1; }; left",
+        "p = &{ left = h; n = 0; }; &{ ... } = p; r = &{ left = left; y = n; }; r.left",
+        "p = &{ left = h; }; ^ 0 { Zero => { &{ left; } = p; left }; S(_) => p.left; }",
+        r"p = &{ f = \ (_ : T) -> H = h; }; &{ ... } = p; f 0",
+        r"p = &{ left = h; n = 7; }; f = \ (_ : U) -> H = { &{ left; } = p; pass left }; x = p.n; f u",
+    ] {
+        transfer(body).unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    for body in [
+        "p = &{ left = h; }; &{ left = x; left = y; } = p; x",
+        "p = &{ left = h; }; &{ ... } = p; p.left",
+        "p = &{ left = h; }; &{ left; } = p; s = tag left; p.left",
+        "p = &{ left = h; n = 7; }; x = p.left; &{ ... } = p; x",
+        "p = &{ left = h; }; &{ left = x; } = p; q = p; x",
+        "p = &{ left = h; n = 0; }; &{ left; } = p; x = left; left",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("moved"), "{body}: {err}");
+    }
+    for body in [
+        "&{ n; } = &{ left = h; n = 7; }; h",
+        "&{ left = _; } = &{ left = h; }; h",
+        "p = &{ handle = h; }; &{ handle = _; } = { q = p; q }; p.handle",
+    ] {
+        let err = transfer(body).unwrap_err();
+        assert!(err.message.contains("cleanup"), "{body}: {err}");
+    }
 }

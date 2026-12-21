@@ -517,6 +517,9 @@ impl<'a> Checker<'a> {
                 let obj = self.term(base, env, None, d)?;
                 let name = self.key(key, env, d)?;
                 let item = self.field(obj, &name).map_err(|err| err.at(&key.span))?;
+                if let Some(trace) = &env.usage {
+                    trace.label(key, &name);
+                }
                 self.local_at(env, item, expected)
             }
             Form::Block(..) => self.block(e, env, expected, d),
@@ -630,6 +633,9 @@ impl<'a> Checker<'a> {
         if !seen.insert(name.clone()) {
             return Err(Diagnostic::new(key.span.clone(), "duplicate record key"));
         }
+        if let Some(trace) = &scope.usage {
+            trace.label(key, &name);
+        }
         Ok(name)
     }
 
@@ -671,7 +677,7 @@ impl<'a> Checker<'a> {
             for (key, expr) in fields {
                 let name = self.field_key(key, &mut scope, d, &mut seen)?;
                 let item = self.term(expr, &mut scope, None, d)?;
-                bind_field(&mut scope, &name, item);
+                bind_initializer(&mut scope, &name, item, expr);
                 values.push((name, item));
             }
             return self.record(values);
@@ -742,7 +748,7 @@ impl<'a> Checker<'a> {
                         }
                         unavailable.remove(&field.var);
                         known.insert(field.var, item.value);
-                        bind_field(&mut partial, &name, item);
+                        bind_initializer(&mut partial, &name, item, expr);
                         checked.insert(field.var, item);
                         continue;
                     }
@@ -763,7 +769,7 @@ impl<'a> Checker<'a> {
                 // until its declared type has also been checked.
                 match self.term(expr, &mut partial, None, d) {
                     Ok(item) if self.kernel.is_symbol_type(item.ty) => {
-                        bind_field(&mut partial, &name, item);
+                        bind_initializer(&mut partial, &name, item, expr);
                         checked.insert(field.var, item);
                         blocked = true;
                         continue;
@@ -789,6 +795,13 @@ impl<'a> Checker<'a> {
             ty,
         })
     }
+}
+
+fn bind_initializer(scope: &mut Env, key: &Symbol, item: Item, expr: &Expr) {
+    if let Some(trace) = &mut scope.usage {
+        trace.initializer(key, expr);
+    }
+    bind_field(scope, key, item);
 }
 
 fn bind_field(scope: &mut Env, key: &Symbol, item: Item) {
