@@ -67,6 +67,15 @@ sed 's/pack a b/pack b a/' "$forward" > "$work/swapped"
 reject 'promised ownership' check "$kernel" --unit "handles=$handles" \
     --unit "pairs=$pairs" < "$work/swapped"
 
+access=$examples/exclusive-borrow.sigmal
+reborrow=$examples/reborrow-handle.sigmal
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "access=$access" --unit "forward=$reborrow" < "$work/owned" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/read first/read (tag view)/' "$reborrow" > "$work/suspended"
+reject 'exclusive borrow is suspended' check "$kernel" --unit "handles=$handles" \
+    --unit "access=$access" < "$work/suspended"
+
 choose=$examples/view-chooser.sigmal
 keep=$examples/keep-handle.sigmal
 printf '%s\n' '.handles.tag (.keep (&{ number = 42; }) (&{ number = 3; }))' > "$work/pair"

@@ -68,6 +68,8 @@ A caller with unknown offsets can derive the proof for two smaller ranges from a
 
 A reborrow derives access from an existing borrow. Its range must fit within the parent's grant, and its access cannot exceed the parent's. A shared borrow can lend shared access. An exclusive borrow can lend shared or exclusive access, subject to the same conflict checks as any other borrow. The parent cannot end while the child or any pending access through it still needs the storage.
 
+The [compiler example](running-compiler.md#borrowing-a-handle-exclusively) reborrows a whole handle through a partial application. The Rust prototype checks whole arguments. The range rules below also let a parent use disjoint bytes.
+
 For example, an exclusive borrow covering bytes `[0,4)` can lend shared access to `[1,3)`. While the child is live, a write to byte 2 through the parent conflicts with that shared access. A write to byte 3 can proceed when the interface can establish its disjoint one-byte range. A child requesting `[2,5)` fails the range check. After the shared child and all its pending accesses end, the owner of the parent can again borrow byte 2 exclusively. Moving the child into a closure or returning it across a compile-unit boundary preserves its range and lifetime.
 
 A child cannot be longer than its parent. The [proof of `lengthFits`](../examples/ByteRanges.agda) removes one byte from the end of each range until the child is empty. If the parent ran out first, the child’s first byte would have to fit inside an empty range. This argument works with both offsets unknown.

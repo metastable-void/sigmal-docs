@@ -1,0 +1,26 @@
+&{ Contract; Use; Access; Extent; Until; Outcome; Loan; Entries; } = .std.ownership;
+&{ List; Nat; Option; } = .std.core;
+&{ H; tag; } = .handles;
+Tag = .machine.U32;
+
+exclusive = Use.Borrow Access.Exclusive Extent.Whole;
+done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+held : Outcome = &{
+    retains = List.Cons Loan
+        &{ from = 0; access = Access.Exclusive; until = Until.Release;
+           narrowed = Option.None Extent; }
+        (List.Nil Loan);
+    keeps = List.Nil Nat;
+};
+
+lend = \ (h : H) -> H = h;
+_ (Contract 0 (H -> H) lend) =
+    Contract.Publish 0 (H -> H) lend (List.Cons Use exclusive (List.Nil Use))
+        held done Entries.NoCallbacks;
+
+sample = \ (h : H) (_ : Tag) -> Tag = tag h;
+_ (Contract 0 (H -> Tag -> Tag) sample) =
+    Contract.Publish 0 (H -> Tag -> Tag) sample
+        (List.Cons Use exclusive (List.Cons Use Use.Copy (List.Nil Use)))
+        done done Entries.NoCallbacks;
+&{ lend = lend; sample = sample; }
