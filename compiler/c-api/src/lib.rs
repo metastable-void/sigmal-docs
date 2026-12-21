@@ -155,13 +155,16 @@ fn scalar(tag: u8) -> Result<Scalar, Failure> {
     }
 }
 
-unsafe fn signature_types(signature: Bytes) -> Result<(Vec<Scalar>, Scalar), Failure> {
+unsafe fn signature_tags<'a>(signature: Bytes) -> Result<&'a [u8], Failure> {
     if !(1..=65).contains(&signature.len) {
         return Err(invalid(
             "expected at most 64 scalar parameters and one result",
         ));
     }
-    let tags = unsafe { read(signature) }.map_err(invalid)?;
+    unsafe { read(signature) }.map_err(invalid)
+}
+
+fn signature_types(tags: &[u8]) -> Result<(Vec<Scalar>, Scalar), Failure> {
     let (result, args) = tags
         .split_last()
         .ok_or_else(|| invalid("missing scalar result"))?;
@@ -173,11 +176,8 @@ unsafe fn signature_types(signature: Bytes) -> Result<(Vec<Scalar>, Scalar), Fai
     Ok((params, scalar(*result)?))
 }
 
-unsafe fn scalar_binding<'a>(
-    name: &'a str,
-    signature: Bytes,
-) -> Result<sigmal::BoundExport<'a>, Failure> {
-    let (params, result) = unsafe { signature_types(signature)? };
+fn scalar_binding<'a>(name: &'a str, tags: &[u8]) -> Result<sigmal::BoundExport<'a>, Failure> {
+    let (params, result) = signature_types(tags)?;
     sigmal::Export::new(name, params.len())
         .with_scalars(&params, result)
         .map_err(diag)
@@ -410,6 +410,7 @@ unsafe fn run(
     if checking && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
+    let ir_target = matches!(target, 0 | 1);
     let target = if target == 0 {
         sigmal::Target::Wasm32
     } else {
@@ -465,9 +466,26 @@ unsafe fn run(
                     let mut exports = Vec::new();
                     for field in fields {
                         let name = unsafe { text(field.name)? };
-                        exports.push(unsafe { scalar_binding(name, field.signature)? });
+                        let tags = unsafe { signature_tags(field.signature)? };
+                        const BYTES: u8 = 12;
+                        exports.push(if let [BYTES, rest @ ..] = tags {
+                            if operation == 1 && !ir_target {
+                                return Err(invalid("byte fold IR requires a target"));
+                            }
+                            if !(1..=63).contains(&rest.len()) || rest.iter().any(|&tag| tag != 0) {
+                                return Err(invalid(
+                                    "expected Bytes, up to 62 words and a U32 result",
+                                ));
+                            }
+                            sigmal::FieldExport::ByteFold {
+                                name,
+                                words: rest.len() - 1,
+                            }
+                        } else {
+                            sigmal::FieldExport::Scalar(scalar_binding(name, tags)?)
+                        });
                     }
-                    record = Some(sigmal::RecordExports::new(exports).map_err(diag)?);
+                    record = Some(sigmal::RecordExports::from_fields(exports).map_err(diag)?);
                 }
                 None
             }
@@ -477,12 +495,14 @@ unsafe fn run(
                         "expected one scalar type per argument and a result",
                     ));
                 }
-                let mut bound = unsafe { scalar_binding(binding.name, signature)? };
+                let mut bound =
+                    scalar_binding(binding.name, unsafe { signature_tags(signature)? })?;
                 for field in unsafe { table(ptr, n)? } {
                     let name = unsafe { text(field.name)? };
                     bound = match field.kind {
                         5 | 6 => {
-                            let (params, result) = unsafe { signature_types(field.signature)? };
+                            let (params, result) =
+                                signature_types(unsafe { signature_tags(field.signature)? })?;
                             if field.kind == 5 {
                                 bound.with_call(name, &params, result)
                             } else {
@@ -509,7 +529,9 @@ unsafe fn run(
                         "expected one scalar type per argument and a result",
                     ));
                 }
-                Some(unsafe { scalar_binding(binding.name, Bytes { ptr, len: n })? })
+                Some(scalar_binding(binding.name, unsafe {
+                    signature_tags(Bytes { ptr, len: n })?
+                })?)
             }
             Some((Bindings::Words(ptr), n)) => {
                 let mut operations = Vec::new();
@@ -643,7 +665,7 @@ unsafe fn run(
     if let Some(record) = record {
         return match operation {
             1 => record
-                .llvm_ir(&checked)
+                .llvm_ir_for(&checked, target)
                 .map(String::into_bytes)
                 .map(Artifact::from)
                 .map_err(diag),

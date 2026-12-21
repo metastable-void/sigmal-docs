@@ -1,0 +1,7 @@
+&{ Bytes; M; U8; U32; foldBytes; widen; wrapAdd; } = .machine;
+step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+&{
+    update = \ (input : Bytes) (seed : U32) -> M U32 = foldBytes step seed input;
+    sum = \ (input : Bytes) -> M U32 = update input 0;
+    combine = wrapAdd;
+}

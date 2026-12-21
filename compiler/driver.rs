@@ -6,8 +6,8 @@ extern crate alloc;
 use self::alloc::{boxed::Box, vec::Vec};
 use core::error::Error;
 use sigmal::{
-    BoundExport, Checked, Diagnostic, Export, Operation, ProviderResult, RecordExports, Scalar,
-    Startup, Target,
+    BoundExport, Checked, Diagnostic, Export, FieldExport, Operation, ProviderResult,
+    RecordExports, Scalar, Startup, Target,
 };
 
 pub fn digest(text: &str) -> Result<[u8; 32], &'static str> {
@@ -150,15 +150,29 @@ fn bind<'a>(
     Ok(export.with_operation(key, operation)?)
 }
 
-fn record_field(spec: &str) -> Result<BoundExport<'_>, Box<dyn Error>> {
+fn fold_words(spec: &str) -> Result<Option<usize>, &'static str> {
+    if spec == "bytes" {
+        return Ok(Some(0));
+    }
+    spec.strip_prefix("bytes/")
+        .map(|n| digits(n, "invalid byte fold arity"))
+        .transpose()
+}
+
+fn record_field(spec: &str) -> Result<FieldExport<'_>, Box<dyn Error>> {
     let (name, sig) = spec
         .split_once('=')
         .ok_or("expected NAME=ARITY or NAME=SIGNATURE")?;
-    if let Some((parameters, result)) = sig.split_once("->") {
-        typed_export(name, parameters, result)
-    } else {
-        Ok(Export::new(name, digits(sig, "invalid export arity")?).with_calls(&[])?)
+    if let Some(words) = fold_words(sig)? {
+        return Ok(FieldExport::ByteFold { name, words });
     }
+    Ok(FieldExport::Scalar(
+        if let Some((parameters, result)) = sig.split_once("->") {
+            typed_export(name, parameters, result)?
+        } else {
+            Export::new(name, digits(sig, "invalid export arity")?).with_calls(&[])?
+        },
+    ))
 }
 
 impl<'a> Build<'a> {
@@ -199,19 +213,26 @@ impl<'a> Build<'a> {
         let mut operations = Vec::new();
         let mut fields = Vec::new();
         if name == "--export" {
-            if (has_objects && !executable) || matches!(format, Format::SliceIr(_)) {
-                return Err("record exports require scalar IR, object or link output without additional objects".into());
+            if has_objects && !executable {
+                return Err(
+                    "only x86_64-exe accepts additional objects with record exports".into(),
+                );
             }
             fields.push(record_field(spec)?);
         }
-        let slice = spec == "bytes" || spec.starts_with("bytes/");
+        let slice = fold_words(spec)?;
         let signature = spec.split_once("->");
-        if has_objects && !executable && (slice || !matches!(format, Format::Link(_))) {
+        if has_objects && !executable && (slice.is_some() || !matches!(format, Format::Link(_))) {
             return Err(usage.into());
         }
         for &(option, value) in options {
             if option == "--startup" {
-                if startup.is_some() || !executable || has_objects || slice || !fields.is_empty() {
+                if startup.is_some()
+                    || !executable
+                    || has_objects
+                    || slice.is_some()
+                    || !fields.is_empty()
+                {
                     return Err(
                         "use one --startup on an x86_64-exe function without --object".into(),
                     );
@@ -229,10 +250,10 @@ impl<'a> Build<'a> {
                 limit = Some(digits(value, "invalid link size limit")?);
             } else if !fields.is_empty() {
                 if option != "--export" {
-                    return Err("record exports require pure scalar signatures".into());
+                    return Err("record exports cannot import operations".into());
                 }
                 fields.push(record_field(value)?);
-            } else if slice {
+            } else if slice.is_some() {
                 return Err(usage.into());
             } else if option == "--import-u32" {
                 if signature.is_some() {
@@ -248,16 +269,17 @@ impl<'a> Build<'a> {
         if executable && startup.is_none() && !has_objects {
             return Err("x86_64-exe requires --startup or an object defining _start".into());
         }
+        if matches!(format, Format::Ir)
+            && (slice.is_some()
+                || fields
+                    .iter()
+                    .any(|f| matches!(f, FieldExport::ByteFold { .. })))
+        {
+            return Err("a byte fold needs a target-specific IR format".into());
+        }
         let binding = if !fields.is_empty() {
-            Binding::Record(RecordExports::new(fields)?)
-        } else if slice {
-            if matches!(format, Format::Ir) {
-                return Err("a byte fold needs a target-specific IR format".into());
-            }
-            let n = digits(
-                spec.strip_prefix("bytes/").unwrap_or("0"),
-                "invalid byte fold arity",
-            )?;
+            Binding::Record(RecordExports::from_fields(fields)?)
+        } else if let Some(n) = slice {
             let export = Export::new(name, n);
             export.validate_byte_fold()?;
             Binding::Slice(export)
@@ -314,6 +336,9 @@ impl<'a> Build<'a> {
                 return Ok(fields.llvm_ir(unit)?.into_bytes());
             }
             (Format::Ir, Function(f), Some(unit)) => return Ok(f.llvm_ir(unit)?.into_bytes()),
+            (Format::SliceIr(t), Record(fields), Some(unit)) => {
+                return Ok(fields.llvm_ir_for(unit, t)?.into_bytes());
+            }
             (Format::SliceIr(t), Slice(f), Some(unit)) => {
                 return Ok(f.byte_fold_ir(unit, t)?.into_bytes());
             }

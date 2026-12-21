@@ -3,7 +3,7 @@
 //! request on its own control-flow path.
 use super::*;
 use crate::{
-    Binding, BoundExport,
+    Binding, BoundExport, FieldExport,
     kernel::{Field, TYPE, UNIT, UNIT_TYPE},
 };
 
@@ -29,17 +29,32 @@ pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
     function(&mut unit.kernel.clone(), unit.result, bound)
 }
 
-pub(crate) fn record_ir(unit: &Checked, entries: &[BoundExport<'_>]) -> Result<String> {
+pub(crate) fn record_ir(
+    unit: &Checked,
+    entries: &[FieldExport<'_>],
+    target: Option<Target>,
+) -> Result<String> {
     let mut k = unit.kernel.clone();
     let (obj, row) = crate::check::export_record(&mut k, unit.result)?;
     let mut module = String::new();
+    let mut folds = Vec::new();
     for entry in entries {
-        let name = entry.export.name;
+        let name = entry.name();
         let field = name.into();
         let mut lower = || -> Result<String> {
             let ty = k.field_type(&row, obj, &field, 0)?;
             let value = k.project(obj, &field)?;
-            function(&mut k, Item { value, ty }, entry)
+            let item = Item { value, ty };
+            match entry {
+                FieldExport::Scalar(bound) => function(&mut k, item, bound),
+                FieldExport::ByteFold { words, .. } => {
+                    let target = target.ok_or_else(|| {
+                        Diagnostic::unsupported("a byte fold needs a target-specific IR format")
+                    })?;
+                    folds.push(name);
+                    fold_function(&mut k, item, name, *words, target)
+                }
+            }
         };
         let ir = lower().map_err(|e| Diagnostic {
             message: format!("export {name}: {}", e.message),
@@ -51,6 +66,9 @@ pub(crate) fn record_ir(unit: &Checked, entries: &[BoundExport<'_>]) -> Result<S
             ..e
         })?;
         module.push_str(&ir);
+    }
+    if target == Some(Target::Wasm32) {
+        mark_folds(&mut module, &folds);
     }
     Ok(module)
 }

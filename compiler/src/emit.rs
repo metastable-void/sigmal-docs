@@ -531,12 +531,38 @@ fn instruction(op: WordOp) -> &'static str {
 
 // Each path runs one borrowed read action. The checker never dereferences a pointer.
 pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
-    let mut k = unit.kernel.clone();
+    let mut ir = fold_function(&mut unit.kernel.clone(), unit.result, name, arity, target)?;
+    if target == Target::Wasm32 {
+        mark_folds(&mut ir, &[name]);
+    }
+    Ok(ir)
+}
+
+// LLVM concatenates custom sections with the same name. Emit one list per
+// object, keeping the original spelling for a single fold.
+fn mark_folds(ir: &mut String, names: &[&str]) {
+    if !names.is_empty() {
+        let names = names.join(",");
+        writeln!(
+            ir,
+            "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.byte_fold\", !\"{names}\"}}"
+        )
+        .unwrap();
+    }
+}
+
+fn fold_function(
+    k: &mut Kernel,
+    item: Item,
+    name: &str,
+    arity: usize,
+    target: Target,
+) -> Result<String> {
     let Node::Pi {
         domain: BYTES,
         var,
         result,
-    } = *k.get(unit.result.ty)
+    } = *k.get(item.ty)
     else {
         return Err(Diagnostic::unsupported(
             "the first byte fold parameter must be Bytes",
@@ -545,12 +571,11 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
     let input = k.put(Node::Var)?;
     let applied = Item {
         ty: k.replace(result, var, input, 0)?,
-        value: k.apply(unit.result.value, input, 0)?,
+        value: k.apply(item.value, input, 0)?,
     };
     let parameters = core::iter::repeat_n(Scalar::U32, arity);
-    let (names, words) = scalar_inputs(&mut k, parameters.clone())?;
-    let Item { ty, value: action } =
-        apply_scalars(&mut k, applied, words.into_iter().zip(parameters))?;
+    let (names, words) = scalar_inputs(k, parameters.clone())?;
+    let Item { ty, value: action } = apply_scalars(k, applied, words.into_iter().zip(parameters))?;
     if !matches!(k.get(ty), Node::App(MEMORY, U32)) {
         return Err(Diagnostic::unsupported(
             "expected M U32 after the slice and requested words",
@@ -564,21 +589,13 @@ pub fn byte_fold_ir(unit: &Checked, name: &str, arity: usize, target: Target) ->
     let mut ir = format!("define i32 @{name}(ptr %data, {size} %len{params}) {{\n");
     let mut body = Body::new(&mut ir, names);
     body.emit(
-        &mut k,
+        k,
         action,
         Exit::Slice { input, target },
         &BTreeMap::new(),
         false,
     )?;
     ir.push_str("}\n");
-    if target == Target::Wasm32 {
-        // A saved link must keep the exchange buffer clear of the stack.
-        writeln!(
-            ir,
-            "!wasm.custom_sections = !{{!0}}\n!0 = !{{!\"sigmal.byte_fold\", !\"{name}\"}}"
-        )
-        .unwrap();
-    }
     Ok(ir)
 }
 

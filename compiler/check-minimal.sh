@@ -250,5 +250,9 @@ for format in wasm32 x86_64; do
         --unit checksumInputs=book/src/examples/checksum-inputs.sigmal \
         < book/src/examples/checksum.sigmal > "$image.ll"
     grep -Fq "define i32 @sum(ptr %data, $width %len)" "$image.ll"
+    sh compiler/run-guest.sh "$format-ir" --export sum=bytes --export update=bytes/1 --export combine=2 \
+        < book/src/examples/checksum-exports.sigmal > "$image.ll"
+    test "$(grep -c '^define ' "$image.ll")" -eq 3
+    grep -Fq "define i32 @update(ptr %data, $width %len, i32 %arg0)" "$image.ll"
 done
 echo 'Typed exports, callbacks and both slice lengths compiled in 16 MiB.'

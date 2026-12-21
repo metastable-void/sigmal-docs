@@ -749,21 +749,50 @@ fn validate_exports<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
     Ok(())
 }
 
-/// An ordered selection of pure scalar functions from a single record.
+/// One selected field. A byte fold takes a borrowed slice followed by
+/// `words` U32 arguments, and returns a U32.
+#[derive(Debug)]
+pub enum FieldExport<'a> {
+    Scalar(BoundExport<'a>),
+    ByteFold { name: &'a str, words: usize },
+}
+
+impl<'a> FieldExport<'a> {
+    fn name(&self) -> &'a str {
+        match self {
+            Self::Scalar(entry) => entry.export.name,
+            Self::ByteFold { name, .. } => name,
+        }
+    }
+}
+
+/// An ordered selection of functions from a single record.
 /// Each export name is also its text field key. All signatures are explicit.
 #[derive(Debug)]
 pub struct RecordExports<'a> {
-    entries: Vec<BoundExport<'a>>,
+    entries: Vec<FieldExport<'a>>,
 }
 
 impl<'a> RecordExports<'a> {
     pub fn new(entries: Vec<BoundExport<'a>>) -> Result<Self> {
-        validate_exports(entries.iter().map(|entry| entry.export.name))?;
+        Self::from_fields(entries.into_iter().map(FieldExport::Scalar).collect())
+    }
+
+    pub fn from_fields(entries: Vec<FieldExport<'a>>) -> Result<Self> {
+        validate_exports(entries.iter().map(FieldExport::name))?;
         for entry in &entries {
-            if entry.export.import_u32.is_some() || !entry.imports.is_empty() {
-                return Err(Diagnostic::unsupported(
-                    "record exports require pure scalar signatures",
-                ));
+            match entry {
+                FieldExport::Scalar(s)
+                    if s.export.import_u32.is_some() || !s.imports.is_empty() =>
+                {
+                    return Err(Diagnostic::unsupported(
+                        "record fields cannot import operations",
+                    ));
+                }
+                FieldExport::Scalar(_) => {}
+                FieldExport::ByteFold { name, words } => {
+                    Export::new(name, *words).validate_byte_fold()?
+                }
             }
         }
         Ok(Self { entries })
@@ -772,13 +801,18 @@ impl<'a> RecordExports<'a> {
     /// Lower every selected field in the same checked arena. An error in
     /// any field prevents publication of the whole module.
     pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
-        emit::record_ir(unit, &self.entries)
+        emit::record_ir(unit, &self.entries, None)
+    }
+
+    /// Use the target's pointer width for each borrowed slice length.
+    pub fn llvm_ir_for(&self, unit: &Checked, target: Target) -> Result<String> {
+        emit::record_ir(unit, &self.entries, Some(target))
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn object(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
+        backend::object(&self.llvm_ir_for(unit, target)?, target).map_err(backend_error)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

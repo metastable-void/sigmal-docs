@@ -6,6 +6,7 @@
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringMap.h>
+#include <llvm/ADT/StringSet.h>
 #include <llvm/ADT/Twine.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/BinaryFormat/ELF.h>
@@ -17,6 +18,7 @@
 #include <llvm/Object/ELF.h>
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
+#include <llvm/Object/Wasm.h>
 #include <llvm/Support/FileOutputBuffer.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
@@ -324,6 +326,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   llvm::StringMap<bool> found;
   for (const auto &entry : entries)
     found.try_emplace(llvm::StringRef(entry.data, entry.size), false);
+  llvm::StringSet<> folds;
   // Only a selected entry can request a host-visible table or exchange buffer.
   if (wasm) {
     for (const auto &section : obj.sections()) {
@@ -335,12 +338,17 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
       auto key = section.getContents();
       if (!key)
         return key.takeError();
-      if (!found.contains(*key))
+      if (*kind == "sigmal.callbacks") {
+        requirements.callbacks |= found.contains(*key);
         continue;
-      if (*kind == "sigmal.callbacks")
-        requirements.callbacks = true;
-      else
-        requirements.byteFold = true;
+      }
+      llvm::SmallVector<llvm::StringRef, 4> names;
+      key->split(names, ',');
+      for (auto n : names) {
+        if (n.empty() || !folds.insert(n).second)
+          return llvm::createStringError("invalid Wasm byte fold list");
+        requirements.byteFold |= found.contains(n);
+      }
     }
   }
   for (const auto &candidate : obj.symbols()) {
@@ -348,7 +356,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     if (!symbol)
       return symbol.takeError();
     auto selected = found.find(*symbol);
-    if (selected == found.end())
+    if (selected == found.end() && !folds.contains(*symbol))
       continue;
     auto flags = candidate.getFlags();
     if (!flags)
@@ -359,9 +367,18 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     using Symbol = llvm::object::SymbolRef;
     const auto required = wasm ? Symbol::SF_Global : Symbol::SF_Exported;
     if (*type == Symbol::ST_Function && (*flags & required) &&
-        !(*flags & Symbol::SF_Undefined))
-      selected->second = true;
+        !(*flags & Symbol::SF_Undefined)) {
+      folds.erase(*symbol);
+      if (selected != found.end())
+        selected->second = true;
+    }
   }
+  if (!folds.empty())
+    return llvm::createStringError("Wasm byte fold marker names an undefined function");
+  // The upper half of the page belongs to the caller. Only the stack may
+  // need storage in the linked module.
+  if (requirements.byteFold && !llvm::cast<llvm::object::WasmObjectFile>(obj).dataSegments().empty())
+    return llvm::createStringError("a Wasm byte fold cannot share memory with static data");
   for (const auto &entry : entries) {
     llvm::StringRef name(entry.data, entry.size);
     if (!found.lookup(name))
@@ -486,10 +503,10 @@ extern "C" bool sigmal_link_objects(bool wasm, bool executable,
       args.push_back(arg.c_str());
     if (requirements.callbacks)
       args.append({"--export-table", "--growable-table"});
-    if (requirements.byteFold && (count != 1 || symbolCount != 1 || requirements.callbacks))
-      return dest.error("a Wasm byte fold requires one self-contained export");
+    if (requirements.byteFold && (count != 1 || requirements.callbacks))
+      return dest.error("a Wasm byte fold requires one self-contained object");
     if (requirements.byteFold)
-      args.append({"--export-memory", "-z", "stack-size=16384", "--initial-memory=65536",
+      args.append({"--export-memory", "--stack-first", "-z", "stack-size=16384", "--initial-memory=65536",
                    "--max-memory=65536"});
   } else if (executable) {
     args.append({"-static", "--entry=_start", "--no-dynamic-linker", "--no-undefined",

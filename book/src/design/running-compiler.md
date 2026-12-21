@@ -2102,9 +2102,9 @@ A library can offer addition and subtraction in the same binary. Return a record
 {{#include ../examples/arithmetic-exports.sigmal}}
 ```
 
-The prototype accepts repeated `--export NAME=ARITY` arguments. Put the first one immediately after the output format. Each name selects a text field and supplies its public function name. Use up to 255 ASCII letters, digits or underscores, starting with a letter. The adapter reserves `main` and `memory`. To rename a field for the ABI, return a record such as `&{ signed_byte = .report.signed; }`.
+The prototype accepts repeated `--export NAME=SPEC` arguments. Put the first one immediately after the output format. Each name selects a text field and supplies its public function name. Use up to 255 ASCII letters, digits or underscores, starting with a letter. The adapter reserves `main` and `memory`. To rename a field for the ABI, return a record such as `&{ signed_byte = .report.signed; }`.
 
-The short form uses `U32` for every argument and the result. Use a [scalar signature](#passing-a-floating-point-value-across-a-call) for other types.
+An arity such as `2` uses `U32` for every argument and the result. Use a [scalar signature](#passing-a-floating-point-value-across-a-call) for other types.
 
 ```sh
 src=book/src/examples/arithmetic-exports.sigmal
@@ -2123,11 +2123,32 @@ wasm-interp arithmetic.wasm -r add -a i32:40 -a i32:2
 wasm-interp arithmetic.wasm -r answer
 ```
 
-Both calls return `42`. Use `wasm32-object` or `x86_64-object` to stop after emitting the relocatable object. Record exports currently take pure scalar signatures. Use the single-function adapter for byte folds, operation bindings or calls to a separate object.
+Both calls return `42`. Use `wasm32-object` or `x86_64-object` to stop after emitting the relocatable object. Use the single-function adapter for operation bindings or calls to a separate object.
+
+### Exporting checksums together
+
+A caller can checksum a whole buffer with `sum` or pass the previous result to `update` as a seed. Both functions take a [borrowed slice](#folding-a-borrowed-byte-slice). The scalar function `combine` adds two partial sums modulo 2³².
+
+```sigmal
+{{#include ../examples/checksum-exports.sigmal}}
+```
+
+Use `bytes` for the slice alone and `bytes/1` for the slice followed by one `U32`. Each fold can take up to 62 words after the slice. For IR, choose the target so the compiler can set the width of the byte count.
+
+```sh
+src=book/src/examples/checksum-exports.sigmal
+set -- --export sum=bytes --export update=bytes/1 --export combine=2
+target/release/sigmalc wasm32-ir "$@" < "$src"
+target/release/sigmalc wasm32 "$@" < "$src" > checksums.wasm
+target/release/sigmalc x86_64 "$@" < "$src" > libchecksums.so
+wasm-interp checksums.wasm -r update -a i32:65536 -a i32:0 -a i32:42
+```
+
+The empty slice at the end of Wasm memory leaves the seed at `42`. In the [Rust kernel](#supplying-source-at-boot), pass the same arguments to `sh compiler/run-guest.sh`. The small kernel can emit `wasm32-ir` and `x86_64-ir`. The kernel with LLVM and LLD can also produce the two linked images.
 
 ### Selecting fields from Rust and C
 
-For a Rust caller, `source` holds the example above. The request below selects only `add` and `echo`. The fields can also belong to a nominal record. The compiler uses the same projections as Sigmal source, including substitution of earlier fields into dependent field types.
+For a Rust caller, `source` holds the [arithmetic record](../examples/arithmetic-exports.sigmal). The request below selects only `add` and `echo`. The fields can also belong to a nominal record. The compiler uses the same projections as Sigmal source, including substitution of earlier fields into dependent field types.
 
 ```rust,ignore
 use sigmal::{Compiler, Export, RecordExports, Scalar, Target};
@@ -2140,9 +2161,11 @@ let exports = RecordExports::new(vec![
 let image = exports.link(&unit, Target::Wasm32)?;
 ```
 
+For the [checksum record](#exporting-checksums-together), pass `sigmal::FieldExport` values to `RecordExports::from_fields`. Use `FieldExport::ByteFold { name: "update", words: 1 }` for the seeded fold and `FieldExport::Scalar` for a scalar binding. Call `exports.llvm_ir_for(&unit, target)` to emit IR. The target-independent `llvm_ir` method accepts only scalar fields.
+
 Use `LinkOptions::link_record` to keep the [owned artifact](#keeping-or-borrowing-an-artifact) or limit its size. To relink saved objects, pass the names to `LinkOptions::link_object_exports`. The first object must define every requested function. A later object that defines a missing entry cannot fill that position. These name checks apply to trusted objects and cannot establish the original Sigmal types. On ELF, a saved object may expose other visible symbols too. Select the fields when generating the object to control which functions it contains.
 
-In C, pass an array of `sigmal_field_export` to `sigmal_build_exports_into`. Each entry contains two byte ranges, the name and the signature. The last signature byte gives the result type. For `echo` both bytes are `SIGMAL_I8`. Leave the request’s single name, arity, import and object list empty. The call uses the same [source resolver](#reading-source-on-demand) and [delivery options](#keeping-or-borrowing-an-artifact) as `sigmal_build_into`. For `SIGMAL_LINK_OBJECTS`, supply trusted objects, empty signatures and a null source resolver.
+In C, pass an array of `sigmal_field_export` to `sigmal_build_exports_into`. Each entry contains two byte ranges, the name and the signature. The last signature byte gives the result type. For `echo` both bytes are `SIGMAL_I8`. For `update` use `{ SIGMAL_BYTES, SIGMAL_U32, SIGMAL_U32 }`. The first tag represents both the pointer and the length. A fold requires a target even for `SIGMAL_IR`. Leave the request’s single name, arity and import empty. Only a custom executable link takes extra objects when compiling a record. The call uses the same [source resolver](#reading-source-on-demand) and [delivery options](#keeping-or-borrowing-an-artifact) as `sigmal_build_into`. For `SIGMAL_LINK_OBJECTS`, supply trusted objects, empty signatures and a null source resolver.
 
 ## Linking a separately compiled function
 
@@ -3316,9 +3339,11 @@ The generated loop tests the unsigned index before each read. It visits bytes in
 | Object | `wasm32-object` or `x86_64-object` | `byte_fold_object` | `SIGMAL_BYTES_OBJECT` |
 | Linked image | `wasm32` or `x86_64` | `link_byte_fold` | `SIGMAL_BYTES_LINK` |
 
-All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For this checksum, pass the target and set `arity` to zero in C. Leave `import_u32` and the object list empty. The compiler records the export name in the Wasm object’s `sigmal.byte_fold` custom section. When you [relink the saved object](#relinking-a-saved-entry), the linker sees that name and applies the same one-page limit and 16 KiB stack as a direct build. The object must supply the sole selected export and be the only input. A fold in a dependency cannot set the entry’s memory layout.
+All three Rust methods take the export name and target. Even the IR depends on the target’s count width. For this checksum, pass the target and set `arity` to zero in C. Leave `import_u32` and the object list empty. The Wasm object’s `sigmal.byte_fold` custom section lists the names of the exported folds, separated by commas. A single fold still uses just its name.
 
-Rebuild older Wasm byte-fold objects that lack this section. A stripped marker leaves the linker unable to distinguish a fold from an ordinary function with the same machine signature. When using an external linker, supply the [memory layout](compilation.md#a-memory-contract-for-the-checksum-fixture) explicitly.
+When you [relink a saved object](#relinking-a-saved-entry), selecting any of those names requires the entry object to be the only input. All selected folds share the same one-page memory. The linker puts a 16 KiB stack at the start of the page. The current emitter generates functions without static data. The adapter rejects a fold object with data segments to keep the exchange buffer clear. The caller can use bytes `[32768, 65536)` for every call. Selecting only scalar fields leaves the memory layout at the linker’s defaults. A fold in a dependency cannot set the entry’s memory layout.
+
+Use the same compiler build to emit and relink Wasm byte folds. Older linkers can mistake a list of fold names for one unknown name and omit the memory limit. Rebuild older objects that lack the section. A stripped marker leaves the linker unable to distinguish a fold from an ordinary function with the same machine signature. When using an external linker, supply the [memory layout](compilation.md#a-memory-contract-for-the-checksum-fixture) explicitly.
 
 Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` to execute both outputs. The [callers](compilation.md#running-the-checksum-from-sigmal-source) check an empty range, a subslice, overflow and a second step that detects reversed input.
 
@@ -3744,7 +3769,7 @@ sh compiler/run-guest.sh ir --export add=2 --export 'echo=I8->I8' \
     < book/src/examples/arithmetic-exports.sigmal
 ```
 
-With the larger kernel, use `wasm32` or `x86_64` to link the selected functions in one image. If you supply a kernel path, put it after the first `--export NAME=ARITY` pair. The [proof commands](#checking-a-proof-across-boots) take no export bindings or object files.
+With the larger kernel, use `wasm32` or `x86_64` to link the selected functions in one image. If you supply a kernel path, put it after the first `--export NAME=SPEC` pair. The [proof commands](#checking-a-proof-across-boots) take no export bindings or object files.
 
 ### Supplying compile units at boot
 
@@ -3842,7 +3867,7 @@ The x86-64 test also boots two saved links. It reuses the caller with bias 100 a
 
 Use `wasm32`, `x86_64` or `x86_64-exe` and objects from a trusted toolchain for the selected target. An executable needs an object defining [`_start`](#linking-a-static-executable). A saved link accepts `--object` and [`--max-link-bytes`](#limiting-the-linked-image). Specify operation bindings, signatures and source units when emitting the object. Keep the ABI with the object so the eventual caller knows how to use it.
 
-In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::link_executable_objects`. In C, request `SIGMAL_LINK_OBJECTS`. The [record example](#selecting-fields-from-rust-and-c) shows how to list several names. A [Wasm byte fold](#folding-a-borrowed-byte-slice) requires a single self-contained entry.
+In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::link_executable_objects`. In C, request `SIGMAL_LINK_OBJECTS`. The [record example](#selecting-fields-from-rust-and-c) shows how to list several names. If you select any [Wasm byte folds](#folding-a-borrowed-byte-slice), supply just the entry object. It can also define scalar exports.
 
 ## Booting a Rust kernel in QEMU
 
@@ -3957,6 +3982,8 @@ test "$status" -eq 85
 
 The startup object points the Xen PVH note and the ELF entry at the same 32-bit code. It sets up long mode, calls `addTwo(40)` and writes the result to the debug exit device. QEMU returns 85 for a result of 42. The test repeats the build with the [grid example](#exchanging-fields-in-a-branded-record) and gets 42 again. With `.machine.wrapAdd 3` as the entire source, the same adapter receives 43 and QEMU returns 87. The test compares all three executable images byte for byte with the static CLI’s output.
 
+The guest can also link a freestanding Rust caller with [several Sigmal functions](#exporting-checksums-together). The test compiles `compiler/tests/guest/checksums.rs` for `x86_64-unknown-none` on the host. The compiler kernel reads that object and the PVH startup object, compiles the Sigmal record and links all three objects in memory. A fresh VM boots the result. Its Rust entry sums `[17, 42, 255]` in one call, resumes a sum after the first byte and combines the sums of the two parts. It returns `42` only if all three calculations give `314`. QEMU reports 85 again.
+
 ### Booting with musl
 
 Use the [musl toolchain](#building-the-compiler-for-musl) for the C and C++ runtimes, LLVM and LLD. Install the Rust `x86_64-unknown-linux-musl` target for the static CLI that the test uses for comparison. The kernel and the Rust compiler library still target `x86_64-unknown-none`.
@@ -4068,7 +4095,7 @@ These limits describe this implementation. The [language specification](index.md
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar, including [`Bool`](#passing-a-boolean-or-checking-a-word), even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types), including [calls that return `void`](#calling-a-writer-that-returns-void). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. Both backends support ordered input objects. |
 | Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, or an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console). |
-| Exports | One scalar function or [several selected record fields](#exporting-several-functions-together), each with up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and a scalar or `Unit` result. A separate adapter exports one [byte fold](#passing-words-to-a-byte-fold) taking `Bytes` followed by up to 62 `U32` arguments and returning `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One function or [several selected record fields](#exporting-several-functions-together). Each can take up to 64 [scalar parameters](#passing-a-floating-point-value-across-a-call) and return a scalar or `Unit`, or [fold a byte slice](#exporting-checksums-together) with up to 62 `U32` arguments and return `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.
 

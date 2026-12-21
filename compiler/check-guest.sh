@@ -430,6 +430,14 @@ else
         --unit "left=$ex/fold-left.sigmal" --unit "right=$ex/fold-right.sigmal" \
         --unit "order=$ex/reverse-fold-proof.sigmal"
 
+    check_program() {
+        status=0
+        timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
+            -nodefaults -nic none -display none -no-reboot -kernel "$work/program" \
+            -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
+        test "$status" -eq "$(($1 * 2 + 1))"
+    }
+
     # Boot the output as a kernel in its own right. Only the Sigmal function
     # changes between boots. The same startup code calls it with 40.
     "$cc" -c "$guest/program.S" -o "$work/start.o"
@@ -445,11 +453,7 @@ else
         sh compiler/run-guest.sh x86_64-exe --link-objects addTwo "$work/kernel" \
             --object "code=$work/code.o" --object "startup=$work/start.o" > "$work/relinked"
         cmp "$work/program" "$work/relinked"
-        status=0
-        timeout 15 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
-            -nodefaults -nic none -display none -no-reboot -kernel "$work/program" \
-            -device isa-debug-exit,iobase=0xf4,iosize=4 || status=$?
-        test "$status" -eq "$((answer * 2 + 1))"
+        check_program "$answer"
     done
     printf '%s\n' '.section .interp,"a",@progbits' '.asciz "/unwanted"' |
         "$cc" -c -x assembler - -o "$work/interp.o"
@@ -459,6 +463,19 @@ else
     test ! -s "$work/bad"
     grep -Fq 'static executable cannot use an interpreter' "$work/rejected"
     echo 'Booted three ELF executables built in the guest. The original and grid programs returned 42 and the control returned 43.'
+    (
+        # Link a freestanding Rust caller and three Sigmal functions in the guest.
+        "$cc" -c compiler/native/qemu-pvh.S -o "$work/pvh.o"
+        rustc --edition=2024 --target "$bare" --crate-type=lib --emit=obj -O -Cpanic=abort \
+            -Crelocation-model=static "$guest/checksums.rs" -o "$work/checksums.o"
+        set -- --export update=bytes/1 --export combine=2 --object "start=$work/pvh.o" --object "rust=$work/checksums.o"
+        sh compiler/run-guest.sh x86_64-exe --export sum=bytes "$work/kernel" "$@" \
+            < "$ex/checksum-exports.sigmal" > "$work/program"
+        "$cli" x86_64-exe --export sum=bytes "$@" < "$ex/checksum-exports.sigmal" > "$work/ref"
+        cmp "$work/program" "$work/ref"
+        check_program 42
+        echo 'Booted the Rust caller. Whole, resumed and combined checksums all returned 314.'
+    )
     check_record_exports x86_64 "$work/kernel"
     check_flags x86_64 "$work/kernel"
     grep -Fxq 'Native Boolean, byte and word flags matched Rust' "$work/log"

@@ -47,7 +47,7 @@ pub unsafe extern "C" fn sigmal_build_into(
     unsafe { build_into(request, resolver, table, None, delivery) }
 }
 
-/// Select pure scalar fields of a checked record, or relink named exports.
+/// Select scalar functions and byte folds from a checked record, or relink named exports.
 ///
 /// # Safety
 /// Follow the requirements of [`sigmal_build_into`]. The field table, names

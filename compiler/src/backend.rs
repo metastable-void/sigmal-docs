@@ -252,7 +252,7 @@ impl LinkOptions<'_> {
             ExecutableExports::Function(f) => (f.object(unit, t)?, alloc::vec![f.export.name]),
             ExecutableExports::Record(r) => (
                 r.object(unit, t)?,
-                r.entries.iter().map(|f| f.export.name).collect(),
+                r.entries.iter().map(|f| f.name()).collect(),
             ),
             ExecutableExports::ByteFold(f) => (f.byte_fold_object(unit, t)?, alloc::vec![f.name]),
         };
@@ -265,7 +265,7 @@ impl LinkOptions<'_> {
         unsafe { self.link_executable_objects(&names, &inputs) }
     }
 
-    /// Emit and link a record of pure scalar functions in memory.
+    /// Emit and link a selection of record fields in memory.
     pub fn link_record(
         self,
         exports: &RecordExports<'_>,
@@ -277,11 +277,7 @@ impl LinkOptions<'_> {
             key: "sigmal.o",
             bytes: Some(&obj),
         };
-        let names: Vec<_> = exports
-            .entries
-            .iter()
-            .map(|entry| entry.export.name)
-            .collect();
+        let names: Vec<_> = exports.entries.iter().map(|entry| entry.name()).collect();
         // The only object was generated above from a checked unit.
         unsafe { self.link_object_exports(target, &names, &[input]) }
     }

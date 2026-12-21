@@ -2,8 +2,35 @@
 # Shared by the hosted and freestanding compiler checks.
 : "${work:?test directory required}" "${cli:?compiler path required}" "${cc:?C compiler required}"
 
+relink_record() {
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$format" --link-objects "$1" "$kernel" --object "api=$work/fields.o"
+    else
+        "$cli" "$format" --link-objects "$1" --object "api=$work/fields.o"
+    fi
+}
+
 # Check one linked image with several signatures from the same source.
 # With a kernel, also build it in QEMU and compare every byte.
+build_record() (
+    names=$1
+    first=$2
+    shift 2
+    "$cli" "$format" --export "$first" "$@" < "$source" > "$image"
+    if [ -n "$kernel" ]; then
+        sh compiler/run-guest.sh "$format" --export "$first" "$kernel" "$@" < "$source" > "$work/fields.guest"
+        cmp "$image" "$work/fields.guest"
+    fi
+    "$cli" "$format-object" --export "$first" "$@" < "$source" > "$work/fields.o"
+    relink_record "$names" > "$work/relinked"
+    cmp "$image" "$work/relinked"
+    size=$(wc -c < "$image")
+    if "$cli" "$format" --export "$first" "$@" --max-link-bytes "$((size - 1))" \
+        < "$source" > "$work/limit.out" 2> "$work/limit.err"; then exit 1; fi
+    test ! -s "$work/limit.out"
+    grep -q 'output byte limit' "$work/limit.err"
+)
+
 check_record_exports() (
     format=$1
     kernel=${2-}
@@ -14,25 +41,7 @@ check_record_exports() (
         *) exit 1 ;;
     esac
     set -- --export difference=2 --export 'echo=I8->I8' --export answer=0
-    "$cli" "$format" --export add=2 "$@" < "$source" > "$image"
-    if [ -n "$kernel" ]; then
-        sh compiler/run-guest.sh "$format" --export add=2 "$kernel" "$@" < "$source" > "$work/fields.guest"
-        cmp "$image" "$work/fields.guest"
-    fi
-    "$cli" "$format-object" --export add=2 "$@" < "$source" > "$work/fields.o"
-    if [ -n "$kernel" ]; then
-        sh compiler/run-guest.sh "$format" --link-objects add,difference,echo,answer "$kernel" \
-            --object "fields=$work/fields.o" > "$work/relinked"
-    else
-        "$cli" "$format" --link-objects add,difference,echo,answer \
-            --object "fields=$work/fields.o" > "$work/relinked"
-    fi
-    cmp "$image" "$work/relinked"
-    size=$(wc -c < "$image")
-    if "$cli" "$format" --export add=2 "$@" --max-link-bytes "$((size - 1))" \
-        < "$source" > "$work/limit.out" 2> "$work/limit.err"; then exit 1; fi
-    test ! -s "$work/limit.out"
-    grep -q 'output byte limit' "$work/limit.err"
+    build_record add,difference,echo,answer add=2 "$@"
     if [ "$format" = wasm32 ]; then
         wasm-validate "$image"
         test "$(wasm-interp "$image" -r add -a i32:40 -a i32:2)" = 'add(i32:40, i32:2) => i32:42'
@@ -51,6 +60,56 @@ EOF
         LD_LIBRARY_PATH=$work "$work/run-fields"
     fi
     echo "Called all four record exports on $format."
+    check_fold_exports "$format" "$kernel"
+)
+
+check_fold_exports() (
+    format=$1
+    kernel=$2
+    source=book/src/examples/checksum-exports.sigmal
+    image=$work/libchecksums.so
+    if [ "$format" = wasm32 ]; then image=$work/checksums.wasm; fi
+    build_record sum,update,combine sum=bytes --export update=bytes/1 --export combine=2
+    if [ "$format" = x86_64 ]; then
+        "$cc" -std=c11 -Wall -Wextra -Werror -x c - -L"$work" -lchecksums -o "$work/run-folds" <<'EOF'
+#include <stddef.h>
+#include <stdint.h>
+extern uint32_t sum(const uint8_t *, size_t), update(const uint8_t *, size_t, uint32_t);
+extern uint32_t combine(uint32_t, uint32_t);
+int main(void) {
+    const uint8_t bytes[] = {17, 42, 255};
+    return sum(bytes, 3) != 314 || update(NULL, 0, 42) != 42 ||
+           update(bytes + 1, 2, sum(bytes, 1)) != 314 || combine(17, 297) != 314;
+}
+EOF
+        LD_LIBRARY_PATH=$work "$work/run-folds"
+    else
+        for name in sum update combine; do
+            relink_record "$name" > "$work/one.wasm"
+            wasm-objdump -x -j Memory "$work/one.wasm" > "$work/pages"
+            if [ "$name" = combine ]; then
+                if grep -Fq 'initial=1 max=1' "$work/pages"; then exit 1; fi
+            else
+                grep -Fq 'initial=1 max=1' "$work/pages"
+            fi
+        done
+        cd "$work" || exit 1
+        {
+            wasm_module checksums.wasm | sed '1s/module binary/module $api binary/'
+            cat <<'EOF'
+(register "api")
+(module (import "api" "memory" (memory 1 1)) (data (i32.const 65533) "\11\2a\ff"))
+(assert_return (invoke $api "sum" (i32.const 65533) (i32.const 3)) (i32.const 314))
+(assert_return (invoke $api "update" (i32.const 65534) (i32.const 2) (i32.const 17)) (i32.const 314))
+(assert_return (invoke $api "update" (i32.const 65536) (i32.const 0) (i32.const 42)) (i32.const 42))
+(assert_return (invoke $api "combine" (i32.const 17) (i32.const 297)) (i32.const 314))
+EOF
+        } > checksums.wast
+        wast2json checksums.wast -o checksums.json
+        cmp checksums.wasm checksums.0.wasm
+        spectest-interp checksums.json
+    fi
+    echo "Called both byte folds and the scalar export on $format."
 )
 
 scalar_pair() {

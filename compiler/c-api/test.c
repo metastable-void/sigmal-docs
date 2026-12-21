@@ -316,40 +316,71 @@ static void test_exports(int32_t operation, int32_t target) {
     request.target = target;
     request.source = B(".api");
     struct row row = {SIGMAL_LOOKUP_TEXT, B("api"),
-        B("&{ plus = .machine.wrapAdd; bits = .machine.toBits64; }"), 0, 0, 0};
+        B("&{ ... } = .machine;"
+          "step = \\ (n : U32) (b : U8) -> U32 = wrapAdd n (widen b);"
+          "&{ plus = wrapAdd; bits = toBits64;"
+          "   update = \\ (s : Bytes) (n : U32) -> M U32 = foldBytes step n s;"
+          "   sum = \\ (s : Bytes) -> M U32 = update s 0; }"), 0, 0, 0};
     sigmal_resolver resolver = {B("client"), lookup, &row};
     struct observed obs = {0};
     sigmal_artifact *slot = NULL;
     sigmal_delivery output = {&slot, NULL, report, &obs};
     const uint8_t plus[] = {SIGMAL_U32, SIGMAL_U32, SIGMAL_U32};
     uint8_t bits[] = {SIGMAL_FLOAT64, SIGMAL_U64};
+    const uint8_t sum[] = {SIGMAL_BYTES, SIGMAL_U32};
+    uint8_t update[] = {SIGMAL_BYTES, SIGMAL_U32, SIGMAL_U32};
     sigmal_field_export fields[] = {
-        {B("plus"), {plus, sizeof plus}}, {B("bits"), {bits, sizeof bits}}
+        {B("plus"), {plus, sizeof plus}}, {B("bits"), {bits, sizeof bits}},
+        {B("sum"), {sum, sizeof sum}}, {B("update"), {update, sizeof update}}
     };
     assert(sigmal_build_exports_into(&request, &resolver, fields, 0, output) == SIGMAL_REQUEST_FAILED);
     assert(sigmal_build_exports_into(&request, &resolver, NULL, 2, output) == SIGMAL_REQUEST_FAILED);
     fields[1].name = B("plus");
-    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
     fields[1].name = B("bits");
     bits[1] = 255;
-    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
     assert(!slot && !row.reads && obs.errors == 4);
-    bits[1] = SIGMAL_U32;
-    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_REQUEST_FAILED);
-    assert(!slot && row.reads == 1 && obs.errors == 5);
     bits[1] = SIGMAL_U64;
-    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_OK);
-    assert(slot && row.reads == 2 && obs.errors == 5);
+    request.target = -1;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    request.target = target;
+    uint8_t too_many[65];
+    memset(too_many, SIGMAL_U32, sizeof too_many);
+    too_many[0] = SIGMAL_BYTES;
+    fields[3].signature = (sigmal_bytes){too_many, sizeof too_many};
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    fields[3].signature = (sigmal_bytes){update, 1};
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    fields[3].signature.len = sizeof update;
+    update[1] = SIGMAL_BYTES;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    update[1] = SIGMAL_U32;
+    update[2] = SIGMAL_U64;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    update[2] = SIGMAL_U32;
+    assert(!slot && !row.reads && obs.errors == 9);
+    /* With 62 words the binding is valid, but update takes just one. */
+    fields[3].signature = (sigmal_bytes){too_many, sizeof too_many - 1};
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && row.reads == 1 && obs.errors == 10);
+    fields[3].signature = (sigmal_bytes){update, sizeof update};
+    bits[1] = SIGMAL_U32;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_REQUEST_FAILED);
+    assert(!slot && row.reads == 2 && obs.errors == 11);
+    bits[1] = SIGMAL_U64;
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_OK);
+    assert(slot && row.reads == 3 && obs.errors == 11);
     obs.expected.ptr = sigmal_artifact_view(slot, &obs.expected.len);
     assert(obs.expected.ptr && obs.expected.len);
     sigmal_delivery borrowed = {NULL, accept_artifact, report, &obs};
-    assert(sigmal_build_exports_into(&request, &resolver, fields, 2, borrowed) == SIGMAL_OK);
-    assert(obs.offers == 1 && row.reads == 3);
+    assert(sigmal_build_exports_into(&request, &resolver, fields, 4, borrowed) == SIGMAL_OK);
+    assert(obs.offers == 1 && row.reads == 4);
     if (operation == SIGMAL_LINK) {
         sigmal_artifact *object = NULL;
         output.out = &object;
         request.operation = SIGMAL_OBJECT;
-        assert(sigmal_build_exports_into(&request, &resolver, fields, 2, output) == SIGMAL_OK);
+        assert(sigmal_build_exports_into(&request, &resolver, fields, 4, output) == SIGMAL_OK);
         sigmal_bytes buffer;
         buffer.ptr = sigmal_artifact_view(object, &buffer.len);
         sigmal_object input = {B("api.o"), &buffer};
@@ -357,13 +388,13 @@ static void test_exports(int32_t operation, int32_t target) {
         request.source = (sigmal_bytes){0};
         request.object_count = 1;
         request.objects = &input;
-        assert(sigmal_build_exports_into(&request, NULL, fields, 2, borrowed) == SIGMAL_REQUEST_FAILED);
-        fields[0].signature = fields[1].signature = (sigmal_bytes){0};
+        assert(sigmal_build_exports_into(&request, NULL, fields, 4, borrowed) == SIGMAL_REQUEST_FAILED);
+        for (size_t i = 0; i < 4; ++i) fields[i].signature = (sigmal_bytes){0};
         fields[1].name = B("absent");
-        assert(sigmal_build_exports_into(&request, NULL, fields, 2, borrowed) == SIGMAL_REQUEST_FAILED);
+        assert(sigmal_build_exports_into(&request, NULL, fields, 4, borrowed) == SIGMAL_REQUEST_FAILED);
         assert(obs.offers == 1);
         fields[1].name = B("bits");
-        assert(sigmal_build_exports_into(&request, NULL, fields, 2, borrowed) == SIGMAL_OK);
+        assert(sigmal_build_exports_into(&request, NULL, fields, 4, borrowed) == SIGMAL_OK);
         assert(obs.offers == 2);
         sigmal_artifact_release(object);
     }
@@ -475,7 +506,8 @@ static void test_scalars(int32_t operation, int32_t target) {
     uint8_t tags[] = {SIGMAL_FLOAT64, SIGMAL_U64};
     sigmal_bytes signature = {tags, sizeof tags};
 
-    const sigmal_bytes invalid[] = {{NULL, 0}, {NULL, 2}, {tags, 1}, B("\003\377"), B("\200\001")};
+    const uint8_t bytes[] = {SIGMAL_BYTES, SIGMAL_U32};
+    const sigmal_bytes invalid[] = {{NULL, 0}, {NULL, 2}, {tags, 1}, B("\003\377"), {bytes, sizeof bytes}};
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i) {
         slot = (sigmal_artifact *)&row;
         assert(sigmal_build_scalars_into(&request, &resolver, invalid[i], output) == SIGMAL_REQUEST_FAILED);

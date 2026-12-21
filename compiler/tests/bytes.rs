@@ -119,7 +119,7 @@ fn a_saved_wasm_fold_keeps_the_exchange_buffer_clear() {
     unsafe {
         assert_eq!(link_objects(target, "sum", &[entry]).unwrap(), direct);
         let error = link_objects(target, "sum", &[entry, other]).unwrap_err();
-        assert!(error.message.contains("one self-contained export"));
+        assert!(error.message.contains("one self-contained object"));
         link_objects(target, "word", &[other, entry]).unwrap();
     }
 }

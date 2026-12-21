@@ -21,6 +21,16 @@ for bad in --import-u32 --load-u8 --object; do
     test ! -s "$tmp/out"
 done
 
+folds=book/src/examples/checksum-exports.sigmal
+if "$cli" ir --export combine=2 --export sum=bytes < "$folds" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -q 'target-specific IR' "$tmp/err"
+for bad in update=bytes update=bytes/ update=bytes/63 update=bytes/2 combine=bytes sum=0 sum=bytes memory=bytes main=bytes; do
+    if "$cli" wasm32-ir --export sum=bytes --export "$bad" < "$folds" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+
 # Invalid parameter tags must fail even when the source itself is unusable.
 (
     for kind in export record call callback; do

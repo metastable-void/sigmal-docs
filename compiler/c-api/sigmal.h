@@ -77,9 +77,10 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
    Empty callback ranges always have a null pointer and zero length.
-   SIGMAL_CHECK and SIGMAL_PROVE ignore export_name and arity. All operations
-   except SIGMAL_CHECK, SIGMAL_PROVE and SIGMAL_IR use target. The compiler validates the operation, target and
-   export request before checking source. Object and link requests for a
+   SIGMAL_CHECK and SIGMAL_PROVE ignore export_name, arity and target.
+   SIGMAL_IR uses target only for records containing a byte fold. All
+   other operations use target. The compiler validates the operation,
+   target and export request before checking source. Object and link requests for a
    backend omitted at build time return SIGMAL_REQUEST_FAILED before any
    source or object provider runs. Both targets support SIGMAL_BYTES_IR
    even without a backend. Duplicate or reserved unit
@@ -138,8 +139,9 @@ sigmal_status sigmal_build_calls(const sigmal_request *request,
    input lifetimes as sigmal_build_calls. To relink a saved object use
    sigmal_build with SIGMAL_LINK_OBJECTS and arity zero. The entry object
    records whether it needs a growable Wasm function table. A Wasm byte
-   fold also records its one-page memory requirement. For that export,
-   supply only the original unmodified object and its single export name.
+   fold also records its one-page memory requirement. If selecting a fold,
+   supply only the original unmodified object. Use the same compiler build
+   for both steps. Older linkers can miss lists of multiple fold names.
    Each LOAD_U8, STORE_U8 or FOLD_U8 adds a base pointer. Each CALLBACK_U32 adds a
    function pointer followed by a state pointer. Pointers are passed in
    table order before the request's arity ordinary uint32_t arguments.
@@ -286,7 +288,13 @@ sigmal_status sigmal_build_typed_into(const sigmal_request *request,
                                      const sigmal_typed_binding *bindings, size_t count,
                                      sigmal_delivery delivery);
 
-/* Select one or more pure scalar fields of a single record. Each name is
+/* Only in a record field signature, SIGMAL_BYTES as the first tag
+   denotes the borrowed slice described under SIGMAL_BYTES_IR. Follow it
+   with 0 to 62 SIGMAL_U32 parameters and one SIGMAL_U32 result. Select
+   SIGMAL_WASM32 or SIGMAL_X86_64 even for IR when any field is a fold. */
+enum { SIGMAL_BYTES = 12 };
+
+/* Select one or more scalar functions or byte folds from one record. Each name is
    both a text field key and the public function name and must be distinct.
    Names start with an ASCII letter, contain only ASCII letters, digits and
    underscores, and may occupy up to 255 bytes. The adapter reserves main and memory.

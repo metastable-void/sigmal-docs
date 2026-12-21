@@ -11,9 +11,9 @@ usage() {
         [--object KEY=PATH]... [--max-link-bytes N]
        sh compiler/run-guest.sh wasm32|x86_64|x86_64-exe --link-objects NAME[,NAME...]
         [kernel] --object ENTRY=PATH [--object KEY=PATH]... [--max-link-bytes N]
-       sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object
-        --export NAME=ARITY [kernel] [--export NAME=ARITY]... [--unit KEY=PATH]...
-Use sigmalc signatures, operation options and bytes[/ARITY] for a byte fold.
+       sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
+        --export NAME=SPEC [kernel] [--export NAME=SPEC]... [--unit KEY=PATH]...
+Each field SPEC is an arity, a scalar signature or bytes[/ARITY]. Use target-specific IR for byte folds.
 For built-in startup use x86_64-exe run 0 --startup linux|qemu-pvh [--call-u32 emitByte/1].
 For EFI use x86_64-exe run "U64->U64" --startup uefi with SIGMAL_GUEST_TARGET=uefi.
 Add --callback "outputChar=U32->U64" for EFI console output.
