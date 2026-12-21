@@ -1,9 +1,9 @@
 &{ Contract; Use; Access; Extent; Entries; Outcome; Loan; } = .std.ownership;
 &{ H; pass; tag; } = .handles;
-&{ List; Nat; } = .std.core;
+&{ List; Nat; Bool; } = .std.core;
 
 keep = \ (a : H) (b : H) -> H = {
-    v = .choose b b;
+    v = .choose b b Bool.True;
     moved = pass a;
     mark = tag v;
     moved

@@ -187,6 +187,9 @@ impl Checker<'_> {
                 result,
                 level,
             };
+            if let Some(trace) = &scope.usage {
+                trace.definition(body, definition.marker.value);
+            }
             let (item, trailing) = self.cases(
                 body,
                 &mut scope,
@@ -250,7 +253,12 @@ impl Checker<'_> {
         let definition = call.definition.clone();
         let checked = self.inferred_call(expr, env, expected, depth, Some(definition.marker))?;
         let (marker, values) = self.kernel.spine(checked.value)?;
-        debug_assert_eq!(marker, definition.marker.value);
+        if marker != definition.marker.value || values.len() != args.len() {
+            return Err(Diagnostic::new(
+                expr.span.clone(),
+                "invalid recursive application",
+            ));
+        }
         let (prefix, extra) = values.split_at(definition.binders.len());
         for &i in fixed.iter() {
             if !self.kernel.equal(prefix[i], definition.binders[i].0, 0)? {

@@ -44,6 +44,16 @@ sed 's/\.choose b b/.choose b a/' "$keep" > "$work/conflict"
 reject 'live shared view' check "$kernel" --unit "handles=$handles" \
     --unit "choose=$choose" < "$work/conflict"
 
+walk=$examples/recursive-transfer.sigmal
+printf '%s\n' '&{ List; Nat; } = .std.core;' \
+    'xs = List.Cons Nat 1 (List.Nil Nat);' \
+    '.handles.tag (.walk xs (&{ number = 42; }))' > "$work/walk"
+sh compiler/run-guest.sh ir answer 0 "$kernel" --unit "handles=$handles" \
+    --unit "walk=$walk" < "$work/walk" > "$work/ir"
+grep -Fq 'ret i32 42' "$work/ir"
+sed 's/keep tail (pass h)/{ m = keep tail h; pass h }/' "$walk" > "$work/stale"
+reject 'use of a moved handle' check "$kernel" --unit "handles=$handles" < "$work/stale"
+
 identity_claim=$examples/identity-claim.sigmal
 theorem=$examples/closed-identity.sigmal
 printf '.claim' > "$work/request"

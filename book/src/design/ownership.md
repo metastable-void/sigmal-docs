@@ -321,6 +321,8 @@ At a join, keep the permissions both paths establish and the outstanding obligat
 | A local view leaves scope in one arm | End its release loan when the view is released. |
 | A local handle to a pending write leaves scope in one arm | The executor keeps the loan. The storage must stay live. |
 
+The [Rust compiler](running-compiler.md#transferring-a-handle-through-a-match) checks each arm from the permissions left after reading the scrutinee. An empty elimination contributes no returning path. The prototype can combine different sources of a shared view. It rejects a move on just one path where the other path would still owe cleanup. A recursive call on a checked child uses the same contract that the producer must establish for the whole body.
+
 A callback selected by a branch needs a contract justified on both paths. In the [Rust model](../examples/usage-contracts.rs), only identical contracts with the same invocation use survive the join. If one alternative spends a capture, selecting the other arm’s shared borrow would let the caller spend that capture twice. Losing the common contract leaves the captures’ loans and cleanup obligations intact. A producer can check a wrapper on each path against a common contract.
 
 Completing an operation on just one path leaves a possible pending use. The model tracks live handles individually and groups abandoned operations. It releases the group only when the target establishes [quiescence for the entire group](region-borrows.md#when-a-pending-operation-releases-a-borrow). A real executor can keep the individual requests and release each loan as its request completes.
@@ -456,7 +458,7 @@ With the precise result contract, only `v` retains a loan after the call, and it
 
 A safe interface may promise that a returned shared view comes from either input and keep the choice private. The producer must establish on every returning path that the view borrows within one of the two declared input grants and ranges. A wrapper whose result always comes from its right input can publish this less precise contract. A wrapper checking a call with only the either-source contract needs further evidence to promise the right input alone.
 
-In the [compiler example](running-compiler.md#checking-a-view-with-two-possible-sources), the result is a single shared view. Its success outcome lists one whole shared loan for each possible source in `retains`. A producer that returns the first input can list both. A wrapper can narrow that set only when its actual arguments justify the narrower claim.
+In the [compiler example](running-compiler.md#checking-a-view-with-two-possible-sources), the result is a single shared view. Its success outcome lists one whole shared loan for each possible source in `retains`. The two arms return views of different inputs, so omitting either entry would make the producer fail its contract. A producer that always returned the first input could still list both. A wrapper can narrow that set only when its actual arguments justify the narrower claim.
 
 At the call, substitute the actual sources for the two formal inputs. While the view can still be used, keep both possible owners live and preserve shared access to both advertised ranges. Shared reads remain valid. Moving an owner with `pass`, closing it, or writing bytes covered by either possible loan would conflict. If both fields borrow the same range of one grant, there is only one source to protect. Equal bytes in separate grants still give two possible sources. The result gives its caller one shared view.
 

@@ -89,13 +89,13 @@ The prototype tracks defaults registered inside the checked function. An inner r
 
 ### Checking a view with two possible sources
 
-The [chooser](../examples/view-chooser.sigmal) takes two shared arguments. Its current body returns the first. Its contract lets it return either one. The two entries in `either.retains` name the possible sources of the same view, numbered from zero.
+The [chooser](../examples/view-chooser.sigmal) borrows two handles and takes a Boolean by copy. The `True` arm returns a view of `a` and the `False` arm returns a view of `b`. The two entries in `either.retains` name the possible sources of the same view, numbered from zero.
 
 ```sigmal
 {{#include ../examples/view-chooser.sigmal}}
 ```
 
-The [caller](../examples/keep-handle.sigmal) owns `a` and borrows `b`. It passes `b` twice. Both possible sources of `v` lead to `b`, so it can move `a` before reading `v`.
+The [caller](../examples/keep-handle.sigmal) owns `a` and borrows `b`. It passes `b` for both handles and `Bool.True` for the flag. Both possible sources of `v` lead to `b`, so it can move `a` before reading `v`.
 
 ```sigmal
 {{#include ../examples/keep-handle.sigmal}}
@@ -116,13 +116,45 @@ sed 's/\.choose b b/.choose b a/' "$ex/keep-handle.sigmal" |
         --unit "choose=$ex/view-chooser.sigmal"
 ```
 
-The checker rejects `pass a` because `v` could still refer to `a`. The caller relies on the [published sources](ownership.md#a-shared-view-with-either-of-two-sources) even when the compiler can reduce the call. To move `a` after the read, replace the bindings of `v` and `mark` with `mark = tag (.choose b a);` before `moved = pass a;`. The call to `tag` ends the temporary loan.
+The checker rejects `pass a`. With `Bool.True` this implementation returns a view of `b`, but the [published contract](ownership.md#a-shared-view-with-either-of-two-sources) allows either source. Both owners must stay live while `v` is in scope. To move `a` after the read, replace the bindings of `v` and `mark` with `mark = tag (.choose b a Bool.True);` before `moved = pass a;`. The call to `tag` ends the temporary loan.
 
 For a call with several arguments, the prototype checks the function and then each argument from left to right. A move takes effect at that argument. A borrow stays live through all later arguments, even if the result retains no loan.
 
 A checked function can accept copied scalars, whole shared borrows and at most one owner. Each parameter has one entry in `uses`. A function that takes an owner must return it. Otherwise it can return a copied scalar or a shared view of the declared inputs. The prototype requires a complete application, independent parameter types, and loans that end on release. It rejects partial applications inside checked bodies, callback invocation and contracts with outstanding obligations on failure.
 
 The contract determines which permissions travel with a value. For example, a handle can have type `U32`. A caller can pass `3` to a `Copy` parameter, but lending a handle requires a live grant even when its number is `3`. Returning the borrowed handle keeps a loan alive. Likewise, a function can transfer a handle of type `U32 -> U32` without permission to call it.
+
+### Transferring a handle through a match
+
+The [list walker](../examples/recursive-transfer.sigmal) borrows a list and owns a handle. Each arm must return that handle. The empty case returns it directly. In the other arm, `tail` borrows from the list and `pass h` transfers the handle to the recursive call.
+
+```sigmal
+{{#include ../examples/recursive-transfer.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+printf '%s\n' '&{ List; Nat; } = .std.core;' \
+    'xs = List.Cons Nat 1 (List.Nil Nat);' \
+    '.handles.tag (.walk xs (&{ number = 42; }))' |
+    target/release/sigmalc ir answer 0 --unit "handles=$ex/handles.sigmal" \
+        --unit "walk=$ex/recursive-transfer.sigmal"
+```
+
+The function returns `42`. Try using the original handle again after the recursive call.
+
+```sh
+sed 's/keep tail (pass h)/{ m = keep tail h; pass h }/' "$ex/recursive-transfer.sigmal" |
+    target/release/sigmalc check --unit "handles=$ex/handles.sigmal"
+```
+
+The checker reports `use of a moved handle` at the last `h`. Writing `pass m` there works. The [recursion check](core/type-system.md#a-recursive-call-in-a-match-arm) establishes that `tail` is a child of `xs`. The ownership check applies the declared contract to the original arguments of the recursive call, including the transfer of `h`.
+
+The prototype reads the scrutinee once. The standard `Nat`, `Bool` and `Unit` constructors work in checked bodies. For example, `0` and `Nat.Zero` each supply a copyable number. `Nat.S` takes a copied predecessor. A borrowed handle represented by a `Nat` cannot serve as that copy. A block with no final expression yields `unit` after the checker accounts for its bindings.
+
+A pattern can copy scalar fields. Binding any other field keeps the scrutinee borrowed throughout the arm. A nested read such as `row.inner.number` borrows from the original owner until it copies the number. In `^ h { Wrap(_) => pass h; }` the pattern binds nothing, so the arm can move `h` if no earlier loan is live. Matching an owned temporary such as `^ (pass h) { Wrap(row) => row.number; }` would need to account for the remaining owner. Bind the handle first so you can return it after the read.
+
+Every written arm must check, even when the scrutinee is constant. An omitted constructor needs a [coverage proof](ownership.md#which-constructor-arms-can-reach-a-later-move). A checked empty match has no returning path. The prototype requires the same owners on every returning path. A shared view keeps the union of its possible sources. [Branch rules](ownership.md#branches-loops-and-closures)
 
 ## Computing a local name
 
@@ -4577,7 +4609,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [lexical defaults](#moving-a-default-handle), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

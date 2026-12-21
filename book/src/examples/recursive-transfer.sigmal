@@ -1,0 +1,14 @@
+&{ Contract; Use; Access; Extent; Entries; Outcome; Loan; } = .std.ownership;
+&{ H; pass; } = .handles;
+&{ List; Nat; } = .std.core;
+T = List Nat;
+keep = \ (xs : T) (h : H) -> H = ^ xs {
+    Nil => h;
+    Cons(_, tail) => keep tail (pass h);
+};
+read = Use.Borrow Access.Shared Extent.Whole;
+uses = List.Cons Use read (List.Cons Use Use.Move (List.Nil Use));
+none : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+_ (Contract 0 (T -> H -> H) keep) =
+    Contract.Publish 0 (T -> H -> H) keep uses none none Entries.NoCallbacks;
+keep

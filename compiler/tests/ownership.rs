@@ -95,6 +95,151 @@ fn loans_end_at_call_return_or_when_the_last_view_leaves_scope() {
 }
 
 #[test]
+fn a_match_consumes_the_same_owner_on_each_returning_path() {
+    let pick = "m = ^ 0 { Zero => h; S(_) => pass h; };";
+    transfer(&format!("{pick} pass m")).unwrap();
+    let err = transfer(&format!("{pick} t = tag h; m")).unwrap_err();
+    assert!(err.message.contains("moved handle"), "{err}");
+    let err = transfer("^ 0 { Zero => h; S(_) => { m = pass h; pass h }; }").unwrap_err();
+    assert!(err.message.contains("moved handle"), "{err}");
+    let mixed = transfer("v = ^ 1 { Zero => lend h; S(_) => h; }; v").unwrap_err();
+    assert!(mixed.message.contains("different owners"), "{mixed}");
+    transfer("^ .std.core.Bool.True { True => h; False => pass h; }").unwrap();
+    let temp = transfer("^ (pass h) { Wrap(r) => pass h; }").unwrap_err();
+    assert!(temp.message.contains("owned temporary"), "{temp}");
+    transfer("_ (H) = h; ^ 0 { S(_) => pass _; Zero => pass _; }").unwrap();
+}
+
+#[test]
+fn patterns_shadow_outer_grants_and_loans_end_with_the_arm() {
+    transfer("n = ^ 1 { Zero => 0; S(h) => h; }; pass h").unwrap();
+    transfer("n = ^ h { Wrap(row) => row.number; }; pass h").unwrap();
+    transfer("^ h { Wrap(_) => pass h; }").unwrap();
+    let held = transfer("v = lend h; ^ v { Wrap(_) => pass h; }").unwrap_err();
+    assert!(held.message.contains("live shared view"), "{held}");
+    transfer("n = ^ 1 { Zero => tag h; S(_) => { v = lend h; tag v }; }; pass h").unwrap();
+    transfer("n = tag (^ 1 { S(_) => h; Zero => lend h; }); pass h").unwrap();
+    let stale = transfer("m = pass h; n = ^ h { Wrap(r) => r.number; }; m").unwrap_err();
+    assert!(stale.message.contains("moved handle"), "{stale}");
+    let err = transfer("^ h { Wrap(r) => { m = pass h; n = r.number; m }; }").unwrap_err();
+    assert!(err.message.contains("live shared view"), "{err}");
+}
+
+#[test]
+fn nested_field_reads_borrow_the_original_owner() {
+    let src = r"&{ ... } = .std.ownership;
+        &{ Nat; } = .std.core;
+        H = &@{} { inner : &{ number : Nat; }; };
+        run = \ (h : H) -> H = { n = ^ h { Wrap(row) => row.inner.number; }; h };
+        _ (Contract 0 (H -> H) run) = transfer H run;
+        run";
+    Compiler::new().check(src.as_bytes()).unwrap();
+    let direct = src.replace("^ h { Wrap(row) => row.inner.number; }", "h.inner.number");
+    Compiler::new().check(direct.as_bytes()).unwrap();
+    let live = direct.replace("h.inner.number", "h.inner");
+    let err = Compiler::new().check(live.as_bytes()).unwrap_err();
+    assert!(err.message.contains("live shared view"), "{err}");
+}
+
+#[test]
+fn standard_constructor_spellings_keep_the_same_usage() {
+    for n in ["0", ".std.core.Nat.Zero", ".std.core.Nat.S 0"] {
+        transfer(&format!("^ {n} {{ Zero => h; S(_) => pass h; }}")).unwrap();
+    }
+    for u in [".std.core.unit", "({})", "({ _ = tag h; })"] {
+        transfer(&format!("^ {u} {{ unit => h; }}")).unwrap();
+    }
+    let err = transfer("^ ({ m = pass h; }) { unit => h; }").unwrap_err();
+    assert!(err.message.contains("cleanup"), "{err}");
+    let list = r"&{ ... } = .std.ownership;
+        &{ List; Nat; } = .std.core;
+        len = \ (xs : List Nat) -> Nat = ^ xs {
+            Nil => Nat.Zero;
+            Cons(n, t) => Nat.S (len t);
+        };
+        _ (Contract 0 (List Nat -> Nat) len) = inspect (List Nat) Nat len;
+        len (List.Cons Nat 42 (List.Nil Nat))";
+    for (body, value) in [
+        ("Nat.S (len t)", 1),
+        ("n", 42),
+        ("{ s = Nat.S; s 0 }", 1),
+        ("(^ n { Zero => Nat.S; S(_) => Nat.S; }) 0", 1),
+        ("^ n { Zero => 0; S(p) => Nat.S p; }", 42),
+    ] {
+        let src = list.replace("Nat.S (len t)", body);
+        assert_eq!(
+            Compiler::new().check(src.as_bytes()).unwrap().as_nat(),
+            Some(value)
+        );
+    }
+    let src = br"&{ ... } = .std.ownership; Nat = .std.core.Nat;
+        f = \ (x : Nat) -> Nat = Nat.S x;
+        _ (Contract 0 (Nat -> Nat) f) = transfer Nat f;
+        f";
+    let err = Compiler::new().check(src).unwrap_err();
+    assert!(err.message.contains("copyable scalar"), "{err}");
+}
+
+#[test]
+fn ownership_follows_coverage_and_empty_elimination() {
+    let src = r"&{ ... } = .std.ownership;
+        &{ H; pass; tag; } = .handles;
+        &{ List; Nat; Vec; } = .std.core;
+        T = Vec Nat 0;
+        keep = \ (xs : T) (h : H) -> H = ^ xs { Nil => pass h; };
+        read = Use.Borrow Access.Shared Extent.Whole;
+        uses = List.Cons Use read (List.Cons Use Use.Move (List.Nil Use));
+        none : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        _ (Contract 0 (T -> H -> H) keep) =
+            Contract.Publish 0 (T -> H -> H) keep uses none none Entries.NoCallbacks;
+        keep";
+    client(HANDLES, src).unwrap();
+    let missing = client(HANDLES, &src.replace("Vec Nat 0", "Vec Nat 1")).unwrap_err();
+    assert!(missing.message.contains("missing match arm"), "{missing}");
+    let empty = src
+        .replace("Vec Nat 0", "#{ No; Dead(bad : #{}); }")
+        .replace("Nil => pass h;", "No => pass h; Dead(bad) => ^ bad {};");
+    client(HANDLES, &empty).unwrap();
+    let nested = empty.replace("^ bad {}", "{ m = pass h; n = Nat.S (^ bad {}); h }");
+    client(HANDLES, &nested).unwrap();
+}
+
+#[test]
+fn a_recursive_call_checks_its_own_contract_before_the_answer_reduces() {
+    let src = include_str!("../../book/src/examples/recursive-transfer.sigmal");
+    let mut c = Compiler::new();
+    c.add_unit("handles", HANDLES.as_bytes()).unwrap();
+    c.add_unit("walk", src.as_bytes()).unwrap();
+    let ok = c
+        .check(
+            br"&{ List; Nat; } = .std.core;
+            xs = List.Cons Nat 1 (List.Cons Nat 2 (List.Nil Nat));
+            .handles.tag (.walk xs (&{ number = 42; }))",
+        )
+        .unwrap();
+    assert!(ok.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
+    let wrapper = src.strip_suffix("keep\n").unwrap().to_owned()
+        + r"{
+        wrap = \ (xs : T) (h : H) -> H = keep xs h;
+        _ (Contract 0 (T -> H -> H) wrap) =
+            Contract.Publish 0 (T -> H -> H) wrap uses none none Entries.NoCallbacks;
+        wrap
+    }";
+    client(HANDLES, &wrapper).unwrap();
+    let check = |call: &str| client(HANDLES, &src.replace("keep tail (pass h)", call));
+    check("{ _ (H) = h; keep tail _ }").unwrap();
+    for (call, reason) in [
+        ("{ m = keep tail h; pass h }", "moved handle"),
+        ("{ next = keep tail; next h }", "fully applied"),
+        ("{ f = keep; f tail h }", "recursive call needs"),
+        ("keep xs h", "select a child"),
+    ] {
+        let err = check(call).unwrap_err();
+        assert!(err.message.contains(reason), "{call}: {err}");
+    }
+}
+
+#[test]
 fn the_selected_default_holds_the_grant_even_when_its_value_reduces_to_h() {
     let source = include_str!("../../book/src/examples/owned-default.sigmal");
     let mut c = Compiler::new();
@@ -375,37 +520,68 @@ fn pair(choose: &str, keep: &str) -> Result<sigmal::Checked, Diagnostic> {
 fn both_possible_sources_stay_borrowed_including_through_a_wrapper() {
     let ok = pair(CHOOSE, KEEP).unwrap();
     assert!(ok.llvm_ir("answer", 0).unwrap().contains("ret i32 42"));
-    for call in [".choose a b", ".choose b a", ".choose b (.choose a b)"] {
+    for call in [
+        ".choose a b",
+        ".choose b a",
+        ".choose b (.choose a b Bool.False)",
+    ] {
         let err = pair(CHOOSE, &KEEP.replace(".choose b b", call)).unwrap_err();
         assert_eq!(err.unit.as_deref(), Some("keep"));
         assert!(err.message.contains("live shared view"), "{call}: {err}");
     }
     let released = KEEP
-        .replace("v = .choose b b;", "mark = tag (.choose a b);")
+        .replace(
+            "v = .choose b b Bool.True;",
+            "mark = tag (.choose a b Bool.True);",
+        )
         .replace("mark = tag v;", "");
     pair(CHOOSE, &released).unwrap();
-    let via_default = KEEP.replace("v = .choose b b;", "_ (H) = b; v = .choose _ _;");
+    let via_default = KEEP.replace("v = .choose b b", "_ (H) = b; v = .choose _ _");
     pair(CHOOSE, &via_default).unwrap();
     let first = CHOOSE.replace(
         "(List.Cons Loan (view 1) (List.Nil Loan))",
         "(List.Nil Loan)",
     );
     let swap = KEEP.replace(".choose b b", ".choose b a");
-    pair(&first, &swap).unwrap();
-    let lie = first.replace("-> H = a;", "-> H = b;");
-    let err = pair(&lie, &swap).unwrap_err();
+    pair(&first.replace("False => b;", "False => a;"), &swap).unwrap();
+    let err = pair(&first, &swap).unwrap_err();
     assert_eq!(err.unit.as_deref(), Some("choose"));
     assert!(err.message.contains("promised ownership"), "{err}");
 }
 
 #[test]
+fn recursion_substitutes_the_actual_borrow_sources() {
+    let choose = CHOOSE
+        .replace("Use.Copy", "read")
+        .replace("view 1", "view 2")
+        .replace("view 0", "view 1")
+        .replace(
+            "(a : H) (b : H) (first : Bool)",
+            "(xs : List Nat) (a : H) (b : H)",
+        )
+        .replace("H -> H -> Bool", "List Nat -> H -> H")
+        .replace("^ first", "^ xs")
+        .replace("True => a;", "Nil => a;")
+        .replace("False => b;", "Cons(_, t) => choose t b a;");
+    client(HANDLES, &choose).unwrap();
+    let first = choose.replace(
+        "(List.Cons Loan (view 2) (List.Nil Loan))",
+        "(List.Nil Loan)",
+    );
+    let err = client(HANDLES, &first).unwrap_err();
+    assert!(err.message.contains("promised ownership"), "{err}");
+    client(HANDLES, &first.replace("choose t b a", "choose t a b")).unwrap();
+}
+
+#[test]
 fn a_view_can_skip_the_middle_argument() {
     let three = CHOOSE
-        .replace("(b : H) -> H = a;", "(b : H) (c : H) -> H = c;")
-        .replace("H -> H -> H", "H -> H -> H -> H")
+        .replace("(b : H)", "(b : H) (c : H)")
+        .replace("False => b;", "False => c;")
+        .replace("H -> H -> Bool", "H -> H -> H -> Bool")
         .replace(
-            "choose two either",
-            "choose (List.Cons Use read two) either",
+            "choose uses either",
+            "choose (List.Cons Use read uses) either",
         )
         .replace("view 1", "view 2");
     pair(&three, &KEEP.replace(".choose b b", ".choose b a b")).unwrap();
@@ -437,13 +613,19 @@ fn an_earlier_argument_is_still_in_use_while_checking_the_next_one() {
     c.add_unit("choose", CHOOSE.as_bytes()).unwrap();
     c.add_unit("keep", reverse.as_bytes()).unwrap();
     let src = source.replace("keep h h", "keep h (pass h)");
-    let err = c.check(src.as_bytes()).unwrap_err();
-    assert!(err.message.contains("live shared view"), "{err}");
+    for arg in ["pass h", "^ 0 { Zero => pass h; S(_) => h; }"] {
+        let err = c
+            .check(src.replace("(pass h)", &format!("({arg})")).as_bytes())
+            .unwrap_err();
+        assert!(err.message.contains("live shared view"), "{err}");
+    }
 }
 
 #[test]
 fn a_reregistration_must_preserve_the_original_contract_value() {
-    let repeat = CHOOSE.replace(r"choose = \ (a : H) (b : H) -> H = a;", "choose = .choose;");
+    let (pre, rest) = CHOOSE.split_once("choose = ").unwrap();
+    let (_, post) = rest.split_once("_ (Contract").unwrap();
+    let repeat = format!("{pre}choose = .choose;\n_ (Contract{post}");
     let mut c = Compiler::new();
     c.add_unit("handles", HANDLES.as_bytes()).unwrap();
     c.add_unit("choose", CHOOSE.as_bytes()).unwrap();
@@ -459,7 +641,7 @@ fn a_reregistration_must_preserve_the_original_contract_value() {
 #[test]
 fn invalid_sources_and_unsupported_contract_shapes_are_rejected() {
     for (from, to, reason) in [
-        ("pass a", ".choose a a", "promised ownership"),
+        ("pass a", ".choose a a Bool.True", "promised ownership"),
         (
             "Use read (List.Nil Use)",
             "Use Use.Move (List.Nil Use)",
@@ -473,13 +655,14 @@ fn invalid_sources_and_unsupported_contract_shapes_are_rejected() {
     for (key, value) in [
         ("view 1", "view 0"),
         ("view 1", "view 2"),
+        ("view 1", "view 3"),
         ("view 1", "view 0xffffffffffffffffffffffffffffffffffff"),
         ("Until.Release", "Until.Completion"),
         ("access = Access.Shared", "access = Access.Exclusive"),
-        ("two either none", "two either either"),
-        ("two either none", "two none none"),
+        ("uses either none", "uses either either"),
+        ("uses either none", "uses none none"),
         (
-            "two either none",
+            "uses either none",
             "(List.Cons Use read (List.Nil Use)) either none",
         ),
         ("Use read (List.Cons", "Use Use.Move (List.Cons"),

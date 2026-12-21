@@ -22,6 +22,7 @@ pub(super) struct Contract {
 enum Fact {
     Holder(usize),
     External(Id),
+    Definition(Id),
     Field(Id),
     Ambiguous,
 }
@@ -37,6 +38,15 @@ pub(super) struct Trace {
 impl Trace {
     pub(super) fn bind(&mut self, symbol: &Symbol, key: &Key) {
         self.holders.insert(symbol.clone(), key.span.start);
+    }
+
+    pub(super) fn definition(&self, body: &Expr, marker: Id) {
+        self.note(body.span.start, Fact::Definition(marker));
+    }
+
+    pub(super) fn pattern(&mut self, symbol: &Symbol, key: &Key, ty: Id) {
+        self.bind(symbol, key);
+        self.note(key.span.start, Fact::Field(ty));
     }
 
     pub(super) fn selected(&self, hole: &Range<usize>, registration: &Range<usize>) {
@@ -65,8 +75,14 @@ impl Trace {
             Form::Project(base, key) => {
                 // A projection can name a callee only along a chain of external names.
                 // A block or call in the receiver can itself move a grant.
-                let external = match &base.kind {
-                    Form::Root(k) | Form::Var(k) | Form::Project(_, k) => matches!(
+                // A built-in path can resolve without visiting intermediate keys.
+                let mut root = base.as_ref();
+                while let Form::Project(inner, _) = &root.kind {
+                    root = inner;
+                }
+                let external = match &root.kind {
+                    Form::Root(_) => true,
+                    Form::Var(k) => matches!(
                         self.facts.borrow().get(&k.span.start),
                         Some(Fact::External(_))
                     ),
@@ -163,9 +179,14 @@ impl Checker<'_> {
                 "expected one use per function parameter",
             ));
         }
+        let facts = body.facts.borrow();
         let mut usage = Usage {
             contracts: &self.contracts,
-            facts: &body.facts.borrow(),
+            recursive: match facts.get(&body.expr.span.start) {
+                Some(Fact::Definition(id)) => Some((*id, &contract)),
+                _ => None,
+            },
+            facts: &facts,
             slots: BTreeMap::new(),
             borrowed: Origins::new(),
             kernel: self.kernel,
@@ -183,6 +204,7 @@ impl Checker<'_> {
         }
         let result = usage.eval(body.expr, false, 0)?;
         let valid = match (&result, &contract.result) {
+            (Never, _) => true,
             (View(actual), View(allowed)) => actual.is_subset(allowed),
             _ => result == contract.result,
         };
@@ -203,7 +225,9 @@ enum Grant {
     View(Origins),
     Scalar,
     Callable(Id),
+    Successor,
     Moved,
+    Never,
 }
 use Grant::*;
 
@@ -384,6 +408,7 @@ impl Contract {
 
 struct Usage<'a> {
     contracts: &'a BTreeMap<Id, Contract>,
+    recursive: Option<(Id, &'a Contract)>,
     facts: &'a Facts,
     slots: BTreeMap<usize, Grant>,
     borrowed: Origins,
@@ -403,10 +428,35 @@ impl Usage<'_> {
     fn call(&mut self, e: &Expr, d: usize) -> Result<Grant> {
         let (head, args) = functions::split_call(e);
         self.kernel.spend(args.len())?;
-        let Callable(id) = self.eval(head, false, d)? else {
-            return Err(Diagnostic::unsupported("expected a checked function").at(&head.span));
+        // Only a direct self-call on a checked child may use the contract being checked.
+        let contract = if let (Some((marker, current)), Form::Var(key)) =
+            (self.recursive, &head.kind)
+            && self.facts.get(&key.span.start) == Some(&Fact::External(marker))
+        {
+            current
+        } else {
+            match self.eval(head, false, d)? {
+                Never => return Ok(Never),
+                Callable(id) => &self.contracts[&id],
+                Successor => {
+                    let [(_, n)] = args.as_slice() else {
+                        return Err(Diagnostic::new(e.span.clone(), "expected one predecessor"));
+                    };
+                    return match self.eval(n, false, d)? {
+                        value @ (Scalar | Never) => Ok(value),
+                        _ => Err(Diagnostic::new(
+                            n.span.clone(),
+                            "expected a copyable scalar",
+                        )),
+                    };
+                }
+                _ => {
+                    return Err(
+                        Diagnostic::unsupported("expected a checked function").at(&head.span)
+                    );
+                }
+            }
         };
-        let contract = &self.contracts[&id];
         if args.len() != contract.inputs.len() {
             return Err(
                 Diagnostic::unsupported("ownership needs a fully applied call").at(&e.span),
@@ -422,6 +472,7 @@ impl Usage<'_> {
         for (i, ((_, arg), input)) in args.into_iter().zip(&contract.inputs).enumerate() {
             let actual = self.eval(arg, *input == Input::Shared, d)?;
             match (input, actual) {
+                (_, Never) => return Ok(Never),
                 (Input::Move, Owner(origin)) => output = Owner(origin),
                 (Input::Shared, View(origins)) => {
                     self.kernel.spend(origins.len())?;
@@ -449,6 +500,91 @@ impl Usage<'_> {
         Ok(output)
     }
 
+    fn branches(&mut self, subject: &Expr, arms: &[Arm], borrow: bool, d: usize) -> Result<Grant> {
+        let input = self.eval(subject, true, d)?;
+        match input {
+            Never => return Ok(Never),
+            Scalar | View(_) => {}
+            _ => {
+                return Err(Diagnostic::unsupported(
+                    "matching an owned temporary requires a split or cleanup",
+                )
+                .at(&subject.span));
+            }
+        }
+
+        // Coverage has already proved every omitted constructor impossible.
+        let mut joined = None;
+        for arm in arms {
+            self.kernel.spend(self.slots.len() + self.borrowed.len())?;
+            for grant in self.slots.values() {
+                if let View(origins) = grant {
+                    self.kernel.spend(origins.len())?;
+                }
+            }
+            let mut path = Usage {
+                contracts: self.contracts,
+                recursive: self.recursive,
+                facts: self.facts,
+                slots: self.slots.clone(),
+                borrowed: self.borrowed.clone(),
+                kernel: self.kernel,
+            };
+            for key in arm.binders.iter().flatten() {
+                let grant = match (self.facts.get(&key.span.start), &input) {
+                    (Some(Fact::Field(ty)), _) if scalar(*ty) => Scalar,
+                    (Some(Fact::Field(_)), View(origins)) => {
+                        path.kernel.spend(origins.len())?;
+                        path.borrowed.extend(origins);
+                        input.clone()
+                    }
+                    _ => {
+                        return Err(
+                            Diagnostic::unsupported("unknown pattern field usage").at(&key.span)
+                        );
+                    }
+                };
+                path.slots.insert(key.span.start, grant);
+            }
+            let value = path.eval(&arm.body, borrow, d)?;
+            if value == Never {
+                continue;
+            }
+            for key in arm.binders.iter().flatten() {
+                path.slots.remove(&key.span.start);
+            }
+            let Some((slots, result)) = &mut joined else {
+                joined = Some((path.slots, value));
+                continue;
+            };
+            if path.slots != *slots {
+                return Err(Diagnostic::new(
+                    arm.body.span.clone(),
+                    "match arms leave different owners",
+                ));
+            }
+            match (result, value) {
+                (View(all), View(next)) => {
+                    path.kernel.spend(next.len())?;
+                    all.extend(next);
+                }
+                (a, b) if *a == b => {}
+                _ => {
+                    return Err(Diagnostic::new(
+                        arm.body.span.clone(),
+                        "match arms return incompatible grants",
+                    ));
+                }
+            }
+        }
+        if let Some((slots, value)) = joined {
+            self.slots = slots;
+            Ok(value)
+        } else {
+            Ok(Never)
+        }
+    }
+
     fn eval(&mut self, e: &Expr, borrow: bool, depth: usize) -> Result<Grant> {
         self.kernel.step(depth)?;
         let d = depth + 1;
@@ -464,21 +600,28 @@ impl Usage<'_> {
                 };
                 let slot = match self.facts.get(&at) {
                     Some(Fact::Holder(slot)) if matches!(e.kind, Form::Var(_) | Form::Hole) => slot,
-                    Some(Fact::External(id))
-                        if matches!(self.kernel.get(*id), Node::Lam { .. }) =>
-                    {
-                        if !self.contracts.contains_key(id) {
-                            return Err(error("function has no checked ownership contract"));
-                        }
-                        return Ok(Callable(*id));
+                    Some(Fact::External(id)) => {
+                        return match self.kernel.get(*id) {
+                            Node::Constructor(BOOL | UNIT_TYPE, _) | Node::Natural(_) => Ok(Scalar),
+                            Node::Constructor(NAT, _) => Ok(Successor),
+                            Node::Lam { .. } if self.contracts.contains_key(id) => {
+                                Ok(Callable(*id))
+                            }
+                            Node::Lam { .. } => {
+                                Err(error("function has no checked ownership contract"))
+                            }
+                            _ => Err(unsupported()),
+                        };
                     }
-                    Some(Fact::Field(ty)) if scalar(*ty) => {
-                        if let Form::Project(base, _) = &e.kind
-                            && matches!(self.eval(base, true, d)?, View(_))
-                        {
-                            return Ok(Scalar);
-                        }
-                        return Err(unsupported());
+                    Some(Fact::Field(ty)) => {
+                        let Form::Project(base, _) = &e.kind else {
+                            return Err(unsupported());
+                        };
+                        return match self.eval(base, true, d)? {
+                            View(_) if scalar(*ty) => Ok(Scalar),
+                            value @ (View(_) | Never) => Ok(value),
+                            _ => Err(unsupported()),
+                        };
                     }
                     _ => return Err(unsupported()),
                 };
@@ -500,12 +643,16 @@ impl Usage<'_> {
             }
             Form::Number(_) => Ok(Scalar),
             Form::Apply(..) => self.call(e, d),
-            Form::Block(bindings, Some(tail)) => {
+            Form::Match(subject, _, arms) => self.branches(subject, arms, borrow, d),
+            Form::Block(bindings, tail) => {
                 self.kernel.spend(self.borrowed.len())?;
                 let before = self.borrowed.clone();
                 for binding in bindings {
                     let (name, expr) = local(binding).ok_or_else(unsupported)?;
                     let grant = self.eval(expr, false, d)?;
+                    if grant == Never {
+                        return Ok(Never);
+                    }
                     if let Some(span) = name {
                         if let View(sources) = &grant {
                             self.kernel.spend(sources.len())?;
@@ -519,14 +666,20 @@ impl Usage<'_> {
                         .at(&expr.span));
                     }
                 }
-                let result = self.eval(tail, borrow, d)?;
+                let result = match tail {
+                    Some(last) => self.eval(last, borrow, d)?,
+                    None => Scalar,
+                };
+                if result == Never {
+                    return Ok(Never);
+                }
                 for binding in bindings {
                     if let Some((Some(span), _)) = local(binding)
                         && let Some(Owner(i)) = self.slots.remove(&span.start)
                     {
                         if matches!(&result, View(origins) if origins.contains(&i)) {
                             return Err(Diagnostic::new(
-                                tail.span.clone(),
+                                tail.as_deref().unwrap_or(e).span.clone(),
                                 "shared view escapes its local owner",
                             ));
                         }

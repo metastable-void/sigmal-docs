@@ -554,6 +554,13 @@ impl Checker<'_> {
             &mut defined,
             &arm.body,
         )?;
+        if let Some(trace) = &mut scope.usage {
+            for (key, name) in arm.binders.iter().zip(names) {
+                if let (Some(key), Some(name)) = (key, name) {
+                    trace.pattern(&name, key, scope.names[&name].ty);
+                }
+            }
+        }
         Ok((scope, pattern))
     }
 
