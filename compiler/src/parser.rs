@@ -241,6 +241,7 @@ impl Parser {
         let mut depth = 0;
         let mut result = None;
         while !self.at_end(end) {
+            let binding_start = self.token().span.start;
             let after_key = if self.brace_form("@") {
                 self.closers[self.next + 1] + 1
             } else {
@@ -270,6 +271,10 @@ impl Parser {
                     break;
                 };
             depth = depth.max(binding_depth);
+            bindings.try_reserve(1).map_err(|_| {
+                Diagnostic::limit("cannot allocate block bindings")
+                    .at(&(binding_start..self.previous_end()))
+            })?;
             bindings.push(binding);
         }
         if !self.at_end(end) {

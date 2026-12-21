@@ -24,6 +24,7 @@ timeout 30 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 16M -smp 1 \
     -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon stdio > "$image.log" || status=$?
 cat "$image.log"
 test "$status" -eq 85
+grep -Fxq 'Checked 8192 bindings twice' "$image.log"
 grep -Fxq 'Vector proof replayed' "$image.log"
 grep -Fq 'add i32 %arg0, %arg1' "$image.log"
 grep -Fxq 'Payload sum is 42' "$image.log"
@@ -137,6 +138,18 @@ grep -Fq '<input>:33536..33537: token limit exceeded' "$image.error"
 # see the long application even when EOF follows a full token buffer.
 awk 'BEGIN { for (i = 0; i < 32768; i++) printf "abcdefghijklmnopqrstuvwxyzABCD " }' > "$image.tokens"
 reject_boot 'expression nesting limit exceeded' < "$image.tokens"
+# Reach the last initializer after checking 8191 text literals.
+awk 'BEGIN {
+    for (i = 0; i < 8191; i++) print "_ = \"abcdefghijklmnopqrstuvwxyzABCD\";"
+    print "_ = missing;"
+}' | reject_boot '<input>:311262..311269: unbound name "missing"'
+# Fill both the source and token budgets. A larger arena could accept this.
+awk 'BEGIN { for (i = 0; i < 8192; i++) printf "_ = \"%120s\";\n", "" }' > "$image.tokens"
+test "$(wc -c < "$image.tokens")" -eq 1048576
+if ! sh compiler/run-guest.sh check < "$image.tokens" > "$image.bad" 2> "$image.error"; then
+    test ! -s "$image.bad"
+    grep -Fqx '<input>:524288..524415: cannot allocate block bindings' "$image.error"
+fi
 echo 'Checked 32768 tokens in 16 MiB and rejected the next token.'
 
 # A 4096-byte key and its terminator fill the key buffer.

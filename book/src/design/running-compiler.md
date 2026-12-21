@@ -3514,7 +3514,7 @@ sh compiler/check-minimal.sh
 
 The guest checks the [header and payload function](#when-the-second-length-depends-on-the-first-vector), exports its proof and replays it in a fresh compiler. It prints the LLVM IR for a function of two unknown words. Look for `add i32`. The guest then evaluates the Sigmal call on `17` and `25` and sends the result `42` to QEMU. The script checks the log and the expected QEMU exit status of `85`.
 
-The image and log are in `target/minimal/x86_64-unknown-none/release/` by default. The kernel uses the same assembly startup as the [LLVM and LLD test](#booting-a-rust-kernel-in-qemu). Its Rust code uses `core`, `alloc` and an 8 MiB arena. The allocator groups blocks by size and reuses freed blocks during compilation. This lets the conversion example below load the standard library within the same budget. The allocator assumes one CPU with interrupts disabled.
+The image and log are in `target/minimal/x86_64-unknown-none/release/` by default. The kernel uses the same assembly startup as the [LLVM and LLD test](#booting-a-rust-kernel-in-qemu). Its Rust code uses `core`, `alloc` and an 8 MiB arena. The allocator reuses free blocks of the requested size. When fresh space runs out, it can split a larger free block. This lets the checker reuse memory from the parser’s token buffer. The arena resets when the last allocation is released. The allocator assumes one CPU with interrupts disabled.
 
 To repeat just that boot, run the saved image with QEMU’s debug console connected to your terminal. The debug exit device encodes the guest’s result as twice the value plus one.
 
@@ -3531,7 +3531,9 @@ The script also checks the signatures of the [Boolean exports](#passing-a-boolea
 
 The lexer accepts up to 32,768 tokens per unit, excluding the end marker. The boot test checks 256 bindings with 128 tokens each. Appending `7` gives `token limit exceeded` at the new byte. A second input has 32,768 names of 30 bytes each. It reaches the parser, which rejects the deeply nested application.
 
-Both the host and the small kernel accept a 1 MiB unit consisting of one discarded text literal and its binding. The same token limit still allows a program to exceed the guest’s memory budget. For example, the hosted compiler accepts 8,192 bindings of the form `_ = "abcdefghijklmnopqrstuvwxyzABCD";`. Those bindings fill the token budget and their parsed expressions exhaust the small guest’s arena.
+The kernel checks 8,192 bindings of the form `_ = "abcdefghijklmnopqrstuvwxyzABCD";` twice in one boot. Each check uses all 32,768 tokens. Replacing the last initializer with `missing` produces the same unbound-name diagnostic as on the host.
+
+Memory use depends on how the source is written. Both the host and the small kernel accept a 1 MiB unit containing one discarded text literal. Spread the same source budget across 8,192 bindings with 120 spaces per string and the host still accepts it. In the 8 MiB arena, the parser reports `cannot allocate block bindings` at the binding that needs a larger buffer.
 
 ## Calling the compiler from C in UEFI
 

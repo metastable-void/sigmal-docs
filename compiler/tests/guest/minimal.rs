@@ -58,6 +58,12 @@ extern "C" fn run() -> ! {
     if input::run() {
         exit(42);
     }
+    // The second check needs the large buffers that the first one split.
+    for _ in 0..2 {
+        let source = "_ = \"abcdefghijklmnopqrstuvwxyzABCD\";\n".repeat(8192);
+        Compiler::new().check(source.as_bytes()).unwrap();
+    }
+    log(b"Checked 8192 bindings twice\n");
     let mut compiler = Compiler::new();
     compiler
         .add_unit(
