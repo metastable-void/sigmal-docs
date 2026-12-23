@@ -214,6 +214,10 @@ else
         fi
     done
 fi
+if [ "$musl" = yes ]; then
+    # Host Rust fixtures must not search the musl C libraries.
+    unset LIBRARY_PATH
+fi
 if [ "$features" = cli,llvm,llvm-uefi ]; then
     # Use the same entry and console adapter on the host. Expose the internal
     # callback here so the test can also pass arbitrary character codes.
