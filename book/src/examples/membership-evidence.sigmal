@@ -1,3 +1,7 @@
+&{ Nat; } = .std.core.prelude;
+List = .std.core.List;
+S = Nat.S;
+
 Occurs = \ (x : Nat) (xs : List Nat) -> $ { 0 } = #{
     Here : \ (tail : List Nat) -> Occurs x (List.Cons Nat x tail);
     Later : \ (y : Nat) (tail : List Nat) -> Occurs x tail ->

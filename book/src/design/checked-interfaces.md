@@ -64,7 +64,7 @@ For the concrete producer above, reduction exposes `UserId` and its public field
 
 ### Passing a value between two abstract carriers
 
-Let `s` and `t` be parameters of type `.idOps`. Each carrier is a small type. The interface gives `x : s.T` no visible constructor, so a generic client cannot match `Wrap(r)` on `x`. If a caller also supplies evidence that `s.T` and `t.T` are equal, the client can transport `x` to `t.T`. Alternatively, it can read a number through `s` and ask `t` to construct a value from that number. The following unit defines both functions and a pair of providers. It takes `Nat` from the enclosing scope. [Source fixture](../examples/carrier-transfer.sigmal)
+Let `s` and `t` be parameters of type `.idOps`. Each carrier is a small type. The interface gives `x : s.T` no visible constructor, so a generic client cannot match `Wrap(r)` on `x`. If a caller also supplies evidence that `s.T` and `t.T` are equal, the client can transport `x` to `t.T`. Alternatively, it can read a number through `s` and ask `t` to construct a value from that number. The following unit opens `Nat` and defines both functions and a pair of providers. [Source fixture](../examples/carrier-transfer.sigmal)
 
 ```sigmal
 {{#include ../examples/carrier-transfer.sigmal}}

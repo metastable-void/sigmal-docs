@@ -1,3 +1,5 @@
+&{ Nat; } = .std.core.prelude;
+
 seed : Nat = 42;
 report = \ (u : Nat) (A : $ { u }) (x : A) -> &{ seen : Nat; seed : Nat; item : A; } =
     &{ seen = u; seed = seed; item = x; };

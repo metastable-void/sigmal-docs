@@ -199,7 +199,7 @@ This record and the two-count record carry the same payloads. The [Agda fixture]
 
 #### Storing the level with the position
 
-An interface can keep the original length and position and still type its payload using the existing record rules. Store the universe level as a natural number and require a proof that the selected position gives that level. This unit assumes the standard `Nat` and the `Fin` family from the collections chapter are in scope. [Compile unit](../../examples/position-level.sigmal)
+An interface can keep the original length and position and still type its payload using the existing record rules. Store the universe level as a natural number and require a proof that the selected position gives that level. This unit opens `Nat` and aliases the standard `Fin` family. [Compile unit](../../examples/position-level.sigmal)
 
 ```sigmal
 {{#include ../../examples/position-level.sigmal}}

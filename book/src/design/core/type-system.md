@@ -250,7 +250,7 @@ Suppose a list contains the number 7 twice. “7 occurs in this list” can be e
 {{#include ../../examples/membership-evidence.sigmal}}
 ```
 
-With `Nat`, its successor `S`, and `List` in scope, the unit returns `&{ left = 0; right = 1; }`. In the family declaration, `x` is the uniform parameter and the list is the index. The `Later` branch receives an induction hypothesis for `prev`. Taking its successor gives the position in the larger list. No comparison of the list elements or search for a witness takes place. [Compile unit](../../examples/membership-evidence.sigmal) · [Structural recursion](#a-recursive-call-in-a-match-arm)
+The unit opens `Nat` and aliases its successor and the standard `List`. It returns `&{ left = 0; right = 1; }`. In the family declaration, `x` is the uniform parameter and the list is the index. The `Later` branch receives an induction hypothesis for `prev`. Taking its successor gives the position in the larger list. No comparison of the list elements or search for a witness takes place. [Compile unit](../../examples/membership-evidence.sigmal) · [Structural recursion](#a-recursive-call-in-a-match-arm)
 
 For these inputs, a function of just the member and the list would have to return both 0 and 1 to implement `position`. The [Agda fixture](../../examples/DependentReductions.agda) proves this impossible. It also checks a function that follows the witness to read the selected *element*. That result equals `x` for every list and witness, by induction. An implementation with `x` available can therefore return it directly for the element operation. Erasing the choice of occurrence in `position` would change its result. [Erasure at an entry point](../compilation.md#erasure-and-storage-at-an-entry-point)
 

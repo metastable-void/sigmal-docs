@@ -1,3 +1,5 @@
+&{ Nat; } = .std.core.prelude;
+
 Eq1 = \ (A : $ { 1 }) (x : A) (y : A) -> $ { 1 } = #{
     Refl : Eq1 A x x;
 };

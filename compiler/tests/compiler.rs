@@ -15,6 +15,43 @@ fn rejects(source: &str) {
 }
 
 #[test]
+fn book_units_supply_their_standard_names() {
+    let carrier = include_str!("../../book/src/examples/carrier-transfer.sigmal");
+    let report = include_str!("../../book/src/examples/level-report.sigmal");
+    let membership = include_str!("../../book/src/examples/membership-evidence.sigmal");
+    for (source, field, expected) in [
+        (carrier, "carried", 0),
+        (carrier, "rebuilt", 7),
+        (carrier, "projected", 7),
+        (report, "seed", 42),
+        (membership, "left", 0),
+        (membership, "right", 1),
+    ] {
+        assert_eq!(
+            check(&format!("{source}.{field}")).as_nat(),
+            Some(expected),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        check(include_str!(
+            "../../book/src/examples/position-level.sigmal"
+        ))
+        .as_nat(),
+        Some(7)
+    );
+    let mut compiler = Compiler::new();
+    compiler.add_unit("reporter", report.as_bytes()).unwrap();
+    for (field, expected) in [("seen", 0), ("item", 7)] {
+        let source = format!("&{{ Nat; }} = .std.core.prelude; (.reporter.report 0 Nat 7).{field}");
+        assert_eq!(
+            compiler.check(source.as_bytes()).unwrap().as_nat(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn level_identity_across_units() {
     let mut c = Compiler::new();
     c.add_unit(

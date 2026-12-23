@@ -1,3 +1,6 @@
+&{ Nat; } = .std.core.prelude;
+Fin = .std.core.Fin;
+
 Eq0 = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq0 A x x; };
 LevelAt = \ (n : Nat) -> Fin n -> Nat;
 Selection = &{

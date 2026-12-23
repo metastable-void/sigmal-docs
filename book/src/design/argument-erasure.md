@@ -1,6 +1,6 @@
 # Erasing arguments after specialization
 
-A universe argument can matter twice in the same call. In the following unit, `u` fixes the universe of `A` and supplies the value of the `seen` field. The unit returns the function together with its seed. [Producer source](../examples/level-report.sigmal)
+A universe argument can matter twice in the same call. In the following unit, `u` fixes the universe of `A` and supplies the value of the `seen` field. The unit opens `Nat` from the standard prelude and returns the function together with its seed. [Producer source](../examples/level-report.sigmal)
 
 ```sigmal
 {{#include ../examples/level-report.sigmal}}
