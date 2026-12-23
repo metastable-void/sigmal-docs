@@ -26,7 +26,9 @@ cargo build --locked --offline -p sigmal-lsp
 target/debug/sigmal-lsp
 ```
 
-An editor starts `sigmal-lsp` over standard input and output using LSP. The server checks each open document in memory after `didOpen` and full-text `didChange`, publishes diagnostics with the document version, and clears them on `didClose`. It also returns full-document semantic tokens for syntax highlighting. The tokens come from the compiler lexer and cover names, operators, numbers, quoted forms, and comments. Highlighting keeps the valid prefix after a lexical error. It treats document URIs as identifiers and never reads a file from them. Positions use UTF-16 code units, including across CRLF and lone CR line endings.
+An editor starts `sigmal-lsp` over standard input and output using LSP. The server checks each open document in memory after `didOpen` and full-text `didChange`, publishes diagnostics with the document version, and clears them on `didClose`.
+
+The same server returns full-document semantic tokens for syntax highlighting. The tokens come from the compiler lexer and cover names, operators, numbers, quoted forms, and comments. Highlighting skips malformed numerals and invalid source characters, then resumes at the next token. An invalid quoted form or unfinished block comment can leave only the prefix highlighted. Document URIs are opaque identifiers; the server never reads files from them. Positions use UTF-16 code units, including across CRLF and lone CR line endings.
 
 On Linux GNU, the build needs a static `libgcc_eh.a` from the target toolchain. The server links that unwinder into its executable so libc is its only shared dependency.
 

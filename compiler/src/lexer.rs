@@ -134,17 +134,21 @@ fn run_len(s: &str, accepts: impl Fn(char) -> bool) -> usize {
 const MAX_TOKENS: usize = 32_768;
 
 pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
-    scan(input, |_| {})
+    scan(input, false, |_| {})
 }
 
-/// Highlight lexemes in source order. A lexical error leaves the valid prefix available.
+/// Highlight lexemes in source order, skipping malformed numerals and invalid characters.
 pub fn highlight(input: &str) -> Vec<HighlightSpan> {
     let mut spans = Vec::new();
-    let _ = scan(input, |span| spans.push(span));
+    let _ = scan(input, true, |span| spans.push(span));
     spans
 }
 
-fn scan(input: &str, mut emit: impl FnMut(HighlightSpan)) -> Result<Vec<Token>, crate::Diagnostic> {
+fn scan(
+    input: &str,
+    recover: bool,
+    mut emit: impl FnMut(HighlightSpan),
+) -> Result<Vec<Token>, crate::Diagnostic> {
     let mut out = Vec::new();
     let mut i = if input.starts_with('\u{feff}') { 3 } else { 0 };
     while i < input.len() {
@@ -225,7 +229,15 @@ fn scan(input: &str, mut emit: impl FnMut(HighlightSpan)) -> Result<Vec<Token>, 
             let (kind, n): (fn(String) -> Kind, usize) = if s.starts_with("...") {
                 (Kind::Punct, 3)
             } else if c.is_ascii_digit() {
-                (Kind::Number, number(s, start)?)
+                let n = match number(s, start) {
+                    Ok(n) => n,
+                    Err(error) if recover && error.span.end > i => {
+                        i = error.span.end;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                (Kind::Number, n)
             } else if name_start(c) {
                 let n = run_len(s, name_continue);
                 (
@@ -252,6 +264,10 @@ fn scan(input: &str, mut emit: impl FnMut(HighlightSpan)) -> Result<Vec<Token>, 
             } else if c.is_ascii() && b"\\.{}():;".contains(&(c as u8)) {
                 (Kind::Punct, 1)
             } else {
+                if recover {
+                    i += c.len_utf8();
+                    continue;
+                }
                 return Err(crate::Diagnostic::new(
                     i..i + c.len_utf8(),
                     "invalid source character",
@@ -340,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn highlighting_uses_lexer_boundaries_and_keeps_error_prefix() {
+    fn highlighting_uses_lexer_boundaries_and_recovers_after_bad_tokens() {
         use HighlightKind as H;
         let source = "\u{feff}α + 0x10; :: note\r\n`+` = \"😀\"";
         assert_eq!(
@@ -367,7 +383,36 @@ mod tests {
             assert_eq!(highlight(source).last().unwrap().kind, H::Variable);
         }
         let source = "x = 1; \u{7} z";
-        assert_eq!(highlight(source).len(), 3);
+        assert_eq!(
+            highlight(source)
+                .iter()
+                .map(|h| (&source[h.span.clone()], h.kind))
+                .collect::<Vec<_>>(),
+            [
+                ("x", H::Variable),
+                ("=", H::Operator),
+                ("1", H::Number),
+                ("z", H::Variable)
+            ]
+        );
+        assert_eq!(lex(source).unwrap_err().span, 7..8);
+        let source = "x = 0b102; y = 1;";
+        assert_eq!(lex(source).unwrap_err().span, 4..9);
+        assert_eq!(
+            highlight(source)
+                .iter()
+                .map(|h| &source[h.span.clone()])
+                .collect::<Vec<_>>(),
+            ["x", "=", "y", "=", "1"]
+        );
+        for bad in ["0b1021", "0b12abc", "0x1G2", "1__2"] {
+            assert!(highlight(bad).is_empty(), "{bad}");
+        }
+        for source in ["0b1é z", "1_日 z", "0x😀 z", "0x; z", "1e; z"] {
+            let last = highlight(source).pop().unwrap();
+            assert_eq!(last.kind, H::Variable);
+            assert_eq!(&source[last.span], "z");
+        }
     }
 }
 

@@ -441,6 +441,14 @@ mod tests {
             semantic_tokens("::[x\r\ny]::\rz"),
             [0, 0, 4, 3, 0, 1, 0, 4, 3, 0, 1, 0, 1, 0, 0]
         );
+        assert_eq!(
+            semantic_tokens("a=0b102;\r\nb=1"),
+            [
+                0, 0, 1, 0, 0, 0, 1, 1, 4, 0, 1, 0, 1, 0, 0, 0, 1, 1, 4, 0, 0, 1, 1, 1, 0
+            ]
+        );
+        assert_eq!(semantic_tokens("0b2\rx"), [1, 0, 1, 0, 0]);
+        assert_eq!(semantic_tokens("\u{7}\u{2028}x"), [0, 2, 1, 0, 0]);
     }
 
     #[test]
