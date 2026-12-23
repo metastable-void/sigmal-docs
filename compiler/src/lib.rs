@@ -28,6 +28,35 @@ mod syntax;
 pub use emit::validate_export;
 pub use lexer::{HighlightKind, HighlightSpan, highlight};
 
+/// An explicitly named definition in a source unit. Ranges are UTF-8 byte offsets.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceDefinition {
+    pub name: String,
+    pub span: Range<usize>,
+}
+
+/// Parse source for editor outlines without resolving imports or checking types.
+pub fn source_definitions(source: &str) -> Result<Vec<SourceDefinition>> {
+    let syntax::Form::Block(bindings, _) = parser::parse(source)?.kind else {
+        return Ok(Vec::new());
+    };
+    Ok(bindings
+        .into_iter()
+        .filter_map(|binding| {
+            let syntax::Binding::Define(Some(key), _, _) = binding else {
+                return None;
+            };
+            let syntax::Identity::Text(name) = key.name else {
+                return None;
+            };
+            Some(SourceDefinition {
+                name,
+                span: key.span,
+            })
+        })
+        .collect())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
     Wasm32,

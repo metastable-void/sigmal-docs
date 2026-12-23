@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! In-memory LSP state. The transport and any editor-specific setup live outside it.
 use serde_json::{Value, json};
-use sigmal::{Compiler, Diagnostic, ErrorKind, HighlightKind, Lookup, ProviderError, highlight};
+use sigmal::{
+    Compiler, Diagnostic, ErrorKind, HighlightKind, Lookup, ProviderError, highlight,
+    source_definitions,
+};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
 
@@ -103,6 +106,7 @@ impl Server {
                 return vec![json!({
                     "jsonrpc": "2.0", "id": id,
                     "result": {"capabilities": {"textDocumentSync": 1,
+                        "documentSymbolProvider": true,
                         "semanticTokensProvider": {
                             "legend": {"tokenTypes": ["variable", "number", "string", "comment", "operator"],
                                        "tokenModifiers": []},
@@ -224,6 +228,37 @@ impl Server {
                     .documents
                     .get(uri)
                     .map(|document| json!({"data": semantic_tokens(&document.text)}));
+                vec![json!({"jsonrpc": "2.0", "id": id, "result": result})]
+            }
+            "textDocument/documentSymbol" => {
+                let Some(id) = id else {
+                    return Vec::new();
+                };
+                let Some(uri) = message
+                    .get("params")
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return vec![error(id, -32602, "Missing document URI")];
+                };
+                let result = self.documents.get(uri).map(|document| {
+                    source_definitions(&document.text)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|symbol| {
+                            let name = if symbol.name.trim().is_empty() {
+                                format!("`{}`", symbol.name)
+                            } else {
+                                symbol.name
+                            };
+                            json!({"name": name, "kind": 13,
+                                   "location": {"uri": uri,
+                                                "range": {"start": position(&document.text, symbol.span.start),
+                                                          "end": position(&document.text, symbol.span.end)}}})
+                        })
+                        .collect::<Vec<_>>()
+                });
                 vec![json!({"jsonrpc": "2.0", "id": id, "result": result})]
             }
             "initialized" | "textDocument/didSave" | "$/cancelRequest" => Vec::new(),
@@ -546,6 +581,60 @@ mod tests {
         );
         assert_eq!(semantic_tokens("0b2\rx"), [1, 0, 1, 0, 0]);
         assert_eq!(semantic_tokens("\u{7}\u{2028}x"), [0, 2, 1, 0, 0]);
+    }
+
+    #[test]
+    fn document_symbols_use_parsed_names_and_utf16_ranges() {
+        let mut server = Server::default();
+        let initialized = server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
+        assert_eq!(
+            initialized[0]["result"]["capabilities"]["documentSymbolProvider"],
+            true
+        );
+        let source = "\u{feff}α = 1;\r:: 😀\n`two words` = 2;\n`` = 3;\n`  ` = 4;\n`😀` = 5;\n_ = 6;\n@{ .std.core.TextSym \"dynamic\" } = 7;\nα";
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": "mem://unit", "version": 1, "text": source}}}));
+        let request = || {
+            json!({"jsonrpc": "2.0", "id": 2,
+            "method": "textDocument/documentSymbol",
+            "params": {"textDocument": {"uri": "mem://unit"}}})
+        };
+        let reply = server.handle(request());
+        let symbols = reply[0]["result"].as_array().unwrap();
+        assert_eq!(symbols.len(), 5);
+        assert_eq!(symbols[0]["name"], "α");
+        assert_eq!(symbols[0]["kind"], 13);
+        assert_eq!(
+            symbols[0]["location"],
+            json!({
+                "uri": "mem://unit", "range": {
+                    "start": {"line": 0, "character": 1},
+                    "end": {"line": 0, "character": 2}
+                }
+            })
+        );
+        assert_eq!(symbols[1]["name"], "two words");
+        assert_eq!(
+            symbols[1]["location"]["range"],
+            json!({
+                "start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 11}
+            })
+        );
+        assert_eq!(symbols[2]["name"], "``");
+        assert_eq!(symbols[3]["name"], "`  `");
+        assert_eq!(symbols[4]["name"], "😀");
+        assert_eq!(
+            symbols[4]["location"]["range"]["end"],
+            json!({"line": 5, "character": 4})
+        );
+
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": "mem://unit", "version": 2},
+                       "contentChanges": [{"text": "α = ("}]}}));
+        assert_eq!(server.handle(request())[0]["result"], json!([]));
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": "mem://unit"}}}));
+        assert_eq!(server.handle(request())[0]["result"], Value::Null);
     }
 
     #[test]
