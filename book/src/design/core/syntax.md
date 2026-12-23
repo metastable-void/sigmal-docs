@@ -142,21 +142,23 @@ A bare block can be an argument, so `f { x }` means `f ({ x })`. In a match head
 
 ### Parsing a block or compile unit
 
-A block ends at its matching `}`. A compile unit ends at the end of its input. Both use the same body grammar. In this grammar, `name` includes quoted and injected names, and `annotation` is an expression checked as a type.
+A block ends at its matching `}`. A compile unit ends at the end of its input. Both use the same body grammar. In this grammar, `name` includes quoted and injected names but excludes bare `_`; `annotation` is an expression checked as a type.
 
 ```text
 body        ::= definition* expression?
-definition  ::= name (":" annotation)? "=" expression ";"
-              | "_" "=" expression ";"
-              | "_" "(" annotation ")" "=" expression ";"
-              | "&" "{" "..." "}" "=" expression ";"
-              | "&" "{" selection (";" selection)* ";"? "}" "=" expression ";"
-              | name "(" (field-binder ("," field-binder)*)? ")" "=" expression ";"
-field-binder ::= name | "_"
-selection   ::= name | key "=" (name | "_")
+definition  ::= head "=" expression ";"
+head        ::= name (":" annotation)?
+              | "_" (":" annotation)?
+              | "_" annotation
+              | name binder+
+              | "&" "{" ("..." | selection (";" selection)* ";"?) "}"
+binder      ::= name | "_" | "(" (name | "_") ":" annotation ")"
+selection   ::= name ("=" (name | "_"))? (":" annotation)?
 ```
 
-At a body boundary, a name followed by a single `:` or the binding token `=` starts a definition. For an injected name, inspect the token after its matching closing brace. Recognize discards, default registrations, and destructuring bindings by their complete left sides, including the `=` after a selector or constructor binder list. Otherwise parse the final expression up to the end of the body. Delimiters inside parentheses, braces, or literals belong to their own construct. The lexer has already distinguished `=` from an identifier such as `==`. For example, `{ f x }` returns an application. To check and discard that application, write `{ _ = f x; }`. An extra semicolon after a bare result has no production.
+At a body boundary, a name followed by a single `:` or the binding token `=` starts a definition. For an injected name, inspect the token after its matching closing brace. Recognize discards, default registrations, and destructuring bindings by their complete left sides, including the `=` after a selector or constructor binder list. Otherwise parse the final expression up to the end of the body. Delimiters inside parentheses, braces, or literals belong to their own construct. The lexer has already distinguished `=` from an identifier such as `==`.
+
+In `_ : T = value;` the colon makes a typed discard; `_ T = value;` registers a default. A constructor binding has at least one binder, so `Only = value;` is an ordinary definition. `{ f x }` returns an application. To check and discard that application, write `{ _ = f x; }`. A bare result cannot have a trailing semicolon.
 
 An injected name must reduce to a concrete symbol in the scope where the name occurs. For example, given `k = .std.core.TextSym "x";`, the definition `@{ k } = 7;` binds `x`. The reference `@{ k }` now returns 7, while `k` still returns the symbol. A second definition of `x` in that scope would repeat the name. Injecting `TextSym "_"` binds or refers to the [ordinary quoted underscore](source-tokens.md#quoted-identifiers). Only the bare token `_` can discard a value or request a default. [Checking a recursive example](../running-compiler.md#computing-a-local-name)
 
