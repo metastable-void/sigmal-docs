@@ -205,6 +205,10 @@ impl Checker<'_> {
 
     // Split the header into fixed arguments, indices, subject and the
     // arguments accepted by each recursive answer.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fold inputs come from separate checked contexts"
+    )]
     fn fold_header(
         &mut self,
         f: &mut Definition,

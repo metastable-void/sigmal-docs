@@ -417,6 +417,10 @@ impl Coverage {
             .map(|indices| indices.binders.as_slice())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pattern checking needs the caller's resolved names and source scope"
+    )]
     pub(in crate::check) fn bind(
         &self,
         checker: &mut Checker<'_>,

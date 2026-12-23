@@ -335,6 +335,10 @@ struct EvidenceInputs {
 }
 
 // The caller keeps the callback and its context live for this request.
+#[expect(
+    clippy::type_complexity,
+    reason = "matches the compiler's package provider callback"
+)]
 unsafe fn package_reader(
     reader: Option<ReadPackage>,
     ctx: *mut c_void,
