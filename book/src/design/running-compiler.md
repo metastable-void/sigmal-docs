@@ -3082,6 +3082,8 @@ The GNU/Linux CLI can emit code for a musl target. To run the compiler itself on
 
 On an x86-64 Linux build machine, install the Rust `x86_64-unknown-linux-musl` target. Set `CC` and `CXX` to the musl C and C++ drivers. Set `LLVM_CONFIG` and `LLD_PREFIX` as above. The build machine must be able to run the selected LLVM tools. Use native object archives or a toolchain that can read the archives’ link-time optimization data.
 
+The C archive also needs a musl-compatible unwinder at link time. Check where the C++ driver finds `libgcc_eh.a`: a `musl-gcc` wrapper can select the GNU archive even when it uses musl headers and libc. That archive may refer to glibc’s `_dl_find_object`, which a musl link cannot supply. Building the C archive with `-Cpanic=abort` does not remove every unwind reference from a prebuilt Rust `alloc` library. Use a toolchain whose unwind archive matches musl.
+
 ```sh
 target=x86_64-unknown-linux-musl
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$CC"
