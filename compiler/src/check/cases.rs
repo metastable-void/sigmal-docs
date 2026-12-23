@@ -208,6 +208,7 @@ impl Checker<'_> {
         f: &mut Definition,
         levels: &[Id],
         family: &Instance,
+        coverage: &Coverage,
         motive: Option<Id>,
     ) -> Result<Option<Fold>> {
         let (params, indices) = family.args.split_at(family.parameters);
@@ -226,13 +227,26 @@ impl Checker<'_> {
             .map(|(i, &(var, _))| (var, i))
             .collect();
         let mut varying = Vec::with_capacity(indices.len() + 1);
+        let mut closed_index = false;
         for index in indices {
             let Some(i) = fixed.remove(index) else {
-                return Ok(None);
+                // DECISION(2026-12-23): Admit a closed index with complete arms and a constant motive. Why: the ordinary recursor checks every branch. Rejected: omitted arms here (their hypotheses need equality transport).
+                // shortcut: omitted arms need equality-packed recursive coverage; add it when that motive is supported.
+                if coverage.specialized()
+                    || motive.is_some()
+                    || !self.kernel.free_variables(*index)?.is_empty()
+                {
+                    return Ok(None);
+                }
+                closed_index = true;
+                continue;
             };
             varying.push(f.binders[i]);
         }
         varying.push(f.binders[subject]);
+        if closed_index && varying.len() != 1 {
+            return Ok(None);
+        }
         let arity = subject + 1;
         let trailing = &f.binders[arity..];
         // A changing accumulator may itself be a type. Close the universe
@@ -254,6 +268,9 @@ impl Checker<'_> {
                 }
                 abstract_result = true;
             }
+        }
+        if closed_index && abstract_result {
+            return Ok(None);
         }
         for &index in indices {
             // A fixed argument must keep its type at every child index.
@@ -414,7 +431,7 @@ impl Checker<'_> {
             .transpose()?;
         let fold = match &mut definition {
             Some((f, levels)) if matches!(subject.kind, Form::Var(_)) => {
-                self.fold_header(f, levels, &family, motive)?
+                self.fold_header(f, levels, &family, &coverage, motive)?
             }
             _ => None,
         };

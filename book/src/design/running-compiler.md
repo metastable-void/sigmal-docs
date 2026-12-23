@@ -1216,6 +1216,16 @@ With the original step, change `^ n : Law` to `^ n`. The checker infers the same
 
 A typo can stop the checker before it reaches the first recursive call. If checking with a fixed result and checking with an inferred motive fail at different places in the same unit, the diagnostic can show both byte ranges. Writing the motive explicitly selects the second interpretation. If the second check needs a [resolver lookup](#reading-source-on-demand) that fails, the compiler reports that failure at the key. A dependency cycle retains its chain of unit IDs. If the lookup succeeds but the dependency contains an error, the diagnostic points into that unit.
 
+### Folding at a closed index
+
+The [fixed-index example](../examples/fixed-index-fold.sigmal) counts two `Node` constructors and returns `2`.
+
+```sigmal
+{{#include ../examples/fixed-index-fold.sigmal}}
+```
+
+`depth` takes `T B.True`, yet its match gives an arm for every constructor, including `Leaf` at `B.False`. The compiler checks every arm at its constructor's index and uses the ordinary recursor with the constant result type `Nat`. A recursive call must select a child whose type is `T B.True`. Replacing `depth t` with `depth x` fails the structural recursion check. The compiler does not yet combine this fold with the equality proof needed to omit the unreachable `Leaf` arm.
+
 ## Inferring one type for a match
 
 A sensor reports a word. Zero means the reading is missing. For any other word, take the low byte. The [reader](../examples/inferred-reading.sigmal) uses 42 for a missing reading.

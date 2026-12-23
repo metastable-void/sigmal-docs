@@ -211,6 +211,33 @@ fn coverage_respects_the_carrier_the_expected_type_and_field_scope() {
 }
 
 #[test]
+fn a_complete_match_can_fold_at_a_closed_index() {
+    let source = include_str!("../../book/src/examples/fixed-index-fold.sigmal");
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(2)
+    );
+    reject(&source.replace("depth t", "depth x"));
+    assert_eq!(
+        compiler()
+            .check(source.replace("N.S (depth t)", "0").as_bytes())
+            .unwrap()
+            .as_nat(),
+        Some(0)
+    );
+    let wrong_child = source
+        .replace(
+            "Node : T B.True -> T B.True;",
+            "Node : T B.True -> T B.True; Flip : T B.False -> T B.True;",
+        )
+        .replace(
+            "Node t => N.S (depth t);",
+            "Node t => N.S (depth t); Flip t => depth t;",
+        );
+    reject(&wrong_child);
+}
+
+#[test]
 fn a_fixed_index_does_not_turn_a_match_into_a_recursive_fold() {
     let src = br"N = .std.core.Nat; B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{ Leaf : T B.False; Node : T B.True -> T B.True; };
