@@ -1,0 +1,6 @@
+&{ Unit; } = .std.core.prelude;
+U32 = .machine.U32;
+
+\ (R : $ { 0 }) (done : Unit -> R)
+  (os : &{ ExitProcess : U32 -> (Unit -> R) -> R; }) -> R =
+    os.ExitProcess 42 done

@@ -3398,11 +3398,26 @@ The image exports `addTwo`, has no imports, and records a zero timestamp. Use `w
 
 ### Building a Windows x86-64 console executable
 
-The checked [answer unit](../examples/answer.sigmal) supplies a pure function. An explicit [entry adapter](../examples/windows-exit.c) calls it and passes its result to `ExitProcess`. A small import library names that OS function. The compiler reads both inputs as bytes and links a console PE without finding an SDK or C runtime on the build host. The entry adapter must follow the Windows ABI and terminate the process; it must not return. [Windows entry-point selection](https://learn.microsoft.com/en-us/cpp/build/reference/entry-entry-point-symbol?view=msvc-170)
+This [Sigmal entry](../examples/windows-process.sigmal) requests `ExitProcess 42` through an explicit OS operation record. The `--call` binding maps that operation to the Win32 import. The checked source is total. At the foreign boundary, `ExitProcess` ends the process instead of returning a `Unit` reply to its continuation.
+
+```sigmal
+{{#include ../examples/windows-process.sigmal}}
+```
+
+With `llvm-coff` enabled, generate the import library from a declaration in the book, then link the checked source. The build needs no Windows SDK or C entry object.
 
 ```sh
 split-file book/src/examples/hosted-target-inputs.txt windows-inputs
 llvm-dlltool -m i386:x86-64 -d windows-inputs/kernel32.def -l kernel32.lib
+target/release/sigmalc windows-x86_64-exe sigmal_entry '->Unit' \
+    --call 'ExitProcess=U32->Unit' --object kernel32=kernel32.lib \
+    < book/src/examples/windows-process.sigmal > answer.exe
+llvm-readobj --file-headers --coff-imports answer.exe
+```
+
+The compiler also accepts a trusted [C entry adapter](../examples/windows-exit.c) that calls the checked [answer function](../examples/answer.sigmal). Compile it for the Windows ABI and supply it as a separate object.
+
+```sh
 clang --target=x86_64-pc-windows-msvc -std=c11 -O2 -ffreestanding \
     -fno-stack-protector -funwind-tables -c book/src/examples/windows-exit.c -o entry.obj
 target/release/sigmalc windows-x86_64-exe answer 0 \
@@ -3411,7 +3426,9 @@ target/release/sigmalc windows-x86_64-exe answer 0 \
 llvm-readobj --file-headers --coff-imports answer.exe
 ```
 
-The image has a console subsystem, a code entry, and an import of `KERNEL32.dll!ExitProcess`. It has no PE export table or implicit library. `windows-x86_64-exe --link-objects` can relink a saved Sigmal object with the same explicit inputs. Rust callers use `LinkOptions::link_windows_executable` or `link_windows_executable_objects`; C callers use `SIGMAL_WINDOWS_X86_64_EXE` with `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [compiler gate](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.sh) checks the image, a byte-identical relink, missing imports, and a wrong-architecture archive. Runtime execution of this compiler-produced image remains to be checked on Windows or Wine.
+Both images have a console subsystem, a code entry, and an import of `KERNEL32.dll!ExitProcess`. Neither example adds a PE export table or an implicit library. A Windows process entry must arrange to terminate; a returning entry would violate that contract. The compiler checks the image shape but cannot prove how a foreign function behaves. [Windows entry-point selection](https://learn.microsoft.com/en-us/cpp/build/reference/entry-entry-point-symbol?view=msvc-170)
+
+`windows-x86_64-exe --link-objects` can relink a saved Sigmal object with the same explicit inputs. Rust callers use `LinkOptions::link_windows_executable` or `link_windows_executable_objects`; C callers use `SIGMAL_WINDOWS_X86_64_EXE` with `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [compiler gate](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.sh) checks both entries, a byte-identical relink, missing imports, and a wrong-architecture archive. Runtime execution of these compiler-produced images remains to be checked on Windows or Wine.
 
 ### Building an x86-64 UEFI application
 

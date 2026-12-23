@@ -17,6 +17,30 @@ grep -Fq 'Name: KERNEL32.dll' "$work/windows-info"
 grep -Fq 'Symbol: ExitProcess' "$work/windows-info"
 test "$(grep -c '^Import {' "$work/windows-info")" -eq 1
 
+source=book/src/examples/windows-process.sigmal
+PATH=/nonexistent "$cli" windows-x86_64-exe sigmal_entry '->Unit' \
+    --call 'ExitProcess=U32->Unit' --object "kernel32=$work/kernel32.lib" \
+    < "$source" > "$work/source-entry.exe"
+"$llvm_bin/llvm-readobj" --file-headers --coff-imports --coff-exports \
+    "$work/source-entry.exe" > "$work/source-entry-info"
+grep -Fq 'IMAGE_SUBSYSTEM_WINDOWS_CUI' "$work/source-entry-info"
+grep -Eq 'AddressOfEntryPoint: 0x[1-9A-F]' "$work/source-entry-info"
+grep -Fq 'ExportTableRVA: 0x0' "$work/source-entry-info"
+grep -Fq 'Name: KERNEL32.dll' "$work/source-entry-info"
+grep -Fq 'Symbol: ExitProcess' "$work/source-entry-info"
+PATH=/nonexistent "$cli" windows-x86_64-object sigmal_entry '->Unit' \
+    --call 'ExitProcess=U32->Unit' < "$source" > "$work/source-entry.obj"
+"$llvm_bin/llvm-objdump" --disassemble --reloc "$work/source-entry.obj" \
+    > "$work/source-entry-code"
+grep -Fq '<sigmal_entry>:' "$work/source-entry-code"
+grep -Fq '$0x28, %rsp' "$work/source-entry-code"
+grep -Fq '$0x2a, %ecx' "$work/source-entry-code"
+grep -Eq 'IMAGE_REL_AMD64_REL32[[:space:]]+ExitProcess' "$work/source-entry-code"
+PATH=/nonexistent "$cli" windows-x86_64-exe --link-objects sigmal_entry \
+    --object "code=$work/source-entry.obj" --object "kernel32=$work/kernel32.lib" \
+    > "$work/source-entry-saved.exe"
+cmp "$work/source-entry.exe" "$work/source-entry-saved.exe"
+
 PATH=/nonexistent "$cli" windows-x86_64-object answer 0 \
     < book/src/examples/answer.sigmal > "$work/answer.obj"
 PATH=/nonexistent "$cli" windows-x86_64-exe --link-objects answer \
@@ -49,4 +73,4 @@ if PATH=/nonexistent "$cli" windows-x86_64-exe answer 0 \
 fi
 test ! -s "$work/rejected.exe"
 grep -Fq 'COFF archive contains a non-x86-64 member' "$work/windows-error"
-echo 'Checked Windows console EXE and indexed COFF and GNU archives passed.'
+echo 'Checked Sigmal and C Windows entries with indexed COFF and GNU archives.'
