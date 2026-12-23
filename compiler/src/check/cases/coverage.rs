@@ -424,6 +424,7 @@ impl Coverage {
             ));
         }
         let mut vars = Vec::new();
+        let mut fields = Vec::with_capacity(branch.fields.len());
         let mut map = BTreeMap::new();
         for (i, (name, &(var, ty))) in names.iter().zip(&branch.fields).enumerate() {
             let ty = if map.is_empty() {
@@ -461,13 +462,18 @@ impl Coverage {
             if let Some(key) = name {
                 define(scope, defined, key, item, &at.span)?;
             }
+            fields.push(item.value);
         }
         let mut constructor = branch.constructor;
         if !map.is_empty() {
             constructor.ty = checker.kernel.rewrite(constructor.ty, &map, 0)?;
             constructor.value = checker.kernel.rewrite(constructor.value, &map, 0)?;
         }
-        Ok(Pattern { vars, constructor })
+        Ok(Pattern {
+            vars,
+            fields,
+            constructor,
+        })
     }
 }
 
@@ -649,21 +655,23 @@ impl Checker<'_> {
                     )?
                 }
                 Rule::Refine(solved) => {
+                    let mut fields = branch.fields.clone();
                     if recursive {
-                        let fields = branch
-                            .fields
-                            .iter()
-                            .map(|&(var, _)| var)
-                            .collect::<Vec<_>>();
-                        if !k.children(family.input.ty, index, &fields, 0)?.is_empty() {
-                            // shortcut: refined fields need their hypothesis types transported with the fields.
-                            return Err(Diagnostic::unsupported(
-                                "recursive coverage with refined constructor fields is unsupported",
-                            ));
+                        // DECISION(2026-12-23): Transport hypotheses with refined fields. Why: their types depend on the same index. Rejected: transporting fields alone (it leaves hypotheses at the old index).
+                        let values = fields.iter().map(|&(var, _)| var).collect::<Vec<_>>();
+                        for (_, child) in k.children(family.input.ty, index, &values, 0)? {
+                            let ty = child.hypothesis(
+                                k,
+                                &|k, item, depth| k.apply_motive(family_motive, item, depth),
+                                0,
+                            )?;
+                            let slot = k.put(Node::Var)?;
+                            fields.push((slot, ty));
+                            slots.push(slot);
                         }
                     }
                     debug_assert!(motive.is_none());
-                    proof.refine(k, &branch.fields, solved, ty, bodies.next().unwrap())?
+                    proof.refine(k, &fields, solved, ty, bodies.next().unwrap())?
                 }
             };
             body = k.put(Node::Lam { var: e, body })?;

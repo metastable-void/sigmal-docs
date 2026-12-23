@@ -306,6 +306,120 @@ fn a_refined_nonrecursive_arm_can_share_a_fold() {
 }
 
 #[test]
+fn a_refined_recursive_field_carries_its_hypothesis() {
+    let source = include_str!("../../book/src/examples/refined-recursive-fold.sigmal");
+    let result = compiler().check(source.as_bytes()).unwrap();
+    assert_eq!(result.as_u32(), Some(1));
+    assert!(result.llvm_ir("depth", 0).unwrap().contains("ret i32 1"));
+    let open = source.replace("depth (T.Tag B.True T.Done)", "depth");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let header = open.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{header}T B.True -> .machine.U32").as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(
+        compiler()
+            .check(source.replace("Tag b t =>", "Tag _ t =>").as_bytes())
+            .unwrap()
+            .as_u32(),
+        Some(1)
+    );
+    reject(&source.replace("depth t", "depth x"));
+    reject(&open.replace(
+        "Tag : \\ (b : B) -> T b -> T b;",
+        "Tag : \\ (b : B) -> T B.False -> T b;",
+    ));
+}
+
+#[test]
+fn refined_arms_keep_both_recursive_answers() {
+    let source = r"B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True;
+            Pair : \ (b : B) -> T b -> T b -> T b;
+        };
+        depth = \ (x : T B.True) -> .machine.U32 = ^ x {
+            Done => 0;
+            Pair b l r =>
+                .machine.wrapAdd
+                    (.machine.wrapAdd (depth l) (depth l))
+                    (.machine.wrapAdd (depth r) 1);
+        };
+        depth (T.Pair B.True (T.Pair B.True T.Done T.Done) T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(3)
+    );
+}
+
+#[test]
+fn a_recursive_field_before_the_refined_index_keeps_its_answer() {
+    let source = r"B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True;
+            Mixed : \ (first : T B.True) (b : B) (last : T b) -> T b;
+        };
+        depth = \ (x : T B.True) -> .machine.U32 = ^ x {
+            Done => 0;
+            Mixed first b last =>
+                .machine.wrapAdd
+                    (.machine.wrapAdd (depth first) (depth first))
+                    (.machine.wrapAdd (depth last) 1);
+        };
+        step = T.Mixed T.Done B.True T.Done;
+        depth (T.Mixed step B.True T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(3)
+    );
+}
+
+#[test]
+fn a_partly_refined_arm_calls_only_the_child_at_the_fixed_index() {
+    let source = r"B = .std.core.Bool;
+        T = \ (i : B) -> $ { 0 } = #{
+            Done : T B.True;
+            Leaf : T B.False;
+            Two : \ (a : B) (b : B) -> T a -> T b -> T a;
+        };
+        depth = \ (x : T B.True) -> .machine.U32 = ^ x {
+            Done => 0;
+            Two a b l r => .machine.wrapAdd (depth l) 1;
+        };
+        depth (T.Two B.True B.False T.Done T.Leaf)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(1)
+    );
+    reject(&source.replace("depth l", "depth r"));
+}
+
+#[test]
+fn a_refined_function_selected_child_keeps_its_answer() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True;
+            Step : \ (b : B) -> (N -> T b) -> T b;
+        };
+        depth = \ (x : T B.True) -> .machine.U32 = ^ x {
+            Done => 0;
+            Step b f => .machine.wrapAdd (depth (f 0)) 1;
+        };
+        depth (T.Step B.True (\ (_ : N) -> T B.True = T.Done))";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(1)
+    );
+}
+
+#[test]
 fn fixed_index_coverage_keeps_function_selected_children() {
     let source = r"N = .std.core.Nat; B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{

@@ -1,0 +1,10 @@
+B = .std.core.Bool;
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Tag : \ (b : B) -> T b -> T b;
+};
+depth = \ (x : T B.True) -> .machine.U32 = ^ x {
+    Done => 0;
+    Tag b t => .machine.wrapAdd (depth t) 1;
+};
+depth (T.Tag B.True T.Done)

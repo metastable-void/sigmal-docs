@@ -20,6 +20,7 @@ pub(super) struct Instance {
 #[derive(Clone)]
 pub(super) struct Pattern {
     pub(super) vars: Vec<Id>,
+    fields: Vec<Id>,
     constructor: Item,
 }
 
@@ -647,7 +648,7 @@ impl Checker<'_> {
             if let Some(f) = definition
                 && fixed.is_some()
             {
-                for (root, children) in self.kernel.children(input.ty, index, &pattern.vars, 0)? {
+                for (root, children) in self.kernel.children(input.ty, index, &pattern.fields, 0)? {
                     // A local declaration may depend on a recursive answer.
                     // Give that answer the same type as the replayed arm.
                     let ty = children.hypothesis(

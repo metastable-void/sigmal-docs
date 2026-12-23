@@ -1226,7 +1226,13 @@ The [fixed-index example](../examples/fixed-index-fold.sigmal) counts two `Node`
 
 `depth` takes `T B.True`, so `Leaf` at `B.False` cannot occur. The checker builds a motive that takes evidence equating the requested index with each constructor's index. It applies the `Node` child's recursive answer to reflexivity and generates the missing `Leaf` arm by eliminating the impossible equality. The result is the ordinary checked recursor applied to reflexivity. It returns the `U32` value `2` for the two `Node` values above. The IR emitter reduces this closed call to `ret i32 2`.
 
-The generated arm still binds a constructor's recursive hypotheses before eliminating the equality. The replay tests also omit constructors with direct and function-valued recursive fields at `B.False`. Replacing `depth t` with `depth x` fails the structural recursion check; a child at `B.False` cannot be passed to `depth`. A complete match with an explicit `Leaf` arm still checks. A refined constructor arm without recursive children can share this fold. Refining a recursive child's fields remains unsupported.
+The generated arm still binds a constructor's recursive hypotheses before eliminating the equality. The replay tests also omit constructors with direct and function-valued recursive fields at `B.False`. Replacing `depth t` with `depth x` fails the structural recursion check; a child at `B.False` cannot be passed to `depth`. A complete match with an explicit `Leaf` arm still checks.
+
+A constructor can also use a field as its result index and in the type of a recursive child. In the [refined fold](../examples/refined-recursive-fold.sigmal), matching `Tag b t` at `T B.True` fixes `b` to `B.True`. The checker transports both `t` and its recursive answer through that equality, so the call `depth t` checks. The closed example returns `1` and reduces to `ret i32 1`; the open function replays as a checked proof.
+
+```sigmal
+{{#include ../examples/refined-recursive-fold.sigmal}}
+```
 
 ## Inferring one type for a match
 
