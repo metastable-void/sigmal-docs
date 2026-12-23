@@ -72,7 +72,7 @@ impl Server {
         if !self.initialized {
             if method == "initialize" {
                 let Some(id) = id else {
-                    return vec![error(Value::Null, -32600, "Initialize requires an id")];
+                    return Vec::new();
                 };
                 let mut unit_documents = BTreeMap::new();
                 if let Some(units) = message
@@ -126,7 +126,7 @@ impl Server {
                 .unwrap_or_default(),
             "shutdown" => {
                 let Some(id) = id else {
-                    return vec![error(Value::Null, -32600, "Shutdown requires an id")];
+                    return Vec::new();
                 };
                 self.shutdown = true;
                 vec![json!({"jsonrpc": "2.0", "id": id, "result": null})]
@@ -867,5 +867,33 @@ mod tests {
         let mut other = Server::default();
         other.handle(json!({"jsonrpc": "2.0", "method": "exit"}));
         assert_eq!(other.exit_code(), Some(1));
+    }
+
+    #[test]
+    fn idless_initialize_and_shutdown_do_not_reply_or_change_state() {
+        let mut server = Server::default();
+        assert!(
+            server
+                .handle(json!({"jsonrpc": "2.0", "method": "initialize"}))
+                .is_empty()
+        );
+        let before = server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "test"}));
+        assert_eq!(before[0]["error"]["code"], -32002);
+
+        assert_eq!(
+            server.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "initialize"}))[0]["id"],
+            2
+        );
+        assert!(
+            server
+                .handle(json!({"jsonrpc": "2.0", "method": "shutdown"}))
+                .is_empty()
+        );
+        let still_running = server.handle(json!({"jsonrpc": "2.0", "id": 3, "method": "test"}));
+        assert_eq!(still_running[0]["error"]["code"], -32601);
+        assert!(
+            server.handle(json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown"}))[0]["result"]
+                .is_null()
+        );
     }
 }
