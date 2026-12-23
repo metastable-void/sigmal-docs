@@ -53,7 +53,7 @@ The result annotation gives the body its expected type. For example, in `use \ (
 
 Without a body, the argument denotes a function type. Thus `F \ (x : A) -> B x` passes the dependent product to `F`. The enclosing delimiter still applies. In `v : F \ (x : A) -> B x = rhs;`, the binding’s `=` ends the whole type annotation and `rhs` initializes `v`. A grouped expression can contain a function value with its own body, as in `v : F (\ (x : A) -> B = g x) = rhs;`. Each form must then typecheck at its use. [Definition annotations](syntax.md#parsing-a-block-or-compile-unit) · [Match header delimiters](matches.md#where-a-match-header-ends)
 
-Consider the following unit with the standard types and literal carriers in scope. [Source fixture](../../examples/lambda-arguments.sigmal)
+Consider the following unit, which opens `Nat` and `Bool` from the standard prelude. [Source fixture](../../examples/lambda-arguments.sigmal)
 
 ```sigmal
 {{#include ../../examples/lambda-arguments.sigmal}}

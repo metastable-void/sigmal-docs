@@ -94,3 +94,29 @@ fn indexed_field_annotation_uses_constructor_refinement() {
     read 0 (Vec.Cons Nat 0 3 (Vec.Nil Nat))";
     assert_eq!(check(vector).as_nat(), Some(3));
 }
+
+#[test]
+fn the_lambda_argument_fixture_checks_its_groupings() {
+    let source = include_str!("../../book/src/examples/lambda-arguments.sigmal");
+    for (field, expected) in [
+        ("bare", 11),
+        ("grouped", 9),
+        ("projected", 7),
+        ("constant", 7),
+        ("scoped", 13),
+    ] {
+        let checked = Compiler::new()
+            .check(format!("{source}.{field}").as_bytes())
+            .unwrap_or_else(|err| panic!("{field}: {err}"));
+        assert_eq!(checked.as_nat(), Some(expected), "{field}");
+    }
+    let ungrouped = source.replace(
+        "callAt (\\ (x : Nat) -> Nat = x) 9",
+        "callAt \\ (x : Nat) -> Nat = x 9",
+    );
+    assert_ne!(ungrouped, source);
+    let ungrouped = format!("{ungrouped}.grouped");
+    let error = Compiler::new().check(ungrouped.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(error.message, "expected a function");
+}

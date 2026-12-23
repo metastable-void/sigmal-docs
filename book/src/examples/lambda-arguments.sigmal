@@ -1,3 +1,5 @@
+&{ Nat; Bool; } = .std.core.prelude;
+
 atSeven = \ (R : $ { 0 }) (f : Nat -> R) -> R = f 7;
 callAt = \ (f : Nat -> Nat) (n : Nat) -> Nat = f n;
 second = \ (_ : Nat) (y : Nat) -> Nat = y;
