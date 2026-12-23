@@ -8,7 +8,7 @@ To run the [reference compiler inside bare Wasm](running-compiler.md#running-the
 
 The first of two small Rust readers accepts the closed identity proof as a byte slice. It can return the resolved term for independent replay or [check it in the guest](#checking-a-proof-without-a-backend). The freestanding build uses `core` and `alloc`. The test host supplies a 256 KiB arena and a panic handler that traps. Each run discards the arena with the Wasm instance. [Source program](../examples/closed-identity.sigmal) · [Wasm test host](../examples/check-freestanding-reader.rs)
 
-Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, LLVM’s `split-file`, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. [Test script](../examples/check-freestanding-reader.sh)
+Run the script from the repository root with the Rust targets `wasm32-unknown-unknown` and `x86_64-unknown-none` installed, a Wasm-capable Clang, and WABT with `wasm-interp --run-export` support. Set `CLANG` to select the compiler. The separate manual backend fixture below uses LLVM’s `split-file`. [Test script](../examples/check-freestanding-reader.sh)
 
 ```sh
 sh book/src/examples/check-freestanding-reader.sh
