@@ -643,7 +643,7 @@ The caller in `byProof` [transports the witness](core/type-system.md#conversion-
 
 The [Agda fixture](../examples/DelayedKey.agda) checks the constructor cases and the failed comparisons in the [simply typed fragment](core/kernel-inductives.md#comparing-open-terms-with-natural-number-recursion). It models the visible tag with successor and the count with `copyNat`. The last section checks the dependent transport in Agda.
 
-Whether the first prelude accepts a provider whose symbol constructor agrees only pointwise remains open. The standard operations themselves must compute their specified keys. [Symbol bootstrap contract](#bootstrapping-key-notation)
+The versioned library profile identifies the checked definitions of `TextSym`, `NatSym` and `BytesSym` independently of the candidate prelude. When a resolver supplies `.std.core.prelude`, the checker compares each of those three projected values with its profile-identified definition by conversion, and the checked interface must retain the values for clients. An ordinary record at type `Prelude` has no such guarantee. A function that agrees with `NatSym` only pointwise, such as `selected`, cannot replace its prelude field: `same` lets clients transport a result, but does not make the functions convertible. An environment may lower the same checked functions differently without changing their kernel terms or key contract. [Symbol bootstrap contract](#bootstrapping-key-notation)
 
 ### Checking source without an open prelude
 
