@@ -228,6 +228,27 @@ impl LinkOptions<'_> {
         unsafe { self.finish(Target::X86_64, exports, inputs, LinkMode::Executable) }
     }
 
+    /// Link a Windows console executable. A trusted input defines
+    /// `sigmal_entry`, which must terminate the process without returning.
+    /// Import libraries may be supplied as indexed COFF archives.
+    ///
+    /// # Safety
+    /// Supply only trusted inputs and a process entry that obeys the Windows ABI.
+    pub unsafe fn link_windows_executable_objects(
+        self,
+        functions: &[&str],
+        inputs: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe {
+            self.finish(
+                Target::WindowsX86_64,
+                functions,
+                inputs,
+                LinkMode::Executable,
+            )
+        }
+    }
+
     /// Emit the Sigmal object first, then link an x86-64 executable with
     /// the supplied startup code and dependencies, in the given order.
     ///
@@ -239,7 +260,30 @@ impl LinkOptions<'_> {
         unit: &Checked,
         dependencies: &[LinkInput<'_>],
     ) -> crate::Result<Artifact> {
-        let t = Target::X86_64;
+        unsafe { self.link_executable_for(Target::X86_64, exports, unit, dependencies) }
+    }
+
+    /// Emit checked functions, then link them with an explicit Windows entry
+    /// object and any needed import libraries.
+    ///
+    /// # Safety
+    /// The requirements of [Self::link_windows_executable_objects] apply.
+    pub unsafe fn link_windows_executable(
+        self,
+        functions: ExecutableExports<'_>,
+        unit: &Checked,
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe { self.link_executable_for(Target::WindowsX86_64, functions, unit, dependencies) }
+    }
+
+    unsafe fn link_executable_for(
+        self,
+        t: Target,
+        exports: ExecutableExports<'_>,
+        unit: &Checked,
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
         let (object, names) = match exports {
             ExecutableExports::Function(f) => (f.object(unit, t)?, alloc::vec![f.export.name]),
             ExecutableExports::Record(r) => (
@@ -254,7 +298,7 @@ impl LinkOptions<'_> {
             bytes: Some(&object),
         });
         inputs.extend_from_slice(dependencies);
-        unsafe { self.link_executable_objects(&names, &inputs) }
+        unsafe { self.finish(t, &names, &inputs, LinkMode::Executable) }
     }
 
     /// Emit and link a selection of record fields in memory.

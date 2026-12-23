@@ -48,7 +48,7 @@ pub enum Format {
     SliceIr(Target),
     Object(Target),
     Link(Target),
-    Executable,
+    Executable(Target),
 }
 
 impl Format {
@@ -64,7 +64,8 @@ impl Format {
             "wasm32" => Self::Link(Target::Wasm32),
             "x86_64" => Self::Link(Target::X86_64),
             "windows-x86_64" => Self::Link(Target::WindowsX86_64),
-            "x86_64-exe" => Self::Executable,
+            "x86_64-exe" => Self::Executable(Target::X86_64),
+            "windows-x86_64-exe" => Self::Executable(Target::WindowsX86_64),
             _ => return None,
         })
     }
@@ -191,7 +192,7 @@ impl<'a> Build<'a> {
         if name == "--link-objects" {
             let target = match format {
                 Format::Link(t) => t,
-                Format::Executable => Target::X86_64,
+                Format::Executable(t) => t,
                 _ => return Err("--link-objects requires a linked output".into()),
             };
             if !has_objects {
@@ -210,7 +211,7 @@ impl<'a> Build<'a> {
                 output_bytes,
             });
         }
-        let executable = matches!(format, Format::Executable);
+        let executable = matches!(format, Format::Executable(_));
         let mut startup = None;
         let mut limit = None;
         let mut import = None;
@@ -227,7 +228,7 @@ impl<'a> Build<'a> {
         for &(option, value) in options {
             if option == "--startup" {
                 if startup.is_some()
-                    || !executable
+                    || !matches!(format, Format::Executable(Target::X86_64))
                     || has_objects
                     || slice.is_some()
                     || !fields.is_empty()
@@ -243,7 +244,7 @@ impl<'a> Build<'a> {
                     _ => return Err("expected --startup linux, qemu-pvh or uefi".into()),
                 });
             } else if option == "--max-link-bytes" {
-                if limit.is_some() || !matches!(format, Format::Link(_) | Format::Executable) {
+                if limit.is_some() || !matches!(format, Format::Link(_) | Format::Executable(_)) {
                     return Err("expected one --max-link-bytes N on a link request".into());
                 }
                 limit = Some(digits(value, "invalid link size limit")?);
@@ -270,7 +271,14 @@ impl<'a> Build<'a> {
             }
         }
         if executable && startup.is_none() && !has_objects {
-            return Err("x86_64-exe requires --startup or an object defining _start".into());
+            return Err(
+                if matches!(format, Format::Executable(Target::WindowsX86_64)) {
+                    "windows-x86_64-exe requires an object defining sigmal_entry"
+                } else {
+                    "x86_64-exe requires --startup or an object defining _start"
+                }
+                .into(),
+            );
         }
         let binding = if !fields.is_empty() {
             let record = RecordExports::from_fields(fields)?;
@@ -311,7 +319,7 @@ impl<'a> Build<'a> {
         };
         match format {
             Format::Object(t) | Format::Link(t) => t.require_backend()?,
-            Format::Executable => Target::X86_64.require_backend()?,
+            Format::Executable(t) => t.require_backend()?,
             _ => {}
         }
         Ok(Self {
@@ -387,15 +395,19 @@ impl<'a> Build<'a> {
                 (Format::Link(t), Objects(names), None) => unsafe {
                     link.link_object_exports(t, names, &plan)
                 },
-                (Format::Executable, Objects(names), None) => unsafe {
-                    link.link_executable_objects(names, &plan)
+                (Format::Executable(t), Objects(names), None) => unsafe {
+                    if t == Target::WindowsX86_64 {
+                        link.link_windows_executable_objects(names, &plan)
+                    } else {
+                        link.link_executable_objects(names, &plan)
+                    }
                 },
                 (Format::Link(t), Record(fields), Some(u)) => unsafe {
                     link.link_record_with(fields, u, t, &plan)
                 },
                 (Format::Link(t), Slice(f), Some(u)) => link.link_byte_fold(*f, u, t),
                 (Format::Link(t), Function(f), Some(u)) => unsafe { link.link(f, u, t, &plan) },
-                (Format::Executable, binding, Some(u)) => {
+                (Format::Executable(t), binding, Some(u)) => {
                     use sigmal::ExecutableExports;
                     let exports = match binding {
                         Record(r) => ExecutableExports::Record(r),
@@ -410,7 +422,11 @@ impl<'a> Build<'a> {
                         }
                         Objects(_) => unreachable!("a saved link has no source"),
                     };
-                    unsafe { link.link_executable(exports, u, &plan) }
+                    if t == Target::WindowsX86_64 {
+                        unsafe { link.link_windows_executable(exports, u, &plan) }
+                    } else {
+                        unsafe { link.link_executable(exports, u, &plan) }
+                    }
                 }
                 _ => unreachable!("invalid build inputs"),
             }?;

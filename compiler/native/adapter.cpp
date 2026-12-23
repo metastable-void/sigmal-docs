@@ -16,8 +16,10 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Object/Archive.h>
 #include <llvm/Object/ELF.h>
 #include <llvm/Object/COFF.h>
+#include <llvm/Object/COFFImportFile.h>
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/Wasm.h>
@@ -312,9 +314,37 @@ struct WasmExports {
   bool byteFold = false;
 };
 
+static llvm::Error validateCoffArchive(llvm::StringRef bytes, llvm::StringRef name) {
+  auto archive = llvm::object::Archive::create(llvm::MemoryBufferRef(bytes, name));
+  if (!archive)
+    return archive.takeError();
+  if ((*archive)->isThin() ||
+      ((*archive)->kind() != llvm::object::Archive::K_COFF &&
+       (*archive)->kind() != llvm::object::Archive::K_GNU) ||
+      !(*archive)->hasSymbolTable())
+    return llvm::createStringError("expected an indexed, self-contained COFF object archive");
+  llvm::Error error = llvm::Error::success();
+  for (const auto &member : (*archive)->children(error)) {
+    auto file = member.getAsBinary();
+    if (!file)
+      return file.takeError();
+    if (auto *object = llvm::dyn_cast<llvm::object::COFFObjectFile>(file->get())) {
+      if (object->getArch() == llvm::Triple::x86_64 && object->isRelocatableObject())
+        continue;
+    } else if (auto *import = llvm::dyn_cast<llvm::object::COFFImportFile>(file->get())) {
+      if (import->getMachine() == llvm::COFF::IMAGE_FILE_MACHINE_AMD64)
+        continue;
+    }
+    return llvm::createStringError("COFF archive contains a non-x86-64 member");
+  }
+  return error;
+}
+
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
                                   unsigned target, bool executable, llvm::ArrayRef<ObjectBuffer> entries,
                                   Calls &calls, WasmExports &requirements) {
+  if (target == 2 && entries.empty() && bytes.starts_with("!<arch>\n"))
+    return validateCoffArchive(bytes, name);
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
@@ -419,16 +449,30 @@ static llvm::Error validateExecutable(llvm::StringRef bytes) {
 }
 
 #ifdef SIGMAL_COFF
-static llvm::Error validateDll(llvm::StringRef bytes) {
+static llvm::Error validatePe(llvm::StringRef bytes, bool executable) {
   auto file = llvm::object::ObjectFile::createObjectFile(
       llvm::MemoryBufferRef(bytes, outputName));
   if (!file)
     return file.takeError();
   const auto *coff = llvm::dyn_cast<llvm::object::COFFObjectFile>(file->get());
   if (!coff || !coff->getPE32PlusHeader() ||
-      coff->getCOFFHeader()->Machine != llvm::COFF::IMAGE_FILE_MACHINE_AMD64 ||
-      !(coff->getCOFFHeader()->Characteristics & llvm::COFF::IMAGE_FILE_DLL) ||
-      coff->getPE32PlusHeader()->AddressOfEntryPoint != 0)
+      coff->getCOFFHeader()->Machine != llvm::COFF::IMAGE_FILE_MACHINE_AMD64)
+    return llvm::createStringError("expected an x86-64 PE32+ image");
+  const bool dll = coff->getCOFFHeader()->Characteristics & llvm::COFF::IMAGE_FILE_DLL;
+  const auto entry = coff->getPE32PlusHeader()->AddressOfEntryPoint;
+  if (executable) {
+    if (dll || !entry ||
+        coff->getPE32PlusHeader()->Subsystem != llvm::COFF::IMAGE_SUBSYSTEM_WINDOWS_CUI)
+      return llvm::createStringError("expected a Windows console executable");
+    const uint64_t entryAddress = coff->getPE32PlusHeader()->ImageBase + entry;
+    for (const auto &section : coff->sections()) {
+      if (section.isText() && entryAddress >= section.getAddress() &&
+          entryAddress - section.getAddress() < section.getSize())
+        return llvm::Error::success();
+    }
+    return llvm::createStringError("sigmal_entry is outside executable code");
+  }
+  if (!dll || entry != 0)
     return llvm::createStringError("expected a code-only x86-64 PE32+ DLL");
   return llvm::Error::success();
 }
@@ -496,20 +540,22 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
     return dest.error("unknown link target");
   LinkRequest request(context, allocate);
   Calls calls;
-  if (executable)
+  if (executable && target == 1)
     calls["_start"].required = true;
   WasmExports requirements;
   llvm::ArrayRef<ObjectBuffer> exports(symbols, symbolCount);
   llvm::SmallVector<const char *, 16> args;
   if (target == 2) {
-    if (executable)
-      return dest.error("a Windows DLL cannot use an ELF startup");
     // DECISION(2026-12-24): Use LLD's SDK-free search mode with explicit MSVC-compatible linking flags. Why: /lldmingw skips host discovery but enables MinGW defaults.
     args.append({"lld-link", "/lldmingw", "/lldignoreenv", "/threads:1",
                  "/auto-import:no", "/runtime-pseudo-reloc:no", "/stdcall-fixup:no",
-                 "/lld-allow-duplicate-weak:no", "/machine:x64",
-                 "/dll", "/noentry", "/nodefaultlib", "/noimplib", "/manifest:no",
+                 "/lld-allow-duplicate-weak:no", "/machine:x64", "/nodefaultlib",
+                 "/noimplib", "/manifest:no",
                  "/timestamp:0", "/out:sigmal-output"});
+    if (executable)
+      args.append({"/subsystem:console", "/entry:sigmal_entry"});
+    else
+      args.append({"/dll", "/noentry"});
   } else {
     args.append({target == 0 ? "wasm-ld" : "ld.lld", "--threads=1", "-o",
                  outputName.data()});
@@ -559,12 +605,12 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
     if (requirements.byteFold)
       args.append({"--export-memory", "--stack-first", "-z", "stack-size=16384", "--initial-memory=65536",
                    "--max-memory=65536"});
-  } else if (target == 2) {
+  } else if (target == 2 && !executable) {
     for (const auto &entry : exports)
       exportArgs.push_back((llvm::Twine("/export:") + llvm::StringRef(entry.data, entry.size)).str());
     for (const auto &arg : exportArgs)
       args.push_back(arg.c_str());
-  } else if (executable) {
+  } else if (executable && target == 1) {
     args.append({"-static", "--entry=_start", "--no-dynamic-linker", "--no-undefined",
                  "--no-dependent-libraries", "--fatal-warnings", "-z", "noexecstack"});
   } else {
@@ -585,13 +631,13 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
 #endif
   if (!runLink(request, dest, args, driver))
     return false;
-  if (executable) {
+  if (executable && target == 1) {
     if (auto error = validateExecutable(request.committed))
       return dest.error(llvm::toString(std::move(error)));
   }
 #ifdef SIGMAL_COFF
   if (target == 2) {
-    if (auto error = validateDll(request.committed))
+    if (auto error = validatePe(request.committed, executable))
       return dest.error(llvm::toString(std::move(error)));
   }
 #endif

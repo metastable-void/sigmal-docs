@@ -3084,8 +3084,8 @@ An x86-64 host can produce bare Wasm without embedding an x86 code generator. Ch
 | `llvm-wasm` | wasm32 objects and modules | `liblldWasm.a`, `liblldCommon.a` |
 | `llvm-x86` | x86-64 ELF objects, shared libraries and [static executables](#linking-a-static-executable) | `liblldELF.a`, `liblldCommon.a` |
 | `llvm` | Wasm and ELF | All three above |
-| `llvm-coff` | ELF and [Windows x86-64 DLLs](#building-a-windows-x86-64-dll) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
-| `llvm-uefi` | ELF, Windows DLLs and [EFI applications](#building-an-x86-64-uefi-application) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
+| `llvm-coff` | ELF, [Windows DLLs](#building-a-windows-x86-64-dll) and [console executables](#building-a-windows-x86-64-console-executable) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
+| `llvm-uefi` | ELF, Windows PE and [EFI applications](#building-an-x86-64-uefi-application) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
 
 For example, build the CLI and C archive for Wasm output in a separate directory.
 
@@ -3385,7 +3385,7 @@ Choose `Startup::QemuPvh` to produce the boot image. In C, use `SIGMAL_LINK` wit
 
 ### Building a Windows x86-64 DLL
 
-Enable `llvm-coff` to emit COFF objects and link PE32+ DLLs from checked Sigmal source. The feature includes `llvm-x86`. Like `llvm-uefi`, it needs the matching LLD source tree at `LLD_SOURCE` to build the in-memory COFF writer. The linker adds no entry point, import library, manifest, default library or Windows SDK. Use this path for code that needs no DLL initialization. It supplies `_fltused` for compiler-generated floating-point code. Other runtime helpers must come from explicit trusted COFF objects; the current link input reader does not accept import libraries. A trusted object's linker directives may add exports beyond those requested by the Sigmal caller. [Cross-target link inputs](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
+Enable `llvm-coff` to emit COFF objects and link PE32+ DLLs from checked Sigmal source. The feature includes `llvm-x86`. Like `llvm-uefi`, it needs the matching LLD source tree at `LLD_SOURCE` to build the in-memory COFF writer. The linker adds no entry point, import library, manifest, default library or Windows SDK. Use this path for code that needs no DLL initialization. It supplies `_fltused` for compiler-generated floating-point code. Other runtime helpers must come from explicit trusted link inputs. Supplemental inputs may include indexed, self-contained archives of COFF objects in COFF or GNU format, such as import libraries; thin archives are rejected. A trusted object's linker directives may add exports beyond those requested by the Sigmal caller. [Cross-target link inputs](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
 
 ```sh
 cargo build --locked --offline --release --workspace --features cli,llvm-coff
@@ -3395,6 +3395,23 @@ llvm-readobj-20 --coff-exports --coff-imports add-two.dll
 ```
 
 The image exports `addTwo`, has no imports, and records a zero timestamp. Use `windows-x86_64-object` for a relocatable COFF object. Rust callers select `Target::WindowsX86_64`; C callers select `SIGMAL_WINDOWS_X86_64` with `SIGMAL_OBJECT`, `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [two-object test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.rs) links a checked function that calls a second checked object. Run `sh compiler/check.sh --uefi` to include its Rust and C checks.
+
+### Building a Windows x86-64 console executable
+
+The checked [answer unit](../examples/answer.sigmal) supplies a pure function. An explicit [entry adapter](../examples/windows-exit.c) calls it and passes its result to `ExitProcess`. A small import library names that OS function. The compiler reads both inputs as bytes and links a console PE without finding an SDK or C runtime on the build host. The entry adapter must follow the Windows ABI and terminate the process; it must not return. [Windows entry-point selection](https://learn.microsoft.com/en-us/cpp/build/reference/entry-entry-point-symbol?view=msvc-170)
+
+```sh
+split-file book/src/examples/hosted-target-inputs.txt windows-inputs
+llvm-dlltool -m i386:x86-64 -d windows-inputs/kernel32.def -l kernel32.lib
+clang --target=x86_64-pc-windows-msvc -std=c11 -O2 -ffreestanding \
+    -fno-stack-protector -funwind-tables -c book/src/examples/windows-exit.c -o entry.obj
+target/release/sigmalc windows-x86_64-exe answer 0 \
+    --object entry=entry.obj --object kernel32=kernel32.lib \
+    < book/src/examples/answer.sigmal > answer.exe
+llvm-readobj --file-headers --coff-imports answer.exe
+```
+
+The image has a console subsystem, a code entry, and an import of `KERNEL32.dll!ExitProcess`. It has no PE export table or implicit library. `windows-x86_64-exe --link-objects` can relink a saved Sigmal object with the same explicit inputs. Rust callers use `LinkOptions::link_windows_executable` or `link_windows_executable_objects`; C callers use `SIGMAL_WINDOWS_X86_64_EXE` with `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [compiler gate](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.sh) checks the image, a byte-identical relink, missing imports, and a wrong-architecture archive. Runtime execution of this compiler-produced image remains to be checked on Windows or Wine.
 
 ### Building an x86-64 UEFI application
 

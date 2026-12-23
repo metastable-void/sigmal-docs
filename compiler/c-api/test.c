@@ -912,6 +912,35 @@ static void test_executable(void) {
     sigmal_artifact_release(code);
 }
 
+#ifdef TEST_COFF
+static void test_windows_executable(void) {
+    sigmal_bytes entry = {windows_entry, sizeof windows_entry};
+    sigmal_bytes imports = {windows_import, sizeof windows_import};
+    sigmal_object objects[] = {{B("entry"), &entry}, {B("kernel32"), &imports}};
+    sigmal_request req = {0};
+    req.source = B(".machine.wrapAdd 40 2");
+    req.export_name = B("answer");
+    req.operation = SIGMAL_LINK;
+    req.target = SIGMAL_WINDOWS_X86_64_EXE;
+    req.objects = objects;
+    req.object_count = 2;
+    sigmal_artifact *image = NULL;
+    struct observed obs = {0};
+    sigmal_delivery output = {&image, NULL, report, &obs};
+    assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
+    size_t size;
+    const uint8_t *bytes = sigmal_artifact_view(image, &size);
+    assert(size > 256 && !memcmp(bytes, "MZ", 2));
+    size_t pe = (size_t)bytes[60] | (size_t)bytes[61] << 8 |
+                (size_t)bytes[62] << 16 | (size_t)bytes[63] << 24;
+    assert(pe + 24 + 128 < size && !memcmp(bytes + pe, "PE\0\0", 4));
+    assert(bytes[pe + 24 + 16] || bytes[pe + 24 + 17]);
+    assert(bytes[pe + 24 + 68] == 3 && bytes[pe + 24 + 69] == 0);
+    assert(obs.errors == 0);
+    sigmal_artifact_release(image);
+}
+#endif
+
 static void test_streamed_link(int32_t target) {
     sigmal_request req = {0};
     req.target = target;
@@ -1005,6 +1034,7 @@ int main(void) {
 #ifdef TEST_COFF
     test_delivery(SIGMAL_OBJECT, SIGMAL_WINDOWS_X86_64);
     test_delivery(SIGMAL_LINK, SIGMAL_WINDOWS_X86_64);
+    test_windows_executable();
 #endif
 #endif
     test_resolver();

@@ -71,6 +71,9 @@ enum { SIGMAL_X86_64_UEFI = 5 };
 /* With llvm-coff, LINK emits a PE32+ DLL with named exports and no entry
    point, import library, manifest or implicit runtime. OBJECT emits COFF. */
 enum { SIGMAL_WINDOWS_X86_64 = 6 };
+/* With llvm-coff, LINK and LINK_OBJECTS use a caller-supplied sigmal_entry
+   and explicit COFF objects or import libraries to build a console EXE. */
+enum { SIGMAL_WINDOWS_X86_64_EXE = 7 };
 /* SIGMAL_X86_64_EXE is for LINK, LINK_OBJECTS and BYTES_LINK only.
    Supply trusted objects defining one strong _start in executable code.
    The linker adds no startup code, loader or libraries. The caller supplies

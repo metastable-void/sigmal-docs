@@ -478,7 +478,7 @@ unsafe fn run(
     const INTERFACE: i32 = 10;
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE);
     let target_required = matches!(operation, 2..=BYTES_LINK);
-    let executable = target == 2 && matches!(operation, 3 | 4 | BYTES_LINK);
+    let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
         (3, 4) => Some(sigmal::Startup::QemuPvh),
@@ -495,9 +495,7 @@ unsafe fn run(
         return Err(invalid("built-in startup takes no additional objects"));
     }
     if executable && object_count == 0 {
-        return Err(invalid(
-            "an executable needs a startup object defining _start",
-        ));
+        return Err(invalid("an executable needs an explicit startup object"));
     }
     if let Some((ref kind, count)) = bindings {
         let fields = matches!(kind, Bindings::Exports(_));
@@ -540,10 +538,10 @@ unsafe fn run(
     if checking && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
-    let ir_target = matches!(target, 0 | 1 | 6);
+    let ir_target = matches!(target, 0 | 1 | 6 | 7);
     let target = match target {
         0 => sigmal::Target::Wasm32,
-        6 => sigmal::Target::WindowsX86_64,
+        6 | 7 => sigmal::Target::WindowsX86_64,
         _ => sigmal::Target::X86_64,
     };
     if target_required && operation != BYTES_IR {
@@ -728,7 +726,11 @@ unsafe fn run(
                 saved_exports.push(binding.name);
             }
             return if executable {
-                unsafe { link.link_executable_objects(&saved_exports, &inputs) }
+                if target == sigmal::Target::WindowsX86_64 {
+                    unsafe { link.link_windows_executable_objects(&saved_exports, &inputs) }
+                } else {
+                    unsafe { link.link_executable_objects(&saved_exports, &inputs) }
+                }
             } else {
                 unsafe { link.link_object_exports(target, &saved_exports, &inputs) }
             }
@@ -790,7 +792,12 @@ unsafe fn run(
         } else {
             ExecutableExports::Function(entry.as_ref().ok_or_else(|| invalid("missing entry"))?)
         };
-        return unsafe { link.link_executable(exports, &checked, &inputs) }.map_err(diag);
+        return if target == sigmal::Target::WindowsX86_64 {
+            unsafe { link.link_windows_executable(exports, &checked, &inputs) }
+        } else {
+            unsafe { link.link_executable(exports, &checked, &inputs) }
+        }
+        .map_err(diag);
     }
     if let Some(record) = record {
         return match operation {

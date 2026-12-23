@@ -84,6 +84,20 @@ if [ "$llvm" = yes ]; then
         "$cc" -c -x assembler - -o "$work/interp.o"
     write_fixture interpreter_request "$work/interp.o" >> "$work/identity-fixture.h"
 fi
+if [ "$features" = cli,llvm,llvm-uefi ]; then
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    "$tools/split-file" book/src/examples/hosted-target-inputs.txt "$work/windows-inputs"
+    "$tools/llvm-dlltool" -m i386:x86-64 -d "$work/windows-inputs/kernel32.def" -l "$work/kernel32.lib"
+    "$tools/clang" --target=x86_64-pc-windows-msvc -std=c11 -O2 -ffreestanding \
+        -fno-stack-protector -funwind-tables -c book/src/examples/windows-exit.c \
+        -o "$work/windows-exit.obj"
+    {
+        printf '%s\n' '#ifdef TEST_COFF'
+        write_fixture windows_entry "$work/windows-exit.obj"
+        write_fixture windows_import "$work/kernel32.lib"
+        printf '%s\n' '#endif'
+    } >> "$work/identity-fixture.h"
+fi
 
 check_c() {
     # LDFLAGS and the remaining arguments supply the host link libraries.
@@ -497,4 +511,7 @@ for src in book/src/examples/add-two.sigmal book/src/examples/list-add-two.sigma
     "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/call.c -L"$work" -ladd -lcompare -ldigits -lcomplex -lcoordinate -lpacket -llookup -o "$work/call"
     LD_LIBRARY_PATH=$work${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH} "$work/call"
 done
-echo 'Rust, C, Wasm and x86-64 ELF checks passed.'
+if [ "$features" = cli,llvm,llvm-uefi ]; then
+    sh compiler/tests/windows.sh "$cli" "$work" "$llvm_bin"
+fi
+echo 'Rust, C, Wasm, x86-64 ELF and optional PE checks passed.'
