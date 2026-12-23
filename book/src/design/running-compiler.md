@@ -32,7 +32,9 @@ The same server returns full-document semantic tokens for syntax highlighting. T
 
 On Linux GNU, the build needs a static `libgcc_eh.a` from the target toolchain. The server links that unwinder into its executable so libc is its only shared dependency.
 
-This first server checks self-contained documents. It has no mapping from editor documents to resolver keys yet, so an import of another user unit reports a missing input as an informational diagnostic. Clients still need to start the server and associate it with Sigmal buffers; cross-unit diagnostics remain open. Run `cargo test --offline -p sigmal-lsp` to check its protocol transcript, highlighting, and byte framing.
+To resolve imports from other open buffers, pass `initializationOptions.unitDocuments` in the LSP `initialize` request. It maps a text import key to an opaque document URI. For example, `{"unitDocuments":{"math":"memory:math"}}` lets `.math` read the open `memory:math` buffer. Several keys may name the same URI and then share one checked unit. The mapping lasts for the server session. Its URI must match the `didOpen` URI exactly; the server does not normalize it or read files. An unopened or closed mapped document is missing. The keys `std` and `machine` are reserved, and nontext import keys still need another resolver.
+
+After an open, change, or close, the server checks all remaining open documents. An error in an imported unit appears at its own buffer's range, with a note at the start of each importer that failed to check. This first implementation rechecks on the protocol thread, so large sets of open documents can delay editing. Clients still need to start the server and associate it with Sigmal buffers. Run `cargo test --offline -p sigmal-lsp` to check the resolver mapping, protocol transcript, highlighting, and byte framing.
 
 ## Selecting a local addition function
 

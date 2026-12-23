@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! In-memory LSP state. The transport and any editor-specific setup live outside it.
 use serde_json::{Value, json};
-use sigmal::{Compiler, Diagnostic, ErrorKind, HighlightKind, highlight};
+use sigmal::{Compiler, Diagnostic, ErrorKind, HighlightKind, Lookup, ProviderError, highlight};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
 
@@ -19,6 +19,7 @@ pub struct Server {
     shutdown: bool,
     exit_code: Option<i32>,
     documents: BTreeMap<String, Document>,
+    unit_documents: BTreeMap<String, String>,
 }
 
 impl Server {
@@ -73,6 +74,31 @@ impl Server {
                 let Some(id) = id else {
                     return vec![error(Value::Null, -32600, "Initialize requires an id")];
                 };
+                let mut unit_documents = BTreeMap::new();
+                if let Some(units) = message
+                    .get("params")
+                    .and_then(|params| params.get("initializationOptions"))
+                    .and_then(|options| options.get("unitDocuments"))
+                    .filter(|units| !units.is_null())
+                {
+                    let Some(units) = units.as_object() else {
+                        return vec![error(
+                            id,
+                            -32602,
+                            "unitDocuments must be a key-to-URI object",
+                        )];
+                    };
+                    for (key, uri) in units {
+                        let Some(uri) = uri.as_str().filter(|uri| !uri.is_empty()) else {
+                            return vec![error(id, -32602, "unitDocuments needs nonempty URIs")];
+                        };
+                        if matches!(key.as_str(), "std" | "machine") {
+                            return vec![error(id, -32602, "reserved compile unit key")];
+                        }
+                        unit_documents.insert(key.clone(), uri.into());
+                    }
+                }
+                self.unit_documents = unit_documents;
                 self.initialized = true;
                 return vec![json!({
                     "jsonrpc": "2.0", "id": id,
@@ -123,7 +149,7 @@ impl Server {
                         version,
                     },
                 );
-                vec![self.diagnostics(uri)]
+                self.diagnostics_all()
             }
             "textDocument/didChange" => {
                 let Some(params) = message.get("params") else {
@@ -163,7 +189,7 @@ impl Server {
                 };
                 current.text = text.into();
                 current.version = version;
-                vec![self.diagnostics(uri)]
+                self.diagnostics_all()
             }
             "textDocument/didClose" => {
                 let Some(uri) = message
@@ -175,10 +201,12 @@ impl Server {
                     return Vec::new();
                 };
                 self.documents.remove(uri);
-                vec![
+                let mut messages = vec![
                     json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                             "params": {"uri": uri, "diagnostics": []}}),
-                ]
+                ];
+                messages.extend(self.diagnostics_all());
+                messages
             }
             "textDocument/semanticTokens/full" => {
                 let Some(id) = id else {
@@ -205,17 +233,86 @@ impl Server {
         }
     }
 
-    fn diagnostics(&self, uri: &str) -> Value {
-        let document = &self.documents[uri];
-        // shortcut: checks run on the protocol thread; add cancellation when they block editing.
-        let diagnostics: Vec<Value> = Compiler::new()
-            .check(document.text.as_bytes())
-            .err()
-            .into_iter()
-            .map(|diagnostic| lsp_diagnostic(&document.text, diagnostic))
+    fn diagnostics_all(&self) -> Vec<Value> {
+        let mut ids = BTreeMap::<&str, String>::new();
+        for uri in self.unit_documents.values() {
+            if !ids.contains_key(uri.as_str()) {
+                ids.insert(uri, format!("unit:{}", ids.len()));
+            }
+        }
+        let by_id: BTreeMap<&str, &str> = ids
+            .iter()
+            .filter(|(uri, _)| self.documents.contains_key(**uri))
+            .map(|(uri, id)| (id.as_str(), *uri))
             .collect();
-        json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-               "params": {"uri": uri, "version": document.version, "diagnostics": diagnostics}})
+        let mut diagnostics: BTreeMap<&str, Vec<Value>> = self
+            .documents
+            .keys()
+            .map(|uri| (uri.as_str(), Vec::new()))
+            .collect();
+        // shortcut: recheck every open entry on the protocol thread; add dependency tracking when edits block the editor.
+        for (uri, document) in &self.documents {
+            let result = Compiler::new().check_with(
+                document.text.as_bytes(),
+                ids.get(uri.as_str()).map(String::as_str),
+                |query, offer| match query {
+                    Lookup::Text(key) => self
+                        .unit_documents
+                        .get(key)
+                        .filter(|uri| self.documents.contains_key(*uri))
+                        .and_then(|uri| ids.get(uri.as_str()))
+                        .map(|id| offer(id.as_bytes()))
+                        .unwrap_or(Err(ProviderError::Missing)),
+                    Lookup::Read(id) => by_id
+                        .get(id)
+                        .and_then(|uri| self.documents.get(*uri))
+                        .map(|document| offer(document.text.as_bytes()))
+                        .unwrap_or(Err(ProviderError::Failed)),
+                    _ => Err(ProviderError::Missing),
+                },
+            );
+            let Err(diagnostic) = result else { continue };
+            if let Some(target) = diagnostic.unit.as_deref().and_then(|id| by_id.get(id)) {
+                let target_document = &self.documents[*target];
+                let value = lsp_diagnostic(&target_document.text, diagnostic);
+                let bucket = diagnostics.entry(target).or_default();
+                if !bucket.contains(&value) {
+                    bucket.push(value);
+                }
+                if *target != uri {
+                    let note = json!({"range": {"start": {"line": 0, "character": 0},
+                                                  "end": {"line": 0, "character": 0}},
+                                      "severity": 3, "source": "sigmal",
+                                      "message": format!("dependency {target} failed to check")});
+                    diagnostics.entry(uri.as_str()).or_default().push(note);
+                }
+            } else {
+                let value = if diagnostic.unit.is_some() {
+                    lsp_diagnostic(
+                        &document.text,
+                        Diagnostic {
+                            span: 0..0,
+                            message: format!("dependency failed to check: {diagnostic}"),
+                            ..diagnostic
+                        },
+                    )
+                } else {
+                    lsp_diagnostic(&document.text, diagnostic)
+                };
+                let bucket = diagnostics.entry(uri.as_str()).or_default();
+                if !bucket.contains(&value) {
+                    bucket.push(value);
+                }
+            }
+        }
+        diagnostics
+            .into_iter()
+            .map(|(uri, diagnostics)| {
+                json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                       "params": {"uri": uri, "version": self.documents[uri].version,
+                                  "diagnostics": diagnostics}})
+            })
+            .collect()
     }
 }
 
@@ -485,6 +582,153 @@ mod tests {
             "method":"textDocument/semanticTokens/full","params":{
                 "textDocument":{"uri":"memory:highlight"}}}));
         assert_eq!(closed[0]["result"], Value::Null);
+    }
+
+    #[test]
+    fn open_unit_mapping_routes_errors_and_refreshes_importers() {
+        let mut server = Server::default();
+        server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"initializationOptions": {"unitDocuments": {
+            "lib": "memory:lib"
+        }}}}));
+        let open = |uri: &str, version, text: &str| {
+            json!({"jsonrpc": "2.0",
+            "method": "textDocument/didOpen", "params": {"textDocument": {
+                "uri": uri, "version": version, "text": text}}})
+        };
+        let change = |uri: &str, version, text: &str| {
+            json!({"jsonrpc": "2.0",
+            "method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"text": text}]}})
+        };
+        let for_uri = |messages: Vec<Value>, uri: &str| -> Value {
+            messages
+                .into_iter()
+                .find(|message| message["params"]["uri"] == uri)
+                .unwrap()["params"]["diagnostics"]
+                .clone()
+        };
+        let missing = for_uri(
+            server.handle(open("memory:entry", 1, ".lib")),
+            "memory:entry",
+        );
+        assert_eq!(missing[0]["severity"], 3);
+
+        let messages = server.handle(open("memory:lib", 1, "x = 1;\ny ="));
+        let importer = for_uri(messages.clone(), "memory:entry");
+        let producer = for_uri(messages, "memory:lib");
+        assert_eq!(importer[0]["severity"], 3);
+        assert_eq!(
+            importer[0]["message"],
+            "dependency memory:lib failed to check"
+        );
+        assert_eq!(importer[0]["range"]["start"]["line"], 0);
+        assert_eq!(producer[0]["severity"], 1);
+        assert_eq!(producer[0]["range"]["start"]["line"], 1);
+        assert_eq!(producer.as_array().unwrap().len(), 1);
+
+        let fixed = server.handle(change("memory:lib", 2, "7"));
+        assert!(
+            for_uri(fixed.clone(), "memory:entry")
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(for_uri(fixed, "memory:lib").as_array().unwrap().is_empty());
+
+        let closed = server.handle(json!({"jsonrpc": "2.0",
+            "method": "textDocument/didClose", "params": {
+                "textDocument": {"uri": "memory:lib"}}}));
+        assert!(
+            closed[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let missing = for_uri(closed, "memory:entry");
+        assert_eq!(missing[0]["severity"], 3);
+    }
+
+    #[test]
+    fn aliases_share_a_unit_and_its_entry_detects_cycles() {
+        let mut server = Server::default();
+        let invalid = server.handle(json!({"jsonrpc": "2.0", "id": 1,
+            "method": "initialize", "params": {"initializationOptions": {
+                "unitDocuments": {"left": "memory:unit", "std": "memory:other"}}}}));
+        assert_eq!(invalid[0]["error"]["code"], -32602);
+        server.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "initialize",
+        "params": {"initializationOptions": {"unitDocuments": {
+            "left": "memory:unit", "right": "memory:unit"
+        }}}}));
+        let open = |uri: &str, text: &str| {
+            json!({"jsonrpc": "2.0",
+            "method": "textDocument/didOpen", "params": {"textDocument": {
+                "uri": uri, "version": 1, "text": text}}})
+        };
+        server.handle(open("memory:unit", "k = @{}; k"));
+        let checked = server.handle(open(
+            "memory:entry",
+            "r = &{ @{ .left } = 7; }; _ = .left; r.@{ .right }",
+        ));
+        assert!(checked.iter().all(|message| {
+            message["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        }));
+        let repeated = server.handle(json!({"jsonrpc": "2.0", "id": 3,
+            "method": "initialize", "params": {}}));
+        assert_eq!(repeated[0]["error"]["code"], -32600);
+        let standard = server.handle(open("memory:std", ".std.core.prelude.Nat"));
+        assert!(standard.iter().all(|message| {
+            message["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        }));
+
+        let mut cycle = Server::default();
+        cycle.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"initializationOptions": {"unitDocuments": {
+            "self": "memory:unit"
+        }}}}));
+        let diagnosed = cycle.handle(open("memory:unit", ".self"));
+        assert!(
+            diagnosed[0]["params"]["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("cycle")
+        );
+
+        let mut mutual = Server::default();
+        mutual.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"initializationOptions": {"unitDocuments": {
+            "a": "memory:a", "b": "memory:b"
+        }}}}));
+        mutual.handle(open("memory:a", ".b"));
+        let diagnosed = mutual.handle(open("memory:b", "\n\n.a"));
+        for (uri, line) in [("memory:a", 0), ("memory:b", 2)] {
+            let message = diagnosed
+                .iter()
+                .find(|message| message["params"]["uri"] == uri)
+                .unwrap();
+            assert!(
+                message["params"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|diagnostic| diagnostic["severity"] == 1
+                        && diagnostic["range"]["start"]["line"] == line),
+                "{uri}: {message}"
+            );
+        }
+
+        let mut nullable = Server::default();
+        let initialized = nullable.handle(json!({"jsonrpc": "2.0", "id": 1,
+            "method": "initialize", "params": {"initializationOptions": {
+                "unitDocuments": null}}}));
+        assert!(initialized[0]["result"].is_object());
     }
 
     #[test]
