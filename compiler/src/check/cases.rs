@@ -241,7 +241,8 @@ impl Checker<'_> {
             varying.push(f.binders[i]);
         }
         varying.push(f.binders[subject]);
-        if closed_index && varying.len() != 1 {
+        // DECISION(2026-12-23): Fold complete mixed-index matches with the ordinary recursor. Why: a coverage proof packing all indices holds varying indices fixed at recursive children. Rejected: using that proof for mixed indices (it gives the child the parent's index).
+        if closed_index && varying.len() != 1 && coverage.specialized() {
             return Ok(None);
         }
         let arity = subject + 1;

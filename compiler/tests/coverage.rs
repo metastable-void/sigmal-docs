@@ -467,6 +467,104 @@ fn recursive_coverage_packs_two_closed_indices_together() {
     );
 }
 
+#[test]
+fn a_fixed_index_and_a_varying_index_share_one_recursive_motive() {
+    let source = include_str!("../../book/src/examples/mixed-index-fold.sigmal");
+    let result = compiler().check(source.as_bytes()).unwrap();
+    assert_eq!(result.as_u32(), Some(2));
+    assert!(result.llvm_ir("depth", 0).unwrap().contains("ret i32 2"));
+    let crossing = source.replace(
+        "depth 0 (T.Grow 0 (T.Step 0 T.Done))",
+        "depth 1 (T.Cross 0 T.FalseDone)",
+    );
+    assert_eq!(
+        compiler().check(crossing.as_bytes()).unwrap().as_u32(),
+        Some(0)
+    );
+
+    let open = source.replace("depth 0 (T.Grow 0 (T.Step 0 T.Done))", "depth");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let header = open.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{header}\\ (n : N) -> T B.True n -> .machine.U32").as_bytes(),
+        )
+        .unwrap();
+
+    reject(&source.replace("Cross m t => 0;", "Cross m t => depth m t;"));
+    reject(&source.replace("depth m t) 1", "depth (N.S m) t) 1"));
+    reject(&source.replace(
+        "Grow m t => .machine.wrapAdd (depth (N.S m) t) 1;",
+        "Grow m t => depth m (T.Grow m t);",
+    ));
+    let omitted = source.replace("FalseDone => 0;", "");
+    assert_eq!(
+        compiler().check(omitted.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+
+    let last = format!(
+        "{}last = \\ (n : N) (x : T B.True n) -> N = ^ x {{
+            Done => n; FalseDone => 7; Step m t => last m t;
+            Cross m t => n; Grow m t => last (N.S m) t;
+        }}; last 1 (T.Step 0 T.Done)",
+        source.split("depth =").next().unwrap()
+    );
+    assert_eq!(compiler().check(last.as_bytes()).unwrap().as_nat(), Some(0));
+    let captured = last.replace("Done => n;", "Done => (\\ (_ : N) -> N = n) 0;");
+    assert_eq!(
+        compiler().check(captured.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+}
+
+#[test]
+fn mixed_index_fold_works_when_the_fixed_index_is_last() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (n : N) (b : B) -> $ { 0 } = #{
+            Done : T 0 B.True;
+            FalseDone : T 0 B.False;
+            Step : \ (n : N) -> T n B.True -> T (N.S n) B.True;
+        };
+        depth = \ (n : N) (x : T n B.True) -> .machine.U32 = ^ x {
+            Done => 0;
+            FalseDone => 0;
+            Step m t => .machine.wrapAdd (depth m t) 1;
+        };
+        depth 1 (T.Step 0 T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(1)
+    );
+}
+
+#[test]
+fn mixed_index_fold_can_vary_two_indices() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (b : B) (n : N) (m : N) -> $ { 0 } = #{
+            Done : T B.True 0 0;
+            FalseDone : T B.False 0 0;
+            StepN : \ (n : N) (m : N) -> T B.True n m -> T B.True (N.S n) m;
+            StepM : \ (n : N) (m : N) -> T B.True n m -> T B.True n (N.S m);
+        };
+        depth = \ (n : N) (m : N) (x : T B.True n m) -> .machine.U32 = ^ x {
+            Done => 0;
+            FalseDone => 0;
+            StepN a b t => .machine.wrapAdd (depth a b t) 1;
+            StepM a b t => .machine.wrapAdd (depth a b t) 2;
+        };
+        depth 1 1 (T.StepM 1 0 (T.StepN 0 0 T.Done))";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(3)
+    );
+}
+
 const ENTRY: &str = include_str!("../../book/src/examples/indexed-entry.sigmal");
 const REPEATED: &str = include_str!("../../book/src/examples/repeated-index.sigmal");
 

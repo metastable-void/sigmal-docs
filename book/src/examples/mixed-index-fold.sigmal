@@ -1,0 +1,17 @@
+B = .std.core.Bool;
+N = .std.core.Nat;
+T = \ (b : B) (n : N) -> $ { 0 } = #{
+    Done : T B.True 0;
+    FalseDone : T B.False 0;
+    Step : \ (n : N) -> T B.True n -> T B.True (N.S n);
+    Cross : \ (n : N) -> T B.False n -> T B.True (N.S n);
+    Grow : \ (n : N) -> T B.True (N.S n) -> T B.True n;
+};
+depth = \ (n : N) (x : T B.True n) -> .machine.U32 = ^ x {
+    Done => 0;
+    FalseDone => 0;
+    Step m t => .machine.wrapAdd (depth m t) 1;
+    Cross m t => 0;
+    Grow m t => .machine.wrapAdd (depth (N.S m) t) 1;
+};
+depth 0 (T.Grow 0 (T.Step 0 T.Done))
