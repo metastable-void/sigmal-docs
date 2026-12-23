@@ -211,18 +211,35 @@ fn coverage_respects_the_carrier_the_expected_type_and_field_scope() {
 }
 
 #[test]
-fn a_complete_match_can_fold_at_a_closed_index() {
+fn a_closed_index_fold_checks_direct_children() {
     let source = include_str!("../../book/src/examples/fixed-index-fold.sigmal");
     assert_eq!(
-        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        compiler().check(source.as_bytes()).unwrap().as_u32(),
+        Some(2)
+    );
+    assert!(
+        compiler()
+            .check(source.as_bytes())
+            .unwrap()
+            .llvm_ir("depth", 0)
+            .unwrap()
+            .contains("ret i32 2")
+    );
+    let complete = source.replace("Done => 0;", "Done => 0; Leaf => 0;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_u32(),
         Some(2)
     );
     reject(&source.replace("depth t", "depth x"));
     assert_eq!(
         compiler()
-            .check(source.replace("N.S (depth t)", "0").as_bytes())
+            .check(
+                source
+                    .replace(".machine.wrapAdd (depth t) 1", "0")
+                    .as_bytes()
+            )
             .unwrap()
-            .as_nat(),
+            .as_u32(),
         Some(0)
     );
     let wrong_child = source
@@ -231,21 +248,109 @@ fn a_complete_match_can_fold_at_a_closed_index() {
             "Node : T B.True -> T B.True; Flip : T B.False -> T B.True;",
         )
         .replace(
-            "Node t => N.S (depth t);",
-            "Node t => N.S (depth t); Flip t => depth t;",
+            "Node t => .machine.wrapAdd (depth t) 1;",
+            "Node t => .machine.wrapAdd (depth t) 1; Flip t => depth t;",
         );
     reject(&wrong_child);
 }
 
 #[test]
-fn a_fixed_index_does_not_turn_a_match_into_a_recursive_fold() {
+fn a_fixed_index_can_omit_an_unreachable_arm_in_a_recursive_fold() {
     let src = br"N = .std.core.Nat; B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{ Leaf : T B.False; Node : T B.True -> T B.True; };
         depth = \ (x : T B.True) -> N = ^ x { Node t => depth t; };
         depth";
-    let e = compiler().check(src).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unsupported);
-    assert!(e.message.contains("recursive calls"));
+    let package = compiler().check(src).unwrap().into_proof_package().unwrap();
+    let prefix = core::str::from_utf8(src)
+        .unwrap()
+        .split("depth =")
+        .next()
+        .unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T B.True -> N").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn an_unreachable_recursive_constructor_still_has_a_complete_branch() {
+    let source = include_str!("../../book/src/examples/fixed-index-fold.sigmal")
+        .replace("Leaf : T B.False;", "Leaf : T B.False -> T B.False;")
+        .replace("depth (T.Node (T.Node T.Done))", "depth");
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}T B.True -> .machine.U32").as_bytes(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_refined_nonrecursive_arm_can_share_a_fold() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{ Tag : \ (b : B) -> T b; Node : T B.True -> T B.True; };
+        depth = \ (x : T B.True) -> N = ^ x {
+            Tag b => 0;
+            Node t => N.S (depth t);
+        };
+        depth (T.Node (T.Tag B.True))";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+}
+
+#[test]
+fn fixed_index_coverage_keeps_function_selected_children() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True;
+            Leaf : (N -> T B.False) -> T B.False;
+            Node : (N -> T B.True) -> T B.True;
+        };
+        depth = \ (x : T B.True) -> N = ^ x {
+            Done => 0;
+            Node g => N.S (depth (g 0));
+        };
+        depth (T.Node (\ (_ : N) -> T B.True = T.Done))";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    let open = source.replace("depth (T.Node (\\ (_ : N) -> T B.True = T.Done))", "depth");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = open.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T B.True -> N").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn recursive_coverage_packs_two_closed_indices_together() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (a : B) (b : B) -> $ { 0 } = #{
+            Done : T B.True B.True;
+            Bad : T B.False B.True;
+            Node : T B.True B.True -> T B.True B.True;
+        };
+        depth = \ (x : T B.True B.True) -> N = ^ x {
+            Done => 0;
+            Node t => N.S (depth t);
+        };
+        depth (T.Node T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
 }
 
 const ENTRY: &str = include_str!("../../book/src/examples/indexed-entry.sigmal");

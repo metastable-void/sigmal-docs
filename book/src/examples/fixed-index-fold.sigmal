@@ -1,13 +1,11 @@
-N = .std.core.Nat;
 B = .std.core.Bool;
 T = \ (b : B) -> $ { 0 } = #{
     Done : T B.True;
     Leaf : T B.False;
     Node : T B.True -> T B.True;
 };
-depth = \ (x : T B.True) -> N = ^ x {
+depth = \ (x : T B.True) -> .machine.U32 = ^ x {
     Done => 0;
-    Leaf => 0;
-    Node t => N.S (depth t);
+    Node t => .machine.wrapAdd (depth t) 1;
 };
 depth (T.Node (T.Node T.Done))

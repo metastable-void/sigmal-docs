@@ -39,6 +39,7 @@ impl Checker<'_> {
                 coverage,
                 tail.ty,
                 None,
+                false,
                 alloc::vec![(pattern.clone(), tail.value)],
             )?;
         }

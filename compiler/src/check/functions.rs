@@ -39,6 +39,7 @@ pub(super) struct Recursion {
     pub definition: Definition,
     pub fixed: Option<Rc<[usize]>>,
     pub motive: Option<Id>,
+    pub reflexive: Option<Item>,
     pub answers: Vec<Hypothesis>,
     pub called: bool,
 }
@@ -88,10 +89,25 @@ impl Recursion {
         if !k.equal(child_type, subject.ty, 0)? {
             return Ok(None);
         }
-        let ty = match self.motive {
+        let mut ty = match self.motive {
             Some(m) => k.apply_motive(m, subject, 0)?,
             None => self.definition.result,
         };
+        if let Some(refl) = self.reflexive {
+            let Node::Pi {
+                var,
+                domain,
+                result,
+            } = *k.get(ty)
+            else {
+                return Ok(None);
+            };
+            if !k.equal(domain, refl.ty, 0)? {
+                return Ok(None);
+            }
+            value = k.apply(value, refl.value, 0)?;
+            ty = k.replace(result, var, refl.value, 0)?;
+        }
         Ok(Some(Item { value, ty }))
     }
 }

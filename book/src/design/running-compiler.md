@@ -1224,7 +1224,9 @@ The [fixed-index example](../examples/fixed-index-fold.sigmal) counts two `Node`
 {{#include ../examples/fixed-index-fold.sigmal}}
 ```
 
-`depth` takes `T B.True`, yet its match gives an arm for every constructor, including `Leaf` at `B.False`. The compiler checks every arm at its constructor's index and uses the ordinary recursor with the constant result type `Nat`. A recursive call must select a child whose type is `T B.True`. Replacing `depth t` with `depth x` fails the structural recursion check. The compiler does not yet combine this fold with the equality proof needed to omit the unreachable `Leaf` arm.
+`depth` takes `T B.True`, so `Leaf` at `B.False` cannot occur. The checker builds a motive that takes evidence equating the requested index with each constructor's index. It applies the `Node` child's recursive answer to reflexivity and generates the missing `Leaf` arm by eliminating the impossible equality. The result is the ordinary checked recursor applied to reflexivity. It returns the `U32` value `2` for the two `Node` values above. The IR emitter reduces this closed call to `ret i32 2`.
+
+The generated arm still binds a constructor's recursive hypotheses before eliminating the equality. The replay tests also omit constructors with direct and function-valued recursive fields at `B.False`. Replacing `depth t` with `depth x` fails the structural recursion check; a child at `B.False` cannot be passed to `depth`. A complete match with an explicit `Leaf` arm still checks. A refined constructor arm without recursive children can share this fold. Refining a recursive child's fields remains unsupported.
 
 ## Inferring one type for a match
 

@@ -24,6 +24,13 @@ pub(in crate::check) struct Coverage {
     indices: Option<Indices>,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::check) struct CoveredFold {
+    pub motive: Id,
+    pub reflexive: Item,
+    at_pack: Id,
+}
+
 struct Branch {
     constructor: Item,
     fields: Vec<(Id, Id)>,
@@ -484,40 +491,24 @@ impl Checker<'_> {
         Ok(lib)
     }
 
-    // At the requested index a, apply the complete match to reflexivity.
-    // Each branch at b gets an extra argument of type Eq I a b.
-    pub(in crate::check) fn covered_result(
+    fn packed_motive(
         &mut self,
-        family: &Instance,
-        coverage: &Coverage,
+        indices: &Indices,
         ty: Id,
         motive: Option<Id>,
-        bodies: Vec<(Pattern, Id)>,
-    ) -> Result<Item> {
-        let Some(indices) = &coverage.indices else {
-            return self.transport_result(family, ty, bodies, motive, false, Vec::new());
-        };
-        let lib = self.coverage_library()?;
-        let eq = self.field(lib, &"Eq".into())?.value;
-        let refl = self.field(lib, &"Refl".into())?.value;
-        let empty = self.field(lib, &"Empty".into())?.value;
-        let at_nat = self.field(lib, &"atNat".into())?.value;
-        let at_bool = self.field(lib, &"atBool".into())?.value;
-        let mut proofs = BTreeMap::new();
-        for branch in &coverage.arms {
-            if let Rule::Clash(Clash::Later(Later { distance, .. })) = branch.rule
-                && let alloc::collections::btree_map::Entry::Vacant(slot) = proofs.entry(distance)
-            {
-                slot.insert(self.no_later(lib, distance)?);
-            }
-        }
+        eq: Id,
+        refl: Id,
+    ) -> Result<CoveredFold> {
         let k = &mut self.kernel;
         let Item {
             value: a,
             ty: carrier,
         } = indices.target;
         let at_pack = k.specialize(eq, &[carrier, a], 0)?;
-        let reflexive = k.specialize(refl, &[carrier, a], 0)?;
+        let reflexive = Item {
+            value: k.specialize(refl, &[carrier, a], 0)?,
+            ty: k.apply(at_pack, a, 0)?,
+        };
         let x = k.put(Node::Var)?;
         let evidence = k.apply(at_pack, indices.generic, 0)?;
         let at_indices = match motive {
@@ -535,10 +526,60 @@ impl Checker<'_> {
             var: x,
             body: target,
         })?;
-        let family_motive = k.lambdas(&indices.binders, body)?;
+        Ok(CoveredFold {
+            motive: k.lambdas(&indices.binders, body)?,
+            reflexive,
+            at_pack,
+        })
+    }
+
+    pub(in crate::check) fn covered_fold(
+        &mut self,
+        coverage: &Coverage,
+        ty: Id,
+    ) -> Result<CoveredFold> {
+        let indices = coverage.indices.as_ref().expect("covered match");
+        let lib = self.coverage_library()?;
+        let eq = self.field(lib, &"Eq".into())?.value;
+        let refl = self.field(lib, &"Refl".into())?.value;
+        self.packed_motive(indices, ty, None, eq, refl)
+    }
+
+    // At the requested index a, apply the complete match to reflexivity.
+    // Each branch at b gets an extra argument of type Eq I a b.
+    pub(in crate::check) fn covered_result(
+        &mut self,
+        family: &Instance,
+        coverage: &Coverage,
+        ty: Id,
+        motive: Option<Id>,
+        recursive: bool,
+        bodies: Vec<(Pattern, Id)>,
+    ) -> Result<Item> {
+        let Some(indices) = &coverage.indices else {
+            return self.transport_result(family, ty, bodies, motive, recursive, Vec::new());
+        };
+        let lib = self.coverage_library()?;
+        let eq = self.field(lib, &"Eq".into())?.value;
+        let refl = self.field(lib, &"Refl".into())?.value;
+        let empty = self.field(lib, &"Empty".into())?.value;
+        let at_nat = self.field(lib, &"atNat".into())?.value;
+        let at_bool = self.field(lib, &"atBool".into())?.value;
+        let mut proofs = BTreeMap::new();
+        for branch in &coverage.arms {
+            if let Rule::Clash(Clash::Later(Later { distance, .. })) = branch.rule
+                && let alloc::collections::btree_map::Entry::Vacant(slot) = proofs.entry(distance)
+            {
+                slot.insert(self.no_later(lib, distance)?);
+            }
+        }
+        let packed = self.packed_motive(indices, ty, motive, eq, refl)?;
+        let k = &mut self.kernel;
+        let at_pack = packed.at_pack;
+        let family_motive = packed.motive;
         let mut arms = Vec::new();
         let mut bodies = bodies.into_iter();
-        for branch in &coverage.arms {
+        for (index, branch) in coverage.arms.iter().enumerate() {
             let b = indices.branch(k, branch.constructor)?;
             let equality = k.apply(at_pack, b, 0)?;
             let e = k.put(Node::Var)?;
@@ -548,9 +589,26 @@ impl Checker<'_> {
                 equality,
                 e,
             };
+            let mut slots = Vec::new();
             let mut body = match &branch.rule {
-                Rule::Plain => bodies.next().unwrap().1,
+                Rule::Plain => {
+                    let (pattern, body) = bodies.next().unwrap();
+                    if recursive {
+                        slots.extend_from_slice(&pattern.vars[branch.fields.len()..]);
+                    }
+                    body
+                }
                 Rule::Clash(clash) => {
+                    if recursive {
+                        let fields = branch
+                            .fields
+                            .iter()
+                            .map(|&(var, _)| var)
+                            .collect::<Vec<_>>();
+                        for _ in k.children(family.input.ty, index, &fields, 0)? {
+                            slots.push(k.put(Node::Var)?);
+                        }
+                    }
                     let absurd = match clash {
                         Clash::Heads(heads) => {
                             let choose = if heads.carrier == NAT {
@@ -591,17 +649,35 @@ impl Checker<'_> {
                     )?
                 }
                 Rule::Refine(solved) => {
+                    if recursive {
+                        let fields = branch
+                            .fields
+                            .iter()
+                            .map(|&(var, _)| var)
+                            .collect::<Vec<_>>();
+                        if !k.children(family.input.ty, index, &fields, 0)?.is_empty() {
+                            // shortcut: refined fields need their hypothesis types transported with the fields.
+                            return Err(Diagnostic::unsupported(
+                                "recursive coverage with refined constructor fields is unsupported",
+                            ));
+                        }
+                    }
                     debug_assert!(motive.is_none());
                     proof.refine(k, &branch.fields, solved, ty, bodies.next().unwrap())?
                 }
             };
             body = k.put(Node::Lam { var: e, body })?;
+            for slot in slots.into_iter().rev() {
+                body = k.put(Node::Lam { var: slot, body })?;
+            }
             arms.push(k.lambdas(&branch.fields, body)?);
         }
         let function_type = k.apply_motive(family_motive, family.input, 0)?;
         let function =
-            self.finish_match(family, Some(family_motive), function_type, arms, false)?;
-        let value = self.kernel.apply(function.value, reflexive, 0)?;
+            self.finish_match(family, Some(family_motive), function_type, arms, recursive)?;
+        let value = self
+            .kernel
+            .apply(function.value, packed.reflexive.value, 0)?;
         Ok(Item { value, ty })
     }
 }

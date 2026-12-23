@@ -33,6 +33,7 @@ struct Fold {
     fixed: Rc<[usize]>,
     inferred: Option<Id>,
     trailing: Vec<(Id, Id)>,
+    covered: bool,
 }
 
 struct Branches<'a, 's> {
@@ -230,12 +231,7 @@ impl Checker<'_> {
         let mut closed_index = false;
         for index in indices {
             let Some(i) = fixed.remove(index) else {
-                // DECISION(2026-12-23): Admit a closed index with complete arms and a constant motive. Why: the ordinary recursor checks every branch. Rejected: omitted arms here (their hypotheses need equality transport).
-                // shortcut: omitted arms need equality-packed recursive coverage; add it when that motive is supported.
-                if coverage.specialized()
-                    || motive.is_some()
-                    || !self.kernel.free_variables(*index)?.is_empty()
-                {
+                if motive.is_some() || !self.kernel.free_variables(*index)?.is_empty() {
                     return Ok(None);
                 }
                 closed_index = true;
@@ -299,6 +295,7 @@ impl Checker<'_> {
             fixed: fixed.into_values().collect(),
             inferred,
             trailing,
+            covered: closed_index && coverage.specialized(),
         }))
     }
 
@@ -593,7 +590,7 @@ impl Checker<'_> {
         }
         let (ty, mut values) = results.finish(self, plan.env)?;
         values.swap(0, first);
-        self.covered_result(plan.family, &plan.coverage, ty, None, values)
+        self.covered_result(plan.family, &plan.coverage, ty, None, false, values)
     }
 
     fn check_arms(
@@ -623,6 +620,13 @@ impl Checker<'_> {
                 None => return self.infer_arms(plan),
             },
         };
+        // DECISION(2026-12-23): Pack fixed-index evidence into the recursive motive. Why: every constructor, including an impossible one, needs a checked branch and hypotheses. Rejected: dropping unreachable arms (the kernel recursor requires them).
+        let packed = if fold.is_some_and(|f| f.covered) {
+            Some(self.covered_fold(coverage, result)?)
+        } else {
+            None
+        };
+        let answer_motive = packed.map_or(motive, |p| Some(p.motive));
         let mut extra = match (motive, fixed, expected) {
             (None, None, Some(ty)) if !coverage.specialized() => {
                 self.transport_arguments(family, env, ty)?
@@ -648,7 +652,7 @@ impl Checker<'_> {
                     // Give that answer the same type as the replayed arm.
                     let ty = children.hypothesis(
                         self.kernel,
-                        &|k, child, d| match motive {
+                        &|k, child, d| match answer_motive {
                             Some(m) => k.apply_motive(m, child, d),
                             None => Ok(f.result),
                         },
@@ -671,7 +675,8 @@ impl Checker<'_> {
                 self.recursion.push(Recursion {
                     definition: f.clone(),
                     fixed: fixed.cloned(),
-                    motive,
+                    motive: answer_motive,
+                    reflexive: packed.map(|p| p.reflexive),
                     answers,
                     called: false,
                 });
@@ -718,10 +723,8 @@ impl Checker<'_> {
             values.push((pattern, body));
         }
         if coverage.specialized() {
-            // A concrete index cannot be a fold parameter or a variable
-            // carried through the motive by transport_arguments.
-            debug_assert!(!recursive && extra.is_empty());
-            return self.covered_result(family, coverage, result, motive, values);
+            debug_assert!(extra.is_empty());
+            return self.covered_result(family, coverage, result, motive, recursive, values);
         }
         self.transport_result(family, result, values, motive, recursive, extra)
     }

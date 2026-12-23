@@ -501,7 +501,8 @@ impl<'a> Call<'a> {
                         c.closed_result(domain, pattern, p.source)?;
                         *slot = self.solved[slot];
                     }
-                    let item = c.covered_result(&m.family, &m.coverage, domain, None, m.arms)?;
+                    let item =
+                        c.covered_result(&m.family, &m.coverage, domain, None, false, m.arms)?;
                     self.pending[i].supplied = Some(item);
                     continue 'again;
                 }
