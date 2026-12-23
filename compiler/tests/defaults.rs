@@ -44,6 +44,12 @@ fn registration_reads_the_previous_scope_and_shadows_only_afterwards() {
         check("default = 2; _ (Nat) = default; S _").as_nat(),
         Some(3)
     );
+    for ty in ["Nat -> Nat", "(Nat -> Nat)", "\\ (x : Nat) -> Nat"] {
+        let body = format!(
+            "id = \\ (x : Nat) -> Nat = x; _ {ty} = id; use = \\ (f : Nat -> Nat) -> Nat = f 7; use _"
+        );
+        assert_eq!(check(&body).as_nat(), Some(7));
+    }
 }
 
 #[test]
