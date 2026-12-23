@@ -461,7 +461,7 @@ impl Writer<'_> {
         if !self.inline_level(level)? {
             return Ok(None);
         }
-        self.version = 4;
+        self.version = self.version.max(4);
         let brand = self.term(args[0], None, d)?;
         let row = self.term(args[1], None, d)?;
         Ok(Some(Array(vec![Uint(tag), brand, row])))
@@ -694,7 +694,7 @@ impl Writer<'_> {
             && let Some(l) = nominal::wrapper_level(self.k, head, *row)?
             && (level.is_none() || self.inline_level(l)?)
         {
-            self.version = 4;
+            self.version = self.version.max(4);
             let input = self.term(subject, Some(elim.family), d)?;
             let motive = self.term(elim.motive, Some(motive_ty), d)?;
             let ctor = self.k.constructor(head, 0, fixed)?;
@@ -710,9 +710,10 @@ impl Writer<'_> {
                 self.term(arm, Some(ty), d)?,
             ]));
         }
-        let level = level.ok_or_else(|| {
-            Diagnostic::unsupported("proof export needs a concrete 64-bit motive level")
-        })?;
+        // DECISION(2026-12-24): Version 5 omits a non-u64 motive level. Why: replay infers it from the checked motive. Rejected: a Nat term (inferred bounds have no such term).
+        if level.is_none() {
+            self.version = self.version.max(5);
+        }
         let (ty, hidden) = self.public_family(head, &args)?;
         let slot = self.family(ty, d)?;
         let mut params = self.arguments(head, &args, hidden, d)?;
@@ -732,16 +733,16 @@ impl Writer<'_> {
             };
             branches.push(Array(vec![self.key(name)?, self.term(arm, Some(ty), d)?]));
         }
-        Ok(Array(vec![
-            Uint(12),
-            Uint(slot),
-            Uint(level),
+        let mut form = vec![Uint(12), Uint(slot)];
+        form.extend(level.map(Uint));
+        form.extend([
             Array(params),
             motive,
             Array(branches),
             Array(indices),
             self.term(subject, Some(elim.family), d)?,
-        ]))
+        ]);
+        Ok(Array(form))
     }
 
     // Recover the motive's erased domains by applying it at fresh indices,

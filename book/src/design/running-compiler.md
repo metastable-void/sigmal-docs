@@ -898,7 +898,7 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
-The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry [symbol constructors](#importing-the-standard-prelude), scalar conversions and word operations even when the client supplies the operands. [Experimental version 4](#importing-a-packet-reader) carries nominal records whose universe depends on an enclosing parameter.
+The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry [symbol constructors](#importing-the-standard-prelude), scalar conversions and word operations even when the client supplies the operands. [Experimental version 4](#importing-a-packet-reader) carries nominal records whose universe depends on an enclosing parameter. [Version 5](checked-interfaces.md#inferring-a-match-level-in-a-package) covers matches at symbolic and wider motive levels.
 
 ### Checking predecessor without a recursive call
 
@@ -1501,7 +1501,7 @@ target/release/sigmalc ir addTwo 1 \
 
 Both the length and the constructors disappear during checking. Only the two additions remain. The [QEMU test](#booting-a-rust-kernel-in-qemu) compiles this example inside a Rust kernel and calls the resulting x86-64 function.
 
-The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Try `target/release/sigmalc check < book/src/examples/level-telescope.sigmal`. Lowering the result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
+The [list of types](../examples/level-telescope.sigmal) uses the same successor in two places. The length increases by one with each element, and a list storing types in `$ { u }` lives in `$ { Nat.S u }`. Run `target/release/sigmalc prove < book/src/examples/level-telescope.sigmal` to export its checked result. The [version 5 package](checked-interfaces.md#inferring-a-match-level-in-a-package) lets replay infer the match level from the motive. Lowering the family’s result level to `u` fails the [storage check](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) before any call supplies `u`.
 
 ### Exchanging fields in a branded record
 

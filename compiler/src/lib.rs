@@ -1020,7 +1020,8 @@ impl Checked {
     /// Export the checked result and its type as a closed proof. The writer
     /// uses version 1 unless it needs a standard family slot (experimental
     /// version 2), a profile function (version 3) or an inline nominal record
-    /// (version 4). Versions 2 through 4 are experimental.
+    /// (version 4), or an inferred match level (version 5).
+    /// Versions 2 through 5 are experimental.
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

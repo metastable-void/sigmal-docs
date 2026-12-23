@@ -31,19 +31,22 @@ impl Replay<'_, '_> {
     }
 
     pub(super) fn eliminate(&mut self, args: &[Term], d: usize) -> Result<Item> {
-        let [
-            Uint(n),
-            Uint(level),
-            params,
-            motive,
-            branches,
-            indices,
-            subject,
-        ] = args
-        else {
-            return Err(invalid());
+        let (n, level, params, motive, branches, indices, subject) = match args {
+            [
+                Uint(n),
+                Uint(level),
+                params,
+                motive,
+                branches,
+                indices,
+                subject,
+            ] => (*n, Some(*level), params, motive, branches, indices, subject),
+            [Uint(n), params, motive, branches, indices, subject] => {
+                (*n, None, params, motive, branches, indices, subject)
+            }
+            _ => return Err(invalid()),
         };
-        let mut instance = *self.families.get(*n as usize).ok_or_else(invalid)?;
+        let mut instance = *self.families.get(n as usize).ok_or_else(invalid)?;
         // A profile slot can already supply a brand and record payload.
         // The package supplies only the remaining public parameters.
         let (head, mut values) = self.checker.kernel.spine(instance.value)?;
@@ -64,9 +67,11 @@ impl Replay<'_, '_> {
         let family = self.checker.instance(input)?;
         let motive = self.term(motive, d)?;
         let inferred = self.checker.motive_level(&family, motive)?;
-        let expected = self.checker.kernel.natural(Nat::Small((*level).into()))?;
-        if !self.checker.kernel.equal(inferred, expected, 0)? {
-            return Err(Diagnostic::new(0..0, "wrong motive universe"));
+        if let Some(level) = level {
+            let expected = self.checker.kernel.natural(Nat::Small(level.into()))?;
+            if !self.checker.kernel.equal(inferred, expected, 0)? {
+                return Err(Diagnostic::new(0..0, "wrong motive universe"));
+            }
         }
 
         // A known scrutinee may select one arm only after every arm checks.

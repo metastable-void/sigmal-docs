@@ -15,6 +15,29 @@ pub(super) fn round_trip(source: &str, claim: &str) -> Vec<u8> {
 }
 
 #[test]
+fn symbolic_and_wide_motive_levels_export() {
+    let examples: [&[u8]; 3] = [
+        include_bytes!("../../../book/src/examples/level-telescope.sigmal"),
+        br"Nat = .std.core.Nat; Bool = .std.core.Bool;
+            \ (u : Nat) (v : Nat) (A : $ { u }) (B : $ { v })
+              (g : A -> B) (b : Bool) -> A -> B =
+                ^ b { True => g; False => g; }",
+        br"Bool = .std.core.Bool;
+            \ (A : $ { 0x1_0000_0000_0000_0000 }) (b : Bool)
+              -> $ { 0x1_0000_0000_0000_0000 } =
+                ^ b { False => A; True => A; }",
+    ];
+    for source in examples {
+        let proof = Compiler::new()
+            .check(source)
+            .unwrap()
+            .into_proof_package()
+            .unwrap();
+        assert_eq!(*edit(&mut decode(&proof).unwrap(), &[1]), Uint(5));
+    }
+}
+
+#[test]
 fn source_and_linked_evidence_export_the_same_reduced_judgment() {
     let c = Compiler::new();
     let proof = c.check(SOURCE).unwrap().into_proof_package().unwrap();
@@ -291,7 +314,7 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
     let p = profile_package("Nat", universe(1), universe(0));
     for (path, replacement, reason) in [
         (&[1][..], Uint(1), "invalid profile"),
-        (&[1][..], Uint(5), "package header"),
+        (&[1][..], Uint(6), "package header"),
         (&[4, 0, 0][..], Text("library".into()), "invalid profile"),
         (&[4, 0, 1][..], Text("nat".into()), "unknown profile"),
         (&[4, 0, 1][..], Text("Integer".into()), "unknown profile"),

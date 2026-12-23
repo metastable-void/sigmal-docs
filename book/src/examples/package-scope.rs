@@ -195,7 +195,15 @@ impl<'a> Scope<'a> {
                         return Err("unknown constructor key".into());
                     }
                 }
-                [Uint(12), Uint(n), Uint(_), parameters, motive, branches, indices, scrutinee] => {
+                [Uint(12), Uint(n), rest @ ..] => {
+                    let (parameters, motive, branches, indices, scrutinee) = match rest {
+                        [Uint(_), parameters, motive, branches, indices, scrutinee] =>
+                            (parameters, motive, branches, indices, scrutinee),
+                        [parameters, motive, branches, indices, scrutinee]
+                            if scope.first_version >= 5 =>
+                            (parameters, motive, branches, indices, scrutinee),
+                        _ => return Err("unknown term form".into()),
+                    };
                     let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
                     let branches = keyed(branches)?;
                     if matches!(family, ConstructorKeys::Profile([])) {
@@ -331,7 +339,7 @@ impl Contents<'_> {
 }
 
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(version @ 1..=4), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
+    let [Text(magic), Uint(version @ 1..=5), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {

@@ -135,14 +135,21 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Linking<Item> {
                 match (*form, rest) {
                     (10, []) => {}
                     (11, [k]) => linked_key(k)?,
-                    (12, [_, parameters, motive, branches, indices, scrutinee]) => {
+                    (12, rest) => {
+                        let (parameters, motive, branches, indices, scrutinee) = match rest {
+                            [_, parameters, motive, branches, indices, scrutinee] =>
+                                (parameters, motive, branches, indices, scrutinee),
+                            [parameters, motive, branches, indices, scrutinee]
+                                if own.version >= 5 =>
+                                (parameters, motive, branches, indices, scrutinee),
+                            _ => return Err("eliminator expected".into()),
+                        };
                         pending.push(scrutinee);
                         pending.extend(items(indices)?.iter_mut().rev());
                         entries(branches, &mut pending)?;
                         pending.push(motive);
                         pending.extend(items(parameters)?.iter_mut().rev());
                     }
-                    (12, _) => return Err("eliminator expected".into()),
                     _ => return Err("unknown term form".into()),
                 }
             }

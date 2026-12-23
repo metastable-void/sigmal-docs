@@ -553,7 +553,7 @@ term = [0, uint]              ; variable, counted from the nearest binder
 key = [0, tstr] / [1, uint / bstr] / [2, bstr] / [3, uint]
 ```
 
-Form 12 is an eliminator, and form 17 an eliminator for a family of an import. After the family, the fields are the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A natural-number symbol above 2⁶⁴ − 1 is the byte string of its big-endian digits, at least nine bytes with a nonzero first byte, as in a [literal](#a-compact-literal-in-a-package). A definition with one item is opaque. A second item gives its transparent body.
+Form 12 is an eliminator, and form 17 an eliminator for a family of an import. In versions 1 through 4, the fields after the family are the motive level, the parameters, the motive, one branch per constructor key, the indices, and the scrutinee. [Version 5](#inferring-a-match-level-in-a-package) can omit the motive level. The four key forms are a text symbol, a natural-number symbol, a byte-array symbol, and a local site. A natural-number symbol above 2⁶⁴ − 1 is the byte string of its big-endian digits, at least nine bytes with a nonzero first byte, as in a [literal](#a-compact-literal-in-a-package). A definition with one item is opaque. A second item gives its transparent body.
 
 The reader checks the scope of every decoded term before type checking. For a package with imports, it first [resolves the declaration positions](#importing-another-package).
 
@@ -574,7 +574,7 @@ Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derive
 
 A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
-The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 5. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 6. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
 The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
@@ -741,11 +741,24 @@ evidence  [5, [23, b, R], [8, R, []]]
 
 Changing the brand in the evidence alone invalidates the proof. Changing it in both terms proves a different claim. These forms do not encode an arbitrary inferred universe as a term or establish the provenance of a local symbol.
 
+### Inferring a match level in a package
+
+Experimental version 5 permits form 12 without its unsigned motive level:
+
+```text
+[12, family, parameters, motive, branches, indices, scrutinee]
+[17, import, family, parameters, motive, branches, indices, scrutinee]
+```
+
+The older forms remain valid in version 5. Versions 1 through 4 reject either shortened form. The reader checks the motive and infers its level from the resulting type, then checks every branch at that motive. The inferred level must be independent of the scrutinee and its varying indices. No value supplied by the package can override it.
+
+The writer uses the shorter form when the inferred level is symbolic or exceeds 2⁶⁴ − 1. This covers a match returning a type in `$ { u }`, a match whose result type is bounded jointly by two universe parameters, and a concrete level above the unsigned 64-bit range. [The source example](../examples/level-telescope.sigmal) exports a match that returns its stored type at level `u`. A version 4 package with the shorter form fails the scope check.
+
 ### Selecting the package version
 
-The reference writer keeps the earlier encoding for a wrapper when it can name the closed family in a slot. It uses version 4 for a wrapper whose declaration captures variables or whose level needs an inferred bound or maximum. It also uses form 24 when the wrapper’s motive level cannot be written as a 64-bit unsigned integer. In the absence of these forms, a symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+The reference writer keeps the earlier encoding for a wrapper when it can name the closed family in a slot. It uses version 4 for a wrapper whose declaration captures variables or whose level needs an inferred bound or maximum. It also uses form 24 when the wrapper’s motive level cannot be written as a 64-bit unsigned integer. A remaining match with a symbolic or wider motive level requires version 5. In the absence of these forms, a symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
 
-A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference, profile function and nominal record term must be legal in the package that contains it. A version 4 client cannot authorize form 22 in a version 3 dependency. The joined package keeps the root version. All four versions lack evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
+A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference, profile function, nominal record term and shortened eliminator must be legal in the package that contains it. A version 4 client cannot authorize form 22 in a version 3 dependency or a shortened eliminator from version 5. The joined package keeps the root version. None of these versions supplies evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
 
 ### A lambda as the proof
 
@@ -1231,7 +1244,7 @@ Now consider `[20, [6, [0, 4], [0, 0], [5, [0, 3], [0, 2]]]]`. The level express
 
 The [identity script](../examples/check-identity-source.sh) passes these in-scope terms from the Rust decoder to the [Agda checker for `More`](core/kernel-inductives.md#checking-the-storage-bound-for-more). It also checks the exact binder references for `S u` and `S len`. This test supplies the context, parameter split, and constructor fields. Full package replay would have to establish those inputs, including the [identity of the standard `Nat`](core/kernel.md#recognizing-an-imported-natural-number-type). The identity example’s structural `Unary` cannot stand in for it.
 
-Forms 12 and 17 also encode the motive level as an unsigned integer. Version 1 cannot express a motive level above 2⁶⁴ − 1 or one that still depends on a parameter.
+Versions 1 through 4 encode the motive level of forms 12 and 17 as an unsigned integer. [Version 5](#inferring-a-match-level-in-a-package) omits that field when the checker must infer a symbolic or wider level.
 
 #### Reading the fields and the result together
 

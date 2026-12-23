@@ -224,6 +224,28 @@ fn eliminator_checks_all_arms_before_selecting_one() {
 }
 
 #[test]
+fn an_inferred_motive_level_cannot_depend_on_the_scrutinee() {
+    let motive = lam(family(0), a![Uint(20), var(0)]);
+    let proof = a![
+        Uint(12),
+        Uint(0),
+        a![],
+        motive,
+        a![a![key("S"), family(0)], a![key("Zero"), family(0)]],
+        a![],
+        ctor("Zero")
+    ];
+    let mut package = profile_package("Nat", universe(0), proof);
+    *edit(&mut package, &[1]) = Uint(5);
+    reject(
+        &package,
+        b"$ { 0 }",
+        ErrorKind::Invalid,
+        "motive universe varies",
+    );
+}
+
+#[test]
 fn a_replayed_step_can_receive_its_function_after_the_fold() {
     // The step is still a variable when the eliminator sees the constructor.
     let step = pi(family(0), pi(family(0), family(0)));

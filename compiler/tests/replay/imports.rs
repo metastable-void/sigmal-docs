@@ -84,6 +84,42 @@ fn a_library_exports_its_checked_value_as_definition_zero() {
 }
 
 #[test]
+fn a_symbolic_motive_level_survives_library_linking() {
+    let source = br"Nat = .std.core.Nat;
+        Bool = .std.core.Bool;
+        choose = \ (u : Nat) (A : $ { u }) (b : Bool) -> $ { u } =
+            ^ b { False => A; True => A; };
+        choose";
+    let claim = br"\ (u : .std.core.Nat) (A : $ { u }) (b : .std.core.Bool) -> $ { u }";
+    let c = Compiler::new();
+    let library = c.check(source).unwrap().into_proof_library().unwrap();
+    assert_eq!(*edit(&mut decode(&library).unwrap(), &[1]), Uint(5));
+    c.replay(&library, claim).unwrap();
+    let reference = c
+        .check(claim)
+        .unwrap()
+        .into_proof_reference(&library)
+        .unwrap();
+    replay(&reference, claim, &[&library]).unwrap();
+    let mut old_reference = decode(&reference).unwrap();
+    *edit(&mut old_reference, &[1]) = Uint(4);
+    assert!(
+        replay(&bytes(&old_reference), claim, &[&library])
+            .unwrap_err()
+            .message
+            .contains("newer package version")
+    );
+
+    let mut bad = decode(&c.check(source).unwrap().into_proof_package().unwrap()).unwrap();
+    *edit(&mut bad, &[7, 2, 2, 2, 3]) = universe(0);
+    reject(&bad, claim, ErrorKind::Invalid, "motive");
+
+    let mut old = decode(&library).unwrap();
+    *edit(&mut old, &[1]) = Uint(4);
+    reject(&old, claim, ErrorKind::Invalid, "unknown term form");
+}
+
+#[test]
 fn a_reference_uses_the_library_families_and_checks_its_root() {
     let c = Compiler::new();
     let source = include_bytes!("../../../book/src/examples/closed-identity.sigmal");
@@ -659,7 +695,7 @@ fn both_scalar_replays_share_the_import_snapshot() {
 #[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
-        (1, Uint(5), ErrorKind::Invalid),
+        (1, Uint(6), ErrorKind::Invalid),
         (2, Text("later".into()), ErrorKind::Unsupported),
         (3, a![Bytes(vec![0; 31])], ErrorKind::Invalid),
         (3, a![Uint(0)], ErrorKind::Invalid),
