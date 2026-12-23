@@ -77,7 +77,7 @@ grep -q 'call signext i16 %ptr0(ptr %ptr1, i16 zeroext' "$image.log-sample.ll"
         '&{ U8; widen; wrapAdd; } = .machine;'
     printf 'xs : Vec U8 4096 = bytes.toVec b"\\x11%4091s\\x01\\x02\\x04\\x19";\n' ''
     printf '%s\n' 'first = Fin.First 4095;' \
-        'last = ^ checkIndex 4096 4095 { Ok(i) => i; Err(_) => first; };' \
+        'last = ^ checkIndex 4096 4095 { Ok i => i; Err _ => first; };' \
         'wrapAdd (widen (lookup U8 _ xs first)) (widen (lookup U8 _ xs last))'
 } > "$image.packet"
 sh compiler/run-guest.sh ir answer 0 < "$image.packet" > "$image.packet.ll"
@@ -89,7 +89,7 @@ grep -Fq 'ret i32 34' "$image.past.ll"
 {
     sed '/^last = /,$d' "$image.packet"
     for n in 4092 4093 4094 4095; do
-        printf 'i%s = ^ checkIndex 4096 %s { Ok(i) => i; Err(_) => first; };\n' "$n" "$n"
+        printf 'i%s = ^ checkIndex 4096 %s { Ok i => i; Err _ => first; };\n' "$n" "$n"
         printf 'b%s = widen (lookup U8 _ xs i%s);\n' "$n" "$n"
     done
     printf '%s\n' 'wrapAdd (wrapAdd b4092 b4093) (wrapAdd b4094 b4095)'
@@ -103,13 +103,16 @@ for reader in 'lookup U8 _ xs' '\ (i : Fin 4096) -> U8 = lookup U8 _ xs i'; do
         printf 'read = %s;\n' "$reader"
         sed -n '/^i4092 = /,$ { s/lookup U8 _ xs i/read i/; p; }' "$image.trailer"
     } > "$image.reader"
+    test "$(grep -Fc 'read i' "$image.reader")" -eq 4
     sh compiler/run-guest.sh ir answer 0 < "$image.reader" > "$image.reader.ll"
     cmp "$image.trailer.ll" "$image.reader.ll"
 done
 printf '%s\n' '.std.core.lookup' | sh compiler/run-guest.sh prove > "$image.lookup"
 printf '%s\n' '&{ Nat; Vec; Fin; } = .std.core; \ (A : $ { 0 }) (n : Nat) -> Vec A n -> Fin n -> A' > "$image.claim"
-sed 's/lookup U8/.read U8/g' "$image.trailer" |
-    sh compiler/run-guest.sh ir answer 0 --unit "read=$image.claim" --evidence "read=$image.lookup" > "$image.imported.ll"
+sed 's/lookup U8/.read U8/g' "$image.trailer" > "$image.imported"
+test "$(grep -Fc '.read U8' "$image.imported")" -eq 4
+sh compiler/run-guest.sh ir answer 0 --unit "read=$image.claim" --evidence "read=$image.lookup" \
+    < "$image.imported" > "$image.imported.ll"
 cmp "$image.trailer.ll" "$image.imported.ll"
 echo 'Direct, partial, wrapped and imported readers agreed on the 4 KiB packet in 16 MiB.'
 
