@@ -12,7 +12,7 @@ pub(super) struct Constructor {
 // to its original binding instead of occupying a payload field.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Variants {
-    arms: BTreeMap<Rc<Symbol>, Vec<Grant>>,
+    pub(super) arms: BTreeMap<Rc<Symbol>, Vec<Grant>>,
     kept: Option<Rc<Symbol>>,
     pub(super) home: Option<Home>,
     pub(super) owners: Origins,

@@ -71,6 +71,7 @@ impl Live {
                     View(sources) | Unique(sources) => Rc::new(Loan {
                         sources: sources.clone(),
                         exclusive: matches!(field, Unique(_)),
+                        parents: Rc::default(),
                         window: None,
                     }),
                     _ => continue,
@@ -568,6 +569,7 @@ struct Applied {
     callee: Callee,
     supplied: usize,
     result: Grant,
+    parents: BTreeMap<Slot, bytes::Parent>,
     loans: Origins,
     exclusive: Origins,
 }
@@ -690,7 +692,13 @@ impl Grant {
     fn copy_cost(&self) -> usize {
         match self {
             View(origins) | Unique(origins) => origins.len(),
-            Callable(call) => call.loans.len() + call.exclusive.len() + call.result.copy_cost(),
+            Ranged(loan) => loan.parents.len(),
+            Callable(call) => {
+                call.parents.len()
+                    + call.loans.len()
+                    + call.exclusive.len()
+                    + call.result.copy_cost()
+            }
             Parts(row) => row.cost,
             Sum(sum) => sum.cost,
             Alias(_, path) => path.len(),
@@ -1004,6 +1012,7 @@ impl Contract {
 
 #[derive(Default)]
 struct Captures {
+    parents: BTreeMap<Slot, bytes::Parent>,
     moved: Origins,
     loans: Origins,
     exclusive: Origins,
@@ -1048,6 +1057,7 @@ impl<'a> Usage<'a> {
             callee: Callee::Named(id),
             supplied: 0,
             result,
+            parents: Default::default(),
             loans: Origins::new(),
             exclusive: Origins::new(),
         })
@@ -1100,6 +1110,10 @@ impl<'a> Usage<'a> {
 
     fn capture(&mut self, grant: Grant) -> Result<Grant> {
         if let Some(captures) = &mut self.captures {
+            grant.visit_parents(self.kernel, |parent| {
+                captures.parents.insert(parent.0, parent.clone());
+                Ok(())
+            })?;
             for owner in grant.owners() {
                 self.kernel.spend(1)?;
                 captures.moved.insert(owner);
@@ -1151,6 +1165,7 @@ impl<'a> Usage<'a> {
         let outer = self.captures.replace(Captures::default());
         let result = self.eval(body, Demand::Value, d)?;
         let Captures {
+            mut parents,
             moved,
             mut loans,
             mut exclusive,
@@ -1194,8 +1209,11 @@ impl<'a> Usage<'a> {
             exclusive.remove(&owner);
         }
         loans.retain(|i| !exclusive.contains(i));
+        // A view created and released inside the body is not a capture.
+        parents.retain(|s, _| matches!(self.slots.get(s), Some(Ranged(_))));
         self.capture(Callable(Box::new(Applied {
             callee: Callee::Local(arity),
+            parents,
             supplied: 0,
             result,
             loans,
@@ -1388,6 +1406,8 @@ impl<'a> Usage<'a> {
             (Callable(a), Callable(b)) if self.same_usage(a, &b)? => {
                 self.kernel
                     .spend(b.loans.len() + b.exclusive.len() + a.loans.len())?;
+                self.kernel.spend(b.parents.len())?;
+                a.parents.extend(b.parents);
                 a.loans.extend(b.loans);
                 a.exclusive.extend(b.exclusive);
                 a.loans.retain(|i| !a.exclusive.contains(i));
@@ -1549,6 +1569,7 @@ impl<'a> Usage<'a> {
         }
         if let Some((slots, value)) = joined {
             self.slots = slots;
+            self.check_parents(&value, &subject.span)?;
             Ok(value)
         } else {
             Ok(Never)
@@ -1614,21 +1635,36 @@ impl<'a> Usage<'a> {
         &mut self,
         i: usize,
         receiver: Option<Slot>,
+        concrete_view: bool,
     ) -> Result<Option<Option<Slot>>> {
         if let Some(chain) = self.borrowed.exclusive.get(&i) {
             for &entry in chain.iter().rev() {
                 self.kernel.spend(1)?;
-                if entry.is_none()
-                    || entry == receiver
-                    || entry.is_some_and(|s| {
-                        self.slots
-                            .get(&s)
-                            .and_then(Grant::exclusive)
-                            .is_some_and(|roots| roots.contains(&i))
-                    })
-                {
+                let Some(slot) = entry else {
+                    return Ok(Some(None));
+                };
+                if entry == receiver {
                     return Ok(Some(entry));
                 }
+                let Some(value) = self.slots.get(&slot) else {
+                    continue;
+                };
+                if !value.exclusive().is_some_and(|roots| roots.contains(&i)) {
+                    continue;
+                }
+                if concrete_view {
+                    // Packing a child suspends its parents. Previously checked
+                    // disjoint siblings still have their own byte grants.
+                    let mut parent = false;
+                    value.visit_parents(self.kernel, |p| {
+                        parent |= Some(p.0) == receiver;
+                        Ok(())
+                    })?;
+                    if !parent {
+                        continue;
+                    }
+                }
+                return Ok(Some(entry));
             }
         }
         Ok(None)
@@ -1697,9 +1733,9 @@ impl<'a> Usage<'a> {
                 if !shared && self.shared_loan(*i)? {
                     return Err(error("exclusive access conflicts with a live shared view"));
                 }
-                if loan.window.is_none()
-                    && let Some(active) = self.active_exclusive(*i, holder)?
-                    && active != holder
+                if let Some(active) =
+                    self.active_exclusive(*i, holder, holder.is_some() && loan.window.is_some())?
+                    && (active.is_none() || active != holder)
                 {
                     return Err(error("exclusive byte borrow is suspended"));
                 }
@@ -1707,7 +1743,13 @@ impl<'a> Usage<'a> {
                     .window
                     .as_ref()
                     .map_or(demand, |w| Demand::Bytes(w, !shared));
-                self.check_bytes(*i, mode, shared).map_err(|e| e.at(span))?;
+                let ending = if demand == Demand::Value && loan.exclusive {
+                    holder
+                } else {
+                    None
+                };
+                self.check_bytes(*i, mode, shared, &loan.parents, ending)
+                    .map_err(|e| e.at(span))?;
             }
             let value = if demand != Demand::Value {
                 loan.access(!shared)
@@ -1721,9 +1763,9 @@ impl<'a> Usage<'a> {
         let shared = matches!(demand, Demand::Shared | Demand::Bytes(_, false)) || !path.is_empty();
         for i in grant.owners() {
             self.kernel.spend(1)?;
-            self.check_bytes(i, demand, shared && matches!(grant, Owner(_)))
+            self.check_bytes(i, demand, shared && matches!(grant, Owner(_)), &[], None)
                 .map_err(|e| e.at(span))?;
-            if self.active_exclusive(i, holder)?.is_some() {
+            if self.active_exclusive(i, holder, false)?.is_some() {
                 return Err(error("handle has a live exclusive borrow"));
             }
             if !(shared && matches!(grant, Owner(_))) && self.shared_loan(i)? {
@@ -1732,10 +1774,23 @@ impl<'a> Usage<'a> {
         }
         if let Some(origins) = grant.exclusive() {
             self.kernel.spend(origins.len())?;
+            let mut parents = Vec::new();
+            if !origins.is_empty() && !self.borrowed.bytes.is_empty() {
+                grant.visit_parents(self.kernel, |parent| {
+                    parents.push(parent.clone());
+                    Ok(())
+                })?;
+            }
             for i in origins {
-                self.check_bytes(*i, demand, shared && matches!(grant, Unique(_)))
-                    .map_err(|e| e.at(span))?;
-                if let Some(active) = self.active_exclusive(*i, holder)?
+                self.check_bytes(
+                    *i,
+                    demand,
+                    shared && matches!(grant, Unique(_)),
+                    &parents,
+                    None,
+                )
+                .map_err(|e| e.at(span))?;
+                if let Some(active) = self.active_exclusive(*i, holder, false)?
                     && (active.is_none() || holder.is_some() && holder != active)
                 {
                     return Err(error("exclusive borrow is suspended"));
@@ -1830,6 +1885,17 @@ impl<'a> Usage<'a> {
         demand: Demand,
         span: &Range<usize>,
     ) -> Result<Grant> {
+        // A block or match can borrow a named view on the way to lookup.
+        if matches!(demand, Demand::Shared | Demand::Exclusive)
+            && let Some(captures) = &mut self.captures
+            && let Some(slot) = value.slot
+            && let Ranged(loan) = &value.grant
+            && loan.window.is_some()
+        {
+            captures
+                .parents
+                .insert(slot, bytes::Parent::new(slot, loan));
+        }
         let result = self.read(&mut value.grant, &value.path, value.slot, demand, span)?;
         self.finish_receiver(value, span)?;
         Ok(result)
@@ -1958,6 +2024,9 @@ impl<'a> Usage<'a> {
             self.end_local(slot, span, &result, tail.map_or(span, |expr| &expr.span))?;
         }
         self.borrowed = before;
+        if let Some(last) = tail {
+            self.check_parents(&result, &last.span)?;
+        }
         Ok(result)
     }
 
@@ -2004,7 +2073,11 @@ impl<'a> Usage<'a> {
                     _ => Err(unsupported()),
                 }
             }
-            Form::Record(fields) => self.record(fields, d).map_err(|err| err.at(&e.span)),
+            Form::Record(fields) => {
+                let row = self.record(fields, d).map_err(|err| err.at(&e.span))?;
+                self.check_parents(&row, &e.span)?;
+                Ok(row)
+            }
             Form::Number(_) => Ok(Scalar),
             Form::Lambda(..) => self.closure(e, d),
             Form::Apply(..) => match self.call(e, d)? {

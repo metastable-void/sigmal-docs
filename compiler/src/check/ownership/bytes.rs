@@ -103,11 +103,33 @@ pub(super) struct Window {
     len: Nat,
 }
 
+// Only this exact holder can authorize an overlapping access. A weak
+// reference lets a child identify the grant without keeping it alive.
+#[derive(Clone)]
+pub(super) struct Parent(pub(super) Slot, alloc::rc::Weak<Loan>);
+
+impl Parent {
+    pub(super) fn new(slot: Slot, loan: &Rc<Loan>) -> Self {
+        Self(slot, Rc::downgrade(loan))
+    }
+
+    fn names(&self, slot: Slot, loan: &Rc<Loan>) -> bool {
+        self.0 == slot && self.1.as_ptr() == Rc::as_ptr(loan)
+    }
+}
+
+impl PartialEq for Parent {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && self.1.ptr_eq(&other.1)
+    }
+}
+impl Eq for Parent {}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Loan {
     pub(super) sources: Origins,
     pub(super) exclusive: bool,
-    // Only the caller can instantiate a parameter's extent.
+    pub(super) parents: Rc<[Parent]>,
     pub(super) window: Option<Window>,
 }
 
@@ -116,6 +138,7 @@ impl Extent {
         Ranged(Rc::new(Loan {
             sources: Origins::from([i]),
             exclusive: self.exclusive,
+            parents: Rc::default(),
             window: None,
         }))
     }
@@ -130,13 +153,19 @@ impl Extent {
         Ok(Ranged(Rc::new(Loan {
             sources: Origins::from([i]),
             exclusive: mode == Input::Exclusive,
+            parents: Rc::default(),
             window: None,
         })))
     }
 }
 
 impl Loan {
-    fn concrete(sources: Origins, exclusive: bool, window: Window) -> Result<Rc<Self>> {
+    fn concrete(
+        sources: Origins,
+        exclusive: bool,
+        window: Window,
+        parents: Rc<[Parent]>,
+    ) -> Result<Rc<Self>> {
         if sources.len() != 1 {
             return Err(Diagnostic::unsupported(
                 "a byte range needs a single source",
@@ -145,6 +174,7 @@ impl Loan {
         Ok(Rc::new(Self {
             sources,
             exclusive,
+            parents,
             window: Some(window),
         }))
     }
@@ -206,12 +236,58 @@ impl Facts {
     }
 }
 
+impl Grant {
+    // A container may cross a scope boundary without exposing its payload.
+    pub(super) fn visit_parents(
+        &self,
+        k: &mut Kernel,
+        mut visit: impl FnMut(&Parent) -> Result<()>,
+    ) -> Result<()> {
+        k.spend(self.copy_cost())?;
+        let mut pending = alloc::vec![self];
+        while let Some(grant) = pending.pop() {
+            match grant {
+                Ranged(loan) => {
+                    for parent in loan.parents.iter() {
+                        visit(parent)?;
+                    }
+                }
+                Parts(row) => pending.extend(row.fields.values()),
+                Sum(sum) => pending.extend(sum.arms.values().flatten()),
+                Callable(call) => {
+                    for parent in call.parents.values() {
+                        visit(parent)?;
+                    }
+                    pending.push(&call.result);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Usage<'_> {
+    pub(super) fn check_parents(&mut self, value: &Grant, span: &Range<usize>) -> Result<()> {
+        value.visit_parents(self.kernel, |parent| {
+            if matches!(self.slots.get(&parent.0), Some(Ranged(loan)) if parent.names(parent.0, loan)) {
+                Ok(())
+            } else {
+                Err(Diagnostic::new(
+                    span.clone(),
+                    "byte reborrow outlives its parent",
+                ))
+            }
+        })
+    }
+
     pub(super) fn check_bytes(
         &mut self,
         source: usize,
         demand: Demand,
         shared: bool,
+        parents: &[Parent],
+        ending: Option<Slot>,
     ) -> Result<()> {
         self.kernel.spend(self.borrowed.bytes.len())?;
         for (slot, loan) in &self.borrowed.bytes {
@@ -220,6 +296,21 @@ impl Usage<'_> {
             }
             if slot.is_some_and(|s| !matches!(self.slots.get(&s), Some(Ranged(_) | Sum(_)))) {
                 continue;
+            }
+            if let Some(s) = slot {
+                self.kernel.spend(parents.len())?;
+                if parents.iter().any(|p| p.names(*s, loan)) {
+                    continue;
+                }
+            }
+            if let Some(s) = ending {
+                self.kernel.spend(loan.parents.len())?;
+                if loan.parents.iter().any(|p| p.0 == s) {
+                    return Err(Diagnostic::new(
+                        0..0,
+                        "releasing the parent conflicts with a live byte borrow",
+                    ));
+                }
             }
             if let (Demand::Bytes(wanted, _), Some(held)) = (demand, &loan.window)
                 && !wanted.overlaps(self.kernel, held)?
@@ -255,9 +346,9 @@ impl Usage<'_> {
         args: &[(&Expr, &Expr)],
     ) -> Result<Grant> {
         let window = self.window(extent, args)?;
-        let (sources, exclusive) = match result {
-            View(sources) => (sources, false),
-            Unique(sources) => (sources, true),
+        let (sources, exclusive, parents) = match result {
+            View(sources) => (sources, false, Rc::default()),
+            Unique(sources) => (sources, true, Rc::default()),
             Ranged(loan) => {
                 let parent = loan.window.as_ref().ok_or_else(|| {
                     Diagnostic::unsupported("cannot narrow a symbolic byte range")
@@ -268,11 +359,60 @@ impl Usage<'_> {
                         "result retains bytes the call did not borrow",
                     ));
                 }
-                (loan.sources.clone(), loan.exclusive)
+                (loan.sources.clone(), loan.exclusive, loan.parents.clone())
             }
             _ => return Err(Diagnostic::unsupported("expected a borrowed vector result")),
         };
-        Ok(Ranged(Loan::concrete(sources, exclusive, window)?))
+        Ok(Ranged(Loan::concrete(sources, exclusive, window, parents)?))
+    }
+
+    fn concrete_view(&self, expr: &Expr) -> Option<(Slot, Rc<Loan>)> {
+        let slot = self.holder(expr)?;
+        let Ranged(loan) = self.slots.get(&slot)? else {
+            return None;
+        };
+        loan.window.as_ref()?;
+        Some((slot, loan.clone()))
+    }
+
+    fn reborrow(
+        &mut self,
+        (slot, parent): (Slot, Rc<Loan>),
+        window: Window,
+        exclusive: bool,
+        span: &Range<usize>,
+        outside: &'static str,
+    ) -> Result<Rc<Loan>> {
+        let Some(outer) = &parent.window else {
+            return Err(Diagnostic::unsupported("expected a concrete byte view"));
+        };
+        if !window.within(self.kernel, outer)? {
+            return Err(Diagnostic::new(span.clone(), outside));
+        }
+        if exclusive && !parent.exclusive {
+            return Err(Diagnostic::new(
+                span.clone(),
+                "a shared byte view cannot lend exclusively",
+            ));
+        }
+        self.kernel.spend(parent.parents.len() + 1)?;
+        let mut parents = parent.parents.to_vec();
+        parents.push(Parent::new(slot, &parent));
+        let mut child = Ranged(Loan::concrete(
+            parent.sources.clone(),
+            exclusive,
+            window,
+            parents.into(),
+        )?);
+        let demand = if exclusive {
+            Demand::Exclusive
+        } else {
+            Demand::Shared
+        };
+        let Ranged(loan) = self.read(&mut child, &[], Some(slot), demand, span)? else {
+            return Err(Diagnostic::unsupported("expected a byte view"));
+        };
+        Ok(loan)
     }
 
     pub(super) fn borrow_bytes(
@@ -282,6 +422,16 @@ impl Usage<'_> {
         args: &[(&Expr, &Expr)],
         d: usize,
     ) -> Result<Rc<Loan>> {
+        if let Some(parent) = self.concrete_view(arg) {
+            let window = self.window(extent, args)?;
+            return self.reborrow(
+                parent,
+                window,
+                extent.exclusive,
+                &arg.span,
+                "reborrow must fit within its parent byte range",
+            );
+        }
         let receiver = self.receiver(arg, d)?;
         if receiver.slot.is_none() {
             return Err(Diagnostic::unsupported(
@@ -326,7 +476,7 @@ impl Usage<'_> {
                 ));
             }
         };
-        Loan::concrete(sources, extent.exclusive, window)
+        Loan::concrete(sources, extent.exclusive, window, Rc::default())
     }
 
     pub(super) fn lookup(&mut self, args: &[(&Expr, &Expr)], d: usize) -> Result<Grant> {
@@ -335,18 +485,38 @@ impl Usage<'_> {
                 "supply all four arguments to lookup",
             ));
         };
-        let grant = self.eval(vector, Demand::Shared, d)?;
-        let window = match &grant {
-            View(_) if scalar(self.facts.value(element)?) => None,
-            Ranged(loan) => Some(loan.window.as_ref().ok_or_else(|| {
-                Diagnostic::unsupported("cannot establish a byte index within a symbolic range")
-            })?),
-            _ => {
-                return Err(
-                    Diagnostic::unsupported("expected a borrowed vector of scalars")
-                        .at(&vector.span),
-                );
+        // The checked Fin value identifies the byte before we check the
+        // index expression's uses. Hold that byte while checking them.
+        let outside = "index outside the borrowed byte range";
+        let grant = if let Some(parent) = self.concrete_view(vector) {
+            let byte = Window {
+                start: fin_index(self.kernel, self.facts.value(index)?)?,
+                len: Nat::Small(1),
+            };
+            Ranged(self.reborrow(parent, byte, false, &index.span, outside)?)
+        } else {
+            let value = self.eval(vector, Demand::Shared, d)?;
+            match &value {
+                View(_) if scalar(self.facts.value(element)?) => {}
+                Ranged(loan) => {
+                    let window = loan.window.as_ref().ok_or_else(|| {
+                        Diagnostic::unsupported(
+                            "cannot establish a byte index within a symbolic range",
+                        )
+                    })?;
+                    let i = fin_index(self.kernel, self.facts.value(index)?)?;
+                    if !window.contains(self.kernel, &i)? {
+                        return Err(Diagnostic::new(index.span.clone(), outside));
+                    }
+                }
+                _ => {
+                    return Err(
+                        Diagnostic::unsupported("expected a borrowed vector of scalars")
+                            .at(&vector.span),
+                    );
+                }
             }
+            value
         };
         self.kernel.spend(self.borrowed.len())?;
         let before = self.borrowed.clone();
@@ -356,15 +526,6 @@ impl Usage<'_> {
         if !matches!(position, Sum(ref sum) if sum.owners.is_empty() && sum.exclusive.is_empty() && sum.loans.is_empty())
         {
             return Err(Diagnostic::unsupported("expected a copyable Fin position").at(&index.span));
-        }
-        if let Some(window) = window {
-            let i = fin_index(self.kernel, self.facts.value(index)?)?;
-            if !window.contains(self.kernel, &i)? {
-                return Err(Diagnostic::new(
-                    index.span.clone(),
-                    "index outside the borrowed byte range",
-                ));
-            }
         }
         Ok(Scalar)
     }
