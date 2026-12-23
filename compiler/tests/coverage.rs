@@ -530,6 +530,129 @@ fn a_fixed_index_and_a_varying_index_share_one_recursive_motive() {
 }
 
 #[test]
+fn a_mixed_index_fold_can_carry_a_trailing_accumulator() {
+    let source = include_str!("../../book/src/examples/mixed-index-fold.sigmal").replace(
+        "depth 0 (T.Grow 0 (T.Step 0 T.Done))",
+        "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 0",
+    );
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(2)
+    );
+    let seeded = source.replace(
+        "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 0",
+        "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 5",
+    );
+    assert_eq!(
+        compiler().check(seeded.as_bytes()).unwrap().as_nat(),
+        Some(7)
+    );
+    let complete = source.replace("Done => acc;", "Done => acc; FalseDone => acc;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_nat(),
+        Some(2)
+    );
+    let shadowed = source.replace("Step m t => sum m t (N.S acc);", "Step acc t => acc;");
+    assert_eq!(
+        compiler().check(shadowed.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let shadowed_call = source.replace(
+        "Step m t => sum m t (N.S acc);",
+        "Step acc t => sum acc t (N.S acc);",
+    );
+    assert_eq!(
+        compiler().check(shadowed_call.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    let ordinary = source
+        .replace("Step m t => sum m t (N.S acc);", "Step m t => acc;")
+        .replace("Grow m t => sum (N.S m) t (N.S acc);", "Grow m t => acc;");
+    assert_eq!(
+        compiler().check(ordinary.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let ordinary_seeded = ordinary.replace(
+        "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 0",
+        "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 5",
+    );
+    assert_eq!(
+        compiler()
+            .check(ordinary_seeded.as_bytes())
+            .unwrap()
+            .as_nat(),
+        Some(5)
+    );
+    let fixed = source
+        .replace("sum = \\ (n : N)", "sum = \\ (k : N) (n : N)")
+        .replace("Done => acc;", "Done => k;")
+        .replace("Step m t => sum m t", "Step m t => sum k m t")
+        .replace("Cross m t => acc;", "Cross m t => k;")
+        .replace("Grow m t => sum (N.S m)", "Grow m t => sum k (N.S m)")
+        .replace("\nsum 0 (T.Grow", "\nsum 7 0 (T.Grow");
+    assert_eq!(
+        compiler().check(fixed.as_bytes()).unwrap().as_nat(),
+        Some(7)
+    );
+    for invalid in [
+        fixed.replace("sum k m t", "sum (N.S k) m t"),
+        fixed.replace("Step m t => sum k m t", "Step k t => sum k k t"),
+    ] {
+        let error = compiler().check(invalid.as_bytes()).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("recursive call changes a fixed argument"),
+            "{error}"
+        );
+    }
+    let omitted_done = source.replace("Done => acc;", "");
+    let error = compiler().check(omitted_done.as_bytes()).unwrap_err();
+    assert!(
+        error.message.contains("missing match arm for \"Done\""),
+        "{error}"
+    );
+    let fixed_type = source
+        .replace(
+            "sum = \\ (n : N) (x : T B.True n) (acc : N) -> N",
+            "sum = \\ (A : $ { 0 }) (n : N) (x : T B.True n) (acc : A) -> A",
+        )
+        .replace(
+            "Step m t => sum m t (N.S acc);",
+            "Step m t => sum A m t acc;",
+        )
+        .replace(
+            "Grow m t => sum (N.S m) t (N.S acc);",
+            "Grow m t => sum A (N.S m) t acc;",
+        )
+        .replace(
+            "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 0",
+            "sum N 0 (T.Grow 0 (T.Step 0 T.Done)) 5",
+        );
+    assert_eq!(
+        compiler().check(fixed_type.as_bytes()).unwrap().as_nat(),
+        Some(5)
+    );
+    let varying_type = source
+        .replace("(acc : N) -> N", "(acc : T B.True n) -> N")
+        .replace("Done => acc;", "Done => 0;")
+        .replace("Step m t => sum m t (N.S acc);", "Step m t => sum m t t;")
+        .replace("Cross m t => acc;", "Cross m t => 0;")
+        .replace(
+            "Grow m t => sum (N.S m) t (N.S acc);",
+            "Grow m t => sum (N.S m) t t;",
+        )
+        .replace(
+            "sum 0 (T.Grow 0 (T.Step 0 T.Done)) 0",
+            "sum 0 T.Done T.Done",
+        );
+    assert_eq!(
+        compiler().check(varying_type.as_bytes()).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn mixed_index_fold_works_when_the_fixed_index_is_last() {
     let source = r"N = .std.core.Nat; B = .std.core.Bool;
         T = \ (n : N) (b : B) -> $ { 0 } = #{

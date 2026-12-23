@@ -255,7 +255,8 @@ impl Checker<'_> {
             level = self.kernel.max(a, bound)?;
         }
         let result = self.kernel.products(trailing, f.result)?;
-        let mut abstract_result = !trailing.is_empty();
+        // DECISION(2026-12-23): Keep an independent trailing product as a closed-index fold result. Why: the recursor already returns the accumulator function. Rejected: abstracting it again (that blocks fixed-index coverage).
+        let mut abstract_result = !trailing.is_empty() && !closed_index;
         for &(var, _) in &varying {
             if self.kernel.mentions(level, var)? {
                 return Ok(None);
@@ -449,6 +450,14 @@ impl Checker<'_> {
             }
             _ => None,
         };
+        let fold_expected = if fold
+            .as_ref()
+            .is_some_and(|f| !f.trailing.is_empty() && f.inferred.is_none())
+        {
+            definition.as_ref().map(|(f, _)| f.result)
+        } else {
+            expected
+        };
         let plan = Branches {
             family: &family,
             subject,
@@ -456,7 +465,7 @@ impl Checker<'_> {
             coverage,
             definition: definition.as_ref().map(|(f, _)| f),
             env,
-            expected,
+            expected: fold_expected,
             depth,
         };
         let mut called = false;
@@ -469,7 +478,7 @@ impl Checker<'_> {
         else {
             return self
                 .check_arms(&plan, motive, fold.as_ref(), &mut called)
-                .map(|item| (item, 0));
+                .map(|item| (item, fold.as_ref().map_or(0, |f| f.trailing.len())));
         };
 
         // Check an ordinary match at its written motive or fixed result

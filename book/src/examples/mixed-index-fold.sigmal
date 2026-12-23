@@ -13,4 +13,10 @@ depth = \ (n : N) (x : T B.True n) -> .machine.U32 = ^ x {
     Cross m t => 0;
     Grow m t => .machine.wrapAdd (depth (N.S m) t) 1;
 };
+sum = \ (n : N) (x : T B.True n) (acc : N) -> N = ^ x {
+    Done => acc;
+    Step m t => sum m t (N.S acc);
+    Cross m t => acc;
+    Grow m t => sum (N.S m) t (N.S acc);
+};
 depth 0 (T.Grow 0 (T.Step 0 T.Done))

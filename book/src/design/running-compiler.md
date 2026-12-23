@@ -1236,6 +1236,8 @@ A constructor can also use a field as its result index and in the type of a recu
 
 A fixed index can coexist with a varying one. In the [mixed-index fold](../examples/mixed-index-fold.sigmal), `depth` fixes the Boolean index to `True` and varies the natural-number index. The `Grow` child has index `S m` although its parent has index `m`; recursion is valid because it selects that child. The `Cross` child has Boolean index `False`, so a recursive call to `depth` on it fails. The match omits `FalseDone` because its Boolean index is `False`. Coverage compares the fixed Boolean index without fixing the natural-number index at recursive children. The open function replays as a checked proof.
 
+The same source defines `sum` with an accumulator after the matched value. The recursor returns a function of that accumulator. Each recursive answer accepts the new value, while the result type remains independent of the changing index.
+
 ```sigmal
 {{#include ../examples/mixed-index-fold.sigmal}}
 ```
