@@ -84,6 +84,23 @@ fn a_library_exports_its_checked_value_as_definition_zero() {
 }
 
 #[test]
+fn imported_inferred_level_relocates_its_family() {
+    let bound = a![Uint(29), family(0), a![Uint(26), var(0)]];
+    let mut library = profile_package("Nat", family(0), ctor("Zero"));
+    *edit(&mut library, &[1]) = Uint(6);
+    *edit(&mut library, &[5]) = a![a![a![Uint(25), bound], pi(family(0), a![Uint(20), var(0)])]];
+    let library = bytes(&library);
+    let sibling = bytes(&profile_package("Bool", universe(1), universe(0)));
+    let mut root = decode(&trivial(&[&sibling, &library])).unwrap();
+    *edit(&mut root, &[1]) = Uint(6);
+    replay(&bytes(&root), b"$ { 1 }", &[&sibling, &library]).unwrap();
+    *edit(&mut root, &[1]) = Uint(5);
+    let error = replay(&bytes(&root), b"$ { 1 }", &[&sibling, &library]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("newer package version"), "{error}");
+}
+
+#[test]
 fn a_symbolic_motive_level_survives_library_linking() {
     let source = br"Nat = .std.core.Nat;
         Bool = .std.core.Bool;
@@ -695,7 +712,7 @@ fn both_scalar_replays_share_the_import_snapshot() {
 #[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
-        (1, Uint(6), ErrorKind::Invalid),
+        (1, Uint(7), ErrorKind::Invalid),
         (2, Text("later".into()), ErrorKind::Unsupported),
         (3, a![Bytes(vec![0; 31])], ErrorKind::Invalid),
         (3, a![Uint(0)], ErrorKind::Invalid),

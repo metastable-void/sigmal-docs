@@ -314,7 +314,7 @@ fn profile_references_cannot_supply_or_modify_a_declaration() {
     let p = profile_package("Nat", universe(1), universe(0));
     for (path, replacement, reason) in [
         (&[1][..], Uint(1), "invalid profile"),
-        (&[1][..], Uint(6), "package header"),
+        (&[1][..], Uint(7), "package header"),
         (&[4, 0, 0][..], Text("library".into()), "invalid profile"),
         (&[4, 0, 1][..], Text("nat".into()), "unknown profile"),
         (&[4, 0, 1][..], Text("Integer".into()), "unknown profile"),
@@ -733,17 +733,17 @@ fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
 }
 
 #[test]
-fn inferred_universe_bound_reports_its_format_limit() {
+fn inferred_universe_bound_exports() {
     for source in [
         include_str!("../../../book/src/examples/twice-claim.sigmal"),
         "T = \\ (n : .std.core.Nat) (A : $ { n }) (f : A -> A) (x : A) -> A; &{ t = T; }",
+        "T = \\ (B : $ { 1 }) (n : .std.core.Nat) (A : $ { n }) -> A; &{ t = T; }",
     ] {
-        let error = Compiler::new()
+        let proof = Compiler::new()
             .check(source.as_bytes())
             .unwrap()
             .into_proof_package()
-            .unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Unsupported);
-        assert!(error.message.contains("inferred universe level"), "{error}");
+            .unwrap();
+        assert_eq!(*edit(&mut decode(&proof).unwrap(), &[1]), Uint(6));
     }
 }

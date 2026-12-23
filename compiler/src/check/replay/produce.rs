@@ -210,6 +210,37 @@ impl Writer<'_> {
         self.profile_function(format!("{prefix}{suffix}"))
     }
 
+    fn level(&mut self, id: Id, depth: usize) -> Result<Term> {
+        self.k.step(depth)?;
+        let d = depth + 1;
+        let (base, count) = self.k.open_successors(id);
+        if count != 0 {
+            return Ok(Array(vec![
+                Uint(27),
+                Uint(u64::try_from(count).map_err(|_| Diagnostic::limit("level successor limit"))?),
+                self.level(base, d)?,
+            ]));
+        }
+        Ok(match self.k.get(id).clone() {
+            Node::Bound {
+                var,
+                domain,
+                result,
+            } => {
+                let domain_term = self.term(domain, None, d)?;
+                self.locals.push(Item {
+                    value: var,
+                    ty: domain,
+                });
+                let body = self.level(result, d);
+                self.locals.pop();
+                Array(vec![Uint(29), domain_term, body?])
+            }
+            Node::Max(a, b) => Array(vec![Uint(28), self.level(a, d)?, self.level(b, d)?]),
+            _ => Array(vec![Uint(26), self.term(id, Some(NAT), d)?]),
+        })
+    }
+
     fn term(&mut self, id: Id, expected: Option<Id>, depth: usize) -> Result<Term> {
         self.k.step(depth)?;
         let d = depth + 1;
@@ -362,9 +393,8 @@ impl Writer<'_> {
                         self.k.get(self.k.open_successors(n).0),
                         Node::Bound { .. } | Node::Max(..)
                     ) {
-                        return Err(Diagnostic::unsupported(
-                            "proof export cannot encode an inferred universe level",
-                        ));
+                        self.version = self.version.max(6);
+                        return Ok(Array(vec![Uint(25), self.level(n, d)?]));
                     }
                     Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?]))
                 }

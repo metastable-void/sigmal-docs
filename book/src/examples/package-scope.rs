@@ -140,8 +140,19 @@ impl<'a> Scope<'a> {
     }
 
     fn term(self, t: &Item) -> Checked<()> {
-        let mut pending = vec![(self, t)];
-        while let Some((scope, t)) = pending.pop() {
+        let mut pending = vec![(self, t, false)];
+        while let Some((scope, t, level)) = pending.pop() {
+            if level {
+                match list(t)? {
+                    [Uint(26), term] => pending.push((scope, term, false)),
+                    [Uint(27), Uint(n), base] if *n > 0 => pending.push((scope, base, true)),
+                    [Uint(28), a, b] => pending.extend([(scope, b, true), (scope, a, true)]),
+                    [Uint(29), domain, body] =>
+                        pending.extend([(scope.under(1), body, true), (scope, domain, false)]),
+                    _ => return Err("unknown level form".into()),
+                }
+                continue;
+            }
             match list(t)? {
                 [Uint(0), Uint(i)] if *i < scope.locals => {}
                 [Uint(0), Uint(_)] => return Err("variable out of scope".into()),
@@ -152,40 +163,41 @@ impl<'a> Scope<'a> {
                 [Uint(21), Text(name)] if scope.first_version >= 3 &&
                     (SYMBOL_FUNCTIONS.contains(&name.as_str()) ||
                      CASTS.iter().any(|(n, _, _)| n == name) || word_operation(name).is_some()) => {}
+                [Uint(25), level] if scope.first_version >= 6 => pending.push((scope, level, true)),
                 [Uint(22 | 23), brand, row] if scope.first_version >= 4 =>
-                    pending.extend([(scope, row), (scope, brand)]),
+                    pending.extend([(scope, row, false), (scope, brand, false)]),
                 [Uint(24), subject, motive, arm] if scope.first_version >= 4 =>
-                    pending.extend([(scope, arm), (scope, motive), (scope, subject)]),
+                    pending.extend([(scope, arm, false), (scope, motive, false), (scope, subject, false)]),
                 // Form 20 carries a level expression. Direct numeral levels use form 2.
                 [Uint(20), level] => {
                     if matches!(list(level)?, [Uint(19), ..]) {
                         return Err("form 20 cannot wrap a compact literal".into());
                     }
-                    pending.push((scope, level));
+                    pending.push((scope, level, false));
                 }
                 // Push children in reverse so we visit the domain before the body.
-                [Uint(3 | 4), domain, body] => pending.extend([(scope.under(1), body), (scope, domain)]),
-                [Uint(5), f, a] => pending.extend([(scope, a), (scope, f)]),
-                [Uint(6), ty, value, body] => pending.extend([(scope.under(1), body), (scope, value), (scope, ty)]),
+                [Uint(3 | 4), domain, body] => pending.extend([(scope.under(1), body, false), (scope, domain, false)]),
+                [Uint(5), f, a] => pending.extend([(scope, a, false), (scope, f, false)]),
+                [Uint(6), ty, value, body] => pending.extend([(scope.under(1), body, false), (scope, value, false), (scope, ty, false)]),
                 [Uint(7), fields] => {
                     for (i, (_, rest)) in keyed(fields)?.into_iter().enumerate().rev() {
                         let [ty] = rest else { return Err("field type expected".into()) };
-                        pending.push((scope.under(i as u64), ty));
+                        pending.push((scope.under(i as u64), ty, false));
                     }
                 }
                 [Uint(8), ty, fields] => {
                     for (_, rest) in keyed(fields)?.into_iter().rev() {
                         let [value] = rest else { return Err("field value expected".into()) };
-                        pending.push((scope, value));
+                        pending.push((scope, value, false));
                     }
-                    pending.push((scope, ty));
+                    pending.push((scope, ty, false));
                 }
                 [Uint(9), record, k] => {
                     key(k)?;
-                    pending.push((scope, record));
+                    pending.push((scope, record, false));
                 }
                 [Uint(18), zero, successor, Uint(_)] => match (list(zero)?, list(successor)?) {
-                    ([Uint(11), ..], [Uint(11), ..]) => pending.extend([(scope, successor), (scope, zero)]),
+                    ([Uint(11), ..], [Uint(11), ..]) => pending.extend([(scope, successor, false), (scope, zero, false)]),
                     _ => return Err("a numeral names two constructors".into()),
                 },
                 [Uint(10), Uint(n)] => { scope.family(n)?; }
@@ -212,12 +224,12 @@ impl<'a> Scope<'a> {
                     if branches.len() != family.len() || branches.iter().any(|b| !family.contains(b.0)) {
                         return Err("branches do not match the constructors".into());
                     }
-                    pending.extend([(scope, scrutinee), (scope, motive)]);
-                    pending.extend(list(indices)?.iter().rev().map(|t| (scope, t)));
-                    pending.extend(list(parameters)?.iter().rev().map(|t| (scope, t)));
+                    pending.extend([(scope, scrutinee, false), (scope, motive, false)]);
+                    pending.extend(list(indices)?.iter().rev().map(|t| (scope, t, false)));
+                    pending.extend(list(parameters)?.iter().rev().map(|t| (scope, t, false)));
                     for (_, rest) in branches.into_iter().rev() {
                         let [branch] = rest else { return Err("branch expected".into()) };
-                        pending.push((scope, branch));
+                        pending.push((scope, branch, false));
                     }
                 }
                 _ => return Err("unknown term form".into()),
@@ -339,7 +351,7 @@ impl Contents<'_> {
 }
 
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(version @ 1..=5), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
+    let [Text(magic), Uint(version @ 1..=6), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {

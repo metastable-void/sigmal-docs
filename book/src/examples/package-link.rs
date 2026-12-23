@@ -113,6 +113,18 @@ fn relink(t: &Item, own: Base, imports: &[Base]) -> Linking<Item> {
                 if own.version < 4 { return Err("unknown term form".into()); }
                 pending.extend(rest.iter_mut().rev());
             }
+            [Uint(25 | 26), child] => {
+                if own.version < 6 { return Err("unknown term form".into()); }
+                pending.push(child);
+            }
+            [Uint(27), Uint(_), child] => {
+                if own.version < 6 { return Err("unknown term form".into()); }
+                pending.push(child);
+            }
+            [Uint(28 | 29), a, b] => {
+                if own.version < 6 { return Err("unknown term form".into()); }
+                pending.extend([b, a]);
+            }
             [Uint(13), Uint(slot)] => return Err(LinkError::Site(*slot)),
             [Uint(1), Uint(n)] if *n < base.definitions => *n += base.definition,
             [Uint(1 | 16), ..] => return Err("definition reference out of scope".into()),

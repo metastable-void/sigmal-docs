@@ -69,6 +69,54 @@ fn profile_package(role: &str, claim: Item, proof: Item) -> Item {
     *edit(&mut p, &[4]) = a![a![Text("profile".into()), Text(role.into())]];
     p
 }
+
+#[test]
+fn inferred_level_is_reconstructed_from_checked_terms() {
+    let nat = family(0);
+    let bound = a![Uint(29), nat.clone(), a![Uint(26), var(0)]];
+    let sort = a![Uint(25), bound.clone()];
+    let value = pi(nat.clone(), a![Uint(20), var(0)]);
+    let proof = a![Uint(6), sort, value, ctor("Zero")];
+    let mut p = profile_package("Nat", nat, proof);
+    *edit(&mut p, &[1]) = Uint(6);
+    Compiler::new()
+        .replay(&bytes(&p), b".std.core.Nat")
+        .unwrap();
+    let mut successor = p.clone();
+    *edit(&mut successor, &[7, 1, 1]) = a![Uint(27), Uint(1), bound.clone()];
+    *edit(&mut successor, &[7, 2]) = a![Uint(25), bound.clone()];
+    Compiler::new()
+        .replay(&bytes(&successor), b".std.core.Nat")
+        .unwrap();
+    let mut maximum = p.clone();
+    *edit(&mut maximum, &[7, 1, 1]) = a![Uint(28), bound.clone(), bound];
+    Compiler::new()
+        .replay(&bytes(&maximum), b".std.core.Nat")
+        .unwrap();
+
+    let mut bad = p.clone();
+    *edit(&mut bad, &[7, 1, 1, 2, 1]) = universe(0);
+    reject(&bad, b".std.core.Nat", ErrorKind::Invalid, "wrong type");
+    let mut bad = p.clone();
+    *edit(&mut bad, &[7, 1, 1, 2, 1]) = var(1);
+    reject(
+        &bad,
+        b".std.core.Nat",
+        ErrorKind::Invalid,
+        "variable out of scope",
+    );
+    let mut bad = p.clone();
+    *edit(&mut bad, &[1]) = Uint(5);
+    reject(
+        &bad,
+        b".std.core.Nat",
+        ErrorKind::Invalid,
+        "unknown term form",
+    );
+    let mut bad = p;
+    *edit(&mut bad, &[7, 1, 1, 2]) = a![Uint(27), Uint(u64::MAX), a![Uint(26), var(0)]];
+    reject(&bad, b".std.core.Nat", ErrorKind::Limit, "limit");
+}
 fn changed(path: &[usize], replacement: Item) -> Item {
     let mut p = decode(IDENTITY).unwrap();
     *edit(&mut p, path) = replacement;

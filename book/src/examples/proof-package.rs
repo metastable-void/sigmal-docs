@@ -913,7 +913,7 @@ mod tests {
             (zero.clone(), node(0, vec![Uint(0)]), "variable out of scope"),
             (node(1, vec![Uint(0)]), node(1, vec![Uint(1)]), "definition reference out of scope"),
             (zero.clone(), node(14, vec![Uint(0), text("Zero")]), "unknown term form"),
-            (Uint(1), Uint(6), "package header"),
+            (Uint(1), Uint(7), "package header"),
         ] {
             let error = patched(&from, &to).err().unwrap_or_else(|| panic!("{message} was accepted"));
             assert!(error.contains(message), "{message}: {error}");

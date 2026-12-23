@@ -447,6 +447,37 @@ impl<'a, 'b> Replay<'a, 'b> {
         })
     }
 
+    fn level(&mut self, t: &Term, depth: usize) -> Result<Id> {
+        self.checker.kernel.step(depth)?;
+        let d = depth + 1;
+        match list(t)? {
+            [Uint(26), term] => Ok(self.at(term, NAT, d)?.value),
+            [Uint(27), Uint(count), base] if *count > 0 => {
+                let mut level = self.level(base, d)?;
+                let count = usize::try_from(*count)
+                    .map_err(|_| Diagnostic::limit("level successor limit"))?;
+                self.checker.kernel.spend(count)?;
+                for _ in 0..count {
+                    level = self.checker.kernel.next(level)?;
+                }
+                Ok(level)
+            }
+            [Uint(28), a, b] => {
+                let a = self.level(a, d)?;
+                let b = self.level(b, d)?;
+                self.checker.kernel.max(a, b)
+            }
+            [Uint(29), domain, body] => {
+                let domain = self.ty(domain, d)?.0;
+                let var = self.bind(domain)?;
+                let result = self.level(body, d);
+                self.locals.pop();
+                self.checker.kernel.bound(var, domain, result?)
+            }
+            _ => Err(invalid()),
+        }
+    }
+
     fn term(&mut self, t: &Term, depth: usize) -> Result<Item> {
         self.checker.kernel.step(depth)?;
         let d = depth + 1;
@@ -466,6 +497,10 @@ impl<'a, 'b> Replay<'a, 'b> {
                 .ok_or_else(invalid),
             [Uint(2), Uint(n)] => {
                 let level = self.checker.kernel.natural(Nat::Small((*n).into()))?;
+                self.sort(level)
+            }
+            [Uint(25), level] => {
+                let level = self.level(level, d)?;
                 self.sort(level)
             }
             [Uint(tag @ (3 | 4)), domain, body] => {

@@ -574,7 +574,7 @@ Constructor keys keep their [exact scalar sequences](core/symbols.md#text-derive
 
 A definition carries its declared type and, when transparent, its body. The reader preserves the domain of each lambda in the body. The checker compares the inferred function type with the declaration by conversion. In a second package only the first lambda of `identity` changes, from `A : $ { 0 }` to `A : $ { 1 }`. Both versions pass the scope check. Replay rejects the changed definition even though substituting the declared domain would make the proof pass.
 
-The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 6. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
+The fixture rejects nine malformed encodings, including a two-byte spelling of 23, an indefinite-length array, a map, and trailing bytes. Six changed packages fail the scope check. They name an unknown constructor key, a family or a definition past the end of its list, a variable with no binder, an unknown term form, and version 7. A record type whose second field names the first field passes, and one that names a missing binder fails. An eliminator with a branch for only one of the two constructors of `Unary` also fails.
 
 The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
@@ -754,11 +754,27 @@ The older forms remain valid in version 5. Versions 1 through 4 reject either sh
 
 The writer uses the shorter form when the inferred level is symbolic or exceeds 2⁶⁴ − 1. This covers a match returning a type in `$ { u }`, a match whose result type is bounded jointly by two universe parameters, and a concrete level above the unsigned 64-bit range. [The source example](../examples/level-telescope.sigmal) exports a match that returns its stored type at level `u`. A version 4 package with the shorter form fails the scope check.
 
+### Replaying an inferred universe level
+
+Version 6 adds form 25 for a universe whose level contains an inferred bound or maximum. Its operand uses a separate level grammar:
+
+```cddl
+inferred-sort = [25, level]
+level = [26, term]           ; a finite Nat expression
+      / [27, count: uint, level] ; count positive successors
+      / [28, level, level]   ; maximum
+      / [29, domain: term, level] ; bound over one fresh variable
+```
+
+The reader checks the operand of form 26 at `Nat`. It checks the domain of form 29 as a type in the outer scope, then checks its body with one new variable. It builds the bound, maximum and successors using the kernel's existing level rules. The package cannot supply a new reduction rule or assert that an arbitrary expression is a level. Form 27 requires a positive count; expansion consumes the checking budget before it creates successors. Earlier package versions reject all five new forms.
+
+For example, `[29, [10, 0], [26, [0, 0]]]` denotes the bound of `n` over `n : Nat`, where family slot zero is the standard `Nat`. The checker can use `[25, ...]` as the type of `(n : Nat) -> $ { n }`; it reconstructs and compares that type rather than trusting the annotation. [The independent replay test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/replay.rs) also checks successor and maximum forms, and rejects a level with a non-`Nat` finite operand, an unbound variable, or an oversized successor count.
+
 ### Selecting the package version
 
-The reference writer keeps the earlier encoding for a wrapper when it can name the closed family in a slot. It uses version 4 for a wrapper whose declaration captures variables or whose level needs an inferred bound or maximum. It also uses form 24 when the wrapper’s motive level cannot be written as a 64-bit unsigned integer. A remaining match with a symbolic or wider motive level requires version 5. In the absence of these forms, a symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
+The reference writer keeps the earlier encoding for a wrapper when it can name the closed family in a slot. It uses version 4 for a wrapper whose declaration captures variables or whose level needs an inferred bound or maximum. It also uses form 24 when the wrapper’s motive level cannot be written as a 64-bit unsigned integer. A remaining match with a symbolic or wider motive level requires version 5. A universe containing an inferred bound or maximum requires version 6. In the absence of these forms, a symbol constructor, scalar conversion or word operation that survives reduction requires version 3. Otherwise a profile family slot requires version 2 and the remaining judgments use version 1. For example, `.machine.lowByte 298` still produces the version 2 package for the byte 42.
 
-A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference, profile function, nominal record term and shortened eliminator must be legal in the package that contains it. A version 4 client cannot authorize form 22 in a version 3 dependency or a shortened eliminator from version 5. The joined package keeps the root version. None of these versions supplies evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
+A package may import its own version or an earlier one. A reference to a version 3 library therefore needs version 3 even when its claim contains no profile function. The [linker](#importing-another-package) checks every edge, including repeated visits to the same digest. Each family reference, profile function, nominal record term, shortened eliminator and inferred universe term must be legal in the package that contains it. A version 4 client cannot authorize form 22 in a version 3 dependency or a shortened eliminator from version 5. The joined package keeps the root version. None of these versions supplies evidence for arbitrary local symbol sites. The [Agda translator](../examples/proof-package.rs) accepts only version 1.
 
 ### A lambda as the proof
 
