@@ -815,7 +815,7 @@ The prototype also accepts an explicit lexical name for each [nontext symbol kin
 @{ NatSym 0x41 }
 ```
 
-This is a proposed extension for explicit names. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
+Explicit nontext names belong to the first profile. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
 
 ## Checking two spellings of the same function
 

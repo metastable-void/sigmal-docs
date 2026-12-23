@@ -36,7 +36,7 @@ The [projection and application rules](core/function-expressions.md#projection-a
 
 ### S4. Names and declarations
 
-The [injected name example](running-compiler.md#computing-a-local-name) defines a recursive function using a computed key and calls it by its bare name. The Rust checker resolves explicit binders and references using the same symbol comparison as record keys. It checks duplicate bindings, shadowing, and the restriction on recursive calls after resolving the key. The prototype accepts explicit nontext names. Whether to include them as lexical names in the first profile remains open. Wildcards and selector shorthand require text keys.
+The [injected name example](running-compiler.md#computing-a-local-name) defines a recursive function using a computed key and calls it by its bare name. The Rust checker resolves explicit binders and references using the same symbol comparison as record keys. It checks duplicate bindings, shadowing, and the restriction on recursive calls after resolving the key. The first profile admits explicit nontext lexical names. Wildcards and selector shorthand require text keys.
 
 The Rust compiler checks [qualified constructor calls](../examples/qualified-constructors.sigmal), [computed receivers](../examples/computed-receiver.sigmal) and [nested record projections](../examples/nested-factory.sigmal) directly from the book sources. It also recognizes [recursive calls on direct children](#k8-recursors-and-termination) in a defining match.
 

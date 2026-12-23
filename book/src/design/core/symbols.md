@@ -1,6 +1,6 @@
 # Symbols and static keys
 
-`Sym : $ { 0 }` is the type of symbols used in quoted names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. For the four specified constructors, construction and key equality follow the same tag and payload rules in every implementation. Symbols require no global registry. The versioned profile must identify this carrier before a library declaration uses a `Sym` as its brand. The prelude re-exports that carrier. The [Rust prototype](#how-the-rust-compiler-builds-symbols) checks the carrier in a context with an abstract site type. The [full profile](index.md#the-primitive-signature-of-the-first-profile) still needs a joint check from the empty context. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
+`Sym : $ { 0 }` is the type of symbols used in lexical names and as structural keys for fields, constructors, and import path segments. An implementation may choose a symbol representation. For the four specified constructors, construction and key equality follow the same tag and payload rules in every implementation. Symbols require no global registry. The versioned profile must identify this carrier before a library declaration uses a `Sym` as its brand. The prelude re-exports that carrier. The [Rust prototype](#how-the-rust-compiler-builds-symbols) checks the carrier in a context with an abstract site type. The [full profile](index.md#the-primitive-signature-of-the-first-profile) still needs a joint check from the empty context. [Standard type identities](../compile-units.md#identity-of-standard-structs-and-enums)
 
 In `r.@{ e }`, the checker normalizes `e : Sym` and uses the resulting symbol to select a field of `r`. A named projection such as `r.level` uses this same rule with `.std.core.TextSym "level"` as its key expression. A [generic selector](index.md#generic-projection-keys) must justify the requested field in its signature and body. Ordinary dependent functions and fields can refer to bound terms, as in `Vec A n` or `d.A`. Universe levels and injected keys have the additional compile-time normalization requirement described in the [pure core](index.md).
 
@@ -23,6 +23,8 @@ An escape changes how a key is written. For example, a producer's field named ``
 ## Other symbol constructors
 
 The first profile also admits natural-number symbols, finite byte-array symbols, and local unique symbols. The constructor is part of the key's identity. A numeric, byte, or local key is always distinct from a text-derived key, even if a diagnostic prints them alike.
+
+Each kind can also name a lexical binding through [explicit injection](syntax.md#parsing-a-block-or-compile-unit). Nontext keys have no bare or quoted spelling.
 
 - `.std.core.NatSym` maps a `Nat` to a symbol. Two such symbols are equal exactly when their natural numbers are equal. Leading zeros or a different numeral base do not change the number.
 - `.std.core.BytesSym` has type `ByteString -> Sym`. Both the length and every byte in order must agree. A zero byte anywhere in the sequence is significant. This operation accepts an empty byte sequence.
