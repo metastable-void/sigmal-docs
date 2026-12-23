@@ -25,6 +25,21 @@ pub(crate) enum Kind {
     Eof,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HighlightKind {
+    Variable,
+    Number,
+    String,
+    Comment,
+    Operator,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HighlightSpan {
+    pub span: Range<usize>,
+    pub kind: HighlightKind,
+}
+
 fn digits(b: &[u8], i: &mut usize, base: u32) -> bool {
     let mut last = false;
     let mut valid = true;
@@ -119,6 +134,17 @@ fn run_len(s: &str, accepts: impl Fn(char) -> bool) -> usize {
 const MAX_TOKENS: usize = 32_768;
 
 pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
+    scan(input, |_| {})
+}
+
+/// Highlight lexemes in source order. A lexical error leaves the valid prefix available.
+pub fn highlight(input: &str) -> Vec<HighlightSpan> {
+    let mut spans = Vec::new();
+    let _ = scan(input, |span| spans.push(span));
+    spans
+}
+
+fn scan(input: &str, mut emit: impl FnMut(HighlightSpan)) -> Result<Vec<Token>, crate::Diagnostic> {
     let mut out = Vec::new();
     let mut i = if input.starts_with('\u{feff}') { 3 } else { 0 };
     while i < input.len() {
@@ -135,8 +161,16 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                 offset: i,
             };
             source.at_colon().map_err(|_| {
+                emit(HighlightSpan {
+                    span: start..source.offset,
+                    kind: HighlightKind::Comment,
+                });
                 crate::Diagnostic::new(start..source.offset, "unterminated block comment")
             })?;
+            emit(HighlightSpan {
+                span: start..source.offset,
+                kind: HighlightKind::Comment,
+            });
             i = source.offset;
             continue;
         }
@@ -155,6 +189,14 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
             }) {
                 drop(bytes);
                 let span = start..source.offset;
+                emit(HighlightSpan {
+                    span: span.clone(),
+                    kind: if form == Quote::Name {
+                        HighlightKind::Variable
+                    } else {
+                        HighlightKind::String
+                    },
+                });
                 let message = match error {
                     quoted::Error::Allocation => {
                         return Err(
@@ -237,6 +279,22 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
             out.try_reserve(1)
         }
         .map_err(|_| crate::Diagnostic::limit("cannot allocate tokens"))?;
+        let highlight = match &kind {
+            Kind::Literal(_) => Some(HighlightKind::String),
+            Kind::Number(_) => Some(HighlightKind::Number),
+            Kind::Name(_) if symbol(c) => Some(HighlightKind::Operator),
+            Kind::Name(_) => Some(HighlightKind::Variable),
+            Kind::Punct(p) if matches!(p.as_str(), "=" | "->" | "=>") => {
+                Some(HighlightKind::Operator)
+            }
+            Kind::Punct(_) | Kind::Eof => None,
+        };
+        if let Some(kind) = highlight {
+            emit(HighlightSpan {
+                span: start..i,
+                kind,
+            });
+        }
         out.push(Token {
             span: start..i,
             kind,
@@ -279,6 +337,37 @@ mod tests {
         assert!(lex("::[ oops").is_err());
         assert!(lex("0b102").is_err());
         assert!(lex("`\\z`").is_err());
+    }
+
+    #[test]
+    fn highlighting_uses_lexer_boundaries_and_keeps_error_prefix() {
+        use HighlightKind as H;
+        let source = "\u{feff}α + 0x10; :: note\r\n`+` = \"😀\"";
+        assert_eq!(
+            highlight(source)
+                .into_iter()
+                .map(|h| (String::from(&source[h.span]), h.kind))
+                .collect::<Vec<_>>(),
+            [
+                ("α".into(), H::Variable),
+                ("+".into(), H::Operator),
+                ("0x10".into(), H::Number),
+                (":: note".into(), H::Comment),
+                ("`+`".into(), H::Variable),
+                ("=".into(), H::Operator),
+                ("\"😀\"".into(), H::String),
+            ]
+        );
+        let source = "x ::[unfinished";
+        assert_eq!(highlight(source).last().unwrap().span, 2..source.len());
+        assert_eq!(highlight(source).last().unwrap().kind, H::Comment);
+        let source = "x = \"unfinished";
+        assert_eq!(highlight(source).last().unwrap().kind, H::String);
+        for source in ["x = `unfinished", "`\\z`"] {
+            assert_eq!(highlight(source).last().unwrap().kind, H::Variable);
+        }
+        let source = "x = 1; \u{7} z";
+        assert_eq!(highlight(source).len(), 3);
     }
 }
 

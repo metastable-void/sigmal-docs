@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! In-memory LSP state. The transport and any editor-specific setup live outside it.
 use serde_json::{Value, json};
-use sigmal::{Compiler, Diagnostic, ErrorKind};
+use sigmal::{Compiler, Diagnostic, ErrorKind, HighlightKind, highlight};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
 
@@ -76,7 +76,12 @@ impl Server {
                 self.initialized = true;
                 return vec![json!({
                     "jsonrpc": "2.0", "id": id,
-                    "result": {"capabilities": {"textDocumentSync": 1},
+                    "result": {"capabilities": {"textDocumentSync": 1,
+                        "semanticTokensProvider": {
+                            "legend": {"tokenTypes": ["variable", "number", "string", "comment", "operator"],
+                                       "tokenModifiers": []},
+                            "full": true
+                        }},
                                "serverInfo": {"name": "sigmal-lsp", "version": "0.1.0"}}
                 })];
             }
@@ -175,6 +180,24 @@ impl Server {
                             "params": {"uri": uri, "diagnostics": []}}),
                 ]
             }
+            "textDocument/semanticTokens/full" => {
+                let Some(id) = id else {
+                    return Vec::new();
+                };
+                let Some(uri) = message
+                    .get("params")
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return vec![error(id, -32602, "Missing document URI")];
+                };
+                let result = self
+                    .documents
+                    .get(uri)
+                    .map(|document| json!({"data": semantic_tokens(&document.text)}));
+                vec![json!({"jsonrpc": "2.0", "id": id, "result": result})]
+            }
             "initialized" | "textDocument/didSave" | "$/cancelRequest" => Vec::new(),
             _ => id
                 .map(|id| vec![error(id, -32601, "Method not found")])
@@ -241,6 +264,80 @@ fn position(text: &str, byte: usize) -> Value {
         }
     }
     json!({"line": line, "character": character})
+}
+
+fn semantic_tokens(text: &str) -> Vec<u32> {
+    let mut encoder = TokenEncoder::default();
+    for token in highlight(text) {
+        encoder.walk(text, token.span.start, None);
+        let kind = match token.kind {
+            HighlightKind::Variable => 0,
+            HighlightKind::Number => 1,
+            HighlightKind::String => 2,
+            HighlightKind::Comment => 3,
+            HighlightKind::Operator => 4,
+        };
+        encoder.walk(text, token.span.end, Some(kind));
+    }
+    encoder.data
+}
+
+#[derive(Default)]
+struct TokenEncoder {
+    byte: usize,
+    line: u32,
+    character: u32,
+    last_line: u32,
+    last_character: u32,
+    data: Vec<u32>,
+}
+
+impl TokenEncoder {
+    fn piece(&mut self, line: u32, start: u32, length: u32, kind: u32) {
+        if length == 0 {
+            return;
+        }
+        let delta_line = line - self.last_line;
+        let delta_start = if delta_line == 0 {
+            start - self.last_character
+        } else {
+            start
+        };
+        self.data
+            .extend_from_slice(&[delta_line, delta_start, length, kind, 0]);
+        self.last_line = line;
+        self.last_character = start;
+    }
+
+    fn walk(&mut self, text: &str, end: usize, kind: Option<u32>) {
+        let mut start_line = self.line;
+        let mut start_character = self.character;
+        let mut length = 0;
+        let mut chars = text[self.byte..end].chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\r' || c == '\n' {
+                if let Some(kind) = kind {
+                    self.piece(start_line, start_character, length, kind);
+                }
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                self.line += 1;
+                self.character = 0;
+                start_line = self.line;
+                start_character = 0;
+                length = 0;
+            } else {
+                let units = c.len_utf16() as u32;
+                self.character += units;
+                length += units;
+            }
+        }
+        if let Some(kind) = kind {
+            self.piece(start_line, start_character, length, kind);
+        }
+        self.byte = end;
+    }
 }
 
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
@@ -325,6 +422,80 @@ mod tests {
             );
         }
         assert_eq!(position(text, 100), json!({"line": 3, "character": 0}));
+    }
+
+    #[test]
+    fn semantic_tokens_split_lines_and_count_utf16() {
+        let source = "\u{feff}α\r\n\"😀\r\né\";\r+ 0x10";
+        assert_eq!(
+            semantic_tokens(source),
+            [
+                0, 1, 1, 0, 0, // α after the BOM
+                1, 0, 3, 2, 0, // opening quote and astral symbol
+                1, 0, 2, 2, 0, // rest of the string after CRLF
+                1, 0, 1, 4, 0, // operator after lone CR
+                0, 2, 4, 1, 0, // numeral on the same line
+            ]
+        );
+        assert_eq!(
+            semantic_tokens("::[x\r\ny]::\rz"),
+            [0, 0, 4, 3, 0, 1, 0, 4, 3, 0, 1, 0, 1, 0, 0]
+        );
+    }
+
+    #[test]
+    fn semantic_token_request_reads_open_document_and_returns_null_after_close() {
+        let mut server = Server::default();
+        let init = server.handle(json!({"jsonrpc":"2.0","id":1,"method":"initialize"}));
+        assert_eq!(
+            init[0]["result"]["capabilities"]["semanticTokensProvider"]["full"],
+            true
+        );
+        server.handle(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":"memory:highlight","version":1,"text":"x = 2;"}}}),
+        );
+        let tokens = server.handle(json!({"jsonrpc":"2.0","id":2,
+            "method":"textDocument/semanticTokens/full","params":{
+                "textDocument":{"uri":"memory:highlight"}}}));
+        assert_eq!(
+            tokens[0]["result"]["data"],
+            json!([0, 0, 1, 0, 0, 0, 2, 1, 4, 0, 0, 2, 1, 1, 0])
+        );
+        assert!(
+            server
+                .handle(json!({"jsonrpc":"2.0",
+            "method":"textDocument/semanticTokens/full","params":{
+                "textDocument":{"uri":"memory:highlight"}}}))
+                .is_empty()
+        );
+        server.handle(
+            json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":"memory:highlight"}}}),
+        );
+        let closed = server.handle(json!({"jsonrpc":"2.0","id":3,
+            "method":"textDocument/semanticTokens/full","params":{
+                "textDocument":{"uri":"memory:highlight"}}}));
+        assert_eq!(closed[0]["result"], Value::Null);
+    }
+
+    #[test]
+    fn highlighting_handles_partial_unicode_and_comment_edits() {
+        for source in ["\\é", "\\😀", "::[😀", "`é", "0x😀", "\"😀\r\nx"] {
+            for end in source.char_indices().map(|(i, _)| i).chain([source.len()]) {
+                let text = &source[..end];
+                let spans = highlight(text);
+                let mut previous = 0;
+                for token in spans {
+                    assert!(token.span.start >= previous);
+                    assert!(token.span.end <= text.len());
+                    assert!(text.is_char_boundary(token.span.start));
+                    assert!(text.is_char_boundary(token.span.end));
+                    previous = token.span.end;
+                }
+                semantic_tokens(text);
+            }
+        }
     }
 
     #[test]

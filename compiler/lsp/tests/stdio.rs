@@ -14,6 +14,8 @@ fn stdio_transcript_returns_only_framed_protocol_messages() {
         json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
             "textDocument": {"uri": "memory:main", "version": 2},
             "contentChanges": [{"text": "x = 1; x"}]}}),
+        json!({"jsonrpc": "2.0", "id": "colors", "method": "textDocument/semanticTokens/full",
+            "params": {"textDocument": {"uri": "memory:main"}}}),
         json!({"jsonrpc": "2.0", "method": "textDocument/didClose", "params": {
             "textDocument": {"uri": "memory:main"}}}),
         json!({"jsonrpc": "2.0", "id": 9, "method": "shutdown"}),
@@ -39,7 +41,7 @@ fn stdio_transcript_returns_only_framed_protocol_messages() {
     while let Some(frame) = read_frame(&mut reader).unwrap() {
         messages.push(serde_json::from_slice::<Value>(&frame).unwrap());
     }
-    assert_eq!(messages.len(), 5);
+    assert_eq!(messages.len(), 6);
     assert_eq!(messages[0]["id"], "start");
     assert_eq!(
         messages[1]["params"]["diagnostics"]
@@ -55,10 +57,15 @@ fn stdio_transcript_returns_only_framed_protocol_messages() {
             .is_empty()
     );
     assert!(
-        messages[3]["params"]["diagnostics"]
+        messages[4]["params"]["diagnostics"]
             .as_array()
             .unwrap()
             .is_empty()
     );
-    assert_eq!(messages[4]["id"], 9);
+    assert_eq!(messages[3]["id"], "colors");
+    assert_eq!(
+        messages[3]["result"]["data"],
+        json!([0, 0, 1, 0, 0, 0, 2, 1, 4, 0, 0, 2, 1, 1, 0, 0, 3, 1, 0, 0])
+    );
+    assert_eq!(messages[5]["id"], 9);
 }

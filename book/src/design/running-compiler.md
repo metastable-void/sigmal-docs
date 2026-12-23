@@ -26,11 +26,11 @@ cargo build --locked --offline -p sigmal-lsp
 target/debug/sigmal-lsp
 ```
 
-An editor starts `sigmal-lsp` over standard input and output using LSP. The server checks each open document in memory after `didOpen` and full-text `didChange`, publishes diagnostics with the document version, and clears them on `didClose`. It treats document URIs as identifiers and never reads a file from them. Positions use UTF-16 code units, including across CRLF and lone CR line endings.
+An editor starts `sigmal-lsp` over standard input and output using LSP. The server checks each open document in memory after `didOpen` and full-text `didChange`, publishes diagnostics with the document version, and clears them on `didClose`. It also returns full-document semantic tokens for syntax highlighting. The tokens come from the compiler lexer and cover names, operators, numbers, quoted forms, and comments. Highlighting keeps the valid prefix after a lexical error. It treats document URIs as identifiers and never reads a file from them. Positions use UTF-16 code units, including across CRLF and lone CR line endings.
 
 On Linux GNU, the build needs a static `libgcc_eh.a` from the target toolchain. The server links that unwinder into its executable so libc is its only shared dependency.
 
-This first server checks self-contained documents. It has no mapping from editor documents to resolver keys yet, so an import of another user unit reports a missing input as an informational diagnostic. Syntax highlighting and cross-unit diagnostics remain to be implemented in the same server. Run `cargo test --offline -p sigmal-lsp` to check its protocol transcript and byte framing.
+This first server checks self-contained documents. It has no mapping from editor documents to resolver keys yet, so an import of another user unit reports a missing input as an informational diagnostic. Clients still need to start the server and associate it with Sigmal buffers; cross-unit diagnostics remain open. Run `cargo test --offline -p sigmal-lsp` to check its protocol transcript, highlighting, and byte framing.
 
 ## Selecting a local addition function
 

@@ -26,6 +26,7 @@ mod parser;
 mod syntax;
 
 pub use emit::validate_export;
+pub use lexer::{HighlightKind, HighlightSpan, highlight};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
