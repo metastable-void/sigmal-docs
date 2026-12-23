@@ -3,7 +3,7 @@
 //! establish that the bytes preserve the type and the value.
 mod literals;
 use super::*;
-use alloc::vec;
+use alloc::{collections::BTreeSet, vec};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Export {
@@ -112,6 +112,45 @@ fn float(width: u64, bits: &[u8]) -> Term {
 }
 
 impl Writer<'_> {
+    fn ordered_row(&mut self, fields: Vec<Field>) -> Result<Vec<Field>> {
+        // shortcut: local-key rows keep their order, sort them after sites have verified cross-revision identities.
+        if fields.iter().any(|f| matches!(f.name, Symbol::Local(_))) {
+            return Ok(fields);
+        }
+        let vars: BTreeMap<_, _> = fields.iter().enumerate().map(|(i, f)| (f.var, i)).collect();
+        let mut indegree = vec![0; fields.len()];
+        let mut dependents = vec![Vec::new(); fields.len()];
+        for (i, field) in fields.iter().enumerate() {
+            for &var in self.k.free_variables(field.ty)? {
+                if let Some(&before) = vars.get(&var) {
+                    indegree[i] += 1;
+                    dependents[before].push(i);
+                }
+            }
+        }
+        let mut entries: Vec<_> = fields.into_iter().map(Some).collect();
+        let mut ready = BTreeSet::new();
+        for (i, field) in entries.iter().enumerate() {
+            if indegree[i] == 0 {
+                ready.insert((field.as_ref().unwrap().name.clone(), i));
+            }
+        }
+        let mut ordered = Vec::with_capacity(entries.len());
+        while let Some((_, i)) = ready.pop_first() {
+            ordered.push(entries[i].take().unwrap());
+            for &after in &dependents[i] {
+                indegree[after] -= 1;
+                if indegree[after] == 0 {
+                    ready.insert((entries[after].as_ref().unwrap().name.clone(), after));
+                }
+            }
+        }
+        if ordered.len() != entries.len() {
+            return Err(Diagnostic::unsupported("cyclic record field dependencies"));
+        }
+        Ok(ordered)
+    }
+
     fn site(&mut self, id: Id) -> Result<Term> {
         let sites = self
             .sites
@@ -355,7 +394,7 @@ impl Writer<'_> {
             Node::Row(fields) => {
                 let start = self.locals.len();
                 let mut entries = Vec::new();
-                for f in fields {
+                for f in self.ordered_row(fields)? {
                     entries.push(Array(vec![self.key(f.name)?, self.term(f.ty, None, d)?]));
                     self.locals.push(Item {
                         value: f.var,
@@ -374,7 +413,7 @@ impl Writer<'_> {
                 let mut entries = Vec::new();
                 let mut known = BTreeMap::new();
                 let mut values: BTreeMap<_, _> = fields.into_iter().collect();
-                for f in row {
+                for f in self.ordered_row(row)? {
                     let value = values.remove(&f.name).ok_or_else(unavailable)?;
                     let field_ty = self.k.rewrite(f.ty, &known, d)?;
                     entries.push(Array(vec![

@@ -59,6 +59,55 @@ fn pinned_producer_shares_one_introduction_and_keeps_its_twins_apart() {
 }
 
 #[test]
+fn independent_public_fields_keep_their_sites_when_reordered() {
+    let original = b"&{ left = &@{} {}; right = &@{} {}; }";
+    let reordered = b"&{ right = &@{} {}; left = &@{} {}; }";
+    let saved = export(original);
+    assert_eq!(saved, export(reordered));
+    assert_ne!(saved, export(b"&{ left = &@{} {}; right = left; }"));
+
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", reordered).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+    compiler
+        .check(b"x : .p.left = &{}; y : .p.left = x; y")
+        .unwrap();
+    assert_eq!(
+        compiler
+            .check(b"x : .p.left = &{}; y : .p.right = x; y")
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+
+    let nested = b"&{ group = &{ left = &@{} {}; right = &@{} {}; }; }";
+    let nested_reordered = b"&{ group = &{ right = &@{} {}; left = &@{} {}; }; }";
+    assert_eq!(export(nested), export(nested_reordered));
+
+    let reads_sibling = b"z = 9; &{ z = 7; a = z; }";
+    let reads_outer = b"z = 9; &{ a = z; z = 7; }";
+    assert_ne!(export(reads_sibling), export(reads_outer));
+}
+
+#[test]
+fn dependent_record_fields_keep_their_binder_order_in_an_interface() {
+    let source = b"R = &{ z : $ { 0 }; a : z; }; p : R = &{ z = .std.core.Nat; a = 7; }; p";
+    let saved = export(source);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", source).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p.a").unwrap().as_nat(), Some(7));
+
+    let mixed = b"R = &{ z : $ { 0 }; y : z; a : .std.core.Nat; }; p : R = &{ z = .std.core.Nat; y = 7; a = 8; }; p";
+    let saved = export(mixed);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", mixed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p.y").unwrap().as_nat(), Some(7));
+}
+
+#[test]
 fn local_key_and_symbol_share_a_slot_and_the_resolver_budget() {
     let src = br"k = @{}; &{ key = k; @{ k } = 42; }";
     let saved = export(src);

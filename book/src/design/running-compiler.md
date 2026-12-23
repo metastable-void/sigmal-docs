@@ -996,6 +996,8 @@ The client constructs `x` at the first type and reads it at the second. Replace 
 
 `--interface` checks whether the supplied source still produces the saved judgment. On first use the compiler checks that source and its dependencies, replays the judgment with the [sites from this check](checked-interfaces.md#checking-a-saved-interface-against-source) and compares the bytes. A mismatch stops the request. To check the interface without using its result, write `_ = .p; 0`. Use the same compiler build for both steps, since changes to the writer can change the bytes. The caller must pin the source and resolver answers separately. To import a closed proof with only its expected type, use [`--evidence`](#importing-a-checked-function).
 
+The writer orders independent public record fields by their resolved keys while keeping dependent fields after the fields they need. Thus exchanging two independent text-keyed fields that each introduce an anonymous nominal type preserves the saved interface and keeps each type with its field. A record with a local-symbol field key still uses declaration order. Comparing changed site declarations across revisions remains open.
+
 In Rust, call `into_interface()` on the checked producer and pass the saved bytes to `compiler.add_interface(id, bytes)` in the next request. In C, use `SIGMAL_INTERFACE` to save the bytes. Pass them in the second `sigmal_evidence` table of `sigmal_build_with_interfaces_into`. The first table still supplies closed proofs. Each resolved ID can appear only once across both tables. The [same byte limits and alias rules](#supplying-the-package-from-memory) apply to both.
 
 ### Supplying a proof import
