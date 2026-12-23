@@ -766,9 +766,9 @@ level = [26, term]           ; a finite Nat expression
       / [29, domain: term, level] ; bound over one fresh variable
 ```
 
-The reader checks the operand of form 26 at `Nat`. It checks the domain of form 29 as a type in the outer scope, then checks its body with one new variable. It builds the bound, maximum and successors using the kernel's existing level rules. The package cannot supply a new reduction rule or assert that an arbitrary expression is a level. Form 27 requires a positive count; expansion consumes the checking budget before it creates successors. Earlier package versions reject all five new forms.
+The reader checks the operand of form 26 at `Nat`. It checks the domain of form 29 as a type in the outer scope, then checks its body with one new variable. It builds the bound, maximum and successors using the kernel's existing level rules. The package cannot supply a new reduction rule or assert that an arbitrary expression is a level. Form 27 requires a positive count; expansion consumes the checking budget before it creates successors. Nested level forms count toward the kernel's depth limit. Earlier package versions reject all five new forms.
 
-For example, `[29, [10, 0], [26, [0, 0]]]` denotes the bound of `n` over `n : Nat`, where family slot zero is the standard `Nat`. The checker can use `[25, ...]` as the type of `(n : Nat) -> $ { n }`; it reconstructs and compares that type rather than trusting the annotation. [The independent replay test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/replay.rs) also checks successor and maximum forms, and rejects a level with a non-`Nat` finite operand, an unbound variable, or an oversized successor count.
+For example, `[29, [10, 0], [26, [0, 0]]]` denotes the bound of `n` over `n : Nat`, where family slot zero is the standard `Nat`. The checker can use `[25, ...]` as the type of `(n : Nat) -> $ { n }`; it reconstructs and compares that type rather than trusting the annotation. [The independent replay test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/replay.rs) also checks successor and maximum forms, and rejects a level with a non-`Nat` finite operand, an unbound variable, an oversized successor count, or excessive nesting.
 
 ### Selecting the package version
 

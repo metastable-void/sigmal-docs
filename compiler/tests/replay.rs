@@ -117,6 +117,27 @@ fn inferred_level_is_reconstructed_from_checked_terms() {
     *edit(&mut bad, &[7, 1, 1, 2]) = a![Uint(27), Uint(u64::MAX), a![Uint(26), var(0)]];
     reject(&bad, b".std.core.Nat", ErrorKind::Limit, "limit");
 }
+
+#[test]
+fn deeply_nested_inferred_level_exhausts_the_checker_depth() {
+    let finite = a![Uint(26), a![Uint(19), a![Uint(0)], Uint(0)]];
+    let mut level = finite.clone();
+    for _ in 0..96 {
+        level = a![Uint(28), level, finite.clone()];
+    }
+    let mut p = profile_package(
+        "Nat",
+        family(0),
+        a![Uint(6), a![Uint(25), level], ctor("Zero"), ctor("Zero")],
+    );
+    *edit(&mut p, &[1]) = Uint(6);
+    reject(
+        &p,
+        b".std.core.Nat",
+        ErrorKind::Limit,
+        "normalization depth limit",
+    );
+}
 fn changed(path: &[usize], replacement: Item) -> Item {
     let mut p = decode(IDENTITY).unwrap();
     *edit(&mut p, path) = replacement;
