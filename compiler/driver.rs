@@ -57,10 +57,13 @@ impl Format {
             "ir" => Self::Ir,
             "wasm32-ir" => Self::SliceIr(Target::Wasm32),
             "x86_64-ir" => Self::SliceIr(Target::X86_64),
+            "windows-x86_64-ir" => Self::SliceIr(Target::WindowsX86_64),
             "wasm32-object" => Self::Object(Target::Wasm32),
             "x86_64-object" => Self::Object(Target::X86_64),
+            "windows-x86_64-object" => Self::Object(Target::WindowsX86_64),
             "wasm32" => Self::Link(Target::Wasm32),
             "x86_64" => Self::Link(Target::X86_64),
+            "windows-x86_64" => Self::Link(Target::WindowsX86_64),
             "x86_64-exe" => Self::Executable,
             _ => return None,
         })

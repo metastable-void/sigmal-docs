@@ -9,6 +9,7 @@ fn target_selection_does_not_limit_ir() {
     for (target, present, width) in [
         (Target::Wasm32, cfg!(feature = "llvm-wasm"), 32),
         (Target::X86_64, cfg!(feature = "llvm-x86"), 64),
+        (Target::WindowsX86_64, cfg!(feature = "llvm-coff"), 64),
     ] {
         let ir = fold.byte_fold_ir("sum", target).unwrap();
         assert!(ir.contains(&format!("ptr %data, i{width} %len")));

@@ -91,10 +91,12 @@ pub fn source_definitions(source: &str) -> Result<Vec<SourceDefinition>> {
         .collect())
 }
 
+#[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
-    Wasm32,
-    X86_64,
+    Wasm32 = 0,
+    X86_64 = 1,
+    WindowsX86_64 = 2,
 }
 
 impl Target {
@@ -107,6 +109,9 @@ impl Target {
             )),
             Self::X86_64 if !cfg!(feature = "llvm-x86") => Err(Diagnostic::unsupported(
                 "x86_64 backend unavailable (enable llvm-x86 or llvm)",
+            )),
+            Self::WindowsX86_64 if !cfg!(feature = "llvm-coff") => Err(Diagnostic::unsupported(
+                "Windows x86_64 backend unavailable (enable llvm-coff or llvm-uefi)",
             )),
             _ => Ok(()),
         }

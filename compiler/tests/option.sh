@@ -33,7 +33,7 @@ check_option() (
     codec=$work/bad-tag.sigmal
     if pair wasm32-object decodePair 2 > "$work/rejected.o" 2> "$work/err"; then exit 1; fi
     test ! -s "$work/rejected.o"
-    grep -q 'codec:.*expression does not have the expected type' "$work/err"
+    grep -q ': expression does not have the expected type' "$work/err"
 
     # The pointer adapter always supplies bytes. Exercise oversized words directly.
     codec=$src

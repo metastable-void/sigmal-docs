@@ -1002,6 +1002,10 @@ int main(void) {
         test_delivery(SIGMAL_BYTES_OBJECT, target);
         test_delivery(SIGMAL_BYTES_LINK, target);
     }
+#ifdef TEST_COFF
+    test_delivery(SIGMAL_OBJECT, SIGMAL_WINDOWS_X86_64);
+    test_delivery(SIGMAL_LINK, SIGMAL_WINDOWS_X86_64);
+#endif
 #endif
     test_resolver();
     sigmal_bytes source = B("&{ ... } = .machine; answer : U32 = wrapAdd 40 2; answer");

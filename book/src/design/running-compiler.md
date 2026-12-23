@@ -3084,7 +3084,8 @@ An x86-64 host can produce bare Wasm without embedding an x86 code generator. Ch
 | `llvm-wasm` | wasm32 objects and modules | `liblldWasm.a`, `liblldCommon.a` |
 | `llvm-x86` | x86-64 ELF objects, shared libraries and [static executables](#linking-a-static-executable) | `liblldELF.a`, `liblldCommon.a` |
 | `llvm` | Wasm and ELF | All three above |
-| `llvm-uefi` | ELF and [EFI applications](#building-an-x86-64-uefi-application) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
+| `llvm-coff` | ELF and [Windows x86-64 DLLs](#building-a-windows-x86-64-dll) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
+| `llvm-uefi` | ELF, Windows DLLs and [EFI applications](#building-an-x86-64-uefi-application) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
 
 For example, build the CLI and C archive for Wasm output in a separate directory.
 
@@ -3382,6 +3383,19 @@ let image = LinkOptions::default().link_program(Startup::Linux, &entry, &checked
 
 Choose `Startup::QemuPvh` to produce the boot image. In C, use `SIGMAL_LINK` with `SIGMAL_X86_64_LINUX` or `SIGMAL_X86_64_QEMU_PVH`. Set the export name to `run`, leave the arity and object count at zero and pass one `SIGMAL_CALL_U32` binding for `emitByte` with arity 1 to `sigmal_build_operations`.
 
+### Building a Windows x86-64 DLL
+
+Enable `llvm-coff` to emit COFF objects and link PE32+ DLLs from checked Sigmal source. The feature includes `llvm-x86`. Like `llvm-uefi`, it needs the matching LLD source tree at `LLD_SOURCE` to build the in-memory COFF writer. The linker adds no entry point, import library, manifest, default library or Windows SDK. Use this path for code that needs no DLL initialization. It supplies `_fltused` for compiler-generated floating-point code. Other runtime helpers must come from explicit trusted COFF objects; the current link input reader does not accept import libraries. A trusted object's linker directives may add exports beyond those requested by the Sigmal caller. [Cross-target link inputs](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
+
+```sh
+cargo build --locked --offline --release --workspace --features cli,llvm-coff
+target/release/sigmalc windows-x86_64 addTwo 'U32->U32' \
+    < book/src/examples/add-two.sigmal > add-two.dll
+llvm-readobj-20 --coff-exports --coff-imports add-two.dll
+```
+
+The image exports `addTwo`, has no imports, and records a zero timestamp. Use `windows-x86_64-object` for a relocatable COFF object. Rust callers select `Target::WindowsX86_64`; C callers select `SIGMAL_WINDOWS_X86_64` with `SIGMAL_OBJECT`, `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [two-object test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.rs) links a checked function that calls a second checked object. Run `sh compiler/check.sh --uefi` to include its Rust and C checks.
+
 ### Building an x86-64 UEFI application
 
 In this [firmware example](../examples/firmware-status.sigmal), Sigmal chooses a status from the signature of the EFI system table. The program deliberately returns `EFI_ABORTED` on a match so the parent can tell whether the child ran.
@@ -3392,7 +3406,7 @@ In this [firmware example](../examples/firmware-status.sigmal), Sigmal chooses a
 
 The entry adapter in `compiler/native/uefi.ll` receives the image handle and system table pointer from [UEFI](https://uefi.org/specs/UEFI/2.11/04_EFI_System_Table.html#efi-image-entry-point). If either is null, it returns `EFI_INVALID_PARAMETER`. Otherwise it reads the first aligned 64-bit word in the table, calls `run` with that word and returns the status unchanged. The firmware must supply a readable table. Sigmal receives only the signature.
 
-Enable `llvm-uefi` on an [x86-64 backend build](#building-the-embedded-backends). The feature includes `llvm-x86`. It also needs `liblldCOFF.a` and the LLVM components `libdriver`, `windowsdriver`, `windowsmanifest` and `debuginfopdb`. A static libxml2 built with XZ support needs `liblzma.a`. Set `LLD_SOURCE` to the matching LLD source tree containing `COFF/Writer.cpp`. The build uses `llvm-tblgen` from LLVM’s binary directory unless you set `LLVM_TABLEGEN`. These extra inputs let the build [make an output allocation failure recoverable](compiler-library.md#returning-a-complete-artifact). The tests use [LLVM and LLD 20.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-20.1.8).
+Enable `llvm-uefi` on an [x86-64 backend build](#building-the-embedded-backends). The feature includes `llvm-coff` and `llvm-x86`. It also needs `liblldCOFF.a` and the LLVM components `libdriver`, `windowsdriver`, `windowsmanifest` and `debuginfopdb`. A static libxml2 built with XZ support needs `liblzma.a`. Set `LLD_SOURCE` to the matching LLD source tree containing `COFF/Writer.cpp`. The build uses `llvm-tblgen` from LLVM’s binary directory unless you set `LLVM_TABLEGEN`. These extra inputs let the build [make an output allocation failure recoverable](compiler-library.md#returning-a-complete-artifact). The tests use [LLVM and LLD 20.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-20.1.8).
 
 ```sh
 cargo build --locked --offline --release --workspace --features cli,llvm-uefi

@@ -487,7 +487,7 @@ unsafe fn run(
         _ => None,
     };
     if !matches!(operation, 0..=INTERFACE)
-        || (target_required && !matches!(target, 0 | 1) && !executable && startup.is_none())
+        || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
     {
         return Err(invalid("invalid operation or target"));
     }
@@ -540,11 +540,11 @@ unsafe fn run(
     if checking && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
-    let ir_target = matches!(target, 0 | 1);
-    let target = if target == 0 {
-        sigmal::Target::Wasm32
-    } else {
-        sigmal::Target::X86_64
+    let ir_target = matches!(target, 0 | 1 | 6);
+    let target = match target {
+        0 => sigmal::Target::Wasm32,
+        6 => sigmal::Target::WindowsX86_64,
+        _ => sigmal::Target::X86_64,
     };
     if target_required && operation != BYTES_IR {
         // Another Rust dependency can enable a backend on sigmal without
@@ -555,6 +555,9 @@ unsafe fn run(
             }
             sigmal::Target::X86_64 if !cfg!(feature = "llvm-x86") => {
                 return Err(invalid("x86_64 backend unavailable"));
+            }
+            sigmal::Target::WindowsX86_64 if !cfg!(feature = "llvm-coff") => {
+                return Err(invalid("Windows x86_64 backend unavailable"));
             }
             _ => {}
         }

@@ -9,6 +9,7 @@
 #include <llvm/ADT/StringSet.h>
 #include <llvm/ADT/Twine.h>
 #include <llvm/AsmParser/Parser.h>
+#include <llvm/BinaryFormat/COFF.h>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
@@ -16,6 +17,7 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Object/ELF.h>
+#include <llvm/Object/COFF.h>
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/Wasm.h>
@@ -24,6 +26,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Target/TargetMachine.h>
 
 #include <cstddef>
@@ -40,7 +43,7 @@
 
 LLD_HAS_DRIVER(wasm)
 LLD_HAS_DRIVER(elf)
-#ifdef SIGMAL_UEFI
+#ifdef SIGMAL_COFF
 LLD_HAS_DRIVER(coff)
 #endif
 
@@ -124,11 +127,15 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
   return true;
 }
 
-extern "C" bool sigmal_emit_object(bool wasm, const char *ir, size_t length,
+extern "C" bool sigmal_emit_object(unsigned target, const char *ir, size_t length,
                                    void *context, Receive receive) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
-  auto triple = wasm ? "wasm32-unknown-unknown" : "x86_64-unknown-linux-musl";
+  if (target > 2)
+    return dest.error("unknown object target");
+  const char *triple = target == 0 ? "wasm32-unknown-unknown"
+                       : target == 1 ? "x86_64-unknown-linux-musl"
+                                     : "x86_64-pc-windows-msvc";
   llvm::SmallVector<char, 0> object;
   return emitObject(triple, {ir, length}, dest, object) &&
          dest.ok({object.data(), object.size()});
@@ -142,6 +149,7 @@ struct ObjectBuffer {
 namespace {
 struct LinkRequest {
   llvm::StringMap<llvm::StringRef> inputs;
+  llvm::StringMap<size_t> inputIds;
   void *context;
   Allocate allocate;
   bool requested = false;
@@ -305,19 +313,20 @@ struct WasmExports {
 };
 
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
-                                  bool wasm, bool executable, llvm::ArrayRef<ObjectBuffer> entries,
+                                  unsigned target, bool executable, llvm::ArrayRef<ObjectBuffer> entries,
                                   Calls &calls, WasmExports &requirements) {
   auto input = llvm::MemoryBuffer::getMemBufferCopy(bytes, name);
   auto file = llvm::object::ObjectFile::createObjectFile(input->getMemBufferRef());
   if (!file)
     return file.takeError();
   const auto &obj = **file;
-  bool matches = wasm ? obj.isWasm() && obj.getArch() == llvm::Triple::wasm32
-                      : obj.isELF() && obj.getArch() == llvm::Triple::x86_64 &&
-                            obj.isLittleEndian() && obj.getBytesInAddress() == 8;
+  bool matches = target == 0 ? obj.isWasm() && obj.getArch() == llvm::Triple::wasm32
+                 : target == 1 ? obj.isELF() && obj.getArch() == llvm::Triple::x86_64 &&
+                                       obj.isLittleEndian() && obj.getBytesInAddress() == 8
+                               : obj.isCOFF() && obj.getArch() == llvm::Triple::x86_64;
   if (!obj.isRelocatableObject() || !matches)
     return llvm::createStringError("expected a relocatable object for the link target");
-  if (!wasm) {
+  if (target == 1) {
     if (auto error = collectCalls(obj, calls, executable))
       return error;
   }
@@ -328,7 +337,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     found.try_emplace(llvm::StringRef(entry.data, entry.size), false);
   llvm::StringSet<> marked;
   // Only a selected entry can request a host-visible table or exchange buffer.
-  if (wasm) {
+  if (target == 0) {
     for (const auto &section : obj.sections()) {
       auto kind = section.getName();
       if (!kind)
@@ -362,7 +371,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     if (!type)
       return type.takeError();
     using Symbol = llvm::object::SymbolRef;
-    const auto required = wasm ? Symbol::SF_Global : Symbol::SF_Exported;
+    const auto required = target == 1 ? Symbol::SF_Exported : Symbol::SF_Global;
     if (*type == Symbol::ST_Function && (*flags & required) &&
         !(*flags & Symbol::SF_Undefined)) {
       marked.erase(*symbol);
@@ -409,6 +418,22 @@ static llvm::Error validateExecutable(llvm::StringRef bytes) {
   return llvm::Error::success();
 }
 
+#ifdef SIGMAL_COFF
+static llvm::Error validateDll(llvm::StringRef bytes) {
+  auto file = llvm::object::ObjectFile::createObjectFile(
+      llvm::MemoryBufferRef(bytes, outputName));
+  if (!file)
+    return file.takeError();
+  const auto *coff = llvm::dyn_cast<llvm::object::COFFObjectFile>(file->get());
+  if (!coff || !coff->getPE32PlusHeader() ||
+      coff->getCOFFHeader()->Machine != llvm::COFF::IMAGE_FILE_MACHINE_AMD64 ||
+      !(coff->getCOFFHeader()->Characteristics & llvm::COFF::IMAGE_FILE_DLL) ||
+      coff->getPE32PlusHeader()->AddressOfEntryPoint != 0)
+    return llvm::createStringError("expected a code-only x86-64 PE32+ DLL");
+  return llvm::Error::success();
+}
+#endif
+
 static bool runLink(LinkRequest &request, Destination dest, llvm::ArrayRef<const char *> args,
                     lld::DriverDef driver) {
   if (!driver.d)
@@ -428,17 +453,19 @@ static bool runLink(LinkRequest &request, Destination dest, llvm::ArrayRef<const
   return true;
 }
 
-#ifdef SIGMAL_UEFI
-// The COFF driver uses file identity to suppress duplicate inputs. There
-// is exactly one input here, generated by LLVM inside this call.
+#ifdef SIGMAL_COFF
+// The COFF driver uses file identity to suppress duplicate inputs.
 extern "C" std::error_code sigmal_lld_file_id(llvm::Twine name, llvm::sys::fs::UniqueID &id) {
-  if (!active || !active->inputs.contains(name.str()))
+  auto number = active ? active->inputIds.lookup(name.str()) : 0;
+  if (!number)
     return std::make_error_code(std::errc::no_such_file_or_directory);
-  id = llvm::sys::fs::UniqueID(0, 1);
+  id = llvm::sys::fs::UniqueID(0, number);
   return {};
 }
 static_assert(std::is_same_v<decltype(&sigmal_lld_file_id), decltype(&llvm::sys::fs::getUniqueID)>);
+#endif
 
+#ifdef SIGMAL_UEFI
 extern "C" bool sigmal_link_uefi(const char *ir, size_t length, void *context,
                                  Receive receive, Allocate allocate) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
@@ -448,6 +475,7 @@ extern "C" bool sigmal_link_uefi(const char *ir, size_t length, void *context,
     return false;
   LinkRequest request(context, allocate);
   request.inputs.try_emplace(inputName, object.data(), object.size());
+  request.inputIds.try_emplace(inputName, 1);
   // /lldmingw disables discovery of the host executable and installed SDKs.
   // Neither LINK nor _LINK_ may add options to this fixed invocation.
   const char *args[] = {"lld-link", "/lldmingw", "/lldignoreenv", "/threads:1",
@@ -458,31 +486,57 @@ extern "C" bool sigmal_link_uefi(const char *ir, size_t length, void *context,
 }
 #endif
 
-extern "C" bool sigmal_link_objects(bool wasm, bool executable,
+extern "C" bool sigmal_link_objects(unsigned target, bool executable,
                                     const ObjectBuffer *objects, size_t count,
                                     const ObjectBuffer *symbols, size_t symbolCount, size_t *failed,
                                     void *context, Receive receive, Allocate allocate) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
+  if (target > 2)
+    return dest.error("unknown link target");
   LinkRequest request(context, allocate);
   Calls calls;
   if (executable)
     calls["_start"].required = true;
   WasmExports requirements;
   llvm::ArrayRef<ObjectBuffer> exports(symbols, symbolCount);
-  llvm::SmallVector<const char *, 9> args{
-      wasm ? "wasm-ld" : "ld.lld", "--threads=1", "-o", outputName.data()};
+  llvm::SmallVector<const char *, 16> args;
+  if (target == 2) {
+    if (executable)
+      return dest.error("a Windows DLL cannot use an ELF startup");
+    // DECISION(2026-12-24): Use LLD's SDK-free search mode with explicit MSVC-compatible linking flags. Why: /lldmingw skips host discovery but enables MinGW defaults.
+    args.append({"lld-link", "/lldmingw", "/lldignoreenv", "/threads:1",
+                 "/auto-import:no", "/runtime-pseudo-reloc:no", "/stdcall-fixup:no",
+                 "/lld-allow-duplicate-weak:no", "/machine:x64",
+                 "/dll", "/noentry", "/nodefaultlib", "/noimplib", "/manifest:no",
+                 "/timestamp:0", "/out:sigmal-output"});
+  } else {
+    args.append({target == 0 ? "wasm-ld" : "ld.lld", "--threads=1", "-o",
+                 outputName.data()});
+  }
   // Only generated names reach the driver. Provider keys cannot become options
   // or paths. StringMap keeps the keys alive through the synchronous call.
   for (size_t i = 0; i < count; ++i) {
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
     auto entry = i == 0 ? exports : llvm::ArrayRef<ObjectBuffer>();
-    if (auto error = validateObject(bytes, name, wasm, executable, entry, calls, requirements)) {
+    if (auto error = validateObject(bytes, name, target, executable, entry, calls, requirements)) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }
     auto input = request.inputs.try_emplace(name, bytes);
+    request.inputIds.try_emplace(name, i + 1);
+    args.push_back(input.first->getKeyData());
+  }
+  llvm::SmallVector<char, 0> runtimeObject;
+  if (target == 2) {
+    // FAILED(2026-12-24): Defining _fltused in each COFF object -> duplicate symbols in multi-object links. Now: link one weak definition per DLL.
+    if (!emitObject("x86_64-pc-windows-msvc", "@_fltused = weak_odr global i32 0\n",
+                    dest, runtimeObject))
+      return false;
+    auto input = request.inputs.try_emplace("sigmal-runtime.o", runtimeObject.data(),
+                                             runtimeObject.size());
+    request.inputIds.try_emplace("sigmal-runtime.o", count + 1);
     args.push_back(input.first->getKeyData());
   }
   for (const auto &call : calls) {
@@ -491,7 +545,7 @@ extern "C" bool sigmal_link_objects(bool wasm, bool executable,
       return dest.error((llvm::Twine("expected a function definition for ") + call.first()).str());
   }
   llvm::SmallVector<std::string, 1> exportArgs;
-  if (wasm) {
+  if (target == 0) {
     args.append({"--no-entry", "--fatal-warnings"});
     // Finish growing the vector before borrowing any string storage.
     for (const auto &entry : exports)
@@ -505,6 +559,11 @@ extern "C" bool sigmal_link_objects(bool wasm, bool executable,
     if (requirements.byteFold)
       args.append({"--export-memory", "--stack-first", "-z", "stack-size=16384", "--initial-memory=65536",
                    "--max-memory=65536"});
+  } else if (target == 2) {
+    for (const auto &entry : exports)
+      exportArgs.push_back((llvm::Twine("/export:") + llvm::StringRef(entry.data, entry.size)).str());
+    for (const auto &arg : exportArgs)
+      args.push_back(arg.c_str());
   } else if (executable) {
     args.append({"-static", "--entry=_start", "--no-dynamic-linker", "--no-undefined",
                  "--no-dependent-libraries", "--fatal-warnings", "-z", "noexecstack"});
@@ -513,12 +572,16 @@ extern "C" bool sigmal_link_objects(bool wasm, bool executable,
   }
   lld::DriverDef driver{};
 #ifdef SIGMAL_WEBASSEMBLY
-  if (wasm)
+  if (target == 0)
     driver = {lld::Wasm, lld::wasm::link};
 #endif
 #ifdef SIGMAL_X86
-  if (!wasm)
+  if (target == 1)
     driver = {lld::Gnu, lld::elf::link};
+#endif
+#ifdef SIGMAL_COFF
+  if (target == 2)
+    driver = {lld::WinLink, lld::coff::link};
 #endif
   if (!runLink(request, dest, args, driver))
     return false;
@@ -526,5 +589,11 @@ extern "C" bool sigmal_link_objects(bool wasm, bool executable,
     if (auto error = validateExecutable(request.committed))
       return dest.error(llvm::toString(std::move(error)));
   }
+#ifdef SIGMAL_COFF
+  if (target == 2) {
+    if (auto error = validateDll(request.committed))
+      return dest.error(llvm::toString(std::move(error)));
+  }
+#endif
   return true;
 }

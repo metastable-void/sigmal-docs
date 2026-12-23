@@ -68,6 +68,9 @@ enum { SIGMAL_X86_64_LINUX = 3, SIGMAL_X86_64_QEMU_PVH = 4 };
    and its state. Each call writes one nonzero, nonsurrogate BMP character
    and returns the full EFI status. */
 enum { SIGMAL_X86_64_UEFI = 5 };
+/* With llvm-coff, LINK emits a PE32+ DLL with named exports and no entry
+   point, import library, manifest or implicit runtime. OBJECT emits COFF. */
+enum { SIGMAL_WINDOWS_X86_64 = 6 };
 /* SIGMAL_X86_64_EXE is for LINK, LINK_OBJECTS and BYTES_LINK only.
    Supply trusted objects defining one strong _start in executable code.
    The linker adds no startup code, loader or libraries. The caller supplies

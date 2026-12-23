@@ -54,7 +54,7 @@ fn main() {
         supported.push("X86");
         drivers.push("ELF");
     }
-    if cfg!(feature = "llvm-uefi") {
+    if cfg!(feature = "llvm-coff") {
         drivers.push("COFF");
     }
     if supported.is_empty() {
@@ -141,6 +141,9 @@ fn main() {
     for arch in &supported {
         compile.arg(format!("-DSIGMAL_{}", arch.to_ascii_uppercase()));
     }
+    if cfg!(feature = "llvm-coff") {
+        compile.arg("-DSIGMAL_COFF");
+    }
     if cfg!(feature = "llvm-uefi") {
         compile.arg("-DSIGMAL_UEFI");
     }
@@ -153,7 +156,7 @@ fn main() {
         .arg(&includes)
         .arg("-I")
         .arg(lld.join("include"));
-    if cfg!(feature = "llvm-uefi") {
+    if cfg!(feature = "llvm-coff") {
         build_coff_writer(&compile, &bin, &out, &includes);
     }
     run(compile
@@ -219,7 +222,7 @@ fn main() {
     // and pull in its entire target. Request only the selected targets,
     // LLVM's LTO implementation and the drivers' option parser.
     let mut components = vec!["lto", "option"];
-    if cfg!(feature = "llvm-uefi") {
+    if cfg!(feature = "llvm-coff") {
         components.extend([
             "libdriver",
             "windowsdriver",
@@ -278,7 +281,7 @@ fn main() {
                 let archive = add(&format!("lib{name}.a"));
                 // The COFF manifest code can pull in a libxml2 built with
                 // XZ support even though an EFI image has no manifest.
-                if cfg!(feature = "llvm-uefi")
+                if cfg!(feature = "llvm-coff")
                     && name == "xml2"
                     && undefined_symbols(&bin, &archive)
                         .lines()
@@ -403,7 +406,7 @@ fn build_coff_writer(compile: &Command, bin: &Path, out: &Path, includes: &Path)
     println!("cargo:rerun-if-env-changed=LLVM_TABLEGEN");
     let coff = PathBuf::from(
         env::var_os("LLD_SOURCE")
-            .expect("llvm-uefi needs LLD_SOURCE pointing to the matching LLD source directory"),
+            .expect("llvm-coff needs LLD_SOURCE pointing to the matching LLD source directory"),
     )
     .join("COFF");
     println!("cargo:rerun-if-changed={}", coff.display());

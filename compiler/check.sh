@@ -7,6 +7,7 @@ musl=no
 core_musl=no
 profile=debug
 features=cli,llvm
+coff_test=no
 for flag do
     case "$flag" in
         --llvm) llvm=yes ;;
@@ -86,6 +87,7 @@ fi
 
 check_c() {
     # LDFLAGS and the remaining arguments supply the host link libraries.
+    if [ "$coff_test" = yes ]; then set -- -DTEST_COFF "$@"; fi
     "$cc" -std=c11 -Wall -Wextra -Werror -I"$work" compiler/c-api/test.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
     (
@@ -220,6 +222,7 @@ fi
 
 cargo test "$@" --locked --offline --workspace --features "$features"
 cargo build "$@" --locked --offline --workspace --features "$features"
+if [ "$features" = cli,llvm,llvm-uefi ]; then coff_test=yes; fi
 if [ "$musl" = yes ]; then
     check_musl static -static -Wl,--no-dynamic-linker
     for t in wasm32 x86_64 answer; do

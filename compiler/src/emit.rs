@@ -739,6 +739,6 @@ loop{tag}:
 fn count_type(target: Target) -> &'static str {
     match target {
         Target::Wasm32 => "i32",
-        Target::X86_64 => "i64",
+        Target::X86_64 | Target::WindowsX86_64 => "i64",
     }
 }

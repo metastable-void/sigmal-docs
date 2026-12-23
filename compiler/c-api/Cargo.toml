@@ -13,7 +13,8 @@ default = []
 llvm = ["llvm-wasm", "llvm-x86"]
 llvm-wasm = ["sigmal/llvm-wasm"]
 llvm-x86 = ["sigmal/llvm-x86"]
-llvm-uefi = ["llvm-x86", "sigmal/llvm-uefi"]
+llvm-coff = ["llvm-x86", "sigmal/llvm-coff"]
+llvm-uefi = ["llvm-coff", "sigmal/llvm-uefi"]
 
 [dependencies]
 sigmal = { path = "..", default-features = false }

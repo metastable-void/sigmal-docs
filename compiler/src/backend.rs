@@ -26,7 +26,7 @@ type Allocate = unsafe extern "C" fn(*mut c_void, usize, usize) -> *mut u8;
 
 unsafe extern "C" {
     fn sigmal_emit_object(
-        wasm: bool,
+        target: u32,
         ir: *const u8,
         length: usize,
         context: *mut c_void,
@@ -43,7 +43,7 @@ unsafe extern "C" {
     ) -> bool;
 
     fn sigmal_link_objects(
-        wasm: bool,
+        target: u32,
         executable: bool,
         objects: *const ObjectBuffer,
         count: usize,
@@ -59,15 +59,7 @@ unsafe extern "C" {
 pub(crate) fn object(ir: &str, target: Target) -> Result<Vec<u8>, String> {
     let output = run_backend(usize::MAX, |context| {
         // Both input and receiver live until the synchronous call returns.
-        unsafe {
-            sigmal_emit_object(
-                target == Target::Wasm32,
-                ir.as_ptr(),
-                ir.len(),
-                context,
-                receive,
-            )
-        }
+        unsafe { sigmal_emit_object(target as u32, ir.as_ptr(), ir.len(), context, receive) }
     })?;
     if output.reply.is_empty() {
         return Err("backend returned no object".into());
@@ -420,7 +412,7 @@ impl LinkOptions<'_> {
         // All names and buffers live until this synchronous call returns.
         collect(self.output_bytes, |context| unsafe {
             sigmal_link_objects(
-                target == Target::Wasm32,
+                target as u32,
                 mode == LinkMode::Executable,
                 objects.as_ptr(),
                 objects.len(),
@@ -579,7 +571,7 @@ mod tests {
                 let mut failed = 1;
                 unsafe {
                     sigmal_link_objects(
-                        target == Target::Wasm32,
+                        target as u32,
                         false,
                         &input,
                         1,
