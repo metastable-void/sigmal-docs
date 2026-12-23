@@ -59,6 +59,12 @@ fn no_self_value_or_nonchild_even_in_discarded_source() {
     ] {
         reject(&PRE.replace("count k i", bad));
     }
+    let source = PRE.replace("count k i", "{ _ (Nat -> Nat) = count k; i }");
+    let error = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(
+        error.message,
+        "recursive call needs every parameter through the matched value"
+    );
     reject(&PRE.replace("Zero => k;\n        S i", "Zero => count k a;\n        S i"));
     reject(&PRE.replace("count k i", "count k (tick k i)"));
 }
