@@ -33,12 +33,6 @@ One option is to reuse the [joint bound for record fields](core/kernel-records.m
 
 The [formation experiment](core/universes.md#checking-a-dependent-call-at-a-joint-level) covers [any finite sequence of natural arguments](core/universes.md#when-three-or-more-arguments-matter) ending in a finite universe expression. It checks partial application and proves that substitution preserves typing, including when a symbolic level becomes finite or reduces to ω. Should the first profile admit this rule? Its interaction with general type aliases and dependent domains remains open.
 
-### Marking a binder as erased
-
-The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) keep every value a run-time result depends on, and the checker infers which those are. The proposal adds a mark on a binder that asks for erasure. A marked variable may appear in types and in arguments to other marked binders. Any other use is an error at the binder, where inference would silently keep the value.
-
-The [experiment](../examples/ErasureProposal.agda) uses Agda’s `@0` for the mark. A vector with an erased length still has a typed `head`, and its run-time length is computed from its cells. A membership witness stays, because it decides the position returned, while the member and the list that type it are erased. Changing `length` to return the erased index fails. The experiment shows the mark can be checked. It does not show that the lowered program computes the same result, which needs the [argument translation](argument-erasure.md#checking-which-arguments-a-residual-function-needs) extended from natural arguments to these cases. A review should also weigh the cost of a second kind of binder against leaving erasure to inference.
-
 ## Decision history
 
 | ID | Question | Adopted rule |
@@ -196,6 +190,7 @@ The [experiment](../examples/ErasureProposal.agda) uses Agda’s `@0` for the ma
 | 151 (settled) | [Which primitives does the first profile trust?](core/index.md#the-primitive-signature-of-the-first-profile) | No opaque constant and no primitive reduction rule. The literal carriers, `Bool`, `Unit`, and equality are ordinary declarations. |
 | 152 (settled) | [What does a level denote?](core/universes.md#what-a-level-denotes) | An ordinal below ω + ω, with `supNat` as a least upper bound. A model proves the two decided rows of the table. |
 | 153 (settled) | [May a recursive family’s finite result level depend on a parameter?](core/kernel-inductives.md#a-result-level-computed-from-uniform-parameters) | Yes. Compute it from the uniform parameters and check every stored field against it before specialization. |
+| 154 (settled) | [Does a binder need an erasure marker?](compilation.md#erasure-and-storage-at-an-entry-point) | No marker in the first profile. Lowering may omit a value only when it preserves the checked program and its published calling contract. `Static` remains an explicit usage contract. |
 
 ## Core and proof checking
 
@@ -225,7 +220,7 @@ Decision 34 settles [record and function eta](core/type-system.md#conversion-and
 
 The [family comparison](core/kernel-inductives.md#comparing-separately-declared-families) for separately declared singly recursive families pairs their recursive binders and compares all constructor keys, field types, and result indices. If mutual families are admitted, their declaration groups will need a corresponding rule.
 
-The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) require lowering to preserve every runtime use. An equality proof used only to check transport can disappear. The `default` payload of `HasDefault` must survive when the program returns it. The [argument translation](argument-erasure.md#checking-which-arguments-a-residual-function-needs) checks when a natural argument can be omitted or replaced by its known value in a pure function body. Source annotations that would require a proof or argument to be erased remain an open design choice.
+The [erasure rules](compilation.md#erasure-and-storage-at-an-entry-point) require lowering to preserve every runtime use. An equality proof used only to check transport can disappear. The `default` payload of `HasDefault` must survive when the program returns it. The [argument translation](argument-erasure.md#checking-which-arguments-a-residual-function-needs) checks when a natural argument can be omitted or replaced by its known value in a pure function body. Decision 154 adds no binder marker to the first profile. The [Agda experiment](../examples/ErasureProposal.agda) shows that a marker can reject a use that needs the value at runtime. In Sigmal, `Static` already states a no-runtime-access contract where one is needed; other erasure choices belong to lowering.
 
 ### Symbols, binders, and imports
 
