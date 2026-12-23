@@ -60,11 +60,16 @@ if [ "$musl" = yes ]; then
     target=x86_64-unknown-linux-musl
     set -- "$@" --target "$target"
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:-$cc}
-    unwind=${SIGMAL_MUSL_UNWIND:-$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a}
+    rustc=${RUSTC:-rustc}
+    unwind=${SIGMAL_MUSL_UNWIND:-$("$rustc" --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a}
     if [ ! -f "$unwind" ]; then
         echo "musl-compatible unwind archive not found: $unwind" >&2
         exit 1
     fi
+    unwind=$(cd "$(dirname "$unwind")" && pwd)/$(basename "$unwind")
+    # DECISION(2026-12-24): Link dynamic Rust tools with the target's static unwinder. Why: rustc asks for gcc_s and the CLI asks for gcc_eh, while a musl toolchain need not provide compatible shared GCC unwinding. Rejected: host GCC archives (they may require glibc).
+    ln -s "$unwind" "$work/libgcc_s.so"
+    ln -s "$unwind" "$work/libgcc_eh.a"
     bin=$bin/$target
 fi
 bin=$bin/$profile
@@ -160,10 +165,38 @@ check_musl() {
 
 if [ "$musl" = yes ] && [ "$core_musl" != yes ]; then
     (
-        export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static"
+        export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static -Lnative=$work"
         cargo build "$@" --locked --offline --workspace --features "$features"
         sh compiler/tests/cli.sh "$cli"
         check_musl dynamic -static-libgcc
+    )
+fi
+if [ "$core_musl" = yes ]; then
+    (
+        export CARGO_TARGET_DIR="$work/dynamic"
+        export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static -Lnative=$work"
+        cargo build "$@" --locked --offline --workspace --features cli
+        dynamic=$CARGO_TARGET_DIR/$target/$profile
+        check_musl_dependencies dynamic "$dynamic/sigmalc" "$dynamic/sigmal-lsp"
+        sh compiler/tests/cli.sh "$dynamic/sigmalc"
+        cargo test "$@" --locked --offline -p sigmal-lsp
+        "$rustc" --target "$target" \
+            -C "linker=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER" \
+            -C target-feature=-crt-static -C opt-level=3 -C lto=fat \
+            -C codegen-units=1 -L "native=$work" \
+            -o "$work/unwind-probe" - <<'RS'
+#[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
+unsafe extern "C" {}
+fn main() {
+    std::panic::set_hook(Box::new(|_| {}));
+    assert!(std::panic::catch_unwind(|| panic!("probe")).is_err());
+}
+RS
+        check_musl_dependencies dynamic "$work/unwind-probe"
+        "$work/unwind-probe"
+        bin=$dynamic
+        check_c "$unwind" -static-libgcc
+        check_musl_dependencies dynamic "$work/client"
     )
 fi
 if [ "$musl" = yes ]; then
@@ -176,9 +209,7 @@ if [ "$musl" = yes ]; then
     check_c "$unwind" -static -Wl,--no-dynamic-linker
     if [ "$core_musl" = yes ]; then
         check_musl_dependencies static "$cli" "$lsp" "$work/client"
-        check_c "$unwind" -static-libgcc
-        check_musl_dependencies dynamic "$work/client"
-        echo 'Static and dynamic core musl dependency checks passed.'
+        echo 'Static and dynamic Rust and C musl dependency checks passed.'
     fi
 else
     check_c

@@ -3140,15 +3140,19 @@ The C archive also needs a musl-compatible unwinder at link time. The Rust musl 
 ```sh
 target=x86_64-unknown-linux-musl
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$CC"
+unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
+mkdir -p target/musl-unwind
+ln -sf "$unwind" target/musl-unwind/libgcc_s.so
+ln -sf "$unwind" target/musl-unwind/libgcc_eh.a
 cargo build --locked --offline --release --workspace --features cli,llvm --target "$target"
-RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static" \
+RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static -Lnative=$(pwd)/target/musl-unwind" \
     cargo build --locked --offline --release --workspace --features cli,llvm \
     --target "$target" --target-dir target/dynamic
 ```
 
 With the default target directory, the first Cargo command builds a static CLI under `target/x86_64-unknown-linux-musl/release/`. The second builds a dynamic CLI under `target/dynamic/x86_64-unknown-linux-musl/release/`. Each directory also contains the Rust library and the C archive.
 
-The dynamic CLI includes the static unwinder. Rust’s linker may still need to find the musl toolchain’s `libgcc_s` and `libgcc.a` at build time. If the cross toolchain keeps the GCC libraries outside the search path, use `-Lnative=...` in `RUSTFLAGS` to point to the directories containing those libraries. Keep unrelated copies of `libc.a` and `libc.so` out of those directories. Otherwise the linker can pick up a static libc even when the executable requests the musl interpreter.
+The two library aliases make Rust's linker use the target's static unwinder. Do not point this search at host GCC archives: they may refer to glibc symbols that musl does not supply. The `--musl` and `--musl-core` checks create these aliases in their own temporary directories.
 
 For a C caller, link the same unwinder after the compiler archive. This [example](../examples/compile-wasm.c) supplies the source in memory and writes the Wasm module to standard output before the callback returns.
 
@@ -3157,7 +3161,6 @@ For a C caller, link the same unwinder after the compiler archive. This [example
 ```
 
 ```sh
-unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
 src=book/src/examples/compile-wasm.c
 "$CC" -Icompiler/c-api "$src" "target/$target/release/libsigmal_c_api.a" \
     "$unwind" -static -Wl,--no-dynamic-linker -o client-static
@@ -3171,7 +3174,7 @@ wasm-interp static.wasm -r answer
 
 The last command prints `answer() => i32:42`.
 
-Without LLVM and LLD archives, run `CC=musl-gcc sh compiler/check.sh --musl-core --release`. It tests the Rust checker and IR emitter, then links and runs the C test client both statically and dynamically. The static CLI and C client have no interpreter or shared dependency; the dynamic C client uses the musl loader and only musl libc. This check does not test a dynamically linked Rust CLI or the optional native backends.
+Without LLVM and LLD archives, run `CC=musl-gcc sh compiler/check.sh --musl-core --release`. It builds static and dynamic Rust CLIs and language servers, tests the CLI and language server, and links and runs static and dynamic C clients. The dynamic Rust builds alias the target's static `libunwind.a` as `libgcc_s` and `libgcc_eh` at link time. The check runs a panic-unwinding probe and verifies that each dynamic executable uses the musl loader and only musl libc. The static executables have no interpreter or shared dependency. This check does not exercise the optional native backends.
 
 Run `sh compiler/check.sh --musl --release` on a machine that can run both builds. The script runs the backend checks and inspects the CLI, the example above and the C test client with `readelf`. The static programs must have no interpreter or shared dependencies. Each dynamic program must use the musl loader and list only musl libc. With the same LLVM and LLD build, the two CLIs must produce identical bytes for `addTwo` on both targets. Both builds of the C example must produce the same Wasm module for `answer`.
 
