@@ -1340,6 +1340,13 @@ fn a_child_pins_its_field_through_aliases_and_moves() {
             "{body}: {err}"
         );
     }
+    let different = reader(&format!(
+        "{base} w = ^ 0 {{ Zero => lend r.a 0 1; S(_) => lend r.b 4 1; }}; _ = w; 0"
+    ));
+    let err = c
+        .check(different.as_bytes())
+        .expect_err("different parent loans");
+    assert!(err.message.contains("incompatible grants"), "{err}");
 }
 
 #[test]
@@ -1361,6 +1368,15 @@ fn copies_of_a_shared_view_have_distinct_paths() {
     }
     let err = check("c = lend r.b 0 0; 0").expect_err("exclusive reborrow");
     assert!(err.message.contains("shared byte view"), "{err}");
+
+    let all_shared = "q = &{ r = &{ a = .shared.lend xs 0 4; }; };
+        v = .shared.lend q.r.a 0 1; _ = q;";
+    c.check(reader(&format!("{all_shared} _ = v; _ = q.r.a; 0")).as_bytes())
+        .unwrap();
+    let err = c
+        .check(reader(&format!("{all_shared} t = lend xs 0 1; 0")).as_bytes())
+        .expect_err("shared parent still live");
+    assert!(err.message.contains("conflicts"), "{err}");
 }
 
 #[test]
