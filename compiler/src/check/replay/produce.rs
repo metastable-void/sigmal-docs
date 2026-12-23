@@ -357,7 +357,17 @@ impl Writer<'_> {
                         Ok(Array(vec![Uint(20), binding]))
                     }
                 },
-                _ => Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?])),
+                _ => {
+                    if matches!(
+                        self.k.get(self.k.open_successors(n).0),
+                        Node::Bound { .. } | Node::Max(..)
+                    ) {
+                        return Err(Diagnostic::unsupported(
+                            "proof export cannot encode an inferred universe level",
+                        ));
+                    }
+                    Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?]))
+                }
             },
             Node::App(f, arg) => {
                 if let Node::Constructor(owner, _) = *self.k.get(f)

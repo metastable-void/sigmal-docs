@@ -197,6 +197,8 @@ The [closed literal rules](core/kernel-literals.md) require agreement with ordin
 
 ### K3. Universe formation
 
+The source checker accepts types whose inferred universe is a symbolic bound. The proof writer still needs a checked encoding for such a bound when it appears anywhere in a claim or evidence; [the generic `twice` claim](running-compiler.md#exporting-a-proof-from-source) currently checks but cannot be exported with `prove`.
+
 A level [denotes an ordinal below ω + ω](core/universes.md#what-a-level-denotes). General inductive formation, other binder domains with varying levels, and a proof of type preservation over the level language remain open.
 
 **Products.** The [finite and symbolic level rules](core/universes.md#checking-a-symbolic-product-level) cover exact finite levels, fixed maxima, successors and a natural-number binder with a pointwise finite body level. A [constant codomain over `Empty`](core/universes.md#a-function-with-an-empty-domain) keeps its ordinary product level. The [specialization test](core/universes.md#a-level-that-changes-after-specialization) reduces the same checked level to 1 or ω. For a [product over `Nat`](core/universes.md#specializing-a-checked-product-level), the finite function model preserves finite and ω results under checked assignments and reclassifies symbolic bounds. The [import test](checked-interfaces.md#replaying-a-product-whose-universe-depends-on-an-import) compares product levels separately from indices at a call. For a [consumer that returns a checked call](checked-interfaces.md#the-level-of-a-consumer-that-returns-a-call), the maximum of its domain and result levels has the same upper bounds as the domain level alone. The proof represents the consumer’s parameter by a signature entry.

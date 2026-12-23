@@ -898,6 +898,8 @@ The writer reconstructs erased annotations, then replays its output and compares
 
 The writer supports dependent functions and records, closed structural families and recursors. A [plain match](#checking-predecessor-without-a-recursive-call) can inspect a recursive field without making a recursive call.
 
+The writer cannot yet encode a universe whose level the checker inferred as a bound or maximum, wherever that universe appears in the claim or evidence. For example, [the generic `twice` claim](../examples/twice-claim.sigmal) passes `check`, while `prove` reports that the proof format cannot encode its inferred universe level. A caller can still check the claim directly or use it as the expected type when replaying a proof.
+
 The [identity example](#checking-an-identity-proof) defines `Unary` structurally and produces a version 1 package. The writer uses [experimental version 2](checked-interfaces.md#referring-to-a-standard-family) when a proof refers to one of the standard families by its profile slot. Try the [induction proof](#checking-a-proof-by-induction) to see why the identity of the type matters. [Experimental version 3](#importing-a-function-that-adds-two) can carry [symbol constructors](#importing-the-standard-prelude), scalar conversions and word operations even when the client supplies the operands. [Experimental version 4](#importing-a-packet-reader) carries nominal records whose universe depends on an enclosing parameter. [Version 5](checked-interfaces.md#inferring-a-match-level-in-a-package) covers matches at symbolic and wider motive levels.
 
 ### Checking predecessor without a recursive call

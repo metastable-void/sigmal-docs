@@ -731,3 +731,19 @@ fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
         ErrorKind::Limit
     );
 }
+
+#[test]
+fn inferred_universe_bound_reports_its_format_limit() {
+    for source in [
+        include_str!("../../../book/src/examples/twice-claim.sigmal"),
+        "T = \\ (n : .std.core.Nat) (A : $ { n }) (f : A -> A) (x : A) -> A; &{ t = T; }",
+    ] {
+        let error = Compiler::new()
+            .check(source.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+        assert!(error.message.contains("inferred universe level"), "{error}");
+    }
+}
