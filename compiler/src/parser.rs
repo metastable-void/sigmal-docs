@@ -121,6 +121,7 @@ impl Context {
     fn annotation(self) -> Self {
         Self {
             lambda_body: false,
+            ascription: false,
             ..self
         }
     }
@@ -405,7 +406,7 @@ impl Parser {
                     Target::Same
                 };
                 let annotation = if self.eat(":") {
-                    let ty = self.expression(Context::EXPRESSION)?;
+                    let ty = self.expression(Context::EXPRESSION.without_ascription())?;
                     depth = depth.max(ty.depth);
                     Some(ty.expr)
                 } else {
@@ -448,15 +449,25 @@ impl Parser {
     }
 
     fn expression_inner(&mut self, context: Context) -> Result<Parsed, Diagnostic> {
-        if self.at("\\") {
-            return self.abstraction(context);
-        }
-        let mut left = self.operand(context)?;
+        let mut left = if self.at("\\") {
+            let function = self.abstraction(context)?;
+            if matches!(function.expr.kind, Form::Lambda(..)) {
+                return Ok(function);
+            }
+            function
+        } else {
+            self.operand(context)?
+        };
         while self.starts_argument(context) {
             left = Self::apply(left, self.operand(context)?)?;
         }
         if self.at("\\") {
-            return Self::apply(left, self.abstraction(context)?);
+            let argument = self.abstraction(context)?;
+            let has_body = matches!(argument.expr.kind, Form::Lambda(..));
+            left = Self::apply(left, argument)?;
+            if has_body {
+                return Ok(left);
+            }
         }
         if self.eat("->") {
             let right = self.expression(context.without_ascription())?;
@@ -499,7 +510,7 @@ impl Parser {
             let mut depth = 0;
             let name = self.binder_name(&mut depth)?;
             self.require(":", "expected ':' in parameter")?;
-            let mut domain = self.expression(Context::EXPRESSION)?;
+            let mut domain = self.expression(Context::EXPRESSION.without_ascription())?;
             domain.depth = domain.depth.max(depth);
             self.require(")", "expected ')' after parameter type")?;
             if parameters.len() == MAX_PARAMETERS {
@@ -719,7 +730,11 @@ impl Parser {
                     "expected '=' in record value"
                 },
             )?;
-            let value = self.expression(Context::EXPRESSION)?;
+            let value = self.expression(if is_row {
+                Context::EXPRESSION.without_ascription()
+            } else {
+                Context::EXPRESSION
+            })?;
             depth = depth.max(value.depth);
             fields.push((key, value.expr));
             if !self.eat(";") {
@@ -747,7 +762,7 @@ impl Parser {
             let (key, key_depth) = self.lookup_key()?;
             depth = depth.max(key_depth);
             let signature = if self.eat(":") {
-                self.expression(Context::EXPRESSION)?
+                self.expression(Context::EXPRESSION.without_ascription())?
             } else {
                 self.implicit_constructor_signature(start)?
             };
@@ -792,7 +807,7 @@ impl Parser {
             let name = self.binder_name(depth)?;
             let annotation = if grouped {
                 self.require(":", "expected ':' in typed pattern binder")?;
-                let ty = self.expression(Context::EXPRESSION)?;
+                let ty = self.expression(Context::EXPRESSION.without_ascription())?;
                 *depth = (*depth).max(ty.depth);
                 self.require(")", "expected ')' after typed pattern binder")?;
                 Some(ty.expr)

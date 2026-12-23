@@ -111,7 +111,7 @@ At a definition boundary, `_ T = value;` registers a default of any type `T` in 
 
 ### Typed phrases
 
-`e : T` checks the expression `e` against the type `T` and returns the value of `e`. Application binds more tightly than `->`, and `->` binds more tightly than `:`. Thus `f x : T` annotates the call, while `f (x : T)` annotates its argument. `x : A -> B` gives `x` the function type `A -> B`. A second colon at the same level is an error; group an annotation that itself occurs inside a type.
+`e : T` checks the expression `e` against the type `T` and returns the value of `e`. Application binds more tightly than `->`, and `->` binds more tightly than `:`. Thus `f x : T` annotates the call, while `f (x : T)` annotates its argument. `x : A -> B` gives `x` the function type `A -> B`. A second colon at the same level is an error in every position; group an annotation that itself occurs inside a type, as in `x : (Nat : $ { 0 }) = 3;`.
 
 The same typed phrase describes a name where a form expects a binder. `x : T = value;` annotates a definition, `\ (x : T) -> R = body` introduces a function parameter, and `Some (x : T) => body` annotates a constructor field binder. Parentheses group one phrase. They can be omitted when the next token already closes the type, as in a definition. They remain around function parameters and typed constructor field binders. A bare arrow binds no name; use the function binder form for a dependent product. [Grouping and annotations](function-expressions.md#checking-the-grouping-grammar)
 
@@ -170,7 +170,7 @@ At the start of a definition, `_ ({ T = Nat; T }) = 3;` registers a default at t
 
 The [grouping grammar](function-expressions.md#checking-the-grouping-grammar) recognizes the wildcard as part of a definition. For example, `&{ ... } = .bundle; picked` opens the fields of `.bundle` before resolving `picked`. The three dots form one token. In `` &{ `...` = 7; } ``, the quoted name is an ordinary field key, so the expression constructs a one-field record. A standalone `&{ ... }` is incomplete. [Wildcard expansion](../compile-units.md#bringing-record-fields-into-scope)
 
-A definition annotation ends at its binding `=`. After a function binder list and `->`, read its result annotation up to the enclosing delimiter or an available function-body `=`. At the same delimiter depth, an `=` reserved by an enclosing annotation ends that annotation. A match used as the annotation must first [finish its own header and arms](matches.md#a-lambda-inside-the-header-of-an-annotated-definition). Parentheses enclose a fresh expression, so a type may contain a parenthesized function value with its own `=`. After the function-body `=`, an expression can itself be a function value.
+A definition annotation ends at its binding `=`. After a function binder list and `->`, read its result annotation up to the enclosing delimiter, an available function-body `=`, or an ungrouped `:`. The colon ascribes the whole product; group the result if it needs its own annotation. At the same delimiter depth, an `=` reserved by an enclosing annotation ends that annotation. A match used as the annotation must first [finish its own header and arms](matches.md#a-lambda-inside-the-header-of-an-annotated-definition). Parentheses enclose a fresh expression, so a type may contain a parenthesized function value with its own `=`. After the function-body `=`, an expression can itself be a function value.
 
 ```sigmal
 keep : Nat -> Nat -> Nat =

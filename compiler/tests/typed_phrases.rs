@@ -36,6 +36,44 @@ fn expression_ascription_checks_the_value() {
 }
 
 #[test]
+fn a_colon_after_an_annotation_needs_grouping() {
+    assert_eq!(check("x : (Nat : $ { 0 }) = 3; x").as_nat(), Some(3));
+    assert_eq!(
+        check("id = \\ (n : (Nat : $ { 0 })) -> Nat = n; id 3").as_nat(),
+        Some(3)
+    );
+    assert_eq!(
+        check("(\\ (f : Nat -> Nat) -> Nat = f 3) (\\ (n : Nat) -> Nat = n)").as_nat(),
+        Some(3)
+    );
+    check("($ { 0 } -> Nat : $ { 1 })");
+    check("(\\ (_ : $ { 0 }) -> Nat : $ { 1 })");
+    check("\\ (_ : $ { 0 }) -> (Nat : $ { 0 })");
+    check("id = \\ (T : $ { 0 }) -> $ { 0 } = T; (id \\ (n : Nat) -> Nat : $ { 0 })");
+    check("_ (Nat : $ { 0 }) = 3; 4");
+    assert_eq!(
+        check("^ (Choice.One 3 : Choice) { One n => n; Empty => 0; }").as_nat(),
+        Some(3)
+    );
+    for source in [
+        "x : Nat : $ { 0 } = 3; x",
+        "_ Nat : $ { 0 } = 3; 4",
+        "\\ (n : Nat : $ { 0 }) -> Nat = n",
+        "\\ (_ : $ { 0 }) -> Nat : $ { 0 }",
+        "(\\ (n : Nat) -> Nat = n : Nat : Nat -> Nat) 3",
+        "id = \\ (f : Nat -> Nat) -> Nat -> Nat = f; id \\ (n : Nat) -> Nat = n : Nat : Nat -> Nat",
+        "\\ (n : Nat) -> Nat : $ { 0 } = n",
+        "^ Choice.One 3 : Nat : Nat { One n => n; Empty => 0; }",
+        "R = &{ x : Nat : $ { 0 }; }; R",
+        "E = #{ C : E : $ { 0 }; }; E.C",
+        "&{ x : Nat : $ { 0 }; } = &{ x = 3; }; x",
+        "^ Choice.One 3 { One (n : Nat : $ { 0 }) => n; Empty => 0; }",
+    ] {
+        reject(source);
+    }
+}
+
+#[test]
 fn pattern_annotations_check_constructor_field_types() {
     assert_eq!(
         check("^ Choice.One 3 { One (n : Nat) => n; Empty => 0; }").as_nat(),
