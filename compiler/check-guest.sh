@@ -58,7 +58,7 @@ printf 'ASSERT(ALIGN(_end, 4096) < %s, "guest kernel leaves no heap below the ma
 # Build the static CLI separately so the two hosts can compare results.
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
     cargo build --locked --offline --release --target "$host" -p sigmal --features "cli,$backend" --bin sigmalc
-cargo build --locked --offline --release --target "$bare" --workspace --features "$backend" --lib
+cargo build --locked --offline --release --target "$bare" -p sigmal -p sigmal-c-api --features "$backend" --lib
 set -- --cfg "feature=\"$backend\""
 if [ "$backend" = llvm-uefi ]; then set -- "$@" --cfg 'feature="llvm-x86"'; fi
 WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
