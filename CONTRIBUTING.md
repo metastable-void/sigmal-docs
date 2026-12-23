@@ -2,9 +2,15 @@
 
 The language specification lives in `book/src/`. When a rule changes, update its examples and the chapters that rely on it. Add new chapters to [the table of contents](book/src/SUMMARY.md). From the repository root, run `mdbook build book` to check the book or `mdbook serve book` to preview it.
 
-Keep Sigmal small, focused, and expressive enough for both systems code and proofs. Start a design proposal with a program or proof someone needs to write. Prefer a library definition or an expansion into existing core terms when it expresses that example clearly. If the example needs a new language rule, explain what the rule makes possible. [Design rationale](book/src/design/index.md#design-rationale)
+## Design principles
 
-Keep the source grammar uniform. Give each token and delimiter a stable structural role across contexts; context may determine how the resulting phrase elaborates. Let grouping enclose one phrase, and omit it when the surrounding syntax already marks that phrase's boundary. Use few precedence rules, avoid whitespace or indentation sensitivity, and separate items with semicolons. Do not add a new delimiter or separator to work around a case the existing grammar can express clearly.
+Keep Sigmal small, focused, and expressive enough for both systems code and proofs. Its pure core is total. Machine access, ownership, and observable effects belong to explicit layers with stated contracts; an upper layer can be implemented in lower layers or supplied by the environment. Do not make an implicit effect or an unchecked assumption part of pure evaluation.
+
+Prefer ordinary values, functions, and expansions into existing core terms over a new language mechanism. Keep dependencies and choices local or explicit: there is no global registry of implementations, defaults, or compiler rules. Start a proposal with a program or proof someone needs to write, and explain why any new rule is necessary. A working compiler and checked examples are the strongest tests of the design. [Design rationale](book/src/design/index.md#design-rationale)
+
+Keep the source grammar uniform. Give each token and delimiter a stable structural role across contexts; context may determine how the resulting phrase elaborates. Let grouping enclose one phrase, and omit it when the surrounding syntax already marks that phrase's boundary. Reserve no alphanumeric keywords. Use as few precedence rules as possible. Whitespace and indentation must not group expressions or end items; semicolons separate items. Do not add a delimiter or separator to work around a case the existing grammar can express clearly.
+
+Treat compile units, imports, and target facilities as abstract inputs. The core language and compiler interfaces must not require a filesystem, an operating system, or a particular development host. Keep machine facilities distinct from optional OS libraries, and let freestanding programs supply only the facilities they use.
 
 ## Working on the compiler
 
