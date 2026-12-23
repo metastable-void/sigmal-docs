@@ -473,6 +473,11 @@ fn a_fixed_index_and_a_varying_index_share_one_recursive_motive() {
     let result = compiler().check(source.as_bytes()).unwrap();
     assert_eq!(result.as_u32(), Some(2));
     assert!(result.llvm_ir("depth", 0).unwrap().contains("ret i32 2"));
+    let complete = source.replace("Done => 0;", "Done => 0; FalseDone => 0;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_u32(),
+        Some(2)
+    );
     let crossing = source.replace(
         "depth 0 (T.Grow 0 (T.Step 0 T.Done))",
         "depth 1 (T.Cross 0 T.FalseDone)",
@@ -512,6 +517,11 @@ fn a_fixed_index_and_a_varying_index_share_one_recursive_motive() {
         source.split("depth =").next().unwrap()
     );
     assert_eq!(compiler().check(last.as_bytes()).unwrap().as_nat(), Some(0));
+    let complete_last = last.replace("Done => n;", "Done => n; FalseDone => 7;");
+    assert_eq!(
+        compiler().check(complete_last.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
     let captured = last.replace("Done => n;", "Done => (\\ (_ : N) -> N = n) 0;");
     assert_eq!(
         compiler().check(captured.as_bytes()).unwrap().as_nat(),
@@ -536,6 +546,11 @@ fn mixed_index_fold_works_when_the_fixed_index_is_last() {
         compiler().check(source.as_bytes()).unwrap().as_u32(),
         Some(1)
     );
+    let complete = source.replace("Done => 0;", "Done => 0; FalseDone => 0;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_u32(),
+        Some(1)
+    );
 }
 
 #[test]
@@ -557,6 +572,11 @@ fn mixed_index_fold_can_vary_two_indices() {
         compiler().check(source.as_bytes()).unwrap().as_u32(),
         Some(3)
     );
+    let complete = source.replace("Done => 0;", "Done => 0; FalseDone => 0;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_u32(),
+        Some(3)
+    );
 }
 
 #[test]
@@ -572,6 +592,26 @@ fn a_fixed_index_can_determine_a_recursive_child_field() {
             Step b m t => N.S (depth m t);
         };
         depth 1 (T.Step B.True 0 T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    reject(&source.replace("Step b m t => N.S (depth m t);", ""));
+}
+
+#[test]
+fn a_parameter_does_not_shift_selected_index_positions() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (A : $ { 0 }) (b : B) (n : N) -> $ { 0 } = #{
+            Done : T A B.True 0;
+            FalseDone : T A B.False 0;
+            Step : \ (n : N) -> T A B.True n -> T A B.True (N.S n);
+        };
+        depth = \ (A : $ { 0 }) (n : N) (x : T A B.True n) -> N = ^ x {
+            Done => 0;
+            Step m t => N.S (depth A m t);
+        };
+        depth N 1 (T.Step N 0 (T.Done N))";
     assert_eq!(
         compiler().check(source.as_bytes()).unwrap().as_nat(),
         Some(1)
