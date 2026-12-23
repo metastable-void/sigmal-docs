@@ -1509,7 +1509,7 @@ The [list of types](../examples/level-telescope.sigmal) uses the same successor 
 
 ### Exchanging fields in a branded record
 
-In this [grid](../examples/grid-level.sigmal), the type of each cell lives at a universe level computed from its row and column. The function `forward` returns its input. The result type lists `column` first, but both types ask for `level row column`.
+In this [grid](../examples/grid-level.sigmal), the type of each cell lives at a universe level computed from its row and column. The function `forward` binds the level function itself, so its product type keeps a [symbolic bound over that function](core/universes.md#bounds-over-other-domains). Its dependent level stays at most ω. The function returns its input. The result type lists `column` first, but both types ask for `level row column`.
 
 ```sigmal
 {{#include ../examples/grid-level.sigmal}}

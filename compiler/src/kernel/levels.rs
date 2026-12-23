@@ -47,6 +47,11 @@ impl Kernel {
         if !self.mentions(level, var)? {
             return Ok(level);
         }
+        if !self.below_omega(level, true)? {
+            return Err(Diagnostic::unsupported(
+                "dependent level is not structurally bounded by omega",
+            ));
+        }
         // sup(n : Nat. S^k n) = sup(n : Nat. n) = ω. A successor
         // outside the bound stays outside, including after substitution.
         let result = if domain == NAT && self.open_successors(level).0 == var {
@@ -424,6 +429,29 @@ mod tests {
         let identity = k.put(Node::Lam { var: m, body: m })?;
         let all = k.replace(bound, f, identity, 0)?;
         assert!(k.equal(all, omega, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_function_binder_keeps_a_bounded_level_and_rejects_a_higher_one() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let x = k.put(Node::Var)?;
+        let f = k.put(Node::Var)?;
+        let n = k.put(Node::Var)?;
+        let domain = k.put(Node::Pi {
+            var: x,
+            domain: NAT,
+            result: NAT,
+        })?;
+        let at_n = k.apply(f, n, 0)?;
+        let finite = k.next(at_n)?;
+        let inner = k.bound(n, NAT, finite)?;
+        let bounded = k.bound(f, domain, inner)?;
+        let omega = k.bound(n, NAT, n)?;
+        assert!(k.fits(bounded, omega, 0)?);
+        let higher = k.next(inner)?;
+        let error = k.bound(f, domain, higher).unwrap_err();
+        assert_eq!(error.kind, crate::ErrorKind::Unsupported);
         Ok(())
     }
 

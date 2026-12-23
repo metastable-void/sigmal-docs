@@ -122,6 +122,14 @@ For fixed product or record levels, use the [maximum of the component levels](#m
 
 A product with domain level ω and a pointwise finite codomain level has level ω, even when that finite level depends on the argument. The domain already supplies the maximum. For example, this rule types the [projection function on a record carrying its own level](kernel-records.md#a-universe-level-stored-in-a-record).
 
+### Bounds over other domains
+
+The first profile also keeps a symbolic bound over any checked binder domain when the body level depends on that binder and is structurally at most ω. Finite `Nat` levels, maxima of them, and bounds whose bodies meet the same test qualify. A successor outside a bound that may reach ω does not qualify. Take the maximum with the domain type's level as for every product. If the body level does not use the binder, keep that level without making a bound; this includes the constant codomain over `Empty` above.
+
+For example, [the grid function](../examples/grid-level.sigmal) accepts `level : Nat -> Nat -> Nat` and then a record whose `Cell` field lives in `$ { level row column }`. The record's level has a bound over `row` and `column`. The enclosing product keeps a bound over the function-valued `level`, whose body is at most ω. A dependent record selector of another checked type follows the same rule. Two retained bounds compare by conversion of their domains and bodies under corresponding binders. A use demanding one finite level or exactly ω must establish that conversion; knowing only that the bound is at most ω does not suffice.
+
+Over a general domain, the retained bound is a formal upper bound for the body level at each well-typed argument. It need not be the least numerical bound, and an empty domain does not make it zero. The checker keeps an independent body level unchanged, including over `Empty`. This preserves that result when substitution later makes a dependent body independent. The first profile rejects a dependent bound when its body is not structurally bounded by ω. This can reject a mathematically finite level when proving that fact would require inspecting an enumeration. It does not form a generic type constructor that would require a dependent bound at ω + 1. [Type constructors at inferred levels](../implementation-gaps.md#k3-universe-formation)
+
 Any model of this rule must interpret the product over all finite levels as a type in the universe at ω. Taking only the union of types already assigned finite levels would omit that product. This is a closure requirement on a model of Sigmal. The finite-level checking rule still requires an explicit lift when the levels differ.
 
 ### When a closed bound stays symbolic
@@ -141,9 +149,9 @@ The proof also allows [outer parameters](#does-the-level-use-the-bound-variable)
 
 ### What a level denotes
 
-A level denotes an ordinal below ω + ω: a finite level, ω, or ω followed by finitely many successors. `supNat(n. L)` denotes the least upper bound of the finite levels `L`. The rules above compute with levels, and this reading says what their results mean.
+A concrete level denotes an ordinal below ω + ω: a finite level, ω, or ω followed by finitely many successors. `supNat(n. L)` denotes the least upper bound of the finite levels `L`. A retained bound over another domain is a [formal upper bound](#bounds-over-other-domains); its conversion follows the checker rules without first assigning it a numerical least bound.
 
-A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic whenever the normalized body fits neither of the first two rows. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist, and it gives no reading to a level that ranges over another binder domain.
+A [model](../../examples/LevelModel.agda) defines the order and proves the first two rows of the table. A level that ignores the binder is its own least upper bound, and the binder plus a fixed number of successors has least upper bound ω. It also proves that a least upper bound is unique, that successor does not move inside a supremum, and that `max(k, S k) = S k`. The third row keeps a level symbolic whenever the normalized body fits neither of the first two rows. The model covers levels only. It has no terms, so it proves neither that typing is preserved nor that the universes exist. It does not yet prove formation or preservation for [bounds over other domains](#bounds-over-other-domains).
 
 ### Specializing a checked product level
 
