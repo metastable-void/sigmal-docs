@@ -38,6 +38,7 @@ struct Live {
     // Consult its slot so restoring an outer scope cannot revive a moved result.
     variants: Vec<Slot>,
     bytes: Vec<(Option<Slot>, Rc<Loan>)>,
+    byte_rows: Vec<Slot>,
     // Each validated reborrow suspends the preceding holder of that source.
     exclusive: BTreeMap<usize, Vec<Option<Slot>>>,
 }
@@ -47,6 +48,7 @@ impl Live {
         self.shared.len()
             + self.variants.len()
             + self.bytes.len()
+            + self.byte_rows.len()
             + self.exclusive.values().map(Vec::len).sum::<usize>()
     }
 
@@ -80,6 +82,17 @@ impl Live {
             }
             return Ok(());
         }
+        if let Parts(row) = grant
+            && !row.bytes.is_empty()
+        {
+            if let Some(slot) = holder {
+                self.byte_rows.push(slot);
+            } else {
+                k.spend(row.cost)?;
+                self.bytes
+                    .extend(row.bytes.values().flatten().map(|l| (None, l.clone())));
+            }
+        }
         if let Some(sources) = grant.shared() {
             k.spend(sources.len())?;
             if let (Sum(_), Some(slot)) = (grant, holder) {
@@ -87,12 +100,17 @@ impl Live {
                     self.variants.push(slot);
                 }
             } else {
-                self.shared.extend(sources);
+                self.shared
+                    .extend(sources.iter().filter(|i| !grant.byte_source(**i)));
             }
         }
         if let Some(sources) = grant.exclusive() {
             k.spend(sources.len())?;
-            self.suspend(sources, holder);
+            for &i in sources {
+                if !grant.byte_source(i) {
+                    self.exclusive.entry(i).or_default().push(holder);
+                }
+            }
         }
         Ok(())
     }
@@ -470,6 +488,8 @@ struct RecordGrants {
     owners: Origins,
     loans: Origins,
     exclusive: Origins,
+    bytes: BTreeMap<usize, Vec<Rc<Loan>>>,
+    has_opaque_fields: bool,
     incomplete: bool,
     depth: usize,
     cost: usize,
@@ -494,8 +514,79 @@ fn add_exclusive_fields(
 }
 
 impl RecordGrants {
+    fn loan_cost(&self) -> usize {
+        self.loans.len()
+            + self.exclusive.len()
+            + self.bytes.len()
+            + self.bytes.values().map(Vec::len).sum::<usize>()
+    }
+
     fn held(&self) -> bool {
         !self.owners.is_empty() || !self.exclusive.is_empty()
+    }
+
+    fn refresh_loans(&mut self, k: &mut Kernel, span: &Range<usize>) -> Result<()> {
+        self.loans.clear();
+        self.exclusive.clear();
+        self.bytes.clear();
+        self.has_opaque_fields = false;
+        k.spend(self.fields.len())?;
+        let mut pending: Vec<_> = self.fields.values().collect();
+        while let Some(field) = pending.pop() {
+            match field {
+                Parts(row) => {
+                    k.spend(row.fields.len())?;
+                    pending.extend(row.fields.values());
+                }
+                Ranged(loan) if loan.window.is_some() && loan.sources.len() == 1 => {
+                    let source = *loan
+                        .sources
+                        .first()
+                        .ok_or_else(|| Diagnostic::unsupported("missing byte source"))?;
+                    let siblings = self.bytes.entry(source).or_default();
+                    k.spend(siblings.len())?;
+                    let window = loan.concrete_window()?;
+                    for other in siblings.iter() {
+                        if (loan.exclusive || other.exclusive)
+                            && window.overlaps(k, other.concrete_window()?)?
+                        {
+                            return Err(Diagnostic::new(span.clone(), "overlapping byte fields"));
+                        }
+                    }
+                    siblings.push(loan.clone());
+                }
+                Scalar | Moved => {}
+                // A failed transfer can restore an owner without changing any loan.
+                Owner(i) if self.owners.contains(i) => {}
+                _ => {
+                    self.has_opaque_fields = true;
+                    if let Some(loans) = field.shared() {
+                        k.spend(loans.len())?;
+                        self.loans.extend(loans);
+                    }
+                    if let Some(origins) = field.exclusive() {
+                        add_exclusive_fields(&mut self.exclusive, origins, k, span)?;
+                    }
+                }
+            }
+        }
+        // A whole shared loan subsumes shared fields of the same source.
+        for (&i, loans) in &self.bytes {
+            let exclusive = loans.iter().any(|l| l.exclusive);
+            if self.exclusive.contains(&i) || exclusive && self.loans.contains(&i) {
+                return Err(Diagnostic::new(
+                    span.clone(),
+                    "byte field conflicts with a whole borrow",
+                ));
+            }
+            if exclusive {
+                self.exclusive.insert(i);
+            }
+        }
+        self.bytes.retain(|i, _| !self.loans.contains(i));
+        self.loans
+            .extend(self.bytes.keys().filter(|i| !self.exclusive.contains(i)));
+        self.check_loans().map_err(|e| e.at(span))
     }
 
     fn check_loans(&self) -> Result<()> {
@@ -576,34 +667,43 @@ struct Applied {
 
 // Each arm starts with the same places. One can move a containing
 // record where another arm moves just the owner inside it.
-fn join_places<K: Ord>(left: &mut BTreeMap<K, Grant>, right: &BTreeMap<K, Grant>) -> bool {
-    left.len() == right.len()
-        && left.iter_mut().zip(right).all(|((k, a), (l, b))| {
-            if k != l {
-                return false;
-            }
-            match (&mut *a, b) {
-                // A release-only view has no cleanup obligation. If either
-                // arm moved it, the continuation must use the new holder.
-                (Moved, other) if other.can_release() => true,
-                (other, Moved) if other.can_release() => {
-                    *a = Moved;
-                    true
+fn join_places<K: Ord>(
+    left: &mut BTreeMap<K, Grant>,
+    right: &BTreeMap<K, Grant>,
+    kernel: &mut Kernel,
+    span: &Range<usize>,
+) -> Result<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for ((k, a), (l, b)) in left.iter_mut().zip(right) {
+        if k != l {
+            return Ok(false);
+        }
+        match (&mut *a, b) {
+            // A release-only view has no cleanup obligation. If either
+            // arm moved it, the continuation must use the new holder.
+            (Moved, other) if other.can_release() => {}
+            (other, Moved) if other.can_release() => *a = Moved,
+            (Parts(x), Parts(y)) if (x.incomplete || y.incomplete) && x.owners == y.owners => {
+                if !join_places(&mut x.fields, &y.fields, kernel, span)? {
+                    return Ok(false);
                 }
-                (Parts(x), Parts(y))
-                    if x.incomplete
-                        && y.incomplete
-                        && x.owners == y.owners
-                        && x.exclusive == y.exclusive =>
-                {
-                    join_places(&mut x.fields, &y.fields)
-                }
-                _ => a == b,
+                x.incomplete = true;
+                x.refresh_loans(kernel, span)?;
             }
-        })
+            (x, y) if x == y => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 impl Grant {
+    fn byte_source(&self, source: usize) -> bool {
+        matches!(self, Parts(row) if row.bytes.contains_key(&source))
+    }
+
     fn owners(&self) -> impl Iterator<Item = usize> + '_ {
         let held = match self {
             Callable(call) => &call.result,
@@ -621,7 +721,10 @@ impl Grant {
     fn can_release(&self) -> bool {
         match self {
             Unique(_) | Ranged(_) => true,
-            Parts(row) => row.incomplete && !row.held(),
+            Parts(row) => {
+                row.incomplete && !row.held()
+                    || !row.has_opaque_fields && !row.bytes.is_empty() && row.owners.is_empty()
+            }
             Sum(sum) => sum
                 .byte_fields()
                 .is_some_and(|mut fields| fields.all(|g| g.shared().is_none())),
@@ -1417,8 +1520,6 @@ impl<'a> Usage<'a> {
             (Parts(a), Parts(b)) if a.owners == b.owners && a.fields.len() == b.fields.len() => {
                 a.depth = a.depth.max(b.depth);
                 self.kernel.spend(a.cost + b.cost)?;
-                a.loans.clear();
-                a.exclusive.clear();
                 a.cost = a.owners.len();
                 for ((key, grant), (other, next)) in a.fields.iter_mut().zip(b.fields) {
                     if *key != other {
@@ -1426,15 +1527,9 @@ impl<'a> Usage<'a> {
                     }
                     self.join_result(grant, next, span)?;
                     a.cost += 1 + grant.copy_cost();
-                    if let Some(sources) = grant.shared() {
-                        a.loans.extend(sources);
-                    }
-                    if let Some(unique) = grant.exclusive() {
-                        add_exclusive_fields(&mut a.exclusive, unique, self.kernel, span)?;
-                    }
                 }
-                a.check_loans().map_err(|err| err.at(span))?;
-                a.cost += a.loans.len() + a.exclusive.len();
+                a.refresh_loans(self.kernel, span)?;
+                a.cost += a.loan_cost();
             }
             (a, b) if *a == b => {}
             _ => return Err(incompatible()),
@@ -1559,7 +1654,7 @@ impl<'a> Usage<'a> {
                     a.keep(path.kernel, i, slots)?;
                 }
             }
-            if !join_places(slots, &path.slots) {
+            if !join_places(slots, &path.slots, path.kernel, &arm.body.span)? {
                 return Err(Diagnostic::new(
                     arm.body.span.clone(),
                     "match arms leave different owners",
@@ -1576,7 +1671,7 @@ impl<'a> Usage<'a> {
         }
     }
 
-    fn record(&mut self, fields: &[(Key, Expr)], d: usize) -> Result<Grant> {
+    fn record(&mut self, fields: &[(Key, Expr)], d: usize, span: &Range<usize>) -> Result<Grant> {
         self.kernel.spend(self.borrowed.len() + fields.len())?;
         let before = self.borrowed.clone();
         for (_, expr) in fields {
@@ -1610,22 +1705,15 @@ impl<'a> Usage<'a> {
                     ));
                 }
             }
-            if let Some(loans) = grant.shared() {
-                self.kernel.spend(loans.len())?;
-                row.loans.extend(loans);
-            }
-            if let Some(origins) = grant.exclusive() {
-                add_exclusive_fields(&mut row.exclusive, origins, self.kernel, &key.span)?;
-            }
             row.cost += 1 + grant.copy_cost();
             row.fields.insert(self.facts.label(key)?, grant);
         }
         self.borrowed = before;
-        row.check_loans()?;
+        row.refresh_loans(self.kernel, span)?;
         // A long chain of local aliases can build a deeper row than the syntax.
         row.depth += 1;
         self.kernel.step(row.depth)?;
-        row.cost += row.loans.len() + row.owners.len() + row.exclusive.len();
+        row.cost += row.owners.len() + row.loan_cost();
         Ok(Parts(Box::new(row)))
     }
 
@@ -1701,12 +1789,7 @@ impl<'a> Usage<'a> {
                     self.kernel.spend(1)?;
                     row.owners.remove(&owner);
                 }
-                if let Some(origins) = value.exclusive() {
-                    self.kernel.spend(origins.len())?;
-                    for i in origins {
-                        row.exclusive.remove(i);
-                    }
-                }
+                row.refresh_loans(self.kernel, span)?;
             }
             return Ok(value);
         }
@@ -1782,15 +1865,32 @@ impl<'a> Usage<'a> {
                 })?;
             }
             for i in origins {
-                self.check_bytes(
-                    *i,
-                    demand,
-                    shared && matches!(grant, Unique(_)),
-                    &parents,
-                    None,
-                )
-                .map_err(|e| e.at(span))?;
-                if let Some(active) = self.active_exclusive(*i, holder, false)?
+                if let Parts(row) = &*grant
+                    && let Some(fields) = row.bytes.get(i)
+                {
+                    self.kernel.spend(fields.len())?;
+                    for loan in fields {
+                        let window = loan.concrete_window()?;
+                        self.check_bytes(
+                            *i,
+                            Demand::Bytes(window, loan.exclusive),
+                            !loan.exclusive,
+                            &loan.parents,
+                            None,
+                        )
+                        .map_err(|e| e.at(span))?;
+                    }
+                } else {
+                    self.check_bytes(
+                        *i,
+                        demand,
+                        shared && matches!(grant, Unique(_)),
+                        &parents,
+                        None,
+                    )
+                    .map_err(|e| e.at(span))?;
+                }
+                if let Some(active) = self.active_exclusive(*i, holder, grant.byte_source(*i))?
                     && (active.is_none() || holder.is_some() && holder != active)
                 {
                     return Err(error("exclusive borrow is suspended"));
@@ -2074,7 +2174,9 @@ impl<'a> Usage<'a> {
                 }
             }
             Form::Record(fields) => {
-                let row = self.record(fields, d).map_err(|err| err.at(&e.span))?;
+                let row = self
+                    .record(fields, d, &e.span)
+                    .map_err(|err| err.at(&e.span))?;
                 self.check_parents(&row, &e.span)?;
                 Ok(row)
             }

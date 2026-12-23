@@ -466,7 +466,39 @@ A record can carry a child view when it moves. If a closure reads through `p`, i
 
 A closure can also lend a child through a [saved result](#saving-a-result-that-holds-a-byte-view). Match the result to use the returned view. If the closure needs exclusive access, finish using the view and release it before calling the closure again.
 
-The prototype can reserve the whole source while a record or closure holds a loan. If you already hold two disjoint exclusive views, you can put one into a record and keep using the other. Packing both into the same record still fails with `overlapping exclusive fields`. A record holding a shared view can block exclusive access across the whole vector.
+### Moving a byte view out of a record
+
+A packet decoder can store the tag and tail in separate fields. The tag occupies bytes 1 and 2. The tail starts at byte 3.
+
+```sigmal
+{{#include ../examples/record-byte-views.sigmal}}
+```
+
+Moving `parts.tag` transfers its loan to `tag`. The move leaves `parts.tail` available and prevents a second use of `parts.tag` or a move of the entire record. Once `_ = tag;` releases the tag, the decoder can borrow byte 2 again through `body`.
+
+```sh
+ex=book/src/examples
+target/release/sigmalc ir payload 'U8->U8' \
+    --unit "windows=$ex/borrow-bytes.sigmal" \
+    --unit "read=$ex/record-byte-views.sigmal" < "$ex/packet-byte.sigmal"
+```
+
+The generated function returns its input byte. Extend the marker to cover byte 3 as well.
+
+```sh
+sed 's/lend body 2 1/lend body 2 2/' "$ex/record-byte-views.sigmal" |
+    target/release/sigmalc check --unit "windows=$ex/borrow-bytes.sigmal"
+```
+
+The checker reports `access conflicts with a live byte borrow` because `parts.tail` still holds byte 3. Removing the release of `tag` makes even the one-byte request fail.
+
+A match can release `parts.tag` in one arm and leave it untouched in another. After the match, the caller can still use `parts.tail`. It loses access through `parts.tag` on both paths. If an arm returned the tag view, the result keeps those bytes borrowed.
+
+Before moving any field, an arm can discard `parts` as a whole. Because `parts` holds an exclusive view, the move makes every field unavailable after the match. This works for records of concrete byte views and copied scalars. If all the views are shared, `_ = parts;` discards a copy. The original binding stays usable and keeps its loans until the block ends.
+
+If an arm returns the record inside `Option.Some`, match the option to recover its fields or end the loans. An [owner with a cleanup obligation](owned-fields.md#moving-one-field-of-a-record) still needs a destination on each path.
+
+The same rules apply to [nested and nominal records](owned-fields.md#moving-one-field-of-a-record). Bind a field to a local name before lending from it. A closure or a saved result inside a record can still keep the whole vector borrowed.
 
 ### Returning a smaller byte range
 
@@ -5179,7 +5211,7 @@ These limits describe this implementation. The [language specification](index.md
 | Source | [Unicode 17.0.0](#checking-the-unicode-tables) bare names, symbolic operators and whitespace. Quoted names, comments, blocks, declarations and explicit type annotations. |
 | Functions | [Groups of typed parameters](#checking-two-spellings-of-the-same-function), partial application, higher-order functions, dependent products and finite universe expressions. The checker can forward a level parameter and specialize it at a call. |
 | Defaults | `_ (T) = value;` registers a value within a block or unit. Calls can infer `_` arguments from later operands, the expected result, or local registrations. Numerals with a common unknown type share a fallback. |
-| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [byte ranges](#borrowing-disjoint-bytes-of-a-vector), [reborrows through byte views](#reborrowing-bytes-through-a-view), [narrower returned views](#returning-a-smaller-byte-range), [byte views in saved results](#saving-a-result-that-holds-a-byte-view), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
+| Ownership | Check [moves and borrows](#checking-a-handle-transfer), [generic contracts](#using-one-ownership-contract-at-several-types), [exclusive reborrows](#borrowing-a-handle-exclusively), [byte ranges](#borrowing-disjoint-bytes-of-a-vector), [reborrows through byte views](#reborrowing-bytes-through-a-view), [byte views in records](#moving-a-byte-view-out-of-a-record), [narrower returned views](#returning-a-smaller-byte-range), [byte views in saved results](#saving-a-result-that-holds-a-byte-view), [lexical defaults](#moving-a-default-handle), [partial applications](#passing-a-handle-before-the-last-argument), [local lambdas](#capturing-a-handle-in-a-local-lambda), [record fields and destructuring](#capturing-a-record-field), [several returned owners](#returning-several-owners), [constructor bindings](#destructuring-an-owned-pair), [owned enum payloads](#moving-handles-through-an-enum), [shared](#matching-a-saved-result) and [exclusive loans in a saved result](#returning-an-exclusive-view-on-success), [optional views](#borrowing-through-an-optional-lookup), [fallible transfers](#recovering-a-handle-after-failure) of [individual fields](#recovering-a-field-after-failure), [matches and structural recursion](#transferring-a-handle-through-a-match) and [views with several possible sources](#checking-a-view-with-two-possible-sources). Recheck each producer from source. |
 | Records | Structural and nominal record types, record literals, projection, wildcard and selective bindings. Labels and initializers see earlier fields. A later literal, alias or [call that inspects an earlier field](#when-the-selector-inspects-its-argument) can determine the earlier field’s type. You can select one field under two distinct names. [Independent fields can exchange places](#exchanging-fields-in-a-branded-record) even when their values determine a branded record’s universe. |
 | Families | Structural and nominal declarations, uniform parameters, indices, constructor fields and qualified constructors. Recursive occurrences can appear directly, in structural record fields or in function results. |
 | Matches | Exhaustive flat arms with a [common result type](#inferring-one-type-for-a-match) or an explicit dependent motive. Every arm must type-check, even for a known constructor. A [constructor binding](../examples/destructuring-bindings.sigmal) works when only its constructor remains possible. |

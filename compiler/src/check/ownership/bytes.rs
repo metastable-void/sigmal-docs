@@ -179,6 +179,12 @@ impl Loan {
         }))
     }
 
+    pub(super) fn concrete_window(&self) -> Result<&Window> {
+        self.window
+            .as_ref()
+            .ok_or_else(|| Diagnostic::unsupported("expected a concrete byte view"))
+    }
+
     pub(super) fn access(self: &Rc<Self>, exclusive: bool) -> Grant {
         if self.exclusive && !exclusive {
             Ranged(Rc::new(Self {
@@ -215,7 +221,7 @@ impl Window {
         Ok(index >= &self.start && index.distance(k, &self.start)? < self.len)
     }
 
-    fn overlaps(&self, k: &mut Kernel, other: &Self) -> Result<bool> {
+    pub(super) fn overlaps(&self, k: &mut Kernel, other: &Self) -> Result<bool> {
         let first = (&self.start).max(&other.start);
         Ok(self.contains(k, first)? && other.contains(k, first)?)
     }
@@ -289,8 +295,29 @@ impl Usage<'_> {
         parents: &[Parent],
         ending: Option<Slot>,
     ) -> Result<()> {
-        self.kernel.spend(self.borrowed.bytes.len())?;
-        for (slot, loan) in &self.borrowed.bytes {
+        self.kernel
+            .spend(self.borrowed.bytes.len() + self.borrowed.byte_rows.len())?;
+        // Consult the current fields so a scope snapshot cannot revive a moved loan.
+        let packed = self
+            .borrowed
+            .byte_rows
+            .iter()
+            .filter_map(|slot| {
+                let Parts(row) = self.slots.get(slot)? else {
+                    return None;
+                };
+                row.bytes.get(&source)
+            })
+            .flatten()
+            .map(|loan| (None, loan));
+        for (slot, loan) in self
+            .borrowed
+            .bytes
+            .iter()
+            .map(|(s, l)| (*s, l))
+            .chain(packed)
+        {
+            self.kernel.spend(1)?;
             if shared && !loan.exclusive || !loan.sources.contains(&source) {
                 continue;
             }
@@ -299,7 +326,7 @@ impl Usage<'_> {
             }
             if let Some(s) = slot {
                 self.kernel.spend(parents.len())?;
-                if parents.iter().any(|p| p.names(*s, loan)) {
+                if parents.iter().any(|p| p.names(s, loan)) {
                     continue;
                 }
             }
@@ -383,9 +410,7 @@ impl Usage<'_> {
         span: &Range<usize>,
         outside: &'static str,
     ) -> Result<Rc<Loan>> {
-        let Some(outer) = &parent.window else {
-            return Err(Diagnostic::unsupported("expected a concrete byte view"));
-        };
+        let outer = parent.concrete_window()?;
         if !window.within(self.kernel, outer)? {
             return Err(Diagnostic::new(span.clone(), outside));
         }

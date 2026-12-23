@@ -38,6 +38,8 @@ Check each initializer at its written position. The borrow for `mark` ends befor
 
 The Rust compiler records the grant of each initializer under its resolved key. A projection, a renamed binding and a wildcard binding all use that same grant. Moving a field in a later initializer would leave the finished record without that field, so the checker rejects `&{ owner = pass h; other = owner; }`.
 
+For an example with two exclusive loans from the same vector, see [Moving a byte view out of a record](running-compiler.md#moving-a-byte-view-out-of-a-record). The caller can reuse the bytes of a released field while another field still holds the rest. If only one arm releases a field, the continuation loses access to that field on every path. This rule applies to views whose only obligation is to end the loan. A branch that moves an owner must still [account for it](ownership.md#moving-one-field-of-a-record).
+
 The fixture checks the two field projections by key and runs the ownership check on the typed local definitions in written order. Sorting fields for type comparison or eliminating an unused projection during optimization must preserve that usage judgment. [Record initializer fixture](../examples/RecordInitializers.agda) · [Field initializer scope](core/syntax.md#scope-of-record-initializers)
 
 ### When a stored field is indexed by a moved handle

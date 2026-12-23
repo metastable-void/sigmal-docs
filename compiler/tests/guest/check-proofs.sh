@@ -154,6 +154,14 @@ sed 's/lend body 3 5/lend body 2 6/' "$child" > "$work/held-child"
 reject 'conflicts with a live byte borrow' check "$kernel" \
     --unit "windows=$windows" < "$work/held-child"
 
+parts=$examples/record-byte-views.sigmal
+sh compiler/run-guest.sh ir payload 'U8->U8' "$kernel" --unit "windows=$windows" \
+    --unit "read=$parts" < "$examples/packet-byte.sigmal" > "$work/parts"
+cmp "$work/ir" "$work/parts"
+sed 's/lend body 2 1/lend body 2 2/' "$parts" > "$work/held-tail"
+reject 'conflicts with a live byte borrow' check "$kernel" \
+    --unit "windows=$windows" < "$work/held-tail"
+
 lookup=$examples/lookup-view.sigmal
 other=$examples/saved-result.sigmal
 check_saved_loan '.other (&{ number = 42; }) (&{ number = 7; })' 7 42 \

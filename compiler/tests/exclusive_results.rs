@@ -226,9 +226,11 @@ fn a_branch_can_transfer_a_view_but_cannot_assume_it_was_kept() {
         assert!(err.message.contains("exclusive"), "{err}");
     }
     let fields = body.replace("parent", "p.slot");
-    let err = check(&format!(
-        "p = &{{ slot = parent; }}; {fields} sample p.slot 0"
+    let fields = format!("p = &{{ slot = parent; mark = ready; }}; {fields}");
+    check(&format!(
+        "{fields} _ = p.mark; ^ r {{ Ok(v) => sample v 0; Err(n) => sample h n; }}"
     ))
-    .expect_err("inconsistent field transfer");
-    assert!(err.message.contains("different owners"), "{err}");
+    .unwrap();
+    let err = check(&format!("{fields} sample p.slot 0")).expect_err("possibly moved field");
+    assert!(err.message.contains("moved"), "{err}");
 }
