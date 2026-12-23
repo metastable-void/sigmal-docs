@@ -28,7 +28,7 @@ for target in x86_64-unknown-none wasm32-unknown-unknown; do
     build_reader levels read-levels "$target"
 done
 
-split-file "$examples/hosted-memory-link.txt" parts
+sh "$examples/extract-row-fixture.sh" "$examples/hosted-memory-link.txt" parts
 build_c() {
     "${CLANG:-clang}" --target=wasm32-unknown-unknown -std=c11 -Oz -ffreestanding \
         -Wall -Wextra -Werror -c "$1" -o "$2"

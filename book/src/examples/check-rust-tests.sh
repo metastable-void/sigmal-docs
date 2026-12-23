@@ -9,7 +9,7 @@ trap 'exit 1' HUP INT TERM
 cd -P "$work"
 work=$PWD
 
-split-file "$examples/hosted-memory-link.txt" parts
+sh "$examples/extract-row-fixture.sh" "$examples/hosted-memory-link.txt" parts
 "${CC:-cc}" -std=c99 -O2 -c parts/row.c -o row.o
 "${CC:-cc}" -std=c11 -O2 -c "$examples/check-reader-location.c" -o reader.o
 

@@ -572,7 +572,7 @@ A first profile can explicitly defer proof-assistant tactics, effect rows, error
 
 ## Running the Rust fixtures
 
-From the repository root, run the [Rust test script](../examples/check-rust-tests.sh) on a Unix host with `rustc` supporting the 2024 edition, a C compiler, and LLVM’s `split-file` on `PATH`.
+From the repository root, run the [Rust test script](../examples/check-rust-tests.sh) on a Unix host with `rustc` supporting the 2024 edition and a C compiler. The script extracts the C row fixture with POSIX `sed`.
 
 ```sh
 sh book/src/examples/check-rust-tests.sh

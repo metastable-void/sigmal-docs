@@ -328,10 +328,10 @@ Give the provider `[17, 0, 42]` and a three-byte scratch slot. While the slot is
 
 A source-read test uses the same C provider with a one-byte slot. The provider reports failure after two bytes, including the first byte of a multibyte scalar. Rust keeps each offered byte before the slot is overwritten. Resuming with the pinned suffix reproduces the selected source. Switching revisions for either half produces a different valid UTF-8 string of the same length. The test compares the assembled bytes with an independent copy of the selected revision. [Source revisions and byte ranges](compiler-library.md#resuming-a-source-read-at-a-byte-offset)
 
-Run these commands in a scratch directory containing the [multi-file backend fixture](../examples/hosted-memory-link.txt) and the Rust fixture. This test links just the C callbacks.
+Run these commands in a scratch directory containing the [multi-file backend fixture](../examples/hosted-memory-link.txt), [its row extractor](../examples/extract-row-fixture.sh), and the Rust fixture. This test links just the C callbacks.
 
 ```sh
-split-file hosted-memory-link.txt parts
+sh extract-row-fixture.sh hosted-memory-link.txt parts
 cc -std=c99 -O2 -c parts/row.c -o row.o
 rustc --edition=2024 --test borrowed-delivery.rs -C link-arg=row.o -o check-loans
 ./check-loans
