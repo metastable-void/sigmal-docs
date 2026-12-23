@@ -498,7 +498,35 @@ Before moving any field, an arm can discard `parts` as a whole. Because `parts` 
 
 If an arm returns the record inside `Option.Some`, match the option to recover its fields or end the loans. An [owner with a cleanup obligation](owned-fields.md#moving-one-field-of-a-record) still needs a destination on each path.
 
-The same rules apply to [nested and nominal records](owned-fields.md#moving-one-field-of-a-record). Bind a field to a local name before lending from it. A closure or a saved result inside a record can still keep the whole vector borrowed.
+The same rules apply to [nested and nominal records](owned-fields.md#moving-one-field-of-a-record). A closure or a saved result inside a record can still keep the whole vector borrowed.
+
+### Borrowing directly from a field
+
+Suppose the decoder wants to lend the tail to another consumer and read the marker itself. It can lend through `parts.body` and keep the field in place.
+
+```sigmal
+{{#include ../examples/borrow-field.sigmal}}
+```
+
+The body starts at byte 2 of the packet. The tail covers bytes 3 through 7, so the decoder can still read byte 2 through `parts.body`. It can also release `parts.tag` independently.
+
+```sh
+ex=book/src/examples
+target/release/sigmalc ir payload 'U8->U8' \
+    --unit "windows=$ex/borrow-bytes.sigmal" \
+    --unit "read=$ex/borrow-field.sigmal" < "$ex/packet-byte.sigmal"
+```
+
+This reader returns the input byte. Try discarding the whole record while `tail` is live.
+
+```sh
+sed 's/_ = parts.tag;/_ = parts;/' "$ex/borrow-field.sigmal" |
+    target/release/sigmalc check --unit "windows=$ex/borrow-bytes.sigmal"
+```
+
+The checker reports `releasing the parent conflicts with a live byte borrow`. Moving `parts.body` or any record containing that field would invalidate the parent. Even a zero-length child needs the parent to stay live. Release the exclusive child with `_ = tail;` before moving the field.
+
+The checker follows a [nominal record’s `Wrap` binding](#destructuring-an-owned-pair) back to the same field. If two fields contain copies of a shared view, a child borrows through the field the caller selected. Keeping the other copy cannot extend that field’s lifetime.
 
 ### Returning a smaller byte range
 

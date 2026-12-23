@@ -162,6 +162,14 @@ sed 's/lend body 2 1/lend body 2 2/' "$parts" > "$work/held-tail"
 reject 'conflicts with a live byte borrow' check "$kernel" \
     --unit "windows=$windows" < "$work/held-tail"
 
+field=$examples/borrow-field.sigmal
+sh compiler/run-guest.sh ir payload 'U8->U8' "$kernel" --unit "windows=$windows" \
+    --unit "read=$field" < "$examples/packet-byte.sigmal" > "$work/field"
+cmp "$work/ir" "$work/field"
+sed 's/_ = parts.tag;/_ = parts;/' "$field" > "$work/moved-parent"
+reject 'releasing the parent conflicts with a live byte borrow' check "$kernel" \
+    --unit "windows=$windows" < "$work/moved-parent"
+
 lookup=$examples/lookup-view.sigmal
 other=$examples/saved-result.sigmal
 check_saved_loan '.other (&{ number = 42; }) (&{ number = 7; })' 7 42 \

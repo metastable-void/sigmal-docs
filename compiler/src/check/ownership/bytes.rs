@@ -106,21 +106,41 @@ pub(super) struct Window {
 // Only this exact holder can authorize an overlapping access. A weak
 // reference lets a child identify the grant without keeping it alive.
 #[derive(Clone)]
-pub(super) struct Parent(pub(super) Slot, alloc::rc::Weak<Loan>);
+pub(super) struct Parent {
+    pub(super) slot: Slot,
+    pub(super) path: Rc<[Selector]>,
+    loan: alloc::rc::Weak<Loan>,
+}
 
 impl Parent {
-    pub(super) fn new(slot: Slot, loan: &Rc<Loan>) -> Self {
-        Self(slot, Rc::downgrade(loan))
+    pub(super) fn new(slot: Slot, path: &[Selector], loan: &Rc<Loan>) -> Self {
+        Self {
+            slot,
+            path: path.into(),
+            loan: Rc::downgrade(loan),
+        }
     }
 
     fn names(&self, slot: Slot, loan: &Rc<Loan>) -> bool {
-        self.0 == slot && self.1.as_ptr() == Rc::as_ptr(loan)
+        self.slot == slot && self.loan.as_ptr() == Rc::as_ptr(loan)
+    }
+
+    pub(super) fn below(&self, (slot, path): Place<'_>) -> bool {
+        // Selectors run from the leaf back to the binding.
+        self.slot == slot
+            && self.path.len() >= path.len()
+            && self
+                .path
+                .iter()
+                .rev()
+                .zip(path.iter().rev())
+                .all(|(a, b)| a.0 == b.0)
     }
 }
 
 impl PartialEq for Parent {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0 && self.1.ptr_eq(&other.1)
+        self.slot == other.slot && self.path == other.path && self.loan.ptr_eq(&other.loan)
     }
 }
 impl Eq for Parent {}
@@ -255,13 +275,15 @@ impl Grant {
             match grant {
                 Ranged(loan) => {
                     for parent in loan.parents.iter() {
+                        k.spend(parent.path.len())?;
                         visit(parent)?;
                     }
                 }
                 Parts(row) => pending.extend(row.fields.values()),
                 Sum(sum) => pending.extend(sum.arms.values().flatten()),
                 Callable(call) => {
-                    for parent in call.parents.values() {
+                    for parent in &call.parents {
+                        k.spend(parent.path.len())?;
                         visit(parent)?;
                     }
                     pending.push(&call.result);
@@ -276,7 +298,7 @@ impl Grant {
 impl Usage<'_> {
     pub(super) fn check_parents(&mut self, value: &Grant, span: &Range<usize>) -> Result<()> {
         value.visit_parents(self.kernel, |parent| {
-            if matches!(self.slots.get(&parent.0), Some(Ranged(loan)) if parent.names(parent.0, loan)) {
+            if matches!(self.slots.get(&parent.slot).and_then(|g| g.at(&parent.path)), Some(Ranged(loan)) if parent.names(parent.slot, loan)) {
                 Ok(())
             } else {
                 Err(Diagnostic::new(
@@ -287,29 +309,52 @@ impl Usage<'_> {
         })
     }
 
+    // Even an empty child needs its parent. Consult each current holder,
+    // since a field may have moved since the scope snapshot was taken.
+    pub(super) fn check_move(&mut self, place: Place<'_>, span: &Range<usize>) -> Result<()> {
+        let check = |p: &Parent| {
+            if p.below(place) {
+                Err(Diagnostic::new(
+                    span.clone(),
+                    "releasing the parent conflicts with a live byte borrow",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        self.kernel.spend(self.borrowed.parent_holders.len())?;
+        for slot in &self.borrowed.parent_holders {
+            if let Some(value) = self.slots.get(slot) {
+                value.visit_parents(self.kernel, check)?;
+            }
+        }
+        for p in &self.borrowed.temporary_parents {
+            self.kernel.spend(1 + p.path.len())?;
+            check(p)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn check_bytes(
         &mut self,
         source: usize,
         demand: Demand,
         shared: bool,
         parents: &[Parent],
-        ending: Option<Slot>,
     ) -> Result<()> {
         self.kernel
             .spend(self.borrowed.bytes.len() + self.borrowed.byte_rows.len())?;
         // Consult the current fields so a scope snapshot cannot revive a moved loan.
-        let packed = self
-            .borrowed
-            .byte_rows
-            .iter()
-            .filter_map(|slot| {
-                let Parts(row) = self.slots.get(slot)? else {
-                    return None;
-                };
-                row.bytes.get(&source)
-            })
-            .flatten()
-            .map(|loan| (None, loan));
+        let packed = self.borrowed.byte_rows.iter().flat_map(|&slot| {
+            let loans = match self.slots.get(&slot) {
+                Some(Parts(row)) => row.bytes.get(&source),
+                _ => None,
+            };
+            loans
+                .into_iter()
+                .flatten()
+                .map(move |loan| (Some(slot), loan))
+        });
         for (slot, loan) in self
             .borrowed
             .bytes
@@ -321,22 +366,15 @@ impl Usage<'_> {
             if shared && !loan.exclusive || !loan.sources.contains(&source) {
                 continue;
             }
-            if slot.is_some_and(|s| !matches!(self.slots.get(&s), Some(Ranged(_) | Sum(_)))) {
+            if slot
+                .is_some_and(|s| !matches!(self.slots.get(&s), Some(Ranged(_) | Sum(_) | Parts(_))))
+            {
                 continue;
             }
             if let Some(s) = slot {
                 self.kernel.spend(parents.len())?;
                 if parents.iter().any(|p| p.names(s, loan)) {
                     continue;
-                }
-            }
-            if let Some(s) = ending {
-                self.kernel.spend(loan.parents.len())?;
-                if loan.parents.iter().any(|p| p.0 == s) {
-                    return Err(Diagnostic::new(
-                        0..0,
-                        "releasing the parent conflicts with a live byte borrow",
-                    ));
                 }
             }
             if let (Demand::Bytes(wanted, _), Some(held)) = (demand, &loan.window)
@@ -393,18 +431,22 @@ impl Usage<'_> {
         Ok(Ranged(Loan::concrete(sources, exclusive, window, parents)?))
     }
 
-    fn concrete_view(&self, expr: &Expr) -> Option<(Slot, Rc<Loan>)> {
-        let slot = self.holder(expr)?;
-        let Ranged(loan) = self.slots.get(&slot)? else {
-            return None;
+    fn concrete_view(&mut self, expr: &Expr) -> Result<Option<(Parent, Rc<Loan>)>> {
+        let (_, slot, path) = self.place(expr)?;
+        let Some(slot) = slot else { return Ok(None) };
+        self.kernel.spend(path.len())?;
+        let Some(Ranged(loan)) = self.slots.get(&slot).and_then(|g| g.at(&path)) else {
+            return Ok(None);
         };
-        loan.window.as_ref()?;
-        Some((slot, loan.clone()))
+        Ok(loan
+            .window
+            .as_ref()
+            .map(|_| (Parent::new(slot, &path, loan), loan.clone())))
     }
 
     fn reborrow(
         &mut self,
-        (slot, parent): (Slot, Rc<Loan>),
+        (place, parent): (Parent, Rc<Loan>),
         window: Window,
         exclusive: bool,
         span: &Range<usize>,
@@ -422,7 +464,7 @@ impl Usage<'_> {
         }
         self.kernel.spend(parent.parents.len() + 1)?;
         let mut parents = parent.parents.to_vec();
-        parents.push(Parent::new(slot, &parent));
+        parents.push(place.clone());
         let mut child = Ranged(Loan::concrete(
             parent.sources.clone(),
             exclusive,
@@ -434,7 +476,14 @@ impl Usage<'_> {
         } else {
             Demand::Shared
         };
-        let Ranged(loan) = self.read(&mut child, &[], Some(slot), demand, span)? else {
+        let Ranged(loan) = self.read(
+            &mut child,
+            &[],
+            Some((place.slot, &place.path)),
+            demand,
+            span,
+        )?
+        else {
             return Err(Diagnostic::unsupported("expected a byte view"));
         };
         Ok(loan)
@@ -447,7 +496,7 @@ impl Usage<'_> {
         args: &[(&Expr, &Expr)],
         d: usize,
     ) -> Result<Rc<Loan>> {
-        if let Some(parent) = self.concrete_view(arg) {
+        if let Some(parent) = self.concrete_view(arg)? {
             let window = self.window(extent, args)?;
             return self.reborrow(
                 parent,
@@ -513,7 +562,7 @@ impl Usage<'_> {
         // The checked Fin value identifies the byte before we check the
         // index expression's uses. Hold that byte while checking them.
         let outside = "index outside the borrowed byte range";
-        let grant = if let Some(parent) = self.concrete_view(vector) {
+        let grant = if let Some(parent) = self.concrete_view(vector)? {
             let byte = Window {
                 start: fin_index(self.kernel, self.facts.value(index)?)?,
                 len: Nat::Small(1),

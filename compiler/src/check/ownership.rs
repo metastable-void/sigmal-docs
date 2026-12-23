@@ -39,6 +39,8 @@ struct Live {
     variants: Vec<Slot>,
     bytes: Vec<(Option<Slot>, Rc<Loan>)>,
     byte_rows: Vec<Slot>,
+    parent_holders: Vec<Slot>,
+    temporary_parents: Vec<bytes::Parent>,
     // Each validated reborrow suspends the preceding holder of that source.
     exclusive: BTreeMap<usize, Vec<Option<Slot>>>,
 }
@@ -49,6 +51,8 @@ impl Live {
             + self.variants.len()
             + self.bytes.len()
             + self.byte_rows.len()
+            + self.parent_holders.len()
+            + self.temporary_parents.len()
             + self.exclusive.values().map(Vec::len).sum::<usize>()
     }
 
@@ -59,6 +63,20 @@ impl Live {
     }
 
     fn reserve(&mut self, grant: &Grant, holder: Option<Slot>, k: &mut Kernel) -> Result<()> {
+        if matches!(grant, Ranged(_) | Parts(_) | Sum(_) | Callable(_)) {
+            let mut named = false;
+            grant.visit_parents(k, |parent| {
+                if holder.is_some() {
+                    named = true;
+                } else {
+                    self.temporary_parents.push(parent.clone());
+                }
+                Ok(())
+            })?;
+            if named && let Some(slot) = holder {
+                self.parent_holders.push(slot);
+            }
+        }
         if let Ranged(loan) = grant {
             self.bytes.push((holder, loan.clone()));
             return Ok(());
@@ -144,6 +162,7 @@ enum Slot {
 }
 
 type Selector = (Rc<Symbol>, Id);
+type Place<'a> = (Slot, &'a [Selector]);
 
 #[derive(Clone, PartialEq, Eq)]
 struct Home {
@@ -660,7 +679,7 @@ struct Applied {
     callee: Callee,
     supplied: usize,
     result: Grant,
-    parents: BTreeMap<Slot, bytes::Parent>,
+    parents: Vec<bytes::Parent>,
     loans: Origins,
     exclusive: Origins,
 }
@@ -700,6 +719,13 @@ fn join_places<K: Ord>(
 }
 
 impl Grant {
+    fn at(&self, path: &[Selector]) -> Option<&Grant> {
+        path.iter().rev().try_fold(self, |g, (key, _)| {
+            let Parts(p) = g else { return None };
+            p.fields.get(key)
+        })
+    }
+
     fn byte_source(&self, source: usize) -> bool {
         matches!(self, Parts(row) if row.bytes.contains_key(&source))
     }
@@ -1115,7 +1141,7 @@ impl Contract {
 
 #[derive(Default)]
 struct Captures {
-    parents: BTreeMap<Slot, bytes::Parent>,
+    parents: Vec<bytes::Parent>,
     moved: Origins,
     loans: Origins,
     exclusive: Origins,
@@ -1214,7 +1240,7 @@ impl<'a> Usage<'a> {
     fn capture(&mut self, grant: Grant) -> Result<Grant> {
         if let Some(captures) = &mut self.captures {
             grant.visit_parents(self.kernel, |parent| {
-                captures.parents.insert(parent.0, parent.clone());
+                captures.parents.push(parent.clone());
                 Ok(())
             })?;
             for owner in grant.owners() {
@@ -1313,7 +1339,7 @@ impl<'a> Usage<'a> {
         }
         loans.retain(|i| !exclusive.contains(i));
         // A view created and released inside the body is not a capture.
-        parents.retain(|s, _| matches!(self.slots.get(s), Some(Ranged(_))));
+        parents.retain(|p| matches!(self.slots.get(&p.slot), Some(Ranged(_) | Parts(_))));
         self.capture(Callable(Box::new(Applied {
             callee: Callee::Local(arity),
             parents,
@@ -1401,9 +1427,13 @@ impl<'a> Usage<'a> {
                 Diagnostic::unsupported("supply all arguments for a byte borrow").at(&e.span),
             );
         }
-        self.kernel
-            .spend(self.borrowed.len() + call.loans.len() + call.exclusive.len())?;
+        self.kernel.spend(
+            self.borrowed.len() + call.loans.len() + call.exclusive.len() + call.parents.len(),
+        )?;
         let before = self.borrowed.clone();
+        self.borrowed
+            .temporary_parents
+            .extend_from_slice(&call.parents);
         self.borrowed.shared.extend(&call.loans);
         self.borrowed.suspend(&call.exclusive, None);
         for &(_, arg) in &args {
@@ -1542,14 +1572,8 @@ impl<'a> Usage<'a> {
     fn scrutinee(&mut self, e: &Expr, d: usize) -> Result<Grant> {
         let value = self.receiver(e, d)?;
         let input = if let Some(slot) = value.slot
-            && let Some(Parts(_)) = value
-                .path
-                .iter()
-                .rev()
-                .try_fold(&value.grant, |g, (key, _)| {
-                    let Parts(p) = g else { return None };
-                    p.fields.get(key)
-                }) {
+            && let Some(Parts(_)) = value.grant.at(&value.path)
+        {
             self.slots.insert(slot, value.grant);
             Alias(slot, value.path)
         } else if value.slot.is_none() && value.path.is_empty() {
@@ -1722,9 +1746,10 @@ impl<'a> Usage<'a> {
     fn active_exclusive(
         &mut self,
         i: usize,
-        receiver: Option<Slot>,
+        place: Option<Place<'_>>,
         concrete_view: bool,
     ) -> Result<Option<Option<Slot>>> {
+        let receiver = place.map(|p| p.0);
         if let Some(chain) = self.borrowed.exclusive.get(&i) {
             for &entry in chain.iter().rev() {
                 self.kernel.spend(1)?;
@@ -1745,7 +1770,7 @@ impl<'a> Usage<'a> {
                     // disjoint siblings still have their own byte grants.
                     let mut parent = false;
                     value.visit_parents(self.kernel, |p| {
-                        parent |= Some(p.0) == receiver;
+                        parent |= place.is_some_and(|place| p.below(place));
                         Ok(())
                     })?;
                     if !parent {
@@ -1770,7 +1795,7 @@ impl<'a> Usage<'a> {
         &mut self,
         grant: &mut Grant,
         path: &[Selector],
-        holder: Option<Slot>,
+        place: Option<Place<'_>>,
         demand: Demand,
         span: &Range<usize>,
     ) -> Result<Grant> {
@@ -1782,7 +1807,7 @@ impl<'a> Usage<'a> {
                 .fields
                 .get_mut(key)
                 .ok_or_else(|| Diagnostic::unsupported("missing field grant").at(span))?;
-            let value = self.read(field, rest, holder, demand, span)?;
+            let value = self.read(field, rest, place, demand, span)?;
             if value.transfers(demand) {
                 row.incomplete = true;
                 for owner in value.owners() {
@@ -1793,6 +1818,7 @@ impl<'a> Usage<'a> {
             }
             return Ok(value);
         }
+        let holder = place.map(|p| p.0);
         let error = |message| Diagnostic::new(span.clone(), message);
         if !path.is_empty() && matches!(demand, Demand::Bytes(..)) {
             return Err(error("a byte borrow needs an independently held vector"));
@@ -1817,7 +1843,7 @@ impl<'a> Usage<'a> {
                     return Err(error("exclusive access conflicts with a live shared view"));
                 }
                 if let Some(active) =
-                    self.active_exclusive(*i, holder, holder.is_some() && loan.window.is_some())?
+                    self.active_exclusive(*i, place, holder.is_some() && loan.window.is_some())?
                     && (active.is_none() || active != holder)
                 {
                     return Err(error("exclusive byte borrow is suspended"));
@@ -1826,12 +1852,13 @@ impl<'a> Usage<'a> {
                     .window
                     .as_ref()
                     .map_or(demand, |w| Demand::Bytes(w, !shared));
-                let ending = if demand == Demand::Value && loan.exclusive {
-                    holder
-                } else {
-                    None
-                };
-                self.check_bytes(*i, mode, shared, &loan.parents, ending)
+                if demand == Demand::Value
+                    && loan.exclusive
+                    && let Some(place) = place
+                {
+                    self.check_move(place, span)?;
+                }
+                self.check_bytes(*i, mode, shared, &loan.parents)
                     .map_err(|e| e.at(span))?;
             }
             let value = if demand != Demand::Value {
@@ -1844,11 +1871,17 @@ impl<'a> Usage<'a> {
             return self.capture(value);
         }
         let shared = matches!(demand, Demand::Shared | Demand::Bytes(_, false)) || !path.is_empty();
+        if let Some(place) = place
+            && matches!(grant, Parts(_))
+            && grant.transfers(demand)
+        {
+            self.check_move(place, span)?;
+        }
         for i in grant.owners() {
             self.kernel.spend(1)?;
-            self.check_bytes(i, demand, shared && matches!(grant, Owner(_)), &[], None)
+            self.check_bytes(i, demand, shared && matches!(grant, Owner(_)), &[])
                 .map_err(|e| e.at(span))?;
-            if self.active_exclusive(i, holder, false)?.is_some() {
+            if self.active_exclusive(i, place, false)?.is_some() {
                 return Err(error("handle has a live exclusive borrow"));
             }
             if !(shared && matches!(grant, Owner(_))) && self.shared_loan(i)? {
@@ -1858,7 +1891,9 @@ impl<'a> Usage<'a> {
         if let Some(origins) = grant.exclusive() {
             self.kernel.spend(origins.len())?;
             let mut parents = Vec::new();
-            if !origins.is_empty() && !self.borrowed.bytes.is_empty() {
+            if !origins.is_empty()
+                && (!self.borrowed.bytes.is_empty() || !self.borrowed.byte_rows.is_empty())
+            {
                 grant.visit_parents(self.kernel, |parent| {
                     parents.push(parent.clone());
                     Ok(())
@@ -1876,21 +1911,14 @@ impl<'a> Usage<'a> {
                             Demand::Bytes(window, loan.exclusive),
                             !loan.exclusive,
                             &loan.parents,
-                            None,
                         )
                         .map_err(|e| e.at(span))?;
                     }
                 } else {
-                    self.check_bytes(
-                        *i,
-                        demand,
-                        shared && matches!(grant, Unique(_)),
-                        &parents,
-                        None,
-                    )
-                    .map_err(|e| e.at(span))?;
+                    self.check_bytes(*i, demand, shared && matches!(grant, Unique(_)), &parents)
+                        .map_err(|e| e.at(span))?;
                 }
-                if let Some(active) = self.active_exclusive(*i, holder, grant.byte_source(*i))?
+                if let Some(active) = self.active_exclusive(*i, place, grant.byte_source(*i))?
                     && (active.is_none() || holder.is_some() && holder != active)
                 {
                     return Err(error("exclusive borrow is suspended"));
@@ -1989,14 +2017,20 @@ impl<'a> Usage<'a> {
         if matches!(demand, Demand::Shared | Demand::Exclusive)
             && let Some(captures) = &mut self.captures
             && let Some(slot) = value.slot
-            && let Ranged(loan) = &value.grant
+            && let Some(Ranged(loan)) = value.grant.at(&value.path)
             && loan.window.is_some()
         {
             captures
                 .parents
-                .insert(slot, bytes::Parent::new(slot, loan));
+                .push(bytes::Parent::new(slot, &value.path, loan));
         }
-        let result = self.read(&mut value.grant, &value.path, value.slot, demand, span)?;
+        let result = self.read(
+            &mut value.grant,
+            &value.path,
+            value.slot.map(|s| (s, value.path.as_slice())),
+            demand,
+            span,
+        )?;
         self.finish_receiver(value, span)?;
         Ok(result)
     }
@@ -2075,7 +2109,7 @@ impl<'a> Usage<'a> {
                         let grant = self.read(
                             &mut value.grant,
                             &value.path,
-                            value.slot,
+                            value.slot.map(|s| (s, value.path.as_slice())),
                             Demand::Value,
                             &expr.span,
                         )?;

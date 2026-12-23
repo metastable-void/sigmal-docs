@@ -1274,3 +1274,129 @@ fn replay_uses_the_current_retained_extent_for_the_same_pure_function() {
         }
     }
 }
+
+#[test]
+fn a_field_can_lend_its_tail_and_still_read_the_marker() {
+    let source = include_str!("../../book/src/examples/borrow-field.sigmal");
+    let mut c = compiler(WINDOWS);
+    c.add_unit("read", source.as_bytes()).unwrap();
+    let entry = include_bytes!("../../book/src/examples/packet-byte.sigmal");
+    let ir = Export::new("payload", 1)
+        .with_scalars(&[U8], U8)
+        .unwrap()
+        .llvm_ir(&c.check(entry).unwrap())
+        .unwrap();
+    assert!(ir.contains("ret i8 %arg0"), "{ir}");
+    for (old, new, reason) in [
+        ("parts.body 3 5", "parts.body 2 6", "conflict"),
+        ("parts.body 3 5", "parts.body 1 5", "within"),
+        ("_ = parts.tag;", "_ = parts.body;", "parent"),
+        ("_ = parts.tag;", "moved = parts;", "parent"),
+        ("lookup U8 8 parts.body", "lookup U8 8 parts.tag", "moved"),
+    ] {
+        let err = c.check(source.replace(old, new).as_bytes()).unwrap_err();
+        assert!(err.message.contains(reason), "{new}: {err}");
+    }
+}
+
+#[test]
+fn a_child_pins_its_field_through_aliases_and_moves() {
+    let c = with_inspect(INSPECT);
+    let base = "q : &{ r : &@{} { a : Packet; b : Packet; }; } =
+            &{ r = &{ a = lend xs 0 4; b = lend xs 4 4; }; };
+        Wrap(r) = q.r;";
+    for body in [
+        "v = lend r.a 0 1; _ = q.r.b; _ = v; _ = q.r.a; 0",
+        "v = lend q.r.a 4 0; &{ b; } = r; _ = v; _ = r.a; 0",
+        "v = { lend r.a 2 1 }; w = lend q.r.a 0 2; lookup U8 8 w (Fin.First 7)",
+        "x = .inspect q.r.a 0 4 2 1 (.std.core.Bool.True); _ = r.b; ^ x { Ok(m) => { _ = m; _ = q.r.a; 0 }; Err(_) => 0; }",
+        "v = lend r.a 0 2; saved = &{ child = v; }; _ = saved.child; _ = q.r; 0",
+        "lookup U8 8 q.r.a { v = lend r.a 1 2; Fin.First 7 }",
+        "v = lend r.a 0 1; _ = ^ 0 { Zero => { _ = r.b; 0 }; S(_) => 0; }; _ = v; _ = r.a; 0",
+    ] {
+        let source = reader(&format!("{base} {body}"));
+        c.check(source.as_bytes())
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    for body in [
+        "v = lend r.a 4 0; _ = q.r.a; 0",
+        "v = lend r.a 4 0; _ = q.r; 0",
+        "v = lend q.r.a 4 0; _ = q; 0",
+        "v = lend r.a 4 0; &{ a; } = q.r; 0",
+        "v = lend q.r.a 0 1; t = lend r.a 0 1; 0",
+        "v = lend r.a 0 4; lookup U8 8 q.r.a (Fin.First 7)",
+        "v = lend r.a 4 { _ = q; 0 }; 0",
+        "v = lend q.r.a 4 0; saved = &{ child = v; }; _ = r.a; 0",
+        "v = lend r.a 4 0; _ = ^ 0 { Zero => { _ = q; 0 }; S(_) => 0; }; 0",
+        "v = .inspect r.a 0 4 2 1 (.std.core.Bool.True); _ = q; 0",
+    ] {
+        let source = reader(&format!("{base} {body}"));
+        let err = c
+            .check(source.as_bytes())
+            .err()
+            .unwrap_or_else(|| panic!("accepted {body}"));
+        assert!(
+            err.message.contains("parent") || err.message.contains("conflict"),
+            "{body}: {err}"
+        );
+    }
+}
+
+#[test]
+fn copies_of_a_shared_view_have_distinct_paths() {
+    let mut c = compiler(WINDOWS);
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    c.add_unit("shared", shared.as_bytes()).unwrap();
+    let base = "v = .shared.lend xs 0 4; r = &{ x = &{ a = v; o = lend xs 4 4; }; b = v; };";
+    let check = |body| c.check(reader(&format!("{base} {body}")).as_bytes());
+    check("c = .shared.lend r.b 0 0; _ = r.x; 0").unwrap();
+    check("c = .shared.lend r.b 0 0; d = .shared.lend r.x.a 0 0; 0").unwrap();
+    for body in [
+        "c = .shared.lend r.x.a 0 0; _ = r.x; 0",
+        "c = .shared.lend r.b 0 0; _ = r; 0",
+        "c = .shared.lend r.b 0 { _ = r; 0 }; 0",
+    ] {
+        let err = check(body).expect_err("moved the borrowed field");
+        assert!(err.message.contains("parent"), "{body}: {err}");
+    }
+    let err = check("c = lend r.b 0 0; 0").expect_err("exclusive reborrow");
+    assert!(err.message.contains("shared byte view"), "{err}");
+}
+
+#[test]
+fn invoking_a_closure_keeps_the_borrowed_field_live_during_arguments() {
+    let mut c = compiler(WINDOWS);
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    c.add_unit("shared", shared.as_bytes()).unwrap();
+    let base = "r = &{ a = .shared.lend xs 0 4; b = lend ys 0 4; };";
+    let read = r"\ (_ : Nat) -> U8 = lookup U8 8 r.a (Fin.First 7)";
+    for call in [format!("f = {read}; f"), format!("({read})")] {
+        let source = reader(&format!("{base} {call} {{ _ = r.b; 0 }}"))
+            .replace("(xs : Packet) -> U8", "(xs : Packet) (ys : Packet) -> U8")
+            .replace("Packet -> U8", "Packet -> Packet -> U8")
+            .replace(
+                "(List.Nil Use)",
+                "(List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use))",
+            );
+        c.check(source.as_bytes()).unwrap();
+        let err = c
+            .check(source.replace("_ = r.b;", "_ = r;").as_bytes())
+            .unwrap_err();
+        assert!(err.message.contains("parent"), "{call}: {err}");
+    }
+}
+
+#[test]
+fn a_field_borrow_cannot_outlive_the_record() {
+    for value in [
+        "lend r.a 4 0",
+        "&{ v = lend r.a 2 2; }",
+        r"\ (_ : Nat) -> U8 = lookup U8 8 r.a (Fin.First 7)",
+        r"\ (_ : Nat) -> U8 = lookup U8 8 { r.a } (Fin.First 7)",
+        r"\ (_ : Nat) -> U8 = { v = lend r.a 2 1; 0 }",
+    ] {
+        let body = format!("f = {{ r = &{{ a = lend xs 0 4; }}; {value} }}; 0");
+        let err = check(&body).expect_err("dangling field");
+        assert!(err.message.contains("outlives"), "{value}: {err}");
+    }
+}
