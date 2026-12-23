@@ -38,6 +38,31 @@ fn symbolic_and_wide_motive_levels_export() {
 }
 
 #[test]
+fn a_joint_natural_level_replays_without_exchanging_arguments() {
+    let prefix = "Nat = .std.core.Nat;
+        f = \\ (i : Nat) (j : Nat) -> Nat = ^ i { Zero => 0; S _ => j; };";
+    let term = "\\ (i : Nat) (j : Nat) -> $ { Nat.S (f i j) } = $ { f i j }";
+    let source = format!("{prefix} {term}");
+    let claim = format!("{prefix} \\ (i : Nat) (j : Nat) -> $ {{ Nat.S (f i j) }}");
+    let proof = round_trip(&source, &claim);
+    let swapped = claim.replace("f i j", "f j i");
+    assert_eq!(
+        Compiler::new()
+            .replay(&proof, swapped.as_bytes())
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+
+    let partial = format!("{prefix} T = {term}; T 0");
+    round_trip(&partial, "Nat = .std.core.Nat; \\ (j : Nat) -> $ { 1 }");
+    round_trip(
+        &partial.replace("T 0", "T 1"),
+        "Nat = .std.core.Nat; \\ (j : Nat) -> $ { Nat.S j }",
+    );
+}
+
+#[test]
 fn source_and_linked_evidence_export_the_same_reduced_judgment() {
     let c = Compiler::new();
     let proof = c.check(SOURCE).unwrap().into_proof_package().unwrap();

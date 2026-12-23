@@ -106,9 +106,9 @@ The same reasoning gives `&{ witness : Empty; carrier : $ { 1 }; }` level two. T
 
 ## Checking a symbolic product level
 
-The level of a product over `Nat` can depend on a function supplied by the caller. For example, if `f : Nat -> Nat`, the product `(n : Nat) -> $ { f n }` has codomain level `S (f n)` at each `n`. Here `S` is the successor of the level, since the codomain is a universe itself. Knowing that each result is finite gives the bound ω. It does not establish that the product lives at ω.
+The level of a product over `Nat` can depend on a function supplied by the caller. For example, if `f : Nat -> Nat`, the product `\ (n : Nat) -> $ { f n }` has codomain level `S (f n)` at each `n`. Here `S` is the successor of the level, since the codomain is a universe itself. Knowing that each result is finite gives the bound ω. It does not establish that the product lives at ω.
 
-Write `supNat(n. L)` in checker notation for the least upper bound of the finite levels `L` over `n : Nat`. Form it only after checking the body level as finite with `n` bound. The domain type `Nat` lives at zero, so its level adds nothing to this supremum. The product in the example has level `supNat(n. S (f n))`. The binder scopes over the body level. An interface may carry the checked expression and its free parameters, including `f`.
+Write `supNat(n. L)` in checker notation for the least upper bound of the finite levels `L` over `n : Nat`. For one binder, form it after checking the body level as finite with `n` bound. The [joint rule](#two-successive-natural-number-arguments) also admits nested bounds over `Nat` binders when their innermost body level is finite. The domain type `Nat` lives at zero, so its level adds nothing to this supremum. The product in the example has level `supNat(n. S (f n))`. The binder scopes over the body level. An interface may carry the checked expression and its free parameters, including `f`.
 
 | Body level after ordinary normalization under the binder | Result for `supNat(n. L)` |
 | --- | --- |
@@ -118,7 +118,7 @@ Write `supNat(n. L)` in checker notation for the least upper bound of the finite
 
 Substitute into a symbolic level as into a dependent type, avoiding capture. Reduce again after substitution. To compare two remaining `supNat` forms, use corresponding fresh binders and compare the finite body levels by conversion. Pointwise agreement asserted by a program dictionary adds no equation. An unresolved level may travel through an import or an ordinary type judgment. At a use requiring a particular level, its expression must reduce to or convert to the required one. A [consumer of an imported product](../checked-interfaces.md#replaying-a-product-whose-universe-depends-on-an-import) can check an application at zero while the product’s level remains symbolic.
 
-For fixed product or record levels, use the [maximum of the component levels](#maximum-of-two-levels). Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The `supNat` rule concerns a natural-number binder and pointwise finite levels. It makes no assumption about inhabitants of another binder type.
+For fixed product or record levels, use the [maximum of the component levels](#maximum-of-two-levels). Thus the body level for universe-generic identity is `S n` and its outer product has level ω. The universe **at** ω has level ω + 1. Successor on the outside of a supremum cannot in general move inside it. The successor of `supNat(n. n)` is ω + 1, while `supNat(n. S n)` is ω. Neither internal level is a `Nat` that can be passed to `$ { … }`. The unary `supNat` rule has a pointwise finite body. The joint rule closes several `Nat` binders around one finite body. Neither rule assumes inhabitants of another binder type.
 
 A product with domain level ω and a pointwise finite codomain level has level ω, even when that finite level depends on the argument. The domain already supplies the maximum. For example, this rule types the [projection function on a record carrying its own level](kernel-records.md#a-universe-level-stored-in-a-record).
 
@@ -147,7 +147,7 @@ A [model](../../examples/LevelModel.agda) defines the order and proves the first
 
 ### Specializing a checked product level
 
-Consider `(n : Nat) -> $ { F n }`. A producer checks `S (F n)` with a fresh `n` in scope. A consumer can replace an outer parameter such as `F` using a [checked assignment](../checked-interfaces.md#interpreting-a-producers-dependency-references). Keep `n` bound while substituting. References to the standard `Nat`, zero and successor must still denote those declarations.
+Consider `\ (n : Nat) -> $ { F n }`. A producer checks `S (F n)` with a fresh `n` in scope. A consumer can replace an outer parameter such as `F` using a [checked assignment](../checked-interfaces.md#interpreting-a-producers-dependency-references). Keep `n` bound while substituting. References to the standard `Nat`, zero and successor must still denote those declarations.
 
 | Producer’s result | What the consumer can reuse |
 | --- | --- |
@@ -179,13 +179,13 @@ For a [constructor that stores a function](kernel-inductives.md#storing-a-functi
 
 ### Two successive natural-number arguments
 
-For a record with `i : Nat`, `j : Nat`, and `A : $ { f i j }`, the checker takes a [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over both selectors. Consider the corresponding product with an outer parameter `f : Nat -> Nat -> Nat`.
+For a record with `i : Nat`, `j : Nat`, and `A : $ { f i j }`, the checker takes a [joint bound](kernel-records.md#a-level-depending-on-two-stored-fields) over both selectors. The first profile also closes successive `Nat` product binders over a joint bound when their final body is a universe at a finite `Nat` expression. Consider the corresponding product in a context with `f : Nat -> Nat -> Nat`.
 
 ```sigmal
 \ (i : Nat) (j : Nat) -> $ { f i j }
 ```
 
-Fix `i`. The inner product has level `supNat(j. S (f i j))`. To check the outer product, first ask whether this level still depends on `i`. If it does, the [unary rule](#checking-a-symbolic-product-level) requires a pointwise finite body.
+Fix `i`. The inner product has level `supNat(j. S (f i j))`. Close the outer product over `i` as well, retaining both binders when the result stays symbolic. A bound over a `Nat` binder can therefore enclose another bound over a `Nat` binder whose body is pointwise finite. The inner product remains available for classification after partial application.
 
 | Normal form of `f i j` | Inner level | Outcome for the outer product |
 | --- | --- | --- |
@@ -193,11 +193,11 @@ Fix `i`. The inner product has level `supNat(j. S (f i j))`. To check the outer 
 | `i` | `S i` | Level ω |
 | `j` | ω | Level ω, independent of `i` |
 | `h j` for an outer `h` | `supNat(j. S (h j))` | Keep that same level. It is independent of `i`. |
-| `f i j` for an unknown `f` | `supNat(j. S (f i j))` | The inner level may depend on `i` and may be infinite. The current rule cannot form the outer product. |
+| `f i j` for an unknown `f` | `supNat(j. S (f i j))` | Keep the joint bound `supNat(i. supNat(j. S (f i j)))`. |
 
 For example, take `f 0 j = 0` and `f (S k) j = j`. At `i = 0`, every universe in the row has level 1. At `i = 1`, the levels are 1, 2, 3, …, with least upper bound ω. Looking down any fixed column `j` gives a finite maximum of `j + 1`. No single finite number bounds all the columns.
 
-The [level model](../../examples/LevelModel.agda) proves these bounds. It also shows that for any table of finite levels, given a least upper bound for each row, a level bounds all the entries exactly when it bounds all the row bounds. The two calculations therefore have the same least upper bound whenever one exists. Extending [joint bounds to products](../open-questions.md#joint-bounds-for-successive-arguments) remains open.
+The [level model](../../examples/LevelModel.agda) proves these bounds. It also shows that for any table of finite levels, given a least upper bound for each row, a level bounds all the entries exactly when it bounds all the row bounds. The two calculations therefore have the same least upper bound whenever one exists. [Decision 155](../open-questions.md#joint-bounds-for-successive-arguments) adopts the joint bound for successive natural-number product binders.
 
 #### The level after the first argument
 
@@ -205,10 +205,10 @@ A bound on the whole product does not determine the level of a particular row. C
 
 | Result type | Level |
 | --- | --- |
-| `(j : Nat) -> $ { 3 }` | 4 |
-| `(j : Nat) -> $ { j }` | ω |
+| `\ (j : Nat) -> $ { 3 }` | 4 |
+| `\ (j : Nat) -> $ { j }` | ω |
 
-Keep the inner product in the scope of `i`. To find the level at an argument, substitute it for `i` while keeping `j` bound. The [two-variable proof](../../examples/JointNaturalLevels.agda) checks that specializing the inner bound agrees with checking that row afresh. For the mixed example above, the calculation gives 1 at zero and ω at one. These row calculations work even though the first profile still cannot form the whole product in that example.
+Keep the inner product in the scope of `i`. To find the level at an argument, substitute it for `i` while keeping `j` bound. The [two-variable proof](../../examples/JointNaturalLevels.agda) checks that specializing the inner bound agrees with checking that row afresh. For the mixed example above, the calculation gives 1 at zero and ω at one. The whole product forms at its joint bound, while each partial application retains the level of its row.
 
 #### Specializing the first argument across an import
 
@@ -216,8 +216,8 @@ In the level model, let the first argument be `f 3 0`. A provider leaves `f` abs
 
 | Definition supplied for `f i j` | First argument `f 3 0` | Remaining product | Level |
 | --- | --- | --- | --- |
-| `i` | 3 | `(j : Nat) -> $ { 3 }` | 4 |
-| `j` | 0 | `(j : Nat) -> $ { j }` | ω |
+| `i` | 3 | `\ (j : Nat) -> $ { 3 }` | 4 |
+| `j` | 0 | `\ (j : Nat) -> $ { j }` | ω |
 
 The [Agda proof](../../examples/JointNaturalLevels.agda) checks this calculation for an arbitrary substitution in the simply typed language of natural-number expressions with recursion. Write `row a t` for the bound over `j` after supplying `a` for `i` in a table of levels `t`. In this example `t i j` is `S (f i j)`. The proof of `importRow` shows that specializing `row a t` gives exactly the level computed by first specializing `a` and `t` and then selecting the row. Replacing either expression by a convertible one preserves the level.
 
@@ -227,9 +227,9 @@ After closing the outer parameters, a level bounds the table exactly when it bou
 
 #### Inferring the outer level from the inner one
 
-Suppose an abbreviation hides the inner product. The proposed calculation uses only the level the checker inferred for it with `i` still in scope. The checker can use the same calculation when the author writes the product out in full.
+Suppose an abbreviation hides the inner product. The calculation uses the level the checker inferred for it with `i` still in scope. The checker uses the same calculation when the author writes the product out in full.
 
-| Inner level at `i` | Proposed level over `i : Nat` |
+| Inner level at `i` | Level over `i : Nat` |
 | --- | --- |
 | A finite expression `k i` | Apply the ordinary unary rule to `supNat(i. k i)`. |
 | ω | Keep ω. |
@@ -316,7 +316,7 @@ Both checks can decide a finite request without constructing the full symbolic b
 
 Even a mathematically finite bound may stay symbolic. The [recursive constant](#when-a-closed-bound-stays-symbolic) that returns zero at every numeral still waits for its argument under a binder. The resulting product has least upper bound 1, but the model requires a finite expression before it can use a type as a value.
 
-The experiment binds only natural numbers. Its indices include simply typed recursion, which lets the mixed function above inspect its first argument. Only this separate language of natural expressions can occur in an index. General type aliases, dependent domains and universes at ω lie outside the proof. The [profile decision](../open-questions.md#joint-bounds-for-successive-arguments) remains open.
+The experiment binds only natural numbers. Its indices include simply typed recursion, which lets the mixed function above inspect its first argument. Its proof does not cover arbitrary Sigmal definitions, dependent domains, or universes at ω. The first profile admits the joint bound for successive `Nat` product binders; a general preservation proof remains open.
 
 ### A symbolic bound over a finite enumeration
 
@@ -324,7 +324,7 @@ Let `D` be a checked inductive type with a finite, nonempty set of constructors,
 
 If `L` reduces to a level independent of `x`, the bound reduces to that level because `D` is inhabited. Otherwise keep the binder. Compare two such bounds by conversion of their domains and of their bodies under corresponding fresh binders. Substitution for an outer parameter can enable further reduction. The checker does not supply constructor values to a neutral variable to calculate every branch. A source program can still perform an explicit exhaustive match.
 
-For example, take `choose Bool.True = 0` and `choose Bool.False = 3`. Let `T` stand for `(b : Bool) -> $ { choose b }`. These judgments answer different questions about a value `g : T`.
+For example, take `choose Bool.True = 0` and `choose Bool.False = 3`. Let `T` stand for `\ (b : Bool) -> $ { choose b }`. These judgments answer different questions about a value `g : T`.
 
 | Expression | Judgment |
 | --- | --- |
