@@ -528,7 +528,7 @@ The checker reports `releasing the parent conflicts with a live byte borrow`. Mo
 
 The checker follows a [nominal record’s `Wrap` binding](#destructuring-an-owned-pair) back to the same field. If two fields contain copies of a shared view, a child borrows through the field the caller selected. Keeping the other copy cannot extend that field’s lifetime.
 
-The prototype requires match arms that return byte views to agree on the parent loan. A match returning a child of `r.a` in one arm and a child of `r.b` in another reports `match arms return incompatible grants`, even when both children fit.
+When a match result is discarded with `_`, each arm releases its returned byte view before the branch states join. The same rule works through a block or nested match. This lets the arms return children of different fields, such as `r.a` and `r.b`. A named result must still keep its grant, so these arms report `match arms return incompatible grants` when the result is saved.
 
 ### Returning a smaller byte range
 

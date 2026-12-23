@@ -1347,6 +1347,44 @@ fn a_child_pins_its_field_through_aliases_and_moves() {
         .check(different.as_bytes())
         .expect_err("different parent loans");
     assert!(err.message.contains("incompatible grants"), "{err}");
+    for body in [
+        "_ = ^ 0 { Zero => lend r.a 0 1; S(_) => lend r.b 4 1; }; _ = q.r.a; t = lend xs 0 4; 0",
+        "_ = { ^ 0 { Zero => lend r.a 0 1; S(_) => lend r.b 4 1; } }; _ = q.r.b; t = lend xs 4 4; 0",
+        "_ = ^ 0 { Zero => ^ 0 { Zero => lend r.a 0 1; S(_) => lend r.b 4 1; }; S(_) => lend r.a 0 1; }; _ = q.r.a; 0",
+        "_ = { p = lend r.a 0 2; lend p 0 1 }; _ = q.r.a; 0",
+        "_ = ^ 0 { Zero => q.r.a; S(_) => lend r.a 0 1; }; _ = q.r.b; 0",
+    ] {
+        c.check(reader(&format!("{base} {body}")).as_bytes())
+            .unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    c.check(
+        reader("saved = .std.core.Option.Some Packet (lend xs 0 4); _ = ^ saved { Some(m) => lend m 0 1; None => lend xs 4 1; }; 0")
+            .as_bytes(),
+    )
+    .unwrap();
+    for (body, reason) in [
+        (
+            "_ = ^ 0 { Zero => lend r.a 0 1; S(_) => { v = lend r.b 4 1; _ = q.r.b; v }; }; 0",
+            "parent",
+        ),
+        (
+            "v = lend r.a 0 1; _ = ^ 0 { Zero => q.r.a; S(_) => q.r.b; }; _ = v; 0",
+            "parent",
+        ),
+        (
+            "_ = ^ 0 { Zero => q.r.a; S(_) => q.r.b; }; _ = q.r.a; 0",
+            "moved",
+        ),
+        (
+            "_ = ^ 0 { Zero => q.r.a; S(_) => lend r.a 0 1; }; _ = q.r.a; 0",
+            "moved",
+        ),
+    ] {
+        let err = c
+            .check(reader(&format!("{base} {body}")).as_bytes())
+            .expect_err("invalid parent use after a discarded match");
+        assert!(err.message.contains(reason), "{body}: {err}");
+    }
 }
 
 #[test]

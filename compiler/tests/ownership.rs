@@ -112,6 +112,23 @@ fn a_match_consumes_the_same_owner_on_each_returning_path() {
 }
 
 #[test]
+fn a_discarded_match_still_requires_cleanup_for_owners() {
+    for value in [
+        "h",
+        "&{ x = h; }",
+        ".std.core.Option.Some H h",
+        r"\ (_ : N) -> H = pass h",
+    ] {
+        let body = format!("_ = ^ 0 {{ Zero => {value}; S(_) => {value}; }}; h");
+        let err = transfer(&body).expect_err("discarded owner needs cleanup");
+        assert!(
+            err.message.contains("discarding an owner requires cleanup"),
+            "{body}: {err}"
+        );
+    }
+}
+
+#[test]
 fn patterns_shadow_outer_grants_and_loans_end_with_the_arm() {
     transfer("n = ^ 1 { Zero => 0; S(h) => h; }; pass h").unwrap();
     transfer("n = ^ h { Wrap(row) => row.number; }; pass h").unwrap();
@@ -1080,13 +1097,12 @@ fn scalar_parameters_and_results_do_not_turn_a_loan_into_a_copy() {
     assert!(owner.message.contains("copyable scalar"), "{owner}");
     let loan = check(r"id = \ (x : T) -> T = x; n = id (lend h); h").unwrap_err();
     assert!(loan.message.contains("copyable scalar"), "{loan}");
-    let mixed = check(
-        r"_ = ^ 0 {
+    let mixed = r"_ = ^ 0 {
         Zero => \ (_ : T) -> T = 3;
         S(_) => \ (_ : T) -> T = lend h;
-    }; h",
-    )
-    .unwrap_err();
+    }; h";
+    check(mixed).unwrap();
+    let mixed = check(&mixed.replace("_ = ^ 0", "f = ^ 0")).unwrap_err();
     assert!(mixed.message.contains("incompatible grants"), "{mixed}");
 }
 

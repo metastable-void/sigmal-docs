@@ -23,6 +23,7 @@ enum Input {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Demand<'w> {
     Value,
+    Discard,
     Shared,
     Exclusive,
     Invoke,
@@ -832,6 +833,16 @@ impl Grant {
             Sum(sum) => sum.cost,
             Alias(_, path) => path.len(),
             _ => 0,
+        }
+    }
+
+    fn discarded(self, span: &Range<usize>) -> Result<Self> {
+        if matches!(self, Never) {
+            Ok(Never)
+        } else if self.owns() {
+            Err(Diagnostic::unsupported("discarding an owner requires cleanup").at(span))
+        } else {
+            Ok(Scalar)
         }
     }
 }
@@ -1666,6 +1677,10 @@ impl<'a> Usage<'a> {
                     &arm.body.span,
                 )?;
             }
+            // DECISION(2026-12-23): Release a discarded result after scope checks. Why: local owner escapes still need diagnosis before the branch join.
+            if demand == Demand::Discard {
+                value = value.discarded(&arm.body.span)?;
+            }
             let Some((slots, result)) = &mut joined else {
                 joined = Some((path.slots, value));
                 continue;
@@ -2133,7 +2148,15 @@ impl<'a> Usage<'a> {
                     continue;
                 }
             };
-            let grant = self.eval(expr, Demand::Value, d)?;
+            let grant = self.eval(
+                expr,
+                if name.is_some() {
+                    Demand::Value
+                } else {
+                    Demand::Discard
+                },
+                d,
+            )?;
             if grant == Never {
                 return Ok(Never);
             }
@@ -2157,6 +2180,15 @@ impl<'a> Usage<'a> {
         for (slot, span) in locals {
             self.end_local(slot, span, &result, tail.map_or(span, |expr| &expr.span))?;
         }
+        let result = if demand == Demand::Discard {
+            if let Some(last) = tail {
+                result.discarded(&last.span)?
+            } else {
+                result
+            }
+        } else {
+            result
+        };
         self.borrowed = before;
         if let Some(last) = tail {
             self.check_parents(&result, &last.span)?;
@@ -2167,6 +2199,12 @@ impl<'a> Usage<'a> {
     fn eval(&mut self, e: &Expr, demand: Demand, depth: usize) -> Result<Grant> {
         self.kernel.step(depth)?;
         let d = depth + 1;
+        let demand =
+            if demand == Demand::Discard && !matches!(&e.kind, Form::Match(..) | Form::Block(..)) {
+                Demand::Value
+            } else {
+                demand
+            };
         let error = |msg| Diagnostic::new(e.span.clone(), msg);
         let unsupported = || {
             Diagnostic::unsupported("unsupported operation in a checked ownership body").at(&e.span)
