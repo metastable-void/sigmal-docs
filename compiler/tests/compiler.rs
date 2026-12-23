@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Checked, Compiler, ErrorKind};
+use sigmal::{Checked, Compiler, ErrorKind, source_definitions};
 
 const ANSWER: &[u8] = include_bytes!("../../book/src/examples/answer.sigmal");
 const ADD_TWO: &[u8] = include_bytes!("../../book/src/examples/add-two.sigmal");
@@ -12,6 +12,31 @@ fn rejects(source: &str) {
     let error = Compiler::new().check(source.as_bytes()).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Invalid, "{source}: {error}");
     assert!(error.span.end <= source.len());
+}
+
+#[test]
+fn source_outline_keeps_only_complete_leading_definitions() {
+    for source in [
+        "\u{feff}é = 1; b = (",
+        "\u{feff}é = 1; b = { x = 1; x",
+        "\u{feff}é = 1; b = \"c = 3;",
+        "\u{feff}é = 1; b = `c = 3;",
+        "\u{feff}é = 1; ::[ c = 3;",
+        "\u{feff}é = 1; :: c = 3;\nb = (",
+        "\u{feff}é = 1; a = (1 }; b = 2;",
+        "\u{feff}é = 1; a = ; b = 2; c = \"oops",
+        "\u{feff}é = 1; b = = 2; c = (}; d = 3; e = \"",
+    ] {
+        let names = source_definitions(source).unwrap();
+        assert_eq!(names.len(), 1, "{source}");
+        assert_eq!(names[0].name, "é", "{source}");
+        assert_eq!(names[0].span, 3..5, "{source}");
+    }
+    let too_deep = format!("a = 1; b = {}1{};", "(".repeat(65), ")".repeat(65));
+    assert_eq!(
+        source_definitions(&too_deep).unwrap_err().kind,
+        ErrorKind::Limit
+    );
 }
 
 #[test]

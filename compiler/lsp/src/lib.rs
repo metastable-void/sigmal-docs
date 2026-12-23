@@ -658,6 +658,24 @@ mod tests {
             "params": {"textDocument": {"uri": "mem://unit", "version": 2},
                        "contentChanges": [{"text": "α = ("}]}}));
         assert_eq!(server.handle(request())[0]["result"], json!([]));
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": "mem://unit", "version": 3},
+                       "contentChanges": [{"text": "α = 1; r = &{ x = 2; }; `semi;key` = 3; bad = ("}]}}));
+        let symbols = server.handle(request())[0]["result"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            symbols
+                .iter()
+                .map(|s| s["name"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["α", "r", "semi;key"]
+        );
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": "mem://unit", "version": 4},
+                       "contentChanges": [{"text": "α = 1; broken = \""}]}}));
+        assert_eq!(server.handle(request())[0]["result"][0]["name"], "α");
         server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didClose",
             "params": {"textDocument": {"uri": "mem://unit"}}}));
         assert_eq!(server.handle(request())[0]["result"], Value::Null);

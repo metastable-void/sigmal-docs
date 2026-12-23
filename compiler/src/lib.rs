@@ -35,9 +35,43 @@ pub struct SourceDefinition {
     pub span: Range<usize>,
 }
 
-/// Parse source for editor outlines without resolving imports or checking types.
+/// Parse complete leading definitions for editor outlines, even if later source is invalid.
+/// This does not resolve imports or check types.
 pub fn source_definitions(source: &str) -> Result<Vec<SourceDefinition>> {
-    let syntax::Form::Block(bindings, _) = parser::parse(source)?.kind else {
+    let mut cut = source.len();
+    let parsed = loop {
+        match parser::parse(&source[..cut]) {
+            Ok(parsed) => break parsed,
+            // DECISION(2026-12-24): Recover outlines only after invalid syntax. Why: A resource-limit failure must remain an error instead of a truncated success.
+            Err(error) if error.kind == ErrorKind::Invalid => {
+                let Some(prefix) = source.get(..error.span.start) else {
+                    return Err(error);
+                };
+                let Ok(tokens) = lexer::lex(prefix) else {
+                    return Err(error);
+                };
+                let (mut depth, mut end) = (0usize, 0);
+                for token in tokens {
+                    match &token.kind {
+                        lexer::Kind::Punct(text) if text == "(" || text == "{" => depth += 1,
+                        lexer::Kind::Punct(text) if text == ")" || text == "}" => {
+                            depth = depth.saturating_sub(1)
+                        }
+                        lexer::Kind::Punct(text) if text == ";" && depth == 0 => {
+                            end = token.span.end
+                        }
+                        _ => {}
+                    }
+                }
+                if end == 0 || end >= cut {
+                    return Err(error);
+                }
+                cut = end;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let syntax::Form::Block(bindings, _) = parsed.kind else {
         return Ok(Vec::new());
     };
     Ok(bindings
