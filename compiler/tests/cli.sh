@@ -13,6 +13,14 @@ sed 's/pass moved/pass h/' "$src/forward-handle.sigmal" > "$tmp/moved"
 if "$cli" check --unit "handles=$src/handles.sigmal" < "$tmp/moved" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 grep -Fq 'use of a moved handle' "$tmp/err"
+grep -Eq '^sigmalc: <stdin>:[0-9]+:[0-9]+: use of a moved handle' "$tmp/err"
+printf 'α = 1;\r\nβ = missing; β\n' > "$tmp/bad-location"
+if "$cli" check < "$tmp/bad-location" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq '<stdin>:2:6: unbound name "missing"' "$tmp/err"
+printf 'value = missing; value\n' > "$tmp/bad-unit"
+printf '.bad\n' > "$tmp/import-bad"
+if "$cli" check --unit "bad=$tmp/bad-unit" < "$tmp/import-bad" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq "$tmp/bad-unit:1:9: unbound name \"missing\"" "$tmp/err"
 
 sites=$src/nominal-sites.sigmal
 "$cli" interface < "$sites" > "$tmp/sites"
@@ -139,6 +147,12 @@ grep -Fq 'does not have the expected type' "$tmp/err"
 
 pack=book/src/examples/closed-identity.cbor
 claim=book/src/examples/identity-claim.sigmal
+printf 'missing\n' > "$tmp/bad-claim"
+if "$cli" replay "$tmp/bad-claim" < "$pack" 2> "$tmp/err"; then exit 1; fi
+grep -Fq "$tmp/bad-claim:1:1: unbound name \"missing\"" "$tmp/err"
+printf 'garbage' > "$tmp/bad-package"
+if "$cli" replay "$claim" < "$tmp/bad-package" 2> "$tmp/err"; then exit 1; fi
+grep -Fq '<proof>:0..7:' "$tmp/err"
 "$cli" replay "$claim" < "$pack" > "$tmp/out" 2> "$tmp/err"
 test ! -s "$tmp/out"
 test ! -s "$tmp/err"

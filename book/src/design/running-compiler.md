@@ -2892,7 +2892,7 @@ target/release/sigmalc check \
     < book/src/examples/level-client.sigmal
 ```
 
-On success `check` exits silently. On failure it reports a diagnostic on standard error. The paths belong to the command-line adapter. The compiler sees the logical keys `id` and `api` and the bytes of each unit.
+On success `check` exits silently. For a source error, the CLI reports `path:line:column: message` on standard error, using one-based line and UTF-8 byte column numbers. It shows `<stdin>` for the entry source and the supplied `--unit` path for a dependency. A proof package, saved interface, or error without a source position keeps its logical unit and byte range. These paths belong to the command-line adapter; the compiler sees the logical keys `id` and `api` and the bytes of each unit.
 
 The Rust library uses `core` and `alloc`. A host can supply the same bytes from any storage it controls. The following call checks the [opening example](../index.md#a-first-compile-unit) and reads its result.
 

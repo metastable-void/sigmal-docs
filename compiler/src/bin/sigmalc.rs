@@ -2,6 +2,7 @@
 #[path = "../../driver.rs"]
 mod driver;
 use driver::{Build, Format, digest};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
 
@@ -46,6 +47,47 @@ fn offer_file(
             Err(_) => return Err(Failed),
         }
     }
+}
+
+fn source_result<T>(
+    result: Result<T, sigmal::Diagnostic>,
+    root: (&str, &[u8]),
+    units: &BTreeMap<&str, (&str, Vec<u8>)>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    result.map_err(|diagnostic| {
+        let source = match diagnostic.unit.as_deref() {
+            Some(unit) => units
+                .get(unit)
+                .map(|(path, bytes)| (*path, bytes.as_slice())),
+            None => Some(root),
+        };
+        let Some((path, bytes)) = source else {
+            return Box::new(diagnostic) as Box<dyn std::error::Error>;
+        };
+        if diagnostic.span == (0..0) || diagnostic.span.start > bytes.len() {
+            return Box::new(diagnostic) as Box<dyn std::error::Error>;
+        }
+        let (mut line, mut column, mut i) = (1, 1, 0);
+        while i < diagnostic.span.start {
+            match bytes[i] {
+                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                    if i + 1 == diagnostic.span.start {
+                        break;
+                    }
+                    i += 1;
+                    line += 1;
+                    column = 1;
+                }
+                b'\r' | b'\n' => {
+                    line += 1;
+                    column = 1;
+                }
+                _ => column += 1,
+            }
+            i += 1;
+        }
+        format!("{path}:{line}:{column}: {}", diagnostic.message).into()
+    })
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -132,8 +174,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut compiler = sigmal::Compiler::new();
     let limit = compiler.limits.source_bytes;
+    let mut unit_sources = BTreeMap::new();
     for (key, path) in units {
-        compiler.add_unit(key, &read_input(File::open(path)?, limit)?)?;
+        let bytes = read_input(File::open(path)?, limit)?;
+        compiler.add_unit(key, &bytes)?;
+        unit_sources.insert(key, (path, bytes));
     }
     for (id, path, interface) in evidence {
         let bytes = read_input(File::open(path)?, limit)?;
@@ -151,17 +196,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(command.as_str(), "replay" | "proof-reference") {
         let claim = read_input(File::open(&args[1])?, limit)?;
         if command == "replay" {
-            compiler.replay_with(&source, &claim, imports)?;
+            source_result(
+                compiler.replay_with(&source, &claim, imports),
+                (&args[1], &claim),
+                &unit_sources,
+            )?;
         } else {
-            let checked = compiler.check_with_packages(&claim, imports)?;
+            let checked = source_result(
+                compiler.check_with_packages(&claim, imports),
+                (&args[1], &claim),
+                &unit_sources,
+            )?;
             io::stdout()
                 .lock()
                 .write_all(&checked.into_proof_reference(&source)?)?;
         }
         return Ok(());
     }
-    let checked = compiler.check_with_packages(&source, imports)?;
+    let checked = source_result(
+        compiler.check_with_packages(&source, imports),
+        ("<stdin>", &source),
+        &unit_sources,
+    )?;
     drop(source);
+    drop(unit_sources);
     if matches!(command.as_str(), "prove" | "prove-library" | "interface") {
         let bytes = match command.as_str() {
             "interface" => checked.into_interface()?,
