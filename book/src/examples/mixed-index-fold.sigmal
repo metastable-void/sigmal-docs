@@ -19,4 +19,10 @@ sum = \ (n : N) (x : T B.True n) (acc : N) -> N = ^ x {
     Cross m t => acc;
     Grow m t => sum (N.S m) t (N.S acc);
 };
+copy = \ (n : N) (x : T B.True n) -> T B.True n = ^ x {
+    Done => T.Done;
+    Step m t => T.Step m (copy m t);
+    Cross m t => T.Cross m t;
+    Grow m t => T.Grow m (copy (N.S m) t);
+};
 depth 0 (T.Grow 0 (T.Step 0 T.Done))

@@ -269,7 +269,33 @@ impl Checker<'_> {
             }
         }
         if closed_index && abstract_result {
-            return Ok(None);
+            // DECISION(2026-12-23): Reject a reindexed result that uses a carrier dependent on a fixed index. Why: its motive needs transport before the fixed-index equality is available.
+            // shortcut: reject scrutinee-dependent results and carriers needing transport; upgrade when inferred motives can check that transport.
+            let Some(binders) = coverage.index_binders() else {
+                return Ok(None);
+            };
+            if varying.len() == 1 || self.kernel.mentions(result, family.input.value)? {
+                return Ok(None);
+            }
+            if binders.len() != selected.len() {
+                return Ok(None);
+            }
+            let mut fixed_dependent = Vec::new();
+            for (j, &closed) in selected.iter().enumerate() {
+                let mut depends = closed;
+                for &var in &fixed_dependent {
+                    if self.kernel.mentions(binders[j].1, var)? {
+                        depends = true;
+                        break;
+                    }
+                }
+                if depends {
+                    if !closed && self.kernel.mentions(result, indices[j])? {
+                        return Ok(None);
+                    }
+                    fixed_dependent.push(binders[j].0);
+                }
+            }
         }
         for &index in indices {
             // A fixed argument must keep its type at every child index.
@@ -292,7 +318,7 @@ impl Checker<'_> {
                 return Ok(None);
             }
             // DECISION(2026-12-23): Compare only fixed indices for an omitted arm in a mixed recursive fold. Why: a child may change a varying index. Rejected: packing every index (it fixes the child's varying index to the parent's).
-            *coverage = self.coverage_selected(
+            let selected_coverage = self.coverage_selected(
                 family,
                 subject,
                 Patterns::Match {
@@ -301,9 +327,34 @@ impl Checker<'_> {
                 },
                 Some(&selected),
             )?;
+            if selected_coverage
+                .index_binders()
+                .is_none_or(|binders| binders.len() != indices.len())
+            {
+                return Ok(None);
+            }
+            *coverage = selected_coverage;
         }
         let inferred = if abstract_result {
-            Some(self.kernel.lambdas(&varying, result)?)
+            if closed_index {
+                // DECISION(2026-12-23): Reindex the result over the full family telescope before packing fixed-index evidence. Why: a recursive child can change another index. Rejected: abstracting only source binders (the kernel motive needs every family index).
+                let Some(binders) = coverage.index_binders() else {
+                    return Ok(None);
+                };
+                let mut map = BTreeMap::new();
+                for ((&index, &(var, _)), &closed) in indices.iter().zip(binders).zip(&selected) {
+                    if !closed {
+                        map.insert(index, var);
+                    }
+                }
+                let value = self.kernel.put(Node::Var)?;
+                map.insert(family.input.value, value);
+                let body = self.kernel.rewrite(result, &map, 0)?;
+                let body = self.kernel.put(Node::Lam { var: value, body })?;
+                Some(self.kernel.lambdas(binders, body)?)
+            } else {
+                Some(self.kernel.lambdas(&varying, result)?)
+            }
         } else {
             None
         };
@@ -648,7 +699,7 @@ impl Checker<'_> {
         };
         // DECISION(2026-12-23): Pack fixed-index evidence into the recursive motive. Why: every constructor, including an impossible one, needs a checked branch and hypotheses. Rejected: dropping unreachable arms (the kernel recursor requires them).
         let packed = if fold.is_some_and(|f| f.covered) {
-            Some(self.covered_fold(coverage, result)?)
+            Some(self.covered_fold(coverage, result, motive)?)
         } else {
             None
         };

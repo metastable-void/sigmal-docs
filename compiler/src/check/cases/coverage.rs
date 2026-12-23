@@ -411,6 +411,12 @@ impl Coverage {
         self.indices.is_some()
     }
 
+    pub(super) fn index_binders(&self) -> Option<&[(Id, Id)]> {
+        self.indices
+            .as_ref()
+            .map(|indices| indices.binders.as_slice())
+    }
+
     pub(in crate::check) fn bind(
         &self,
         checker: &mut Checker<'_>,
@@ -553,12 +559,13 @@ impl Checker<'_> {
         &mut self,
         coverage: &Coverage,
         ty: Id,
+        motive: Option<Id>,
     ) -> Result<CoveredFold> {
         let indices = coverage.indices.as_ref().expect("covered match");
         let lib = self.coverage_library()?;
         let eq = self.field(lib, &"Eq".into())?.value;
         let refl = self.field(lib, &"Refl".into())?.value;
-        self.packed_motive(indices, ty, None, eq, refl)
+        self.packed_motive(indices, ty, motive, eq, refl)
     }
 
     // At the requested index a, apply the complete match to reflexivity.

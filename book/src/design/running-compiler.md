@@ -1238,6 +1238,10 @@ A fixed index can coexist with a varying one. In the [mixed-index fold](../examp
 
 The same source defines `sum` with an accumulator after the matched value. The recursor returns a function of that accumulator. Each recursive answer accepts the new value, while the result type remains independent of the changing index.
 
+`copy` returns `T True n`, so the result type changes with the natural-number index. Its inferred motive uses each constructor's index for its branch and each child's index for its recursive answer. The open function replays as a checked proof.
+
+An accumulator after the matched value may also have a type indexed by `n`, provided that type remains well formed at every family index used by the motive.
+
 ```sigmal
 {{#include ../examples/mixed-index-fold.sigmal}}
 ```

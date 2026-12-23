@@ -647,8 +647,85 @@ fn a_mixed_index_fold_can_carry_a_trailing_accumulator() {
             "sum 0 T.Done T.Done",
         );
     assert_eq!(
-        compiler().check(varying_type.as_bytes()).unwrap_err().kind,
-        ErrorKind::Unsupported
+        compiler().check(varying_type.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let open = varying_type.replace("sum 0 T.Done T.Done", "sum");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let family = open.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{family}\\ (n : N) (x : T B.True n) (acc : T B.True n) -> N").as_bytes(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_covered_mixed_fold_returns_a_type_at_the_child_index() {
+    let source = include_str!("../../book/src/examples/mixed-index-fold.sigmal")
+        .replace("depth 0 (T.Grow 0 (T.Step 0 T.Done))", "copy");
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let family = source.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{family}\\ (n : N) (x : T B.True n) -> T B.True n").as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("copy (N.S m) t", "copy m t"));
+    reject(&source.replace("Cross m t => T.Cross m t;", "Cross m t => copy m t;"));
+    reject(&source.replace("Step m t => T.Step m (copy m t);", "Step m t => copy m t;"));
+    let shadowed = source.replace(
+        "Step m t => T.Step m (copy m t);",
+        "Step n t => T.Step n (copy n t);",
+    );
+    compiler().check(shadowed.as_bytes()).unwrap();
+}
+
+#[test]
+fn a_dependent_mixed_fold_rebinds_the_parent_index_in_each_arm() {
+    let family = include_str!("../../book/src/examples/mixed-index-fold.sigmal")
+        .split("depth =")
+        .next()
+        .unwrap();
+    let source = format!(
+        "{family}R = \\ (n : N) -> $ {{ 0 }} = &{{ seen : N; value : T B.True n; }};
+        report = \\ (n : N) (x : T B.True n) -> R n = ^ x {{
+            Done => &{{ seen = n; value = T.Done; }};
+            Step m t => {{ child = report m t; &{{ seen = child.seen; value = T.Step m child.value; }} }};
+            Cross m t => &{{ seen = n; value = T.Cross m t; }};
+            Grow m t => {{ child = report (N.S m) t; &{{ seen = child.seen; value = T.Grow m child.value; }} }};
+        }};
+        (report 1 (T.Step 0 T.Done)).seen"
+    );
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let grown = source.replace(
+        "(report 1 (T.Step 0 T.Done)).seen",
+        "(report 0 (T.Grow 0 (T.Step 0 T.Done))).seen",
+    );
+    assert_eq!(
+        compiler().check(grown.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let crossed = source.replace(
+        "(report 1 (T.Step 0 T.Done)).seen",
+        "(report 1 (T.Cross 0 T.FalseDone)).seen",
+    );
+    assert_eq!(
+        compiler().check(crossed.as_bytes()).unwrap().as_nat(),
+        Some(1)
     );
 }
 
@@ -763,6 +840,67 @@ fn a_varying_index_can_have_a_fixed_index_in_its_type() {
         compiler().check(source.as_bytes()).unwrap().as_nat(),
         Some(1)
     );
+    let family = source.split("depth =").next().unwrap();
+    let dependent = format!(
+        "{family}copy = \\ (i : At B.True) (x : T B.True i) -> T B.True i = ^ x {{
+            Done => T.Done;
+            Step j t => T.Step j (copy j t);
+        }}; copy"
+    );
+    assert!(compiler().check(dependent.as_bytes()).is_err());
+}
+
+#[test]
+fn an_unused_dependent_index_does_not_block_a_dependent_result() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        At = \ (b : B) -> $ { 0 } = #{ Zero : At B.True; Off : At B.False; };
+        T = \ (b : B) (i : At b) (n : N) -> $ { 0 } = #{
+            Done : T B.True At.Zero 0;
+            No : T B.False At.Off 0;
+            Step : \ (m : N) -> T B.True At.Zero m -> T B.True At.Zero (N.S m);
+        };
+        copy = \ (i : At B.True) (n : N) (x : T B.True i n)
+            -> T B.True At.Zero n = ^ x {
+            Done => T.Done;
+            Step m t => T.Step m (copy At.Zero m t);
+        };
+        copy";
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let family = source.split("copy =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{family}\\ (i : At B.True) (n : N) (x : T B.True i n) -> T B.True At.Zero n")
+                .as_bytes(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_fixed_argument_typed_at_the_parent_index_cannot_enter_the_child_motive() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        W = \ (n : N) -> $ { 0 } = #{ Z : W 0; S : \ (m : N) -> W m -> W (N.S m); };
+        R = \ (n : N) (w : W n) -> $ { 0 } = N;
+        F = \ (b : B) (n : N) -> $ { 0 } = #{
+            Done : F B.True 0;
+            No : F B.False 0;
+            Step : \ (m : N) -> W m -> F B.True m -> F B.True (N.S m);
+        };
+        f = \ (n : N) (w : W n) (x : F B.True n) -> R n w = ^ x {
+            Done => 0;
+            Step m wchild t => N.S (f m wchild t);
+        };
+        f 1 (W.S 0 W.Z) (F.Step 0 W.Z F.Done)";
+    let ordinary = source.replace("N.S (f m wchild t)", "1");
+    assert_eq!(
+        compiler().check(ordinary.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    assert!(compiler().check(source.as_bytes()).is_err());
 }
 
 const ENTRY: &str = include_str!("../../book/src/examples/indexed-entry.sigmal");
