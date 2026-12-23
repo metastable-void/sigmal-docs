@@ -3082,7 +3082,7 @@ The GNU/Linux CLI can emit code for a musl target. To run the compiler itself on
 
 On an x86-64 Linux build machine, install the Rust `x86_64-unknown-linux-musl` target. Set `CC` and `CXX` to the musl C and C++ drivers. Set `LLVM_CONFIG` and `LLD_PREFIX` as above. The build machine must be able to run the selected LLVM tools. Use native object archives or a toolchain that can read the archives’ link-time optimization data.
 
-The C archive also needs a musl-compatible unwinder at link time. Check where the C++ driver finds `libgcc_eh.a`: a `musl-gcc` wrapper can select the GNU archive even when it uses musl headers and libc. That archive may refer to glibc’s `_dl_find_object`, which a musl link cannot supply. Building the C archive with `-Cpanic=abort` does not remove every unwind reference from a prebuilt Rust `alloc` library. Use a toolchain whose unwind archive matches musl.
+The C archive also needs a musl-compatible unwinder at link time. The Rust musl target supplies `libunwind.a` in its `lib/self-contained` directory. The check script uses that archive by default; set `SIGMAL_MUSL_UNWIND` to another compatible archive if the target does not supply it. A `musl-gcc` wrapper can instead select a GNU `libgcc_eh.a` that refers to glibc’s `_dl_find_object`, which musl cannot supply. Building the C archive with `-Cpanic=abort` does not remove every unwind reference from a prebuilt Rust `alloc` library.
 
 ```sh
 target=x86_64-unknown-linux-musl
@@ -3104,7 +3104,7 @@ For a C caller, link the same unwinder after the compiler archive. This [example
 ```
 
 ```sh
-unwind=$("$CXX" -print-file-name=libgcc_eh.a)
+unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
 src=book/src/examples/compile-wasm.c
 "$CC" -Icompiler/c-api "$src" "target/$target/release/libsigmal_c_api.a" \
     "$unwind" -static -Wl,--no-dynamic-linker -o client-static
@@ -3117,6 +3117,8 @@ wasm-interp static.wasm -r answer
 ```
 
 The last command prints `answer() => i32:42`.
+
+Without LLVM and LLD archives, run `CC=musl-gcc sh compiler/check.sh --musl-core --release`. It tests the Rust checker and IR emitter, then links and runs the C test client both statically and dynamically. The static CLI and C client have no interpreter or shared dependency; the dynamic C client uses the musl loader and only musl libc. This check does not test a dynamically linked Rust CLI or the optional native backends.
 
 Run `sh compiler/check.sh --musl --release` on a machine that can run both builds. The script runs the backend checks and inspects the CLI, the example above and the C test client with `readelf`. The static programs must have no interpreter or shared dependencies. Each dynamic program must use the musl loader and list only musl libc. With the same LLVM and LLD build, the two CLIs must produce identical bytes for `addTwo` on both targets. Both builds of the C example must produce the same Wasm module for `answer`.
 

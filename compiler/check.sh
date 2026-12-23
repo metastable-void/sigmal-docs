@@ -4,6 +4,7 @@
 set -eu
 llvm=no
 musl=no
+core_musl=no
 profile=debug
 features=cli,llvm
 for flag do
@@ -11,10 +12,17 @@ for flag do
         --llvm) llvm=yes ;;
         --uefi) llvm=yes; features=cli,llvm,llvm-uefi ;;
         --musl) llvm=yes; musl=yes ;;
+        --musl-core) musl=yes; core_musl=yes ;;
         --release) profile=release ;;
-        *) echo 'usage: sh compiler/check.sh [--llvm | --musl] [--uefi] [--release]' >&2; exit 2 ;;
+        *) echo 'usage: sh compiler/check.sh [--llvm | --musl | --musl-core] [--uefi] [--release]' >&2; exit 2 ;;
     esac
 done
+if [ "$core_musl" = yes ]; then
+    if [ "$llvm" = yes ]; then
+        echo '--musl-core cannot be combined with --llvm, --uefi or --musl' >&2
+        exit 2
+    fi
+fi
 set --
 if [ "$profile" = release ]; then set -- --release; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-check.XXXXXXXX")
@@ -52,7 +60,11 @@ if [ "$musl" = yes ]; then
     target=x86_64-unknown-linux-musl
     set -- "$@" --target "$target"
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER:-$cc}
-    unwind=$("${CXX:-c++}" -print-file-name=libgcc_eh.a)
+    unwind=${SIGMAL_MUSL_UNWIND:-$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a}
+    if [ ! -f "$unwind" ]; then
+        echo "musl-compatible unwind archive not found: $unwind" >&2
+        exit 1
+    fi
     bin=$bin/$target
 fi
 bin=$bin/$profile
@@ -100,13 +112,10 @@ check_gnu_math() (
     "$work/math"
 )
 
-check_musl() {
+check_musl_dependencies() {
     linkage=$1
     shift
-    check_c -DTEST_LLVM "$unwind" "$@"
-    "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api book/src/examples/compile-wasm.c \
-        "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$unwind" "$@" -o "$work/example"
-    for image in "$cli" "$work/client" "$work/example"; do
+    for image do
         LC_ALL=C readelf -ldW "$image" > "$work/dependencies"
         if [ "$linkage" = static ]; then
             if grep -E 'INTERP|NEEDED' "$work/dependencies"; then
@@ -125,6 +134,15 @@ check_musl() {
             esac
         fi
     done
+}
+
+check_musl() {
+    linkage=$1
+    shift
+    check_c -DTEST_LLVM "$unwind" "$@"
+    "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api book/src/examples/compile-wasm.c \
+        "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$unwind" "$@" -o "$work/example"
+    check_musl_dependencies "$linkage" "$cli" "$work/client" "$work/example"
     if [ "$features" = cli,llvm,llvm-uefi ]; then
         PATH=/nonexistent "$cli" x86_64-exe run 'U64->U64' --startup uefi \
             < book/src/examples/firmware-status.sigmal > "$work/efi.$linkage"
@@ -139,13 +157,15 @@ check_musl() {
     done
 }
 
-if [ "$musl" = yes ]; then
+if [ "$musl" = yes ] && [ "$core_musl" != yes ]; then
     (
         export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static"
         cargo build "$@" --locked --offline --workspace --features "$features"
         sh compiler/tests/cli.sh "$cli"
         check_musl dynamic -static-libgcc
     )
+fi
+if [ "$musl" = yes ]; then
     export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static"
 fi
 cargo test "$@" --locked --offline --workspace --features cli
@@ -153,6 +173,12 @@ cargo build "$@" --locked --offline --workspace --features cli
 sh compiler/tests/cli.sh "$cli"
 if [ "$musl" = yes ]; then
     check_c "$unwind" -static -Wl,--no-dynamic-linker
+    if [ "$core_musl" = yes ]; then
+        check_musl_dependencies static "$cli" "$work/client"
+        check_c "$unwind" -static-libgcc
+        check_musl_dependencies dynamic "$work/client"
+        echo 'Static and dynamic core musl dependency checks passed.'
+    fi
 else
     check_c
 fi

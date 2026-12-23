@@ -16,7 +16,7 @@ Treat compile units, imports, and target facilities as abstract inputs. The core
 
 The Rust implementation lives in `compiler/`. When you add a feature, update [Running the compiler](book/src/design/running-compiler.md) and the [remaining gaps](book/src/design/implementation-gaps.md). Test a program that uses it and one that should fail. Reuse examples from `book/src/examples/` where possible so changes to the book reach the tests.
 
-Run `cargo fmt --all -- --check` and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. Run `sh compiler/check.sh --musl` with a [musl toolchain](book/src/design/running-compiler.md#building-the-compiler-for-musl) to check static and dynamic dependencies. Add `--release` to check optimized builds. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
+Run `cargo fmt --all -- --check` and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. Run `sh compiler/check.sh --musl-core` with a [musl toolchain](book/src/design/running-compiler.md#building-the-compiler-for-musl) to check the core CLI and C archive; use `--musl` for the embedded backends. Add `--release` to check optimized builds. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
 
 ## Checking examples and proofs
 
