@@ -16,6 +16,24 @@ struct Document {
     version: i64,
 }
 
+fn unit_documents(value: &Value) -> Result<BTreeMap<String, String>, &'static str> {
+    let units = value
+        .as_object()
+        .ok_or("unitDocuments must be a key-to-URI object")?;
+    let mut mapping = BTreeMap::new();
+    for (key, uri) in units {
+        let uri = uri
+            .as_str()
+            .filter(|uri| !uri.is_empty())
+            .ok_or("unitDocuments needs nonempty URIs")?;
+        if matches!(key.as_str(), "std" | "machine") {
+            return Err("reserved compile unit key");
+        }
+        mapping.insert(key.clone(), uri.into());
+    }
+    Ok(mapping)
+}
+
 #[derive(Default)]
 pub struct Server {
     initialized: bool,
@@ -59,6 +77,7 @@ impl Server {
                 | "textDocument/didChange"
                 | "textDocument/didClose"
                 | "textDocument/didSave"
+                | "workspace/didChangeConfiguration"
                 | "$/cancelRequest"
         ) && let Some(id) = &id
         {
@@ -77,30 +96,19 @@ impl Server {
                 let Some(id) = id else {
                     return Vec::new();
                 };
-                let mut unit_documents = BTreeMap::new();
-                if let Some(units) = message
+                let unit_documents = if let Some(units) = message
                     .get("params")
                     .and_then(|params| params.get("initializationOptions"))
                     .and_then(|options| options.get("unitDocuments"))
                     .filter(|units| !units.is_null())
                 {
-                    let Some(units) = units.as_object() else {
-                        return vec![error(
-                            id,
-                            -32602,
-                            "unitDocuments must be a key-to-URI object",
-                        )];
-                    };
-                    for (key, uri) in units {
-                        let Some(uri) = uri.as_str().filter(|uri| !uri.is_empty()) else {
-                            return vec![error(id, -32602, "unitDocuments needs nonempty URIs")];
-                        };
-                        if matches!(key.as_str(), "std" | "machine") {
-                            return vec![error(id, -32602, "reserved compile unit key")];
-                        }
-                        unit_documents.insert(key.clone(), uri.into());
+                    match unit_documents(units) {
+                        Ok(mapping) => mapping,
+                        Err(message) => return vec![error(id, -32602, message)],
                     }
-                }
+                } else {
+                    BTreeMap::new()
+                };
                 self.unit_documents = unit_documents;
                 self.initialized = true;
                 return vec![json!({
@@ -134,6 +142,24 @@ impl Server {
                 };
                 self.shutdown = true;
                 vec![json!({"jsonrpc": "2.0", "id": id, "result": null})]
+            }
+            "workspace/didChangeConfiguration" => {
+                let Some(units) = message
+                    .get("params")
+                    .and_then(|params| params.get("settings"))
+                    .and_then(|settings| settings.get("unitDocuments"))
+                    .filter(|units| !units.is_null())
+                else {
+                    return Vec::new();
+                };
+                match unit_documents(units) {
+                    Ok(mapping) => {
+                        self.unit_documents = mapping;
+                        self.diagnostics_all()
+                    }
+                    Err(message) => vec![json!({"jsonrpc": "2.0", "method": "window/showMessage",
+                                               "params": {"type": 1, "message": format!("sigmal-lsp unitDocuments: {message}")}})],
+                }
             }
             "textDocument/didOpen" => {
                 let Some(doc) = message.get("params").and_then(|p| p.get("textDocument")) else {
@@ -737,6 +763,77 @@ mod tests {
         );
         let missing = for_uri(closed, "memory:entry");
         assert_eq!(missing[0]["severity"], 3);
+    }
+
+    #[test]
+    fn changed_configuration_updates_imports_atomically() {
+        let mut server = Server::default();
+        server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
+        let open = |uri: &str, text: &str| {
+            json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                   "params": {"textDocument": {"uri": uri, "version": 1, "text": text}}})
+        };
+        server.handle(open("memory:lib", "7"));
+        server.handle(open("memory:entry", ".lib"));
+        let update = |units| {
+            json!({"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration",
+                   "params": {"settings": {"unitDocuments": units}}})
+        };
+        let diagnostics = |messages: Vec<Value>| {
+            messages
+                .into_iter()
+                .find(|message| message["params"]["uri"] == "memory:entry")
+                .unwrap()["params"]["diagnostics"]
+                .clone()
+        };
+        assert!(
+            diagnostics(server.handle(update(json!({"lib": "memory:lib"}))))
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        server.handle(open("memory:lib2", "x ="));
+        let changed = server.handle(update(json!({"lib": "memory:lib2"})));
+        assert_eq!(
+            diagnostics(changed.clone())[0]["message"],
+            "dependency memory:lib2 failed to check"
+        );
+        assert!(
+            changed
+                .iter()
+                .find(|message| message["params"]["uri"] == "memory:lib")
+                .unwrap()["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let invalid = server.handle(update(json!({"lib": "memory:other", "std": "memory:x"})));
+        assert_eq!(invalid.len(), 1);
+        assert_eq!(invalid[0]["method"], "window/showMessage");
+        assert_eq!(server.unit_documents["lib"], "memory:lib2");
+        assert!(
+            server
+                .handle(
+                    json!({"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration",
+                           "params": {"settings": null}})
+                )
+                .is_empty()
+        );
+        assert!(
+            server
+                .handle(
+                    json!({"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration",
+                           "params": {"settings": {}}})
+                )
+                .is_empty()
+        );
+        assert!(server.handle(update(Value::Null)).is_empty());
+        assert_eq!(server.unit_documents["lib"], "memory:lib2");
+        assert_eq!(
+            diagnostics(server.handle(update(json!({}))))[0]["severity"],
+            3
+        );
+        assert!(server.unit_documents.is_empty());
     }
 
     #[test]
