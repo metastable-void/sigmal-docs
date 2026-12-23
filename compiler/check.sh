@@ -69,6 +69,7 @@ if [ "$musl" = yes ]; then
 fi
 bin=$bin/$profile
 cli=$bin/sigmalc
+lsp=$bin/sigmal-lsp
 if [ "$llvm" = yes ]; then
     "$cc" -c book/src/examples/linux-entry.S -o "$work/linux-entry.o"
     write_fixture linux_entry "$work/linux-entry.o" >> "$work/identity-fixture.h"
@@ -142,7 +143,7 @@ check_musl() {
     check_c -DTEST_LLVM "$unwind" "$@"
     "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api book/src/examples/compile-wasm.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$unwind" "$@" -o "$work/example"
-    check_musl_dependencies "$linkage" "$cli" "$work/client" "$work/example"
+    check_musl_dependencies "$linkage" "$cli" "$lsp" "$work/client" "$work/example"
     if [ "$features" = cli,llvm,llvm-uefi ]; then
         PATH=/nonexistent "$cli" x86_64-exe run 'U64->U64' --startup uefi \
             < book/src/examples/firmware-status.sigmal > "$work/efi.$linkage"
@@ -174,7 +175,7 @@ sh compiler/tests/cli.sh "$cli"
 if [ "$musl" = yes ]; then
     check_c "$unwind" -static -Wl,--no-dynamic-linker
     if [ "$core_musl" = yes ]; then
-        check_musl_dependencies static "$cli" "$work/client"
+        check_musl_dependencies static "$cli" "$lsp" "$work/client"
         check_c "$unwind" -static-libgcc
         check_musl_dependencies dynamic "$work/client"
         echo 'Static and dynamic core musl dependency checks passed.'
@@ -205,7 +206,7 @@ else
         check_gnu_math
     fi
     check_c -DTEST_LLVM -static-libgcc
-    for image in "$cli" "$work/client"; do
+    for image in "$cli" "$lsp" "$work/client"; do
         LC_ALL=C readelf -dW "$image" > "$work/dependencies"
         awk '/\(NEEDED\)/ {print $NF}' "$work/dependencies" > "$work/libs"
         if grep -Ev '^\[(libc\.so\.6|ld-linux-x86-64\.so\.2|libc\.musl-x86_64\.so\.1)\]$' "$work/libs"; then

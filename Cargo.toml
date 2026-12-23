@@ -1,5 +1,5 @@
 [workspace]
-members = ["compiler", "compiler/c-api"]
+members = ["compiler", "compiler/c-api", "compiler/lsp"]
 exclude = ["book"]
 resolver = "3"
 

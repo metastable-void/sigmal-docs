@@ -1,0 +1,11 @@
+[package]
+name = "sigmal-lsp"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MPL-2.0"
+description = "Language server for Sigmal"
+publish = false
+
+[dependencies]
+serde_json = "1"
+sigmal = { path = ".." }

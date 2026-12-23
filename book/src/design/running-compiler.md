@@ -17,6 +17,21 @@ target/release/sigmalc ir addTwo 1 < book/src/examples/add-two.sigmal
 
 Use a recent stable Rust toolchain. This build needs no external crates or LLVM installation. On x86-64 Linux, a dynamically linked CLI uses the toolchain’s static `libgcc_eh.a` for unwinding. The compiler reads the entry unit from standard input. The command requests one exported function named `addTwo` with one `U32` parameter. Its LLVM IR contains two additions. The [closed version](../examples/answer.sigmal) supplies `40` in the source. Compile that unit with `ir answer 0` to see the constant result `42`.
 
+## Editing with the language server
+
+Build the language server separately from the compiler CLI:
+
+```sh
+cargo build --locked --offline -p sigmal-lsp
+target/debug/sigmal-lsp
+```
+
+An editor starts `sigmal-lsp` over standard input and output using LSP. The server checks each open document in memory after `didOpen` and full-text `didChange`, publishes diagnostics with the document version, and clears them on `didClose`. It treats document URIs as identifiers and never reads a file from them. Positions use UTF-16 code units, including across CRLF and lone CR line endings.
+
+On Linux GNU, the build needs a static `libgcc_eh.a` from the target toolchain. The server links that unwinder into its executable so libc is its only shared dependency.
+
+This first server checks self-contained documents. It has no mapping from editor documents to resolver keys yet, so an import of another user unit reports a missing input as an informational diagnostic. Syntax highlighting and cross-unit diagnostics remain to be implemented in the same server. Run `cargo test --offline -p sigmal-lsp` to check its protocol transcript and byte framing.
+
 ## Selecting a local addition function
 
 The [second version](../examples/default-add.sigmal) gives the name `+` to a function that takes a type, an addition dictionary and two operands.

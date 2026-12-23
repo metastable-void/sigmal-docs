@@ -18,6 +18,8 @@ The Rust implementation lives in `compiler/`. When you add a feature, update [Ru
 
 Run `cargo fmt --all -- --check` and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. Run `sh compiler/check.sh --musl-core` with a [musl toolchain](book/src/design/running-compiler.md#building-the-compiler-for-musl) to check the core CLI and C archive; use `--musl` for the embedded backends. Add `--release` to check optimized builds. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
 
+For changes to the language server, run `cargo test --offline -p sigmal-lsp`. The server keeps editor documents in memory and uses LSP over standard input and output.
+
 ## Checking examples and proofs
 
 Run `sh book/src/examples/check-rust-tests.sh` from the repository root to check the Rust unit tests, including the examples that call C. The book lists the [tools and separate integration tests](book/src/design/implementation-gaps.md#running-the-rust-fixtures).
