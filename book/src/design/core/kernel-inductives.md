@@ -182,7 +182,7 @@ The constructor returns `Box B` where the header has `Box A`, so `Box` has zero 
 
 Compare [`Lift01`](universes.md#a-lift-as-an-ordinary-library-type). Its constructor takes the type `A` as a uniform parameter and stores only a value of that type. The storage bound applies to fields. A field of function type counts its domain as well as its result, so storing `$ { 1 } -> Unary` requires level two.
 
-The Rust reader handles structural families with direct children and children returned by functions. It treats earlier family heads as distinct variables. A function call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families) and checking [recursive record fields](#recursive-children-inside-nested-fields).
+The Rust reader handles structural families with direct children, children returned by functions, and children inside structural record fields. It treats earlier family heads as distinct variables. A function call can compute a universe, but the reader requires a [numeral](source-literals.md#reading-a-numeral-at-an-expected-integer-type) inside each `$ { e }`. Separate Agda fixtures cover [comparing separately declared families](#comparing-separately-declared-families). The [recursive record-field fixture](#recursive-children-inside-nested-fields) also checks the hypothesis paths in Agda.
 
 ### When reduction hides an index
 
