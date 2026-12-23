@@ -15,8 +15,8 @@ forward = \ (flip : Bool) (a : H) (b : H) -> Pair = {
     };
     saved = route;
     ^ saved {
-        Reversed(y, x) => pack x y;
-        Direct(x, y) => pack x y;
+        Reversed y x => pack x y;
+        Direct x y => pack x y;
     }
 };
 

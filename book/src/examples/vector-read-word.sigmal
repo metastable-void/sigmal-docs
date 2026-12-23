@@ -2,8 +2,8 @@
 
 readAt = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) (requested : Nat) -> Result A BoundsError =
     ^ checkIndex n requested {
-        Ok(i) => Result.Ok A BoundsError (lookup A n xs i);
-        Err(e) => Result.Err A BoundsError e;
+        Ok i => Result.Ok A BoundsError (lookup A n xs i);
+        Err e => Result.Err A BoundsError e;
     };
 
 &{ U32; eqWord; } = .machine;
@@ -15,7 +15,7 @@ readAt = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) (requested : Nat) -> Result A 
         False => ^ eqWord index 1 { True => 1; False => 2; };
     };
     ^ readAt U32 2 xs requested {
-        Ok(value) => value;
-        Err(_) => fallback;
+        Ok value => value;
+        Err _ => fallback;
     }
 }

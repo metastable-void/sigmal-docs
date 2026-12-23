@@ -311,10 +311,10 @@ impl Trace {
 }
 
 impl Env {
-    pub(super) fn trace_pattern(&mut self, binders: &[Option<Key>], names: Vec<Option<Symbol>>) {
+    pub(super) fn trace_pattern(&mut self, binders: &[PatternBinder], names: Vec<Option<Symbol>>) {
         if let Some(trace) = &mut self.usage {
             for (key, name) in binders.iter().zip(names) {
-                if let (Some(key), Some(name)) = (key, name) {
+                if let (Some(key), Some(name)) = (&key.name, name) {
                     trace.bind(&name, key);
                     trace.note(key.span.start, Fact::Field(self.names[&name].ty));
                 }
@@ -1601,7 +1601,7 @@ impl<'a> Usage<'a> {
         }
     }
 
-    fn bind_pattern(&mut self, binders: &[Option<Key>], input: &Grant, key: &Key) -> Result<()> {
+    fn bind_pattern(&mut self, binders: &[PatternBinder], input: &Grant, key: &Key) -> Result<()> {
         if let Sum(sum) = input {
             return self.unpack(key, binders, sum);
         }
@@ -1610,13 +1610,13 @@ impl<'a> Usage<'a> {
             let [payload] = binders else {
                 return Err(Diagnostic::unsupported("expected one record payload").at(span));
             };
-            if payload.is_none() && input.owns() {
+            if payload.name.is_none() && input.owns() {
                 return Err(
                     Diagnostic::unsupported("discarding an owner requires cleanup").at(span),
                 );
             }
         }
-        for key in binders.iter().flatten() {
+        for key in binders.iter().filter_map(|b| b.name.as_ref()) {
             let grant = match (self.facts.get(&key.span.start), input) {
                 (Some(Fact::Field(ty)), _) if scalar(*ty) => Scalar,
                 (Some(Fact::Field(_)), View(_) | Parts(_) | Alias(..)) => {
@@ -1669,7 +1669,7 @@ impl<'a> Usage<'a> {
             if value == Never {
                 continue;
             }
-            for key in arm.binders.iter().flatten() {
+            for key in arm.binders.iter().filter_map(|b| b.name.as_ref()) {
                 path.end_local(
                     Slot::Local(key.span.start),
                     &key.span,
@@ -2142,7 +2142,7 @@ impl<'a> Usage<'a> {
                         return Ok(Never);
                     }
                     self.bind_pattern(binders, &input, key)?;
-                    for k in binders.iter().flatten() {
+                    for k in binders.iter().filter_map(|b| b.name.as_ref()) {
                         locals.push((Slot::Local(k.span.start), &k.span));
                     }
                     continue;
@@ -2253,6 +2253,7 @@ impl<'a> Usage<'a> {
                 Ok(row)
             }
             Form::Number(_) => Ok(Scalar),
+            Form::Ascribe(value, _) => self.eval(value, demand, d),
             Form::Lambda(..) => self.closure(e, d),
             Form::Apply(..) => match self.call(e, d)? {
                 Unique(sources) if demand == Demand::Shared => Ok(View(sources)),

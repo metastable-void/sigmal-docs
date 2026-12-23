@@ -3,9 +3,9 @@ Index = Result (Fin 65536) BoundsError;
 Eq = \ (x : Index) (y : Index) -> $ { 0 } = #{ Refl : Eq x x; };
 expected = \ (i : Nat) -> Index = ^ i {
     Zero => Result.Ok (Fin 65536) BoundsError (Fin.First 65535);
-    S(j) => ^ checkIndex 65535 j {
-        Ok(p) => Result.Ok (Fin 65536) BoundsError (Fin.Next 65535 p);
-        Err(e) => Result.Err (Fin 65536) BoundsError e;
+    S j => ^ checkIndex 65535 j {
+        Ok p => Result.Ok (Fin 65536) BoundsError (Fin.Next 65535 p);
+        Err e => Result.Err (Fin 65536) BoundsError e;
     };
 };
 &{

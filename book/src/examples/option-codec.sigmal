@@ -9,7 +9,7 @@ invalid = Result.Err MaybeByte Unit unit;
 
 encode = \ (x : MaybeByte) -> Wire = ^ x {
     None => &{ tag = 0; payload = 0; };
-    Some(b) => &{ tag = 1; payload = b; };
+    Some b => &{ tag = 1; payload = b; };
 };
 decode = \ (w : Wire) -> Out = ^ (sameByte w.tag 0) {
     True => ^ (sameByte w.payload 0) {
@@ -24,6 +24,6 @@ decode = \ (w : Wire) -> Out = ^ (sameByte w.tag 0) {
 Law = \ (x : MaybeByte) -> $ { 0 } = Eq Out (decode (encode x)) (ok x);
 roundTrip = \ (x : MaybeByte) -> Law x = ^ x : Law {
     None => Eq.Refl Out (ok none);
-    Some(b) => Eq.Refl Out (ok (some b));
+    Some b => Eq.Refl Out (ok (some b));
 };
 &{ encode = encode; decode = decode; roundTrip = roundTrip; }

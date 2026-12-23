@@ -527,12 +527,12 @@ impl Usage<'_> {
     pub(super) fn unpack(
         &mut self,
         key: &Key,
-        binders: &[Option<Key>],
+        binders: &[PatternBinder],
         sum: &Variants,
     ) -> Result<()> {
         let tag = self.facts.label(key)?;
         let Some(fields) = sum.arms.get(&tag) else {
-            if sum.owners.is_empty() && binders.iter().all(Option::is_none) {
+            if sum.owners.is_empty() && binders.iter().all(|b| b.name.is_none()) {
                 return Ok(());
             }
             return Err(
@@ -557,7 +557,7 @@ impl Usage<'_> {
         }
         self.kernel.spend(fields.len())?;
         for (binder, grant) in binders.iter().zip(fields) {
-            if let Some(name) = binder {
+            if let Some(name) = &binder.name {
                 self.kernel.spend(grant.copy_cost())?;
                 self.bind(Slot::Local(name.span.start), grant.clone())?;
             } else if grant.owns() {

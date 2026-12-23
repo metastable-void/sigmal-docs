@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, ErrorKind};
+
+const HEADER: &str = "&{ Nat; Bool; } = .std.core.prelude; Choice = #{ One (n : Nat); Empty; };";
+
+fn check(body: &str) -> sigmal::Checked {
+    let source = format!("{HEADER} {body}");
+    Compiler::new()
+        .check(source.as_bytes())
+        .unwrap_or_else(|e| panic!("{e}\n{source}"))
+}
+
+fn reject(body: &str) -> String {
+    let source = format!("{HEADER} {body}");
+    let error = Compiler::new().check(source.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid, "{error}\n{source}");
+    error.message
+}
+
+#[test]
+fn expression_ascription_checks_the_value() {
+    assert_eq!(check("(3 : Nat)").as_nat(), Some(3));
+    assert_eq!(check("x : Nat = 3; (x : Nat)").as_nat(), Some(3));
+    assert_eq!(
+        check("id = \\ (n : Nat) -> Nat = n; (id : Nat -> Nat) 3").as_nat(),
+        Some(3)
+    );
+    assert_eq!(
+        check("id = \\ (n : Nat) -> Nat = n; (id 3 : Nat)").as_nat(),
+        Some(3)
+    );
+    assert!(reject("(3 : Bool)").contains("expected type"));
+    reject("(3 : Nat : Nat)");
+    reject("\\ x : Nat -> Nat = x");
+    check("site = (@{} : .std.core.Sym); site");
+}
+
+#[test]
+fn pattern_annotations_check_constructor_field_types() {
+    assert_eq!(
+        check("^ Choice.One 3 { One (n : Nat) => n; Empty => 0; }").as_nat(),
+        Some(3)
+    );
+    assert_eq!(
+        check("Unique = #{ Only (n : Nat); }; Only (n : Nat) = Unique.Only 3; n").as_nat(),
+        Some(3)
+    );
+    check("^ Choice.One 3 { One (_ : Nat) => 0; Empty => 0; }");
+    assert_eq!(
+        check("key = .std.core.TextSym \"field\"; ^ Choice.One 3 { One (@{ key } : Nat) => @{ key }; Empty => 0; }").as_nat(),
+        Some(3)
+    );
+    assert_eq!(
+        check("Shadow = #{ Wrap (Nat : Nat); }; ^ Shadow.Wrap 3 { Wrap (Nat : Nat) => Nat; }")
+            .as_nat(),
+        Some(3)
+    );
+    reject("Pair = #{ Make (a : Nat) (b : Nat); }; ^ Pair.Make 1 2 { Make (a : b) b => a; }");
+    assert!(
+        reject("^ Choice.One 3 { One (n : Bool) => n; Empty => 0; }")
+            .contains("pattern binder annotation")
+    );
+    assert!(
+        reject("Unique = #{ Only (n : Nat); }; Only (n : Bool) = Unique.Only 3; n")
+            .contains("pattern binder annotation")
+    );
+    reject("^ Choice.One 3 { One(n) => n; Empty => 0; }");
+}
+
+#[test]
+fn record_selection_annotations_check_field_types() {
+    assert_eq!(
+        check("&{ value : Nat; } = &{ value = 3; }; value").as_nat(),
+        Some(3)
+    );
+    assert_eq!(
+        check("&{ value = n : Nat; } = &{ value = 3; }; n").as_nat(),
+        Some(3)
+    );
+    assert!(
+        reject("&{ value : Bool; } = &{ value = 3; }; value").contains("field binder annotation")
+    );
+}
+
+#[test]
+fn indexed_field_annotation_uses_constructor_refinement() {
+    let vector = r"Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #{
+        Nil : Vec A 0;
+        Cons : \ (k : Nat) -> A -> Vec A k -> Vec A (Nat.S k);
+    };
+    read = \ (n : Nat) (v : Vec Nat (Nat.S n)) -> Nat = ^ v {
+        Cons (k : Nat) (x : Nat) (tail : Vec Nat n) => x;
+    };
+    read 0 (Vec.Cons Nat 0 3 (Vec.Nil Nat))";
+    assert_eq!(check(vector).as_nat(), Some(3));
+}

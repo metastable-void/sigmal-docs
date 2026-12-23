@@ -472,6 +472,10 @@ impl<'a> Checker<'a> {
                 self.root(symbol, d).map_err(|err| err.at(&key.span))
             }
             Form::Number(text) => self.number(text, expected),
+            Form::Ascribe(value, annotation) => {
+                let ty = self.type_of(annotation, env, d)?.0;
+                self.named_term(value, env, Some(ty), d, binding)
+            }
             Form::Sort(level) => {
                 let n = self.term(level, env, Some(NAT), d)?.value;
                 let next = self.kernel.next(n)?;

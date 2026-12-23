@@ -9,8 +9,8 @@ atKey = \ (P : Sym -> $ { 0 }) (j : Sym) (k : Sym) (e : Eq Sym j k) (v : P j) ->
 find = \ (P : Sym -> $ { 0 }) (test : KeyTest) (k : Sym) (rows : List (Entry P)) -> Option (P k) =
     ^ rows {
         Nil => Option.None (P k);
-        Cons(row, tail) => ^ (test row.key k) {
-            Some(e) => Option.Some (P k) (atKey P row.key k e row.value);
+        Cons row tail => ^ (test row.key k) {
+            Some e => Option.Some (P k) (atKey P row.key k e row.value);
             None => find P test k tail;
         };
     };

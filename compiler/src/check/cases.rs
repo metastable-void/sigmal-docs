@@ -550,12 +550,14 @@ impl Checker<'_> {
         }
         let mut defined = BTreeSet::new();
         let pattern = plan.coverage.bind(
-            self.kernel,
+            self,
             index,
+            &arm.binders,
             &names,
             &mut scope,
             &mut defined,
             &arm.body,
+            plan.depth,
         )?;
         scope.trace_pattern(&arm.binders, names);
         Ok((scope, pattern))

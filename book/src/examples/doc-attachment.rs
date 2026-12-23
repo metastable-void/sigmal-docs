@@ -193,7 +193,7 @@ mod tests {
         area = \\ (s : Shape Nat) -> Nat = ^ s {
             ::: Arms take no documentation.
             Empty => 0;
-            Box(_, size) => { ::: The local result.
+            Box _ size => { ::: The local result.
                 r = size; r };
         };
         ::: Before a discard.
@@ -340,7 +340,7 @@ _ = 0; ::: value
     #[test]
     fn binding_or_selection() {
         let input = "::: destructure\n&{ ::: selector\nx = local; } = r;
-                     ::: wildcard\n&{ ... } = r; ::: ctor\nWrap(v) = r;
+                     ::: wildcard\n&{ ... } = r; ::: ctor\nWrap v = r;
                      ::: default\n_ (T) = v; ::: injected\n@{ k } = v;
                      &{ ::: field\nx = local; }";
         assert_eq!(

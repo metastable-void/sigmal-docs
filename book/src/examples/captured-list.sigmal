@@ -4,6 +4,6 @@ make = \ (A : $ { 0 }) -> $ { 0 } = {
 };
 copy = \ (A : $ { 0 }) (xs : make A) -> make A = ^ xs {
     Empty => (make A).Empty;
-    More(x, rest) => (make A).More x (copy A rest);
+    More x rest => (make A).More x (copy A rest);
 };
 copy

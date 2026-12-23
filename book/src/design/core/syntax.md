@@ -100,12 +100,22 @@ As an argument, bare `_` asks the checker to fill that position. `f x _` request
 
 ### Lexical defaults
 
-At a definition boundary, `_ (T) = value;` registers a default of any type `T` in the current scope. For example, with `inc : Nat -> Nat` in scope, `{ _ (Nat) = 3; inc _ }` calls `inc 3`. An explicit argument bypasses that lookup. [Lexical defaults](lexical-defaults.md)
+At a definition boundary, `_ T = value;` registers a default of any type `T` in the current scope. Parentheses group the type expression, so `_ (T) = value;` has the same meaning. For example, with `inc : Nat -> Nat` in scope, `{ _ Nat = 3; inc _ }` calls `inc 3`. An explicit argument bypasses that lookup. [Lexical defaults](lexical-defaults.md)
+
+`_ : T = value;` checks and discards a value of type `T`. The colon keeps this distinct from a default registration. Dropping it changes which form the checker reads.
 
 - <span id="resolving-argument-holes"></span>[Resolving argument holes](lexical-defaults.md#resolving-argument-holes) gives the order of inference, lookup, and literal fallback.
 - <span id="defaults-under-type-parameters"></span>[Defaults under type parameters](lexical-defaults.md#defaults-under-type-parameters) and <span id="when-a-match-arm-makes-defaults-ambiguous"></span>[defaults in a match arm](lexical-defaults.md#when-a-match-arm-makes-defaults-ambiguous) explain when registrations can share a type.
 - <span id="nested-calls-and-expected-types"></span>[Nested calls](lexical-defaults.md#nested-calls-and-expected-types) and <span id="inference-at-a-local-definition"></span>[local definitions](lexical-defaults.md#inference-at-a-local-definition) show how far an expected type reaches.
 - <span id="numeric-literal-fallback"></span><span id="whole-number-fallback"></span>[Numeric literal fallback](lexical-defaults.md#numeric-literal-fallback) determines the carrier of unconstrained numerals.
+
+### Typed phrases
+
+`e : T` checks the expression `e` against the type `T` and returns the value of `e`. Application binds more tightly than `->`, and `->` binds more tightly than `:`. Thus `f x : T` annotates the call, while `f (x : T)` annotates its argument. `x : A -> B` gives `x` the function type `A -> B`. A second colon at the same level is an error; group an annotation that itself occurs inside a type.
+
+The same typed phrase describes a name where a form expects a binder. `x : T = value;` annotates a definition, `\ (x : T) -> R = body` introduces a function parameter, and `Some (x : T) => body` annotates a constructor field binder. Parentheses group one phrase. They can be omitted when the next token already closes the type, as in a definition. They remain around function parameters and typed constructor field binders. A bare arrow binds no name; use the function binder form for a dependent product. [Grouping and annotations](function-expressions.md#checking-the-grouping-grammar)
+
+At the start of a block or compile unit, `x : T` starts a definition and therefore needs an initializer. To return an ascribed reference as the final expression, write `(x : T)`. The grouping marks it as an expression before the body decides whether another binding follows.
 
 ## Block expressions
 
@@ -152,7 +162,7 @@ An injected name must reduce to a concrete symbol in the scope where the name oc
 
 The same tokens inside the brace group can describe a literal or a selection. Suppose an outer `v` is 9 and ``r = &{ `}` = 7; };``. The block ``{ &{ `}` = v; } }`` returns a record whose only field holds 9. The block ``{ &{ `}` = v; } = r; v }`` binds a new local `v` and returns 7. The quoted name contributes no closing delimiter in either block.
 
-At the start of a definition, `_ ({ T = Nat; T }) = 3;` registers a default at the type returned by the inner block. The `=` after the closing `)` introduces the default’s initializer. Quoting the initial underscore changes the parse. The definition `` `_` = 3; `` binds an ordinary name, and `` `_` (Nat) = 3; `` parses as a constructor binding. It fails checking because the natural number has no constructor keyed by the text `_`. In a call, `f _ (T)` supplies a hole and a second argument. [Scope of the initializer](lexical-defaults.md#initializing-a-default-from-an-outer-scope)
+At the start of a definition, `_ ({ T = Nat; T }) = 3;` registers a default at the type returned by the inner block. The `=` after the closing `)` introduces the default’s initializer. Quoting the initial underscore changes the parse. The definition `` `_` = 3; `` binds an ordinary name, and `` `_` Nat = 3; `` parses as a constructor binding. It fails checking because the natural number has no constructor keyed by the text `_`. In a call, `f _ (T)` supplies a hole and a second argument. [Scope of the initializer](lexical-defaults.md#initializing-a-default-from-an-outer-scope)
 
 The [grouping grammar](function-expressions.md#checking-the-grouping-grammar) recognizes the wildcard as part of a definition. For example, `&{ ... } = .bundle; picked` opens the fields of `.bundle` before resolving `picked`. The three dots form one token. In `` &{ `...` = 7; } ``, the quoted name is an ordinary field key, so the expression constructs a one-field record. A standalone `&{ ... }` is incomplete. [Wildcard expansion](../compile-units.md#bringing-record-fields-into-scope)
 
@@ -199,7 +209,7 @@ asNat
 
 The `Bool` defined here is a local structural example. Standard `Bool` uses the [nominal declaration](kernel-inductives.md#standard-bool).
 
-Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some(x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. A shorthand with several fields uses the same parenthesized binders as a function. In `Pair = #{ Make(x : Nat)(y : Nat); };`, the full signature is `Make : \ (x : Nat) (y : Nat) -> Pair;`. An omitted result preserves the [header's binders](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter), even when a stored field has the same name. Indexed constructors can give their result index explicitly, as in `Vec`.
+Inside an inductive definition, the shorthand declaration `True;` gives the same nullary constructor as `True : Bool;` in this example. For a constructor with fields, `Some (x : A);` abbreviates `Some : \ (x : A) -> Option A;` in a definition of `Option A`. A shorthand with several fields uses the same parenthesized binders as a function. In `Pair = #{ Make (x : Nat) (y : Nat); };`, the full signature is `Make : \ (x : Nat) (y : Nat) -> Pair;`. An omitted result preserves the [header's binders](kernel-inductives.md#when-a-constructor-field-shadows-a-header-parameter), even when a stored field has the same name. Indexed constructors can give their result index explicitly, as in `Vec`.
 
 In an explicit signature, `K : (A -> B) -> D;` stores one function. `K : (A -> B -> D);` stores two fields, one of type `A` and one of type `B`.
 
@@ -286,24 +296,28 @@ A block or compile unit can bind selected fields of a structural or branded reco
 
 This expands to a fresh local `tmp = point;`, then `x = tmp.x;` and `n = tmp.value;`. Check the right-hand side once. Resolve all selector keys in the scope before the binding introduces any names. Emit the projected bindings in written order. A dependent field keeps its type as projected from that same record, even when the selection omits a field its type mentions. Use an explicit local name for a nontext key, as in `&{ @{ key } = n; } = table;`. Shorthand requires a text key with a binding spelling. Bare `_` as a local target binds nothing. The checker still resolves its key and requires the field to exist. It emits no projection for that entry, so the entry [copies, borrows, or moves nothing](../owned-fields.md#selecting-a-field-without-naming-it). A quoted underscore binds the ordinary name.
 
+A selector can check its projected type with the same colon used for other binders: `&{ x : Nat; value = n : Nat; } = point;`. The first form binds `x` under its field name; the second binds `value` as `n`. The annotation is checked after projection, in written order, so it can use earlier selected names. A mismatched annotation fails. Parentheses add no meaning when the semicolon or closing brace already ends the type.
+
 A selection contains at least one field. To open all immediate fields use the existing `&{ ... } = point;` form with the wildcard alone. An absent field or two bindings of the same local name fail checking. Selecting one field under two different names has the same copy, borrow, or move requirements as writing the two projections, even when a [computed key selects the same field](../owned-fields.md#selecting-the-same-field-twice). When the right-hand side names an existing place, the usage checker keeps that place as the origin of each projection. Selecting an independently owned field can leave its siblings available through the original binding. A whole-record obligation still requires a checked split. When the right-hand side produces an owner, the temporary keeps the unselected fields until they are transferred or cleaned up in the scope containing the binding. This applies even to a call that returns its input unchanged under an ownership transfer contract. [Opening records](../compile-units.md#bringing-record-fields-into-scope) · [Cleanup after destructuring](../owned-fields.md#cleanup-after-destructuring)
 
-An enum constructor can bind its fields when the ordinary coverage checker establishes that it is the only possible constructor. Give the constructor key and its field binders in parentheses. A nullary binding uses empty parentheses, as in `Only() = v;`. The spelling `Only = v;` remains an ordinary name definition. The constructor key is looked up in the scrutinee’s family just as in a match. The brand and the family parameters are already supplied.
+An enum constructor can bind its fields when the ordinary coverage checker establishes that it is the only possible constructor. Give the constructor key followed by one or more field binders, separated by whitespace. The spelling `Only = v;` remains an ordinary name definition; to eliminate a nullary constructor, use a match such as `^ v { Only => body; }`. The constructor key is looked up in the scrutinee’s family just as in a match. The brand and the family parameters are already supplied.
+
+To check a field binder against a written type, group it as `Only (field : T) = value;`. The checker compares `T` with that constructor field's type after specializing the constructor. The annotation sees the outer scope and earlier fields, so it cannot refer to `field` itself or a later binder. A mismatched annotation is an error. The group has the same meaning in a match arm, `Only (field : T) => body;`. An unannotated binder needs no parentheses.
 
 ```sigmal
 tailOf = \ (n : Nat) (xs : Vec Nat (S n)) -> Vec Nat n = {
-    Cons(_, _, rest) = xs;
+    Cons _ _ rest = xs;
     rest
 };
 ```
 
-The binding places the rest of this block inside a single match arm. Here its expansion is `^ xs { Cons(_, _, rest) => rest; }`. The first two slots leave the stored length and the head unnamed. If the length is `k`, the constructor gives `rest : Vec Nat k`. Matching `S k` with `S n` refines `k` to `n`, so `rest` checks at the declared result type. At length `S n` the `Nil` constructor is impossible. At unknown length the same binding fails coverage. Likewise `Found(n) = r;` cannot bind a general `Reply` that also admits `Missing`. Use a match with both arms in that case. An ordinary single-constructor struct allows `Wrap(row) = u;` to bind its structural payload when `u` has that branded struct type.
+The binding places the rest of this block inside a single match arm. Here its expansion is `^ xs { Cons _ _ rest => rest; }`. The first two slots leave the stored length and the head unnamed. If the length is `k`, the constructor gives `rest : Vec Nat k`. Matching `S k` with `S n` refines `k` to `n`, so `rest` checks at the declared result type. At length `S n` the `Nil` constructor is impossible. At unknown length the same binding fails coverage. Likewise `Found n = r;` cannot bind a general `Reply` that also admits `Missing`. Use a match with both arms in that case. An ordinary single-constructor struct allows `Wrap row = u;` to bind its structural payload when `u` has that branded struct type.
 
 Use the ordinary match’s branch refinements, ownership checks, and result-type rules. The selected arm must check at the given indices, its field count must agree, and every other constructor must be excluded by the existing coverage rules. Optimizing a known scrutinee to a constructor cannot discharge coverage by itself. A family with no constructors requires an empty match. No runtime failure case is generated for a binding. At a neutral scrutinee, its elaborated match can stay neutral. As in an ordinary match without a motive annotation, check the tail at a common result type in the enclosing scope. To give the branch a result type that varies with the scrutinee, write the match with its motive explicitly. Refinements and pattern-bound names stay inside the tail.
 
 At compile-unit level the tail comprises the remaining definitions and final expression, with the usual implicit unit result when the final expression is absent. The compile unit returns that value. Both bindings preserve the original source scope. A following definition cannot bind the same name again. A constructor binding between two lexical default registrations does not create an inner scope in which the second registration could shadow the first. [Binding constructor fields](matches.md#binding-constructor-fields) · [Coverage for indexed matches](type-system.md#coverage-for-indexed-matches)
 
-The [complete example](../../examples/destructuring-bindings.sigmal) opens a pair with `Wrap(fields) = pair;`, selects two fields, and passes them to indexed constructors. It returns 3, 7, and 0. `Reading Bool.True` admits only `On`, and `Reading Bool.False` admits only `Off`. The [checked coverage fixture](../../examples/DependentReductions.agda) exercises both eliminations. With the Boolean index left arbitrary, a reader with only the `On` arm fails coverage.
+The [complete example](../../examples/destructuring-bindings.sigmal) opens a pair with `Wrap fields = pair;`, selects two fields, and passes them to indexed constructors. It returns 3, 7, and 0. `Reading Bool.True` admits only `On`, and `Reading Bool.False` admits only `Off`. The [checked coverage fixture](../../examples/DependentReductions.agda) exercises both eliminations. With the Boolean index left arbitrary, a reader with only the `On` arm fails coverage.
 
 #### Returning a field whose type is stored in the same struct
 
@@ -313,7 +327,7 @@ Suppose a branded struct stores a small type and a value of that type. A selecti
 Package = &@{} { Carrier : $ { 0 }; item : Carrier; };
 carrier = \ (p : Package) -> $ { 0 } = p.Carrier;
 selected = \ (p : Package) -> carrier p = { &{ item = x; } = p; x };
-matched = \ (p : Package) -> carrier p = ^ p : carrier { Wrap(r) => r.item; };
+matched = \ (p : Package) -> carrier p = ^ p : carrier { Wrap r => r.item; };
 ```
 
 In `selected`, the temporary for the receiver is a transparent local definition. The type of `x` therefore converts to `p.Carrier`. In `matched`, the branch has a fresh payload `r`. The result family `carrier` gives that branch the expected type `carrier (Package.Wrap r)`, which reduces to `r.Carrier`. The caller receives a value of type `carrier p`.
@@ -321,12 +335,12 @@ In `selected`, the temporary for the receiver is a transparent local definition.
 A standalone constructor binding can also return the stored **type**. Here its tail has the common result type `$ { 0 }` in the enclosing scope.
 
 ```sigmal
-matchedCarrier = \ (p : Package) -> $ { 0 } = { Wrap(r) = p; r.Carrier };
+matchedCarrier = \ (p : Package) -> $ { 0 } = { Wrap r = p; r.Carrier };
 readAtMatched = \ (p : Package) -> matchedCarrier p =
-    ^ p : matchedCarrier { Wrap(r) => r.item; };
+    ^ p : matchedCarrier { Wrap r => r.item; };
 ```
 
-If `matched` instead uses the body `{ Wrap(r) = p; r.item }`, it fails. Its return annotation supplies the fixed result type `carrier p`. That would require `r.item : carrier p` for every payload `r` with the original `p` fixed. Inferring `r.Carrier` as the type of the whole block would leave `r` out of scope. The explicit motive in `matched` supplies the required connection. [Checking a match result](type-system.md#checking-a-match-result)
+If `matched` instead uses the body `{ Wrap r = p; r.item }`, it fails. Its return annotation supplies the fixed result type `carrier p`. That would require `r.item : carrier p` for every payload `r` with the original `p` fixed. Inferring `r.Carrier` as the type of the whole block would leave `r` out of scope. The explicit motive in `matched` supplies the required connection. [Checking a match result](type-system.md#checking-a-match-result)
 
 At `Package.Wrap r`, both carriers reduce to `r.Carrier`. For an unknown `p`, replacing the body of `readAtMatched` with `selected p` fails. Its expected type `matchedCarrier p` matches on the package. Its inferred type `carrier p` projects from the extracted payload. A caller can convert between them by matching on the package. [Passing a value between the two carriers](kernel-inductives.md#passing-a-value-between-projected-and-matched-carriers)
 
@@ -340,7 +354,7 @@ For a branded struct, an expected type or its public `Wrap` constructor determin
 
 The result contains standard `Bool.True` and two sevens. Replacing `asBool Copy.True` with `Copy.True` gives that field type `Copy`. At an expected type of standard `Bool` the replacement fails. A caller holding `Reply.Missing` can use the same match and get zero.
 
-A nominal record has one public constructor with the text key `Wrap`. For `Id = &@ Tag { value : Nat; };`, writing `Id.Wrap (&{ value = 7; })` constructs the same value as a literal checked at `Id`. On that value, both `^ x { Wrap(r) => r.value; }` and `x.value` reduce to 7. The pattern binds one structural record, even when that record has zero or several fields. [Core expansion and hand-written equivalent](kernel-inductives.md#the-same-wrapper-from-another-compile-unit)
+A nominal record has one public constructor with the text key `Wrap`. For `Id = &@ Tag { value : Nat; };`, writing `Id.Wrap (&{ value = 7; })` constructs the same value as a literal checked at `Id`. On that value, both `^ x { Wrap r => r.value; }` and `x.value` reduce to 7. The pattern binds one structural record, even when that record has zero or several fields. [Core expansion and hand-written equivalent](kernel-inductives.md#the-same-wrapper-from-another-compile-unit)
 
 A wildcard binds the payload’s named fields. The constructor itself adds no field. To require a particular identity, give the input its nominal type.
 
@@ -361,7 +375,7 @@ Dependent fields keep their types when opened. For `Package = &@{} { A : $ { 0 }
 For a nominal inductive, match using the constructor keys in the scrutinee's family. With `Box` as defined above, this unit returns `7`.
 
 ```sigmal
-unbox = \ (b : Box Nat) -> Nat = ^ b { Wrap(x) => x; };
+unbox = \ (b : Box Nat) -> Nat = ^ b { Wrap x => x; };
 unbox (Box.Wrap Nat 7)
 ```
 

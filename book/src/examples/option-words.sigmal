@@ -15,8 +15,8 @@ decodePair = \ (tag : U32) (payload : U32) -> U32 =
         True => ^ ltWord payload 256 {
             False => 257;
             True => ^ codec.decode (&{ tag = lowByte tag; payload = lowByte payload; }) {
-                Err(_) => 257;
-                Ok(value) => ^ value { None => 256; Some(b) => widen b; };
+                Err _ => 257;
+                Ok value => ^ value { None => 256; Some b => widen b; };
             };
         };
     };

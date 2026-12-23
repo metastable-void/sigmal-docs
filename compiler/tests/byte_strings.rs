@@ -55,7 +55,7 @@ fn compact_and_constructed_strings_agree_across_units() {
     );
     assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(42));
     for (expression, answer) in [
-        (r"Wrap(r) = .literal; bytes.length (ByteString.Wrap r)", 2),
+        (r"Wrap r = .literal; bytes.length (ByteString.Wrap r)", 2),
         (
             r"&{ octets; } = .built; .std.core.list.length (Fin 256) octets",
             2,
@@ -207,7 +207,7 @@ fn each_position_agrees_with_the_partially_applied_lookup() {
         let src = format!(
             r"{vector}
             first = Fin.First 3;
-            i = ^ .std.core.checkIndex 4 {i} {{ Ok(j) => j; Err(_) => first; }};
+            i = ^ .std.core.checkIndex 4 {i} {{ Ok j => j; Err _ => first; }};
             p : Eq (lookup U8 _ xs i) (read i) = Eq.Refl (read i);
             lookup U8 _ xs i"
         );
@@ -215,7 +215,7 @@ fn each_position_agrees_with_the_partially_applied_lookup() {
     }
     let mixed = format!(
         r"{vector}
-        i = ^ .std.core.checkIndex 3 1 {{ Ok(j) => j; Err(_) => Fin.First 2; }};
+        i = ^ .std.core.checkIndex 3 1 {{ Ok j => j; Err _ => Fin.First 2; }};
         lookup U8 _ xs (Fin.Next 3 i)"
     );
     assert_eq!(c.check(mixed.as_bytes()).unwrap().as_u8(), Some(255));
@@ -238,7 +238,7 @@ fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
     let src = format!(
         r#"{PRE} tail = bytes.toVec b"{}*";
         read = \ (b : U8) -> Fin 4096 -> U8 = lookup U8 _ (Vec.Cons U8 4095 b tail);
-        i = ^ .std.core.checkIndex 4096 4095 {{ Ok(j) => j; Err(_) => Fin.First 4095; }};
+        i = ^ .std.core.checkIndex 4096 4095 {{ Ok j => j; Err _ => Fin.First 4095; }};
         read 17 i"#,
         "a".repeat(4094)
     );
@@ -247,7 +247,7 @@ fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
         r#"{PRE} tail = bytes.toVec b"{}*";
         read = \ (x : U8) (y : U8) -> Fin 4096 -> U8 =
             lookup U8 _ (Vec.Cons U8 4095 x (Vec.Cons U8 4094 y tail));
-        i = ^ .std.core.checkIndex 4096 4095 {{ Ok(j) => j; Err(_) => Fin.First 4095; }};
+        i = ^ .std.core.checkIndex 4096 4095 {{ Ok j => j; Err _ => Fin.First 4095; }};
         read 17 18 i"#,
         "a".repeat(4093)
     );
@@ -263,7 +263,7 @@ fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
         raise = \ (i : Fin 1) (n : Nat) -> Fin (Nat.S n) =
             ^ n : (\ (m : Nat) -> $ {{ 0 }} = Fin (Nat.S m)) {{
                 Zero => i;
-                S(k) => Fin.Next (Nat.S k) (raise i k);
+                S k => Fin.Next (Nat.S k) (raise i k);
             }};
         read = \ (j : Fin 1) -> U8 = lookup U8 _ xs (raise j 4095);
         read (Fin.First 0)"#,
@@ -276,16 +276,16 @@ fn a_known_prefix_can_end_at_an_open_position_or_start_with_an_open_byte() {
 fn a_reader_can_skip_past_a_known_prefix_into_a_parameter() {
     let grow = r"
         S = Nat.S;
-        length = \ (n : Nat) -> Nat = ^ n { Zero => 2; S(k) => S (length k); };
+        length = \ (n : Nat) -> Nat = ^ n { Zero => 2; S k => S (length k); };
         grow = \ (ys : Vec U8 2) (n : Nat) -> Vec U8 (length n) =
             ^ n : (\ (k : Nat) -> $ { 0 } = Vec U8 (length k)) {
                 Zero => ys;
-                S(k) => Vec.Cons U8 (length k) 0 (grow ys k);
+                S k => Vec.Cons U8 (length k) 0 (grow ys k);
             };
         raise = \ (i : Fin 2) (n : Nat) -> Fin (length n) =
             ^ n : (\ (m : Nat) -> $ { 0 } = Fin (length m)) {
                 Zero => i;
-                S(k) => Fin.Next (length k) (raise i k);
+                S k => Fin.Next (length k) (raise i k);
             };
     ";
     for (body, bound, answer) in [
@@ -332,7 +332,7 @@ fn a_long_literal_uses_the_existing_budget() {
     assert_eq!(c.check(second.as_bytes()).unwrap().as_u8(), Some(254));
     let last = src.replace(
         "lookup U8 _ xs (Fin.First 4095)",
-        "read = lookup; i = ^ .std.core.checkIndex 4096 4095 { Ok(j) => j; Err(_) => Fin.First 4095; }; read U8 _ xs i",
+        "read = lookup; i = ^ .std.core.checkIndex 4096 4095 { Ok j => j; Err _ => Fin.First 4095; }; read U8 _ xs i",
     );
     assert_eq!(c.check(last.as_bytes()).unwrap().as_u8(), Some(0));
     for reader in [
@@ -395,9 +395,12 @@ fn a_missing_arm_needs_a_real_byte_difference() {
         reject(&c, &src.replace(&format!("b\"{b}\""), &format!("b\"{a}\"")));
     }
     reject(&c, &TAG.replace(r#"b"""#, r#"b"\x00""#));
-    let binding = TAG.replace("^ x { Nul => 42; }", "{ Nul() = x; 42 }");
+    let binding = TAG.replace(
+        "^ x { Nul => 42; }",
+        "^ x { Nul => { answer = 42; answer }; }",
+    );
     assert_eq!(c.check(binding.as_bytes()).unwrap().as_nat(), Some(42));
-    reject(&c, &binding.replace("Nul() = x", "Blank() = x"));
+    reject(&c, &binding.replace("Nul =>", "Blank =>"));
 }
 
 #[test]
@@ -407,7 +410,7 @@ fn a_digit_built_on_an_open_fin_zero_remains_unknown() {
 
 shift = \ (n : Nat) -> Fin 0 -> Fin n = ^ n {
     Zero => \ (i : Fin 0) -> Fin 0 = i;
-    S(k) => \ (i : Fin 0) -> Fin (Nat.S k) = Fin.Next k (shift k i);
+    S k => \ (i : Fin 0) -> Fin (Nat.S k) = Fin.Next k (shift k i);
 };
 \ (i : Fin 0) -> Nat = {
     O = Fin 256;

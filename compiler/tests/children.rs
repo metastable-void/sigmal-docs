@@ -43,11 +43,11 @@ fn two_projections_at_the_same_child_index_share_their_result() {
         };
         repeat = \ (x : U32) (i : N) -> T i = ^ i {
             Zero => T.Leaf x;
-            S(k) => { c = repeat x k; T.Pair k (&{ left = c; right = c; }) };
+            S k => { c = repeat x k; T.Pair k (&{ left = c; right = c; }) };
         };
         total = \ (i : N) (t : T i) -> U32 = ^ t {
-            Leaf(x) => x;
-            Pair(k, p) => wrapAdd (total k p.left) (total k p.right);
+            Leaf x => x;
+            Pair k p => wrapAdd (total k p.left) (total k p.right);
         };
         \ (x : U32) -> U32 = total 30 (repeat x 30)";
     assert_eq!(
@@ -64,7 +64,7 @@ fn sharing_an_action_still_runs_every_requested_call() {
         Ports = \ (R : $ { 0 }) -> $ { 0 } = &{ take : (U32 -> R) -> R; };
         walk = \ (R : $ { 0 }) (io : Ports R) (t : Tree) -> (U32 -> R) -> R = ^ t {
             Tip => io.take;
-            Pair(a, b) => \ (done : U32 -> R) -> R =
+            Pair a b => \ (done : U32 -> R) -> R =
                 walk R io a \ (_ : U32) -> R = walk R io b done;
         };
         pair = Tree.Pair Tree.Tip Tree.Tip;
@@ -80,13 +80,13 @@ fn sharing_an_action_still_runs_every_requested_call() {
 #[test]
 fn an_unused_answer_between_live_ones_keeps_its_place() {
     let src = r"N = .std.core.Nat;
-        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S(k) => count k (N.S m); };
+        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S k => count k (N.S m); };
         T = #{ Tip(n : N); Fork(a : T)(f : N -> T)(b : T)(p : &{ t : T; }); };
         read = \ (t : T) -> N -> N = ^ t {
-            Tip(n) => \ (x : N) -> N = count n 0;
-            Fork(a, f, b, p) => \ (x : N) -> N = ^ x {
+            Tip n => \ (x : N) -> N = count n 0;
+            Fork a f b p => \ (x : N) -> N = ^ x {
                 Zero => read a x;
-                S(i) => read b i;
+                S i => read b i;
             };
         };
         huge = T.Tip 0x1_0000_0000_0000_0000;
@@ -126,17 +126,17 @@ fn a_branch_reads_only_the_needed_recursive_field() {
 #[test]
 fn function_arguments_follow_selected_leaves_through_nested_records() {
     let src = r"N = .std.core.Nat;
-        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S(k) => count k (N.S m); };
+        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S k => count k (N.S m); };
         T = #{ Tip(n : N); Join(f : N -> &{ a : T; b : N -> &{ fail : T; ok : T; }; }); };
         read = \ (t : T) -> N = ^ t {
-            Tip(n) => count n 0;
-            Join(f) => read ((f 1).b 7).ok;
+            Tip n => count n 0;
+            Join f => read ((f 1).b 7).ok;
         };
         big = T.Tip 0x1_0000_0000_0000_0000;
         get = \ (i : N) -> &{ a : T; b : N -> &{ fail : T; ok : T; }; } = &{
             a = big;
             b = \ (j : N) -> &{ fail : T; ok : T; } =
-                &{ fail = big; ok = ^ i { Zero => big; S(_) => T.Tip j; }; };
+                &{ fail = big; ok = ^ i { Zero => big; S _ => T.Tip j; }; };
         };
         read (T.Join get)";
     assert_eq!(check(src).as_nat(), Some(7));
@@ -157,14 +157,14 @@ fn a_reused_arm_takes_the_current_child_at_each_index() {
             Leaf : \ (i : N) -> N -> T i;
             Fork : \ (k : N) -> &{ left : T k; right : T (N.S k); } -> T (N.S k);
         };
-        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S(k) => count k (N.S m); };
+        count = \ (n : N) (m : N) -> N = ^ n { Zero => m; S k => count k (N.S m); };
         make = \ (i : N) -> T i = ^ i {
             Zero => T.Leaf 0 7;
-            S(k) => T.Fork k (&{ left = make k; right = T.Leaf (N.S k) 0x1_0000_0000_0000_0000; });
+            S k => T.Fork k (&{ left = make k; right = T.Leaf (N.S k) 0x1_0000_0000_0000_0000; });
         };
         read = \ (i : N) (t : T i) -> N = ^ t {
-            Leaf(_, n) => count n 0;
-            Fork(k, p) => N.S (read k p.left);
+            Leaf _ n => count n 0;
+            Fork k p => N.S (read k p.left);
         };
         read 512 (make 512)";
     assert_eq!(check(src).as_nat(), Some(519));
@@ -182,11 +182,11 @@ fn nested_children_keep_their_positions_through_a_long_fold() {
     };
     grow = \ (n : N) -> T n = ^ n {
         Zero => T.Tip 0 42;
-        S(k) => T.Fork k (&{ left = grow k; right = \ (x : U32) -> T k = T.Tip k x; });
+        S k => T.Fork k (&{ left = grow k; right = \ (x : U32) -> T k = T.Tip k x; });
     };
     score = \ (n : N) (t : T n) -> U32 = ^ t {
-        Tip(_, m) => m;
-        Fork(k, f) => wrapAdd (wrapMul (score k f.left) 3) (score k (f.right 7));
+        Tip _ m => m;
+        Fork k f => wrapAdd (wrapMul (score k f.left) 3) (score k (f.right 7));
     };
     score 512 (grow 512)";
     let expected = (0..512).fold(42u32, |a, _| a.wrapping_mul(3).wrapping_add(7));
@@ -240,11 +240,11 @@ fn applications_and_projections_alternate_and_keep_every_selector() {
     let src = r"N = .std.core.Nat;
         T = #{ End(n : N); More(g : N -> &{ take : N -> T; }); };
         read = \ (t : T) -> N = ^ t {
-            End(n) => n;
-            More(g) => read ((g 3).take 4);
+            End n => n;
+            More g => read ((g 3).take 4);
         };
         select = \ (a : N) -> &{ take : N -> T; } =
-            &{ take = \ (b : N) -> T = ^ a { Zero => T.End 0; S(_) => T.End b; }; };
+            &{ take = \ (b : N) -> T = ^ a { Zero => T.End 0; S _ => T.End b; }; };
         read (T.More select)";
     assert_eq!(check(src).as_nat(), Some(4));
     assert_eq!(check(&src.replace("g 3", "g 0")).as_nat(), Some(0));
@@ -275,7 +275,7 @@ fn a_payload_and_a_recursive_field_share_one_answer_slot() {
         };
         read = \ (t : T N) -> N = ^ t {
             End => 1;
-            More(f) => read f.child;
+            More f => read f.child;
         };
         read (T.More N (&{ payload = 4; child = T.End N; }))";
     assert_eq!(check(src).as_nat(), Some(1));
@@ -286,8 +286,8 @@ fn a_payload_and_a_recursive_field_share_one_answer_slot() {
 fn a_function_can_rebuild_both_children_at_their_own_indices() {
     let copy = r"Frame = &{ index : Nat; left : Tree index; right : Tree (S index); };
         copy = \ (i : Nat) (t : Tree i) -> Tree i = ^ t {
-            Tip(n) => Tree.Tip n;
-            Fork(f) => Tree.Fork (\ (x : Nat) -> Frame = {
+            Tip n => Tree.Tip n;
+            Fork f => Tree.Fork (\ (x : Nat) -> Frame = {
                 r = f x;
                 &{ index = r.index; left = copy _ r.left; right = copy _ r.right; }
             });
@@ -305,7 +305,7 @@ fn projecting_a_recursive_result_continues_beyond_the_answer_path() {
     let stats = r"Stats = &{ leaves : Nat; };
 stats = \ (t : PairTree) -> Stats = ^ t {
     End => &{ leaves = 1; };
-    Branch(f) => &{
+    Branch f => &{
         leaves = add (stats f.left.child).leaves (stats f.right.child).leaves;
     };
 };

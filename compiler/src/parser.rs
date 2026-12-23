@@ -5,7 +5,7 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Arm, Binding, Expr, Form, Identity, Key, Origin, Site, Target},
+    syntax::{Arm, Binding, Expr, Form, Identity, Key, Origin, PatternBinder, Site, Target},
 };
 
 const MAX_DEPTH: usize = 64;
@@ -104,12 +104,14 @@ impl Parsed {
 struct Context {
     lambda_body: bool,
     match_header: bool,
+    ascription: bool,
 }
 
 impl Context {
     const EXPRESSION: Self = Self {
         lambda_body: true,
         match_header: false,
+        ascription: true,
     };
     const MATCH_HEADER: Self = Self {
         match_header: true,
@@ -119,6 +121,13 @@ impl Context {
     fn annotation(self) -> Self {
         Self {
             lambda_body: false,
+            ..self
+        }
+    }
+
+    fn without_ascription(self) -> Self {
+        Self {
+            ascription: false,
             ..self
         }
     }
@@ -157,6 +166,27 @@ impl Parser {
 
     fn at(&self, text: &str) -> bool {
         self.punct_at(self.next, text)
+    }
+
+    fn binder_end(&self, index: usize) -> Option<usize> {
+        let inside = index + 1;
+        let name_end = if self.punct_at(inside, "@") && self.punct_at(inside + 1, "{") {
+            self.closers[inside + 1] + 1
+        } else {
+            inside + 1
+        };
+        if self.punct_at(index, "(")
+            && (self.punct_at(inside, "_") || self.tokens.get(inside).is_some_and(is_name))
+            && self.punct_at(name_end, ":")
+        {
+            Some(self.closers[index] + 1)
+        } else if self.punct_at(index, "@") && self.punct_at(index + 1, "{") {
+            Some(self.closers[index + 1] + 1)
+        } else if self.punct_at(index, "_") || self.tokens.get(index).is_some_and(is_name) {
+            Some(index + 1)
+        } else {
+            None
+        }
     }
 
     fn eat(&mut self, text: &str) -> bool {
@@ -236,6 +266,24 @@ impl Parser {
         }
     }
 
+    fn item_has_semicolon(&self) -> bool {
+        let mut index = self.next + 1;
+        while let Some(token) = self.tokens.get(index) {
+            if is_punct(token, ";") {
+                return true;
+            }
+            if is_punct(token, "}") || token.kind == Kind::Eof {
+                return false;
+            }
+            if is_punct(token, "(") || is_punct(token, "{") {
+                index = self.closers[index] + 1;
+            } else {
+                index += 1;
+            }
+        }
+        false
+    }
+
     fn body(&mut self, start: usize, end: End) -> Result<Parsed, Diagnostic> {
         let mut bindings = Vec::new();
         let mut depth = 0;
@@ -247,23 +295,26 @@ impl Parser {
             } else {
                 self.next + 1
             };
+            let mut after_binders = after_key;
+            while let Some(end) = self.binder_end(after_binders) {
+                after_binders = end;
+            }
             let (binding, binding_depth) =
                 if self.brace_form("&") && self.punct_at(self.closers[self.next + 1] + 1, "=") {
                     self.open_binding()?
-                } else if self.at("_") && self.punct_at(self.next + 1, "=")
+                } else if self.at("_")
+                    && (self.punct_at(self.next + 1, ":") || self.punct_at(self.next + 1, "="))
                     || is_name(self.token())
                         && (self.punct_at(after_key, ":") || self.punct_at(after_key, "="))
                 {
                     self.definition()?
-                } else if (self.at("_") || is_name(self.token()))
-                    && self.punct_at(after_key, "(")
-                    && self.punct_at(self.closers[after_key] + 1, "=")
+                } else if self.at("_") && self.item_has_semicolon() {
+                    self.registration()?
+                } else if (is_name(self.token()) || self.brace_form("@"))
+                    && after_binders > after_key
+                    && self.punct_at(after_binders, "=")
                 {
-                    if self.at("_") {
-                        self.registration()?
-                    } else {
-                        self.constructor_binding()?
-                    }
+                    self.constructor_binding()?
                 } else {
                     let expression = self.expression(Context::EXPRESSION)?;
                     depth = depth.max(expression.depth);
@@ -323,9 +374,8 @@ impl Parser {
 
     fn registration(&mut self) -> Result<(Binding, usize), Diagnostic> {
         let span = self.token().span.clone();
-        self.next += 2;
-        let ty = self.expression(Context::EXPRESSION)?;
-        self.require(")", "expected ')' after default type")?;
+        self.next += 1;
+        let ty = self.expression(Context::EXPRESSION.annotation())?;
         self.require("=", "expected '=' in default registration")?;
         let value = self.expression(Context::EXPRESSION)?;
         self.require(";", "expected ';' after default")?;
@@ -354,7 +404,14 @@ impl Parser {
                 } else {
                     Target::Same
                 };
-                selectors.push((key, target));
+                let annotation = if self.eat(":") {
+                    let ty = self.expression(Context::EXPRESSION)?;
+                    depth = depth.max(ty.depth);
+                    Some(ty.expr)
+                } else {
+                    None
+                };
+                selectors.push((key, target, annotation));
                 if !self.eat(";") || self.at("}") {
                     break;
                 }
@@ -370,7 +427,7 @@ impl Parser {
 
     fn constructor_binding(&mut self) -> Result<(Binding, usize), Diagnostic> {
         let (key, mut depth) = self.lookup_key()?;
-        let binders = self.pattern_binders(true, &mut depth)?;
+        let binders = self.pattern_binders(&mut depth)?;
         self.require("=", "expected '=' after constructor binding pattern")?;
         let value = self.expression(Context::EXPRESSION)?;
         self.require(";", "expected ';' after constructor binding")?;
@@ -402,10 +459,16 @@ impl Parser {
             return Self::apply(left, self.abstraction(context)?);
         }
         if self.eat("->") {
-            let right = self.expression(context)?;
+            let right = self.expression(context.without_ascription())?;
             let span = left.expr.span.start..right.expr.span.end;
             let depth = left.depth.max(right.depth);
-            return Parsed::new(span, Form::Pi(None, left.share(), right.share()), depth);
+            left = Parsed::new(span, Form::Pi(None, left.share(), right.share()), depth)?;
+        }
+        if context.ascription && !context.match_header && self.eat(":") {
+            let ty = self.expression(context.without_ascription())?;
+            let span = left.expr.span.start..ty.expr.span.end;
+            let depth = left.depth.max(ty.depth);
+            left = Parsed::new(span, Form::Ascribe(left.share(), ty.share()), depth)?;
         }
         Ok(left)
     }
@@ -719,26 +782,25 @@ impl Parser {
         Ok(signature)
     }
 
-    fn pattern_binders(
-        &mut self,
-        allow_empty: bool,
-        depth: &mut usize,
-    ) -> Result<Vec<Option<Key>>, Diagnostic> {
-        self.require("(", "expected '(' before constructor pattern binders")?;
+    fn pattern_binders(&mut self, depth: &mut usize) -> Result<Vec<PatternBinder>, Diagnostic> {
         let mut binders = Vec::new();
-        if allow_empty && self.eat(")") {
-            return Ok(binders);
-        }
-        loop {
+        while self.binder_end(self.next).is_some() {
             if binders.len() == MAX_DEPTH - 1 {
                 return Err(depth_error(self.token().span.clone()));
             }
-            binders.push(self.binder_name(depth)?);
-            if !self.eat(",") {
-                break;
-            }
+            let grouped = self.eat("(");
+            let name = self.binder_name(depth)?;
+            let annotation = if grouped {
+                self.require(":", "expected ':' in typed pattern binder")?;
+                let ty = self.expression(Context::EXPRESSION)?;
+                *depth = (*depth).max(ty.depth);
+                self.require(")", "expected ')' after typed pattern binder")?;
+                Some(ty.expr)
+            } else {
+                None
+            };
+            binders.push(PatternBinder { name, annotation });
         }
-        self.require(")", "expected ')' after constructor pattern binders")?;
         Ok(binders)
     }
 
@@ -757,11 +819,7 @@ impl Parser {
         while !self.eat("}") {
             let (key, key_depth) = self.lookup_key()?;
             depth = depth.max(key_depth);
-            let binders = if self.at("(") {
-                self.pattern_binders(false, &mut depth)?
-            } else {
-                Vec::new()
-            };
+            let binders = self.pattern_binders(&mut depth)?;
             self.require("=>", "expected '=>' after match pattern")?;
             let result = self.expression(Context::EXPRESSION)?;
             self.require(";", "expected ';' after match arm")?;
@@ -864,7 +922,7 @@ mod tests {
         assert_eq!(
             selectors
                 .iter()
-                .map(|(key, name)| (
+                .map(|(key, name, _)| (
                     spelling(key),
                     match name {
                         Target::Named(n) => Some(spelling(n)),
@@ -968,7 +1026,7 @@ mod tests {
 
     #[test]
     fn match_motives_and_pattern_binders() {
-        let tree = parse("^ ^ a : ^ m { K => P; } { A => x; } : Q { B(_, `_`, y) => y; }").unwrap();
+        let tree = parse("^ ^ a : ^ m { K => P; } { A => x; } : Q { B _ `_` y => y; }").unwrap();
         let Form::Match(scrutinee, Some(motive), arms) = tree.kind else {
             panic!("{tree:?}");
         };
@@ -980,7 +1038,7 @@ mod tests {
             arms[0]
                 .binders
                 .iter()
-                .map(|k| k.as_ref().map(spelling))
+                .map(|k| k.name.as_ref().map(spelling))
                 .collect::<Vec<_>>(),
             [None, Some("_"), Some("y")]
         );
@@ -988,22 +1046,27 @@ mod tests {
 
     #[test]
     fn standalone_constructor_bindings() {
-        let tree = parse("Only() = x; `_`(_, y) = f z; y").unwrap();
+        let tree = parse("Only = x; `_` _ y = f z; y").unwrap();
         let Form::Block(bindings, Some(_)) = tree.kind else {
             panic!("{tree:?}");
         };
         let [
-            Binding::Destructure(a, no_binders, _),
+            Binding::Define(Some(a), _, _),
             Binding::Destructure(b, binders, _),
         ] = bindings.as_slice()
         else {
             panic!("{bindings:?}");
         };
         assert_eq!(spelling(a), "Only");
-        assert!(no_binders.is_empty());
         assert_eq!(spelling(b), "_");
-        assert!(matches!(binders.as_slice(), [None, Some(name)] if spelling(name) == "y"));
+        assert!(binders[0].name.is_none());
+        assert_eq!(spelling(binders[1].name.as_ref().unwrap()), "y");
         assert!(matches!(parse("Ctor(x)").unwrap().kind, Form::Apply(_, _)));
+        assert!(parse("^ n { Zero => 0; S x => x; }").is_ok());
+        assert!(parse("Wrap\nrow = value; row").is_ok());
+        assert!(parse("Pack T @{ key } = value; T").is_ok());
+        assert!(parse("^ n { S(x) => x; }").is_err());
+        assert!(parse("Wrap(row) = value; row").is_err());
     }
 
     #[test]
@@ -1038,7 +1101,7 @@ mod tests {
 
     #[test]
     fn default_discard_and_constructor_bindings_are_distinct() {
-        let source = "_ = f _; _ ({ A = Nat; A }) = 7; `_` (x) = y; f _ (T)";
+        let source = "_ = f _; _ Nat = 3; _ ({ A = Nat; A }) = 7; `_` x = y; f _ (T)";
         let Form::Block(bindings, Some(result)) = parse(source).unwrap().kind else {
             panic!()
         };
@@ -1047,6 +1110,7 @@ mod tests {
             [
                 Binding::Define(None, None, _),
                 Binding::Register(_, _, _),
+                Binding::Register(_, _, _),
                 Binding::Destructure(_, _, _)
             ]
         ));
@@ -1054,6 +1118,8 @@ mod tests {
             panic!()
         };
         assert!(matches!(&f.kind, Form::Apply(_, x) if matches!(x.kind, Form::Hole)));
+        assert!(parse("_ ^ b { True => Nat; False => Nat; } = 7; _").is_ok());
+        assert!(parse("_ \\ (x : T) -> T = x").is_ok());
     }
 
     #[test]
@@ -1064,11 +1130,9 @@ mod tests {
             "&{ x : A; y = 0 }",
             "&{ ... }",
             "x.",
-            "(x : A) -> A",
             "\\ -> A",
             "_ () = a;",
             "_ (A) = a",
-            "_ (A, B) = a;",
             "Ctor(x,) = y;",
             "&{} = r;",
             "f r.@{}",
@@ -1078,6 +1142,9 @@ mod tests {
         assert!(parse("f r.@ { k }").is_ok());
         assert!(parse("f r.@ ({ k })").is_ok());
         assert!(parse("f `=`").is_ok());
+        assert!(parse("_ (A, B) = a;").is_ok());
+        assert!(parse("(x : A -> B)").is_ok());
+        assert!(parse("(x : A : B)").is_err());
     }
 
     #[test]
@@ -1089,7 +1156,7 @@ mod tests {
             "A -> ".repeat(MAX_DEPTH) + "A",
             "(".repeat(MAX_DEPTH + 1) + "x" + &")".repeat(MAX_DEPTH + 1),
             String::from("#{ Big") + &"(x : A)".repeat(MAX_DEPTH) + "; }",
-            String::from("^ s { Big(") + &"x, ".repeat(MAX_DEPTH) + "x) => x; }",
+            String::from("^ s { Big") + &" x".repeat(MAX_DEPTH) + " => x; }",
         ] {
             assert!(parse(&source).is_err(), "{source}");
         }

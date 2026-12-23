@@ -43,7 +43,7 @@ fn explicit_inferred_and_partial_type_arguments_keep_the_same_grants() {
         "send = pass H; _ = tag (lend _ h); send h",
         "send = pass H; moved = send h; send moved",
         "_ (H) = h; pass H _",
-        "f = ^ 0 { Zero => pass H; S(_) => .handles.pass; }; f h",
+        "f = ^ 0 { Zero => pass H; S _ => .handles.pass; }; f h",
     ] {
         check(body).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
@@ -57,7 +57,7 @@ fn explicit_inferred_and_partial_type_arguments_keep_the_same_grants() {
         ("_ = pass (.machine.U32) 7; h", "ownership"),
         ("_ = pass _ (&{ left = h; }); h", "ownership"),
         (
-            "f = ^ 0 { Zero => pass H; S(_) => lend H; }; f h",
+            "f = ^ 0 { Zero => pass H; S _ => lend H; }; f h",
             "incompatible",
         ),
     ] {
@@ -123,8 +123,8 @@ fn a_static_handle_can_be_mentioned_after_it_moves_but_cannot_be_read() {
         "x.number",
         "{ _ = pass x; 7 }",
         r"{ read = \ (_ : W) -> W = tag x; read 0 }",
-        "^ x { Wrap(_) => 7; }",
-        "^ 0 { Zero => 7; S(_) => tag x; }",
+        "^ x { Wrap _ => 7; }",
+        "^ 0 { Zero => 7; S _ => tag x; }",
     ] {
         let bad = header.replace("W = 7;", &format!("W = {expr};"));
         let err = c.check(bad.as_bytes()).expect_err("static read");
@@ -181,7 +181,7 @@ fn a_recursive_call_does_not_capture_a_static_argument() {
         T = W -> Nat -> W;
         spin = \ (x : W) (n : Nat) -> W = ^ n {
             Zero => 7;
-            S(m) => spin x m;
+            S m => spin x m;
         };
         done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
         _ (Contract 0 T spin) = Contract.Publish 0 T spin

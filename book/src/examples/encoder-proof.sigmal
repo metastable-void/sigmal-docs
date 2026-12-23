@@ -5,7 +5,7 @@ Octets = List Octet;
 cons = List.Cons Octet;
 expected = \ (s : CString) -> Octets = ^ s {
     End => cons (Fin.First 255) (List.Nil Octet);
-    More(i, tail) => cons (Fin.Next 255 i) (expected tail);
+    More i tail => cons (Fin.Next 255 i) (expected tail);
 };
 prepend = \ (i : Fin 255) (x : Octets) (y : Octets) (p : Eq Octets x y) ->
     Eq Octets (cons (Fin.Next 255 i) x) (cons (Fin.Next 255 i) y) = {
@@ -17,7 +17,7 @@ prepend = \ (i : Fin 255) (x : Octets) (y : Octets) (p : Eq Octets x y) ->
 encode = .wire.encode;
 exact = \ (s : CString) -> Eq Octets (encode s).octets (expected s) = ^ s {
     End => Eq.Refl Octets (expected CString.End);
-    More(i, tail) => prepend i (encode tail).octets (expected tail) (exact tail);
+    More i tail => prepend i (encode tail).octets (expected tail) (exact tail);
 };
 result : .contract = &{ encode = encode; exact = exact; };
 result

@@ -66,10 +66,10 @@ fn a_specialized_fold_can_agree_with_a_plain_match_in_either_order() {
     let definitions = r"N = #{ Z; S(k : N); };
         B = #{ Yes; No; };
         Eq = \ (x : N -> N) (y : N -> N) -> $ { 0 } = #{ Refl : Eq x x; };
-        pred = \ (n : N) -> N = ^ n { Z => N.Z; S(k) => k; };
+        pred = \ (n : N) -> N = ^ n { Z => N.Z; S k => k; };
         choose = \ (b : B) (n : N) -> N = ^ n {
             Z => N.Z;
-            S(k) => ^ b { Yes => choose b k; No => k; };
+            S k => ^ b { Yes => choose b k; No => k; };
         };";
     for endpoints in ["pred (choose B.No)", "(choose B.No) pred"] {
         let source = format!("{definitions} p : Eq {endpoints} = Eq.Refl pred; p");
@@ -189,17 +189,17 @@ fn a_local_header_can_capture_its_universe_without_storing_a_field() {
 fn stored_fields_are_bound_in_order_after_uniform_parameters() {
     let src = r"N = .std.core.Nat;
         Pair = \ (A : $ { 0 }) -> $ { 0 } = #{ Make(left : A)(right : A); };
-        right = \ (p : Pair N) -> N = ^ p { Make(_, y) => y; };
+        right = \ (p : Pair N) -> N = ^ p { Make _ y => y; };
         p = (Pair N).Make 1 2;";
     assert_eq!(check(&format!("{src} right p")).as_nat(), Some(2));
-    assert_eq!(check(&format!("{src} Make(x, _) = p; x")).as_nat(), Some(1));
-    rejects(&format!("{src} Make(x, x) = p; x"));
-    rejects(&format!("{src} Make(x) = p; x"));
-    rejects(&format!("{src} Make(x, _) = p; x = 7; x"));
-    rejects(&format!("{src} ^ p {{ Make(_, x, y) => x; }}"));
-    rejects(&format!("{src} ^ p {{ Make(x, x) => x; }}"));
-    rejects("D = #{ Yes; No; }; Yes() = D.Yes; 0");
-    check("unit() = {}; 42");
+    assert_eq!(check(&format!("{src} Make x _ = p; x")).as_nat(), Some(1));
+    rejects(&format!("{src} Make x x = p; x"));
+    rejects(&format!("{src} Make x = p; x"));
+    rejects(&format!("{src} Make x _ = p; x = 7; x"));
+    rejects(&format!("{src} ^ p {{ Make _ x y => x; }}"));
+    rejects(&format!("{src} ^ p {{ Make x x => x; }}"));
+    rejects("D = #{ Yes(x : .std.core.Nat); No; }; Yes _ = D.Yes 0; 0");
+    check("^ ({}) { unit => 42; }");
 }
 
 #[test]
@@ -229,9 +229,9 @@ fn matching_does_not_let_a_field_escape_into_the_result_type() {
     let src = r"N = .std.core.Nat;
         D = \ (_ : N) -> $ { 1 } = #{ K(T : $ { 0 })(x : T); };
         v = D.K 0 N 4;";
-    rejects(&format!("{src} ^ v {{ K(_, x) => x; }}"));
-    rejects(&format!("{src} K(_, x) = v; x"));
-    check(&format!("{src} ^ v {{ K(A, _) => A; }}"));
+    rejects(&format!("{src} ^ v {{ K _ x => x; }}"));
+    rejects(&format!("{src} K _ x = v; x"));
+    check(&format!("{src} ^ v {{ K A _ => A; }}"));
 }
 
 #[test]

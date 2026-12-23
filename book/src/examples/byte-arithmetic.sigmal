@@ -9,7 +9,7 @@ report = \ (T : $ { 0 }) (ops : Policies T) (bits : T -> U8)
     s = ops.saturating;
     encode = \ (v : T) -> U32 = widen (bits v);
     pack = \ (r : Result T Overflow) (wrapped : T) (clamped : T) -> U32 = {
-        checked : U32 = ^ r { Ok(v) => encode v; Err(_) => 256; };
+        checked : U32 = ^ r { Ok v => encode v; Err _ => 256; };
         bitOr checked (bitOr (shiftLeft (encode wrapped) 9) (shiftLeft (encode clamped) 17))
     };
     ^ eqWord op 0 {

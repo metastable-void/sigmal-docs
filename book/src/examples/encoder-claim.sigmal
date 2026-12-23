@@ -5,7 +5,7 @@ Octets = List Octet;
 cons = List.Cons Octet;
 expected = \ (s : CString) -> Octets = ^ s {
     End => cons (Fin.First 255) (List.Nil Octet);
-    More(i, tail) => cons (Fin.Next 255 i) (expected tail);
+    More i tail => cons (Fin.Next 255 i) (expected tail);
 };
 &{
     encode : CString -> ByteString;

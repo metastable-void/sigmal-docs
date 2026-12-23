@@ -5,8 +5,8 @@ Tree = \ (i : Nat) -> $ { 0 } = #{
     Fork : (Nat -> &{ index : Nat; left : Tree index; right : Tree (S index); }) -> Tree 0;
 };
 follow = \ (i : Nat) (t : Tree i) -> Nat = ^ t {
-    Tip(n) => n;
-    Fork(f) => {
+    Tip n => n;
+    Fork f => {
         r = f 3;
         follow (S r.index) r.right
     };

@@ -63,8 +63,8 @@ fn local_value_crosses_the_unit_boundary_but_private_constructors_do_not() {
         ".std.core.Codes",
         ".std.core.lower",
         "S = Sym; S.L",
-        "^ (.forward) { T(_) => 0; N(_) => 1; B(_) => 2; L(_) => 3; }",
-        "L(site) = .forward; site",
+        "^ (.forward) { T _ => 0; N _ => 1; B _ => 2; L _ => 3; }",
+        "L site = .forward; site",
         "Fake = #{ T(s : Text); N(n : Nat); B(b : ByteString); L(n : Nat); }; x : Sym = Fake.N 0; x",
     ] {
         reject(&c, &format!("{PRE} {body}"));
@@ -103,7 +103,7 @@ fn comparing_functions_unfolds_the_original_under_a_binder() {
         &c,
         &src.replace(
             "original n;",
-            "^ n { Zero => original 0; S(k) => original (Nat.S k); };",
+            "^ n { Zero => original 0; S k => original (Nat.S k); };",
         ),
     );
 }

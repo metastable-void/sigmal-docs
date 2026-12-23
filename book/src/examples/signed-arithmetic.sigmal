@@ -5,44 +5,44 @@ neg = Int.NegativeStep;
 
 plus = \ (a : Nat) (b : Nat) -> Nat = ^ b {
     Zero => a;
-    S(i) => S (plus a i);
+    S i => S (plus a i);
 };
 times = \ (a : Nat) (b : Nat) -> Nat = ^ b {
     Zero => 0;
-    S(i) => plus (times a i) a;
+    S i => plus (times a i) a;
 };
 magnitude = \ (x : Int) -> Nat = ^ x {
-    Nonnegative(n) => n;
-    NegativeStep(n) => S n;
+    Nonnegative n => n;
+    NegativeStep n => S n;
 };
 negate = \ (x : Int) -> Int = ^ x {
-    Nonnegative(n) => ^ n { Zero => 0; S(i) => neg i; };
-    NegativeStep(n) => pos (S n);
+    Nonnegative n => ^ n { Zero => 0; S i => neg i; };
+    NegativeStep n => pos (S n);
 };
 
 :: Subtract b from a, dropping one successor from each at every step.
 difference = \ (b : Nat) (a : Nat) -> Int = ^ b {
     Zero => pos a;
-    S(j) => ^ a { Zero => neg j; S(i) => difference j i; };
+    S j => ^ a { Zero => neg j; S i => difference j i; };
 };
 add = \ (x : Int) (y : Int) -> Int = ^ x {
-    Nonnegative(a) => ^ y {
-        Nonnegative(b) => pos (plus a b);
-        NegativeStep(b) => difference (S b) a;
+    Nonnegative a => ^ y {
+        Nonnegative b => pos (plus a b);
+        NegativeStep b => difference (S b) a;
     };
-    NegativeStep(a) => ^ y {
-        Nonnegative(b) => difference (S a) b;
-        NegativeStep(b) => neg (S (plus a b));
+    NegativeStep a => ^ y {
+        Nonnegative b => difference (S a) b;
+        NegativeStep b => neg (S (plus a b));
     };
 };
 sub = \ (x : Int) (y : Int) -> Int = add x (negate y);
 scale = \ (x : Int) (n : Nat) -> Int = ^ x {
-    Nonnegative(a) => pos (times a n);
-    NegativeStep(a) => negate (pos (times (S a) n));
+    Nonnegative a => pos (times a n);
+    NegativeStep a => negate (pos (times (S a) n));
 };
 mul = \ (x : Int) (y : Int) -> Int = ^ y {
-    Nonnegative(b) => scale x b;
-    NegativeStep(b) => negate (scale x (S b));
+    Nonnegative b => scale x b;
+    NegativeStep b => negate (scale x (S b));
 };
 
 &{ add = add; sub = sub; mul = mul; negate = negate;

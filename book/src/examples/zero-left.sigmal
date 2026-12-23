@@ -3,7 +3,7 @@ Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
 
 add = \ (a : Nat) (b : Nat) -> Nat = ^ b {
     Zero => a;
-    S(k) => Nat.S (add a k);
+    S k => Nat.S (add a k);
 };
 congS = \ (x : Nat) (y : Nat) (p : Eq x y) -> Eq (Nat.S x) (Nat.S y) =
     ^ p : (\ (z : Nat) (_ : Eq x z) -> $ { 0 } = Eq (Nat.S x) (Nat.S z)) {
@@ -12,6 +12,6 @@ congS = \ (x : Nat) (y : Nat) (p : Eq x y) -> Eq (Nat.S x) (Nat.S y) =
 Law = \ (n : Nat) -> $ { 0 } = Eq (add 0 n) n;
 zeroLeft = \ (n : Nat) -> Law n = ^ n : Law {
     Zero => Eq.Refl 0;
-    S(k) => congS (add 0 k) k (zeroLeft k);
+    S k => congS (add 0 k) k (zeroLeft k);
 };
 zeroLeft

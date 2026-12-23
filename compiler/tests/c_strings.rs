@@ -61,7 +61,7 @@ fn literals_and_constructors_share_the_standard_brand_across_units() {
         c : Eq CString (.one) (.built) = Eq.Refl CString (.built);
         length = \ (s : CString) -> Nat = ^ s {{
             End => 0;
-            More(_, t) => Nat.S (length t);
+            More _ t => Nat.S (length t);
         }};
         length (CString.More (Fin.First 254) (.one))"#
     );
@@ -72,7 +72,7 @@ fn literals_and_constructors_share_the_standard_brand_across_units() {
         "CString.More (Fin.First 255) CString.End",
         "CString.More (Fin.First 253) CString.End",
         r#"CString.More (Fin.First 254) b"\0""#,
-        r#"More(i, t) = c"A"; t"#,
+        r#"More i t = c"A"; t"#,
     ] {
         reject(&c, &format!("{PRE} {expression}"));
     }
@@ -177,7 +177,7 @@ fn a_long_string_folds_iteratively_within_the_default_budget() {
         r#"{PRE}
         length = \ (s : CString) -> Nat = ^ s {{
             End => 0;
-            More(_, t) => Nat.S (length t);
+            More _ t => Nat.S (length t);
         }};
         length c"{}""#,
         "a".repeat(4096)

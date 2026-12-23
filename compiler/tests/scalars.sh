@@ -409,8 +409,8 @@ check_conversions() (
                     body="^ status { True => 0; False => $call; }"
                 else
                     body="^ $call {
-                        Ok(y) => ^ status { True => 0; False => y; };
-                        Err(e) => ^ status {
+                        Ok y => ^ status { True => 0; False => y; };
+                        Err e => ^ status {
                             True => ^ e { Below => 1; Above => 2; };
                             False => 0;
                         };

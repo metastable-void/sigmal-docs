@@ -65,9 +65,9 @@ fn bindings_use_the_index_and_check_the_selected_key() {
         );
     }
     reject(&BINDINGS.replace("Off : Reading Bool.False", "Off : Reading Bool.True"));
-    reject(&BINDINGS.replace("On(n) = r; n", "Off() = r; 7"));
-    reject(&BINDINGS.replace("On(n) = r; n", "On(n) = r; n = 1; n"));
-    reject(&BINDINGS.replace("On(n) = r; n", "On() = r; 7"));
+    reject(&BINDINGS.replace("On n = r; n", "^ r { Off => 7; }"));
+    reject(&BINDINGS.replace("On n = r; n", "On n = r; n = 1; n"));
+    reject(&BINDINGS.replace("On n = r; n", "^ r { On => 7; }"));
 }
 
 const EVEN: &str = r"N = .std.core.Nat; S = N.S;
@@ -78,16 +78,16 @@ fn nested_successors_need_a_visible_clash() {
     let src = format!(
         r"{EVEN}
         absurd = \ (x : E 1) -> $ {{ 0 }} = ^ x {{}};
-        down = \ (n : N) (x : E (S (S n))) -> E n = {{ P(j, prev) = x; prev }};
+        down = \ (n : N) (x : E (S (S n))) -> E n = {{ P j prev = x; prev }};
         zero = \ (x : E 0) -> N = ^ x {{ Z => 42; }};
         zero (down 0 (E.P 0 E.Z))"
     );
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
     for good in [
-        r"\ (n : N) (x : E (S (S n))) -> E (S (S n)) = ^ x { P(k, prev) => x; }",
-        r"P(k, q) = E.P 0 E.Z; q",
-        r"plus = \ (n : N) (m : N) -> N = ^ m { Zero => n; S(k) => S (plus n k); };
-          \ (x : E (plus 1 1)) -> N = ^ x { P(k, _) => k; }",
+        r"\ (n : N) (x : E (S (S n))) -> E (S (S n)) = ^ x { P k prev => x; }",
+        r"P k q = E.P 0 E.Z; q",
+        r"plus = \ (n : N) (m : N) -> N = ^ m { Zero => n; S k => S (plus n k); };
+          \ (x : E (plus 1 1)) -> N = ^ x { P k _ => k; }",
     ] {
         compiler()
             .check(format!("{EVEN} {good}").as_bytes())
@@ -96,9 +96,9 @@ fn nested_successors_need_a_visible_clash() {
     for bad in [
         r"\ (n : N) (x : E (S n)) -> N = ^ x {}",
         r"\ (x : E 3) -> N = ^ x {}",
-        r"\ (x : E 0) -> N = ^ x { Z => 0; P(_, _) => {}; }",
-        r"\ (x : E 2) -> N = { P(j, j) = x; 0 }",
-        r"\ (x : E 1) -> N = { Z() = x; 0 }",
+        r"\ (x : E 0) -> N = ^ x { Z => 0; P _ _ => {}; }",
+        r"\ (x : E 2) -> N = { P j j = x; 0 }",
+        r"\ (x : E 1) -> N = { P _ _ = x; 0 }",
         r"\ (f : N -> N) (x : E (f 0)) -> N = ^ x { Z => 1; }",
     ] {
         reject(&format!("{EVEN} {bad}"));
@@ -134,9 +134,9 @@ fn explicit_motive_is_applied_at_each_constructor_index() {
     let src = r"N = .std.core.Nat; V = .vector;
         M = \ (n : N) (xs : V N n) -> $ { 0 } = V N n;
         rebuild = \ (x : V N 1) -> V N 1 = ^ x : M {
-            Cons(k, h, t) => V.Cons N k h t;
+            Cons k h t => V.Cons N k h t;
         };
-        Cons(_, y, _) = rebuild (V.Cons N 0 42 (V.Nil N));
+        Cons _ y _ = rebuild (V.Cons N 0 42 (V.Nil N));
         y";
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
     reject(&src.replace("V.Cons N k h t", "V.Cons N 0 h (V.Nil N)"));
@@ -150,10 +150,10 @@ fn transport_preserves_the_prefix_and_all_later_dependencies() {
             More : \ (p : N) (k : N) (m : N) (xs : V N k) (ys : V N m) -> C (S k);
         };
         get = \ (n : N) (c : C (S n)) -> V N (S n) = ^ c {
-            More(p, k, m, xs, ys) => V.Cons N k p xs;
+            More p k m xs ys => V.Cons N k p xs;
         };
         nil = V.Nil N;
-        Cons(_, result, _) = get 0 (C.More 42 0 1 nil (V.Cons N 0 7 nil));
+        Cons _ result _ = get 0 (C.More 42 0 1 nil (V.Cons N 0 7 nil));
         result";
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
     reject(&src.replace("V.Cons N k p xs", "V.Cons N k p ys"));
@@ -167,7 +167,7 @@ Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };";
 fn transported_fields_can_include_evidence_about_a_previous_field() {
     compiler().check(format!(r"{FIN_EQ}
     Dep = \ (n : N) -> $ {{ 0 }} = #{{ Mk : \ (k : N) (i : Fin k) (p : Eq (Fin k) i i) -> Dep (S k); }};
-    get = \ (k : N) (d : Dep (S k)) -> Fin k = ^ d {{ Mk(_, i, _) => i; }};
+    get = \ (k : N) (d : Dep (S k)) -> Fin k = ^ d {{ Mk _ i _ => i; }};
     \ (k : N) (i : Fin k) (p : Eq (Fin k) i i) -> Eq (Fin k) (get k (Dep.Mk k i p)) i = Eq.Refl (Fin k) i").as_bytes()).unwrap();
 }
 
@@ -178,11 +178,11 @@ fn disagreement_is_proved_in_both_directions_and_in_a_fresh_scope() {
         r"\ (p : Eq N 1 2) -> N = ^ p {}",
         r"B = .std.core.Bool;
           F = \ (n : B) -> $ { 0 } = #{ Mk : \ (b : B) -> Eq B b b -> F b; No : F B.False; };
-          \ (x : F B.True) -> Eq B B.True B.True = ^ x { Mk(_,p) => p; }",
+          \ (x : F B.True) -> Eq B B.True B.True = ^ x { Mk _ p => p; }",
         r"B = .std.core.Bool; D = \ (b : B) -> $ { 0 } = #{ Yes : D B.True; }; \ (x : D B.False) -> N = ^ x {}",
-        r"\ (x : .vector N 1) -> $ { 0 } = ^ x { Cons(_,_,_) => N; }",
+        r"\ (x : .vector N 1) -> $ { 0 } = ^ x { Cons _ _ _ => N; }",
         r"\ (x : .vector N 0) -> N = { Eq = 0; Empty = 0; pred = 0; Nat = 0; ^ x { Nil => 42; } }",
-        r"\ (x : .vector N 0) -> N = ^ x { Nil => 42; Cons(_, _, _) => 0; }",
+        r"\ (x : .vector N 0) -> N = ^ x { Nil => 42; Cons _ _ _ => 0; }",
     ] {
         compiler()
             .check(format!("{FIN_EQ} {body}").as_bytes())
@@ -202,9 +202,9 @@ fn coverage_respects_the_carrier_the_expected_type_and_field_scope() {
         r"W = \ (n : .machine.U32) -> $ { 0 } = #{ A : W 0; B : W 1; }; \ (x : W 0) -> N = ^ x { A => 0; }",
         r"\ (f : N -> N) (p : Eq N (S (f 0)) (S (f 1))) -> N = ^ p {}",
         r"\ (i : Fin 0) -> N = { y = ^ i {}; y }",
-        r"D = \ (n : N) -> $ { 1 } = #{ One : \ (A : $ { 0 }) -> A -> D 1; Two : D 2; }; One(A, v) = D.One N 42; v",
+        r"D = \ (n : N) -> $ { 1 } = #{ One : \ (A : $ { 0 }) -> A -> D 1; Two : D 2; }; One A v = D.One N 42; v",
         r"\ (n : N) (i : Fin n) -> N = ^ i {}",
-        r"\ (n : N) (i : Fin (S n)) -> N = { First(j) = i; j }",
+        r"\ (n : N) (i : Fin (S n)) -> N = { First j = i; j }",
     ] {
         reject(&format!("{FIN_EQ} {body}"));
     }
@@ -214,7 +214,7 @@ fn coverage_respects_the_carrier_the_expected_type_and_field_scope() {
 fn a_fixed_index_does_not_turn_a_match_into_a_recursive_fold() {
     let src = br"N = .std.core.Nat; B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{ Leaf : T B.False; Node : T B.True -> T B.True; };
-        depth = \ (x : T B.True) -> N = ^ x { Node(t) => depth t; };
+        depth = \ (x : T B.True) -> N = ^ x { Node t => depth t; };
         depth";
     let e = compiler().check(src).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Unsupported);
@@ -272,19 +272,19 @@ fn dependent_indices_keep_the_payload_and_length() {
     );
     reject(&ENTRY.replace("Entry Bool.True (S n)", "Entry Bool.True n"));
     reject(&ENTRY.replace("Zero : Entry Bool.True 0;", "Zero : Entry Bool.True 1;"));
-    reject(&ENTRY.replace("More(k, xs) => xs", "Flag(v) => xs"));
+    reject(&ENTRY.replace("More k xs => xs", "Flag v => xs"));
 }
 
 #[test]
 fn an_unknown_index_leaves_the_other_index_usable() {
     let src = ENTRY.split_once("readMore =").unwrap().0;
     let body = r"\ (n : Nat) (t : Entry Bool.True n) -> Nat = ^ t {
-        Zero => 0; More(k, _) => S k;
+        Zero => 0; More k _ => S k;
     }";
     compiler().check(format!("{src}{body}").as_bytes()).unwrap();
     reject(&format!("{src}{}", body.replace("Zero => 0;", "")));
-    reject(&format!("{src}{}", body.replace("More(k, _) => S k;", "")));
-    let flag = r"\ (b : Bool) (t : Entry Bool.False b) -> Bool = { Flag(v) = t; v }";
+    reject(&format!("{src}{}", body.replace("More k _ => S k;", "")));
+    let flag = r"\ (b : Bool) (t : Entry Bool.False b) -> Bool = { Flag v = t; v }";
     compiler().check(format!("{src}{flag}").as_bytes()).unwrap();
 }
 
@@ -302,7 +302,7 @@ fn both_equations_must_hold_for_one_field() {
     let check = |indices: &str| {
         format!(
             r"{prefix}
-        \ (n : Nat) (r : Reading2 {indices}) -> Nat = {{ Stored(_, _, x) = r; x }}"
+        \ (n : Nat) (r : Reading2 {indices}) -> Nat = {{ Stored _ _ x = r; x }}"
         )
     };
     for pair in [
@@ -339,7 +339,7 @@ fn both_equations_must_hold_for_one_field() {
 #[test]
 fn a_successor_clash_uses_conversion_and_both_orientations() {
     let prefix = r"N = .std.core.Nat; S = N.S;
-        Equal = \ (x : N) (y : N) -> $ { 0 } = #@{} { Refl : Equal x x; };
+        Equal = \ (x : N) (y : N) -> $ { 0 } = #@{} { Refl : N -> Equal x x; };
         id = \ (x : N) -> N = x;
         Eq = 0; pred = 1; advance = 2; Empty = 3; noLater = 4;";
     let program = |pair| {
@@ -369,7 +369,7 @@ fn a_successor_clash_uses_conversion_and_both_orientations() {
         assert_eq!(err.kind, ErrorKind::Invalid);
         assert!(err.message.contains("missing match arm"), "{pair}: {err}");
     }
-    let selected = program("n (S n)").replace("^ e {}", "{ Refl() = e; 0 }");
+    let selected = program("n (S n)").replace("^ e {}", "{ Refl _ = e; 0 }");
     assert!(
         compiler()
             .check(selected.as_bytes())
@@ -377,7 +377,7 @@ fn a_successor_clash_uses_conversion_and_both_orientations() {
             .message
             .contains("impossible")
     );
-    reject(&program("n (S n)").replace("^ e {}", "^ e { Refl => {}; }"));
+    reject(&program("n (S n)").replace("^ e {}", "^ e { Refl _ => {}; }"));
 }
 
 #[test]
@@ -385,7 +385,7 @@ fn an_equality_field_still_requires_an_arm() {
     let src = include_str!("../../book/src/examples/no-next.sigmal");
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
     reject(&src.replace("Reading.Payload n n x", "Reading.Payload n n (S x)"));
-    reject(&src.replacen("Step(e) => ^ (noNext n e) {};", "", 1));
+    reject(&src.replacen("Step e => ^ (noNext n e) {};", "", 1));
     reject(&src.replace("(e : Eq Nat n (S n))", "(m : Nat) (e : Eq Nat n (S m))"));
 }
 
@@ -401,7 +401,7 @@ R = \ (i : N) (j : N) -> $ { 0 } = #@{} {
 };
 M = \ (i : N) (j : N) (_ : R i j) -> $ { 0 } = N;
 read = \ (n : N) (r : R (S n) (S (S (S n)))) -> N = ^ r : M {
-    Store(_, _, v) => v;
+    Store _ _ v => v;
 };
 read 40 (R.Store 41 43 42)";
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
@@ -431,12 +431,12 @@ F = \ (b : Bool) (i : Pick b) -> $ { 0 } = #{
     Any : \ (b : Bool) (i : Pick b) (p : Eq (Pick b) i i) -> F b i;
     Other : F Bool.False Bool.True;
 };
-get = \ (n : Nat) (t : F Bool.True (S n)) -> Eq Nat (S n) (S n) = ^ t { Any(b, i, p) => p; };
+get = \ (n : Nat) (t : F Bool.True (S n)) -> Eq Nat (S n) (S n) = ^ t { Any b i p => p; };
 \ (n : Nat) (p : Eq Nat (S n) (S n)) -> Eq (Eq Nat (S n) (S n)) (get n (F.Any Bool.True (S n) p)) p = Eq.Refl (Eq Nat (S n) (S n)) p";
     compiler().check(src.as_bytes()).unwrap();
-    reject(&src.replace("Any(b, i, p) => p;", ""));
+    reject(&src.replace("Any b i p => p;", ""));
     reject(&src.replace("Other : F Bool.False Bool.True", "Other : F Bool.True 2"));
-    reject(&src.replace("Any(b, i, p) => p", "Any(b, i, p) => Eq.Refl Nat n"));
+    reject(&src.replace("Any b i p => p", "Any b i p => Eq.Refl Nat n"));
 }
 
 #[test]
@@ -447,10 +447,10 @@ fn simultaneous_solutions_preserve_the_dependencies_of_unsolved_fields() {
             End : D 0 0;
         };
         get = \ (n : N) (m : N) (d : D (S n) (S m)) -> V N n = ^ d {
-            Make(_, xs, _, ys) => ys;
+            Make _ xs _ ys => ys;
         };
         nil = V.Nil N;
-        Cons(_, answer, _) = get 1 0 (D.Make 0 nil 1 (V.Cons N 0 42 nil));
+        Cons _ answer _ = get 1 0 (D.Make 0 nil 1 (V.Cons N 0 42 nil));
         answer";
     assert_eq!(
         compiler().check(body.as_bytes()).unwrap().as_nat(),
@@ -508,7 +508,7 @@ fn repeated_dependent_projections_must_convert_at_the_same_carrier() {
     let at_three = format!(
         r"{prefix}{family}
         Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
-        \ (x : F Bool.True 3 3) -> Eq Nat 3 3 = ^ x {{ Dup(b, i) => Eq.Refl Nat i; }}"
+        \ (x : F Bool.True 3 3) -> Eq Nat 3 3 = ^ x {{ Dup b i => Eq.Refl Nat i; }}"
     );
     compiler().check(at_three.as_bytes()).unwrap();
     reject(&check("Bool.True 1 1"));
@@ -528,7 +528,7 @@ fn a_nested_type_choice_observes_the_index_in_the_selected_branch() {
             Z : G Bool.True Bool.True 0;
             M : \ (k : Nat) -> G Bool.True Bool.True (S k);
         };
-        get = \ (n : Nat) (s : G Bool.True Bool.True (S n)) -> Nat = ^ s { M(k) => k; };
+        get = \ (n : Nat) (s : G Bool.True Bool.True (S n)) -> Nat = ^ s { M k => k; };
         get 42 (G.M 42)";
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
     reject(&src.replace("Z : G Bool.True Bool.True 0", "Z : G Bool.True Bool.True 1"));
@@ -582,14 +582,14 @@ fn a_fixed_tag_preserves_an_argument_at_a_variable_index() {
         r"{prefix}
         keep = \ (n : Nat) (v : Vec Nat n) (t : Entry Bool.True n) -> Vec Nat n = ^ t {{
             Zero => v;
-            More(_, _) => v;
+            More _ _ => v;
         }};
         xs = Vec.Cons Nat 0 42 (Vec.Nil Nat);
-        Cons(_, answer, _) = keep 1 xs (Entry.More 0 (Vec.Nil Nat));
+        Cons _ answer _ = keep 1 xs (Entry.More 0 (Vec.Nil Nat));
         answer"
     );
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(42));
-    reject(&src.replace("More(_, _) => v", "More(_, tail) => tail"));
+    reject(&src.replace("More _ _ => v", "More _ tail => tail"));
 }
 
 #[test]
@@ -604,7 +604,7 @@ fn the_argument_to_a_selected_type_function_can_depend_on_the_tag() {
             Z : G Bool.True 0 0;
             M : \ (n : Nat) -> G Bool.True 0 (S n);
         };
-        get = \ (x : G Bool.True 0 1) -> Nat = ^ x { M(n) => n; };
+        get = \ (x : G Bool.True 0 1) -> Nat = ^ x { M n => n; };
         get (G.M 0)";
     let src = format!("{prefix}{body}");
     assert_eq!(compiler().check(src.as_bytes()).unwrap().as_nat(), Some(0));
@@ -629,11 +629,8 @@ fn popping_a_byte_preserves_the_type_and_value_of_the_rest() {
         "Stack (Shape.Byte s)) -> Stack s",
         "Stack (Shape.Byte s)) -> Stack Shape.Empty",
     ));
-    reject(&STACK.replace(
-        "PushByte(_, _, rest) = stack",
-        "PushWord(_, _, rest) = stack",
-    ));
-    reject(&STACK.replace("PushWord(_, x, _) => x;", ""));
+    reject(&STACK.replace("PushByte _ _ rest = stack", "PushWord _ _ rest = stack"));
+    reject(&STACK.replace("PushWord _ x _ => x;", ""));
     reject(r"&{ Shape; Stack; popByte; } = .stack; popByte Shape.Empty Stack.Nil");
     reject(&STACK_PROOF.replace("b = Eq.Refl U8 b", "b = Eq.Refl U8 0"));
 }
@@ -694,9 +691,9 @@ F = \ (b : Bool) (i : Pick b) (j : Pick b) -> $ { 0 } = #{
 fn the_outer_constructor_can_decide_coverage_without_a_field_witness() {
     let sup = r"N = .std.core.Nat; W = #@{} { Zero; Sup : (N -> W) -> W; };
 F = \ (w : W) -> $ { 0 } = #{ A : F W.Zero; B : \ (g : N -> W) -> F (W.Sup g); };
-\ (g : N -> W) (x : F (W.Sup g)) -> N = ^ x { B(_) => 1; }";
+\ (g : N -> W) (x : F (W.Sup g)) -> N = ^ x { B _ => 1; }";
     compiler().check(sup.as_bytes()).unwrap();
-    reject(&sup.replace("B(_) => 1;", ""));
+    reject(&sup.replace("B _ => 1;", ""));
     let empty = r"N = .std.core.Nat; E = #{}; L = \ (A : $ { 0 }) -> $ { 0 } = #{ Nil; Cons : A -> L A -> L A; };
 F = \ (i : L E) -> $ { 0 } = #{ Std : F (L.Nil E); Other : \ (e : E) -> F (L.Cons E e (L.Nil E)); };
 \ (v : F (L.Nil E)) -> N = ^ v { Std => 1; }";
@@ -711,7 +708,7 @@ fn a_tree_cannot_equal_one_of_its_descendants() {
             r"N = .std.core.Nat;
         T = #@{{}} {{ Leaf; Node : T -> T -> T; }};
         l = T.Leaf; n = T.Node;
-        Eq = \ (x : T) (y : T) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
+        Eq = \ (x : T) (y : T) -> $ {{ 0 }} = #{{ Refl : N -> Eq x x; }};
         \ (t : T) (u : T) (f : T -> T) (e : Eq {pair}) -> N = ^ e {{}}"
         )
     };
@@ -739,7 +736,7 @@ fn a_tree_cannot_equal_one_of_its_descendants() {
             "{pair}: {error}"
         );
     }
-    let impossible = program("t (n l t)").replace("^ e {}", "{ Refl() = e; 1 }");
+    let impossible = program("t (n l t)").replace("^ e {}", "{ Refl _ = e; 1 }");
     assert!(
         compiler()
             .check(impossible.as_bytes())
@@ -770,7 +767,7 @@ fn a_long_unary_path_uses_one_counter_and_respects_the_budget() {
         Eq = \ (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq x x; };
         long = \ (t : T) (n : N) -> T = ^ n {
             Zero => t;
-            S(i) => T.Step (long t i);
+            S i => T.Step (long t i);
         };
         \ (x : T) (y : T) (e : Eq x (long x 4096)) -> N = ^ e {}";
     let mut c = compiler();
@@ -867,7 +864,7 @@ S = #{ P : \ (b : Bool) -> Pick b -> S; };
 F = \ (s : S) -> $ { 0 } = #{
     Make : \ (b : Bool) (i : Pick b) (e : Eq (Pick b) i i) -> F (S.P b i);
 };
-\ (x : F (S.P Bool.True 1)) -> Eq N 1 1 = ^ x { Make(_, _, e) => e; }";
+\ (x : F (S.P Bool.True 1)) -> Eq N 1 1 = ^ x { Make _ _ e => e; }";
     compiler().check(check(read).as_bytes()).unwrap();
     reject(&check(&read.replace("-> Eq N 1 1", "-> Eq N 2 2")));
 }
@@ -1028,7 +1025,7 @@ fn standard_indices_travel_between_units_and_keep_their_bound_and_brand() {
             .copy.Result.Ok (.std.core.Nat) (.std.core.BoundsError) 42;",
         "e : .std.core.BoundsError = .copy.BoundsError.OutOfBounds;",
         "f : .std.core.Fin 2 = 1;",
-        "Ok(i) = .std.core.checkIndex 2 1; i",
+        "Ok i = .std.core.checkIndex 2 1; i",
     ] {
         assert_eq!(
             c.check(expr.as_bytes()).unwrap_err().kind,
@@ -1058,15 +1055,15 @@ fn check_index_distinguishes_positions_from_split_points() {
     ] {
         let src = format!(
             "^ .std.core.checkIndex {bound} {requested} {{
-                Ok(i) => .laws.rank {bound} i;
-                Err(e) => ^ e {{ OutOfBounds => {bound}; }};
+                Ok i => .laws.rank {bound} i;
+                Err e => ^ e {{ OutOfBounds => {bound}; }};
             }}"
         );
         let got = c.check(src.as_bytes()).unwrap().as_nat();
         assert_eq!(got, Some(requested.min(bound)), "{src}");
     }
     for (requested, valid) in [(4095, 1), (4096, 0)] {
-        let src = format!("^ .std.core.checkIndex 4096 {requested} {{ Ok(_) => 1; Err(_) => 0; }}");
+        let src = format!("^ .std.core.checkIndex 4096 {requested} {{ Ok _ => 1; Err _ => 0; }}");
         assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(valid));
     }
     c.limits.nodes = 32_768;
@@ -1096,7 +1093,7 @@ fn only_a_valid_index_selects_an_element_in_the_word_adapter() {
         assert_eq!(c.check(call.as_bytes()).unwrap().as_u32(), Some(expected));
     }
     reject(&src.replace("checkIndex n requested", "checkIndex (Nat.S n) requested"));
-    reject(&src.replace("Err(_) => fallback;", ""));
+    reject(&src.replace("Err _ => fallback;", ""));
 }
 
 #[test]
@@ -1137,13 +1134,13 @@ fn check_index_uses_the_whole_bound_after_specialization() {
         _ = same last;
         at = \ (j : Nat) -> Index n = checkIndex n j;
         read = \ (size : Nat) (i : Nat) -> Nat = ^ checkIndex size i {
-            Ok(p) => .laws.rank size p;
-            Err(_) => size;
+            Ok p => .laws.rank size p;
+            Err _ => size;
         };
         valid : Eq Nat (read n last) last = Eq.Refl Nat last;
         end : Eq Nat (read n n) n = Eq.Refl Nat n;
         larger : Eq Nat (read last n) last = Eq.Refl Nat last;
-        ^ at last { Ok(p) => .laws.rank n p; Err(_) => 0; }";
+        ^ at last { Ok p => .laws.rank n p; Err _ => 0; }";
     let mut c = Compiler::new();
     c.add_unit("laws", PROOF.as_bytes()).unwrap();
     let result = c.check(source.as_bytes()).unwrap();
@@ -1166,19 +1163,19 @@ fn closed_index_check_matches_the_recursive_definition() {
         copy = {{ {LOOKUP} }};
         Eq = \ (x : Nat) (y : Nat) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
         slow = \ (n : Nat) (p : copy.Fin n) -> Nat = ^ p {{
-            First(_) => 0;
-            Next(k, q) => Nat.S (slow k q);
+            First _ => 0;
+            Next k q => Nat.S (slow k q);
         }};
         fast = \ (n : Nat) (p : .std.core.Fin n) -> Nat = ^ p {{
-            First(_) => 0;
-            Next(k, q) => Nat.S (fast k q);
+            First _ => 0;
+            Next k q => Nat.S (fast k q);
         }};"
     );
     for n in 0..=7 {
         for i in 0..=n + 1 {
             src.push_str(&format!(
-                "a{n}_{i} = ^ checkIndex {n} {i} {{ Ok(p) => fast {n} p; Err(_) => {n}; }};
-                 b{n}_{i} = ^ copy.checkIndex {n} {i} {{ Ok(p) => slow {n} p; Err(_) => {n}; }};
+                "a{n}_{i} = ^ checkIndex {n} {i} {{ Ok p => fast {n} p; Err _ => {n}; }};
+                 b{n}_{i} = ^ copy.checkIndex {n} {i} {{ Ok p => slow {n} p; Err _ => {n}; }};
                  law{n}_{i} : Eq a{n}_{i} b{n}_{i} = Eq.Refl b{n}_{i};"
             ));
         }
@@ -1193,13 +1190,13 @@ fn a_fixed_offset_into_a_page_preserves_the_open_tail() {
     let header = r"
         &{ Nat; checkIndex; } = .std.core;
         plus = \ (i : Nat) (count : Nat) -> Nat = ^ count {
-            Zero => i; S(k) => Nat.S (plus i k);
+            Zero => i; S k => Nat.S (plus i k);
         };
         after = \ (i : Nat) -> Nat = ^ checkIndex 65536 (plus i 24) {
-            Ok(p) => .laws.rank 65536 p; Err(_) => 0;
+            Ok p => .laws.rank 65536 p; Err _ => 0;
         };
         Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
-        past = \ (i : Nat) -> Nat = ^ checkIndex 24 (plus i 24) { Ok(_) => 1; Err(_) => 0; };
+        past = \ (i : Nat) -> Nat = ^ checkIndex 24 (plus i 24) { Ok _ => 1; Err _ => 0; };
         never : \ (i : Nat) -> Eq (past i) 0 = \ (i : Nat) -> Eq (past i) 0 = Eq.Refl 0;
     ";
     for (offset, expected) in [(0, 24), (65511, 65535), (65512, 0), (65536, 0)] {

@@ -61,23 +61,23 @@ fn the_result_suspends_its_parent_until_the_matching_loan_ends() {
 #[test]
 fn moving_the_holder_cannot_resurrect_an_old_loan() {
     for body in [
-        "r = .tryLend parent ready; ^ r { Ok(c) => sample c 0; Err(n) => { _ = parent; sample h n }; }",
-        "r = .tryLend parent ready; ^ r { Ok(v) => { w = lend v; _ = sample w 0; _ = w; sample v 0 }; Err(n) => n; }",
-        "r = .tryLend parent ready; _ = { t = r; ^ t { Ok(v) => sample v 0; Err(n) => n; } }; sample parent 1",
-        "r = { t = .tryLend parent ready; t }; ^ r { Ok(_) => sample parent 1; Err(_) => sample parent 2; }",
-        "r = .tryLend parent ready; _ = ^ r { Ok(v) => { w = lend v; sample w 0 }; Err(n) => n; }; sample parent 1",
-        "p = &{ slot = .tryLend parent ready; }; ^ p.slot { Ok(v) => sample v 0; Err(n) => sample parent n; }",
-        "p = &{ slot = .tryLend parent ready; }; r = p.slot; ^ r { Ok(v) => sample v 0; Err(n) => sample parent n; }",
+        "r = .tryLend parent ready; ^ r { Ok c => sample c 0; Err n => { _ = parent; sample h n }; }",
+        "r = .tryLend parent ready; ^ r { Ok v => { w = lend v; _ = sample w 0; _ = w; sample v 0 }; Err n => n; }",
+        "r = .tryLend parent ready; _ = { t = r; ^ t { Ok v => sample v 0; Err n => n; } }; sample parent 1",
+        "r = { t = .tryLend parent ready; t }; ^ r { Ok _ => sample parent 1; Err _ => sample parent 2; }",
+        "r = .tryLend parent ready; _ = ^ r { Ok v => { w = lend v; sample w 0 }; Err n => n; }; sample parent 1",
+        "p = &{ slot = .tryLend parent ready; }; ^ p.slot { Ok v => sample v 0; Err n => sample parent n; }",
+        "p = &{ slot = .tryLend parent ready; }; r = p.slot; ^ r { Ok v => sample v 0; Err n => sample parent n; }",
     ] {
         check(body).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
     for body in [
-        "r = .tryLend (&{ number = 42; }) ready; ^ r { Ok(c) => sample c 0; Err(n) => n; }",
+        "r = .tryLend (&{ number = 42; }) ready; ^ r { Ok c => sample c 0; Err n => n; }",
         "p = &{ slot = .tryLend parent ready; }; r = p.slot; sample parent 0",
         "r = .tryLend parent ready; _ = { t = r; sample parent 0 }; 0",
-        "r = .tryLend parent ready; ^ r { Ok(v) => { w = lend v; sample v 0 }; Err(n) => n; }",
-        "r = .tryLend parent ready; ^ r { Ok(v) => { w = lend v; sample parent 0 }; Err(n) => n; }",
-        "f = .tryLend parent; r = f ready; ^ r { Ok(v) => sample v 0; Err(n) => sample parent n; }",
+        "r = .tryLend parent ready; ^ r { Ok v => { w = lend v; sample v 0 }; Err n => n; }",
+        "r = .tryLend parent ready; ^ r { Ok v => { w = lend v; sample parent 0 }; Err n => n; }",
+        "f = .tryLend parent; r = f ready; ^ r { Ok v => sample v 0; Err n => sample parent n; }",
     ] {
         let err = check(body).expect_err("overlapping exclusive access");
         assert!(err.message.contains("exclusive"), "{body}: {err}");
@@ -101,14 +101,14 @@ fn contracts_do_not_convert_shared_loans_to_exclusive_ones() {
 #[test]
 fn a_replacement_or_returned_child_keeps_the_root_suspended() {
     for make in [
-        "{ _ = ^ r { Ok(c) => sample c 0; Err(n) => n; }; .tryLend parent ready }",
-        "^ r { Ok(c) => .tryLend c ready; Err(_) => .tryLend parent ready; }",
+        "{ _ = ^ r { Ok c => sample c 0; Err n => n; }; .tryLend parent ready }",
+        "^ r { Ok c => .tryLend c ready; Err _ => .tryLend parent ready; }",
         "^ ready { True => r; False => { _ = r; .tryLend parent ready }; }",
         "{ t = r; t }",
     ] {
         let begin = format!("r = .tryLend parent ready; out = {make};");
         let consume =
-            "_ = ^ out { Ok(c) => sample c 0; Err(n) => sample parent n; }; sample parent 0";
+            "_ = ^ out { Ok c => sample c 0; Err n => sample parent n; }; sample parent 0";
         check(&format!("{begin} {consume}")).unwrap_or_else(|e| panic!("{make}: {e}"));
         let err =
             check(&format!("{begin} _ = sample parent 0; {consume}")).expect_err("escaped child");
@@ -119,7 +119,7 @@ fn a_replacement_or_returned_child_keeps_the_root_suspended() {
         "p = .std.core.List.Cons (.std.core.Result H (.machine.U32)) r { _ = sample parent 0; .std.core.List.Nil (.std.core.Result H (.machine.U32)) }; 0",
         r"f = \ (_ : Bool) -> .std.core.Result H (.machine.U32) = r; sample parent 0",
         r"f = \ (_ : Bool) -> .std.core.Result H (.machine.U32) = r; t = f ready; _ = f ready; 0",
-        r"f = \ (_ : Bool) -> .std.core.Result H (.machine.U32) = r; t = f ready; ^ t { Ok(c) => { _ = f ready; sample c 0 }; Err(n) => n; }",
+        r"f = \ (_ : Bool) -> .std.core.Result H (.machine.U32) = r; t = f ready; ^ t { Ok c => { _ = f ready; sample c 0 }; Err n => n; }",
     ] {
         let err = check(&format!("r = .tryLend parent ready; {step}")).expect_err("in transit");
         assert!(err.message.contains("exclusive"), "{step}: {err}");
@@ -142,8 +142,8 @@ fn the_same_source_can_be_shared_on_one_outcome_and_exclusive_on_the_other() {
                 keeps = List.Nil Nat;
             };");
     let client = RUN.replace(
-        "Err(code) => { _ = sample parent 0; code }",
-        "Err(view) => { _ = .handles.tag parent; .handles.tag view }",
+        "Err code => { _ = sample parent 0; code }",
+        "Err view => { _ = .handles.tag parent; .handles.tag view }",
     );
     let c = compiler(&source);
     c.check(client.as_bytes()).unwrap();
@@ -180,7 +180,7 @@ fn sibling_payloads_cannot_supply_two_exclusive_paths_to_one_owner() {
     let end = client.split_once("\n};\nT =").unwrap().1;
     let test = |expr: &str| {
         compiler(TRY).check(
-            format!("{start}p = {expr}; Both(x, y) = p; sample x (.handles.tag y)\n}};\nT ={end}")
+            format!("{start}p = {expr}; Both x y = p; sample x (.handles.tag y)\n}};\nT ={end}")
                 .as_bytes(),
         )
     };
@@ -211,7 +211,7 @@ fn a_branch_can_transfer_a_view_but_cannot_assume_it_was_kept() {
     }
     let body = "r = ^ ready { True => .std.core.Result.Ok H (.machine.U32) parent; False => .std.core.Result.Err H (.machine.U32) 7; };";
     check(&format!(
-        "{body} ^ r {{ Ok(v) => sample v 0; Err(n) => sample h n; }}"
+        "{body} ^ r {{ Ok v => sample v 0; Err n => sample h n; }}"
     ))
     .unwrap();
     let err = check(&format!("{body} sample parent 0")).expect_err("possibly moved");
@@ -221,14 +221,14 @@ fn a_branch_can_transfer_a_view_but_cannot_assume_it_was_kept() {
         "r = ^ ready { False => .std.core.Result.Err H (.machine.U32) 7; True => .std.core.Result.Ok H (.machine.U32) parent; };",
     ] {
         let use_root =
-            format!("{condition} _ = sample h 0; ^ r {{ Ok(v) => sample v 0; Err(n) => n; }}");
+            format!("{condition} _ = sample h 0; ^ r {{ Ok v => sample v 0; Err n => n; }}");
         let err = check(&use_root).expect_err("pending exclusive");
         assert!(err.message.contains("exclusive"), "{err}");
     }
     let fields = body.replace("parent", "p.slot");
     let fields = format!("p = &{{ slot = parent; mark = ready; }}; {fields}");
     check(&format!(
-        "{fields} _ = p.mark; ^ r {{ Ok(v) => sample v 0; Err(n) => sample h n; }}"
+        "{fields} _ = p.mark; ^ r {{ Ok v => sample v 0; Err n => sample h n; }}"
     ))
     .unwrap();
     let err = check(&format!("{fields} sample p.slot 0")).expect_err("possibly moved field");

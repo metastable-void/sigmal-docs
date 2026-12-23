@@ -122,7 +122,7 @@ fn a_child_keeps_its_index_in_an_open_recursive_result() {
         Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
         walk = \ (n : Nat) (xs : V Nat n) -> Nat = ^ xs {
             Nil => n;
-            Cons(k, _, tail) => walk k tail;
+            Cons k _ tail => walk k tail;
         };
         step = \ (k : Nat) (tail : V Nat k) ->
             Eq (walk (Nat.S k) (V.Cons Nat k 42 tail)) (walk k tail)
@@ -137,7 +137,7 @@ fn a_child_keeps_its_index_in_an_open_recursive_result() {
 #[test]
 fn a_child_can_shadow_the_header_index_and_subject() {
     let renamed = RIGHT
-        .replace("Cons(k, x, tail)", "Cons(n, x, xs)")
+        .replace("Cons k x tail", "Cons n x xs")
         .replace("seed k tail", "seed n xs");
     vectors().check(renamed.as_bytes()).unwrap();
     let discarded = RIGHT.replace(
@@ -153,7 +153,7 @@ fn a_specialized_length_cannot_pick_up_an_outer_fold() {
         V = .vector;
         f = \ (n : N) (xs : V N (N.S n)) -> N = 99;
         { f = \ (n : N) (xs : V N (N.S n)) -> N = ^ xs {
-            Nil => 0; Cons(_, _, _) => f n xs;
+            Nil => 0; Cons _ _ _ => f n xs;
         }; f }";
     let c = vectors();
     assert_eq!(
@@ -173,13 +173,13 @@ fn two_indices_change_together_in_a_recursive_arm() {
         };
         walk = \ (i : N) (j : N) (g : Grid i j) -> N = ^ g {
             Start => j;
-            Turn(x, y, tail) => walk x y tail;
+            Turn x y tail => walk x y tail;
         };
         walk 1 2 (Grid.Turn 1 1 (Grid.Turn 0 1 Grid.Start))";
     assert_eq!(vectors().check(src.as_bytes()).unwrap().as_nat(), Some(1));
     let inferred = src.replace(
-        "Turn(x, y, tail) => walk x y tail",
-        "Turn(_, _, tail) => walk _ _ tail",
+        "Turn x y tail => walk x y tail",
+        "Turn _ _ tail => walk _ _ tail",
     );
     assert_eq!(
         vectors().check(inferred.as_bytes()).unwrap().as_nat(),
@@ -208,7 +208,7 @@ fn the_motive_uses_family_order_even_when_the_call_reverses_the_indices() {
         };";
     let copy = r"copy = \ (j : N) (keep : N) (i : N) (g : Grid i j) -> Grid i j = ^ g {
             Start => Grid.Start;
-            Turn(x, y, tail) => Grid.Turn x y (copy y keep x tail);
+            Turn x y tail => Grid.Turn x y (copy y keep x tail);
         }; copy";
     let source = [family, copy].concat();
     let proof = |src: &str| {
@@ -250,15 +250,15 @@ fn a_fold_cannot_abstract_repeated_indices_or_dependent_fixed_arguments() {
             Next : \ (k : N) -> D k k -> D (N.S k) (N.S k);
         };
         f = \ (i : N) (d : D i i) -> N = ^ d {
-            End => 0; Next(k, t) => f k t;
+            End => 0; Next k t => f k t;
         }; f";
     let dependent = r"N = .std.core.Nat; V = .vector;
         f = \ (n : N) (ys : V N n) (xs : V N n) -> N = ^ xs {
-            Nil => 0; Cons(k, _, t) => f k t t;
+            Nil => 0; Cons k _ t => f k t t;
         }; f";
     let uniform = r"N = .std.core.Nat; V = .vector;
         f = \ (n : N) (xs : V (V N n) n) -> N = ^ xs {
-            Nil => 0; Cons(_, _, _) => f n xs;
+            Nil => 0; Cons _ _ _ => f n xs;
         }; f";
     for (source, call) in [
         (repeated, "f k t"),
@@ -355,14 +355,11 @@ fn recursive_calls_infer_the_child_index_before_defaults() {
     }
     // Naming the tail length A hides the parameter's spelling but must
     // not make the type itself unavailable to argument inference.
-    c.check(
-        LEFT.replace("Cons(_, x, tail)", "Cons(A, x, tail)")
-            .as_bytes(),
-    )
-    .unwrap();
-    reject(&LEFT.replace("Cons(_, x, tail)", "Cons(B, x, tail)"));
+    c.check(LEFT.replace("Cons _ x tail", "Cons A x tail").as_bytes())
+        .unwrap();
+    reject(&LEFT.replace("Cons _ x tail", "Cons B x tail"));
     let explicit = LEFT
-        .replace("Cons(_, x, tail)", "Cons(k, x, tail)")
+        .replace("Cons _ x tail", "Cons k x tail")
         .replace("foldFrom _ _ step _ tail", "foldFrom A B step k tail");
     c.add_unit("explicit", explicit.as_bytes()).unwrap();
     c.add_unit("rightShort", right.as_bytes()).unwrap();
@@ -462,9 +459,9 @@ fn a_second_vector_is_specialized_at_the_first_vectors_length() {
 V = .vector;
 zip = \ (n : N) (xs : V N n) (ys : V N n) -> N = ^ xs {
     Nil => 0;
-    Cons(k, _, rest) => {
-        Cons(_, y, tail) = ys;
-        ^ y { Zero => zip k rest tail; S(_) => y; }
+    Cons k _ rest => {
+        Cons _ y tail = ys;
+        ^ y { Zero => zip k rest tail; S _ => y; }
     };
 };
 nil = V.Nil N;
@@ -499,19 +496,19 @@ Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #{
     let direct = REVERSE.replace("Nat = .std.core.Nat;\nS = Nat.S;\nVec = .vector;", header);
     let explicit = r"advance = \ (n : Nat) -> Nat -> Nat = ^ n {
     Zero => \ (m : Nat) -> Nat = m;
-    S(k) => \ (m : Nat) -> Nat = advance k (S m);
+    S k => \ (m : Nat) -> Nat = advance k (S m);
 };
 
 revInto = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n)
             -> \ (m : Nat) -> Vec A m -> Vec A (advance n m) = ^ xs {
     Nil => \ (m : Nat) (acc : Vec A m) -> Vec A m = acc;
-    Cons(k, x, tail) => \ (m : Nat) (acc : Vec A m) -> Vec A (advance k (S m)) =
+    Cons k x tail => \ (m : Nat) (acc : Vec A m) -> Vec A (advance k (S m)) =
         revInto A k tail (S m) (Vec.Cons A m x acc);
 };
 revInto";
     let claim = r"advance = \ (n : Nat) -> Nat -> Nat = ^ n {
         Zero => \ (m : Nat) -> Nat = m;
-        S(k) => \ (m : Nat) -> Nat = advance k (S m);
+        S k => \ (m : Nat) -> Nat = advance k (S m);
     };
     \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) (m : Nat) -> Vec A m -> Vec A (advance n m)";
     let package = |s: &str| {

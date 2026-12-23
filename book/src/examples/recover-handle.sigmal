@@ -6,8 +6,8 @@ recover = \ (h : H) (ready : Bool) -> H = {
     result = .tryTake h ready;
     saved = result;
     ^ saved {
-        Ok(taken) => pass taken;
-        Err(_) => pass h;
+        Ok taken => pass taken;
+        Err _ => pass h;
     }
 };
 uses = List.Cons Use Use.Move (List.Cons Use Use.Copy (List.Nil Use));

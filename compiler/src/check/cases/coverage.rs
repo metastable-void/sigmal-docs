@@ -396,12 +396,14 @@ impl Coverage {
 
     pub(in crate::check) fn bind(
         &self,
-        k: &mut Kernel,
+        checker: &mut Checker<'_>,
         index: usize,
+        binders: &[PatternBinder],
         names: &[Option<Symbol>],
         scope: &mut Env,
         defined: &mut BTreeSet<Symbol>,
         at: &Expr,
+        depth: usize,
     ) -> Result<Pattern> {
         let branch = &self.arms[index];
         if names.len() != branch.fields.len() {
@@ -420,8 +422,17 @@ impl Coverage {
             let ty = if map.is_empty() {
                 ty
             } else {
-                k.rewrite(ty, &map, 0)?
+                checker.kernel.rewrite(ty, &map, 0)?
             };
+            if let Some(annotation) = &binders[i].annotation {
+                let written = checker.type_of(annotation, scope, depth)?.0;
+                if !checker.kernel.equal(written, ty, 0)? {
+                    return Err(Diagnostic::new(
+                        annotation.span.clone(),
+                        "pattern binder annotation does not match constructor field",
+                    ));
+                }
+            }
             let item = if let Rule::Refine(ref solved) = branch.rule
                 && let Some(&Solution { value, .. }) = solved.get(&i)
             {
@@ -431,7 +442,7 @@ impl Coverage {
                 let value = if map.is_empty() {
                     var
                 } else {
-                    let value = k.put(Node::Var)?;
+                    let value = checker.kernel.put(Node::Var)?;
                     map.insert(var, value);
                     value
                 };
@@ -446,8 +457,8 @@ impl Coverage {
         }
         let mut constructor = branch.constructor;
         if !map.is_empty() {
-            constructor.ty = k.rewrite(constructor.ty, &map, 0)?;
-            constructor.value = k.rewrite(constructor.value, &map, 0)?;
+            constructor.ty = checker.kernel.rewrite(constructor.ty, &map, 0)?;
+            constructor.value = checker.kernel.rewrite(constructor.value, &map, 0)?;
         }
         Ok(Pattern { vars, constructor })
     }

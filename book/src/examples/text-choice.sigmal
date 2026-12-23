@@ -8,8 +8,8 @@
     };
     ^ s.scalars {
         Nil => 0;
-        Cons(c, _) => ^ c {
-            Make(n, _) => ^ n { Zero => 42; S(_) => 255; };
+        Cons c _ => ^ c {
+            Make n _ => ^ n { Zero => 42; S _ => 255; };
         };
     }
 }

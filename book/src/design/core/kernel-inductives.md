@@ -83,7 +83,7 @@ Resolve the implicit constructor result in the family header's scope. Carry thos
 
 ```sigmal
 Stamp = \ (n : Nat) -> $ { 0 } = #@{} { Mark(n : Nat); };
-read = \ (s : Stamp 3) -> Nat = ^ s { Mark(k) => k; };
+read = \ (s : Stamp 3) -> Nat = ^ s { Mark k => k; };
 read (Stamp.Mark 3 7)
 ```
 
@@ -266,7 +266,7 @@ Signal = \ (code : Nat) -> $ { 0 } = #{
     Reset : Signal 0;
 };
 p : Signal 7 = Signal.Ack 7;
-^ p { Ack(k) => k; }
+^ p { Ack k => k; }
 ```
 
 The ordinary call still checks and the unit returns 7. The receiver in `(Signal 7).Ack` now supplies an index, so that qualification fails. A match binds the stored field with `Ack(k)`. Here the scrutinee has index seven, which rules out `Reset`. A match at an unknown index must also handle `Reset`. Reordering the two constructors preserves their roles. [Constructor qualification](matches.md#where-constructor-qualification-stops) · [Contradictions in natural-number indices](indexed-elimination.md#finding-a-contradiction-in-natural-number-indices)
@@ -447,7 +447,7 @@ Items = \ (p : Packed) -> $ { p.n } = #{
     Push : p.A -> Items p -> Items p;
 };
 headOr = \ (p : Packed) (fallback : p.A) (xs : Items p) -> p.A =
-    ^ xs { Empty => fallback; Push(x, _) => x; };
+    ^ xs { Empty => fallback; Push x _ => x; };
 numbers : Packed = &{ n = 0; A = Nat; };
 types : Packed = &{ n = 1; A = $ { 0 }; };
 T = headOr types Bool (Items.Push types Nat (Items.Empty types));
@@ -506,7 +506,7 @@ tree = StepTree.Step 0 (&{
     x = 7;
     choose = \ (_x : B) -> StepTree 0 = StepTree.Leaf 0;
 });
-^ tree { Leaf => StepTree.Leaf 0; Step(r) => r.choose r.x; }
+^ tree { Leaf => StepTree.Leaf 0; Step r => r.choose r.x; }
 ```
 
 In the `Step` arm, `r.x` has type `r.B` and `r.choose` accepts that type. The example returns `StepTree.Leaf 0`. For a motive `P`, the [induction hypothesis](#generating-the-branch-hypotheses) for the whole record takes `b : r.B` and returns a result of type `P (r.choose b)`. The [Agda model](../../examples/PositiveFields.agda) uses this hypothesis at `r.x` to count the steps along the selected path.
@@ -533,7 +533,7 @@ SplitTree = \ (u : Nat) -> $ { S u } = #{
 };
 step = SplitTree.Step 0 (&{ B = Nat; });
 tree = step 7 (\ (_x : Nat) -> SplitTree 0 = SplitTree.Leaf 0);
-^ tree { Leaf => SplitTree.Leaf 0; Step(r, x, choose) => choose x; }
+^ tree { Leaf => SplitTree.Leaf 0; Step r x choose => choose x; }
 ```
 
 After the first two arguments to `SplitTree.Step`, the [projection](kernel-records.md#formation-introduction-and-projection) of `B` reduces to `Nat`. In the match arm, the contents of `r` can be unknown. The argument `x` and the domain of `choose` still refer to the same `r.B`, so `choose x` checks. This unit returns `SplitTree.Leaf 0`. Given another parameter `s` of the same record type, the level of `s.B` is also `u`. That alone cannot justify passing an element of `s.B` to `choose`.
@@ -554,7 +554,7 @@ Tree = \ (u : Nat) (r : &{ Shape : $ { u }; P : Shape -> $ { u }; }) -> $ { u } 
 };
 table = &{ Shape = Nat; P = \ (_s : Nat) -> $ { 0 } = Nat; };
 tree = Tree.Branch 0 table 0 7 (\ (_x : Nat) -> Tree 0 table = Tree.Leaf 0 table);
-^ tree { Leaf => tree; Branch(_, x, choose) => choose x; }
+^ tree { Leaf => tree; Branch _ x choose => choose x; }
 ```
 
 The caller supplies `r` once as a uniform parameter. Projecting `P` substitutes `r.Shape` for the earlier field `Shape`, so `r.P` accepts `s : r.Shape`. The result `r.P s` lives at level `u`. All three fields of `Branch` fit at `u`, including the function at `max(u, u)`. The example returns `Tree.Leaf 0 table`.
@@ -596,7 +596,7 @@ Tree = \ (u : Nat) (r : Table) -> $ { u } = #{
 };
 table : Table = &{ P = Token; };
 tree = Tree.Branch 1 table (Token.Point 1) (\ (_x : Token 1) -> Tree 1 table = Tree.Leaf 1 table);
-^ tree { Leaf => tree; Branch(x, choose) => choose x; }
+^ tree { Leaf => tree; Branch x choose => choose x; }
 ```
 
 `Token.Point` has no stored fields, so it fits at [every level `k` chosen by the caller](#a-result-level-computed-from-uniform-parameters). The type of `P` and the record type `Table` both have [level ω](universes.md#functions-over-finite-universe-levels). As in the [list example](#a-list-at-the-level-stored-in-a-parameter), the caller supplies the record as a uniform parameter.
@@ -623,7 +623,7 @@ Rows = \ (u : Nat) (P : \ (k : Nat) -> $ { u }) -> $ { u } = #{
 };
 firstAt = \ (u : Nat) (P : Nat -> $ { u }) (k : Nat)
     (fallback : P k) (xs : Rows u P) -> P k =
-    ^ xs { End => fallback; More(row, _) => row k; };
+    ^ xs { End => fallback; More row _ => row k; };
 firstAt
 ```
 
@@ -793,8 +793,8 @@ Chain = \ (i : Nat) -> $ { 0 } = #{
     Node : \ (k : Nat) (child : Chain k) -> Chain 0;
 };
 last = \ (i : Nat) (c : Chain i) -> Nat = ^ c {
-    Tip(k) => k;
-    Node(k, child) => last k child;
+    Tip k => k;
+    Node k child => last k child;
 };
 last 0 (Chain.Node 7 (Chain.Tip 7))
 ```
@@ -922,7 +922,7 @@ The path ends at the recursive result. If the result itself is a record, ordinar
 Stats = &{ leaves : Nat; };
 stats = \ (t : PairTree) -> Stats = ^ t {
     End => &{ leaves = 1; };
-    Branch(f) => &{
+    Branch f => &{
         leaves = add (stats f.left.child).leaves (stats f.right.child).leaves;
     };
 };
@@ -1142,18 +1142,18 @@ For a nominal record with underlying record type `R`, let `payload u` abbreviate
 
 Two packages can have the same brand and still store different types. Take independent parameters `u` and `v` of the same nominal type with fields `Carrier`, `item`, `Family`, and `payload`. Reading `u.payload` gives `u.Family u.item`. Returning that value at `v.Family v.item` would require evidence relating the two field types. The [Agda fixture](../../examples/DependentReductions.agda) wraps a dependent package in a one-constructor family with a natural-number key. Its projection reduces to the original payload for every key. Asking for the other package’s result type fails, as does returning a wrapper at key 0 where key 1 is required. [Underlying package](kernel-records.md#why-literal-projection-preserves-types)
 
-For `Box Nat`, the match `^ b { Wrap(x) => x; }` elaborates to the ordinary family eliminator with parameters `[brand, Nat]`, no indices, constant motive `Nat`, and branch `λ x. x`. It reduces to `7` on `Box.Wrap Nat 7`. The source pattern contributes only the stored constructor fields. The brand is already fixed when the kernel checks the scrutinee. Neither form of elimination adds a conversion between two differently branded types. [Surface examples](syntax.md#destructuring-nominal-values)
+For `Box Nat`, the match `^ b { Wrap x => x; }` elaborates to the ordinary family eliminator with parameters `[brand, Nat]`, no indices, constant motive `Nat`, and branch `λ x. x`. It reduces to `7` on `Box.Wrap Nat 7`. The source pattern contributes only the stored constructor fields. The brand is already fixed when the kernel checks the scrutinee. Neither form of elimination adds a conversion between two differently branded types. [Surface examples](syntax.md#destructuring-nominal-values)
 
 #### Passing a value between projected and matched carriers
 
-In the [dependent destructuring example](syntax.md#returning-a-field-whose-type-is-stored-in-the-same-struct), the structural payload and its wrapper both live in `U 1`. Extracting the payload uses `elim` at motive level 1. So does `matchedCarrier`, whose branch returns a term of type `U 0`. For a variable `p`, the head of `matchedCarrier p` is this stuck eliminator. The head of `carrier p` is a projection out of `payload p`. The two normal forms fail conversion. Rewriting the constructor binding as `r = ^ p { Wrap(row) => row; }; r.Carrier` would move the projection outside the arm and change that judgment.
+In the [dependent destructuring example](syntax.md#returning-a-field-whose-type-is-stored-in-the-same-struct), the structural payload and its wrapper both live in `U 1`. Extracting the payload uses `elim` at motive level 1. So does `matchedCarrier`, whose branch returns a term of type `U 0`. For a variable `p`, the head of `matchedCarrier p` is this stuck eliminator. The head of `carrier p` is a projection out of `payload p`. The two normal forms fail conversion. Rewriting the constructor binding as `r = ^ p { Wrap row => row; }; r.Carrier` would move the projection outside the arm and change that judgment.
 
 A caller may already hold `x : carrier p` and need a value of type `matchedCarrier p`. Give the match a function-valued motive so its branch receives the argument at the type selected by that branch.
 
 ```sigmal
 Change = \ (q : Package) -> $ { 0 } = carrier q -> matchedCarrier q;
 convertItem = \ (p : Package) -> Change p = ^ p : Change {
-    Wrap(r) => \ (x : r.Carrier) -> r.Carrier = x;
+    Wrap r => \ (x : r.Carrier) -> r.Carrier = x;
 };
 ```
 

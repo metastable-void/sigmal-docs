@@ -61,13 +61,13 @@ impl Checker<'_> {
 
     pub(super) fn pattern_names(
         &mut self,
-        names: &[Option<Key>],
+        names: &[PatternBinder],
         env: &mut Env,
         depth: usize,
     ) -> Result<Vec<Option<Symbol>>> {
         names
             .iter()
-            .map(|name| self.binder(name, env, depth))
+            .map(|name| self.binder(&name.name, env, depth))
             .collect()
     }
 

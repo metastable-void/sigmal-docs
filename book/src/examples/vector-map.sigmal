@@ -4,6 +4,6 @@ map = \ (A : $ { 0 }) (B : $ { 0 }) (f : A -> B)
         (n : Nat) (xs : Vec A n) -> Vec B n =
     ^ xs {
         Nil => Vec.Nil B;
-        Cons(k, x, tail) => Vec.Cons B k (f x) (map _ _ f _ tail);
+        Cons k x tail => Vec.Cons B k (f x) (map _ _ f _ tail);
     };
 map

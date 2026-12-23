@@ -31,7 +31,7 @@ choose = \ (x : U32) -> Value = ^ eqWord x 0 {
     True => Value.Absent;
     False => Value.Here x;
 };
-\ (f : U32) (n : U32) -> U32 = ^ choose f { Absent => n; Here(v) => wrapAdd n v; }";
+\ (f : U32) (n : U32) -> U32 = ^ choose f { Absent => n; Here v => wrapAdd n v; }";
     assert_eq!(
         ir(constructor),
         ir(r"&{ ... } = .machine;

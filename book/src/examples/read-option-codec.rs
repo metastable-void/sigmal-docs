@@ -194,9 +194,8 @@ impl<'a> Parser<'a> {
                 return Err(ctor.error("duplicate arm"));
             }
             let mut binders = Vec::new();
-            if self.eat("(") {
+            while word(self.peek()) {
                 binders.push(self.word()?.text.to_string());
-                self.expect(")")?;
             }
             self.expect("=>")?;
             arms.push((ctor.text.into(), binders, self.expr()?));
@@ -885,7 +884,7 @@ mod tests {
             ("r = &{ n = 1; };", "r.n"),
             ("r = ^ (sameByte 0 0) { True => 1; False => 1; };", "r"),
             ("", "(&{ n = 1; }).n"),
-            ("", "(^ (some 1) { None => &{ n = 1; }; Some(b) => &{ n = 1; }; }).n"),
+            ("", "(^ (some 1) { None => &{ n = 1; }; Some b => &{ n = 1; }; }).n"),
         ] {
             let err = tag(binding, use_site).unwrap_err();
             assert!(err.contains("needs an expected byte type"), "{binding} {use_site}: {err}");
@@ -896,26 +895,26 @@ mod tests {
     #[test]
     fn arms_can_determine_a_byte_type_before_projection() {
         for arms in [
-            "Some(n) => &{ x = n; }; None => &{ x = 1.0; };",
-            "None => &{ x = 1.0; }; Some(n) => &{ x = n; };",
+            "Some n => &{ x = n; }; None => &{ x = 1.0; };",
+            "None => &{ x = 1.0; }; Some n => &{ x = n; };",
         ] {
             let expr = format!("tag = (^ (some 1) {{ {arms} }}).x;");
             assert!(changed("tag = 1;", &expr).is_ok());
         }
-        let projected = "tag = ^ (some 1) { Some(n) => n; None => (&{ x = 1; }).x; };";
+        let projected = "tag = ^ (some 1) { Some n => n; None => (&{ x = 1; }).x; };";
         assert!(changed("tag = 1;", projected).unwrap_err().contains("needs an expected byte type"));
     }
 
     #[test]
     fn field_references_keep_the_inferred_type() {
         let check = |n| changed("tag = 1;", &format!(
-            "tag = (&{{ n = {n}; m = ^ (some 1) {{ Some(b) => b; None => n; }}; }}).m;"));
-        for n in ["1", "^ (some 1) { Some(b) => 1; None => 1; }"] {
+            "tag = (&{{ n = {n}; m = ^ (some 1) {{ Some b => b; None => n; }}; }}).m;"));
+        for n in ["1", "^ (some 1) { Some b => 1; None => 1; }"] {
             assert!(check(n).unwrap_err().contains("needs an expected byte type"));
         }
-        assert!(check("^ (some 1) { Some(b) => b; None => 1; }").is_ok());
+        assert!(check("^ (some 1) { Some b => b; None => 1; }").is_ok());
         let nested = "tag = (^ (some 1) {
-            Some(b) => &{ n = b; };
+            Some b => &{ n = b; };
             None => (^ (sameByte 0 0) {
                 True => &{ inner = &{ n = 0; }; };
                 False => &{ inner = &{ n = 1; }; };
@@ -927,7 +926,7 @@ mod tests {
     #[test]
     fn same_encoder_under_fresh_binders() {
         let source = SOURCE.replace("Law =", r"copy = \ (y : MaybeByte) -> Wire = ^ y {
-    Some(byte) => &{ payload = byte; tag = 1; };
+    Some byte => &{ payload = byte; tag = 1; };
     None => &{ tag = 0; payload = 0; };
 };
 Law =").replace("decode (encode x)", "decode (copy x)");
@@ -964,16 +963,16 @@ Law =").replace("decode (encode x)", "decode (second (encode x) (encode x))");
 
     #[test]
     fn a_second_match_keeps_its_own_binder() {
-        let body = "Some(b) => &{ tag = 1; payload = b; };";
-        let nested = r"Some(b) => ^ x {
+        let body = "Some b => &{ tag = 1; payload = b; };";
+        let nested = r"Some b => ^ x {
         None => &{ tag = 0; payload = 0; };
-        Some(_inner) => &{ tag = 1; payload = b; };
+        Some _inner => &{ tag = 1; payload = b; };
     };";
         let source = SOURCE.replace(body, nested);
         let copy = r"copy = \ (y : MaybeByte) -> Wire = ^ y {
     None => &{ tag = 0; payload = 0; };
-    Some(outer) => ^ y {
-        Some(inner) => &{ tag = 1; payload = outer; };
+    Some outer => ^ y {
+        Some inner => &{ tag = 1; payload = outer; };
         None => &{ tag = 0; payload = 0; };
     };
 };
@@ -1061,8 +1060,8 @@ Law =";
             ("-> Law x =", "-> Unit ="),
             ("-> Law x =", "-> Law none ="),
             ("tag = 1;", "tag = 256;"),
-            ("Some(b) => &{", "Some => &{"),
-            ("Some(b) => &{", "Some() => &{"),
+            ("Some b => &{", "Some => &{"),
+            ("Some b => &{", "Some(b) => &{"),
             ("encode = encode; decode = decode;", "encode = decode; decode = encode;"),
             ("decode = decode;", "decode = decode; extra = decode;"),
             ("-> Wire =", "-> Unit ="),
@@ -1109,9 +1108,9 @@ Law =";
             "Result.Err MaybeByte Unit 7",
             "Result.Err MaybeByte Unit",
             "ok (Option.None Unit)",
-            "^ 0 { None => invalid; Some(b) => ok (some b); }",
+            "^ 0 { None => invalid; Some b => ok (some b); }",
             "^ (sameByte w.tag unit) { True => invalid; False => invalid; }",
-            "^ (sameByte w.tag 0) { None => invalid; Some(b) => ok (some b); }",
+            "^ (sameByte w.tag 0) { None => invalid; Some b => ok (some b); }",
         ] {
             let replacement = format!("False => {expr};");
             let error = changed("False => invalid;", &replacement).unwrap_err();
@@ -1129,8 +1128,8 @@ Law =";
             True => Result.Err U8 U8 0;
             False => Result.Ok U8 U8 1;
         }) {
-            Ok(v) => ok (some v);
-            Err(e) => ok (some e);
+            Ok v => ok (some v);
+            Err e => ok (some e);
         };";
         changed("False => invalid;", nested).unwrap();
         let bad = nested.replace("U8 U8", "U8 Unit").replace("Unit 0", "Unit unit");
@@ -1147,12 +1146,12 @@ Law =";
             "^ (sameByte 0 0) { True => invalid; False => 7; }",
             "^ (sameByte 0 1) { True => 7; False => invalid; }",
             "^ (sameByte 0 0) { True => invalid; False => unknown; }",
-            "^ (Option.Some Unit 3) { None => invalid; Some(_b) => invalid; }",
+            "^ (Option.Some Unit 3) { None => invalid; Some _b => invalid; }",
         ] {
             assert!(padding(expr).unwrap_err().contains("decode"));
         }
         let helper = SOURCE.replacen("encode =", r"pick = \ (o : MaybeByte) -> U8 = ^ o {
-    None => 0; Some(_b) => unit;
+    None => 0; Some _b => unit;
 };
 encode =", 1).replacen("payload = 0;", "payload = pick none;", 1);
         assert!(translate(&helper, false).unwrap_err().contains("pick: inconsistent result types in Option match"));
@@ -1169,13 +1168,13 @@ encode =", 1).replacen("payload = 0;", "payload = pick none;", 1);
             ("(a : U8)", "zero unit"),
             ("(A : $ { 0 }) (a : A)", "zero U8 unit"),
             ("(a : U8) (b : Unit)", "zero unit unit"),
-            ("(a : Unit)", "^ (some 3) { None => 0; Some(b) => zero b; }"),
+            ("(a : Unit)", "^ (some 3) { None => 0; Some b => zero b; }"),
         ] {
             let error = helper(params, call).unwrap_err();
             assert!(error.contains("encode") && error.contains("argument"), "{call}: {error}");
         }
         assert_eq!(helper("(a : Option)", "zero unit").unwrap_err(), "zero: expected a fully applied data type");
-        let good = "^ (some 3) { None => 0; Some(b) => zero U8 b; }";
+        let good = "^ (some 3) { None => 0; Some b => zero U8 b; }";
         assert!(helper("(A : $ { 0 }) (a : A)", good).is_ok());
     }
 
@@ -1276,7 +1275,7 @@ encode ="));
     fn an_extra_match_proves_its_own_motive() {
         let check = |n| changed("encode =", &format!(r"claim = \ (x : MaybeByte) -> $ {{ 0 }} = Eq U8 1 1;
 helper = \ (x : MaybeByte) -> Eq U8 {n} {n} =
-    ^ x : claim {{ None => Eq.Refl U8 1; Some(b) => Eq.Refl U8 1; }};
+    ^ x : claim {{ None => Eq.Refl U8 1; Some b => Eq.Refl U8 1; }};
 encode ="));
         assert!(check(1).is_ok());
         assert_eq!(check(0).unwrap_err(), "helper: wrong equality proof for result");
@@ -1321,7 +1320,7 @@ encode =";
         let helper = r"wrap = \ (A : $ { 0 }) (a : A) -> Option A = Option.Some A a;
 encode =";
         let src = SOURCE.replacen("encode =", helper, 1).replacen("payload = b;",
-            "payload = ^ (wrap U8 b) { None => 0; Some(b) => b; };", 1);
+            "payload = ^ (wrap U8 b) { None => 0; Some b => b; };", 1);
         assert!(translate(&src, false).is_ok());
         let bad = src.replace("wrap U8 b", "wrap U8 unit");
         assert_eq!(translate(&bad, false).unwrap_err(), "encode: wrong argument type");
@@ -1344,7 +1343,7 @@ encode =";
     fn check_before_saving_a_reduced_binding() {
         let define = |other| changed("invalid = Result.Err MaybeByte Unit unit;", &format!(
             "invalid = Result.Err MaybeByte ((^ (some 3) {{
-                Some(b) => &{{ A = Unit; n = b; }};
+                Some b => &{{ A = Unit; n = b; }};
                 None => &{{ n = 0; A = {other}; }};
             }}).A) unit;"));
         assert_eq!(define("U8").unwrap(), translate(SOURCE, false).unwrap());
@@ -1408,8 +1407,8 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         let expected = changed("False => invalid;", "False => ok none;").unwrap();
         for head in [
             "^ (sameByte 0 0) { True => ok; False => Result.Ok MaybeByte Unit; }",
-            "^ (Option.Some Wire w) { None => ok; Some(r) => ok; }",
-            "^ (some 3) { None => ok; Some(b) => ^ (sameByte b 0) { False => ok; True => ok; }; }",
+            "^ (Option.Some Wire w) { None => ok; Some r => ok; }",
+            "^ (some 3) { None => ok; Some b => ^ (sameByte b 0) { False => ok; True => ok; }; }",
         ] {
             assert_eq!(call(head).unwrap(), expected);
         }
@@ -1418,8 +1417,8 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             "^ (sameByte 0 1) { True => invalid; False => ok; }",
             "^ (sameByte 0 0) { True => ok; False => Result.Err MaybeByte Unit; }",
             "^ (sameByte 0 0) { True => ok; False => Result.Ok MaybeByte U8; }",
-            "^ (some 3) { None => ok; Some(b) => ^ (sameByte b 0) { False => ok; True => 7; }; }",
-            "^ (Option.Some Wire w) { None => 7; Some(r) => ok; }",
+            "^ (some 3) { None => ok; Some b => ^ (sameByte b 0) { False => ok; True => 7; }; }",
+            "^ (Option.Some Wire w) { None => 7; Some r => ok; }",
         ] {
             let error = call(head).unwrap_err();
             assert!(error.starts_with("decode: inconsistent result types"), "{head}: {error}");
@@ -1446,8 +1445,8 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             "(^ (sameByte 0 0) { True => &{ f = ok; }; False => &{ f = ok; }; }).f",
             "(^ (sameByte 0 0) { True => &{ f = ok; g = ok; }; False => &{ g = ok; f = ok; }; }).f",
             "(&{ f = ok; previous = f none; }).f",
-            "(^ (some 3) { None => &{ tag = 0; f = ok; }; Some(b) => &{ f = ok; tag = b; }; }).f",
-            "(^ (some 3) { None => &{ r = &{ f = ok; }; }; Some(b) => &{ r = &{ f = ok; }; }; }).r.f",
+            "(^ (some 3) { None => &{ tag = 0; f = ok; }; Some b => &{ f = ok; tag = b; }; }).f",
+            "(^ (some 3) { None => &{ r = &{ f = ok; }; }; Some b => &{ r = &{ f = ok; }; }; }).r.f",
         ] {
             assert_eq!(call(expr).unwrap(), expected);
         }
@@ -1465,7 +1464,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         assert_eq!(call(missing).unwrap_err(), "decode: inconsistent result types in Bool match at False");
         let nested = "(^ (some 3) {
             None => &{ f = ok; };
-            Some(b) => &{ f = ^ (sameByte b 1) { True => ok; False => ok; }; };
+            Some b => &{ f = ^ (sameByte b 1) { True => ok; False => ok; }; };
         }).f";
         assert_eq!(call(nested).unwrap(), expected);
         let bad = nested.replace("True => ok;", "True => 7;");
@@ -1474,7 +1473,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             ("unit", "inconsistent result types in Option match at Some"),
             ("Result.Ok 7 Unit", "expected a type argument"),
         ] {
-            let expr = format!("(^ (some 3) {{ None => &{{ f = ok; tag = {other}; }}; Some(b) => &{{ f = ok; tag = b; }}; }}).f");
+            let expr = format!("(^ (some 3) {{ None => &{{ f = ok; tag = {other}; }}; Some b => &{{ f = ok; tag = b; }}; }}).f");
             assert_eq!(call(&expr).unwrap_err(), format!("decode: {reason}"));
         }
     }
@@ -1489,7 +1488,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             ("f = 7", "this reader needs an expected byte type for a numeral"),
             ("g = ok", "no field f"),
         ] {
-            let expr = format!("(^ (some 3) {{ Some(b) => &{{ {field}; }}; None => &{{ {field}; }}; }}).f unit");
+            let expr = format!("(^ (some 3) {{ Some b => &{{ {field}; }}; None => &{{ {field}; }}; }}).f unit");
             assert_eq!(result(&expr).unwrap_err(), format!("decode: {reason}"));
         }
     }
@@ -1500,7 +1499,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             "False => ^ ((^ (sameByte 0 {byte}) {{
                 True => &{{ f = Result.Err U8 U8; }};
                 False => &{{ f = Result.Ok U8 U8; }};
-            }}).f 7) {{ Ok(b) => ok (some b); Err(e) => invalid; }};"));
+            }}).f 7) {{ Ok b => ok (some b); Err e => invalid; }};"));
         assert_eq!(select(0).unwrap(), translate(SOURCE, false).unwrap());
         assert_eq!(select(1).unwrap(), changed("False => invalid;", "False => ok (some 7);").unwrap());
     }
@@ -1541,7 +1540,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
             assert_eq!(call(bad).unwrap_err(), "decode: inconsistent result types in Bool match at False");
         }
         assert_eq!(call("Option").unwrap_err(), "decode: expected a fully applied data type");
-        let nested = "^ (some 3) { None => Unit; Some(b) => b; }";
+        let nested = "^ (some 3) { None => Unit; Some b => b; }";
         assert_eq!(call(nested).unwrap_err(), "decode: inconsistent result types in Option match at Some");
     }
 
@@ -1550,8 +1549,8 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         let expected = translate(SOURCE, false).unwrap();
         for expr in [
             "Result.Err MaybeByte ARG unit",
-            "^ (Option.None (Option ARG)) { None => invalid; Some(a) => invalid; }",
-            "^ (Option.None (&{ x : ARG; })) { None => invalid; Some(a) => invalid; }",
+            "^ (Option.None (Option ARG)) { None => invalid; Some a => invalid; }",
+            "^ (Option.None (&{ x : ARG; })) { None => invalid; Some a => invalid; }",
             r"(\ (A : $ { 0 }) -> Out = invalid) ARG",
         ] {
             let run = |other| {
@@ -1570,7 +1569,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         for expr in [
             "(^ (sameByte 0 0) { True => ok; False => ok; }) none",
             "Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => Unit; }) unit",
-            "^ (Option.Some Wire w) { None => invalid; Some(r) => ok (some r.payload); }",
+            "^ (Option.Some Wire w) { None => invalid; Some r => ok (some r.payload); }",
         ] {
             changed("False => invalid;", &format!("False => {expr};")).unwrap();
         }
@@ -1583,7 +1582,7 @@ invalid = ^ (equalZero 0) { True => Result.Err MaybeByte Unit unit; False => ok 
         for (from, to, message) in [
             ("tag = 1;", "tag = 2;", "arm Some does not prove"),
             ("True => ok (some w.payload);", "True => ok none;", "arm Some does not prove"),
-            ("Some(b) => Eq.Refl Out (ok (some b));", "Some(b) => Eq.Refl Out (ok none);", "arm Some does not prove"),
+            ("Some b => Eq.Refl Out (ok (some b));", "Some b => Eq.Refl Out (ok none);", "arm Some does not prove"),
             ("None => Eq.Refl Out (ok none);", "None => Eq.Refl MaybeByte none;", "arm None does not prove"),
             ("    None => Eq.Refl Out (ok none);\n", "", "arms do not cover one family"),
             ("^ x : Law {", "^ x : Law { None => Eq.Refl Out (ok none);", "duplicate arm"),

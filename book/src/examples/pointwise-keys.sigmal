@@ -5,13 +5,13 @@ Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
 original = NatSym;
 selected = \ (n : Nat) -> Sym = ^ n {
     Zero => original Nat.Zero;
-    S(k) => original (Nat.S k);
+    S k => original (Nat.S k);
 };
 
 Same = \ (n : Nat) -> $ { 0 } = Eq Sym (original n) (selected n);
 same = \ (n : Nat) -> Same n = ^ n : Same {
     Zero => Eq.Refl Sym (original Nat.Zero);
-    S(k) => Eq.Refl Sym (original (Nat.S k));
+    S k => Eq.Refl Sym (original (Nat.S k));
 };
 
 byProof = \ (n : Nat) (P : Sym -> $ { 0 }) (w : P (original n)) -> P (selected n) =

@@ -361,7 +361,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
         write(0x551, &join.link("joinBlock", 2, Target::Wasm32).unwrap());
     }
     let position = compiler
-        .check(b"^ .std.core.checkIndex 2048 2047 { Ok(i) => .laws.rank 2048 i; Err(_) => 0; }")
+        .check(b"^ .std.core.checkIndex 2048 2047 { Ok i => .laws.rank 2048 i; Err _ => 0; }")
         .unwrap();
     assert_eq!(position.as_nat(), Some(2047));
     drop(position);
@@ -567,7 +567,7 @@ fn check_examples() -> (sigmal::Checked, sigmal::Checked, sigmal::Checked) {
     let independent = compiler.check(
         br"N = .std.core.Nat;
            \ (n : N) (m : N) (r : .repeated.Reading2 n (N.S m)) -> N =
-               ^ r { Stored(_, _, x) => x; }",
+               ^ r { Stored _ _ x => x; }",
     );
     let err = independent.unwrap_err();
     assert_eq!(err.kind, sigmal::ErrorKind::Invalid);

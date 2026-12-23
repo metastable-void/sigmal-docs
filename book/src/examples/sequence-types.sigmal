@@ -12,11 +12,11 @@ ByteString = &@{} { octets : List (Fin 256); };
 CString = #@{} { End; More : Fin 255 -> CString -> CString; };
 
 validScalar = \ (n : Nat) -> Bool = ^ distance 0xD800 n {
-    S(_) => Bool.True;
+    S _ => Bool.True;
     Zero => ^ distance 0xE000 n {
-        S(_) => Bool.False;
+        S _ => Bool.False;
         Zero => ^ distance 0x110000 n {
-            S(_) => Bool.True;
+            S _ => Bool.True;
             Zero => Bool.False;
         };
     };

@@ -14,59 +14,59 @@ Split = \ (y : Nat) (k : Nat) -> $ { 0 } = #{
 };
 View = \ (y : Nat) (n : Nat) -> $ { 0 } = ^ n {
     Zero => Empty;
-    S(k) => Split y k;
+    S k => Split y k;
 };
 view = \ (y : Nat) (n : Nat) (p : Less y n) -> View y n =
     ^ p : (\ (i : Nat) (_ : Less y i) -> $ { 0 } = View y i) {
         Here => Split.Current y y (Eq.Refl y);
-        Next(k, t) => Split.Earlier y k t;
+        Next k t => Split.Earlier y k t;
     };
 
 Accessible = .std.core.Acc 0 0 Nat Less;
 Children = \ (n : Nat) -> $ { 0 } = \ (y : Nat) -> Less y n -> Accessible y;
 child = \ (n : Nat) (w : Accessible n) -> Children n =
     ^ w : (\ (z : Nat) (_ : Accessible z) -> $ { 0 } = Children z) {
-        Intro(_, below) => below;
+        Intro _ below => below;
     };
 accessible = \ (n : Nat) -> Accessible n = ^ n {
     Zero => Accessible.Intro 0
         (\ (y : Nat) (p : Less y 0) -> Accessible y = ^ view y 0 p {});
-    S(k) => {
+    S k => {
         w = accessible k;
         Accessible.Intro (S k)
             (\ (y : Nat) (p : Less y (S k)) -> Accessible y = ^ view y (S k) p {
-                Current(e) => ^ e : (\ (j : Nat) (_ : Eq k j) -> $ { 0 } = Accessible j) {
+                Current e => ^ e : (\ (j : Nat) (_ : Eq k j) -> $ { 0 } = Accessible j) {
                     Refl => w;
                 };
-                Earlier(t) => child k w y t;
+                Earlier t => child k w y t;
             })
     };
 };
 
 zeroSmall = \ (n : Nat) -> Less 0 (S n) = ^ n {
     Zero => Less.Here 0;
-    S(k) => Less.Next 0 (S k) (zeroSmall k);
+    S k => Less.Next 0 (S k) (zeroSmall k);
 };
 raise = \ (m : Nat) (n : Nat) (p : Less m n) -> Less (S m) (S n) = ^ p {
     Here => Less.Here (S m);
-    Next(k, t) => Less.Next (S m) (S k) (raise m k t);
+    Next k t => Less.Next (S m) (S k) (raise m k t);
 };
 Remainder = \ (n : Nat) -> $ { 0 } = &{ value : Nat; smaller : Less value n; };
 start = \ (k : Nat) -> Remainder (S k) = &{ value = 0; smaller = zeroSmall k; };
 increment = \ (k : Nat) (r : Remainder (S k)) -> Remainder (S k) =
     ^ view r.value (S k) r.smaller {
-        Current(_) => start k;
-        Earlier(t) => &{ value = S r.value; smaller = raise r.value k t; };
+        Current _ => start k;
+        Earlier t => &{ value = S r.value; smaller = raise r.value k t; };
     };
 remainder = \ (k : Nat) (a : Nat) -> Remainder (S k) = ^ a {
     Zero => start k;
-    S(i) => increment k (remainder k i);
+    S i => increment k (remainder k i);
 };
 Option = \ (A : $ { 0 }) -> $ { 0 } = #{ None; Some(x : A); };
 divideAt = \ (b : Nat) -> Nat -> Option (Remainder b) =
     ^ b : (\ (k : Nat) -> $ { 0 } = Nat -> Option (Remainder k)) {
         Zero => \ (_ : Nat) -> Option (Remainder 0) = Option.None (Remainder 0);
-        S(k) => \ (a : Nat) -> Option (Remainder (S k)) =
+        S k => \ (a : Nat) -> Option (Remainder (S k)) =
             Option.Some (Remainder (S k)) (remainder k a);
     };
 divide = \ (a : Nat) (b : Nat) -> Option (Remainder b) = divideAt b a;
@@ -75,7 +75,7 @@ divide = \ (a : Nat) (b : Nat) -> Option (Remainder b) = divideAt b a;
 gcdAt = \ (b : Nat) ^ (down = accessible b) -> Nat -> Nat =
     \ (a : Nat) -> Nat = ^ divide a b {
         None => a;
-        Some(r) => down r.value r.smaller b;
+        Some r => down r.value r.smaller b;
     };
 gcd = \ (a : Nat) (b : Nat) -> Nat = gcdAt b a;
 result = gcd 21 15;

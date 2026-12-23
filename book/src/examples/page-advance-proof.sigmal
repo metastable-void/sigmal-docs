@@ -2,7 +2,7 @@ Nat = .std.core.Nat;
 Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
 advance = \ (x : Nat) (n : Nat) -> Nat = ^ n {
     Zero => x;
-    S(k) => Nat.S (advance x k);
+    S k => Nat.S (advance x k);
 };
 \ (start : Nat) -> Eq (advance start 4096) (advance (advance start 2048) 2048) =
     Eq.Refl (advance start 4096)

@@ -58,7 +58,7 @@ fn the_complete_prelude_exposes_the_declared_dependencies() {
 #[test]
 fn signed_constructors_keep_their_meaning_under_a_binder() {
     let src = r"magnitude = \ (x : Int) -> Nat = ^ x {
-            Nonnegative(n) => n; NegativeStep(n) => Nat.S n;
+            Nonnegative n => n; NegativeStep n => Nat.S n;
         };
         step = \ (n : Nat) -> Eq Nat (magnitude (Int.NegativeStep n)) (Nat.S n) =
             Eq.Refl Nat (Nat.S n);
@@ -116,7 +116,7 @@ fn rational_literals_check_against_an_ordinary_constructor_and_proof() {
 #[test]
 fn spelling_selects_the_default_and_expectation_overrides_it() {
     for (text, expected) in [("0.0", 1), ("0.50", 2), ("1.25", 4), ("1e3", 1)] {
-        let src = format!("^ {text} {{ Make(_p, q, _h) => q; }}");
+        let src = format!("^ {text} {{ Make _p q _h => q; }}");
         assert_eq!(check(&src).as_nat(), Some(expected));
     }
     for src in ["1", "0x1e", "0o77", "0b11"] {
@@ -219,7 +219,7 @@ fn first_loading_a_profile_under_a_binder_preserves_its_brands() {
     let src = r"carrier = \ (_ : .machine.U32) -> $ { 0 } = .std.core.Rat;
         input : carrier 1 = 0.01;
         pass = \ (x : carrier 2) -> .std.core.Rat = x;
-        ^ pass input { Make(_, q, _) => q; }";
+        ^ pass input { Make _ q _ => q; }";
     assert_eq!(check(src).as_nat(), Some(100));
     check(
         r"carrier = \ (_ : .machine.U32) -> $ { 0 } = .std.core.Int;

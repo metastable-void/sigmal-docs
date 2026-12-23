@@ -38,9 +38,9 @@ reject_padding 'Result.Err MaybeByte (^ (sameByte 0 0) { True => Unit; False => 
 reject_padding 'Result.Err MaybeByte ((^ (sameByte 0 0) { True => &{ A = Unit; }; False => &{ A = 7; }; }).A) unit' 'decode: inconsistent result types in Bool match'
 
 # Neither None carries a payload from which Rust could infer its element type.
-padding_arm '^ (^ (sameByte w.payload 0) { True => Option.None U8; False => Option.None U8; }) { None => invalid; Some(_b) => invalid; }' typed
+padding_arm '^ (^ (sameByte w.payload 0) { True => Option.None U8; False => Option.None U8; }) { None => invalid; Some _b => invalid; }' typed
 padding_arm 'ok none' padded
-padding_arm '(^ (some 3) { Some(b) => &{ f = Result.Err MaybeByte Unit; tag = b; }; None => &{ tag = 0; f = Result.Err MaybeByte Unit; }; }).f unit' projected
+padding_arm '(^ (some 3) { Some b => &{ f = Result.Err MaybeByte Unit; tag = b; }; None => &{ tag = 0; f = Result.Err MaybeByte Unit; }; }).f unit' projected
 
 # build UNIT EXPECTED: run the C caller on both targets and compare its result.
 build() (

@@ -1,7 +1,7 @@
 Nat = .std.core.Nat;
 advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
     Zero => m;
-    S(k) => advance k (Nat.S m);
+    S k => advance k (Nat.S m);
 };
 
 At = \ (offset : Nat) -> $ { 0 } = #{ Mark; };

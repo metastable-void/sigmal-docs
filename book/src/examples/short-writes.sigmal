@@ -19,12 +19,12 @@ Resume = \ (xs : ByteList) -> $ { 0 } = \ (ys : ByteList) -> Tail ys xs -> Plan;
 At = \ (xs : ByteList) -> $ { 0 } = Resume xs -> Plan;
 front = \ (xs : ByteList) -> At xs = ^ xs : At {
     Nil => \ (_ : Resume (List.Nil Byte)) -> Plan = Plan.Done;
-    Cons(b, bs) => {
+    Cons b bs => {
         offered = List.Cons Byte b bs;
         \ (go : Resume offered) -> Plan = Plan.Send b bs
             (\ (r : Reply offered) -> Plan = ^ r {
-                Wrote(ys, cut) => go ys cut;
-                NoProgress(e) => Plan.Stopped e offered;
+                Wrote ys cut => go ys cut;
+                NoProgress e => Plan.Stopped e offered;
             })
     };
 };
@@ -38,22 +38,22 @@ Children = \ (xs : ByteList) -> $ { 0 } =
     \ (ys : ByteList) -> Tail ys xs -> Accessible ys;
 child = \ (xs : ByteList) (w : Accessible xs) -> Children xs =
     ^ w : (\ (zs : ByteList) (_ : Accessible zs) -> $ { 0 } = Children zs) {
-        Intro(_, below) => below;
+        Intro _ below => below;
     };
 Below = \ (ys : ByteList) (xs : ByteList) -> $ { 0 } = ^ xs {
     Nil => Accessible ys;
-    Cons(_, bs) => Accessible bs -> Accessible ys;
+    Cons _ bs => Accessible bs -> Accessible ys;
 };
 smaller = \ (ys : ByteList) (xs : ByteList) (p : Tail ys xs) -> Below ys xs =
     ^ p : (\ (a : ByteList) (b : ByteList) (_ : Tail a b) -> $ { 0 } = Below a b) {
-        First(_, bs) => \ (w : Accessible bs) -> Accessible bs = w;
-        More(rest, _, bs, cut) => \ (w : Accessible bs) -> Accessible rest =
+        First _ bs => \ (w : Accessible bs) -> Accessible bs = w;
+        More rest _ bs cut => \ (w : Accessible bs) -> Accessible rest =
             child bs w rest cut;
     };
 access = \ (xs : ByteList) -> Accessible xs = ^ xs {
     Nil => Accessible.Intro nil
         (\ (ys : ByteList) (p : Tail ys nil) -> Accessible ys = smaller ys nil p);
-    Cons(b, bs) => {
+    Cons b bs => {
         offered = cons b bs;
         Accessible.Intro offered
             (\ (ys : ByteList) (p : Tail ys offered) -> Accessible ys =

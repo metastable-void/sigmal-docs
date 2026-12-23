@@ -9,7 +9,7 @@
     v = list.toVec U32 xs;
     copy = list.fromVec U32 _ v;
     ^ list.head U32 copy {
-        Some(value) => value;
+        Some value => value;
         None => fallback;
     }
 }

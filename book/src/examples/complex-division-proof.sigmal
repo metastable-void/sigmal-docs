@@ -26,8 +26,8 @@ fractional : Eq C r (pair 0 2.5) = Eq.Refl C r;
 q = .divide one z;
 fifths : same q (ok (pair 0.2 (-0.4))) = refl q;
 recovered = ^ q {
-    Err(e) => Result.Err C Unit e;
-    Ok(v) => ok (product v z);
+    Err e => Result.Err C Unit e;
+    Ok v => ok (product v z);
 };
 back : same recovered (ok one) = refl recovered;
 both = .divide z (pair 3 4);
@@ -44,8 +44,8 @@ signed : Eq (Result Rat Unit) (reciprocal minusTwoThirds) (Result.Ok Rat Unit (-
 
 Answer = #{ ZeroDivisor; Pair : Rat -> Rat -> Answer; };
 answer = ^ q {
-    Err(_) => Answer.ZeroDivisor;
-    Ok(v) => Answer.Pair v.re v.im;
+    Err _ => Answer.ZeroDivisor;
+    Ok v => Answer.Pair v.re v.im;
 };
 checked : .claim = &{ result = answer; exact = Eq.Refl Answer answer; };
 checked

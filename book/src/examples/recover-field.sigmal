@@ -8,8 +8,8 @@ recover = \ (ready : Bool) (a : H) (b : H) -> Pair = {
     result = .tryTake p.left ready;
     spare = p.right;
     ^ result {
-        Ok(taken) => pack taken spare;
-        Err(_) => pack p.left spare;
+        Ok taken => pack taken spare;
+        Err _ => pack p.left spare;
     }
 };
 T = Bool -> H -> H -> Pair;

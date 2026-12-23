@@ -10,7 +10,7 @@ cong = \ (A : $ { 0 }) (f : A -> A)
     };
 same = \ (A : $ { 0 }) (xs : List A) -> Eq (List A) (.copy A xs) xs = ^ xs {
     Empty => Eq.Refl (List A) (List.Empty A);
-    More(x, rest) => cong (List A) (List.More A x)
+    More x rest => cong (List A) (List.More A x)
         (.copy A rest) rest (same A rest);
 };
 same

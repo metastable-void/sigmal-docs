@@ -108,7 +108,7 @@ fn the_level_and_relation_are_fixed_but_the_result_can_vary() {
         reject(&[header, bad].concat());
     }
     let varying = r"R = \ (i : Nat) (y : Nat) (x : Nat) -> $ { 0 } = ^ i {
-        Zero => Empty; S(_) => Nat;
+        Zero => Empty; S _ => Nat;
     };
     W = \ (n : Nat) -> $ { 0 } = .std.core.Acc 0 0 Nat (R n) n;
     \ (p : \ (n : Nat) -> W n) (n : Nat) ^ (go = p n) -> Nat = n";

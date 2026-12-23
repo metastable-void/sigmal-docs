@@ -63,6 +63,13 @@ fn transfer(body: &str) -> Result<sigmal::Checked, Diagnostic> {
 
 #[test]
 fn loans_end_at_call_return_or_when_the_last_view_leaves_scope() {
+    transfer("u = pass h; pass (u : H)").unwrap();
+    assert!(
+        transfer("u = pass (h : H); pass h")
+            .unwrap_err()
+            .message
+            .contains("moved handle")
+    );
     transfer("t = { v = lend h; seen = tag h; tag v }; pass h").unwrap();
     transfer("u = pass h; seen = tag (lend u); pass u").unwrap();
     transfer("t = { h = lend h; tag h }; pass h").unwrap();
@@ -97,18 +104,18 @@ fn loans_end_at_call_return_or_when_the_last_view_leaves_scope() {
 
 #[test]
 fn a_match_consumes_the_same_owner_on_each_returning_path() {
-    let pick = "m = ^ 0 { Zero => h; S(_) => pass h; };";
+    let pick = "m = ^ 0 { Zero => h; S _ => pass h; };";
     transfer(&format!("{pick} pass m")).unwrap();
     let err = transfer(&format!("{pick} t = tag h; m")).unwrap_err();
     assert!(err.message.contains("moved handle"), "{err}");
-    let err = transfer("^ 0 { Zero => h; S(_) => { m = pass h; pass h }; }").unwrap_err();
+    let err = transfer("^ 0 { Zero => h; S _ => { m = pass h; pass h }; }").unwrap_err();
     assert!(err.message.contains("moved handle"), "{err}");
-    let mixed = transfer("v = ^ 1 { Zero => lend h; S(_) => h; }; v").unwrap_err();
+    let mixed = transfer("v = ^ 1 { Zero => lend h; S _ => h; }; v").unwrap_err();
     assert!(mixed.message.contains("different owners"), "{mixed}");
     transfer("^ .std.core.Bool.True { True => h; False => pass h; }").unwrap();
-    let temp = transfer("^ (pass h) { Wrap(r) => pass h; }").unwrap_err();
+    let temp = transfer("^ (pass h) { Wrap r => pass h; }").unwrap_err();
     assert!(temp.message.contains("owned temporary"), "{temp}");
-    transfer("_ (H) = h; ^ 0 { S(_) => pass _; Zero => pass _; }").unwrap();
+    transfer("_ (H) = h; ^ 0 { S _ => pass _; Zero => pass _; }").unwrap();
 }
 
 #[test]
@@ -119,7 +126,7 @@ fn a_discarded_match_still_requires_cleanup_for_owners() {
         ".std.core.Option.Some H h",
         r"\ (_ : N) -> H = pass h",
     ] {
-        let body = format!("_ = ^ 0 {{ Zero => {value}; S(_) => {value}; }}; h");
+        let body = format!("_ = ^ 0 {{ Zero => {value}; S _ => {value}; }}; h");
         let err = transfer(&body).expect_err("discarded owner needs cleanup");
         assert!(
             err.message.contains("discarding an owner requires cleanup"),
@@ -130,16 +137,16 @@ fn a_discarded_match_still_requires_cleanup_for_owners() {
 
 #[test]
 fn patterns_shadow_outer_grants_and_loans_end_with_the_arm() {
-    transfer("n = ^ 1 { Zero => 0; S(h) => h; }; pass h").unwrap();
-    transfer("n = ^ h { Wrap(row) => row.number; }; pass h").unwrap();
-    transfer("^ h { Wrap(_) => pass h; }").unwrap();
-    let held = transfer("v = lend h; ^ v { Wrap(_) => pass h; }").unwrap_err();
+    transfer("n = ^ 1 { Zero => 0; S h => h; }; pass h").unwrap();
+    transfer("n = ^ h { Wrap row => row.number; }; pass h").unwrap();
+    transfer("^ h { Wrap _ => pass h; }").unwrap();
+    let held = transfer("v = lend h; ^ v { Wrap _ => pass h; }").unwrap_err();
     assert!(held.message.contains("live shared view"), "{held}");
-    transfer("n = ^ 1 { Zero => tag h; S(_) => { v = lend h; tag v }; }; pass h").unwrap();
-    transfer("n = tag (^ 1 { S(_) => h; Zero => lend h; }); pass h").unwrap();
-    let stale = transfer("m = pass h; n = ^ h { Wrap(r) => r.number; }; m").unwrap_err();
+    transfer("n = ^ 1 { Zero => tag h; S _ => { v = lend h; tag v }; }; pass h").unwrap();
+    transfer("n = tag (^ 1 { S _ => h; Zero => lend h; }); pass h").unwrap();
+    let stale = transfer("m = pass h; n = ^ h { Wrap r => r.number; }; m").unwrap_err();
     assert!(stale.message.contains("moved handle"), "{stale}");
-    let err = transfer("^ h { Wrap(r) => { m = pass h; n = r.number; m }; }").unwrap_err();
+    let err = transfer("^ h { Wrap r => { m = pass h; n = r.number; m }; }").unwrap_err();
     assert!(err.message.contains("live shared view"), "{err}");
 }
 
@@ -148,11 +155,11 @@ fn nested_field_reads_borrow_the_original_owner() {
     let src = r"&{ ... } = .std.ownership;
         &{ Nat; } = .std.core;
         H = &@{} { inner : &{ number : Nat; }; };
-        run = \ (h : H) -> H = { n = ^ h { Wrap(row) => row.inner.number; }; h };
+        run = \ (h : H) -> H = { n = ^ h { Wrap row => row.inner.number; }; h };
         _ (Contract 0 (H -> H) run) = transfer H run;
         run";
     Compiler::new().check(src.as_bytes()).unwrap();
-    let direct = src.replace("^ h { Wrap(row) => row.inner.number; }", "h.inner.number");
+    let direct = src.replace("^ h { Wrap row => row.inner.number; }", "h.inner.number");
     Compiler::new().check(direct.as_bytes()).unwrap();
     let live = direct.replace("h.inner.number", "h.inner");
     let err = Compiler::new().check(live.as_bytes()).unwrap_err();
@@ -162,7 +169,7 @@ fn nested_field_reads_borrow_the_original_owner() {
 #[test]
 fn standard_constructor_spellings_keep_the_same_usage() {
     for n in ["0", ".std.core.Nat.Zero", ".std.core.Nat.S 0"] {
-        transfer(&format!("^ {n} {{ Zero => h; S(_) => pass h; }}")).unwrap();
+        transfer(&format!("^ {n} {{ Zero => h; S _ => pass h; }}")).unwrap();
     }
     for u in [".std.core.unit", "({})", "({ _ = tag h; })"] {
         transfer(&format!("^ {u} {{ unit => h; }}")).unwrap();
@@ -173,7 +180,7 @@ fn standard_constructor_spellings_keep_the_same_usage() {
         &{ List; Nat; } = .std.core;
         len = \ (xs : List Nat) -> Nat = ^ xs {
             Nil => Nat.Zero;
-            Cons(n, t) => Nat.S (len t);
+            Cons n t => Nat.S (len t);
         };
         _ (Contract 0 (List Nat -> Nat) len) = inspect (List Nat) Nat len;
         len (List.Cons Nat 42 (List.Nil Nat))";
@@ -181,8 +188,8 @@ fn standard_constructor_spellings_keep_the_same_usage() {
         ("Nat.S (len t)", 1),
         ("n", 42),
         ("{ s = Nat.S; s 0 }", 1),
-        ("(^ n { Zero => Nat.S; S(_) => Nat.S; }) 0", 1),
-        ("^ n { Zero => 0; S(p) => Nat.S p; }", 42),
+        ("(^ n { Zero => Nat.S; S _ => Nat.S; }) 0", 1),
+        ("^ n { Zero => 0; S p => Nat.S p; }", 42),
     ] {
         let src = list.replace("Nat.S (len t)", body);
         assert_eq!(
@@ -216,7 +223,7 @@ fn ownership_follows_coverage_and_empty_elimination() {
     assert!(missing.message.contains("missing match arm"), "{missing}");
     let empty = src
         .replace("Vec Nat 0", "#{ No; Dead(bad : #{}); }")
-        .replace("Nil => pass h;", "No => pass h; Dead(bad) => ^ bad {};");
+        .replace("Nil => pass h;", "No => pass h; Dead bad => ^ bad {};");
     client(HANDLES, &empty).unwrap();
     let nested = empty.replace("^ bad {}", "{ m = pass h; n = Nat.S (^ bad {}); h }");
     client(HANDLES, &nested).unwrap();
@@ -227,12 +234,12 @@ fn ownership_follows_coverage_and_empty_elimination() {
     client(HANDLES, &field).unwrap();
 
     let join = empty.replace("No; Dead", "No; Other; Last; Dead").replace(
-        "^ xs { No => pass h; Dead(bad) => ^ bad {}; }",
+        "^ xs { No => pass h; Dead bad => ^ bad {}; }",
         r"{
             p = &{ inner = &{ a = h; k = 1; }; b = 7; };
             x = ^ xs {
                 No => p.inner.a;
-                Dead(bad) => ^ bad {};
+                Dead bad => ^ bad {};
                 Other => { q = p.inner; q.a };
                 Last => p.inner.a;
             };
@@ -245,14 +252,14 @@ fn ownership_follows_coverage_and_empty_elimination() {
     assert!(err.message.contains("moved"), "{err}");
 
     let closure = empty.replace(
-        "^ xs { No => pass h; Dead(bad) => ^ bad {}; }",
-        r"{ take = \ (_ : Nat) -> H = ^ xs { No => pass h; Dead(bad) => ^ bad {}; }; take 0 }",
+        "^ xs { No => pass h; Dead bad => ^ bad {}; }",
+        r"{ take = \ (_ : Nat) -> H = ^ xs { No => pass h; Dead bad => ^ bad {}; }; take 0 }",
     );
     client(HANDLES, &closure).unwrap();
     let hidden = closure.replace(
-        r"take = \ (_ : Nat) -> H = ^ xs { No => pass h; Dead(bad) => ^ bad {}; }; take 0",
+        r"take = \ (_ : Nat) -> H = ^ xs { No => pass h; Dead bad => ^ bad {}; }; take 0",
         r"f = \ (_ : Nat) -> Nat = ^ xs {
-            No => 0; Dead(bad) => { m = pass h; ^ bad {} };
+            No => 0; Dead bad => { m = pass h; ^ bad {} };
         }; pass h",
     );
     let err = client(HANDLES, &hidden).unwrap_err();
@@ -626,7 +633,7 @@ fn recursion_substitutes_the_actual_borrow_sources() {
         .replace("H -> H -> Bool", "List Nat -> H -> H")
         .replace("^ first", "^ xs")
         .replace("True => a;", "Nil => a;")
-        .replace("False => b;", "Cons(_, t) => choose t b a;");
+        .replace("False => b;", "Cons _ t => choose t b a;");
     client(HANDLES, &choose).unwrap();
     let first = choose.replace(
         "(List.Cons Loan (view 2) (List.Nil Loan))",
@@ -683,7 +690,7 @@ fn an_earlier_argument_is_still_in_use_while_checking_the_next_one() {
         assert!(err.message.contains("live shared view"), "{call}: {err}");
     }
     let src = source.replace("keep h h", "keep h (pass h)");
-    for arg in ["pass h", "^ 0 { Zero => pass h; S(_) => h; }"] {
+    for arg in ["pass h", "^ 0 { Zero => pass h; S _ => h; }"] {
         let err = c
             .check(src.replace("(pass h)", &format!("({arg})")).as_bytes())
             .unwrap_err();
@@ -796,7 +803,7 @@ fn a_partial_application_holds_the_owner_until_called_or_moved() {
     for body in [
         "t = tag h; saved h t",
         "wait = { local = h; saved local }; wait 7",
-        "wait = ^ 0 { Zero => saved h; S(_) => saved (.handles.pass h); }; wait 7",
+        "wait = ^ 0 { Zero => saved h; S _ => saved (.handles.pass h); }; wait 7",
         "_ (H) = h; wait = saved _; wait 7",
     ] {
         saved(body).unwrap();
@@ -825,14 +832,14 @@ fn a_partial_application_holds_the_owner_until_called_or_moved() {
 #[test]
 fn a_match_can_preserve_the_usage_common_to_two_checked_functions() {
     for (choice, call) in [
-        ("^ 0 { Zero => saved h; S(_) => .other h; }", "f 7"),
-        ("^ 0 { Zero => saved; S(_) => .other; }", "f h 7"),
+        ("^ 0 { Zero => saved h; S _ => .other h; }", "f 7"),
+        ("^ 0 { Zero => saved; S _ => .other; }", "f h 7"),
     ] {
         saved(&format!("f = {choice}; {call}")).unwrap();
         let err = saved(&format!("f = {choice}; x = {call}; {call}")).unwrap_err();
         assert!(err.message.contains("moved handle"), "{err}");
     }
-    let err = transfer("f = ^ 0 { Zero => pass; S(_) => lend; }; f h").unwrap_err();
+    let err = transfer("f = ^ 0 { Zero => pass; S _ => lend; }; f h").unwrap_err();
     assert!(err.message.contains("incompatible grants"), "{err}");
 
     let first = CHOOSE
@@ -854,8 +861,8 @@ fn a_match_can_preserve_the_usage_common_to_two_checked_functions() {
         .replace("H -> H -> Bool", "H -> Bool");
     c.add_unit("pick", pick.as_bytes()).unwrap();
     for arms in [
-        "Zero => .choose b; S(_) => .pick;",
-        "Zero => .pick; S(_) => .choose b;",
+        "Zero => .choose b; S _ => .pick;",
+        "Zero => .pick; S _ => .choose b;",
     ] {
         let body = format!("{{ f = ^ 0 {{ {arms} }}; f b Bool.True }}");
         let src = KEEP.replace(".choose b b Bool.True", &body);
@@ -869,7 +876,7 @@ fn a_match_can_preserve_the_usage_common_to_two_checked_functions() {
         }
     }
     c.add_unit("other", CHOOSE.as_bytes()).unwrap();
-    let pick = "p = ^ 0 { Zero => .choose b; S(_) => .other a; };";
+    let pick = "p = ^ 0 { Zero => .choose b; S _ => .other a; };";
     for expr in [
         format!("{pick} v = .choose b b Bool.True;"),
         format!("v = {{ {pick} p b Bool.True }};"),
@@ -881,7 +888,7 @@ fn a_match_can_preserve_the_usage_common_to_two_checked_functions() {
     }
     let src = KEEP.replace(
         "v = .choose b b Bool.True;",
-        "p = ^ 0 { Zero => .first b; S(_) => .choose b; }; v = p a Bool.True;",
+        "p = ^ 0 { Zero => .first b; S _ => .choose b; }; v = p a Bool.True;",
     );
     let err = c.check(src.as_bytes()).unwrap_err();
     assert!(err.message.contains("incompatible grants"), "{err}");
@@ -962,7 +969,7 @@ fn partials_keep_possible_sources_separate_from_call_only_borrows() {
     pair(&first, &nested).unwrap();
     let err = pair(CHOOSE, &nested).unwrap_err();
     assert!(err.message.contains("live shared view"), "{err}");
-    let joined = caller("{ p = ^ 0 { Zero => .choose b; S(_) => .choose a; }; p b Bool.True }");
+    let joined = caller("{ p = ^ 0 { Zero => .choose b; S _ => .choose a; }; p b Bool.True }");
     let err = pair(&first, &joined).unwrap_err();
     assert!(err.message.contains("live shared view"), "{err}");
     pair(&first, &joined.replace(".choose a", ".choose b")).unwrap();
@@ -999,8 +1006,8 @@ fn a_local_lambda_captures_its_runtime_reads_until_release() {
         r"g = { r = \ (_ : U) -> T = tag h; \ (_ : U) -> T = r u }; moved = pass h; n = g u; moved",
         r"read = \ (x : U) -> T = { inner = \ (_ : U) -> T = tag h; inner x }; pass h",
         r"f = \ (_ : N) -> T = (\ (_ : N) -> T = tag h) 0; moved = pass h; n = f 0; moved",
-        r"read = \ (n : N) -> T = ^ n { Zero => 0; S(_) => tag h; }; pass h",
-        r"read = ^ 0 { Zero => \ (_ : U) -> T = 0; S(_) => \ (_ : U) -> T = tag h; }; pass h",
+        r"read = \ (n : N) -> T = ^ n { Zero => 0; S _ => tag h; }; pass h",
+        r"read = ^ 0 { Zero => \ (_ : U) -> T = 0; S _ => \ (_ : U) -> T = tag h; }; pass h",
         r"v = { read = \ (_ : U) -> H = lend h; read u }; pass h",
         r"_ (H) = h; read = \ (_ : U) -> T = tag _; pass _",
     ] {
@@ -1018,9 +1025,9 @@ fn moving_a_capture_happens_before_invocation() {
         r"take = \ (_ : U) -> H = { t = tag h; pass h }; take u",
         r"take = \ (x : U) -> H = { inner = \ (_ : U) -> H = pass h; inner x }; take u",
         r"_ (H) = h; take = \ (_ : U) -> H = pass _; take u",
-        r"take = \ (n : N) (_ : U) -> H = ^ n { Zero => h; S(_) => pass h; }; f = take 0; f u",
+        r"take = \ (n : N) (_ : U) -> H = ^ n { Zero => h; S _ => pass h; }; f = take 0; f u",
         r"take = \ (_ : N) -> U -> H = \ (_ : U) -> H = h; f = take 0; f u",
-        r"take = ^ 0 { Zero => \ (_ : U) -> H = pass h; S(_) => \ (_ : U) -> H = h; }; take u",
+        r"take = ^ 0 { Zero => \ (_ : U) -> H = pass h; S _ => \ (_ : U) -> H = h; }; take u",
         r"id = \ (h : T) -> T = h; m = pass h; seen = id 7; m",
         r"t = { read : U -> T = \ (_ : U) -> T = tag h; read u }; pass h",
     ] {
@@ -1040,7 +1047,7 @@ fn moving_a_capture_happens_before_invocation() {
     assert!(err.message.contains("cleanup"), "{err}");
     for body in [
         r"f = \ (x : H) -> H = x; f h",
-        r"f = \ (n : N) (_ : ^ n { Zero => T; S(_) => H; }) -> T = 0; h",
+        r"f = \ (n : N) (_ : ^ n { Zero => T; S _ => H; }) -> T = 0; h",
     ] {
         let err = transfer(body).unwrap_err();
         assert!(err.message.contains("copyable scalar parameters"), "{err}");
@@ -1099,7 +1106,7 @@ fn scalar_parameters_and_results_do_not_turn_a_loan_into_a_copy() {
     assert!(loan.message.contains("copyable scalar"), "{loan}");
     let mixed = r"_ = ^ 0 {
         Zero => \ (_ : T) -> T = 3;
-        S(_) => \ (_ : T) -> T = lend h;
+        S _ => \ (_ : T) -> T = lend h;
     }; h";
     check(mixed).unwrap();
     let mixed = check(&mixed.replace("_ = ^ 0", "f = ^ 0")).unwrap_err();
@@ -1111,14 +1118,14 @@ fn a_match_compares_the_remaining_parameters_of_local_and_named_functions() {
     transfer(
         r"n = {
         r = \ (_ : N) (_ : U) -> T = tag h;
-        f = ^ 0 { Zero => r 0; S(_) => \ (_ : U) -> T = 0; };
+        f = ^ 0 { Zero => r 0; S _ => \ (_ : U) -> T = 0; };
         f u
     }; pass h",
     )
     .unwrap();
     for arms in [
-        r"Zero => saved h; S(_) => \ (_ : .machine.U32) -> H = h;",
-        r"Zero => \ (_ : .machine.U32) -> H = .handles.pass h; S(_) => saved h;",
+        r"Zero => saved h; S _ => \ (_ : .machine.U32) -> H = h;",
+        r"Zero => \ (_ : .machine.U32) -> H = .handles.pass h; S _ => saved h;",
     ] {
         let f = format!("f = ^ 0 {{ {arms} }};");
         saved(&format!("{f} f 7")).unwrap();
@@ -1127,7 +1134,7 @@ fn a_match_compares_the_remaining_parameters_of_local_and_named_functions() {
     }
     let read = r"p = ^ 0 {
         Zero => .choose h h;
-        S(_) => \ (_ : .std.core.Bool) -> H = .choose h h (.std.core.Bool.True);
+        S _ => \ (_ : .std.core.Bool) -> H = .choose h h (.std.core.Bool.True);
     };";
     let held = saved(&format!("n = {{ {read} p (.std.core.Bool.True) }}; h")).unwrap_err();
     assert!(held.message.contains("live shared view"), "{held}");
@@ -1172,7 +1179,7 @@ fn a_closure_takes_one_field_and_leaves_its_sibling() {
         r"p = &{ later = \ (_ : U) -> H = h; }; p.later u",
         r"p = &{ inner = &{ a = h; }; n = 7; };
           f = \ (_ : N) -> H = { q = p.inner; q.a }; f p.n",
-        r"p = &{ a = h; n = 0; }; x = ^ 0 { Zero => p.a; S(_) => pass p.a; }; n = p.n; x",
+        r"p = &{ a = h; n = 0; }; x = ^ 0 { Zero => p.a; S _ => pass p.a; }; n = p.n; x",
         r"(&{ a = pass h; n = 1; }).a",
     ] {
         transfer(body).unwrap_or_else(|e| panic!("{body}: {e}"));
@@ -1206,8 +1213,8 @@ fn a_match_keeps_all_sources_of_a_view_inside_a_record() {
 #[test]
 fn a_join_keeps_only_fields_available_in_every_arm() {
     for arms in [
-        "Zero => p.inner.a; S(_) => { q = p.inner; q.a };",
-        "Zero => { q = p.inner; q.a }; S(_) => p.inner.a;",
+        "Zero => p.inner.a; S _ => { q = p.inner; q.a };",
+        "Zero => { q = p.inner; q.a }; S _ => p.inner.a;",
     ] {
         let prefix =
             format!("p = &{{ inner = &{{ a = h; k = 1; }}; b = 7; }}; x = ^ 0 {{ {arms} }};");
@@ -1217,7 +1224,7 @@ fn a_join_keeps_only_fields_available_in_every_arm() {
         let err = transfer(&format!("{prefix} n = p.inner.k; x")).unwrap_err();
         assert!(err.message.contains("moved"), "{err}");
     }
-    let err = transfer("p = &{ a = h; }; ^ 0 { Zero => p.a; S(_) => lend p.a; }").unwrap_err();
+    let err = transfer("p = &{ a = h; }; ^ 0 { Zero => p.a; S _ => lend p.a; }").unwrap_err();
     assert!(err.message.contains("different owners"), "{err}");
 }
 
@@ -1312,7 +1319,7 @@ fn opening_a_record_selects_from_the_original_places() {
         "p = &{ left = h; }; s = tag p.left; p.left",
         "p = &{ left = h; }; &{ left; } = p; r = &{ left = 1; }; left",
         "p = &{ left = h; n = 0; }; &{ ... } = p; r = &{ left = left; y = n; }; r.left",
-        "p = &{ left = h; }; ^ 0 { Zero => { &{ left; } = p; left }; S(_) => p.left; }",
+        "p = &{ left = h; }; ^ 0 { Zero => { &{ left; } = p; left }; S _ => p.left; }",
         r"p = &{ f = \ (_ : T) -> H = h; }; &{ ... } = p; f 0",
         r"p = &{ left = h; n = 7; }; f = \ (_ : U) -> H = { &{ left; } = p; pass left }; x = p.n; f u",
     ] {
@@ -1376,11 +1383,11 @@ fn each_input_reaches_its_promised_field_across_units() {
         "p = pack a b; _ (H) = p.left; pack _ p.right",
         "p = pack a b; wait = pack p.left; wait p.right",
         r"p = pack a b; take = \ (_ : Unit) -> H = p.left; q = &{ later = take; now = p.right; }; pack (q.later unit) q.now",
-        "f = ^ 0 { Zero => pack a; S(_) => pack (pass a); }; f b",
-        "p = ^ 0 { Zero => pack a b; S(_) => pack (pass a) b; }; p",
-        "^ 0 { Zero => pack a b; S(_) => &{ left = a; right = b; }; }",
+        "f = ^ 0 { Zero => pack a; S _ => pack (pass a); }; f b",
+        "p = ^ 0 { Zero => pack a b; S _ => pack (pass a) b; }; p",
+        "^ 0 { Zero => pack a b; S _ => &{ left = a; right = b; }; }",
         r"w = pack a; f = \ (_ : Unit) -> Pair = w b; f unit",
-        "p = pack a b; ^ 0 { Zero => p; S(_) => pack p.left p.right; }",
+        "p = pack a b; ^ 0 { Zero => p; S _ => pack p.left p.right; }",
         r"f = \ (_ : Unit) -> Pair = pack a b; f unit",
         r"p = pack a b; f = \ (_ : Unit) -> Pair = p; f unit",
         r"p = pack a b; f = \ (_ : Unit) -> H = p.right; pack p.left (f unit)",
@@ -1404,7 +1411,7 @@ fn moving_into_a_field_never_duplicates_or_loses_an_owner() {
         ("&{ left; } = pack a b; pack left b", "cleanup"),
         ("next = pack a; next a", "moved"),
         (
-            r"f = ^ 0 { Zero => \ (_ : Unit) -> Pair = pack a b; S(_) => \ (_ : Unit) -> Pair = pack b a; }; f unit",
+            r"f = ^ 0 { Zero => \ (_ : Unit) -> Pair = pack a b; S _ => \ (_ : Unit) -> Pair = pack b a; }; f unit",
             "incompatible grants",
         ),
         ("next = pack a; p = next b; next p.right", "moved"),
@@ -1413,7 +1420,7 @@ fn moving_into_a_field_never_duplicates_or_loses_an_owner() {
             "moved",
         ),
         (
-            "^ 0 { Zero => pack a b; S(_) => pack b a; }",
+            "^ 0 { Zero => pack a b; S _ => pack b a; }",
             "incompatible grants",
         ),
     ] {
@@ -1505,8 +1512,8 @@ fn a_packed_sibling_can_move_during_a_loan() {
 fn branches_cannot_hide_an_owner_that_only_one_arm_moves() {
     let prefix = "p = &{ inner = pack a b; n = 0; };";
     for arms in [
-        "Zero => p.inner.left; S(_) => { q = p.inner; q.left };",
-        "Zero => { q = p.inner; q.left }; S(_) => p.inner.left;",
+        "Zero => p.inner.left; S _ => { q = p.inner; q.left };",
+        "Zero => { q = p.inner; q.left }; S _ => p.inner.left;",
     ] {
         let err = with_pair(&format!(
             "{prefix} x = ^ 0 {{ {arms} }}; pack x p.inner.right"
@@ -1515,7 +1522,7 @@ fn branches_cannot_hide_an_owner_that_only_one_arm_moves() {
         assert!(err.message.contains("cleanup"), "{err}");
     }
     let err = with_pair(&format!(
-        "{prefix} x = ^ 0 {{ Zero => p.inner.left; S(_) => p.inner.right; }}; pack x p.inner.right"
+        "{prefix} x = ^ 0 {{ Zero => p.inner.left; S _ => p.inner.right; }}; pack x p.inner.right"
     ))
     .unwrap_err();
     assert!(err.message.contains("different owners"), "{err}");
@@ -1549,26 +1556,26 @@ fn a_partial_can_hold_several_owners_through_the_last_argument() {
 #[test]
 fn constructor_bindings_keep_the_same_loans_as_a_single_arm() {
     for body in [
-        "unit() = u; h",
-        "n = { Wrap(r) = h; r.number }; pass h",
-        "Wrap(_) = h; pass h",
-        "n = { Wrap(r) = lend h; r.number }; pass h",
-        "n = { Wrap(h) = h; h.number }; pass h",
-        "n = { @{ .std.core.TextSym \"Wrap\" }(r) = h; r.number }; h",
+        "^ u { unit => h; }",
+        "n = { Wrap r = h; r.number }; pass h",
+        "Wrap _ = h; pass h",
+        "n = { Wrap r = lend h; r.number }; pass h",
+        "n = { Wrap h = h; h.number }; pass h",
+        "n = { @{ .std.core.TextSym \"Wrap\" } r = h; r.number }; h",
     ] {
         transfer(body).unwrap_or_else(|err| panic!("{body}: {err}"));
     }
     for (body, reason) in [
-        ("Wrap(r) = h; pass h", "live shared view"),
-        ("m = h; Wrap(_) = h; m", "moved"),
-        ("Wrap(x) = pass h; pass h", "owned temporary"),
-        ("v = lend h; Wrap(_) = v; pass h", "live shared view"),
-        ("Wrap(r) = h; H.Wrap r", "record"),
+        ("Wrap r = h; pass h", "live shared view"),
+        ("m = h; Wrap _ = h; m", "moved"),
+        ("Wrap x = pass h; pass h", "owned temporary"),
+        ("v = lend h; Wrap _ = v; pass h", "live shared view"),
+        ("Wrap r = h; H.Wrap r", "record"),
     ] {
         let err = transfer(body).unwrap_err();
         assert!(err.message.contains(reason), "{body}: {err}");
     }
-    assert!(transfer("S(_) = 1; h").is_err());
+    assert!(transfer("S _ = 1; h").is_err());
 }
 
 #[test]
@@ -1591,26 +1598,26 @@ fn a_wrapper_pattern_uses_the_original_field_grants() {
         );
     }
     for body in [
-        "Wrap(r) = pack a b; pack r.left r.right",
-        "p = pack a b; Wrap(r) = (p); pack r.left p.right",
-        "p = pack a b; Wrap(r) = { p }; Pair.Wrap r",
-        "p = pack a b; Wrap(r) = ^ 0 { Zero => p; S(_) => p; }; Pair.Wrap r",
+        "Wrap r = pack a b; pack r.left r.right",
+        "p = pack a b; Wrap r = (p); pack r.left p.right",
+        "p = pack a b; Wrap r = { p }; Pair.Wrap r",
+        "p = pack a b; Wrap r = ^ 0 { Zero => p; S _ => p; }; Pair.Wrap r",
         "q = &{ only = pack a b; }; { q }.only",
-        "^ (pack a b) { Wrap(r) => Pair.Wrap r; }",
-        "p = pack a b; x = ^ p { Wrap(r) => r.left; }; pack x p.right",
-        "p = pack a b; Wrap(r) = p; &{ left; } = r; pack left p.right",
-        "p = pack a b; Wrap(r) = p; Wrap(t) = p; pack r.left t.right",
-        "p = pack a b; { Wrap(p) = p; Pair.Wrap p }",
-        "p = pack a b; Wrap(r) = p; _ (H) = r.right; pack p.left _",
-        "p = &{ inner = pack a b; }; Wrap(r) = p.inner; pack r.left p.inner.right",
-        "p = pack a b; Wrap(_) = p; p",
-        "p = pack a b; Wrap(r) = p; { p = 7; pack r.left r.right }",
-        "p = pack a b; Wrap(r) = p; Pair.Wrap r",
-        "p = pack a b; Wrap(r) = p; &{ left = x; } = r; pack x p.right",
-        "p = pack a b; Wrap(r) = p; n = .handles.tag r.left; pack p.left r.right",
+        "^ (pack a b) { Wrap r => Pair.Wrap r; }",
+        "p = pack a b; x = ^ p { Wrap r => r.left; }; pack x p.right",
+        "p = pack a b; Wrap r = p; &{ left; } = r; pack left p.right",
+        "p = pack a b; Wrap r = p; Wrap t = p; pack r.left t.right",
+        "p = pack a b; { Wrap p = p; Pair.Wrap p }",
+        "p = pack a b; Wrap r = p; _ (H) = r.right; pack p.left _",
+        "p = &{ inner = pack a b; }; Wrap r = p.inner; pack r.left p.inner.right",
+        "p = pack a b; Wrap _ = p; p",
+        "p = pack a b; Wrap r = p; { p = 7; pack r.left r.right }",
+        "p = pack a b; Wrap r = p; Pair.Wrap r",
+        "p = pack a b; Wrap r = p; &{ left = x; } = r; pack x p.right",
+        "p = pack a b; Wrap r = p; n = .handles.tag r.left; pack p.left r.right",
         "wrap = Pair.Wrap; wrap (&{ left = a; right = b; })",
-        r"p = pack a b; Wrap(r) = p; f = \ (_ : Unit) -> H = r.left; pack (f unit) p.right",
-        "p = pack a b; x = ^ 0 { Zero => { Wrap(r) = p; r.left }; S(_) => p.left; }; pack x p.right",
+        r"p = pack a b; Wrap r = p; f = \ (_ : Unit) -> H = r.left; pack (f unit) p.right",
+        "p = pack a b; x = ^ 0 { Zero => { Wrap r = p; r.left }; S _ => p.left; }; pack x p.right",
     ] {
         with_pair(body).unwrap_or_else(|err| panic!("{body}: {err}"));
     }
@@ -1619,45 +1626,45 @@ fn a_wrapper_pattern_uses_the_original_field_grants() {
 #[test]
 fn wrapping_or_matching_cannot_copy_discard_or_reorder_owners() {
     for (body, reason) in [
-        ("p = pack a b; Wrap(r) = p; pack r.left p.left", "moved"),
-        ("p = pack a b; Wrap(r) = p; pack p.right r.right", "moved"),
+        ("p = pack a b; Wrap r = p; pack r.left p.left", "moved"),
+        ("p = pack a b; Wrap r = p; pack p.right r.right", "moved"),
         (
-            "p = pack a b; x = ^ p { Wrap(r) => r.left; }; pack p.left x",
+            "p = pack a b; x = ^ p { Wrap r => r.left; }; pack p.left x",
             "moved",
         ),
-        ("p = pack a b; Wrap(r) = p; x = r.left; p", "moved"),
-        ("p = pack a b; Wrap(r) = p; x = p; Pair.Wrap r", "moved"),
-        ("p = pack a b; Wrap(r) = { p }; x = p; Pair.Wrap r", "moved"),
+        ("p = pack a b; Wrap r = p; x = r.left; p", "moved"),
+        ("p = pack a b; Wrap r = p; x = p; Pair.Wrap r", "moved"),
+        ("p = pack a b; Wrap r = { p }; x = p; Pair.Wrap r", "moved"),
         (
-            "p = pack a b; Wrap(r) = ^ 0 { Zero => p; S(_) => p; }; x = p; Pair.Wrap r",
+            "p = pack a b; Wrap r = ^ 0 { Zero => p; S _ => p; }; x = p; Pair.Wrap r",
             "moved",
         ),
         ("q = &{ only = pack a b; }; x = { q }.only; q.only", "moved"),
         (
-            "p = &{ inner = pack a b; }; Wrap(r) = p.inner; x = p; Pair.Wrap r",
+            "p = &{ inner = pack a b; }; Wrap r = p.inner; x = p; Pair.Wrap r",
             "moved",
         ),
-        ("p = pack a b; Wrap(r) = p; q = Pair.Wrap r; p", "moved"),
-        ("Wrap(_) = pack a b; pack a b", "cleanup"),
+        ("p = pack a b; Wrap r = p; q = Pair.Wrap r; p", "moved"),
+        ("Wrap _ = pack a b; pack a b", "cleanup"),
         (
-            "p = pack a b; Wrap(r) = p; x = ^ 0 { Zero => r.left; S(_) => r.left; }; pack x p.left",
+            "p = pack a b; Wrap r = p; x = ^ 0 { Zero => r.left; S _ => r.left; }; pack x p.left",
             "moved",
         ),
         (
-            "p = pack a b; Wrap(r) = p; x = ^ 0 { Zero => r.left; S(_) => r.right; }; pack x p.left",
+            "p = pack a b; Wrap r = p; x = ^ 0 { Zero => r.left; S _ => r.right; }; pack x p.left",
             "different owners",
         ),
         (
-            "p = pack a b; Wrap(r) = p; &{ left; } = r; pack left p.left",
+            "p = pack a b; Wrap r = p; &{ left; } = r; pack left p.left",
             "moved",
         ),
         (
-            "x = ^ (pack a b) { Wrap(r) => r.left; }; pack x b",
+            "x = ^ (pack a b) { Wrap r => r.left; }; pack x b",
             "cleanup",
         ),
-        ("x = { Wrap(r) = pack a b; r.right }; pack a x", "cleanup"),
+        ("x = { Wrap r = pack a b; r.right }; pack a x", "cleanup"),
         (
-            "p = pack a b; Wrap(r) = p; pack p.right r.left",
+            "p = pack a b; Wrap r = p; pack p.right r.left",
             "promised ownership",
         ),
         ("Pair.Wrap (&{ left = a; right = a; })", "moved"),
@@ -1674,7 +1681,7 @@ fn only_checked_independent_fields_can_move_through_a_pattern() {
     c.add_unit("pairs", PACK.as_bytes()).unwrap();
     let opaque = r"&{ Pair; pack; } = .pairs;
         &{ Contract; transfer; } = .std.ownership;
-        f = \ (p : Pair) -> Pair = { Wrap(row) = p; pack row.left row.right };
+        f = \ (p : Pair) -> Pair = { Wrap row = p; pack row.left row.right };
         _ (Contract 0 (Pair -> Pair) f) = transfer Pair f;
         f";
     let err = c.check(opaque.as_bytes()).unwrap_err();
@@ -1688,13 +1695,13 @@ fn only_checked_independent_fields_can_move_through_a_pattern() {
         "#;
     let source = FORWARD_PAIR.replace(
         "p = pack a b;",
-        "Wrap(row) = Box.Wrap (&{ left = a; right = b; }); p = Pair.Wrap row;",
+        "Wrap row = Box.Wrap (&{ left = a; right = b; }); p = Pair.Wrap row;",
     );
     let checked = format!("{manual}{source}");
     c.check(checked.as_bytes()).unwrap();
     let named = checked.replace(
-        "Wrap(row) = Box.Wrap (&{ left = a; right = b; });",
-        "saved = Box.Wrap (&{ left = a; right = b; }); Wrap(_) = saved; Wrap(row) = saved;",
+        "Wrap row = Box.Wrap (&{ left = a; right = b; });",
+        "saved = Box.Wrap (&{ left = a; right = b; }); Wrap _ = saved; Wrap row = saved;",
     );
     c.check(named.as_bytes()).unwrap();
     let other = named

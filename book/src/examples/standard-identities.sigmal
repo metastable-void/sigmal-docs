@@ -10,12 +10,12 @@ asBool = \ (x : Copy) -> Bool = ^ x {
 Id = &@{} { value : Nat; };
 short : Id = &{ value = 7; };
 explicit = Id.Wrap (&{ value = 7; });
-read = \ (x : Id) -> Nat = ^ x { Wrap(row) => row.value; };
+read = \ (x : Id) -> Nat = ^ x { Wrap row => row.value; };
 
 Reply = #@{} { Missing; Found(n : Nat); };
 reply = Reply.Found (read explicit);
 &{
     flag = asBool Copy.True;
     projected = short.value;
-    matched = ^ reply { Missing => 0; Found(n) => n; };
+    matched = ^ reply { Missing => 0; Found n => n; };
 }

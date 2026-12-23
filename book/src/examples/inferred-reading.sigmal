@@ -5,7 +5,7 @@ keep = \ (A : $ { 0 }) (x : A) -> A = x;
 read = \ (r : Reading) -> U32 = {
     value = ^ r {
         Missing => keep _ 42;
-        Sample(x) => keep _ x;
+        Sample x => keep _ x;
     };
     widen value
 };

@@ -71,7 +71,7 @@ The following source function uses both disjointness of constructors and injecti
 
 ```sigmal
 tailOf = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> Vec A n = ^ xs {
-    Cons(k, a, tail) => tail;
+    Cons k a tail => tail;
 };
 ```
 

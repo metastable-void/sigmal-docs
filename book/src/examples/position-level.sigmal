@@ -15,8 +15,8 @@ pack = \ (u : Nat) (A : $ { u }) (x : A)
     &{ levelAt = f; length = n; position = i; stored = u; agrees = eq; Carrier = A; item = x; };
 
 pick = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
-    First(k) => k;
-    Next(_, _) => 0;
+    First k => k;
+    Next _ _ => 0;
 };
 first = pack 1 ($ { 0 }) Nat pick 2 (Fin.First 1) (Eq0.Refl Nat 1);
 second = pack 0 Nat 7 pick 2 (Fin.Next 1 (Fin.First 0)) (Eq0.Refl Nat 0);

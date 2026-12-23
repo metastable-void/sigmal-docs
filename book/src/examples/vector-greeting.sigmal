@@ -7,7 +7,7 @@ Output = \ (R : $ { 0 }) -> $ { 0 } = &{
 \ (R : $ { 0 }) (done : U32 -> R) (io : Output R) -> R = {
     write = \ (n : Nat) (next : R) (data : Vec U8 n) -> R = ^ data {
         Nil => next;
-        Cons(k, b, tail) => io.emitByte (widen b) \ (written : U32) -> R =
+        Cons k b tail => io.emitByte (widen b) \ (written : U32) -> R =
             ^ eqWord written 1 {
                 True => write k next tail;
                 False => done 1;

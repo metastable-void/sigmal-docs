@@ -3,8 +3,8 @@
 
 add = \ (n : Nat) -> U32 -> U32 = ^ n {
     Zero => \ (x : U32) -> U32 = x;
-    S(k) => \ (x : U32) -> U32 = wrapAdd 1 (add k x);
+    S k => \ (x : U32) -> U32 = wrapAdd 1 (add k x);
 };
-Make(p, _, _) = 0.016;
-count = ^ p { Nonnegative(n) => n; NegativeStep(n) => Nat.S n; };
+Make p _ _ = 0.016;
+count = ^ p { Nonnegative n => n; NegativeStep n => Nat.S n; };
 add count

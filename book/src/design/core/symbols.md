@@ -66,7 +66,7 @@ Use the [private count](#checking-the-first-constructor-names) for the payload. 
 ```sigmal
 lower = \ (n : Nat) -> Count = ^ n {
     Zero => Count.Z;
-    S(k) => Count.S (lower k);
+    S k => Count.S (lower k);
 };
 NatSym = \ (n : Nat) -> Sym = number (lower n);
 NatSym (Nat.S (Nat.S Nat.Zero))
@@ -264,9 +264,9 @@ At a split with threshold `k`, suppose the left branch has already been written 
 ```sigmal
 cut = \ (k : Nat) -> Nat -> X = ^ k {
     Zero => g;
-    S(i) => \ (m : Nat) -> X = ^ m {
+    S i => \ (m : Nat) -> X = ^ m {
         Zero => x;
-        S(j) => cut i j;
+        S j => cut i j;
     };
 };
 cut
@@ -314,8 +314,8 @@ The byte case needs a function from `Fin 256` to `Bits 8`. The key reader builds
 
 ```sigmal
 digits = \ (n : Nat) (i : Fin n) -> P = ^ i {
-    First(_k) => zeroBits;
-    Next(k, j) => bump (digits k j);
+    First _k => zeroBits;
+    Next k j => bump (digits k j);
 };
 digits 256
 ```
@@ -386,7 +386,7 @@ The public [`ByteString` declaration](kernel-literals.md#replaying-text-and-byte
 
 ```sigmal
 ^ s {
-    Wrap(payload) => keyFromOctets payload.octets;
+    Wrap payload => keyFromOctets payload.octets;
 }
 ```
 
@@ -404,7 +404,7 @@ The [`BytesSym` fixture](../../examples/BytesSym.agda) takes the brand from a re
 
 ```sigmal
 ^ s {
-    Wrap(payload) => keyFromScalars payload.scalars;
+    Wrap payload => keyFromScalars payload.scalars;
 }
 ```
 

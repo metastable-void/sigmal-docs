@@ -1123,7 +1123,7 @@ int main(void) {
     sigmal_artifact_release(owned);
     r = (result){0};
     sigmal_bytes counter = B("N = .std.core.Nat; W = .machine.U32; "
-        "go = \\ (n : N) -> W = ^ n { Zero => 42; S(k) => go k; }; go 4096");
+        "go = \\ (n : N) -> W = ^ n { Zero => 42; S k => go k; }; go 4096");
     assert(sigmal_compile(counter, 0, 0, SIGMAL_IR, B("answer"), 0, 0, receive, &r) == SIGMAL_OK);
     assert(r.called == 1 && r.has_ir);
     r = (result){0};

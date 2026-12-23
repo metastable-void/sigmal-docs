@@ -6,10 +6,10 @@ Reading2 = \ (i : Nat) (j : Nat) -> $ { 0 } = #{
     Stored : \ (i : Nat) (j : Nat) (v : Nat) -> Reading2 i j;
 };
 read = \ (m : Nat) (w : Reading2 0 (S m)) -> Nat = ^ w {
-    Stored(_, _, value) => value;
+    Stored _ _ value => value;
 };
 readNext = \ (n : Nat) (r : Reading2 n (S n)) -> Nat = {
-    Stored(_, _, x) = r;
+    Stored _ _ x = r;
     x
 };
 &{ Reading2 = Reading2; read = read; readNext = readNext; }

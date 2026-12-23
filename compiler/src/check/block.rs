@@ -113,8 +113,16 @@ impl Checker<'_> {
                     }
                     let coverage = self.coverage(&family, expr, cases::Patterns::Binding(index))?;
                     let names = self.pattern_names(binders, scope, d)?;
-                    let pattern =
-                        coverage.bind(self.kernel, index, &names, scope, &mut defined, expr)?;
+                    let pattern = coverage.bind(
+                        self,
+                        index,
+                        binders,
+                        &names,
+                        scope,
+                        &mut defined,
+                        expr,
+                        d,
+                    )?;
                     scope.trace_pattern(binders, names);
                     self.refine_arm(&family, &pattern, scope, &mut [])?;
                     pending.push((family, coverage, pattern));
@@ -124,14 +132,14 @@ impl Checker<'_> {
                     let obj = self.payload(obj).map_err(|err| err.at(&expr.span))?;
                     let mut selections = Vec::new();
                     if let Some(keys) = keys {
-                        for (key, target) in keys {
+                        for (key, target, annotation) in keys {
                             let name = self.key(key, scope, d)?;
                             let local = match target {
                                 Target::Discard => None,
                                 Target::Named(key) => Some((self.key(key, scope, d)?, &key.span)),
                                 Target::Same => Some((text_binding(&name, &key.span)?, &key.span)),
                             };
-                            selections.push((name, &key.span, local));
+                            selections.push((name, &key.span, local, annotation.as_ref()));
                         }
                     }
                     let Node::Row(row) = self.kernel.get(obj.ty) else {
@@ -147,12 +155,13 @@ impl Checker<'_> {
                                 field.name.clone(),
                                 &expr.span,
                                 Some((name, &expr.span)),
+                                None,
                             ));
                         }
                     }
                     // Resolve every selector before introducing the first name.
                     // A discard checks membership without projecting a value.
-                    for (key, span, _) in &selections {
+                    for (key, span, _, _) in &selections {
                         if !scope_contains(row, key) {
                             return Err(Diagnostic::new(
                                 (*span).clone(),
@@ -161,9 +170,21 @@ impl Checker<'_> {
                         }
                     }
                     let mut opened = Vec::new();
-                    for (key, span, target) in selections {
-                        let Some((name, at)) = target else { continue };
+                    for (key, span, target, annotation) in selections {
+                        if target.is_none() && annotation.is_none() {
+                            continue;
+                        }
                         let field = self.field(obj, &key).map_err(|err| err.at(span))?;
+                        if let Some(annotation) = annotation {
+                            let ty = self.type_of(annotation, scope, d)?.0;
+                            if !self.kernel.equal(ty, field.ty, 0)? {
+                                return Err(Diagnostic::new(
+                                    annotation.span.clone(),
+                                    "field binder annotation does not match record field",
+                                ));
+                            }
+                        }
+                        let Some((name, at)) = target else { continue };
                         define(scope, &mut defined, &name, field, at)?;
                         if scope.usage.is_some() {
                             opened.push((key, name, field.ty));

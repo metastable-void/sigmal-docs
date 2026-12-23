@@ -6,13 +6,13 @@ Tree = \ (A : $ { 0 }) -> $ { 0 } = #{
 };
 grow = \ (x : U32) (n : Nat) -> Tree U32 = ^ n {
     Zero => Tree.Tip U32 x;
-    S(k) => {
+    S k => {
         child = grow x k;
         Tree.Fork U32 child child
     };
 };
 sum = \ (t : Tree U32) -> U32 = ^ t {
-    Tip(x) => x;
-    Fork(l, r) => wrapAdd (sum l) (sum r);
+    Tip x => x;
+    Fork l r => wrapAdd (sum l) (sum r);
 };
 \ (x : U32) -> U32 = sum (grow x 30)

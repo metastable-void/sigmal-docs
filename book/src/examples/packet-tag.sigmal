@@ -3,13 +3,13 @@
 
 Packet = \ (key : Sym) (A : $ { 0 }) -> $ { 0 } = #@ @{ key } { Data(value : A); };
 advance = \ (key : Sym) (p : Packet key U32) -> Packet key U32 = {
-    Data(x) = p;
+    Data x = p;
     Packet.Data key U32 (wrapAdd 1 x)
 };
 
 rx = TextSym "receive";
 make = (Packet rx).Data U32;
 \ (x : U32) -> U32 = {
-    Data(y) = advance rx (advance rx (make x));
+    Data y = advance rx (advance rx (make x));
     y
 }

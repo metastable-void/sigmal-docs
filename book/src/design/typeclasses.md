@@ -48,7 +48,7 @@ Wrapping and saturating negation each have type `I8 -> I8`, so either can supply
 
 ## Lexical defaults
 
-A dictionary is one application of the [lexical default rule](core/lexical-defaults.md#lexical-defaults). For example, `_ (Neg I8) = wrappingNeg;` registers a value of type `Neg I8`. An inner registration for `Neg I8` shadows it. Defaults for other types remain in scope.
+A dictionary is one application of the [lexical default rule](core/lexical-defaults.md#lexical-defaults). For example, `_ Neg I8 = wrappingNeg;` registers a value of type `Neg I8`. An inner registration for `Neg I8` shadows it. Defaults for other types remain in scope.
 
 For the generic `-` above, suppose `x : I8` holds −128 and both negation dictionaries are in scope.
 

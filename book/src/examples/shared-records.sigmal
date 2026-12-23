@@ -2,24 +2,24 @@
 
 Tree = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
     Zero => A;
-    S(k) => &{ left : Tree A k; right : Tree A k; };
+    S k => &{ left : Tree A k; right : Tree A k; };
 };
 
 Reordered = \ (n : Nat) -> $ { 0 } = ^ n {
     Zero => Nat;
-    S(k) => &{ right : Reordered k; left : Reordered k; };
+    S k => &{ right : Reordered k; left : Reordered k; };
 };
 
 Deep = \ (A : $ { 0 }) -> $ { 0 } = Tree A 4096;
 
 build = \ (n : Nat) -> Tree Nat n = ^ n {
     Zero => 7;
-    S(k) => &{ left = build k; right = build k; };
+    S k => &{ left = build k; right = build k; };
 };
 
 mirror = \ (n : Nat) -> Reordered n = ^ n {
     Zero => 7;
-    S(k) => &{ right = mirror k; left = mirror k; };
+    S k => &{ right = mirror k; left = mirror k; };
 };
 
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };

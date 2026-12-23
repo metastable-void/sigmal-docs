@@ -41,8 +41,8 @@ fn a_reborrow_expires_with_the_block() {
         r"x = { f = \ (_ : .machine.U32) -> H = lend h; y = tag (f 0); tag (f y) }; h",
         "x = { v = { q = lend h; q }; tag v }; h",
         "x = { _ (H) = lend h; y = sample _ 0; tag _ }; h",
-        "x = { v = ^ 0 { Zero => lend h; S(_) => lend h; }; sample v 0 }; h",
-        "x = { f = ^ 0 { Zero => sample h; S(_) => sample h; }; f 7 }; pass h",
+        "x = { v = ^ 0 { Zero => lend h; S _ => lend h; }; sample v 0 }; h",
+        "x = { f = ^ 0 { Zero => sample h; S _ => sample h; }; f 7 }; pass h",
     ] {
         transfer(body).unwrap_or_else(|err| panic!("{body}: {err}"));
     }
@@ -117,7 +117,7 @@ fn the_caller_protects_every_possible_source_of_an_exclusive_result() {
     for body in [
         "v = .choose a b flag; .access.sample v 0",
         "pick = .choose a b; v = pick flag; .handles.tag v",
-        "v = ^ 0 { Zero => .access.lend a; S(_) => .access.lend b; }; .access.sample v 0",
+        "v = ^ 0 { Zero => .access.lend a; S _ => .access.lend b; }; .access.sample v 0",
     ] {
         pair(&choose, body).unwrap_or_else(|err| panic!("{body}: {err}"));
     }
@@ -125,7 +125,7 @@ fn the_caller_protects_every_possible_source_of_an_exclusive_result() {
         "v = .choose a b flag; .handles.tag a",
         "v = .choose a b flag; .handles.tag b",
         "pick = .choose a b; v = pick flag; pick flag",
-        "v = ^ 0 { Zero => .access.lend a; S(_) => .access.lend b; }; .handles.tag b",
+        "v = ^ 0 { Zero => .access.lend a; S _ => .access.lend b; }; .handles.tag b",
         ".choose a a flag",
         "v = .access.lend a; .choose v v flag",
         ".choose (.access.lend a) a flag",
@@ -133,7 +133,7 @@ fn the_caller_protects_every_possible_source_of_an_exclusive_result() {
         "v = .access.lend a; .choose v { v } flag",
         "v = .access.lend a; g = .choose v; g v flag",
         ".choose { v = .access.lend a; v } a flag",
-        "p = ^ 0 { Zero => &{ x = .access.lend a; y = .access.lend b; }; S(_) => &{ x = .access.lend b; y = .access.lend a; }; }; .handles.tag p.x",
+        "p = ^ 0 { Zero => &{ x = .access.lend a; y = .access.lend b; }; S _ => &{ x = .access.lend b; y = .access.lend a; }; }; .handles.tag p.x",
         "p = &{ x = .access.lend a; }; .choose p.x p.x flag",
     ] {
         let err = pair(&choose, body).unwrap_err();
@@ -209,8 +209,8 @@ fn overlapping_arguments_conflict_in_either_order() {
 #[test]
 fn a_wrapper_alias_keeps_the_same_exclusive_holder() {
     for body in [
-        "^ (pack a b) { Wrap(r) => .access.lend r.left; }",
-        "Wrap(r) = pack a b; .access.lend r.left",
+        "^ (pack a b) { Wrap r => .access.lend r.left; }",
+        "Wrap r = pack a b; .access.lend r.left",
     ] {
         let err = pair(CHOOSE, body).unwrap_err();
         assert!(
@@ -218,7 +218,7 @@ fn a_wrapper_alias_keeps_the_same_exclusive_holder() {
             "{body}: {err}"
         );
     }
-    let start = "p = Pair.Wrap (&{ left = .access.lend a; right = .access.lend b; }); Wrap(r) = p;";
+    let start = "p = Pair.Wrap (&{ left = .access.lend a; right = .access.lend b; }); Wrap r = p;";
     for body in [
         "v = .access.lend r.left; .handles.tag p.right",
         "read = .access.sample p.left; read (.handles.tag r.right)",

@@ -2,6 +2,6 @@ Nat = .std.core.Nat;
 Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
 add = \ (a : Nat) (b : Nat) -> Nat = ^ b {
     Zero => a;
-    S(k) => Nat.S (add a k);
+    S k => Nat.S (add a k);
 };
 \ (n : Nat) -> Eq (add 0 n) n

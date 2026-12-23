@@ -94,7 +94,7 @@ fn annotations_survive_reordered_fields_projections_and_constructor_arguments() 
 fn a_shared_match_type_replays_with_the_same_open_arm_bodies() {
     let types = "V = #{ Off; On; }; T = #{ Absent; Here(x : V); };";
     let claim = format!("{types} V -> T -> V");
-    let choice = "^ t { Absent => keep _ _; Here(x) => keep _ x; }";
+    let choice = "^ t { Absent => keep _ _; Here x => keep _ x; }";
     let source = format!(
         r"{types}
         keep = \ (A : $ {{ 0 }}) (x : A) -> A = x;
@@ -105,13 +105,13 @@ fn a_shared_match_type_replays_with_the_same_open_arm_bodies() {
         }}"
     );
     let direct = format!(
-        r"{types} \ (fallback : V) (t : T) -> V = ^ t {{ Here(x) => x; Absent => fallback; }}"
+        r"{types} \ (fallback : V) (t : T) -> V = ^ t {{ Here x => x; Absent => fallback; }}"
     );
     let expected = round_trip(&direct, &claim);
     assert_eq!(round_trip(&source, &claim), expected);
     let swapped = source.replace(
-        "Absent => keep _ _; Here(x) => keep _ x;",
-        "Here(x) => keep _ x; Absent => keep _ _;",
+        "Absent => keep _ _; Here x => keep _ x;",
+        "Here x => keep _ x; Absent => keep _ _;",
     );
     assert_eq!(round_trip(&swapped, &claim), expected);
     let nested = source.replace(choice, &format!("keep _ ({choice})"));
@@ -124,7 +124,7 @@ fn a_shared_match_type_replays_with_the_same_open_arm_bodies() {
 
 #[test]
 fn a_plain_match_binds_the_child_before_its_unused_answer() {
-    let source = r"N = #{ Z; S(k : N); }; \ (n : N) -> N = ^ n { Z => N.Z; S(k) => k; }";
+    let source = r"N = #{ Z; S(k : N); }; \ (n : N) -> N = ^ n { Z => N.Z; S k => k; }";
     let claim = "N = #{ Z; S(k : N); }; N -> N";
     let proof = round_trip(source, claim);
     let mut p = decode(&proof).unwrap();
@@ -144,7 +144,7 @@ fn a_plain_match_binds_the_child_before_its_unused_answer() {
         B = #{ Yes; No; };
         choose = \ (b : B) (n : N) -> N = ^ n {
             Z => N.Z;
-            S(k) => ^ b { Yes => choose b k; No => k; };
+            S k => ^ b { Yes => choose b k; No => k; };
         };
         choose B.No";
     assert_eq!(proof, round_trip(choose, claim));
@@ -160,8 +160,8 @@ fn the_checked_claim_distinguishes_a_child_from_its_recursive_answer() {
     let wrong = claim.replace("=> k;", "=> N.Zero;");
     reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
     let wrong = claim.replace(
-        r"\ (n : N) -> Step n (^ n { Zero => N.Zero; Next(k) => k; })",
-        r"rec = \ (n : N) -> N = ^ n { Zero => N.Zero; Next(k) => rec k; };
+        r"\ (n : N) -> Step n (^ n { Zero => N.Zero; Next k => k; })",
+        r"rec = \ (n : N) -> N = ^ n { Zero => N.Zero; Next k => rec k; };
           \ (n : N) -> Step n (rec n)",
     );
     reject(&p, wrong.as_bytes(), ErrorKind::Invalid, "requested type");
@@ -177,7 +177,7 @@ fn restored_answers_follow_all_fields_and_precede_the_result_function() {
         r"{decl}
         \ (A : $ {{ 0 }}) (t : T A) -> A -> T A = ^ t {{
             Leaf => \ (_ : A) -> T A = (T A).Leaf;
-            Pair(x, tag, y) => \ (z : A) -> T A = (T A).Pair y z x;
+            Pair x tag y => \ (z : A) -> T A = (T A).Pair y z x;
         }}"
     );
     let claim = format!(r"{decl} \ (A : $ {{ 0 }}) -> T A -> A -> T A");
@@ -187,7 +187,7 @@ fn restored_answers_follow_all_fields_and_precede_the_result_function() {
     let decl = r"T = #{ Leaf; Branch(pair : &{ x : T; y : T; })(f : &{} -> T); };";
     let src = format!(
         r"{decl} \ (t : T) -> T = ^ t {{
-        Leaf => t; Branch(pair, f) => T.Branch (&{{ x = f (&{{}}); y = pair.x; }}) f;
+        Leaf => t; Branch pair f => T.Branch (&{{ x = f (&{{}}); y = pair.x; }}) f;
     }}"
     );
     round_trip(&src, &format!("{decl} T -> T"));
@@ -374,7 +374,7 @@ fn a_closed_chain_names_its_own_constructors_without_importing_nat() {
         Eq = \ (x : Depth) (y : Depth) -> $ { 0 } = #{ Refl : Eq x x; };
         depth = \ (n : Nat) -> Depth = ^ n {
             Zero => Depth.Stop;
-            S(k) => Depth.Step (depth k);
+            S k => Depth.Step (depth k);
         };";
     let claim = format!("{types} Eq (depth 4096) (depth 4096)");
     let proof = round_trip(&format!("{types} Eq.Refl (depth 4096)"), &claim);
@@ -425,7 +425,7 @@ fn a_successor_run_keeps_the_base_in_its_original_scope() {
         R = &{ start : Nat; };
         advance = \ (x : Nat) (n : Nat) -> Nat = ^ n {
             Zero => x;
-            S(k) => Nat.S (Nat.S (advance x k));
+            S k => Nat.S (Nat.S (advance x k));
         };";
     let claim = format!("{types} R -> Nat -> Nat");
     for count in [0, 1, 3, 4, 5, 257] {
@@ -480,7 +480,7 @@ fn a_local_list_and_an_explicit_list_export_the_same_recursor() {
         Empty;
     };
     copy = \ (A : $ { 0 }) (xs : List A) -> List A = ^ xs {
-        More(x, rest) => (List A).More x (copy A rest);
+        More x rest => (List A).More x (copy A rest);
         Empty => (List A).Empty;
     };
     copy";
@@ -559,7 +559,7 @@ fn records_and_patterns_can_supply_the_captured_variable() {
     );
     round_trip(
         r"Wrap : $ { 1 } = #{ P(A : $ { 0 }); };
-        unpack = \ (r : Wrap) -> $ { 0 } = ^ r { P(B) => { X = #{ Store(x : B); }; X }; };
+        unpack = \ (r : Wrap) -> $ { 0 } = ^ r { P B => { X = #{ Store(x : B); }; X }; };
         unpack",
         r"C : $ { 1 } = #{ P(U : $ { 0 }); }; C -> $ { 0 }",
     );
@@ -576,7 +576,7 @@ fn a_stuck_child_keeps_the_original_record_of_hypotheses() {
         r"{tree}
         read = \ (t : T) -> T = ^ t {{
             Tip => T.Tip;
-            Fork(p) => read p.left;
+            Fork p => read p.left;
         }};"
     );
     let claim = format!("{tree} T -> T");
@@ -638,7 +638,7 @@ fn a_local_family_can_capture_a_recursive_answer() {
         r"N = #{ Z; S(x : N); };
         f = \ (n : N) -> $ { 0 } = ^ n {
             Z => N;
-            S(k) => { T = #{ Put(x : f k); }; T };
+            S k => { T = #{ Put(x : f k); }; T };
         };
         f",
         r"N = #{ Z; S(x : N); }; N -> $ { 0 }",
@@ -647,7 +647,7 @@ fn a_local_family_can_capture_a_recursive_answer() {
         r"T = #{ Leaf; Put(d : &{ x : T; run : &{} -> T; }); };
         go = \ (t : T) -> $ { 0 } = ^ t {
            Leaf => T;
-           Put(d) => { C = #{ Pair(l : go d.x)(r : go (d.run (&{}))); }; C };
+           Put d => { C = #{ Pair(l : go d.x)(r : go (d.run (&{}))); }; C };
         };
         go",
         r"T = #{ Leaf; Put(d : &{ x : T; run : &{} -> T; }); }; T -> $ { 0 }",

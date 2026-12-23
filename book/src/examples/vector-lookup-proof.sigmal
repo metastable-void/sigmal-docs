@@ -2,16 +2,16 @@
 S = Nat.S;
 
 head = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> A = ^ xs {
-    Cons(_, x, _) => x;
+    Cons _ x _ => x;
 };
 tailOf = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> Vec A n = {
-    Cons(_, _, rest) = xs;
+    Cons _ _ rest = xs;
     rest
 };
 
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 matchTail = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) -> Vec A n = ^ xs {
-    Cons(_, _, rest) => rest;
+    Cons _ _ rest => rest;
 };
 sameTail = \ (A : $ { 0 }) (n : Nat) (xs : Vec A (S n)) ->
     Eq (Vec A n) (tailOf A n xs) (matchTail A n xs) =
@@ -36,8 +36,8 @@ zero = \ (n : Nat) -> Eq (Index (S n)) (checkIndex (S n) 0)
     Eq.Refl (Index (S n)) (checkIndex (S n) 0);
 
 advance = \ (n : Nat) (r : Index n) -> Index (S n) = ^ r {
-    Ok(i) => Result.Ok (Fin (S n)) BoundsError (Fin.Next n i);
-    Err(e) => Result.Err (Fin (S n)) BoundsError e;
+    Ok i => Result.Ok (Fin (S n)) BoundsError (Fin.Next n i);
+    Err e => Result.Err (Fin (S n)) BoundsError e;
 };
 step = \ (n : Nat) (j : Nat) -> Eq (Index (S n)) (checkIndex (S n) (S j))
     (advance n (checkIndex n j)) = Eq.Refl (Index (S n)) (checkIndex (S n) (S j));
@@ -50,24 +50,24 @@ lift = \ (n : Nat) (x : Index n) (y : Index n) (p : Eq (Index n) x y) ->
     };
 
 rank = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
-    First(_) => 0;
-    Next(k, j) => S (rank k j);
+    First _ => 0;
+    Next k j => S (rank k j);
 };
 hit = \ (n : Nat) (i : Fin n) -> Index n = Result.Ok (Fin n) BoundsError i;
 inBounds = \ (n : Nat) (i : Fin n) ->
     Eq (Index n) (checkIndex n (rank n i)) (hit n i) = ^ i {
-        First(k) => zero k;
-        Next(k, j) => lift k (checkIndex k (rank k j)) (hit k j) (inBounds k j);
+        First k => zero k;
+        Next k j => lift k (checkIndex k (rank k j)) (hit k j) (inBounds k j);
     };
 
 add = \ (extra : Nat) (n : Nat) -> Nat = ^ n {
     Zero => extra;
-    S(k) => S (add extra k);
+    S k => S (add extra k);
 };
 outOfRange = \ (extra : Nat) (n : Nat) ->
     Eq (Index n) (checkIndex n (add extra n)) (miss n) = ^ n {
         Zero => empty extra;
-        S(k) => lift k (checkIndex k (add extra k)) (miss k) (outOfRange extra k);
+        S k => lift k (checkIndex k (add extra k)) (miss k) (outOfRange extra k);
     };
 
 &{

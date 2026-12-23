@@ -171,7 +171,7 @@ reject_large 'package byte limit exceeded' replay "$claim" < "$tmp/limit"
 pred=book/src/examples/predecessor-claim.sigmal
 "$cli" prove < book/src/examples/predecessor-proof.sigmal > "$tmp/pred"
 "$cli" replay "$pred" < "$tmp/pred"
-sed 's/Next(k) => k;/Next(k) => N.Zero;/' "$pred" > "$tmp/all-zero"
+sed 's/Next k => k;/Next k => N.Zero;/' "$pred" > "$tmp/all-zero"
 if "$cli" replay "$tmp/all-zero" < "$tmp/pred" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'proof claim differs from the requested type' "$tmp/err"
 
@@ -333,7 +333,7 @@ sed '/^pair = /,$d' book/src/examples/inferred-subject.sigmal > "$tmp/second.sig
 cat >> "$tmp/second.sigmal" <<'EOF'
 \ (first : U32) (second : U32) -> U32 = {
     pair = Vec.Cons U32 1 first (Vec.Cons U32 0 second (Vec.Nil U32));
-    ^ read U32 1 pair { Cons(_, x, _) => x; }
+    ^ read U32 1 pair { Cons _ x _ => x; }
 }
 EOF
 "$cli" ir second 2 < "$tmp/second.sigmal" > "$tmp/second.ll"

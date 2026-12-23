@@ -3,6 +3,6 @@ Vec = .vector;
 fold = \ (A : $ { 0 }) (B : $ { 0 }) (step : A -> B -> B)
           (seed : B) (n : Nat) (xs : Vec A n) -> B = ^ xs {
     Nil => seed;
-    Cons(k, x, tail) => step x (fold A B step seed k tail);
+    Cons k x tail => step x (fold A B step seed k tail);
 };
 fold

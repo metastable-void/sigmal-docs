@@ -6,14 +6,14 @@ Console = \ (R : $ { 0 }) -> $ { 0 } = &{
 };
 word = \ (n : Nat) -> U32 = ^ n {
     Zero => 0;
-    S(k) => wrapAdd (word k) 1;
+    S k => wrapAdd (word k) 1;
 };
-code = \ (c : Scalar) -> U32 = ^ c { Make(n, _) => word n; };
+code = \ (c : Scalar) -> U32 = ^ c { Make n _ => word n; };
 
 \ (R : $ { 0 }) (done : U64 -> R) (io : Console R) (signature : U64) -> R = {
     write = \ (xs : List Scalar) -> R = ^ xs {
         Nil => done 0;
-        Cons(c, tail) => io.outputChar (code c) \ (status : U64) -> R =
+        Cons c tail => io.outputChar (code c) \ (status : U64) -> R =
             ^ eqWord64 status 0 {
                 True => write tail;
                 False => done status;

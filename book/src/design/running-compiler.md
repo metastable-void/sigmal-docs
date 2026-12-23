@@ -8,6 +8,8 @@ The Rust reference compiler can check several compile units together and compile
 
 The first line selects two fields from a record supplied by the compiler. The second defines a function that applies its argument twice. The last expression supplies the function to apply, leaving the caller to supply a number.
 
+The compiler also checks [typed phrases](core/syntax.md#typed-phrases). An expression annotation checks the expression and returns its value. A grouped annotation on a constructor field or record selector checks the field's actual type. Run `cargo test -p sigmal --test typed_phrases` to exercise accepted expressions and patterns alongside mismatched annotations.
+
 ```sh
 cargo build --locked --offline --release -p sigmal --features cli
 target/release/sigmalc ir addTwo 1 < book/src/examples/add-two.sigmal
@@ -299,7 +301,7 @@ The [client](../examples/recover-field.sigmal) passes `p.left` directly to [`try
 {{#include ../examples/recover-field.sigmal}}
 ```
 
-On success, `taken` owns the left handle. On failure, `p.left` owns it again. Both arms need `spare` for the right handle. Replacing the failure arm with `Err(_) => p;` fails because `p.right` has already moved.
+On success, `taken` owns the left handle. On failure, `p.left` owns it again. Both arms need `spare` for the right handle. Replacing the failure arm with `Err _ => p;` fails because `p.right` has already moved.
 
 ```sh
 ex=book/src/examples
@@ -315,8 +317,8 @@ Both calls return `42`. To return the original pair on failure, move the right h
 
 ```sigmal
     ^ result {
-        Ok(taken) => pack taken p.right;
-        Err(_) => p;
+        Ok taken => pack taken p.right;
+        Err _ => p;
     }
 ```
 
@@ -353,7 +355,7 @@ The checker reports `use of a moved handle` at `wait`. The same rule explains wh
 
 A partial application that holds only shared borrows and copies can run more than once. Binding it to a name keeps its borrows live through the block. For example, with the [chooser](#checking-a-view-with-two-possible-sources) above, `pick = .choose a b;` keeps both handles borrowed. The caller can use `pick Bool.True` and `pick Bool.False`. Any view that leaves the block keeps its own loans.
 
-Suppose another unit exports `other` with the same parameter uses and result grant as `saved`. The caller can write `wait = ^ n { Zero => saved h; S(_) => other h; };` for a natural number `n`. Either choice puts the same owner in `wait`. If one arm only borrowed `h`, the caller could no longer rely on that transfer.
+Suppose another unit exports `other` with the same parameter uses and result grant as `saved`. The caller can write `wait = ^ n { Zero => saved h; S _ => other h; };` for a natural number `n`. Either choice puts the same owner in `wait`. If one arm only borrowed `h`, the caller could no longer rely on that transfer.
 
 The prototype checks one contract across consecutive parameters, including [directly nested lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A computation between lambdas or a function that returns a new closure needs a separate capture contract. If a block ends while a local function still owns a handle, the prototype rejects the program because it cannot yet arrange cleanup.
 
@@ -698,7 +700,7 @@ The prototype tracks the fields of local record literals, including nested and b
 
 ### Destructuring an owned pair
 
-The [producer](../examples/pack-handles.sigmal) gives each field of `Pair` an independent owner. In [this client](../examples/unpack-handles.sigmal), `Wrap(row) = p;` gives the payload a name. Both `row.left` and `p.left` refer to the same handle. Moving it through `row.left` leaves `p.right` available.
+The [producer](../examples/pack-handles.sigmal) gives each field of `Pair` an independent owner. In [this client](../examples/unpack-handles.sigmal), `Wrap row = p;` gives the payload a name. Both `row.left` and `p.left` refer to the same handle. Moving it through `row.left` leaves `p.right` available.
 
 ```sigmal
 {{#include ../examples/unpack-handles.sigmal}}
@@ -721,9 +723,9 @@ sed 's/p\.right/p.left/' "$ex/unpack-handles.sigmal" |
 
 The checker reports `use of a moved handle` at `p.left`. The first move happened in `pass row.left`. The public constructor `Pair.Wrap` carries the permissions of the record it receives. Wrapping the record cannot restore a spent handle. The compiler recognizes the [same wrapper written out by hand](core/kernel-inductives.md#the-same-wrapper-from-another-compile-unit). An unrelated constructor named `Wrap` follows the [ordinary enum rules](#moving-handles-through-an-enum).
 
-A [constructor binding](core/syntax.md#destructuring-bindings) uses the same check as a single match arm. For example, `first = ^ p { Wrap(row) => pass row.left; };` also leaves `p.right` available. If you write `Wrap(row) = pack a b;` instead, the temporary pair owns both handles. You must transfer both before the block ends. The compiler cannot yet arrange [cleanup](owned-fields.md#cleanup-after-destructuring) for a leftover handle.
+A [constructor binding](core/syntax.md#destructuring-bindings) uses the same check as a single match arm. For example, `first = ^ p { Wrap row => pass row.left; };` also leaves `p.right` available. If you write `Wrap row = pack a b;` instead, the temporary pair owns both handles. You must transfer both before the block ends. The compiler cannot yet arrange [cleanup](owned-fields.md#cleanup-after-destructuring) for a leftover handle.
 
-The distinction also matters for `Wrap(row) = { p };`. The block returns the owned pair by value. You can transfer both fields through `row`, but `p` has already moved. Parentheses alone preserve the original place.
+The distinction also matters for `Wrap row = { p };`. The block returns the owned pair by value. You can transfer both fields through `row`, but `p` has already moved. Parentheses alone preserve the original place.
 
 ### Moving handles through an enum
 
@@ -745,7 +747,7 @@ Both `True` and `False` give `42`. Constructing `route` moves both handles. Bind
 Try this change to the second match.
 
 ```sh
-sed 's/Reversed(y, x) => pack x y/Reversed(y, x) => pack y x/' "$ex/route-handles.sigmal" |
+sed 's/Reversed y x => pack x y/Reversed y x => pack y x/' "$ex/route-handles.sigmal" |
     target/release/sigmalc check --unit "handles=$ex/handles.sigmal" \
         --unit "pairs=$ex/pack-handles.sigmal"
 ```
@@ -784,7 +786,7 @@ The checker reports `use of a moved handle` at the last `h`. Writing `pass m` th
 
 The prototype reads the scrutinee once. The standard `Nat`, `Bool` and `Unit` constructors work in checked bodies. For example, `0` and `Nat.Zero` each supply a copyable number. `Nat.S` takes a copied predecessor. A borrowed handle represented by a `Nat` cannot serve as that copy. A block with no final expression yields `unit` after the checker accounts for its bindings.
 
-When the caller holds an opaque handle, a pattern can copy scalar fields. Naming a nonscalar field keeps the handle borrowed throughout the arm. For example, `Wrap(row) = h;` borrows the handle for the rest of the block. To end that loan sooner, write `n = { Wrap(row) = h; row.number };`. A nested read such as `row.inner.number` borrows from the original owner until it copies the number. In `^ h { Wrap(_) => pass h; }` the pattern binds nothing, so the arm can move `h` if no earlier loan is live. Matching an owned temporary such as `^ (pass h) { Wrap(row) => row.number; }` would need to account for the remaining owner. Bind the handle first so you can return it after the read.
+When the caller holds an opaque handle, a pattern can copy scalar fields. Naming a nonscalar field keeps the handle borrowed throughout the arm. For example, `Wrap row = h;` borrows the handle for the rest of the block. To end that loan sooner, write `n = { Wrap row = h; row.number };`. A nested read such as `row.inner.number` borrows from the original owner until it copies the number. In `^ h { Wrap _ => pass h; }` the pattern binds nothing, so the arm can move `h` if no earlier loan is live. Matching an owned temporary such as `^ (pass h) { Wrap row => row.number; }` would need to account for the remaining owner. Bind the handle first so you can return it after the read.
 
 Every written arm must check, even when the scrutinee is constant. An omitted constructor needs a [coverage proof](ownership.md#which-constructor-arms-can-reach-a-later-move). A checked empty match has no returning path. Every returning path must account for the same owners. A [fallible transfer](#recovering-a-handle-after-failure) can put the owner in a payload on one path and keep it with the caller on the other. Suppose one arm takes `p.inner.handle` directly and another moves `p.inner` into `q` and takes `q.handle`. Both arms leave `p.mark` available. A read of `p.inner.mark` after the match fails because the second arm moved all of `p.inner`. A view keeps the union of its possible sources. An exclusive view prevents access through any of those sources. If one arm returns `&{ v = a; }` and another returns `&{ v = b; }` for borrowed handles `a` and `b`, the caller must keep both sources live while it uses `v`. [Branch rules](ownership.md#branches-loops-and-closures)
 
@@ -898,7 +900,7 @@ target/release/sigmalc prove < book/src/examples/predecessor-proof.sigmal |
     target/release/sigmalc replay book/src/examples/predecessor-claim.sigmal
 ```
 
-Change `Next(k) => k` in the claim to `Next(k) => N.Zero`. The claim still describes a function type, but the 420-byte proof fails to establish it.
+Change `Next k => k` in the claim to `Next k => N.Zero`. The claim still describes a function type, but the 420-byte proof fails to establish it.
 
 Both `pred` and `correct` inspect just the outer constructor. The source checker can select a branch without visiting the predecessor chain. The [proof format](checked-interfaces.md#a-portable-proof-package) uses the same eliminator for a plain match and a recursive function. Its `Next` branch takes `k` and then the recursive answer. The writer restores the unused binder in both matches. In `pred` the branch returns variable 1, the child. Variable 0 would select the recursive answer instead.
 
@@ -1417,7 +1419,7 @@ target/release/sigmalc check --unit vector=book/src/examples/vector-family.sigma
 Nat = .std.core.Nat;
 Vec = .vector;
 xs : Vec Nat 1 = Vec.Cons Nat 0 42 (Vec.Nil Nat);
-^ xs { Cons(_, x, _) => x; }
+^ xs { Cons _ x _ => x; }
 EOF
 ```
 
@@ -1810,8 +1812,8 @@ target/release/sigmalc check --unit laws=book/src/examples/vector-lookup-proof.s
 &{ Nat; checkIndex; } = .std.core;
 Eq = \ (x : Nat) (y : Nat) -> $ { 0 } = #{ Refl : Eq x x; };
 position = ^ checkIndex 2048 2047 {
-    Ok(i) => .laws.rank 2048 i;
-    Err(_) => 0;
+    Ok i => .laws.rank 2048 i;
+    Err _ => 0;
 };
 proof : Eq position 2047 = Eq.Refl 2047;
 proof
@@ -2464,11 +2466,11 @@ The following match needs both fields of `Mk`. The flag tells the checker whethe
 &{ Nat; Bool; } = .std.core.prelude;
 advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
     Zero => m;
-    S(k) => advance k (Nat.S m);
+    S k => advance k (Nat.S m);
 };
 Pair = #{ Mk(n : Nat)(b : Bool); };
 read = \ (p : Pair) -> Nat = ^ p {
-    Mk(n, b) => ^ b { True => 0; False => advance n 1; };
+    Mk n b => ^ b { True => 0; False => advance n 1; };
 };
 read (Pair.Mk 340282366920938463463374607431768211455 Bool.True)
 ```
@@ -2544,7 +2546,7 @@ The generated function has 30 additions. Each addition doubles the previous resu
 
 During one fold, the evaluator remembers completed answers when it has several children to visit. A second reference to the same stored child can reuse an answer if the family, parameters and indices agree. This includes two projections from a [record of children](core/kernel-inductives.md#recursive-children-inside-nested-fields). A separate fold has its own motive and arms and starts with no saved answers.
 
-Change the `Fork` arm to `Fork(l, _) => sum l;`. The function now returns its input. The evaluator skips the unused recursive answer for the right field. The checker still checks every arm and rejects a recursive call on the parent, even inside a discarded binding. The [tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/children.rs) also cover a fold that describes a foreign call at every leaf. Sharing the description for two pairs of leaves still produces four calls.
+Change the `Fork` arm to `Fork l _ => sum l;`. The function now returns its input. The evaluator skips the unused recursive answer for the right field. The checker still checks every arm and rejects a recursive call on the parent, even inside a discarded binding. The [tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/children.rs) also cover a fold that describes a foreign call at every leaf. Sharing the description for two pairs of leaves still produces four calls.
 
 ### Following one child of a record
 
@@ -2984,13 +2986,13 @@ To pass the two words at runtime, replace the last two lines starting at `pair =
 ```sigmal
 \ (first : U32) (second : U32) -> U32 = {
     pair = Vec.Cons U32 1 first (Vec.Cons U32 0 second (Vec.Nil U32));
-    ^ read U32 1 pair { Cons(_, x, _) => x; }
+    ^ read U32 1 pair { Cons _ x _ => x; }
 }
 ```
 
 Run `target/release/sigmalc ir second 2` with the revised source on standard input. The body reduces to `ret i32 %arg1`. The vector, record and proof require no storage at runtime.
 
-Try a second binding `Cons(_, x, _) = tail;` inside `rest`. The length `n` could be zero, so coverage fails. The final call with two elements cannot justify that binding in the generic reader. Likewise, writing `identity (Vec A n) tail` there would fail name lookup. The field declarations constrain the types, and the written order of the initializers determines which names are in scope. [Shared field constraints](core/syntax.md#when-several-initializers-share-a-type)
+Try a second binding `Cons _ x _ = tail;` inside `rest`. The length `n` could be zero, so coverage fails. The final call with two elements cannot justify that binding in the generic reader. Likewise, writing `identity (Vec A n) tail` there would fail name lookup. The field declarations constrain the types, and the written order of the initializers determines which names are in scope. [Shared field constraints](core/syntax.md#when-several-initializers-share-a-type)
 
 ## Building the embedded backends
 

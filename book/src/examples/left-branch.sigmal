@@ -6,11 +6,11 @@ Tree = #{
 };
 advance = \ (x : U32) (n : Nat) -> U32 = ^ n {
     Zero => x;
-    S(k) => wrapAdd 1 (advance x k);
+    S k => wrapAdd 1 (advance x k);
 };
 run = \ (x : U32) (t : Tree) -> U32 = ^ t {
-    Tip(n) => advance x n;
-    Fork(p) => run x p.left;
+    Tip n => advance x n;
+    Fork p => run x p.left;
 };
 pair = &{ left = Tree.Tip 2; right = Tree.Tip 0x1_0000_0000_0000_0000; };
 \ (x : U32) -> U32 = run x (Tree.Fork pair)

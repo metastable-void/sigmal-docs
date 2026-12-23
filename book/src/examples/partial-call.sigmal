@@ -3,7 +3,7 @@
 
 count = \ (n : Nat) -> U32 = ^ n {
     Zero => 0;
-    S(k) => wrapAdd 1 (count k);
+    S k => wrapAdd 1 (count k);
 };
 select = \ (a : Nat) (b : Nat) (first : Bool) -> U32 = ^ first {
     True => count a;

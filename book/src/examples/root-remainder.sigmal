@@ -3,7 +3,7 @@
 Root = &{ root : Nat; remainder : Nat; };
 rootRem = \ (digits : List (Fin 4)) -> Root = ^ digits {
     Nil => &{ root = 0; remainder = 0; };
-    Cons(low, high) => {
+    Cons low high => {
         previous = rootRem high;
         even = mul 2 previous.root;
         available = add (mul 4 previous.remainder) (digitValue low);

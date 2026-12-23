@@ -8,8 +8,8 @@ Tag = \ (k : Sym) -> $ { 0 } = #{
     Octet : U32 -> Tag (BytesSym b"A");
     Here : U32 -> Tag local;
 };
-letter = \ (t : Tag (TextSym "A")) -> U32 = ^ t { Letter(x) => x; };
-octet = \ (t : Tag (BytesSym b"A")) -> U32 = ^ t { Octet(x) => x; };
+letter = \ (t : Tag (TextSym "A")) -> U32 = ^ t { Letter x => x; };
+octet = \ (t : Tag (BytesSym b"A")) -> U32 = ^ t { Octet x => x; };
 
 \ (flag : U32) -> U32 = ^ eqWord flag 0 {
     True => letter (Tag.Letter 255);

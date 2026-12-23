@@ -27,7 +27,7 @@ A local type can have a zero and a successor of its own. To use one of its value
 Ticks = #{ Start; Step : Ticks -> Ticks; };
 count = \ (t : Ticks) -> Nat = ^ t {
     Start => 0;
-    Step(p) => S (count p);
+    Step p => S (count p);
 };
 at = \ (u : Nat) (A : $ { u }) (x : A) -> A = x;
 two = Ticks.Step (Ticks.Step Ticks.Start);

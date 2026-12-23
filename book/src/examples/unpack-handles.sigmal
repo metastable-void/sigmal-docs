@@ -4,7 +4,7 @@
 
 forward = \ (a : H) (b : H) -> Pair = {
     p = pack a b;
-    Wrap(row) = p;
+    Wrap row = p;
     first = pass row.left;
     Pair.Wrap (&{ left = first; right = p.right; })
 };

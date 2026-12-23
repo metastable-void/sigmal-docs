@@ -114,7 +114,7 @@ fn a_wide_denominator_or_open_witness_keeps_the_ordinary_constructor() {
 fn slots_preserve_the_brand_through_constructors_and_elimination() {
     let src = format!(
         r"{PRE} \ (i : Int) -> Nat = ^ i {{
-         Nonnegative(n) => n; NegativeStep(n) => Nat.S n;
+         Nonnegative n => n; NegativeStep n => Nat.S n;
     }}"
     );
     let claim = format!("{PRE} Int -> Nat");

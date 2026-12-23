@@ -4,7 +4,7 @@ Index = Result (Fin size) BoundsError;
 Eq = \ (x : Index) (y : Index) -> $ { 0 } = #{ Refl : Eq x x; };
 last = \ (n : Nat) -> Fin (Nat.S n) = ^ n {
     Zero => Fin.First 0;
-    S(k) => Fin.Next (Nat.S k) (last k);
+    S k => Fin.Next (Nat.S k) (last k);
 };
 before = 0xffffffff_ffffffff_ffffffff_ffffffff;
 final = Fin.Next (Nat.S before) (last before);

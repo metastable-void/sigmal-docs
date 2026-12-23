@@ -7,7 +7,7 @@ const PRE: &str = r"&{ Nat; Bool; Scalar; Holds; validScalar; Text; TextSym; Lis
     pack = \ (xs : List Scalar) -> Text = &{ scalars = xs; };
     put = List.Cons Scalar;
     nil = List.Nil Scalar;
-    number = \ (s : Scalar) -> Nat = ^ s { Make(n, _) => n; };";
+    number = \ (s : Scalar) -> Nat = ^ s { Make n _ => n; };";
 
 fn reject(c: &Compiler, src: &str) {
     let e = c.check(src.as_bytes()).unwrap_err();
@@ -107,7 +107,7 @@ fn constructors_survive_substitution_and_unit_boundaries() {
             r"{PRE}
         \ (s : Text) -> Nat = ^ s.scalars {{
             Nil => 0;
-            Cons(x, _) => number x;
+            Cons x _ => number x;
         }}"
         )
         .as_bytes(),
@@ -115,7 +115,7 @@ fn constructors_survive_substitution_and_unit_boundaries() {
     .unwrap();
     let src = format!(
         r#"{PRE}
-        rebuild = \ (t : Text) -> Text = {{ Wrap(r) = t; pack r.scalars }};
+        rebuild = \ (t : Text) -> Text = {{ Wrap r = t; pack r.scalars }};
         same = \ (n : Nat) (h : Holds (validScalar (Nat.S n))) -> Text =
             pack (put (Scalar.Make (Nat.S n) h) nil);
         row = &{{ `\u{{feff}}\0\r\n😀` = same 0x10FFFE Holds.Yes; }};
@@ -171,7 +171,7 @@ fn omitted_arms_need_distinct_sequences() {
         let src = format!(
             r#"{PRE}
             Tag = \ (s : Text) -> $ {{ 0 }} = #{{ A : Tag "{left}"; B : Tag "{right}"; }};
-            get = \ (x : Tag "{left}") -> Nat = {{ A() = x; 42 }};
+            get = \ (x : Tag "{left}") -> Nat = ^ x {{ A => 42; }};
             get Tag.A"#
         );
         assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(42));
@@ -218,7 +218,7 @@ fn literal_projection_and_user_recursion_respect_the_budget() {
         r"{PRE}
         distance = \ (limit : Nat) (n : Nat) -> Nat = ^ n {{
             Zero => limit;
-            S(i) => Nat.S (distance limit i);
+            S i => Nat.S (distance limit i);
         }};
         distance 3 "
     );
@@ -230,7 +230,7 @@ fn literal_projection_and_user_recursion_respect_the_budget() {
     assert_eq!(c.check(large.as_bytes()).unwrap().as_nat(), Some(0x110002));
     let countdown = large.replace(
         "Nat.S (distance limit i)",
-        "^ distance limit i { Zero => 0; S(p) => p; }",
+        "^ distance limit i { Zero => 0; S p => p; }",
     );
     assert_eq!(
         c.check(countdown.as_bytes()).unwrap_err().kind,

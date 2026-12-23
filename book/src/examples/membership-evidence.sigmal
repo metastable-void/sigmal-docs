@@ -4,8 +4,8 @@ Occurs = \ (x : Nat) (xs : List Nat) -> $ { 0 } = #{
         Occurs x (List.Cons Nat y tail);
 };
 position = \ (x : Nat) (xs : List Nat) (p : Occurs x xs) -> Nat = ^ p {
-    Here(tail) => 0;
-    Later(y, tail, prev) => S (position x tail prev);
+    Here tail => 0;
+    Later y tail prev => S (position x tail prev);
 };
 empty = List.Nil Nat;
 one = List.Cons Nat 7 empty;

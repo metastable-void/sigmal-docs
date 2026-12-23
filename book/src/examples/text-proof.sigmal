@@ -3,13 +3,13 @@ Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 cons = List.Cons Scalar;
 nil = List.Nil Scalar;
 pack = \ (xs : List Scalar) -> Text = &{ scalars = xs; };
-number = \ (s : Scalar) -> Nat = ^ s { Make(n, _) => n; };
+number = \ (s : Scalar) -> Nat = ^ s { Make n _ => n; };
 
 :: Preserve both the number and the witness when rebuilding a scalar.
-copy = \ (s : Scalar) -> Scalar = ^ s { Make(n, h) => Scalar.Make n h; };
+copy = \ (s : Scalar) -> Scalar = ^ s { Make n h => Scalar.Make n h; };
 same = \ (s : Scalar) -> Eq Scalar (copy s) s =
     ^ s : (\ (c : Scalar) -> $ { 0 } = Eq Scalar (copy c) c) {
-        Make(n, h) => Eq.Refl Scalar (Scalar.Make n h);
+        Make n h => Eq.Refl Scalar (Scalar.Make n h);
     };
 roundTrip = \ (xs : List Scalar) -> Eq (List Scalar) (pack xs).scalars xs =
     Eq.Refl (List Scalar) xs;
@@ -28,6 +28,6 @@ Tag = \ (t : Text) -> $ { 0 } = #{
     Previous : Tag "\u{10FFFE}";
     Last : Tag "\u{10FFFF}";
 };
-read = \ (x : Tag "\u{10FFFF}") -> Nat = { Last() = x; number last };
+read = \ (x : Tag "\u{10FFFF}") -> Nat = ^ x { Last => number last; };
 
 &{ read = read; same = same; roundTrip = roundTrip; key = key; number = number; }

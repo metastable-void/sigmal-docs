@@ -43,7 +43,7 @@ Suppose `h : H` owns one grant, `pass : H -> H` transfers it, and `xs : Vec Unit
 ```sigmal
 saved : Option H = ^ xs {
     Nil => Option.None H;
-    Cons(_k, _item, _tail) => Option.Some H (pass h);
+    Cons _k _item _tail => Option.Some H (pass h);
 };
 &{ saved = saved; original = pass h; }
 ```
@@ -589,8 +589,8 @@ lookup = \ (entry : H) (key : H) -> Result H H = ^ sameByte entry key {
     False => Result.Err H H key;
 };
 ^ lookup a b {
-    Ok(hit) => &{ owner = pass b; mark = tag hit; };
-    Err(miss) => &{ owner = pass a; mark = tag miss; };
+    Ok hit => &{ owner = pass b; mark = tag hit; };
+    Err miss => &{ owner = pass a; mark = tag miss; };
 }
 ```
 
@@ -616,8 +616,8 @@ r = lookup a b;
 saved = r;
 moved = pass z;
 ^ saved {
-    Err(miss) => &{ owner = pass a; mark = tag miss; spare = moved; };
-    Ok(hit) => &{ owner = pass b; mark = tag hit; spare = moved; };
+    Err miss => &{ owner = pass a; mark = tag miss; spare = moved; };
+    Ok hit => &{ owner = pass b; mark = tag hit; spare = moved; };
 }
 ```
 
@@ -679,8 +679,8 @@ Suppose the resolver supplies the unit as `.positions`. A wrapper that passes it
 ```sigmal
 &{ Position; choose; } = .positions;
 \ (a : .positionInputs.Bytes) (b : .positionInputs.Bytes) -> Position = ^ choose b a {
-    Left(i) => Position.Right i;
-    Right(i) => Position.Left i;
+    Left i => Position.Right i;
+    Right i => Position.Left i;
 }
 ```
 

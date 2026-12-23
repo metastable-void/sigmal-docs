@@ -7,7 +7,7 @@ carrier = \ (T : $ { 0 }) -> $ { 0 } = T;
 read = \ (n : Nat) (xs : Vec U32 (Nat.S n)) -> U32 = {
     p : Packet = &{
         item = {
-            Cons(_, head, _) = xs;
+            Cons _ head _ = xs;
             _ (U32) = head;
             identity _ _
         };
@@ -17,7 +17,7 @@ read = \ (n : Nat) (xs : Vec U32 (Nat.S n)) -> U32 = {
 };
 
 explicit = \ (n : Nat) (xs : Vec U32 (Nat.S n)) -> U32 = ^ xs {
-    Cons(_, head, _) => head;
+    Cons _ head _ => head;
 };
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 Read = \ (n : Nat) -> Vec U32 (Nat.S n) -> U32;

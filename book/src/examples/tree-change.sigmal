@@ -9,7 +9,7 @@ Change = \ (before : Tree) (after : Tree) -> $ { 0 } = #@{} {
     Edited : \ (s : Tree) (t : Tree) -> U32 -> Change s t;
 };
 cost = \ (t : Tree) (c : Change t (grow t)) -> U32 = {
-    Edited(_, _, n) = c;
+    Edited _ _ n = c;
     n
 };
 

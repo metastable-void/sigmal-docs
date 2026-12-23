@@ -3,7 +3,7 @@
 
 advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
     Zero => m;
-    S(k) => advance k (Nat.S m);
+    S k => advance k (Nat.S m);
 };
 choose = \ (n : Nat) (skip : Bool) -> Nat = ^ skip {
     True => 0;
@@ -13,6 +13,6 @@ choose = \ (n : Nat) (skip : Bool) -> Nat = ^ skip {
 _ (Bool) = Bool.True;
 amount : U32 = ^ choose 340282366920938463463374607431768211455 _ {
     Zero => 2;
-    S(_) => 7;
+    S _ => 7;
 };
 wrapAdd amount

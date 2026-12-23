@@ -98,7 +98,7 @@ fn name_continue(c: char) -> bool {
 
 fn symbol(c: char) -> bool {
     if c.is_ascii() {
-        b"!#$%&'*+-/<=>?@[]^|~".contains(&(c as u8))
+        b"!#$%&'*+,-/<=>?@[]^|~".contains(&(c as u8))
     } else {
         contains(unicode::SYMBOL, c)
     }
@@ -207,7 +207,7 @@ pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
                     },
                     n,
                 )
-            } else if c.is_ascii() && b"\\.{}():;,".contains(&(c as u8)) {
+            } else if c.is_ascii() && b"\\.{}():;".contains(&(c as u8)) {
                 (Kind::Punct, 1)
             } else {
                 return Err(crate::Diagnostic::new(
@@ -296,7 +296,7 @@ mod boundary_tests {
                 *count += usize::from(yes);
             }
         }
-        assert_eq!(counts, [145894, 149221, 8626, 25]); // Starts include '_'.
+        assert_eq!(counts, [145894, 149221, 8627, 25]); // Starts include '_'.
     }
 
     #[test]
@@ -396,7 +396,7 @@ mod boundary_tests {
     }
     #[test]
     fn symbol_runs_are_maximal() {
-        let t = lex("[ ] [] -> ->> = == &@ &@@").unwrap();
+        let t = lex("[ ] [] -> ->> = == &@ &@@ , ,, +,").unwrap();
         assert_eq!(
             t.iter().map(|x| x.kind.clone()).collect::<Vec<_>>(),
             [
@@ -409,8 +409,19 @@ mod boundary_tests {
                 Kind::Name("==".into()),
                 Kind::Punct("&@".into()),
                 Kind::Name("&@@".into()),
+                Kind::Name(",".into()),
+                Kind::Name(",,".into()),
+                Kind::Name("+,".into()),
                 Kind::Eof
             ]
+        );
+        assert_eq!(
+            lex("a,b a ,b (a,b)")
+                .unwrap()
+                .into_iter()
+                .map(|t| String::from(t.spelling()))
+                .collect::<Vec<_>>(),
+            ["a", ",", "b", "a", ",", "b", "(", "a", ",", "b", ")", ""]
         );
     }
 }

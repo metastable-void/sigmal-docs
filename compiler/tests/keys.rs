@@ -139,14 +139,14 @@ fn deferred_fields_shadow_outer_names_even_when_the_key_is_computed() {
 fn computed_constructor_names_work_in_patterns_and_standalone_bindings() {
     let src = r#"k = BytesSym b"\xff";
         E = #@{} { @{ k } (x : Nat); Other; };
-        read = \ (e : E) -> Nat = ^ e { Other => 0; @{ k }(n) => n; };
+        read = \ (e : E) -> Nat = ^ e { Other => 0; @{ k } n => n; };
         read (E.@{ BytesSym b"\xff" } 19)"#;
     assert_eq!(check(src).as_nat(), Some(19));
     assert_eq!(
-        check("k = @{}; E = #{ @{ k } (n : Nat); }; @{ k }(x) = E.@{ k } 7; x").as_nat(),
+        check("k = @{}; E = #{ @{ k } (n : Nat); }; @{ k } x = E.@{ k } 7; x").as_nat(),
         Some(7)
     );
-    reject(&src.replace("Other =>", "@{ k }(n) =>"));
+    reject(&src.replace("Other =>", "@{ k } n =>"));
     reject(&src.replace("Other;", "@{ k };"));
     reject(&src.replace(r#"E.@{ BytesSym b"\xff" }"#, "E.@{ NatSym 0 }"));
 }
@@ -161,7 +161,7 @@ fn labels_must_reduce_and_must_be_distinct() {
         "&{ @{ Sym } = 1; }",
         r#"f = \ (n : Nat) -> Sym = ^ n {
                Zero => NatSym 0;
-               S(m) => { _ = &{ @{ f m } = 1; }; NatSym 1 };
+               S m => { _ = &{ @{ f m } = 1; }; NatSym 1 };
            }; f"#,
         r#"\ (k : Sym) -> Nat = (&{ x = 1; }).@{ k }"#,
         r#"\ (n : Nat) -> $ { 0 } = &{ @{ NatSym n } : Nat; }"#,
@@ -218,34 +218,36 @@ fn only_the_matching_index_variable_refines_inside_an_arm() {
 fn deferred_arguments_keep_only_their_own_key_refinements() {
     let src = r#"a = TextSym "a";
         r = &{ a = 42; };
+        KeyEq = \ (a : Sym) (b : Sym) -> $ { 0 } = #{ Refl : Nat -> KeyEq a a; };
         id = \ (T : $ { 0 }) (x : T) -> T = x;
         carrier = \ (T : $ { 0 }) -> $ { 0 } = T;
         R = &{ A : $ { 0 }; z : A; x : A; y : A; };
-        read = \ (k : Sym) (p : Eq Sym a k) -> Nat = {
+        read = \ (k : Sym) (p : KeyEq a k) -> Nat = {
             packet : R = &{
                 z = id _ 7;
-                x = { Refl() = p; id _ r.@{ k } };
+                x = { Refl _ = p; id _ r.@{ k } };
                 y = 1;
                 A = { _ ($ { 0 }) = Nat; carrier _ };
             };
             packet.x
         };
-        read a (Eq.Refl Sym a)"#;
+        read a (KeyEq.Refl a 0)"#;
     let src = format!("{EQUALITY} {src}");
     assert_eq!(check(&src).as_nat(), Some(42));
     reject(&src.replace("y = 1;", "y = id _ r.@{ k };"));
-    reject(&src.replace("Refl() = p;", ""));
+    reject(&src.replace("Refl _ = p;", ""));
 }
 
 #[test]
 fn constructor_bindings_refine_only_the_rest_of_the_block() {
     let src = format!(
         r#"{EQUALITY} a = TextSym "a"; r = &{{ a = 7; }};
-        read = \ (k : Sym) (p : Eq Sym a k) -> Nat = {{ Refl() = p; r.@{{ k }} }};
-        read a (Eq.Refl Sym a)"#
+        KeyEq = \ (a : Sym) (b : Sym) -> $ {{ 0 }} = #{{ Refl : Nat -> KeyEq a a; }};
+        read = \ (k : Sym) (p : KeyEq a k) -> Nat = {{ Refl _ = p; r.@{{ k }} }};
+        read a (KeyEq.Refl a 0)"#
     );
     assert_eq!(check(&src).as_nat(), Some(7));
-    reject(&src.replace("Refl() = p;", "_ = { Refl() = p; r.@{ k } };"));
+    reject(&src.replace("Refl _ = p;", "_ = { Refl _ = p; r.@{ k } };"));
     let contradiction = r#"b = TextSym "b"; f = \ (k : Sym) (p : Eq Sym a k) (q : Eq Sym b k) -> Nat =
         ^ p { Refl => ^ q { Refl => r.@{ k }; }; };"#;
     let src = format!(r#"{EQUALITY} a = TextSym "a"; r = &{{ a = 7; b = 8; }}; {contradiction}"#);
@@ -397,20 +399,20 @@ fn injected_parameters_and_pattern_binders_use_the_surrounding_scope() {
     reject(header); // Storing a type requires a larger universe.
     let header = header.replace("\"Box\" } =", "\"Box\" } : $ { 1 } =");
     check(&format!(
-        "{header} Pack(T, @{{ key }}) = Box.Pack Nat 7; p : T = value; 42"
+        "{header} Pack T @{{ key }} = Box.Pack Nat 7; p : T = value; 42"
     ));
     let pattern = r#"k = TextSym "second"; Pair = #{ Pair(a : Nat)(b : Nat); };
         t = Pair.Pair 11 42; "#;
     for body in [
-        "{ Pair(k, @{ k }) = t; second }",
-        "^ t { Pair(k, @{ k }) => second; }",
+        "{ Pair k @{ k } = t; second }",
+        "^ t { Pair k @{ k } => second; }",
         "{ &{ a = k; b = @{ k }; } = &{ a = 11; b = 42; }; second }",
     ] {
         assert_eq!(check(&format!("{pattern}{body}")).as_nat(), Some(42));
     }
     for bad in [
-        "^ t { Pair(second, @{ k }) => 1; }",
-        "Pair(second, @{ k }) = t; 1",
+        "^ t { Pair second @{ k } => 1; }",
+        "Pair second @{ k } = t; 1",
         "&{ a = second; b = @{ k }; } = &{ a = 1; b = 2; }; 1",
     ] {
         reject(&format!("{pattern}{bad}"));
@@ -467,10 +469,10 @@ fn injected_heads_obey_the_same_recursion_checks_as_bare_names() {
         assert!(Compiler::new().check(bad.as_bytes()).is_err(), "{bad}");
     }
     let shadow = r#"key = TextSym "f";
-        f = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(@{ key }) => f; }; f 8"#;
+        f = \ (n : Nat) -> Nat = ^ n { Zero => 0; S @{ key } => f; }; f 8"#;
     assert_eq!(check(shadow).as_nat(), Some(7));
     let indirect = r#"k = @{}; @{ k } = \ (n : Nat) -> Nat =
-        ^ @{ TextSym "n" } { Zero => 0; S(i) => Nat.S (@{ k } i); }; @{ k } 7"#;
+        ^ @{ TextSym "n" } { Zero => 0; S i => Nat.S (@{ k } i); }; @{ k } 7"#;
     assert_eq!(check(indirect).as_nat(), Some(7));
 }
 
@@ -532,7 +534,7 @@ fn decrease_callback_and_an_inferred_recursive_call_can_use_injected_names() {
         id = \ (T : $ { 0 }) (x : T) -> T = x;
         loop = \ (A : $ { 0 }) (x : A) (n : Nat) -> A = ^ n {
             Zero => x;
-            S(prev) => id _ (@{ key } _ x prev);
+            S prev => id _ (@{ key } _ x prev);
         }; loop Nat 42 3"#;
     assert_eq!(check(source).as_nat(), Some(42));
     reject(&source.replace("_ x prev", "_ x n"));

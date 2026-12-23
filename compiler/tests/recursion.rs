@@ -19,10 +19,10 @@ fn reject(source: &str) {
 }
 
 const PRE: &str = r"Nat = .std.core.Nat;
-    tick = \ (k : Nat) (c : Nat) -> Nat = ^ c { Zero => k; S(i) => i; };
+    tick = \ (k : Nat) (c : Nat) -> Nat = ^ c { Zero => k; S i => i; };
     count = \ (k : Nat) (a : Nat) -> Nat = ^ a {
         Zero => k;
-        S(i) => tick k (count k i);
+        S i => tick k (count k i);
     };";
 
 #[test]
@@ -32,12 +32,12 @@ fn child_answers_use_current_input_and_fixed_arguments() {
     let local = PRE.replace("count k i", "{ t = i; count k t }");
     assert_eq!(nat(&format!("{local} count 5 2")), 3);
     let src = r"N = .std.core.Nat;
-        last = \ (n : N) -> N = ^ n { Zero => n; S(i) => last i; };
+        last = \ (n : N) -> N = ^ n { Zero => n; S i => last i; };
         last 5";
     assert_eq!(nat(src), 0);
     let nested = src.replace("last i", r"(\ (x : N) -> N = last i) n");
     assert_eq!(nat(&nested), 0);
-    let shadow = src.replace("S(i) => last i", "S(last) => last");
+    let shadow = src.replace("S i => last i", "S last => last");
     assert_eq!(nat(&shadow), 4);
 }
 
@@ -53,16 +53,13 @@ fn no_self_value_or_nonchild_even_in_discarded_source() {
         "{ _ = count k a; i }",
         r"(\ (_ : Nat) -> Nat = i) (count k a)",
         r"(\ (i : Nat) -> Nat = count k i) i",
-        "^ i { Zero => 0; S(j) => count k j; }",
+        "^ i { Zero => 0; S j => count k j; }",
         "count k (count k i)",
         "count k {}",
     ] {
         reject(&PRE.replace("count k i", bad));
     }
-    reject(&PRE.replace(
-        "Zero => k;\n        S(i)",
-        "Zero => count k a;\n        S(i)",
-    ));
+    reject(&PRE.replace("Zero => k;\n        S i", "Zero => count k a;\n        S i"));
     reject(&PRE.replace("count k i", "count k (tick k i)"));
 }
 
@@ -76,7 +73,7 @@ fn recursive_equations_hold_on_open_inputs_and_compare_all_arms() {
         twice = \ (n : Nat) -> Eq (count 7 (Nat.S (Nat.S n))) (tick 7 (tick 7 (count 7 n))) =
             Eq.Refl (count 7 (Nat.S (Nat.S n)));
         other = \ (k : Nat) (a : Nat) -> Nat = ^ a {{
-            S(i) => tick k (other k i); Zero => k;
+            S i => tick k (other k i); Zero => k;
         }};
         same = \ (k : Nat) (a : Nat) -> Eq (other k a) (count k a) = Eq.Refl (count k a);
         count 2 2"
@@ -90,7 +87,7 @@ fn recursive_equations_hold_on_open_inputs_and_compare_all_arms() {
 #[test]
 fn repeated_field_patterns_share_the_comparison_with_the_other_arm() {
     let step = r"\ (n : N) (x : N) -> N = {
-        f = \ (v : N) -> N = ^ n { S(_) => v; Zero => v; };
+        f = \ (v : N) -> N = ^ n { S _ => v; Zero => v; };
         twice = \ (g : N -> N) (v : N) -> N = g (g v);
         twice (twice (twice (twice f))) x
     }";
@@ -106,9 +103,9 @@ fn repeated_field_patterns_share_the_comparison_with_the_other_arm() {
     compiler.check(source.as_bytes()).unwrap();
     let shared = source.replace("Refl (copy n x)", "Refl (run n x)");
     compiler.check(shared.as_bytes()).unwrap();
-    let used = source.replace("S(_) => v", "S(k) => k");
+    let used = source.replace("S _ => v", "S k => k");
     compiler.check(used.as_bytes()).unwrap();
-    let wrong_arm = used.replacen("S(k) => k", "S(k) => v", 1);
+    let wrong_arm = used.replacen("S k => k", "S k => v", 1);
     assert_eq!(
         compiler.check(wrong_arm.as_bytes()).unwrap_err().kind,
         ErrorKind::Invalid
@@ -128,8 +125,8 @@ fn multiple_children_use_their_positions_in_the_original_signature() {
             Node(l : Tree A)(key : N)(r : Tree A);
         };
         pick = \ (t : Tree N) -> N = ^ t {
-            Leaf(n) => n;
-            Node(l, k, r) => ^ k { Zero => pick l; S(_) => pick r; };
+            Leaf n => n;
+            Node l k r => ^ k { Zero => pick l; S _ => pick r; };
         };
         leaf = (Tree N).Leaf;
         node = (Tree N).Node;
@@ -185,8 +182,8 @@ fn nested_recursion_keeps_the_two_sets_of_answers_separate() {
     let src = r"N = .std.core.Nat;
     f = \ (k : N) (n : N) -> N = ^ n {
         Zero => k;
-        S(p) => {
-            go = \ (m : N) -> N = ^ m { Zero => f k p; S(j) => go j; };
+        S p => {
+            go = \ (m : N) -> N = ^ m { Zero => f k p; S j => go j; };
             go n
         };
     };
@@ -202,18 +199,18 @@ fn defining_name_shadows_an_outer_binding_even_in_unsupported_shapes() {
     let src = r"N = .std.core.Nat;
         P = \ (_ : N) -> $ { 0 } = N;
         f = \ (x : N) -> N = 99;
-        { f = \ (n : N) -> N = ^ n : P { Zero => 0; S(i) => f i; }; f 1 }";
+        { f = \ (n : N) -> N = ^ n : P { Zero => 0; S i => f i; }; f 1 }";
     assert_eq!(nat(src), 0);
-    assert_eq!(nat(&src.replace("S(i) => f i", "S(i) => i")), 0);
+    assert_eq!(nat(&src.replace("S i => f i", "S i => i")), 0);
     assert_eq!(nat(&src.replace("n : P", "n")), 0);
     reject(
         &src.replace("-> N = ^ n", "-> $ { 0 } = ^ n")
-            .replace("S(i) => f i", "S(i) => i"),
+            .replace("S i => f i", "S i => i"),
     );
     let dependent = r"N = .std.core.Nat;
-        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => .std.core.Bool; };
-        f = \ (n : N) -> Pick n = ^ n : Pick { Zero => 0; S(_) => .std.core.Bool.True; };
-        { f = \ (n : N) -> Pick n = ^ n { Zero => f n; S(_) => f n; }; f 0 }";
+        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S _ => .std.core.Bool; };
+        f = \ (n : N) -> Pick n = ^ n : Pick { Zero => 0; S _ => .std.core.Bool.True; };
+        { f = \ (n : N) -> Pick n = ^ n { Zero => f n; S _ => f n; }; f 0 }";
     reject(dependent);
 }
 
@@ -232,9 +229,9 @@ fn recursive_names_cannot_escape_through_records_or_inner_functions() {
 fn a_function_can_resume_a_recursive_match_inside_an_application() {
     let src = r"N = .std.core.Nat;
     O = #{ End; L(f : N -> O); };
-    pick = \ (a : O) (i : N) -> O = ^ i { Zero => a; S(_) => a; };
-    tower = \ (n : N) -> O = ^ n { Zero => O.End; S(k) => O.L (pick (tower k)); };
-    height = \ (t : O) -> N = ^ t { End => 0; L(f) => N.S (height (f 0)); };
+    pick = \ (a : O) (i : N) -> O = ^ i { Zero => a; S _ => a; };
+    tower = \ (n : N) -> O = ^ n { Zero => O.End; S k => O.L (pick (tower k)); };
+    height = \ (t : O) -> N = ^ t { End => 0; L f => N.S (height (f 0)); };
     height (tower 200)";
     assert_eq!(nat(&src.replace("tower 200", "tower 4")), 4);
     assert_eq!(nat(src), 200);
@@ -277,7 +274,7 @@ fn a_resumed_call_can_compute_one_field_and_return_to_the_next() {
         r"Stats = &{ length : Nat; code : Nat; };
         stats = \ (code : Nat) (r : Request) -> Stats = ^ r {
             Done => &{ length = 0; code = code; };
-            Ask(next) => &{ length = Nat.S (stats code (next code)).length; code = code; };
+            Ask next => &{ length = Nat.S (stats code (next code)).length; code = code; };
         };
         (stats 7 (batch 512)).length",
     );
@@ -298,7 +295,7 @@ fn shared_function_types_survive_substitution_and_conversion() {
 fn repeated_substitution_does_not_rescan_each_function_result() {
     let source = br"N = .std.core.Nat;
         Chain = \ (n : N) -> $ { 0 } = ^ n {
-            Zero => N; S(k) => N -> Chain k;
+            Zero => N; S k => N -> Chain k;
         };
         g = \ (z : N) (y : N) (f : Chain 4096) -> Chain 4096 = f;
         \ (c : Chain 4096) -> Chain 4096 = g 0 0 c";
@@ -321,12 +318,12 @@ fn a_dependent_field_can_precede_or_follow_an_independent_subtree() {
 
         Tree = \ (P : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
             Zero => Nat;
-            S(k) => &{ left : Tree P k; right : Tree P k; i : Nat; j : Nat; x : P i; };
+            S k => &{ left : Tree P k; right : Tree P k; i : Nat; j : Nat; x : P i; };
         };
 
         Other = \ (Q : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
             Zero => Nat;
-            S(k) => &{ j : Nat; i : Nat; x : Q i; right : Other Q k; left : Other Q k; };
+            S k => &{ j : Nat; i : Nat; x : Q i; right : Other Q k; left : Other Q k; };
         };
 
         Deep = \ (A : Nat -> $ { 0 }) -> $ { 0 } = Other A 4096;
@@ -346,11 +343,11 @@ fn a_subtree_shared_only_through_dependent_functions_is_compared_once() {
     let source = r"&{ Nat; } = .std.core.prelude;
         Tree = \ (P : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
             Zero => Nat;
-            S(k) => &{ i : Nat; left : P i -> Tree P k; right : P i -> Tree P k; };
+            S k => &{ i : Nat; left : P i -> Tree P k; right : P i -> Tree P k; };
         };
         Other = \ (Q : Nat -> $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
             Zero => Nat;
-            S(k) => &{ i : Nat; right : Q i -> Other Q k; left : Q i -> Other Q k; };
+            S k => &{ i : Nat; right : Q i -> Other Q k; left : Q i -> Other Q k; };
         };
         Deep = \ (A : Nat -> $ { 0 }) -> $ { 0 } = Tree A 4096;
         same = \ (P : Nat -> $ { 0 }) (x : Deep P) -> Other P 4096 = x;
@@ -365,7 +362,7 @@ fn dependent_fields_and_function_results_can_share_their_input_type() {
         Op = \ (A : $ { 0 }) -> A -> $ { 0 };
         Layer = \ (G : Op) (B : $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
             Zero => B;
-            S(k) => STEP;
+            S k => STEP;
         };
         Deep = \ (G : Op) (A : $ { 0 }) -> $ { 0 } = Layer G A 4096;
         same = \ (G : Op) (H : Op) (x : Deep G Nat) -> Layer G Nat 4096 = x;
@@ -384,15 +381,15 @@ fn dependent_fields_and_function_results_can_share_their_input_type() {
 fn a_late_tail_substitutes_under_each_reply_function() {
     let source = r"N = .std.core.Nat;
         T = #{ Done; Ask(f : N -> T); };
-        reply = \ (tail : T) (i : N) -> T = ^ i { Zero => T.Done; S(_) => tail; };
+        reply = \ (tail : T) (i : N) -> T = ^ i { Zero => T.Done; S _ => tail; };
         batch = \ (end : T) (n : N) -> T = ^ n {
             Zero => end;
-            S(k) => T.Ask (reply (batch end k));
+            S k => T.Ask (reply (batch end k));
         };
         prefix = \ (end : T) -> T = batch end 200;
         Eq = \ (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq x x; };
         same : Eq (prefix T.Done) (batch T.Done 200) = Eq.Refl (prefix T.Done);
-        count = \ (r : T) -> N = ^ r { Done => 0; Ask(f) => N.S (count (f 1)); };
+        count = \ (r : T) -> N = ^ r { Done => 0; Ask f => N.S (count (f 1)); };
         count (prefix T.Done)";
     assert_eq!(nat(source), 200);
     reject(&source.replace("batch T.Done 200", "batch T.Done 201"));
@@ -403,7 +400,7 @@ fn a_nonrecursive_match_binds_the_operand_for_each_recursive_call() {
     let source = r"N = .std.core.Nat;
         sub = \ (n : N) -> N -> N = ^ n {
             Zero => \ (m : N) -> N = m;
-            S(k) => \ (m : N) -> N = ^ m { Zero => 0; S(p) => sub k p; };
+            S k => \ (m : N) -> N = ^ m { Zero => 0; S p => sub k p; };
         };
         sub 200 300";
     assert_eq!(nat(source), 100);
@@ -414,17 +411,17 @@ fn a_nonrecursive_match_binds_the_operand_for_each_recursive_call() {
 fn a_resumed_arm_returns_to_its_siblings_in_order() {
     let source = r"N = .std.core.Nat;
         T = #{ Tip(n : N); Wait(f : N -> T); Pair(a : T)(b : T); };
-        choose = \ (a : T) (i : N) -> T = ^ i { Zero => T.Tip 0; S(_) => a; };
+        choose = \ (a : T) (i : N) -> T = ^ i { Zero => T.Tip 0; S _ => a; };
         chain = \ (n : N) -> T = ^ n {
-            Zero => T.Tip 3; S(k) => T.Wait (choose (chain k));
+            Zero => T.Tip 3; S k => T.Wait (choose (chain k));
         };
         add = \ (x : N) (y : N) -> N = ^ y {
-            Zero => x; S(k) => N.S (add x k);
+            Zero => x; S k => N.S (add x k);
         };
         score = \ (t : T) -> N = ^ t {
-            Tip(n) => n;
-            Wait(f) => N.S (score (f 1));
-            Pair(a,b) => add (score a) (add (score b) (score b));
+            Tip n => n;
+            Wait f => N.S (score (f 1));
+            Pair a b => add (score a) (add (score b) (score b));
         };
         score (T.Wait (choose (T.Pair (chain 150) (chain 4))))";
     assert_eq!(nat(source), 1 + 153 + 2 * 7);
@@ -485,10 +482,10 @@ fn an_inferred_induction_motive_agrees_with_the_explicit_proof() {
 fn only_a_call_to_the_defining_name_allows_an_implicit_induction_motive() {
     let src = r"N = .std.core.Nat;
         B = .std.core.Bool;
-        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => B; };
+        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S _ => B; };
         choose = \ (n : N) -> Pick n = ^ n {
             Zero => 7;
-            S(k) => { _ = choose k; B.True };
+            S k => { _ = choose k; B.True };
         };
         choose 0";
     assert_eq!(nat(src), 7);
@@ -505,13 +502,13 @@ fn a_recursive_motive_must_be_valid_again_at_the_child() {
     let src = r"N = .std.core.Nat;
         Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
         f = \ (n : N) -> Eq n n = ^ n : (\ (_ : N) -> $ { 0 } = Eq n n) {
-            Zero => Eq.Refl n; S(k) => f k;
+            Zero => Eq.Refl n; S k => f k;
         }; f";
     assert_eq!(
         Compiler::new().check(src.as_bytes()).unwrap_err().kind,
         ErrorKind::Unsupported
     );
-    let plain = src.replace("S(k) => f k", "S(k) => Eq.Refl n");
+    let plain = src.replace("S k => f k", "S k => Eq.Refl n");
     Compiler::new().check(plain.as_bytes()).unwrap();
     let fixed = plain.replace(r" : (\ (_ : N) -> $ { 0 } = Eq n n)", "");
     Compiler::new().check(fixed.as_bytes()).unwrap();
@@ -537,11 +534,11 @@ fn the_induction_proof_computes_at_closed_and_open_successors() {
 fn a_typo_before_the_first_call_does_not_disappear_behind_the_base_case() {
     let source = r"N = .std.core.Nat;
         T = #{ Base; Loop(x : T); };
-        P = \ (t : T) -> $ { 0 } = ^ t { Base => N; Loop(_) => N; };
+        P = \ (t : T) -> $ { 0 } = ^ t { Base => N; Loop _ => N; };
         step = \ (t : T) (_ : P t) -> P (T.Loop t) = 1;
         f = \ (t : T) -> P t = ^ t {
             Base => 0;
-            Loop(x) => step x (f x);
+            Loop x => step x (f x);
         };
         f (T.Loop T.Base)";
     assert_eq!(nat(source), 1);
@@ -587,12 +584,12 @@ fn moving_a_parameter_into_the_answer_preserves_lexical_scope() {
     let src = r"N = .std.core.Nat;
         f = \ (n : N) (x : N) -> N = ^ n {
             Zero => x;
-            S(x) => f x (N.S x);
+            S x => f x (N.S x);
         };
         f 4 99";
     // The pattern x shadows the accumulator. The final call is f 0 1.
     assert_eq!(nat(src), 1);
-    let renamed = src.replace("S(x) => f x", "S(k) => f k");
+    let renamed = src.replace("S x => f x", "S k => f k");
     assert_eq!(nat(&renamed), 103);
     let alias = renamed.replace("f k (N.S x)", "{ k2 = k; g = f k2; g (N.S x) }");
     assert_eq!(nat(&alias), 103);
@@ -609,7 +606,7 @@ fn a_written_motive_must_agree_before_generalizing_the_accumulator() {
     let source = r"N = .std.core.Nat;
         f = \ (n : N) (x : N) -> N = ^ n : (\ (_ : N) -> $ { 0 } = N) {
             Zero => x;
-            S(k) => { next = f k; next (N.S x) };
+            S k => { next = f k; next (N.S x) };
         };
         f 4 99";
     assert_eq!(nat(source), 103);
@@ -617,16 +614,16 @@ fn a_written_motive_must_agree_before_generalizing_the_accumulator() {
     reject(&source.replace("= N) {", "= .std.core.Bool) {"));
     reject(&source.replace("= N) {", "= N -> N) {"));
     reject(&source.replace("(_ : N)", "(_ : .std.core.Bool)"));
-    let shadow = source.replace("S(k) => { next = f k", "S(x) => { next = f x");
+    let shadow = source.replace("S k => { next = f k", "S x => { next = f x");
     assert_eq!(nat(&shadow), 1);
 
     // A nonrecursive match still uses the written family, even if a
     // locally bound function has the same name as the definition.
     let ordinary = r"N = .std.core.Nat; B = .std.core.Bool;
-        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S(_) => B; };
+        Pick = \ (n : N) -> $ { 0 } = ^ n { Zero => N; S _ => B; };
         f = \ (n : N) (x : N) -> Pick n = ^ n : Pick {
             Zero => x;
-            S(k) => { f = \ (_ : N) -> B = B.True; f k };
+            S k => { f = \ (_ : N) -> B = B.True; f k };
         };
         f 0 17";
     assert_eq!(nat(ordinary), 17);
@@ -639,7 +636,7 @@ fn a_changing_accumulator_cannot_hide_a_captured_parent() {
         Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
         f = \ (n : N) (x : N) -> Eq n n = ^ n : (\ (_ : N) -> $ { 0 } = Eq n n) {
             Zero => Eq.Refl n;
-            S(k) => { _ = f k (N.S x); Eq.Refl n };
+            S k => { _ = f k (N.S x); Eq.Refl n };
         }; f";
     assert_eq!(
         Compiler::new().check(source.as_bytes()).unwrap_err().kind,
@@ -654,7 +651,7 @@ fn the_motive_level_includes_every_trailing_domain() {
     let valid = r"N = .std.core.Nat;
         f = \ (n : N) (A : $ { 0 }) (x : A) -> N = ^ n {
             Zero => 42;
-            S(k) => f k N k;
+            S k => f k N k;
         }; f 2 N 7";
     assert_eq!(nat(valid), 42);
     let varying = valid.replace("$ { 0 }", "$ { n }").replace("f 2 N 7", "f");

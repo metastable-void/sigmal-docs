@@ -52,18 +52,18 @@ fn selected_fields_project_out_of_one_dependent_payload() {
         carrier = \ (p : Package) -> $ { 0 } = p.Carrier;
         selected = \ (p : Package) -> carrier p = { &{ item = x; } = p; x };
         opened = \ (p : Package) -> p.Carrier = { &{ ... } = p; item };
-        matched = \ (p : Package) -> carrier p = ^ p : carrier { Wrap(r) => r.item; };
-        matchedCarrier = \ (p : Package) -> $ { 0 } = { Wrap(r) = p; r.Carrier };
-        readAtMatched = \ (p : Package) -> matchedCarrier p = ^ p : matchedCarrier { Wrap(r) => r.item; };
+        matched = \ (p : Package) -> carrier p = ^ p : carrier { Wrap r => r.item; };
+        matchedCarrier = \ (p : Package) -> $ { 0 } = { Wrap r = p; r.Carrier };
+        readAtMatched = \ (p : Package) -> matchedCarrier p = ^ p : matchedCarrier { Wrap r => r.item; };
         p : Package = &{ Carrier = Nat; item = 7; };";
     for f in ["selected", "opened", "matched", "readAtMatched"] {
         assert_eq!(check(&format!("{src} {f} p")).as_nat(), Some(7));
     }
     reject(&src.replace(
-        "^ p : carrier { Wrap(r) => r.item; }",
-        "{ Wrap(r) = p; r.item }",
+        "^ p : carrier { Wrap r => r.item; }",
+        "{ Wrap r = p; r.item }",
     ));
-    reject(&src.replace("^ p : matchedCarrier { Wrap(r) => r.item; }", "selected p"));
+    reject(&src.replace("^ p : matchedCarrier { Wrap r => r.item; }", "selected p"));
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn supplied_keys_are_ordinary_symbol_values() {
 fn enumeration_parameters_indices_and_recursive_calls_keep_the_brand() {
     let src = r"Nat = .std.core.Nat;
         Box = \ (A : $ { 0 }) -> $ { 0 } = #@{} { Wrap : A -> Box A; };
-        unbox = \ (b : Box Nat) -> Nat = ^ b { Wrap(x) => x; };
+        unbox = \ (b : Box Nat) -> Nat = ^ b { Wrap x => x; };
         unbox (Box.Wrap Nat 7)";
     assert_eq!(check(src).as_nat(), Some(7));
     let mut c = Compiler::new();
@@ -156,7 +156,7 @@ fn enumeration_parameters_indices_and_recursive_calls_keep_the_brand() {
     )
     .unwrap();
     let call = b"N = .std.core.Nat; V = .vector; xs = V.Cons N 0 41 (V.Nil N);
-        ^ .map N N N.S 1 xs { Nil => 0; Cons(_, x, _) => x; }";
+        ^ .map N N N.S 1 xs { Nil => 0; Cons _ x _ => x; }";
     assert_eq!(c.check(call).unwrap().as_nat(), Some(42));
     let captured = r"&{ Nat; Bool; } = .std.core.prelude;
         f = \ (A : $ { 0 }) -> $ { 0 } = { X = #@{} { K(x : A); }; X };
@@ -172,7 +172,7 @@ fn nominal_sites_in_shared_annotations_and_rechecked_signatures() {
     assert_eq!(check(src).as_nat(), Some(7));
     let indexed = r"N = .std.core.Nat;
         I = \ (n : N) -> $ { 0 } = #@{} { Z : &@{} {} -> I 0; };
-        ^ I.Z (&{}) { Z(_) => 7; }";
+        ^ I.Z (&{}) { Z _ => 7; }";
     assert_eq!(check(indexed).as_nat(), Some(7));
 }
 
@@ -271,7 +271,7 @@ fn a_nominal_enum_and_its_full_structural_expansion_agree() {
         k = @{};
         X = #@ @{ k } { A; B(x : Nat); };
         Y = #@ @{ k } { B(x : Nat); A; };
-        y : Y = X.B 7; ^ y { A => 0; B(n) => n; }";
+        y : Y = X.B 7; ^ y { A => 0; B n => n; }";
     assert_eq!(check(reused).as_nat(), Some(7));
     reject(&reused.replace("Y = #@ @{ k }", "Y = #@ k"));
     let shadowed = r"Sym = .std.core.Sym; k = @{}; j = @{};
@@ -407,7 +407,7 @@ fn the_carrier_and_element_of_a_wide_table_do_not_need_every_permutation() {
     compiler.limits.steps = 100_000;
     compiler.check(src.as_bytes()).unwrap();
     let call = format!("f {}", args.join(" "));
-    let conditional = src.replace(&call, &format!("^ i0 {{ Zero => 5; S(_) => {call}; }}"));
+    let conditional = src.replace(&call, &format!("^ i0 {{ Zero => 5; S _ => {call}; }}"));
     compiler.check(conditional.as_bytes()).unwrap();
     let projected = src
         .replace("(f : ", "(p : &{ level : ")
@@ -537,7 +537,7 @@ fn closing_a_family_preserves_both_the_capture_and_the_brand() {
         };
         Raw = \ (B : $ { 0 }) (key : Sym) -> $ { 0 } = #{ Wrap(x : B); };
         box : Raw Nat (TextSym "Box") = (make Nat).Wrap 42;
-        Wrap(n) = box; n"#;
+        Wrap n = box; n"#;
     assert_eq!(check(src).as_nat(), Some(42));
     reject(&src.replace("Raw Nat", "Raw Bool"));
     reject(&src.replace("TextSym \"Box\"", "TextSym \"Other\""));
@@ -556,7 +556,7 @@ fn an_indexed_enum_matches_a_family_with_a_leading_key_parameter() {
         };
         w = W (TextSym "Marker");
         t : w 1 = D.S 0 D.Z;
-        ^ t { Z => 0; S(k, _) => Nat.S k; }"#;
+        ^ t { Z => 0; S k _ => Nat.S k; }"#;
     assert_eq!(check(src).as_nat(), Some(1));
     reject(&src.replace("W b (Nat.S k)", "W b k"));
     reject(&src.replace("TextSym \"Marker\"", "TextSym \"Other\""));
@@ -634,7 +634,7 @@ fn the_tag_and_source_parameter_both_survive_a_computed_brand() {
         Raw = \ (brand : Sym) (n : Nat) (A : $ { 0 }) -> $ { 0 } = #{ Pack(v : A); };
         x : Raw (NatSym 1) 1 Nat = D.Pack 1 Nat 42;
         y : D 1 Nat = Raw.Pack (NatSym 1) 1 Nat 41;
-        ^ x { Pack(i) => i; }"#;
+        ^ x { Pack i => i; }"#;
     assert_eq!(check(src).as_nat(), Some(42));
     check(&src.replace("D.Pack 1 Nat", "D.Pack _ _"));
     reject(&src.replace("Raw (NatSym 1) 1", "Raw (NatSym 2) 1"));
@@ -659,7 +659,7 @@ fn a_recursive_family_keeps_its_tag_while_the_index_changes() {
         };
         size = \ (tag : Sym) (n : Nat) (tree : Tree tag n) -> Nat = ^ tree {
           Leaf => 0;
-          More(k, child) => Nat.S (size tag k child);
+          More k child => Nat.S (size tag k child);
         };
         t = TextSym "tree";
         size t 1 (Tree.More t 0 ((Tree t).Leaf))"#;
@@ -687,14 +687,14 @@ fn constructor_aliases_keep_dependent_parameters_and_captures() {
         Alias : \ (B : $ { 0 }) (y : B) (f : B -> Sym) -> $ { 0 } = D;
         a : D Nat 1 NatSym = Alias.Pack Nat 1 NatSym 42;
         b : D Nat 1 NatSym = (Alias Nat).Pack 1 NatSym 42;
-        ^ b { Pack(x) => x; }"#;
+        ^ b { Pack x => x; }"#;
     assert_eq!(check(src).as_nat(), Some(42));
     reject(&src.replace("Alias.Pack Nat 1", "Alias.Pack Nat 2"));
     check(
         r"&{ Nat; Sym; NatSym; } = .std.core.prelude;
         D = \ (l : Nat) (T : $ { l }) (tag : Sym) -> $ { l } = #@ @{ tag } { Put(x : T); };
         a : D 1 ($ { 0 }) (NatSym 3) = D.Put 1 ($ { 0 }) (NatSym 3) Nat;
-        r : $ { 0 } = ^ a { Put(x) => x; }; r",
+        r : $ { 0 } = ^ a { Put x => x; }; r",
     );
     let captured = r#"&{ Nat; Sym; TextSym; } = .std.core.prelude;
         factory = \ (A : $ { 0 }) -> Sym -> $ { 0 } = {
@@ -704,7 +704,7 @@ fn constructor_aliases_keep_dependent_parameters_and_captures() {
         k = TextSym "item";
         T = factory Nat;
         a : T k = T.Store k 42;
-        ^ a { Store(x) => x; }"#;
+        ^ a { Store x => x; }"#;
     assert_eq!(check(captured).as_nat(), Some(42));
     reject(&captured.replace("T.Store k", "(factory Sym).Store k"));
 

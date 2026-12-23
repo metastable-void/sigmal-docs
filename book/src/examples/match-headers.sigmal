@@ -25,7 +25,7 @@ sigils = ^ &{ & = Bool.True; }.& { True => 7; False => 11; };
 ^ = identity;
 Choice = #{ ^(x : Nat); };
 r = &{ ^ = Choice.^ (`^` 19); };
-caret = ^ r.^ { ^(n) => n; };
+caret = ^ r.^ { ^ n => n; };
 
 test = \ (f : Nat -> Bool) -> Bool = f 7;
 picked : ^ test \ (_ : Nat) -> Bool = Bool.True {

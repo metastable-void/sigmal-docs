@@ -92,7 +92,7 @@ for flag in True False; do
         --unit "pairs=$pairs" --unit "forward=$route" < "$work/routed" > "$work/ir"
     grep -Fq 'ret i32 42' "$work/ir"
 done
-sed 's/Reversed(y, x) => pack x y/Reversed(y, x) => pack y x/' "$route" > "$work/wrong-order"
+sed 's/Reversed y x => pack x y/Reversed y x => pack y x/' "$route" > "$work/wrong-order"
 reject 'incompatible grants' check "$kernel" --unit "handles=$handles" \
     --unit "pairs=$pairs" < "$work/wrong-order"
 

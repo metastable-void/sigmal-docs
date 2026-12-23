@@ -78,7 +78,7 @@ fn every_import_uses_the_same_nominal_dictionaries_and_result_type() {
         Out = lib.core.Result (.machine.I16) lib.low.Overflow;
         ops : .std.low.Operations (.machine.I16) Out = .ops;
         r : types.Result (.machine.I16) (.std.low.Overflow) = ops.sub 1 2;
-        ^ r { Ok(n) => n; Err(_) => .machine.fromBitsI16 0; }";
+        ^ r { Ok n => n; Err _ => .machine.fromBitsI16 0; }";
     for prefix in ["types = .types;", "_ = .ops; types = .types;"] {
         let src = format!("{prefix} {client}");
         let result = compiler.check(src.as_bytes()).unwrap();

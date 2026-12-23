@@ -5,11 +5,11 @@ pos = Int.Nonnegative;
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 isOne = \ (n : Nat) -> Bool = ^ n {
     Zero => Bool.False;
-    S(k) => ^ k { Zero => Bool.True; S(_) => Bool.False; };
+    S k => ^ k { Zero => Bool.True; S _ => Bool.False; };
 };
 valid = \ (p : Int) (q : Nat) -> Bool = ^ q {
     Zero => Bool.False;
-    S(_) => isOne (gcd (magnitude p) q);
+    S _ => isOne (gcd (magnitude p) q);
 };
 
 :: Rat.Make needs a witness for these exact fields. RationalGroups.agda
@@ -28,27 +28,27 @@ pack = \ (p : Int) (q : Nat) -> Rat = {
 Count = &{ groups : Nat; left : Nat; };
 count = \ (k : Nat) (n : Nat) -> Count = ^ n {
     Zero => &{ groups = 0; left = k; };
-    S(i) => {
+    S i => {
         c = count k i;
         ^ c.left {
             Zero => &{ groups = S c.groups; left = k; };
-            S(j) => &{ groups = c.groups; left = j; };
+            S j => &{ groups = c.groups; left = j; };
         }
     };
 };
 quotient = \ (k : Nat) (n : Nat) -> Nat = (count k n).groups;
-pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(i) => i; };
+pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S i => i; };
 reduce = \ (p : Int) (q : Nat) -> Rat = {
     a = magnitude p;
     k = pred (gcd a q);
     u = pos (quotient k a);
-    numerator = ^ p { Nonnegative(_) => u; NegativeStep(_) => negate u; };
+    numerator = ^ p { Nonnegative _ => u; NegativeStep _ => negate u; };
     pack numerator (quotient k q)
 };
 
 combine = \ (f : Int -> Nat -> Int -> Nat -> Int) (x : Rat) (y : Rat) -> Rat = {
-    Make(p, b, _) = x;
-    Make(q, d, _) = y;
+    Make p b _ = x;
+    Make q d _ = y;
     reduce (f p b q d) (times b d)
 };
 cross = \ (f : Int -> Int -> Int) (p : Int) (b : Nat) (q : Int) (d : Nat) -> Int =
@@ -58,14 +58,14 @@ sub = combine (cross (.integers.sub));
 mul = combine (\ (p : Int) (_ : Nat) (q : Int) (_ : Nat) -> Int = .integers.mul p q);
 
 reciprocal = \ (x : Rat) -> Result Rat Unit = {
-    Make(p, q, _) = x;
+    Make p q _ = x;
     ok = Result.Ok Rat Unit;
     ^ p {
-        Nonnegative(n) => ^ n {
+        Nonnegative n => ^ n {
             Zero => Result.Err Rat Unit unit;
-            S(i) => ok (pack (pos q) (S i));
+            S i => ok (pack (pos q) (S i));
         };
-        NegativeStep(i) => ok (pack (negate (pos q)) (S i));
+        NegativeStep i => ok (pack (negate (pos q)) (S i));
     }
 };
 &{ Result = Result; add = add; sub = sub; mul = mul; reciprocal = reciprocal; }

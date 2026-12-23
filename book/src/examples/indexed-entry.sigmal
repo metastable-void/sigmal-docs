@@ -12,7 +12,7 @@ Entry = \ (b : Bool) (i : Pick b) -> $ { 0 } = #{
     More : \ (k : Nat) (xs : Vec Nat k) -> Entry Bool.True (S k);
 };
 readMore = \ (n : Nat) (t : Entry Bool.True (S n)) -> Vec Nat n = ^ t {
-    More(k, xs) => xs;
+    More k xs => xs;
 };
-storedLength = \ (n : Nat) (t : Entry Bool.True (S n)) -> Nat = { More(k, _) = t; k };
+storedLength = \ (n : Nat) (t : Entry Bool.True (S n)) -> Nat = { More k _ = t; k };
 &{ Entry = Entry; readMore = readMore; storedLength = storedLength; }

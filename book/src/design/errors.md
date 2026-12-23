@@ -8,8 +8,8 @@ Propagation uses exhaustive matching. Suppose `result` has type `Result A E` and
 
 ```sigmal
 ^ result {
-  Ok(x)  => next x;
-  Err(e) => Result.Err B E e;
+  Ok x  => next x;
+  Err e => Result.Err B E e;
 }
 ```
 
@@ -27,8 +27,8 @@ Suppose a read returns a byte or a `ReadError`. A successful read sends the byte
 Input = Result U8 ReadError;
 Output = Result Unit AppError;
 continue = \ (input : Input) -> M Output = ^ input {
-    Ok(b) => store b;
-    Err(e) => m.pure Output (Result.Err Unit AppError (fromRead e));
+    Ok b => store b;
+    Err e => m.pure Output (Result.Err Unit AppError (fromRead e));
 };
 finish = \ (out : Output) -> M Output =
     m.bind Unit Output (audit out) (\ (_ignored : Unit) -> M Output = m.pure Output out);

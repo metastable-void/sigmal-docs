@@ -45,8 +45,8 @@ For example, suppose the two keys are spelled `Nonnegative` and `NegativeStep`, 
 
 ```sigmal
 absolute = \ (x : Int) -> Nat = ^ x {
-    Nonnegative(n) => n;
-    NegativeStep(n) => S n;
+    Nonnegative n => n;
+    NegativeStep n => S n;
 };
 absolute (Int.NegativeStep 0)
 ```
@@ -559,7 +559,7 @@ This proof follows the steps for `validScalar`. The function checker alone treat
 A text decoder that accepts U+E000 can build `Scalar.Make 0xE000 Holds.Yes`. A consumer can recover the number with an ordinary match.
 
 ```sigmal
-number = \ (s : Scalar) -> Nat = ^ s { Make(n, _) => n; };
+number = \ (s : Scalar) -> Nat = ^ s { Make n _ => n; };
 number (Scalar.Make 0xE000 Holds.Yes)
 ```
 

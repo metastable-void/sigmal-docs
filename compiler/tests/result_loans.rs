@@ -225,7 +225,7 @@ fn moving_a_result_into_an_aggregate_or_closure_keeps_both_sources_live() {
     for step in [
         "saved = { outer = result; outer };",
         "saved = ^ found { True => result; False => result; };",
-        "_ = ^ result { Ok(_) => 0; Err(_) => 0; }; _ = sample a 0; saved = .lookup a b found;",
+        "_ = ^ result { Ok _ => 0; Err _ => 0; }; _ = sample a 0; saved = .lookup a b found;",
     ] {
         check(&OTHER.replace("saved = result;", step)).unwrap_or_else(|e| panic!("{step}: {e}"));
     }
@@ -236,11 +236,13 @@ fn a_move_needs_every_other_holder_to_release_its_loan() {
     let keep = include_str!("../../book/src/examples/keep-handle.sigmal");
     let (start, _) = keep.split_once("v = .choose").unwrap();
     let (_, end) = keep.split_once("\n};").unwrap();
-    let caller = format!("{start}r = .lookup a b Bool.True;
-        ^ r {{ Ok(_) => pass a; Err(miss) => {{ moved = pass a; _ = tag miss; moved }}; }}\n}};{end}");
+    let caller = format!(
+        "{start}r = .lookup a b Bool.True;
+        ^ r {{ Ok _ => pass a; Err miss => {{ moved = pass a; _ = tag miss; moved }}; }}\n}};{end}"
+    );
     check(&caller).unwrap();
     for bad in [
-        caller.replace("Ok(_)", "Ok(hit)"),
+        caller.replace("Ok _", "Ok hit"),
         caller.replace("r = .lookup", "other = .lookup a b Bool.True; r = .lookup"),
         caller.replace(".lookup a b", ".lookup a a"),
         caller.replace("^ r", "copy = pass a; ^ r"),
@@ -374,10 +376,10 @@ fn a_joined_lookup_keeps_every_source_on_some_and_neither_on_none() {
     let c = compiler(&unique);
     let client = OTHER
         .replace(
-            "Err(miss) => sample a (tag miss)",
+            "Err miss => sample a (tag miss)",
             "None => sample a (sample b 0)",
         )
-        .replace("Ok(hit) => sample b (tag hit)", "Some(hit) => sample hit 0");
+        .replace("Ok hit => sample b (tag hit)", "Some hit => sample hit 0");
     let local = r"\ (_ : Bool) -> .std.core.Option H = .std.core.Option.Some H (.access.lend b)";
     for (yes, no) in [
         (".lookup a", ".lookup b"),
@@ -455,7 +457,7 @@ fn borrowing_an_entire_option_keeps_the_loan_on_none() {
     let body = r"&{ Contract; transfer; } = .std.ownership;
         T = .std.core.Option (.handles.H);
         g = \ (x : T) -> T = {
-            _ = { v = .lookup x; ^ v { Some(_) => 1; None => 0; } };
+            _ = { v = .lookup x; ^ v { Some _ => 1; None => 0; } };
             x
         };
         _ (Contract 0 (T -> T) g) = transfer T g;
@@ -468,8 +470,8 @@ fn borrowing_an_entire_option_keeps_the_loan_on_none() {
         .expect_err("whole argument still borrowed");
     assert!(err.message.contains("live shared"), "{err}");
     let nested = FIND.replace("H = .handles.H;", "H = .std.core.Option (.handles.H);");
-    let client = body.replace("v = .lookup x; ^ v { Some(_) => 1; None => 0; }",
-        "r = .lookup x (.std.core.Bool.True); ^ r { Some(v) => ^ v { Some(_) => 1; None => 0; }; None => 0; }");
+    let client = body.replace("v = .lookup x; ^ v { Some _ => 1; None => 0; }",
+        "r = .lookup x (.std.core.Bool.True); ^ r { Some v => ^ v { Some _ => 1; None => 0; }; None => 0; }");
     let c = compiler(&nested);
     c.check(client.as_bytes()).unwrap();
     let bad = client.replacen("None => 0;", "None => { _ = x; 0 };", 1);

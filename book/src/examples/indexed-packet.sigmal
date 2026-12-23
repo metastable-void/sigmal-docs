@@ -12,6 +12,6 @@ nil = Vec.Nil Nat;
     };
     ^ storedLength frame.n frame.payload {
         Zero => widen (lowByte x);
-        S(_) => wrapAdd 1 x;
+        S _ => wrapAdd 1 x;
     }
 }

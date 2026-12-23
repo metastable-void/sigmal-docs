@@ -342,11 +342,11 @@ fn empty_inputs_and_total_byte_budget() {
 fn a_retry_with_an_inferred_motive_keeps_the_resolver_diagnostic() {
     let source = r"N = .std.core.Nat;
         T = #{ Base; Loop(x : T); };
-        P = \ (t : T) -> $ { 0 } = ^ t { Base => N; Loop(_) => N; };
+        P = \ (t : T) -> $ { 0 } = ^ t { Base => N; Loop _ => N; };
         step = \ (t : T) (_ : P t) -> P (T.Loop t) = 1;
         f = \ (t : T) -> P t = ^ t {
             Base => 0;
-            Loop(x) => { _ = .alias; step x (f x) };
+            Loop x => { _ = .alias; step x (f x) };
         };
         f (T.Loop T.Base)";
     let local = source

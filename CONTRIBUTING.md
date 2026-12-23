@@ -4,6 +4,8 @@ The language specification lives in `book/src/`. When a rule changes, update its
 
 Keep Sigmal small, focused, and expressive enough for both systems code and proofs. Start a design proposal with a program or proof someone needs to write. Prefer a library definition or an expansion into existing core terms when it expresses that example clearly. If the example needs a new language rule, explain what the rule makes possible. [Design rationale](book/src/design/index.md#design-rationale)
 
+Keep the source grammar uniform. Give each token and delimiter a stable structural role across contexts; context may determine how the resulting phrase elaborates. Let grouping enclose one phrase, and omit it when the surrounding syntax already marks that phrase's boundary. Use few precedence rules, avoid whitespace or indentation sensitivity, and separate items with semicolons. Do not add a new delimiter or separator to work around a case the existing grammar can express clearly.
+
 ## Working on the compiler
 
 The Rust implementation lives in `compiler/`. When you add a feature, update [Running the compiler](book/src/design/running-compiler.md) and the [remaining gaps](book/src/design/implementation-gaps.md). Test a program that uses it and one that should fail. Reuse examples from `book/src/examples/` where possible so changes to the book reach the tests.
@@ -30,6 +32,8 @@ Use `./commit.sh` to create a signed, signed-off commit. List the paths that bel
 Use one branch per topic. Before switching topics, verify the changes and merge the finished branch into `main`. Start the next topic on a fresh branch from the updated `main`.
 
 Keep the design and the work simple. When several approaches satisfy the same rule, choose the one that gets the specification finished sooner and is easiest to check for correctness.
+
+Design and describe Sigmal from its own principles. Other languages can suggest examples, but familiar syntax alone is no reason to copy a rule. Keep a token's structural role consistent across contexts, even when the enclosed code has different meanings. Check each proposal against Sigmal's small core, explicit lower layers, purity, and independence from a particular host.
 
 Both the main agent and its subagents should use scripts to route routine work and automate mechanical tasks. For example, a script can select the checks for each changed file or update a repeated link across chapters. Review the resulting diff and verify the changes before committing.
 

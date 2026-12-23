@@ -150,7 +150,7 @@ fn integral_parts(s: &str) -> (&str, i128) {
 }
 
 fn symbol_byte(b: u8) -> bool {
-    b"!#$%&'*+-/<=>?@[]^|~".contains(&b)
+    b"!#$%&'*+,-/<=>?@[]^|~".contains(&b)
 }
 
 pub(crate) fn name(token: &str) -> bool {
@@ -224,7 +224,7 @@ pub(crate) fn scan(
                 .count()
         } else if c.is_ascii() && symbol_byte(c as u8) {
             source.bytes().take_while(|b| symbol_byte(*b)).count()
-        } else if c.is_ascii() && b"\\.{}():;,".contains(&(c as u8)) {
+        } else if c.is_ascii() && b"\\.{}():;".contains(&(c as u8)) {
             1
         } else {
             return Err(Token {

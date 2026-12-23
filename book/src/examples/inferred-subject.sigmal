@@ -10,7 +10,7 @@ read = \ (T : $ { 0 }) (m : Nat) (values : Vec T (Nat.S m)) -> Vec T m = {
             _ (Vec T (Nat.S m)) = values;
             identity _ _
         };
-        rest = { Cons(_, _, tail) = xs; tail };
+        rest = { Cons _ _ tail = xs; tail };
         A = { _ ($ { 0 }) = T; carrier _ };
         n = { _ (Nat) = m; identity Nat _ };
     };
@@ -18,11 +18,11 @@ read = \ (T : $ { 0 }) (m : Nat) (values : Vec T (Nat.S m)) -> Vec T m = {
 };
 
 explicit = \ (T : $ { 0 }) (m : Nat) (values : Vec T (Nat.S m)) -> Vec T m =
-    ^ values { Cons(_, _, tail) => tail; };
+    ^ values { Cons _ _ tail => tail; };
 Eq = \ (A : $ { 1 }) (x : A) (y : A) -> $ { 1 } = #{ Refl : Eq A x x; };
 Read = \ (T : $ { 0 }) (m : Nat) -> Vec T (Nat.S m) -> Vec T m;
 proof : Eq Read read explicit = Eq.Refl Read read;
 
 U32 = .machine.U32;
 pair = Vec.Cons U32 1 7 (Vec.Cons U32 0 42 (Vec.Nil U32));
-^ read U32 1 pair { Cons(_, x, _) => x; }
+^ read U32 1 pair { Cons _ x _ => x; }

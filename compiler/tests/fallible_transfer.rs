@@ -37,14 +37,14 @@ fn a_failed_transfer_restores_the_original_binding() {
         assert!(ir.contains("ret i32 42"), "{ir}");
     }
     for body in [
-        "^ .tryTake h ready { Err(_) => h; Ok(v) => v; }",
-        "f = .tryTake h; ^ f ready { Ok(v) => v; Err(_) => h; }",
-        "p = &{ entry = h; }; ^ .tryTake p.entry ready { Ok(v) => v; Err(_) => p.entry; }",
-        "p = &{ entry = h; }; &{ entry; } = p; ^ .tryTake entry ready { Ok(v) => v; Err(_) => entry; }",
-        "renamed = pass h; ^ .tryTake renamed ready { Ok(v) => v; Err(_) => renamed; }",
-        "r = .tryTake h ready; out = ^ r { Err(_) => pass h; Ok(v) => pass v; }; pass out",
-        "_ (H) = h; r = .tryTake _ ready; ^ r { Ok(v) => v; Err(_) => pass _; }",
-        "r = &{ saved = .tryTake h ready; }; ^ r.saved { Ok(v) => v; Err(_) => h; }",
+        "^ .tryTake h ready { Err _ => h; Ok v => v; }",
+        "f = .tryTake h; ^ f ready { Ok v => v; Err _ => h; }",
+        "p = &{ entry = h; }; ^ .tryTake p.entry ready { Ok v => v; Err _ => p.entry; }",
+        "p = &{ entry = h; }; &{ entry; } = p; ^ .tryTake entry ready { Ok v => v; Err _ => entry; }",
+        "renamed = pass h; ^ .tryTake renamed ready { Ok v => v; Err _ => renamed; }",
+        "r = .tryTake h ready; out = ^ r { Err _ => pass h; Ok v => pass v; }; pass out",
+        "_ (H) = h; r = .tryTake _ ready; ^ r { Ok v => v; Err _ => pass _; }",
+        "r = &{ saved = .tryTake h ready; }; ^ r.saved { Ok v => v; Err _ => h; }",
     ] {
         check(body).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
@@ -75,38 +75,38 @@ fn check_pair(body: &str) -> Result<Checked, Diagnostic> {
 fn a_failed_transfer_restores_only_the_selected_field() {
     pair_compiler().check(PAIR.as_bytes()).unwrap();
     for body in [
-        "r = .tryTake p.left ready; Wrap(row) = p; ^ r { Ok(x) => pack x row.right; Err(_) => Pair.Wrap row; }",
-        r"c = \ (b : Bool) -> .std.core.Result H (.machine.U32) = .tryTake p.left b; s = c ready; ^ s { Ok(x) => pack x p.right; Err(_) => p; }",
+        "r = .tryTake p.left ready; Wrap row = p; ^ r { Ok x => pack x row.right; Err _ => Pair.Wrap row; }",
+        r"c = \ (b : Bool) -> .std.core.Result H (.machine.U32) = .tryTake p.left b; s = c ready; ^ s { Ok x => pack x p.right; Err _ => p; }",
         "r = ^ .tryTake p.left ready {
-             Ok(v) => .std.core.Result.Ok H (.machine.U32) v;
-             Err(e) => .std.core.Result.Err H (.machine.U32) e;
-         }; ^ r { Ok(x) => pack x p.right; Err(_) => p; }",
+             Ok v => .std.core.Result.Ok H (.machine.U32) v;
+             Err e => .std.core.Result.Err H (.machine.U32) e;
+         }; ^ r { Ok x => pack x p.right; Err _ => p; }",
         r"c = \ (flag : Bool) -> .std.core.Result H (.machine.U32) = ^ flag {
              True => .std.core.Result.Ok H (.machine.U32) p.left;
              False => .std.core.Result.Err H (.machine.U32) 7;
-         }; ^ c ready { Ok(x) => pack x p.right; Err(_) => p; }",
+         }; ^ c ready { Ok x => pack x p.right; Err _ => p; }",
         "q = &{ inner = p; }; r = ^ ready {
              False => .std.core.Result.Err H (.machine.U32) 7;
              True => .std.core.Result.Ok H (.machine.U32) q.inner.left;
-         }; ^ r { Ok(x) => pack x q.inner.right; Err(_) => q.inner; }",
-        "s = .access.lend p.right; r = .tryTake p.left ready; x = ^ r { Ok(v) => v; Err(_) => p.left; }; _ = .access.sample s 0; _ = s; pack x p.right",
-        "Wrap(row) = p; f = .tryTake row.left; ^ f ready { Ok(x) => pack x p.right; Err(_) => p; }",
-        "q = &{ inner = p; }; r = { Wrap(row) = q.inner; .tryTake row.left ready };
-         ^ r { Ok(x) => pack x q.inner.right; Err(_) => { complete = q; complete.inner }; }",
+         }; ^ r { Ok x => pack x q.inner.right; Err _ => q.inner; }",
+        "s = .access.lend p.right; r = .tryTake p.left ready; x = ^ r { Ok v => v; Err _ => p.left; }; _ = .access.sample s 0; _ = s; pack x p.right",
+        "Wrap row = p; f = .tryTake row.left; ^ f ready { Ok x => pack x p.right; Err _ => p; }",
+        "q = &{ inner = p; }; r = { Wrap row = q.inner; .tryTake row.left ready };
+         ^ r { Ok x => pack x q.inner.right; Err _ => { complete = q; complete.inner }; }",
         "l = .tryTake p.left ready; r = .tryTake p.right ready;
-         a1 = ^ l { Ok(x) => x; Err(_) => p.left; };
-         b1 = ^ r { Ok(x) => x; Err(_) => p.right; }; pack a1 b1",
-        r#"Wrap(row) = p; r = ^ ready {
+         a1 = ^ l { Ok x => x; Err _ => p.left; };
+         b1 = ^ r { Ok x => x; Err _ => p.right; }; pack a1 b1",
+        r#"Wrap row = p; r = ^ ready {
              True => .tryTake row.left ready;
              False => .tryTake p.@{ .std.core.TextSym "left" } ready;
-         }; ^ r { Ok(x) => pack x row.right; Err(_) => Pair.Wrap row; }"#,
+         }; ^ r { Ok x => pack x row.right; Err _ => Pair.Wrap row; }"#,
         "l = .tryTake p.left ready; r = .tryTake p.right ready;
          ^ r {
-             Ok(y) => ^ l { Ok(x) => pack x y; Err(_) => pack p.left y; };
-             Err(_) => ^ l { Ok(x) => pack x p.right; Err(_) => p; };
+             Ok y => ^ l { Ok x => pack x y; Err _ => pack p.left y; };
+             Err _ => ^ l { Ok x => pack x p.right; Err _ => p; };
          }",
         "q = ^ ready {
-             True => ^ .tryTake p.left ready { Ok(x) => pack x p.right; Err(_) => p; };
+             True => ^ .tryTake p.left ready { Ok x => pack x p.right; Err _ => p; };
              False => p;
          }; q",
     ] {
@@ -119,24 +119,24 @@ fn a_match_can_only_restore_the_original_field() {
     for (body, reason) in [
         (
             "r = ^ .tryTake p.left ready {
-                 Ok(x) => ^ ready {
+                 Ok x => ^ ready {
                      True => .std.core.Result.Ok H (.machine.U32) x;
                      False => .std.core.Result.Err H (.machine.U32) 7;
                  };
-                 Err(e) => .std.core.Result.Err H (.machine.U32) e;
-             }; ^ r { Ok(x) => pack x p.right; Err(_) => p; }",
+                 Err e => .std.core.Result.Err H (.machine.U32) e;
+             }; ^ r { Ok x => pack x p.right; Err _ => p; }",
             "incompatible owner destinations",
         ),
         (
-            "s = .access.lend p.left; r = .tryTake p.left ready; _ = .access.sample s 0; _ = s; ^ r { Ok(x) => pack x p.right; Err(_) => p; }",
+            "s = .access.lend p.left; r = .tryTake p.left ready; _ = .access.sample s 0; _ = s; ^ r { Ok x => pack x p.right; Err _ => p; }",
             "live exclusive",
         ),
         (
-            "r = .tryTake p.left ready; Wrap(row) = p; _ = .handles.tag row.left; p",
+            "r = .tryTake p.left ready; Wrap row = p; _ = .handles.tag row.left; p",
             "moved",
         ),
         (
-            "r = .tryTake p.left ready; Wrap(row) = p; Pair.Wrap row",
+            "r = .tryTake p.left ready; Wrap row = p; Pair.Wrap row",
             "moved field",
         ),
         (
@@ -144,19 +144,19 @@ fn a_match_can_only_restore_the_original_field() {
             "moved",
         ),
         (
-            "Wrap(row) = p; ^ .tryTake row.left ready { Ok(v) => pack p.left p.right; Err(_) => p; }",
+            "Wrap row = p; ^ .tryTake row.left ready { Ok v => pack p.left p.right; Err _ => p; }",
             "moved",
         ),
         (
-            "r = .tryTake p.left ready; spare = p.right; ^ r { Ok(v) => pack v spare; Err(_) => p; }",
+            "r = .tryTake p.left ready; spare = p.right; ^ r { Ok v => pack v spare; Err _ => p; }",
             "moved field",
         ),
         (
-            "r = .tryTake p.left ready; spare = p.right; ^ r { Ok(v) => pack v spare; Err(_) => pack p.left p.right; }",
+            "r = .tryTake p.left ready; spare = p.right; ^ r { Ok v => pack v spare; Err _ => pack p.left p.right; }",
             "moved",
         ),
         (
-            "r = .tryTake p.left ready; ^ r { Ok(v) => p; Err(_) => p; }",
+            "r = .tryTake p.left ready; ^ r { Ok v => p; Err _ => p; }",
             "moved field",
         ),
     ] {
@@ -170,44 +170,44 @@ fn a_pending_result_holds_the_grant_once() {
     for (body, reason) in [
         ("r = .tryTake h ready; pass h", "moved"),
         (
-            "r = { p = &{ x = h; }; .tryTake p.x ready }; ^ r { Ok(v) => v; Err(_) => h; }",
+            "r = { p = &{ x = h; }; .tryTake p.x ready }; ^ r { Ok v => v; Err _ => h; }",
             "original owner binding is unavailable",
         ),
         (
-            "^ .tryTake (&{ x = h; }).x ready { Ok(v) => v; Err(_) => h; }",
+            "^ .tryTake (&{ x = h; }).x ready { Ok v => v; Err _ => h; }",
             "conditional moves need a named binding",
         ),
         ("r = .tryTake h ready; _ = .handles.tag h; h", "moved"),
         (
-            "p = &{ entry = h; }; ^ .tryTake p.entry ready { Ok(v) => p.entry; Err(_) => p.entry; }",
+            "p = &{ entry = h; }; ^ .tryTake p.entry ready { Ok v => p.entry; Err _ => p.entry; }",
             "moved",
         ),
         ("r = .tryTake h ready; saved = r; _ = r; h", "moved"),
         ("f = .tryTake h; r = f ready; _ = f ready; h", "moved"),
         (
-            "^ .tryTake h ready { Ok(v) => pass h; Err(_) => pass h; }",
+            "^ .tryTake h ready { Ok v => pass h; Err _ => pass h; }",
             "moved",
         ),
-        ("^ .tryTake h ready { Ok(_) => h; Err(_) => h; }", "cleanup"),
+        ("^ .tryTake h ready { Ok _ => h; Err _ => h; }", "cleanup"),
         (
-            "^ .tryTake h ready { Ok(v) => v; Err(_) => { x = pass h; pass h }; }",
+            "^ .tryTake h ready { Ok v => v; Err _ => { x = pass h; pass h }; }",
             "moved",
         ),
         ("_ = .tryTake h ready; h", "cleanup"),
         (
-            r"r = .tryTake h ready; f = \ (_ : Bool) -> H = ^ r { Ok(v) => v; Err(_) => h; }; .handles.pass h",
+            r"r = .tryTake h ready; f = \ (_ : Bool) -> H = ^ r { Ok v => v; Err _ => h; }; .handles.pass h",
             "moved",
         ),
         (
-            r"f = { t = h; \ (x : Bool) -> .std.core.Result H (.machine.U32) = .tryTake t x }; ^ f ready { Ok(v) => v; Err(_) => h; }",
+            r"f = { t = h; \ (x : Bool) -> .std.core.Result H (.machine.U32) = .tryTake t x }; ^ f ready { Ok v => v; Err _ => h; }",
             "binding",
         ),
         (
-            "^ .tryTake (pass h) ready { Ok(v) => v; Err(_) => h; }",
+            "^ .tryTake (pass h) ready { Ok v => v; Err _ => h; }",
             "binding",
         ),
         (
-            "r = { local = pass h; .tryTake local ready }; ^ r { Ok(v) => v; Err(_) => h; }",
+            "r = { local = pass h; .tryTake local ready }; ^ r { Ok v => v; Err _ => h; }",
             "binding",
         ),
     ] {
@@ -273,7 +273,7 @@ fn a_function_can_return_the_grant_in_either_payload() {
         .replace("Ok H Code h", "Ok H H h")
         .replace("Err H Code 7", "Err H H h")
         .replace("uses taken retry", "uses taken taken");
-    let client = CLIENT.replace("Err(_) => pass h", "Err(original) => pass original");
+    let client = CLIENT.replace("Err _ => pass h", "Err original => pass original");
     compiler(&both).check(client.as_bytes()).unwrap();
     compiler(&both)
         .check(client.replace(".tryTake h", ".tryTake (pass h)").as_bytes())
@@ -287,8 +287,8 @@ fn a_function_can_return_the_grant_in_either_payload() {
         .replace("Err H Code 7", "Err Code H h")
         .replace("uses taken retry", "uses retry taken");
     let client = CLIENT
-        .replace("Ok(taken)", "Err(taken)")
-        .replace("Err(_)", "Ok(_)");
+        .replace("Ok taken", "Err taken")
+        .replace("Err _", "Ok _");
     compiler(&reverse).check(client.as_bytes()).unwrap();
 }
 
@@ -300,8 +300,8 @@ fn an_optional_transfer_can_be_retried_and_forwarded() {
         .replace("Result.Ok H Code h", "Option.Some H h")
         .replace("Result.Err H Code 7", "Option.None H");
     let client = CLIENT
-        .replace("Ok(taken)", "Some(taken)")
-        .replace("Err(_)", "None");
+        .replace("Ok taken", "Some taken")
+        .replace("Err _", "None");
     let projected = client
         .replace(
             "result = .tryTake h",
@@ -311,7 +311,7 @@ fn an_optional_transfer_can_be_retried_and_forwarded() {
     compiler(&optional).check(projected.as_bytes()).unwrap();
     let retry = optional
         .replace("^ ready", "^ .tryTake h ready")
-        .replace("True => Option.Some H h", "Some(v) => Option.Some H v")
+        .replace("True => Option.Some H h", "Some v => Option.Some H v")
         .replace("False => Option.None H", "None => .tryTake h ready");
     let mut c = compiler(&optional);
     c.add_unit("retry", retry.as_bytes()).unwrap();
@@ -334,17 +334,17 @@ fn an_optional_transfer_can_be_retried_and_forwarded() {
 #[test]
 fn a_saved_grant_and_a_capture_cannot_both_supply_the_same_owner() {
     for body in [
-        r"r = .tryTake h ready; f = \ (_ : Bool) -> H = ^ r { Ok(v) => v; Err(_) => h; }; f ready",
-        r"f = \ (x : Bool) -> .std.core.Result H (.machine.U32) = .tryTake h x; ^ f ready { Ok(v) => v; Err(_) => h; }",
-        "r = ^ ready { True => .tryTake h ready; False => .tryTake h ready; }; ^ r { Ok(v) => v; Err(_) => h; }",
+        r"r = .tryTake h ready; f = \ (_ : Bool) -> H = ^ r { Ok v => v; Err _ => h; }; f ready",
+        r"f = \ (x : Bool) -> .std.core.Result H (.machine.U32) = .tryTake h x; ^ f ready { Ok v => v; Err _ => h; }",
+        "r = ^ ready { True => .tryTake h ready; False => .tryTake h ready; }; ^ r { Ok v => v; Err _ => h; }",
     ] {
         check(body).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
     for body in [
-        r"r = .tryTake h ready; f = \ (_ : Bool) -> H = ^ r { Ok(v) => v; Err(_) => h; }; first = f ready; f ready",
+        r"r = .tryTake h ready; f = \ (_ : Bool) -> H = ^ r { Ok v => v; Err _ => h; }; first = f ready; f ready",
         r"f = \ (x : Bool) -> .std.core.Result H (.machine.U32) = .tryTake h x; _ = .handles.tag h; h",
         "r = .tryTake h ready; t = &{ x = r; y = r; }; h",
-        "r = .tryTake h ready; ^ r { Ok(v) => v; Err(_) => { _ = .handles.tag h; _ = r; h }; }",
+        "r = .tryTake h ready; ^ r { Ok v => v; Err _ => { _ = .handles.tag h; _ = r; h }; }",
     ] {
         let err = check(body).expect_err("duplicate move");
         assert!(err.message.contains("moved"), "{body}: {err}");
@@ -369,8 +369,8 @@ fn equal_payload_types_preserve_the_declared_owner_destination() {
     let c = compiler(&generic);
     c.check(client.as_bytes()).unwrap();
     for bad in [
-        client.replace("Err(_) => h", "Err(n) => n"),
-        client.replace("Ok(taken) => taken", "Ok(taken) => h"),
+        client.replace("Err _ => h", "Err n => n"),
+        client.replace("Ok taken => taken", "Ok taken => h"),
     ] {
         let err = c.check(bad.as_bytes()).unwrap_err();
         assert!(
@@ -457,17 +457,17 @@ fn the_kept_binding_must_outlive_a_saved_match() {
     for (body, reason) in [
         (
             r"r = { t = h; ^ ready { True => Result.Ok H W t; False => Result.Err H W 7; } };
-            ^ r { Ok(v) => v; Err(_) => h; }",
+            ^ r { Ok v => v; Err _ => h; }",
             "binding",
         ),
         (
             r"r = ^ ready { True => Result.Ok H H h; False => Result.Err H H (.access.lend h); };
-            ^ r { Ok(v) => v; Err(view) => { x = pass h; _ = .access.sample view 0; x }; }",
+            ^ r { Ok v => v; Err view => { x = pass h; _ = .access.sample view 0; x }; }",
             "different owners",
         ),
         (
             r"loan = .access.lend h; r = .tryTake h ready;
-            ^ r { Ok(v) => v; Err(_) => h; }",
+            ^ r { Ok v => v; Err _ => h; }",
             "live exclusive",
         ),
     ] {

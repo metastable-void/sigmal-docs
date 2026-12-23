@@ -193,11 +193,11 @@ fn generic_arms_keep_their_own_arguments_and_share_only_the_result_type() {
     for bad in ["256", "0.5", "Bool.True", "x", "{ y = 42; y }"] {
         reject(&src.replace("keep _ 42", bad));
     }
-    reject(&src.replace("Sample(x) => keep _ x;", ""));
+    reject(&src.replace("Sample x => keep _ x;", ""));
     let private = r"T = #{ A(n : Nat); B; };
         J = \ (n : Nat) -> $ { 0 } = #{ C : \ (m : Nat) -> J m; };
         f = \ (i : Nat) (x : J i) -> U32 = 1;
-        ^ T.B { A(n) => f _ (J.C n); B => f _ (J.C 1); }";
+        ^ T.B { A n => f _ (J.C n); B => f _ (J.C 1); }";
     assert_eq!(check(private).as_u32(), Some(1));
     reject(&private.replace("J.C 1", "J.C n"));
 }
@@ -240,7 +240,7 @@ fn nested_defaults_follow_source_order_and_the_scope_of_each_hole() {
     assert_eq!(check(&inner.replace("= Nat;", "= U32;")).as_u32(), Some(7));
     let nested = r"T = #{ A(x : U32); B; };
         same _ (^ T.A 42 {
-            A(x) => ^ Bool.True {
+            A x => ^ Bool.True {
                 True => { _ (U32) = x; identity 0 _ _ };
                 False => 1;
             };
@@ -255,7 +255,7 @@ fn nested_defaults_follow_source_order_and_the_scope_of_each_hole() {
 fn a_deferred_match_still_checks_coverage_at_the_subject_index() {
     let read = r"Vec = .std.core.Vec;
         get = \ (n : Nat) (xs : Vec U32 (S n)) -> U32 = {
-            v = same _ (^ xs { Cons(_, x, _) => identity 0 _ x; }) 0;
+            v = same _ (^ xs { Cons _ x _ => identity 0 _ x; }) 0;
             v
         };
         get 0 (Vec.Cons U32 0 42 (Vec.Nil U32))";
@@ -295,8 +295,8 @@ fn defaults_in_arms_follow_source_order_and_keep_local_values_private() {
     assert_eq!(pick(second, first).as_nat(), Some(7));
     let one = r"T = #{ A(x : U32); B(y : U32); };
         ^ T.A 42 {
-            A(x) => { _ (U32) = x; identity 0 _ _ };
-            B(y) => identity 0 _ y;
+            A x => { _ (U32) = x; identity 0 _ _ };
+            B y => identity 0 _ y;
         }";
     assert_eq!(check(one).as_u32(), Some(42));
     reject(&one.replace("identity 0 _ y", "identity 0 U32 _"));
@@ -306,12 +306,12 @@ fn defaults_in_arms_follow_source_order_and_keep_local_values_private() {
     let index = r"T = #{ A(n : Nat); B; };
         J = \ (n : Nat) -> $ { 0 } = #{ C : \ (m : Nat) -> J m; };
         f = \ (n : Nat) -> J n = J.C n;
-        ^ T.B { A(n) => { _ (Nat) = n; f _ }; B => f _; }";
+        ^ T.B { A n => { _ (Nat) = n; f _ }; B => f _; }";
     assert!(reject(index).contains("field from another match arm"));
     check(&index.replace("_ (Nat) = n;", "_ (Nat) = 1;"));
     let escape = r"Box : $ { 1 } = #{ Pack(T : $ { 0 })(x : T); Absent; };
         ^ Box.Absent {
-            Pack(T, x) => { _ ($ { 0 }) = T; _ (T) = x; identity 0 _ _ };
+            Pack T x => { _ ($ { 0 }) = T; _ (T) = x; identity 0 _ _ };
             Absent => identity 0 _ _;
         }";
     reject(escape);
@@ -321,7 +321,7 @@ fn defaults_in_arms_follow_source_order_and_keep_local_values_private() {
 #[test]
 fn a_sibling_can_supply_the_type_of_an_empty_match_or_a_nominal_literal() {
     let src = r"E = #{}; T = #{ A(e : E); B; };
-        ^ T.B { A(e) => ^ e {}; B => 7; }";
+        ^ T.B { A e => ^ e {}; B => 7; }";
     assert_eq!(check(src).as_nat(), Some(7));
     reject(&src.replace("E = #{}", "E = #{ One; }"));
     reject(r"E = #{}; f = \ (e : E) -> Nat = { x = ^ e {}; x }; f");
@@ -361,7 +361,7 @@ fn ordinary_nested_calls_share_constraints_in_a_recursive_arm() {
     check(
         r"fraction = \ (n : Nat) -> Rat = ^ n {
         Zero => { t = same _ (identity 0 _ 1) 0.5; t };
-        S(k) => fraction k;
+        S k => fraction k;
     };
     fraction 1",
     );
@@ -399,7 +399,7 @@ fn infer_only_injective_arguments() {
     );
     let setup = r"two = Vec.Cons Nat 1 10 (Vec.Cons Nat 0 20 (Vec.Nil Nat));
         first = \ (n : Nat) (_ : Vec Nat (S n)) -> Nat = n;
-        double = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(k) => S (S (double k)); };
+        double = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => S (S (double k)); };
         pairs = \ (n : Nat) (_ : Vec Nat (double n)) -> Nat = n;";
     let c = Compiler::new();
     let call = |body: &str| c.check(format!("{header}{setup}{body}").as_bytes());
@@ -532,15 +532,15 @@ fn a_field_block_finishes_definitions_but_shares_its_tail() {
         assert_eq!(check(&src.replace("{ 7 }", block)).as_u32(), Some(7));
     }
     let destructure = format!(
-        "One = #{{ Only; }}; {}",
-        src.replace("{ 7 }", "{ Only() = One.Only; 7 }")
+        "One = #{{ Only(n : Nat); }}; {}",
+        src.replace("{ 7 }", "{ Only _ = One.Only 0; 7 }")
     );
     assert_eq!(check(&destructure).as_u32(), Some(7));
     assert_eq!(
         check(&destructure.replace("_ ($ { 0 }) = U32;", "")).as_nat(),
         Some(7)
     );
-    reject(&destructure.replace("Only() = One.Only", "Only() = Nat.Zero"));
+    reject(&destructure.replace("Only _ = One.Only 0", "Only _ = Nat.Zero"));
     let local = src.replace("{ 7 }", "{ local = 7; local }");
     assert_eq!(check(&local).as_nat(), Some(7));
     let explicit = src.replace("identity 1 ($ { 0 }) _", "U32");
@@ -559,7 +559,7 @@ fn a_constructor_binding_keeps_the_selected_default_in_its_arm() {
         src.replace("identity _ _", "{ identity _ _ }"),
         src.replace(
             "identity _ _",
-            "{ Cons(_, x, _) = Vec.Cons U32 0 head (Vec.Nil U32);
+            "{ Cons _ x _ = Vec.Cons U32 0 head (Vec.Nil U32);
                _ (U32) = x; identity _ _ }",
         ),
     ] {
@@ -573,7 +573,7 @@ fn a_constructor_binding_keeps_the_selected_default_in_its_arm() {
             "missing argument of type U32",
         ),
         (
-            src.replacen("Cons(_, head", "_ (U32) = 0; Cons(_, head", 1),
+            src.replacen("Cons _ head", "_ (U32) = 0; Cons _ head", 1),
             "duplicate default",
         ),
         (src.replace("=> head;", "=> 41;"), "expected type"),
@@ -590,7 +590,7 @@ fn the_subject_of_a_constructor_binding_can_await_an_earlier_default() {
         R = &{ A : $ { 0 }; xs : Vec A 1; x : A; };
         r : R = &{
             xs = { _ (Vec U32 1) = Vec.Cons U32 0 42 (Vec.Nil U32); identity 0 (Vec U32 1) _ };
-            x = { Cons(_, head, _) = xs; _ (U32) = head; identity 0 _ _ };
+            x = { Cons _ head _ = xs; _ (U32) = head; identity 0 _ _ };
             A = { _ ($ { 0 }) = U32; identity 1 ($ { 0 }) _ };
         }; r.x";
     for input in [
@@ -621,7 +621,7 @@ fn a_declared_vector_keeps_its_shape_while_the_element_and_length_are_unknown() 
     for (input, message) in [
         (src.replace("xs : Vec A (Nat.S n)", "xs : Vec A n"), "Nil"),
         (
-            src.replace("xs; tail", "xs; Cons(_, _, _) = tail; tail"),
+            src.replace("xs; tail", "xs; Cons _ _ _ = tail; tail"),
             "Nil",
         ),
         (
@@ -639,7 +639,7 @@ fn a_declared_vector_keeps_its_shape_while_the_element_and_length_are_unknown() 
         ),
         (
             src.replace("identity _ _", "identity _ Nat.Zero")
-                .replace("row.rest", "^ values { Cons(_, _, tail) => tail; }"),
+                .replace("row.rest", "^ values { Cons _ _ tail => tail; }"),
             "expected type",
         ),
     ] {
@@ -672,7 +672,7 @@ fn a_reducing_binding_accepts_an_outer_type_but_keeps_its_own_default_local() {
         R = &{ A : $ { 0 }; x : A; };
         r : R = &{
             x = { _ ($ { 0 }) = U32; identity 0 _ 7 };
-            A = { Only(T) = One.Only Nat; _ ($ { 0 }) = T; identity 1 ($ { 0 }) _ };
+            A = { Only T = One.Only Nat; _ ($ { 0 }) = T; identity 1 ($ { 0 }) _ };
         }; r.x";
     assert_eq!(check(src).as_u32(), Some(7));
     assert_eq!(
@@ -682,7 +682,7 @@ fn a_reducing_binding_accepts_an_outer_type_but_keeps_its_own_default_local() {
     let escape = r"Box : $ { 1 } = #{ Pack(T : $ { 0 }) (x : T); };
         R = &{ A : $ { 0 }; x : A; };
         r : R = &{
-            x = { Pack(T, x) = Box.Pack U32 7; _ ($ { 0 }) = T; _ (T) = x; identity 0 _ _ };
+            x = { Pack T x = Box.Pack U32 7; _ ($ { 0 }) = T; _ (T) = x; identity 0 _ _ };
             A = identity 1 ($ { 0 }) _;
         }; r.x";
     assert!(reject(escape).contains("match result depends on a field"));
@@ -763,7 +763,7 @@ fn refinement_detects_a_new_ambiguity_without_revisiting_previous_choices() {
                 r"&{{ ... }} = .context;
                 singleton = \ (x : Nat) -> Vec Nat 1 = Vec.Cons Nat 0 x (Vec.Nil Nat);
                 pair = .choose 1 1 (singleton 11) (singleton 22) (Eq.Refl Nat 1);
-                ^ pair.{field} {{ Nil => 0; Cons(_, x, _) => x; }}"
+                ^ pair.{field} {{ Nil => 0; Cons _ x _ => x; }}"
             );
             assert_eq!(
                 client.check(program.as_bytes()).unwrap().as_nat(),
@@ -1007,14 +1007,14 @@ fn only_a_real_field_path_can_select_a_carried_record() {
     check(source);
     let changed = source.replace(
         "r.inner.data",
-        "(^ r.inner { Wrap(v) => &{ data = v.extra; }; }).data",
+        "(^ r.inner { Wrap v => &{ data = v.extra; }; }).data",
     );
     assert!(reject(&changed).contains("expected type"));
     let another = source
         .replace("(r : &{", "(other : &{ inner : Box (F m); }) (r : &{")
         .replace(
             "r.inner.data",
-            "(^ r.inner { Wrap(_) => other; }).inner.data",
+            "(^ r.inner { Wrap _ => other; }).inner.data",
         );
     assert!(reject(&another).contains("expected type"));
 }
@@ -1045,7 +1045,7 @@ fn a_dependency_erased_by_one_arm_still_belongs_in_the_motive() {
         P = \ (k : Nat) -> $ { 0 } = Vec Nat k -> Nat;
         measure = \ (k : Nat) -> Vec Nat k -> Nat = ^ k : P {
             Zero => \ (_ : Vec Nat 0) -> Nat = 0;
-            S(j) => \ (_ : Vec Nat (S j)) -> Nat = j;
+            S j => \ (_ : Vec Nat (S j)) -> Nat = j;
         };";
     // measure 0 ignores its argument. At a general i the motive still
     // needs the first vector before it can give the second its type.
@@ -1094,8 +1094,8 @@ fn a_dependency_erased_by_one_arm_still_belongs_in_the_motive() {
 fn a_computed_length_uses_both_indices_in_the_written_order() {
     let source = r"Vec = .std.core.Vec;
         Pair = \ (n : Nat) (m : Nat) -> $ { 0 } = #{ Left : Pair 0 1; Right : Pair 1 0; };
-        count = \ (x : Nat) (y : Nat) -> Nat = ^ x { Zero => y; S(_) => S (S y); };
-        first = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = { Cons(_, x, _) = xs; x };
+        count = \ (x : Nat) (y : Nat) -> Nat = ^ x { Zero => y; S _ => S (S y); };
+        first = \ (n : Nat) (xs : Vec Nat (S n)) -> Nat = { Cons _ x _ = xs; x };
         read = \ (a : Nat) (b : Nat) (xs : Vec Nat (S (count b a))) (p : Pair a b) -> Nat =
             ^ p { Left => first 2 xs; Right => first 1 xs; };
         one = Vec.Cons Nat 0 10 (Vec.Nil Nat);
@@ -1117,7 +1117,7 @@ fn a_computed_length_uses_both_indices_in_the_written_order() {
 fn an_unused_refinement_does_not_run_a_large_recursion() {
     let source = r"Vec = .std.core.Vec;
         Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
-        count = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(k) => count k; };
+        count = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => count k; };
         take = \ (k : Nat) (v : Vec Nat k) -> Nat = 0;
         \ (n : Nat) (ys : Vec Nat (count n)) (p : Eq Nat 10000000000 n)
           -> Nat = ^ p { Refl => BODY; }";
@@ -1136,8 +1136,8 @@ fn two_indices_give_the_same_reader_with_names_defaults_or_an_explicit_motive() 
     let source = include_str!("../../book/src/examples/adjacent-lengths.sigmal");
     let c = Compiler::new();
     let defaults = source.replace(
-        "^ p { Adjacent(n) => addHeads n xs ys; }",
-        "{ _ (Vec U32 a) = xs; _ (Vec U32 b) = ys; ^ p { Adjacent(n) => addHeads n _ _; } }",
+        "^ p { Adjacent n => addHeads n xs ys; }",
+        "{ _ (Vec U32 a) = xs; _ (Vec U32 b) = ys; ^ p { Adjacent n => addHeads n _ _; } }",
     );
     assert_ne!(source, defaults);
     // Renaming the first vector puts it last in lexical key order.
@@ -1146,8 +1146,8 @@ fn two_indices_give_the_same_reader_with_names_defaults_or_an_explicit_motive() 
     }
     // A constant answer agrees on this input but fails the open proof.
     let wrong = source.replace(
-        "Adjacent(n) => addHeads n;",
-        r"Adjacent(n) => \ (_ : Vec U32 (S n)) (_ : Vec U32 (S (S n))) -> U32 = 42;",
+        "Adjacent n => addHeads n;",
+        r"Adjacent n => \ (_ : Vec U32 (S n)) (_ : Vec U32 (S (S n))) -> U32 = 42;",
     );
     let err = c.check(wrong.as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Invalid);
@@ -1174,10 +1174,10 @@ fn one_local_can_follow_both_indices_in_reverse_order() {
             Left : A -> Two A 0 1;
             Right : A -> Two A 1 0;
         };
-        first = \ (x : Two Nat 1 0) -> Nat = ^ x { Right(n) => n; };
-        second = \ (x : Two Nat 0 1) -> Nat = ^ x { Left(n) => n; };
+        first = \ (x : Two Nat 1 0) -> Nat = ^ x { Right n => n; };
+        second = \ (x : Two Nat 0 1) -> Nat = ^ x { Left n => n; };
         swap = \ (b : Nat) (a : Nat) (q : Two Nat b a) (p : Two Nat a b) -> Nat =
-            ^ p { Left(_) => first q; Right(_) => second q; };
+            ^ p { Left _ => first q; Right _ => second q; };
         l = Two.Left Nat 17;
         r = Two.Right Nat 25;";
     assert_eq!(check(&format!("{source} swap 0 1 l r")).as_nat(), Some(17));
@@ -1192,12 +1192,12 @@ fn constructor_fields_precede_transported_values_in_every_arm() {
         V = .vector;
         head = \ (n : Nat) (xs : V Nat n) -> Nat = ^ xs {
             Nil => 0;
-            Cons(_, x, _) => x;
+            Cons _ x _ => x;
         };
         read = \ (n : Nat) (ys : V Nat n) (zs : V Nat n) (xs : V Nat n)
                   -> &{ first : Nat; second : Nat; own : Nat; } = ^ xs {
             Nil => &{ first = 10; second = 20; own = 30; };
-            Cons(k, x, _) => &{
+            Cons k x _ => &{
                 second = head (Nat.S k) zs;
                 first = head (Nat.S k) ys;
                 own = x;

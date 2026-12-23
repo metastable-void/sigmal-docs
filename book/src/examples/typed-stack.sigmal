@@ -10,13 +10,13 @@ Stack = \ (shape : Shape) -> $ { 0 } = #@{} {
     PushWord : \ (s : Shape) -> U32 -> Stack s -> Stack (Shape.Word s);
 };
 popByte = \ (s : Shape) (stack : Stack (Shape.Byte s)) -> Stack s = {
-    PushByte(_, _, rest) = stack;
+    PushByte _ _ rest = stack;
     rest
 };
 topByte = \ (s : Shape) (stack : Stack (Shape.Byte s)) -> U8 = ^ stack {
-    PushByte(_, x, _) => x;
+    PushByte _ x _ => x;
 };
 topWord = \ (s : Shape) (stack : Stack (Shape.Word s)) -> U32 = ^ stack {
-    PushWord(_, x, _) => x;
+    PushWord _ x _ => x;
 };
 &{ Shape = Shape; Stack = Stack; popByte = popByte; topByte = topByte; topWord = topWord; }

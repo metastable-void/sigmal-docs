@@ -4,17 +4,17 @@ Request = #{ Done; Ask(next : Nat -> Request); };
 
 reply = \ (rest : Request) (code : Nat) -> Request = ^ code {
     Zero => Request.Done;
-    S(_) => rest;
+    S _ => rest;
 };
 
 batch = \ (n : Nat) -> Request = ^ n {
     Zero => Request.Done;
-    S(k) => Request.Ask (reply (batch k));
+    S k => Request.Ask (reply (batch k));
 };
 
 count = \ (code : Nat) (r : Request) -> Nat = ^ r {
     Done => 0;
-    Ask(next) => Nat.S (count code (next code));
+    Ask next => Nat.S (count code (next code));
 };
 
 count 1 (batch 4096)

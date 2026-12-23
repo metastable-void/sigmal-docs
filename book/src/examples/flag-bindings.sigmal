@@ -12,8 +12,8 @@ decode = \ (n : U32) -> Result Bool Unit = ^ eqWord n 0 {
 };
 
 decode_word = \ (n : U32) -> U32 = ^ decode n {
-    Ok(flag) => from_bool flag;
-    Err(_) => 2;
+    Ok flag => from_bool flag;
+    Err _ => 2;
 };
 
 &{

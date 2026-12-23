@@ -7,6 +7,6 @@ Words = List U32;
 ones = Words.More 1 (Words.More 1 Words.Empty);
 add = \ (base : U32) (xs : Words) -> U32 = ^ xs {
     Empty => base;
-    More(x, rest) => wrapAdd x (add base rest);
+    More x rest => wrapAdd x (add base rest);
 };
 \ (n : U32) -> U32 = add n (.copy U32 ones)

@@ -84,63 +84,13 @@ Here `AsUnary` receives the type `Unary -> Unary`. The final `=` introduces the 
 
 ### Checking the grouping grammar
 
-The [Yacc fixture](../../examples/expression-spines.y) takes classified tokens. An application consumes successive projected operands from the left. Only the first operand can start with a root dot. A backslash after those operands begins the final argument. Its body and the right side of an arrow extend to the enclosing delimiter. In a match header, that can be the colon before the motive or the brace before the arms. A nested match first consumes its own header and arms. In a result or definition annotation, the next available `=` at that depth belongs to the enclosing function or definition. Parentheses start a fresh expression.
+Application binds more tightly than `->`, and `->` binds more tightly than `:`. A type annotation uses one `:`; chain another annotation only inside a group. In an expression, `f x : T` checks the whole call at `T`, while `f (x : T)` checks only the argument. Likewise, `x : A -> B` checks `x` at the function type `A -> B`. An annotation checks its value and returns that same value.
 
-Generate the parser in a scratch directory containing the fixture. Each command-line argument supplies one classified token. Use `n:` for a name and `a:` for a literal or an already recognized atom. Pass punctuation as separate arguments to test its grammatical role. The fixture parses compile-unit and block bodies with ordinary definitions, wildcard and selective record bindings, irrefutable constructor bindings, default registrations, discards, function parameters, records, inductives, universes, local symbol sites, injected keys, and matches. For a wildcard binding, pass `...` as one token. `n:...` supplies a quoted or already classified name. Pass `&@` or `#@` as a single token to exercise the nominal type form. Use `n:&@` or `n:#@` for a quoted name. A [decrease-proof clause](well-founded-recursion.md#surface-shorthand) begins with `^` after the last binder. Its certificate uses the ordinary expression grammar inside the parentheses. The function then requires both a result annotation and a body.
+A typed phrase supplies a binder only where the surrounding form expects one: a definition head, a grouped function parameter, a constructor field declaration, or a grouped constructor pattern field. For example, `\ (x : A) -> B = x` binds `x`, and `Some (x : A) => x` binds the constructor field. In a pattern, `Some x : A` cannot annotate only `x`; group the field as `Some (x : A)`. A match header's own colon introduces its motive, so group an ascription used as its scrutinee. [Match headers](matches.md#where-a-match-header-ends)
 
-At the start of a block or compile-unit item, a record selector list or a constructor’s parenthesized binder list followed by `=` introduces a [destructuring binding](syntax.md#destructuring-bindings). The parser looks past the balanced group to distinguish `K(x) = r;` from the application `K(x)`. The fixture indexes the closing braces and parentheses in its classified input so each lookahead can jump directly to the next token. A quoted key containing `}` occupies one name token. The position matters. In `v : K(x) = r;`, `K(x)` belongs to the type annotation. `_ (T) = v;` retains its lexical-default meaning.
+Parentheses enclose one phrase. Leave them out when the next token already ends that phrase, as in `x : T = value;`. Keep them around a function parameter or a typed pattern field, where the following arrow or field binder would otherwise be part of the annotation. A function type used as a parameter domain needs its own group: `\ (f : (A -> B)) -> C = body`. A dependent product uses the function binder form `\ (x : A) -> B`; a bare arrow takes a type on its left and binds no name.
 
-```sh
-yacc -v expression-spines.y
-cc -std=c99 y.tab.c -o expression-spines
-./expression-spines n:map '\' '(' n:x ':' n:A ')' '->' n:B '=' n:g n:x
-```
-
-In the example the last three reductions are `apply`, `attach body`, and `apply`. They construct `g x`, complete the lambda, and apply `map` to it. Yacc reports no unresolved conflicts. At the start of an operand the grammar gives the brace form priority over treating its sigil as an ordinary name.
-
-Pass `_` for the raw underscore and `n:_` for the quoted name. The first command below registers a default and passes a hole to `f`. The second calls `f` with two arguments. The projection belongs to the second argument.
-
-```sh
-./expression-spines _ '(' n:Nat ')' '=' a:3 ';' n:f _
-./expression-spines n:f _ '(' n:r ')' '.' n:k
-```
-
-In a constructor field list the same two tokens produce different binders. This trace prints `unnamed field`, `bind field _`, and `unnamed field` in order. The arm result refers to the middle field. [Binding constructor fields](matches.md#binding-constructor-fields)
-
-```sh
-./expression-spines '^' n:v '{' n:Cons '(' _ ',' n:_ ',' _ ')' '=>' n:_ ';' '}'
-```
-
-To check a projected symbol at the end of a match header, pass each brace as its own token. The trace selects `field &`, reads the arm, then completes the match. Passing `n:&` in place of the raw `&` would test an already classified name and bypass the choice this example exercises. [Where a match header ends](matches.md#where-a-match-header-ends)
-
-```sh
-./expression-spines '^' n:r '.' '&' '{' n:C '=>' a:7 ';' '}'
-```
-
-The same key position accepts a raw caret. The first command selects `field ^`, reads `pattern ^`, and completes one match. The second binds the constructor at the start of a block or compile-unit item. As a standalone expression, `^ (n)` needs match arms.
-
-```sh
-./expression-spines '^' n:r '.' '^' '{' '^' '(' n:n ')' '=>' n:n ';' '}'
-./expression-spines '^' '(' n:n ')' '=' n:r '.' '^' ';' n:n
-```
-
-The next input puts a lambda inside the match header of an annotated definition. The trace completes the lambda and applies `test` before reading the arm. Its last four lines are `match 1`, `binding annotation`, `atom 7`, and `define v`.
-
-```sh
-./expression-spines n:v ':' '^' n:test '\' '(' n:x ':' n:A ')' '->' n:B '=' \
-    n:g n:x '{' n:C '=>' n:Nat ';' '}' '=' a:7 ';'
-```
-
-For an anonymous nominal record, these two inputs give the same trace. Each produces one `local symbol site`, reads the field type, and completes one nominal record. The elaborator assigns the site's identity from the [normalized declaration](symbols.md#identity-of-a-local-symbol).
-
-```sh
-./expression-spines '&@' '{' '}' '{' n:v ':' n:Nat ';' '}'
-./expression-spines '&@' '@' '{' '}' '{' n:v ':' n:Nat ';' '}'
-```
-
-A bare `n:Tag` in the identity position produces `identity key Tag`. An injected `'@' '{' n:Tag '}'` reads the expression `Tag` and supplies its symbol value. The nominal record body accepts field types. Putting `v = 7` in that body is a syntax error. An inductive body uses the same constructor declarations after `#@ Id` as after `#`.
-
-To check the decrease clause, parse `\ (x : A) ^ (down = c x) -> B = g x`. Its trace reads the application `c x` before reporting `decrease binder down after 1 parameters`. Removing `= g x` leaves an incomplete function. In `^ test \ (x : A) ^ (down = c x) -> B = g x { C => r; }`, the first caret starts the match, the second introduces the clause, and the brace after `g x` opens the arms.
+The Rust parser and checker exercise these boundaries with `cargo test -p sigmal --lib parser::tests` and `cargo test -p sigmal --test typed_phrases`. They also check that a typed constructor pattern agrees with its field type.
 
 ## Scope of a nondependent arrow
 

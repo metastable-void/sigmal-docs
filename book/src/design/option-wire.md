@@ -104,7 +104,7 @@ Define `zero = \ (a : U8) -> U8 = 0;` before `encode` and write `payload = zero 
 
 For a call to a helper, the reader checks each data argument against its parameter type before substitution. Even an unused binding such as `saved = zero unit;` fails. It also checks the result of a named helper against its annotation when it opens the definition.
 
-For `zero = \ (A : $ { 0 }) (a : A) -> U8 = 0;`, applying `zero U8` fixes the next parameter’s type to `U8`. Inside `Some(b) => zero U8 b;`, the scrutinee supplies the type of `b`. Passing a byte succeeds and passing the payload of `Option Unit` fails.
+For `zero = \ (A : $ { 0 }) (a : A) -> U8 = 0;`, applying `zero U8` fixes the next parameter’s type to `U8`. Inside `Some b => zero U8 b;`, the scrutinee supplies the type of `b`. Passing a byte succeeds and passing the payload of `Option Unit` fails.
 
 ### A match that selects a constructor to call
 
@@ -139,7 +139,7 @@ Even if both arms supply `ok`, they must agree on the [other fields](core/kernel
 
 ```sigmal
 (^ (some 3) {
-    Some(b) => &{ f = Result.Err MaybeByte Unit; tag = b; };
+    Some b => &{ f = Result.Err MaybeByte Unit; tag = b; };
     None => &{ tag = 0; f = Result.Err MaybeByte Unit; };
 }).f unit
 ```
@@ -194,13 +194,13 @@ A match can supply a type before the projection. Try this initializer for the ta
 ```sigmal
 tag = (^ (some 1) {
     None => &{ x = 1.0; };
-    Some(n) => &{ x = n; };
+    Some n => &{ x = n; };
 }).x;
 ```
 
 Here `n : U8` fixes the type of `x` in both arms, in either order. If both arms use bare numerals, projecting `.x` cannot make the surrounding `tag` annotation apply to those earlier initializers.
 
-The reader checks each reference to an earlier field at the type its initializer established. In `(&{ n = 1; m = ^ (some 1) { Some(b) => b; None => n; }; }).m`, the `None` arm refers to a natural. The other arm supplies a byte. Writing `1` directly in the `None` arm lets the arms agree on `U8`. The fixture can leave an unrelated numeral in a discarded field, but every numeric field of a record that it saves or projects must have a byte type.
+The reader checks each reference to an earlier field at the type its initializer established. In `(&{ n = 1; m = ^ (some 1) { Some b => b; None => n; }; }).m`, the `None` arm refers to a natural. The other arm supplies a byte. Writing `1` directly in the `None` arm lets the arms agree on `U8`. The fixture can leave an unrelated numeral in a discarded field, but every numeric field of a record that it saves or projects must have a byte type.
 
 ### Checking the signature and the claim
 
@@ -244,7 +244,7 @@ Suppose the exported encoder stays as written, but `Law` refers to a separately 
 
 ```sigmal
 copy = \ (y : MaybeByte) -> Wire = ^ y {
-    Some(byte) => &{ payload = byte; tag = 1; };
+    Some byte => &{ payload = byte; tag = 1; };
     None => &{ tag = 0; payload = 0; };
 };
 Law = \ (x : MaybeByte) -> $ { 0 } = Eq Out (decode (copy x)) (ok x);

@@ -8,13 +8,13 @@ Offer = \ (b : Byte) (bs : ByteList) -> $ { 0 } = Reply (cons b bs);
 two = \ (b : Byte) (bs : ByteList) -> Offer b bs =
     ^ bs : (\ (tail : ByteList) -> $ { 0 } = Offer b tail) {
         Nil => Reply.NoProgress (cons b nil) (.std.core.unit);
-        Cons(x, xs) => Reply.Wrote (cons b (cons x xs)) xs
+        Cons x xs => Reply.Wrote (cons b (cons x xs)) xs
             (Tail.More xs b (cons x xs) (Tail.First x xs));
     };
 run = \ (p : Plan) -> ByteList = ^ p {
     Done => nil;
-    Stopped(_, rest) => rest;
-    Send(b, bs, resume) => run (resume (two b bs));
+    Stopped _ rest => rest;
+    Send b bs resume => run (resume (two b bs));
 };
 
 Eq = \ (x : ByteList) (y : ByteList) -> $ { 0 } = #{ Refl : Eq x x; };

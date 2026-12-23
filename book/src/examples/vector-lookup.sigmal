@@ -14,24 +14,24 @@ Vec = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = #@{} {
 At = \ (A : $ { 0 }) (n : Nat) (_ : Vec A n) -> $ { 0 } = Fin n -> A;
 lookup = \ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A = ^ xs : (At A) {
     Nil => \ (i : Fin 0) -> A = ^ i {};
-    Cons(k, x, tail) => \ (i : Fin (S k)) -> A = ^ i {
-        First(_) => x;
-        Next(_, prev) => lookup A k tail prev;
+    Cons k x tail => \ (i : Fin (S k)) -> A = ^ i {
+        First _ => x;
+        Next _ prev => lookup A k tail prev;
     };
 };
 
 Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
 checkIndex = \ (n : Nat) -> Nat -> Index n = ^ n {
     Zero => \ (_ : Nat) -> Index 0 = Result.Err (Fin 0) BoundsError BoundsError.OutOfBounds;
-    S(k) => {
+    S k => {
         Here = Fin (S k);
         ok = Result.Ok Here BoundsError;
         err = Result.Err Here BoundsError;
         \ (requested : Nat) -> Result Here BoundsError = ^ requested {
             Zero => ok (Fin.First k);
-            S(j) => ^ checkIndex k j {
-                Ok(i) => ok (Fin.Next k i);
-                Err(e) => err e;
+            S j => ^ checkIndex k j {
+                Ok i => ok (Fin.Next k i);
+                Err e => err e;
             };
         }
     };

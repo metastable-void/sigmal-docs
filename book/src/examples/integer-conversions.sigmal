@@ -15,17 +15,17 @@ full = 0x1_0000_0000_0000_0000;
 Pair = &{ n : Nat; w : U64; };
 rotate = \ (p : Pair) -> Pair = {
     gap = distance half p.n;
-    rest = ^ gap { Zero => distance half (distance full p.n); S(_) => p.n; };
+    rest = ^ gap { Zero => distance half (distance full p.n); S _ => p.n; };
     twice = distance full (distance (distance full rest) rest);
     shifted = shiftLeft64 p.w 1;
     &{
         n = ^ ltWord64 p.w 0x8000_0000_0000_0000 { True => twice; False => Nat.S twice; };
-        w = ^ gap { Zero => wrapAdd64 shifted 1; S(_) => shifted; };
+        w = ^ gap { Zero => wrapAdd64 shifted 1; S _ => shifted; };
     }
 };
 swap = \ (p : Pair) (k : Nat) -> Pair = ^ k {
     Zero => p;
-    S(i) => rotate (swap p i);
+    S i => rotate (swap p i);
 };
 :: A zero input needs no work. On an open input the step count stays neutral.
 fromWord = \ (w : U64) -> Nat = {
@@ -34,8 +34,8 @@ fromWord = \ (w : U64) -> Nat = {
 };
 toWord = \ (n : Nat) -> Out U64 = ^ distance full n {
     Zero => above U64;
-    S(_) => {
-        steps = ^ n { Zero => 0; S(_) => 64; };
+    S _ => {
+        steps = ^ n { Zero => 0; S _ => 64; };
         ok U64 (swap (&{ n = n; w = 0; }) steps).w
     };
 };
@@ -108,19 +108,19 @@ asInt = \ (S : $ { 0 }) (s : Word S) (x : S) -> Int = {
 };
 asNat = \ (S : $ { 0 }) (s : Word S) (x : S) -> Nat = fromWord (s.extend x);
 intNat = \ (x : Int) -> Out Nat = ^ x {
-    Nonnegative(n) => ok Nat n;
-    NegativeStep(_) => below Nat;
+    Nonnegative n => ok Nat n;
+    NegativeStep _ => below Nat;
 };
 signedNat = \ (S : $ { 0 }) (s : Word S) (x : S) -> Out Nat = intNat (asInt S s x);
 natWord = \ (D : $ { 0 }) (d : Word D) (n : Nat) -> Out D = ^ toWord n {
-    Err(_) => above D;
-    Ok(w) => positive D d w;
+    Err _ => above D;
+    Ok w => positive D d w;
 };
 intWord = \ (D : $ { 0 }) (d : Word D) (x : Int) -> Out D = ^ x {
-    Nonnegative(n) => natWord D d n;
-    NegativeStep(n) => ^ toWord n {
-        Err(_) => below D;
-        Ok(w) => negativeStep D d w;
+    Nonnegative n => natWord D d n;
+    NegativeStep n => ^ toWord n {
+        Err _ => below D;
+        Ok w => negativeStep D d w;
     };
 };
 

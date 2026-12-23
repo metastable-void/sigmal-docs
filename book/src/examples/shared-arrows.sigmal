@@ -2,7 +2,7 @@
 
 Layer = \ (A : $ { 0 }) (n : Nat) -> $ { 0 } = ^ n {
     Zero => A;
-    S(k) => Layer A k -> Layer A k;
+    S k => Layer A k -> Layer A k;
 };
 
 Deep = \ (A : $ { 0 }) -> $ { 0 } = Layer A 4096;

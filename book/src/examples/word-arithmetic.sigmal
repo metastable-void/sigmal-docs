@@ -5,11 +5,11 @@
   (op : U32) (part : U32) (x : T) (y : T) -> T = {
     &{ checked; wrapping; saturating; } = ops;
     select = \ (r : Result T Overflow) (w : T) (s : T) -> T = ^ eqWord part 0 {
-        True => ^ r { Ok(v) => v; Err(_) => zero; };
+        True => ^ r { Ok v => v; Err _ => zero; };
         False => ^ eqWord part 1 {
             True => ^ r {
-                Ok(_) => zero;
-                Err(e) => ^ e { Above => above; Below => below; };
+                Ok _ => zero;
+                Err e => ^ e { Above => above; Below => below; };
             };
             False => ^ eqWord part 2 { True => w; False => s; };
         };

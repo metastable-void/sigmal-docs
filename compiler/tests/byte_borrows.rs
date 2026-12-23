@@ -67,13 +67,13 @@ fn bounds_use_checked_naturals_and_half_open_intervals() {
         "a = lend xs 2 4; b = lend xs 0 2; c = lend xs 6 2; 0",
         "a = lend xs 0 8; b = a; _ = b; c = lend xs 3 1; 0",
         "{ a = lend xs 0 8; 0 }",
-        "v = ^ 0 { Zero => lend xs 0 2; S(_) => lend xs 0 2; }; lookup U8 8 v (Fin.First 7)",
+        "v = ^ 0 { Zero => lend xs 0 2; S _ => lend xs 0 2; }; lookup U8 8 v (Fin.First 7)",
     ] {
         check(body).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
     for (body, reason) in [
         (
-            "v = ^ 0 { Zero => lend xs 0 2; S(_) => lend xs 2 2; }; lookup U8 8 v (Fin.First 7)",
+            "v = ^ 0 { Zero => lend xs 0 2; S _ => lend xs 2 2; }; lookup U8 8 v (Fin.First 7)",
             "incompatible",
         ),
         (
@@ -106,7 +106,7 @@ fn bounds_use_checked_naturals_and_half_open_intervals() {
             "lambda result",
         ),
         (
-            "v = lend xs 0 4; ^ 0 { Zero => { b = lend xs 1 2; 0 }; S(_) => 0; }",
+            "v = lend xs 0 4; ^ 0 { Zero => { b = lend xs 1 2; 0 }; S _ => 0; }",
             "conflicts",
         ),
         ("a = lend xs 2 4; b = lend xs 1 2; 0", "conflicts"),
@@ -121,7 +121,7 @@ fn bounds_use_checked_naturals_and_half_open_intervals() {
             "exceeds",
         ),
         ("v = lend xs 0 1; a = lend v 0 2; 0", "within"),
-        ("v = lend xs 1 7; ^ v { Cons(_, x, _) => x; }", "matching"),
+        ("v = lend xs 1 7; ^ v { Cons _ x _ => x; }", "matching"),
     ] {
         let e = check(body).unwrap_err();
         assert!(e.message.contains(reason), "{body}: {e}");
@@ -146,7 +146,7 @@ fn a_contract_cannot_invent_bounds_or_increase_access() {
         ),
         (
             "-> Packet = xs;",
-            "-> Packet = { _ = ^ xs { Cons(_, b, _) => b; }; xs };",
+            "-> Packet = { _ = ^ xs { Cons _ b _ => b; }; xs };",
             "matching",
         ),
     ] {
@@ -234,7 +234,7 @@ fn shared_ranges_and_whole_views_keep_their_access_modes() {
     )
     .unwrap();
     let copied = "r = &{ a = .shared.lend xs 0 2; };
-        _ = ^ 0 { Zero => { _ = r; 0 }; S(_) => 0; };";
+        _ = ^ 0 { Zero => { _ = r; 0 }; S _ => 0; };";
     c.check(reader(&format!("{copied} lookup U8 8 r.a (Fin.First 7)")).as_bytes())
         .unwrap();
     let err = c
@@ -262,8 +262,7 @@ fn a_type_default_cannot_make_a_vector_of_handles_copyable() {
 
 #[test]
 fn a_range_cannot_supply_a_whole_vector_even_with_the_same_type() {
-    let sample =
-        reader("^ xs { Cons(_, b, _) => b; }").replace("Access.Exclusive", "Access.Shared");
+    let sample = reader("^ xs { Cons _ b _ => b; }").replace("Access.Exclusive", "Access.Shared");
     let mut c = compiler(WINDOWS);
     c.add_unit("first", sample.as_bytes()).unwrap();
     c.check(reader(".first xs").as_bytes()).unwrap();
@@ -367,10 +366,7 @@ fn narrow_after_the_last_argument_and_check_empty_endpoints() {
         ("v = .keep xs 0 4 0 { t = lend xs 3 1; 1 }; 0", "conflicts"),
         ("t = lend xs 3 1; v = .keep xs 0 4 0 1; 0", "conflicts"),
         ("f = .keep xs 0 4; v = f 2 1; 0", "all arguments"),
-        (
-            "v = .keep xs 0 4 0 1; ^ v { Cons(_, b, _) => b; }",
-            "matching",
-        ),
+        ("v = .keep xs 0 4 0 1; ^ v { Cons _ b _ => b; }", "matching"),
     ] {
         let err = c.check(reader(body).as_bytes()).unwrap_err();
         assert!(err.message.contains(reason), "{body}: {err}");
@@ -404,7 +400,7 @@ fn narrowing_a_whole_borrow_checks_the_original_access() {
         .replace("Access.Exclusive", "Access.Shared")
         .replace(
             "-> Packet = xs;",
-            "-> .std.core.Vec (.machine.U8) 7 = ^ xs { Cons(_, _, r) => r; };",
+            "-> .std.core.Vec (.machine.U8) 7 = ^ xs { Cons _ _ r => r; };",
         )
         .replace("Nat -> Packet;", "Nat -> .std.core.Vec (.machine.U8) 7;");
     let err = compiler(WINDOWS).check(shifted.as_bytes()).unwrap_err();
@@ -466,7 +462,7 @@ fn a_wrapper_cannot_assume_which_bytes_a_caller_will_lend() {
 #[test]
 fn matching_functions_must_agree_on_the_retained_positions() {
     let source = reader(
-        r"pick = ^ 0 { Zero => .keep; S(_) => .other; }; a = pick xs 0 4 2 1; t = lend xs 0 2; 0",
+        r"pick = ^ 0 { Zero => .keep; S _ => .other; }; a = pick xs 0 4 2 1; t = lend xs 0 2; 0",
     );
     for (narrowed, valid) in [
         ("(Extent.Bytes 3 4)", true),
@@ -540,7 +536,7 @@ fn failure_has_its_own_checked_extent_even_on_a_successful_call() {
     c.add_unit("other", other.as_bytes()).unwrap();
     let choice = INSPECTED.replace(
         "result = .inspect",
-        "f = ^ 0 { Zero => .inspect; S(_) => .other; }; result = f",
+        "f = ^ 0 { Zero => .inspect; S _ => .other; }; result = f",
     );
     let err = c.check(choice.as_bytes()).unwrap_err();
     assert!(err.message.contains("incompatible"), "{err}");
@@ -558,7 +554,7 @@ fn an_optional_byte_view_releases_the_full_input_on_none() {
         );
     let c = with_inspect(&provider);
     let body = "r = .inspect xs 0 4 2 1 (.std.core.Bool.False); a = lend xs 0 2;
-        _ = ^ r { Some(v) => { t = lend xs 3 5; 0 }; None => { t = lend xs 2 6; 1 }; };
+        _ = ^ r { Some v => { t = lend xs 3 5; 0 }; None => { t = lend xs 2 6; 1 }; };
         v = lend xs 2 1; 0";
     c.check(reader(body).as_bytes()).unwrap();
     for bad in [body.replace("0 2;", "0 3;"), body.replace("3 5;", "2 6;")] {
@@ -575,7 +571,7 @@ fn a_saved_loan_survives_a_record_or_capture_and_ends_on_consumption() {
         ("s = { t = r; t }; a = lend xs 0 1; 0", false),
         ("p = &{ v = r; }; a = lend xs 2 1; 0", false),
         (
-            "p = &{ v = r; }; s = p.v; t = lend xs 1 1; ^ s { Ok(_) => 0; Err(_) => 1; }",
+            "p = &{ v = r; }; s = p.v; t = lend xs 1 1; ^ s { Ok _ => 0; Err _ => 1; }",
             true,
         ),
         ("_ = { s = r; _ = s; 0 }; a = lend xs 0 8; 0", true),
@@ -598,9 +594,9 @@ fn a_saved_loan_survives_a_record_or_capture_and_ends_on_consumption() {
 fn consuming_an_exclusive_result_on_one_path_invalidates_its_old_name() {
     let c = with_inspect(INSPECT);
     let call = ".inspect xs 0 4 2 1 (.std.core.Bool.True)";
-    let consume = "^ r { Ok(_) => 1; Err(_) => 2; }";
+    let consume = "^ r { Ok _ => 1; Err _ => 2; }";
     for (zero, next) in [(consume, "0"), ("0", consume)] {
-        let prefix = format!("r = {call}; _ = ^ 0 {{ Zero => {zero}; S(_) => {next}; }};");
+        let prefix = format!("r = {call}; _ = ^ 0 {{ Zero => {zero}; S _ => {next}; }};");
         let released = reader(&format!("{prefix} a = lend xs 0 8; 0"));
         c.check(released.as_bytes()).unwrap();
         let stale = reader(&format!("{prefix} _ = r; 0"));
@@ -609,8 +605,8 @@ fn consuming_an_exclusive_result_on_one_path_invalidates_its_old_name() {
     }
     let escaped = reader(&format!(
         "r = {call}; s = ^ 0 {{
-            Zero => ^ r {{ Ok(m) => .std.core.Option.Some Packet m; Err(_) => .std.core.Option.None Packet; }};
-            S(_) => .std.core.Option.None Packet;
+            Zero => ^ r {{ Ok m => .std.core.Option.Some Packet m; Err _ => .std.core.Option.None Packet; }};
+            S _ => .std.core.Option.None Packet;
         }}; a = lend xs 2 1; 0"
     ));
     let err = c.check(escaped.as_bytes()).unwrap_err();
@@ -626,20 +622,20 @@ fn a_join_cannot_discard_a_shared_alternative_or_choose_a_new_window() {
     let c = with_keep(&whole);
     let mixed = "r = ^ 0 {
         Zero => .std.core.Result.Ok Packet Packet (lend xs 2 1);
-        S(_) => .std.core.Result.Err Packet Packet (.keep xs 0 8 0 8);
+        S _ => .std.core.Result.Err Packet Packet (.keep xs 0 8 0 8);
     };";
-    let consume = "^ r { Ok(_) => 1; Err(_) => 0; }";
+    let consume = "^ r { Ok _ => 1; Err _ => 0; }";
     c.check(reader(&format!("{mixed} _ = {consume}; t = lend xs 0 8; 0")).as_bytes())
         .unwrap();
     let bad = reader(&format!(
-        "{mixed} _ = ^ 0 {{ Zero => {consume}; S(_) => 0; }}; t = lend xs 0 8; 0"
+        "{mixed} _ = ^ 0 {{ Zero => {consume}; S _ => 0; }}; t = lend xs 0 8; 0"
     ));
     let err = c.check(bad.as_bytes()).unwrap_err();
     assert!(err.message.contains("different owners"), "{err}");
 
     let different = reader(
         "r = .inspect xs 0 4 2 1 (.std.core.Bool.True);
-        s = ^ 0 { Zero => r; S(_) => .inspect xs 4 4 6 1 (.std.core.Bool.True); };
+        s = ^ 0 { Zero => r; S _ => .inspect xs 4 4 6 1 (.std.core.Bool.True); };
         t = lend xs 2 1; 0",
     );
     let err = with_inspect(INSPECT)
@@ -709,17 +705,17 @@ fn a_whole_error_view_keeps_its_access_until_the_tag_is_known() {
     let mixed = INSPECT
         .replace("(Extent.Bytes 1 2)", "Extent.Whole")
         .replace("Option.Some Extent (Extent.Bytes start 4)",
-            "^ start { Zero => Option.None Extent; S(_) => Option.Some Extent (Extent.Bytes start 4); }")
+            "^ start { Zero => Option.None Extent; S _ => Option.Some Extent (Extent.Bytes start 4); }")
         .replace("(held 1)", "(held 0)");
     let c = with_inspect(&mixed);
     let err = c.check(INSPECTED.as_bytes()).unwrap_err();
     assert!(err.message.contains("conflicts"), "{err}");
     let body = "r = .inspect xs 0 4 2 1 (.std.core.Bool.True);
-        ^ r { Ok(m) => { a = lend xs 0 2; 0 }; Err(h) => lookup U8 8 h (Fin.First 7); }";
+        ^ r { Ok m => { a = lend xs 0 2; 0 }; Err h => lookup U8 8 h (Fin.First 7); }";
     c.check(reader(body).as_bytes()).unwrap();
     let bad = body.replace(
-        "Err(h) => lookup U8 8 h (Fin.First 7)",
-        "Err(h) => { a = lend xs 1 1; 0 }",
+        "Err h => lookup U8 8 h (Fin.First 7)",
+        "Err h => { a = lend xs 1 1; 0 }",
     );
     c.check(reader(&bad).as_bytes()).unwrap_err();
 }
@@ -843,8 +839,8 @@ fn child_loans_survive_calls_moves_and_alternative_results() {
     c.add_unit("keep", KEEP.as_bytes()).unwrap();
     for body in [
         r"p = lend xs 1 7; c = .keep p 2 4 3 1; t = lend p 4 1; 0",
-        r"p = lend xs 0 8; r = .inspect p 0 4 2 1 (.std.core.Bool.True); t = lend p 1 1; ^ r { Ok(m) => { u = lend p 0 1; lookup U8 8 m (Fin.Next 7 (Fin.Next 6 (Fin.First 5))) }; Err(h) => lookup U8 8 h (Fin.First 7); }",
-        r"p = lend xs 0 8; c = .inspect p 1 4 2 1 (.std.core.Bool.True); ^ c { Ok(m) => { child = lend m 2 1; lookup U8 8 child (Fin.Next 7 (Fin.Next 6 (Fin.First 5))) }; Err(_) => 1; }",
+        r"p = lend xs 0 8; r = .inspect p 0 4 2 1 (.std.core.Bool.True); t = lend p 1 1; ^ r { Ok m => { u = lend p 0 1; lookup U8 8 m (Fin.Next 7 (Fin.Next 6 (Fin.First 5))) }; Err h => lookup U8 8 h (Fin.First 7); }",
+        r"p = lend xs 0 8; c = .inspect p 1 4 2 1 (.std.core.Bool.True); ^ c { Ok m => { child = lend m 2 1; lookup U8 8 child (Fin.Next 7 (Fin.Next 6 (Fin.First 5))) }; Err _ => 1; }",
         r"p = lend xs 0 8; r = &{ child = lend p 3 0; }; t = r.child; _ = t; _ = p; 0",
         r"p = lend xs 0 8; _ = { p = lend p 1 6; c = lend p 2 1; 0 }; t = lend p 1 6; 0",
         r"p = lend xs 0 8; lookup U8 8 p { v = lend p 1 1; Fin.First 7 }",
@@ -893,7 +889,7 @@ fn child_loans_survive_calls_moves_and_alternative_results() {
             "outlives",
         ),
         (
-            r"p = lend xs 0 8; r = ^ 0 { Zero => .std.core.Option.Some Packet (lend p 0 1); S(_) => { _ = p; .std.core.Option.None Packet }; }; 0",
+            r"p = lend xs 0 8; r = ^ 0 { Zero => .std.core.Option.Some Packet (lend p 0 1); S _ => { _ = p; .std.core.Option.None Packet }; }; 0",
             "outlives",
         ),
         (
@@ -913,7 +909,7 @@ fn child_loans_survive_calls_moves_and_alternative_results() {
             "conflicts",
         ),
         (
-            r"p = lend xs 0 8; r = .inspect p 0 4 2 1 (.std.core.Bool.True); e = ^ r { Ok(m) => .std.core.Option.Some Packet (lend m 2 1); Err(_) => .std.core.Option.None Packet; }; 0",
+            r"p = lend xs 0 8; r = .inspect p 0 4 2 1 (.std.core.Bool.True); e = ^ r { Ok m => .std.core.Option.Some Packet (lend m 2 1); Err _ => .std.core.Option.None Packet; }; 0",
             "outlives",
         ),
         (
@@ -961,7 +957,7 @@ fn child_loans_survive_calls_moves_and_alternative_results() {
 
 #[test]
 fn a_computed_receiver_keeps_the_captured_view_live() {
-    for expr in ["p", "{ p }", "(^ 0 { Zero => p; S(_) => p; })"] {
+    for expr in ["p", "{ p }", "(^ 0 { Zero => p; S _ => p; })"] {
         let f = format!(r"\ (_ : Nat) -> U8 = lookup U8 8 {expr} (Fin.First 7)");
         check(&format!("p = lend xs 0 8; f = {f}; f 0")).unwrap();
         let escapes = format!("f = {{ p = lend xs 0 8; {f} }}; f 0");
@@ -978,8 +974,8 @@ fn a_closure_can_lend_its_result_once_at_a_time() {
             .inspect p 0 4 2 1 (.std.core.Bool.True);
         r = f 0;
         ^ r {
-            Ok(m) => { v = lend m 2 1; lookup U8 8 v (Fin.Next 7 (Fin.Next 6 (Fin.First 5))) };
-            Err(h) => lookup U8 8 h (Fin.First 7);
+            Ok m => { v = lend m 2 1; lookup U8 8 v (Fin.Next 7 (Fin.Next 6 (Fin.First 5))) };
+            Err h => lookup U8 8 h (Fin.First 7);
         }";
     c.check(reader(valid).as_bytes()).unwrap();
     let again = valid.replace("r = f 0;", "s = f 1; _ = s; r = f 0;");
@@ -1042,7 +1038,7 @@ fn concrete_fields_keep_their_bounds_across_record_operations() {
         "q = &{ inside = r; other = lend xs 6 2; }; _ = q.inside.b; t = lend xs 4 2; 0",
         "&{ a; b; } = r; _ = b; t = lend xs 4 2; lookup U8 8 a (Fin.First 7)",
         "_ = { _ = r.a; 0 }; t = lend xs 0 2; _ = r.b; u = lend xs 4 2; 0",
-        "_ = ^ 0 { Zero => { _ = r.b; 0 }; S(_) => { _ = r.b; 1 }; }; t = lend xs 4 2; 0",
+        "_ = ^ 0 { Zero => { _ = r.b; 0 }; S _ => { _ = r.b; 1 }; }; t = lend xs 4 2; 0",
         "v = .shared.lend xs 2 2; _ = r; t = lend xs 4 2; 0",
     ] {
         c.check(reader(&format!("{pair} {body}")).as_bytes())
@@ -1052,7 +1048,7 @@ fn concrete_fields_keep_their_bounds_across_record_operations() {
         "_ = r.a; t = lend xs 4 1; 0",
         "_ = { _ = r.b; 0 }; t = lend xs 1 1; 0",
         "q = &{ inside = r; other = lend xs 6 2; }; _ = q.inside.b; t = lend xs 7 1; 0",
-        "_ = ^ 0 { Zero => { _ = r.b; 0 }; S(_) => { _ = r.b; 1 }; }; t = lend xs 0 1; 0",
+        "_ = ^ 0 { Zero => { _ = r.b; 0 }; S _ => { _ = r.b; 1 }; }; t = lend xs 0 1; 0",
         "&{ a; b; } = r; _ = b; t = lend xs 0 1; 0",
         "q = r; t = .shared.lend xs 4 1; 0",
     ] {
@@ -1101,7 +1097,7 @@ fn concrete_fields_keep_their_bounds_across_record_operations() {
             true,
         ),
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; _ = ^ 0 { Zero => { _ = r.b; 0 }; S(_) => { _ = r.a; 1 }; }; t = lend xs 0 4; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; _ = ^ 0 { Zero => { _ = r.b; 0 }; S _ => { _ = r.a; 1 }; }; t = lend xs 0 4; 0",
             true,
         ),
         (
@@ -1121,7 +1117,7 @@ fn concrete_fields_keep_their_bounds_across_record_operations() {
             true,
         ),
         (
-            "r = ^ 0 { Zero => &{ a = lend xs 0 2; b = lend xs 2 2; }; S(_) => &{ b = lend xs 2 2; a = lend xs 0 2; }; }; _ = r.a; t = lend xs 0 2; 0",
+            "r = ^ 0 { Zero => &{ a = lend xs 0 2; b = lend xs 2 2; }; S _ => &{ b = lend xs 2 2; a = lend xs 0 2; }; }; _ = r.a; t = lend xs 0 2; 0",
             true,
         ),
     ] {
@@ -1134,27 +1130,27 @@ fn concrete_fields_keep_their_bounds_across_record_operations() {
 fn nested_fields_and_returned_loans_survive_a_conditional_move() {
     for (body, valid) in [
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => r.a; S(_) => r.b; }; t = lend xs 0 2; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => r.a; S _ => r.b; }; t = lend xs 0 2; 0",
             false,
         ),
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => r.a; S(_) => lend r.a 0 2; }; t = lend xs 0 2; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => r.a; S _ => lend r.a 0 2; }; t = lend xs 0 2; 0",
             false,
         ),
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => .std.core.Option.Some Packet r.a; S(_) => .std.core.Option.None Packet; }; t = lend xs 0 2; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => .std.core.Option.Some Packet r.a; S _ => .std.core.Option.None Packet; }; t = lend xs 0 2; 0",
             false,
         ),
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => .std.core.Option.Some Packet r.a; S(_) => .std.core.Option.None Packet; }; _ = v; t = lend xs 0 2; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; v = ^ 0 { Zero => .std.core.Option.Some Packet r.a; S _ => .std.core.Option.None Packet; }; _ = v; t = lend xs 0 2; 0",
             true,
         ),
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; q = &{ inside = r; }; _ = ^ 0 { Zero => { _ = q.inside.a; 0 }; S(_) => 0; }; t = lend xs 0 2; _ = q.inside.b; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; q = &{ inside = r; }; _ = ^ 0 { Zero => { _ = q.inside.a; 0 }; S _ => 0; }; t = lend xs 0 2; _ = q.inside.b; 0",
             true,
         ),
         (
-            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; q = &{ inside = r; }; _ = ^ 0 { Zero => { _ = q.inside.a; 0 }; S(_) => 0; }; t = lend xs 2 2; 0",
+            "r = &{ a = lend xs 0 2; b = lend xs 2 2; }; q = &{ inside = r; }; _ = ^ 0 { Zero => { _ = q.inside.a; 0 }; S _ => 0; }; t = lend xs 2 2; 0",
             false,
         ),
     ] {
@@ -1179,7 +1175,7 @@ fn restoring_a_nested_owner_keeps_the_sibling_view_live() {
     let src = reader(
         "q = &{ inner = &{ a = h; b = lend xs 0 1; }; };
          r = .tryTake q.inner.a (.std.core.Bool.False);
-         ^ r { Ok(v) => v; Err(_) => { _ = q.inner.b; w = lend xs 0 1; q.inner.a }; }",
+         ^ r { Ok v => v; Err _ => { _ = q.inner.b; w = lend xs 0 1; q.inner.a }; }",
     )
     .replace("U8 = .machine.U8;", "H = .handles.H;")
     .replace("(xs : Packet) -> U8", "(xs : Packet) (h : H) -> H")
@@ -1189,7 +1185,7 @@ fn restoring_a_nested_owner_keeps_the_sibling_view_live() {
     for (release, reason) in [
         ("", "conflicts"),
         (
-            "_ = ^ 0 { Zero => { _ = q; 0 }; S(_) => 0; };",
+            "_ = ^ 0 { Zero => { _ = q; 0 }; S _ => 0; };",
             "requires cleanup",
         ),
     ] {
@@ -1204,15 +1200,15 @@ fn restoring_a_nested_owner_keeps_the_sibling_view_live() {
 fn a_record_of_byte_views_can_end_or_move_into_a_result_in_one_arm() {
     let pair = "r = &{ a = lend xs 0 2; inside = &{ b = lend xs 2 2; }; };";
     for arms in [
-        "Zero => { _ = r; 0 }; S(_) => 0;",
-        "Zero => 0; S(_) => { _ = r; 0 };",
+        "Zero => { _ = r; 0 }; S _ => 0;",
+        "Zero => 0; S _ => { _ = r; 0 };",
     ] {
         let prefix = format!("{pair} _ = ^ 0 {{ {arms} }};");
         check(&format!("{prefix} t = lend xs 0 4; 0")).unwrap();
         let err = check(&format!("{prefix} _ = r.a; 0")).expect_err("moved record");
         assert!(err.message.contains("moved"), "{err}");
     }
-    let whole = "r = &{ a = xs; }; _ = ^ 0 { Zero => { _ = r; 0 }; S(_) => 0; }; 0";
+    let whole = "r = &{ a = xs; }; _ = ^ 0 { Zero => { _ = r; 0 }; S _ => 0; }; 0";
     let err = check(whole).expect_err("whole loan");
     assert!(err.message.contains("different owners"), "{err}");
 
@@ -1220,11 +1216,11 @@ fn a_record_of_byte_views_can_end_or_move_into_a_result_in_one_arm() {
     let some = format!(".std.core.Option.Some {row} r");
     let none = format!(".std.core.Option.None {row}");
     for (left, right) in [(&some, &none), (&none, &some)] {
-        let prefix = format!("{pair} saved = ^ 0 {{ Zero => {left}; S(_) => {right}; }};");
+        let prefix = format!("{pair} saved = ^ 0 {{ Zero => {left}; S _ => {right}; }};");
         let err = check(&format!("{prefix} t = lend xs 2 1; 0")).expect_err("pending loan");
         assert!(err.message.contains("exclusive"), "{err}");
         check(&format!(
-            "{prefix} ^ saved {{ Some(q) => {{ _ = q.a; _ = q.inside.b; 0 }}; None => 0; }}"
+            "{prefix} ^ saved {{ Some q => {{ _ = q.a; _ = q.inside.b; 0 }}; None => 0; }}"
         ))
         .unwrap();
     }
@@ -1233,8 +1229,8 @@ fn a_record_of_byte_views_can_end_or_move_into_a_result_in_one_arm() {
 #[test]
 fn a_field_released_in_one_arm_is_unavailable_after_the_join() {
     for arms in [
-        "Zero => { _ = r.a; 0 }; S(_) => 1;",
-        "Zero => 1; S(_) => { _ = r.a; 0 };",
+        "Zero => { _ = r.a; 0 }; S _ => 1;",
+        "Zero => 1; S _ => { _ = r.a; 0 };",
     ] {
         let start = format!("r = &{{ a = lend xs 0 2; b = lend xs 2 2; }}; _ = ^ 0 {{ {arms} }};");
         check(&format!("{start} t = lend xs 0 2; _ = r.b; 0")).unwrap();
@@ -1304,15 +1300,15 @@ fn a_child_pins_its_field_through_aliases_and_moves() {
     let c = with_inspect(INSPECT);
     let base = "q : &{ r : &@{} { a : Packet; b : Packet; }; } =
             &{ r = &{ a = lend xs 0 4; b = lend xs 4 4; }; };
-        Wrap(r) = q.r;";
+        Wrap r = q.r;";
     for body in [
         "v = lend r.a 0 1; _ = q.r.b; _ = v; _ = q.r.a; 0",
         "v = lend q.r.a 4 0; &{ b; } = r; _ = v; _ = r.a; 0",
         "v = { lend r.a 2 1 }; w = lend q.r.a 0 2; lookup U8 8 w (Fin.First 7)",
-        "x = .inspect q.r.a 0 4 2 1 (.std.core.Bool.True); _ = r.b; ^ x { Ok(m) => { _ = m; _ = q.r.a; 0 }; Err(_) => 0; }",
+        "x = .inspect q.r.a 0 4 2 1 (.std.core.Bool.True); _ = r.b; ^ x { Ok m => { _ = m; _ = q.r.a; 0 }; Err _ => 0; }",
         "v = lend r.a 0 2; saved = &{ child = v; }; _ = saved.child; _ = q.r; 0",
         "lookup U8 8 q.r.a { v = lend r.a 1 2; Fin.First 7 }",
-        "v = lend r.a 0 1; _ = ^ 0 { Zero => { _ = r.b; 0 }; S(_) => 0; }; _ = v; _ = r.a; 0",
+        "v = lend r.a 0 1; _ = ^ 0 { Zero => { _ = r.b; 0 }; S _ => 0; }; _ = v; _ = r.a; 0",
     ] {
         let source = reader(&format!("{base} {body}"));
         c.check(source.as_bytes())
@@ -1327,7 +1323,7 @@ fn a_child_pins_its_field_through_aliases_and_moves() {
         "v = lend r.a 0 4; lookup U8 8 q.r.a (Fin.First 7)",
         "v = lend r.a 4 { _ = q; 0 }; 0",
         "v = lend q.r.a 4 0; saved = &{ child = v; }; _ = r.a; 0",
-        "v = lend r.a 4 0; _ = ^ 0 { Zero => { _ = q; 0 }; S(_) => 0; }; 0",
+        "v = lend r.a 4 0; _ = ^ 0 { Zero => { _ = q; 0 }; S _ => 0; }; 0",
         "v = .inspect r.a 0 4 2 1 (.std.core.Bool.True); _ = q; 0",
     ] {
         let source = reader(&format!("{base} {body}"));
@@ -1341,42 +1337,42 @@ fn a_child_pins_its_field_through_aliases_and_moves() {
         );
     }
     let different = reader(&format!(
-        "{base} w = ^ 0 {{ Zero => lend r.a 0 1; S(_) => lend r.b 4 1; }}; _ = w; 0"
+        "{base} w = ^ 0 {{ Zero => lend r.a 0 1; S _ => lend r.b 4 1; }}; _ = w; 0"
     ));
     let err = c
         .check(different.as_bytes())
         .expect_err("different parent loans");
     assert!(err.message.contains("incompatible grants"), "{err}");
     for body in [
-        "_ = ^ 0 { Zero => lend r.a 0 1; S(_) => lend r.b 4 1; }; _ = q.r.a; t = lend xs 0 4; 0",
-        "_ = { ^ 0 { Zero => lend r.a 0 1; S(_) => lend r.b 4 1; } }; _ = q.r.b; t = lend xs 4 4; 0",
-        "_ = ^ 0 { Zero => ^ 0 { Zero => lend r.a 0 1; S(_) => lend r.b 4 1; }; S(_) => lend r.a 0 1; }; _ = q.r.a; 0",
+        "_ = ^ 0 { Zero => lend r.a 0 1; S _ => lend r.b 4 1; }; _ = q.r.a; t = lend xs 0 4; 0",
+        "_ = { ^ 0 { Zero => lend r.a 0 1; S _ => lend r.b 4 1; } }; _ = q.r.b; t = lend xs 4 4; 0",
+        "_ = ^ 0 { Zero => ^ 0 { Zero => lend r.a 0 1; S _ => lend r.b 4 1; }; S _ => lend r.a 0 1; }; _ = q.r.a; 0",
         "_ = { p = lend r.a 0 2; lend p 0 1 }; _ = q.r.a; 0",
-        "_ = ^ 0 { Zero => q.r.a; S(_) => lend r.a 0 1; }; _ = q.r.b; 0",
+        "_ = ^ 0 { Zero => q.r.a; S _ => lend r.a 0 1; }; _ = q.r.b; 0",
     ] {
         c.check(reader(&format!("{base} {body}")).as_bytes())
             .unwrap_or_else(|e| panic!("{body}: {e}"));
     }
     c.check(
-        reader("saved = .std.core.Option.Some Packet (lend xs 0 4); _ = ^ saved { Some(m) => lend m 0 1; None => lend xs 4 1; }; 0")
+        reader("saved = .std.core.Option.Some Packet (lend xs 0 4); _ = ^ saved { Some m => lend m 0 1; None => lend xs 4 1; }; 0")
             .as_bytes(),
     )
     .unwrap();
     for (body, reason) in [
         (
-            "_ = ^ 0 { Zero => lend r.a 0 1; S(_) => { v = lend r.b 4 1; _ = q.r.b; v }; }; 0",
+            "_ = ^ 0 { Zero => lend r.a 0 1; S _ => { v = lend r.b 4 1; _ = q.r.b; v }; }; 0",
             "parent",
         ),
         (
-            "v = lend r.a 0 1; _ = ^ 0 { Zero => q.r.a; S(_) => q.r.b; }; _ = v; 0",
+            "v = lend r.a 0 1; _ = ^ 0 { Zero => q.r.a; S _ => q.r.b; }; _ = v; 0",
             "parent",
         ),
         (
-            "_ = ^ 0 { Zero => q.r.a; S(_) => q.r.b; }; _ = q.r.a; 0",
+            "_ = ^ 0 { Zero => q.r.a; S _ => q.r.b; }; _ = q.r.a; 0",
             "moved",
         ),
         (
-            "_ = ^ 0 { Zero => q.r.a; S(_) => lend r.a 0 1; }; _ = q.r.a; 0",
+            "_ = ^ 0 { Zero => q.r.a; S _ => lend r.a 0 1; }; _ = q.r.a; 0",
             "moved",
         ),
     ] {

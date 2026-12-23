@@ -20,10 +20,10 @@ fn replay_nominal_construction_and_elimination_at_an_inferred_level() {
             "(&@ Box { value : A; }).Wrap",
         ),
         (format!("(r : {nominal}) -> A"), "r.value"),
-        (format!("(r : {nominal}) -> Nat"), "^ r { Wrap(_) => 0; }"),
+        (format!("(r : {nominal}) -> Nat"), "^ r { Wrap _ => 0; }"),
         (
             format!("(r : {nominal}) -> A"),
-            "^ r { Wrap(p) => p.value; }",
+            "^ r { Wrap p => p.value; }",
         ),
     ] {
         let ty = format!("{args} {rest}");
@@ -32,7 +32,7 @@ fn replay_nominal_construction_and_elimination_at_an_inferred_level() {
     let ty = r"\ (r : &@ Packet { n : Nat; T : $ { n }; item : T; }) -> Nat";
     check(&format!("{ty} = r.n"), ty);
     let generic = r"\ (n : Nat) (A : $ { n }) (x : A) (r : &@ Toggle { a : Nat; }) -> A";
-    let proof = check(&format!("{generic} = ^ r {{ Wrap(_) => x; }}"), generic);
+    let proof = check(&format!("{generic} = ^ r {{ Wrap _ => x; }}"), generic);
     // Only the match needs v4. The receiver has a closed declaration.
     let mut downgraded = decode(&proof).unwrap();
     *edit(&mut downgraded, &[1]) = Uint(3);
@@ -213,7 +213,7 @@ fn an_open_gcd_exports_the_ordinary_recursor() {
     check("gcd 15", "Nat -> Nat");
     for (expr, ty) in [("p", "Int"), ("q", "Nat"), ("Rat.Make p q h", "Rat")] {
         check(
-            &format!(r"\ (r : Rat) -> {ty} = ^ r {{ Make(p, q, h) => {expr}; }}"),
+            &format!(r"\ (r : Rat) -> {ty} = ^ r {{ Make p q h => {expr}; }}"),
             &format!("Rat -> {ty}"),
         );
     }
@@ -222,12 +222,12 @@ fn an_open_gcd_exports_the_ordinary_recursor() {
 #[test]
 fn the_constructor_still_requires_a_positive_reduced_denominator() {
     let claim = r"Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
-mag = \ (i : Int) -> Nat = ^ i { Nonnegative(n) => n; NegativeStep(n) => Nat.S n; };
+mag = \ (i : Int) -> Nat = ^ i { Nonnegative n => n; NegativeStep n => Nat.S n; };
 one = \ (n : Nat) -> Bool = ^ n {
-    Zero => Bool.False; S(k) => ^ k { Zero => Bool.True; S(_) => Bool.False; };
+    Zero => Bool.False; S k => ^ k { Zero => Bool.True; S _ => Bool.False; };
 };
 valid = \ (p : Int) (q : Nat) -> Bool = ^ q {
-    Zero => Bool.False; S(_) => one (gcd (mag p) q);
+    Zero => Bool.False; S _ => one (gcd (mag p) q);
 };
 \ (p : Int) (q : Nat) -> Eq Bool (valid p q) Bool.True -> Rat";
     let mut package = decode(&check("Rat.Make", claim)).unwrap();
@@ -276,7 +276,7 @@ fn checked_dependencies_keep_their_public_domains() {
             r"\ (n : Nat) -> Holds (validScalar n) -> Scalar",
         ),
         (
-            r"\ (s : Scalar) -> Nat = ^ s { Make(n,h) => n; }",
+            r"\ (s : Scalar) -> Nat = ^ s { Make n h => n; }",
             "Scalar -> Nat",
         ),
         (
@@ -308,7 +308,7 @@ fn checked_dependencies_keep_their_public_domains() {
 
 #[test]
 fn match_parameters_and_indices_remain_explicit() {
-    let list = r"\ (xs : List Nat) -> Nat = ^ xs { Nil => 0; Cons(x, _) => x; }";
+    let list = r"\ (xs : List Nat) -> Nat = ^ xs { Nil => 0; Cons x _ => x; }";
     let mut p = decode(&check(list, "List Nat -> Nat")).unwrap();
     let arm = edit(&mut p, &[7, 2]);
     assert_eq!(super::list(edit(arm, &[3])).unwrap().len(), 1);
@@ -321,7 +321,7 @@ fn match_parameters_and_indices_remain_explicit() {
         "family parameters",
     );
 
-    let fin = r"\ (n : Nat) (i : Fin n) -> Nat = ^ i { First(_) => 0; Next(_, _) => 1; }";
+    let fin = r"\ (n : Nat) (i : Fin n) -> Nat = ^ i { First _ => 0; Next _ _ => 1; }";
     let ty = r"\ (n : Nat) -> Fin n -> Nat";
     let mut p = decode(&check(fin, ty)).unwrap();
     let arm = edit(&mut p, &[7, 2, 2]);
@@ -340,7 +340,7 @@ fn match_parameters_and_indices_remain_explicit() {
 fn a_vector_match_has_an_element_parameter_and_a_length_index() {
     let count = r"\ (n : Nat) (v : Vec Nat n) -> Nat = ^ v {
         Nil => 0;
-        Cons(k, _, _) => Nat.S k;
+        Cons k _ _ => Nat.S k;
     }";
     let ty = r"\ (n : Nat) -> Vec Nat n -> Nat";
     let mut p = decode(&check(count, ty)).unwrap();
@@ -527,7 +527,7 @@ fn index_results_preserve_their_tag_and_both_parameter_types() {
     check("Result", "$ { 0 } -> $ { 0 } -> $ { 0 }");
     check("Result.Ok Nat Bool 42", "Result Nat Bool");
     check("Result.Err Nat Bool Bool.False", "Result Nat Bool");
-    let read = r"\ (r : Result Nat BoundsError) -> Nat = ^ r { Ok(x) => x; Err(_) => 0; }";
+    let read = r"\ (r : Result Nat BoundsError) -> Nat = ^ r { Ok x => x; Err _ => 0; }";
     let ty = "Result Nat BoundsError -> Nat";
     let mut p = decode(&check(read, ty)).unwrap();
     let arm = edit(&mut p, &[7, 2]);
@@ -614,9 +614,9 @@ fn a_saved_reader_exports_the_ordinary_match() {
         at = \ (n : Nat) (v : Vec Nat n) -> Fin n -> Nat =
             ^ v : (\ (j : Nat) (_ : Vec Nat j) -> $ { 0 } = Fin j -> Nat) {
                 Nil => \ (i : Fin 0) -> Nat = ^ i {};
-                Cons(k, x, tail) => \ (i : Fin (Nat.S k)) -> Nat = ^ i {
-                    First(_) => x;
-                    Next(_, prev) => at k tail prev;
+                Cons k x tail => \ (i : Fin (Nat.S k)) -> Nat = ^ i {
+                    First _ => x;
+                    Next _ prev => at k tail prev;
                 };
             };";
     let ordinary = reader(&format!("{at} at 2 xs"));
@@ -654,7 +654,7 @@ fn a_checked_lookup_keeps_its_signature_and_its_body() {
     let first = r"\ (A : $ { 0 }) (n : Nat) (xs : Vec A n) -> Fin n -> A =
         ^ xs : (\ (j : Nat) (_ : Vec A j) -> $ { 0 } = Fin j -> A) {
             Nil => \ (i : Fin 0) -> A = ^ i {};
-            Cons(k, x, _) => \ (_ : Fin (Nat.S k)) -> A = x;
+            Cons k x _ => \ (_ : Fin (Nat.S k)) -> A = x;
         }";
     let mut c = Compiler::new();
     for (name, body) in [("read", "lookup"), ("first", first)] {
@@ -718,7 +718,7 @@ fn a_function_with_the_same_index_signature_keeps_its_own_body() {
         ^ n : (\ (j : Nat) -> $ { 0 } = Nat -> Result (Fin j) BoundsError) {
         Zero => \ (_ : Nat) -> Result (Fin 0) BoundsError =
             Result.Err (Fin 0) BoundsError BoundsError.OutOfBounds;
-        S(k) => \ (_ : Nat) -> Result (Fin (Nat.S k)) BoundsError =
+        S k => \ (_ : Nat) -> Result (Fin (Nat.S k)) BoundsError =
             Result.Ok (Fin (Nat.S k)) BoundsError (Fin.First k);
     }";
     let ty = r"\ (n : Nat) -> Nat -> Result (Fin n) BoundsError";

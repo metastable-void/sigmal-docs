@@ -66,7 +66,7 @@ fn list_and_option_brands_cross_units_but_a_copy_is_fresh() {
         xs : List Nat = list.fromVec Nat _ (.pair);
         first : .wire.Option Nat = list.head Nat xs;
         second = lookup Nat 2 (.pair) (Fin.Next 1 (Fin.First 0));
-        ^ first { None => 0; Some(_) => second; }";
+        ^ first { None => 0; Some _ => second; }";
     assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(2));
     for bad in [
         src.replace("xs : List", "xs : .copy.List"),
@@ -123,12 +123,12 @@ fn a_long_list_reuses_the_length_inferred_from_the_vector() {
     let source = r"&{ Nat; List; list; } = .std.core;
 fill = \ (k : Nat) -> List Nat = ^ k {
     Zero => List.Nil Nat;
-    S(j) => List.Cons Nat j (fill j);
+    S j => List.Cons Nat j (fill j);
 };
 xs = fill 1024;
 v = list.toVec Nat xs;
 ys = list.fromVec Nat _ v;
-^ list.head Nat ys { None => 0; Some(k) => Nat.S k; }";
+^ list.head Nat ys { None => 0; Some k => Nat.S k; }";
     let mut c = Compiler::new();
     for n in [0, 1, 128, 4096] {
         let src = source.replace("1024", &n.to_string());
@@ -156,7 +156,7 @@ P = \ (_ : Sym) -> $ { 0 } = Nat;
 Row = &{ key : Sym; value : Nat; };
 count = TextSym "count";
 xs = List.Cons Row (&{ key = count; value = 17; }) (List.Nil Row);
-^ .find P miss count xs { None => 42; Some(v) => v; }"#;
+^ .find P miss count xs { None => 42; Some v => v; }"#;
     assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(42));
     reject(&c, &src.replace("value = 17", "value = count"));
     reject(
@@ -205,13 +205,13 @@ S = Nat.S;
 slot = \ (n : Nat) (xs : Vec Nat n) -> Fin (S n) =
     ^ xs : (\ (k : Nat) (_ : Vec Nat k) -> $ { 0 } = Fin (S k)) {
     Nil => Fin.First 0;
-    Cons(k, _, _) => Fin.Next (S k) (Fin.First k);
+    Cons k _ _ => Fin.Next (S k) (Fin.First k);
 };
 At = \ (n : Nat) (i : Fin (S n)) -> $ { 0 } = #{ Token; };
 inspect = \ (n : Nat) (i : Fin (S n)) (_ : At n i) -> Fin (S n) = i;
 read = \ (n : Nat) (xs : Vec Nat n) -> Fin (S n) =
     inspect n _ (At.Token n (slot n xs));
-^ read 1 (Vec.Cons Nat 0 7 (Vec.Nil Nat)) { First(_) => 0; Next(_, _) => 42; }";
+^ read 1 (Vec.Cons Nat 0 7 (Vec.Nil Nat)) { First _ => 0; Next _ _ => 42; }";
     assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(42));
     reject(&c, &src.replace("slot n xs", "slot 0 (Vec.Nil Nat)"));
 }

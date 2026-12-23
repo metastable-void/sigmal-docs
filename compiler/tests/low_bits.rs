@@ -103,11 +103,11 @@ fn a_wide_position_exposes_one_constructor_and_rebuilds_exactly() {
         m = pow2 257;
         i = lowBits 257 (Positive.Succ 256) (Int.NegativeStep 0);
         rebuild = \ (n : Nat) (p : Fin n) -> Fin n = ^ p : (\ (k : Nat) (_ : Fin k) -> $ {{ 0 }} = Fin k) {{
-            First(j) => Fin.First j;
-            Next(j, q) => Fin.Next j q;
+            First j => Fin.First j;
+            Next j q => Fin.Next j q;
         }};
         law : Eq (Fin m) (rebuild m i) i = Eq.Refl _ i;
-        tail = ^ i {{ First(_) => 0; Next(j, q) => value j q; }};
+        tail = ^ i {{ First _ => 0; Next j q => value j q; }};
         Nat.S (Nat.S tail)"
     );
     let result = Compiler::new().check(src.as_bytes()).unwrap();
@@ -141,8 +141,8 @@ fn a_fixed_increment_can_read_a_wide_position_without_the_profile_reader() {
         let src = format!(
             r"{PRE}
             custom = \ (n : Nat) (i : Fin n) -> Nat = ^ i {{
-                First(k) => {base};
-                Next(j, p) => {step};
+                First k => {base};
+                Next j p => {step};
             }};
             custom ({bound}) ({pos})"
         );
@@ -271,15 +271,15 @@ fn another_brand_or_a_different_step_keeps_ordinary_recursion() {
         }};
         copy = \ (n : Nat) -> Other (Nat.S n) = ^ n {{
             Zero => Other.First 0;
-            S(k) => Other.Next (Nat.S k) (copy k);
+            S k => Other.Next (Nat.S k) (copy k);
         }};
         two = Other.Next 2 (Other.Next 1 (Other.First 0));
         law : Eq (Other 3) (copy 2) two = Eq.Refl _ two;
         reset = \ (n : Nat) -> Fin (Nat.S n) = ^ n {{
             Zero => Fin.First 0;
-            S(k) => Fin.Next (Nat.S k) (^ reset k {{
-                First(_) => Fin.First k;
-                Next(_, _) => Fin.First k;
+            S k => Fin.Next (Nat.S k) (^ reset k {{
+                First _ => Fin.First k;
+                Next _ _ => Fin.First k;
             }});
         }};
         value 42 (reset 41)"
@@ -301,13 +301,13 @@ fn enormous_widths_report_a_limit() {
 fn the_mask_fold_requires_both_zero_bases_and_the_previous_answer() {
     let c = Compiler::new();
     let fold = r"&{ Nat; } = .std.core; S = Nat.S;
-        twice = \ (n : Nat) -> Nat = ^ n { Zero => 0; S(i) => S (S (twice i)); };
-        mask = \ (k : Nat) -> Nat = ^ k { Zero => 0; S(j) => S (twice (mask j)); };
+        twice = \ (n : Nat) -> Nat = ^ n { Zero => 0; S i => S (S (twice i)); };
+        mask = \ (k : Nat) -> Nat = ^ k { Zero => 0; S j => S (twice (mask j)); };
         mask 4";
     for (from, to, expected) in [
         ("mask 4", "mask 4", 15),
-        ("0; S(j)", "1; S(j)", 31),
-        ("0; S(i)", "1; S(i)", 30),
+        ("0; S j", "1; S j", 31),
+        ("0; S i", "1; S i", 30),
         ("S (twice (mask j))", "S (S (twice (mask j)))", 30),
         ("twice (mask j)", "twice j", 7),
         ("S (S (twice i))", "S (twice i)", 4),

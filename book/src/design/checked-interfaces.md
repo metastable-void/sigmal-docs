@@ -20,7 +20,7 @@ Suppose the resolver supplies this unit as `.boxes`. A consumer can use the retu
 Small = .boxes Nat;
 Flag = .boxes Bool;
 box : Small = Small.Wrap 7;
-^ box { Wrap(n) => n; }
+^ box { Wrap n => n; }
 ```
 
 The result is `7 : Nat`. Both calls to `.boxes` reach the same anonymous brand site. The constructor in `Small` takes a `Nat`; the one in `Flag` takes a `Bool`. Checking `b : Flag = box;` therefore fails. Calling `.boxes Nat` again yields the same type as `Small`.
@@ -578,7 +578,7 @@ The fixture rejects nine malformed encodings, including a two-byte spelling of 2
 
 The [scope tests](../examples/proof-package.rs) use slot zero in three contexts. In a record type’s second field it names the first field. In a record value’s second entry it needs an enclosing binder, which a surrounding `let` can supply. In the `Next` branch of an elimination over `Unary`, two lambdas bind the child and the recursive result. Slot one then names the child. A bare slot zero at the root of the branch has no binder in this closed example.
 
-In the [predecessor proof](running-compiler.md#checking-predecessor-without-a-recursive-call), the source checker keeps only the field binder for `Next(k) => k`. When writing the package or comparing this arm with a full branch, the compiler restores the [hypothesis binders](core/kernel-inductives.md#generating-the-branch-hypotheses) after all the fields and before any arguments of the returned function. The reader checks the complete branch type even when the body ignores a hypothesis. The [Agda test](../examples/EliminationReplay.agda) rejects the abbreviated branch. With both arguments present, it proves that two beta steps return the child without inspecting the recursive answer.
+In the [predecessor proof](running-compiler.md#checking-predecessor-without-a-recursive-call), the source checker keeps only the field binder for `Next k => k`. When writing the package or comparing this arm with a full branch, the compiler restores the [hypothesis binders](core/kernel-inductives.md#generating-the-branch-hypotheses) after all the fields and before any arguments of the returned function. The reader checks the complete branch type even when the body ignores a hypothesis. The [Agda test](../examples/EliminationReplay.agda) rejects the abbreviated branch. With both arguments present, it proves that two beta steps return the child without inspecting the recursive answer.
 
 ### Referring to a standard family
 

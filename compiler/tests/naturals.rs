@@ -20,7 +20,7 @@ fn standard_constructors_and_literals_are_interchangeable() {
         r"{NAT}
         Alias = Nat;
         succ = Alias.S;
-        pred = \ (n : Nat) -> Nat = ^ n {{ Zero => Nat.Zero; S(p) => p; }};
+        pred = \ (n : Nat) -> Nat = ^ n {{ Zero => Nat.Zero; S p => p; }};
         Eq = \ (x : Nat) (y : Nat) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};
         atZero : Eq 0 Alias.Zero = Eq.Refl Nat.Zero;
         atTwo : Eq (succ (succ Nat.Zero)) 2 = Eq.Refl 2;
@@ -32,8 +32,8 @@ fn standard_constructors_and_literals_are_interchangeable() {
         ("succ 41", 42),
         ("pred (succ 42)", 42),
         ("pred 43", 42),
-        ("^ 43 { S(k) => k; Zero => 7; }", 42),
-        ("^ Nat.Zero { S(k) => k; Zero => 7; }", 7),
+        ("^ 43 { S k => k; Zero => 7; }", 42),
+        ("^ Nat.Zero { S k => k; Zero => 7; }", 7),
     ] {
         assert_eq!(check(&format!("{src} {expr}")).as_nat(), Some(expected));
     }
@@ -46,9 +46,9 @@ fn constructors_check_both_arms_and_preserve_the_standard_brand() {
     for source in [
         "Copy = #{ S(prev : Copy); Zero; }; x : Nat = Copy.Zero; x",
         "Copy = #{ S(prev : Copy); Zero; }; x : Copy = 0; x",
-        "^ 0 { Zero => 7; S(n) => Bool.False; }",
+        "^ 0 { Zero => 7; S n => Bool.False; }",
         "^ 0 { S => 7; Zero => 7; }",
-        "^ 1 { S(k) => k; }",
+        "^ 1 { S k => k; }",
         "Nat.S Bool.True",
         "Nat.Zero 7",
     ] {
@@ -62,7 +62,7 @@ fn constructors_check_both_arms_and_preserve_the_standard_brand() {
 #[test]
 fn a_match_sees_one_constructor_across_the_inline_boundary() {
     let max = u128::MAX;
-    let src = format!("^ {max} {{ S(k) => k; Zero => 0; }}");
+    let src = format!("^ {max} {{ S k => k; Zero => 0; }}");
     assert_eq!(check(&src).as_nat(), Some(max - 1));
     let large = format!("{NAT} Nat.S {max}");
     let above = check(&large);
@@ -71,11 +71,11 @@ fn a_match_sees_one_constructor_across_the_inline_boundary() {
         above.nat_le_bytes().unwrap(),
         [vec![0; 16], vec![1]].concat()
     );
-    let back = format!("^ ({{ {large} }}) {{ Zero => 0; S(k) => k; }}");
+    let back = format!("^ ({{ {large} }}) {{ Zero => 0; S k => k; }}");
     assert_eq!(check(&back).as_nat(), Some(max));
     let skip = format!(
         r"{NAT}
-        f = \ (n : Nat) -> Nat = ^ n {{ S(k) => k; Zero => Nat.S n; }};
+        f = \ (n : Nat) -> Nat = ^ n {{ S k => k; Zero => Nat.S n; }};
         f {max}"
     );
     assert_eq!(check(&skip).as_nat(), Some(max - 1));
@@ -84,10 +84,10 @@ fn a_match_sees_one_constructor_across_the_inline_boundary() {
 #[test]
 fn a_later_field_can_skip_an_expensive_step_in_an_earlier_field() {
     let read = r"&{ Nat; Bool; } = .std.core.prelude;
-        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S(k) => advance k (Nat.S m); };
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S k => advance k (Nat.S m); };
         Pair = #{ Mk(n : Nat)(b : Bool); };
         read = \ (p : Pair) -> Nat = ^ p {
-            Mk(n, b) => ^ b { True => 0; False => advance n 1; };
+            Mk n b => ^ b { True => 0; False => advance n 1; };
         };";
     let max = u128::MAX;
     let src = format!("{read} read (Pair.Mk {max} Bool.True)");
@@ -99,10 +99,10 @@ fn a_later_field_can_skip_an_expensive_step_in_an_earlier_field() {
     );
     let immediate = format!(
         r"&{{ Nat; Bool; }} = .std.core.prelude;
-        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {{ Zero => m; S(k) => advance k (Nat.S m); }};
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {{ Zero => m; S k => advance k (Nat.S m); }};
         Pair = #{{ Mk(n : Nat)(b : Bool); }};
         ^ Pair.Mk {max} Bool.True {{
-            Mk(n, b) => ^ b {{ True => 0; False => advance n 1; }};
+            Mk n b => ^ b {{ True => 0; False => advance n 1; }};
         }}"
     );
     assert_eq!(check(&immediate).as_nat(), Some(0));
@@ -216,11 +216,11 @@ fn comparing_or_emitting_an_open_choice_needs_both_delayed_values() {
 #[test]
 fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     let wrapped = r"&{ Nat; Bool; } = .std.core.prelude;
-        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S(k) => advance k (Nat.S m); };
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S k => advance k (Nat.S m); };
         Wrap = #{ W(b : Bool); };
         Row = #{ Mk(n : Nat)(w : Wrap)(base : Nat); };
         read = \ (row : Row) -> Nat = ^ row {
-            Mk(n, w, base) => ^ w { W(b) => ^ b { True => base; False => advance n 1; }; };
+            Mk n w base => ^ w { W b => ^ b { True => base; False => advance n 1; }; };
         };";
     let src = format!(
         "{wrapped} read (Row.Mk {} (Wrap.W Bool.True) 42)",
@@ -230,11 +230,11 @@ fn nested_constructor_fields_and_induction_hypotheses_select_the_live_arm() {
     error(&src.replace("Bool.True", "Bool.False"), ErrorKind::Limit);
 
     let tree = r"Nat = .std.core.Nat;
-        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S(k) => advance k (Nat.S m); };
+        advance = \ (n : Nat) (m : Nat) -> Nat = ^ n { Zero => m; S k => advance k (Nat.S m); };
         Tree = #{ Leaf; Node(n : Nat)(child : Tree); };
         fold = \ (t : Tree) -> Nat = ^ t {
             Leaf => 0;
-            Node(n, child) => ^ fold child { Zero => 0; S(_) => advance n 1; };
+            Node n child => ^ fold child { Zero => 0; S _ => advance n 1; };
         };";
     let src = format!("{tree} fold (Tree.Node {} Tree.Leaf)", u128::MAX);
     assert_eq!(check(&src).as_nat(), Some(0));
@@ -264,8 +264,8 @@ fn a_successor_in_a_level_uses_the_same_constructor() {
 #[test]
 fn the_natural_motive_can_distinguish_zero_and_successor() {
     let src = r"&{ Nat; Bool; } = .std.core.prelude;
-        P = \ (n : Nat) -> $ { 0 } = ^ n { Zero => Bool; S(_) => Nat; };
-        pick = \ (n : Nat) -> P n = ^ n : P { S(k) => k; Zero => Bool.True; };
+        P = \ (n : Nat) -> $ { 0 } = ^ n { Zero => Bool; S _ => Nat; };
+        pick = \ (n : Nat) -> P n = ^ n : P { S k => k; Zero => Bool.True; };
         ^ pick 0 { True => pick 43; False => 0; }";
     assert_eq!(check(src).as_nat(), Some(42));
     error(
@@ -309,7 +309,7 @@ fn book_telescope_and_vector_indices() {
         .check(format!("{pre} {proofs}").as_bytes())
         .unwrap();
     let value = r"xs : Vec Nat 1 = Vec.Cons Nat 0 42 (Vec.Nil Nat);
-        ^ xs { Cons(_, x, _) => x; Nil => 0; }";
+        ^ xs { Cons _ x _ => x; Nil => 0; }";
     assert_eq!(
         compiler
             .check(format!("{pre} {value}").as_bytes())
@@ -330,7 +330,7 @@ fn book_telescope_and_vector_indices() {
 const ADVANCE: &str = r"N = .std.core.Nat;
 add = \ (n : N) (i : N) -> N = ^ i {
     Zero => n;
-    S(k) => N.S (add n k);
+    S k => N.S (add n k);
 };
 Eq = \ (x : N) (y : N) -> $ { 0 } = #{ Refl : Eq x x; };
 offset = \ (n : N) -> N = add n 256;
@@ -369,10 +369,10 @@ fn fixed_increments_agree_with_a_changing_accumulator() {
             r"N = .std.core.Nat;
             inc = \ (x : N) -> N = {inc};
             fast = \ (base : N) (n : N) -> N = ^ n {{
-                Zero => base; S(k) => inc (fast base k);
+                Zero => base; S k => inc (fast base k);
             }};
             slow = \ (n : N) (base : N) -> N = ^ n {{
-                Zero => base; S(k) => slow k (inc base);
+                Zero => base; S k => slow k (inc base);
             }};
             Eq = \ (x : N) (y : N) -> $ {{ 0 }} = #{{ Refl : Eq x x; }};"
         );
@@ -412,7 +412,7 @@ fn an_open_chain_of_successors_can_be_applied_and_compared() {
     let twice = format!(
         r"{ADVANCE}
         twice = \ (x : N) -> N = offset (offset x);
-        ^ (twice 0) {{ Zero => 0; S(k) => k; }}"
+        ^ (twice 0) {{ Zero => 0; S k => k; }}"
     );
     assert_eq!(check(&twice).as_nat(), Some(511));
     let functions = format!(
@@ -464,7 +464,7 @@ fn every_radix_preserves_all_bits_of_a_closed_natural() {
         assert_eq!(n.as_nat(), None);
         assert_eq!(n.nat_le_bytes().unwrap(), [vec![0; 16], vec![1]].concat());
         assert_eq!(
-            check(&format!("^ {digits} {{ Zero => 1; S(p) => p; }}")).as_nat(),
+            check(&format!("^ {digits} {{ Zero => 1; S p => p; }}")).as_nat(),
             Some(u128::MAX)
         );
     }
@@ -498,9 +498,9 @@ fn large_levels_still_compare_exactly_and_recursion_stays_bounded() {
     let next = infer.replace(&u128::MAX.to_string(), big);
     assert_eq!(check(&next).nat_le_bytes(), check(big).nat_le_bytes());
     let fold = format!(
-        r"{NAT} count = \ (n : Nat) -> Nat = ^ n {{ Zero => 0; S(k) => Nat.S (count k); }}; count {big}"
+        r"{NAT} count = \ (n : Nat) -> Nat = ^ n {{ Zero => 0; S k => Nat.S (count k); }}; count {big}"
     );
     assert_eq!(check(&fold).nat_le_bytes(), check(big).nat_le_bytes());
-    let expensive = fold.replace("Nat.S (count k)", "^ count k { Zero => 1; S(_) => 0; }");
+    let expensive = fold.replace("Nat.S (count k)", "^ count k { Zero => 1; S _ => 0; }");
     error(&expensive, ErrorKind::Limit);
 }

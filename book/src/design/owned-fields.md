@@ -19,7 +19,7 @@ Apply the same check to nested projections after keys resolve. Moving `p.inner.l
 
 A [fallible call](running-compiler.md#recovering-a-field-after-failure) can take `p.inner.left` and leave it with the caller on failure. Until the caller matches the result, that field counts as moved. The failure arm restores the field at the original binding and resolved sequence of keys. The caller can use `p.inner` as a whole again if all its fields are available. The same check applies to `p` and each enclosing record. A move from another field still stands.
 
-The same rules apply when a [nominal record is destructured](core/syntax.md#destructuring-nominal-values). In `^ p { Wrap(r) => r.left; }`, moving `r.left` needs the same grant as moving `p.left`. If cleanup needs the intact pair, the arm needs a checked split. Returning `r` whole also has to transfer the whole-record obligation to a result whose contract carries it. Matching the public constructor or spelling out its core family grants no new authority. In the [compiler example](running-compiler.md#destructuring-an-owned-pair), `Wrap(row) = p;` makes `row.left` another way to reach `p.left`. Even after `p.left` moves, `Wrap(row) = p;` still gives access to `row.right`. The alias alone restores neither `row.left` nor the whole `row`. A selective binding such as `&{ left; } = p;` moves the handle into `left` immediately.
+The same rules apply when a [nominal record is destructured](core/syntax.md#destructuring-nominal-values). In `^ p { Wrap r => r.left; }`, moving `r.left` needs the same grant as moving `p.left`. If cleanup needs the intact pair, the arm needs a checked split. Returning `r` whole also has to transfer the whole-record obligation to a result whose contract carries it. Matching the public constructor or spelling out its core family grants no new authority. In the [compiler example](running-compiler.md#destructuring-an-owned-pair), `Wrap row = p;` makes `row.left` another way to reach `p.left`. Even after `p.left` moves, `Wrap row = p;` still gives access to `row.right`. The alias alone restores neither `row.left` nor the whole `row`. A selective binding such as `&{ left; } = p;` moves the handle into `left` immediately.
 
 A record can have a cleanup operation that expects both handles, or an invariant that a caller could break by moving one alone. Its published safe contract must identify that whole-record obligation. A consuming projection or wildcard expansion cannot bypass it. To offer a split, provide a checked operation that takes the intact owner, discharges or transfers its obligations, and returns the resulting owners with their own contracts. The consumer needs no knowledge of the record's storage layout. [Borrowed ranges](region-borrows.md#shared-and-mutable-byte-ranges)
 
@@ -121,8 +121,8 @@ The same accounting applies inside a constructor arm. For example, let an owned 
 
 ```sigmal
 ^ batch {
-    One(h) => h;
-    Two(h, _spare) => h;
+    One h => h;
+    Two h _spare => h;
 }
 ```
 

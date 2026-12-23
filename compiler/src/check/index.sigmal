@@ -13,8 +13,8 @@ Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
 hit = \ (n : Nat) (i : Fin n) -> Index n = Result.Ok (Fin n) BoundsError i;
 miss = \ (n : Nat) -> Index n = Result.Err (Fin n) BoundsError BoundsError.OutOfBounds;
 advance = \ (n : Nat) (r : Index n) -> Index (S n) = ^ r {
-    Ok(i) => hit (S n) (Fin.Next n i);
-    Err(e) => Result.Err (Fin (S n)) BoundsError e;
+    Ok i => hit (S n) (Fin.Next n i);
+    Err e => Result.Err (Fin (S n)) BoundsError e;
 };
 Eq = \ (n : Nat) (x : Index n) (y : Index n) -> $ { 0 } = #{ Refl : Eq n x x; };
 empty = \ (j : Nat) -> Eq 0 (checkIndex 0 j) (miss 0) = Eq.Refl 0 (miss 0);

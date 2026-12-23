@@ -66,7 +66,7 @@ At the start of a token, `-` immediately followed by a digit forms a one-charact
 The first profile's ASCII ordinary-symbol characters are shown below. A space in this display separates characters.
 
 ```text
-! # $ % & ' * + - / < = > ? @ [ ] ^ | ~
+! # $ % & ' * + , - / < = > ? @ [ ] ^ | ~
 ```
 
 Also admit scalars in the Unicode 17.0.0 general categories `Sm`, `Sc`, `Sk`, and `So`. Identifier characters and delimiters retain priority. A scalar in `XID_Continue` remains subject to the alphanumeric rule, and quote, punctuation, comment, and grouping delimiters keep their specified roles. For example, `≤`, `⊕`, and `→` are ordinary identifiers, and `⊕≤` is one ordinary run. The single scalar `→` is distinct from the ASCII function arrow. At the start of an operand, a standalone `&`, `#`, `$`, or `@` followed by a brace introduces its specified brace form. [Unicode general categories](https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt)
@@ -79,7 +79,7 @@ Three of the 8,617 Unicode 17 symbol characters cannot start or extend a symboli
 | U+212E `℮` | `So` | `+℮b` gives `+` and `℮b`. Both `℮` and `℘` can start or continue an alphanumeric name. |
 | U+0060 (backtick) | `Sk` | In `` +`->` `` the `+` ends before the opening backtick. The [quoted name](#quoted-identifiers) is a second token. |
 
-An implementation can check its tables by counting the scalars that can occur in a symbolic run. The 20 ASCII characters above and 8,606 non-ASCII characters give 8,626 in total.
+An implementation can check its tables by counting the scalars that can occur in a symbolic run. The 21 ASCII characters above and 8,606 non-ASCII characters give 8,627 in total.
 
 U+FE0F (variation selector-16) is an `XID_Continue` character. It can continue a name such as `x`, but it cannot start a token after the symbolic name U+2665 (`♥`). To name the two-scalar sequence U+2665 U+FE0F, quote the whole name.
 
@@ -103,6 +103,8 @@ At the start of an operand, the exact unquoted `^` starts a match. In a binding 
 | `^: T = v;` | caret, annotation colon, name `T`, binding `=`, name `v`, semicolon |
 
 The ordinary characters also include `%`, `&`, `*`, and `/`. For `&`, the following brace in a record or binding pattern has its existing grammatical role. Thus writing `x=&{ a=1; }` produces the name `=&`. A definition whose initializer is a record needs a token boundary after `=`, as in `x= &{ a=1; }`. The same rule applies to `D = #{ C; };`. Joining the `=` and `#` produces the single name `=#`. That name is available as a constructor key, as in `Op = #{ =#; }; Op.=#`.
+
+Comma has no separator role in Sigmal source. It is an ordinary symbol character: `,`, `,,`, and `+,` are distinct names. The lexer reads `a,b`, `a ,b`, and `(a,b)` as the same names with the group delimiters retained in the last form. If `,` is bound to a function, `(a,b)` can be an application; it is never a pair or a list of arguments. Semicolons separate items in brace groups.
 
 At the start of an operand the parser reserves the exact runs `&@` and `#@` for nominal types. After a dot, either run names a projected field. In `&@ @{} {}`, whitespace separates the record marker from the explicit fresh identity. Joining those runs as `&@@` gives one ordinary identifier. The compact spelling `&@{} {}` ends the marker with a brace, so the lexer can recognize it directly. [Nominal markers in operand and key positions](syntax.md#nominal-markers-in-operand-and-key-positions)
 

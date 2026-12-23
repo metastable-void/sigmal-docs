@@ -5,11 +5,11 @@ Step = \ (input : N) (output : N) -> $ { 0 } = #{
 };
 pred = \ (n : N) -> N = ^ n {
     Zero => N.Zero;
-    Next(k) => k;
+    Next k => k;
 };
 Law = \ (n : N) -> $ { 0 } = Step n (pred n);
 correct = \ (n : N) -> Law n = ^ n : Law {
     Zero => Step.AtZero;
-    Next(k) => Step.Back k;
+    Next k => Step.Back k;
 };
 correct

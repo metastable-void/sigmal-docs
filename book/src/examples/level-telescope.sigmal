@@ -5,7 +5,7 @@ Tele = \ (u : Nat) (len : Nat) -> $ { S u } = #{
     More : \ (k : Nat) (A : $ { u }) (rest : Tele u k) -> Tele u (S k);
 };
 firstOr = \ (u : Nat) (k : Nat) (fallback : $ { u }) (xs : Tele u k) -> $ { u } =
-    ^ xs { End => fallback; More(_, A, _) => A; };
+    ^ xs { End => fallback; More _ A _ => A; };
 &{ small = Tele.More 0 0 Nat (Tele.End 0);
    large = Tele.More 1 0 ($ { 0 }) (Tele.End 1);
    firstOr = firstOr; }

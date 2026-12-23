@@ -9,9 +9,9 @@
     };
     ^ replay input {
         None => 42;
-        Some(s) => ^ list.head U8 (list.fromVec U8 _ (bytes.toVec (encode s))) {
+        Some s => ^ list.head U8 (list.fromVec U8 _ (bytes.toVec (encode s))) {
             None => 0;
-            Some(x) => widen x;
+            Some x => widen x;
         };
     }
 }

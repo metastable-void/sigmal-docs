@@ -3,6 +3,6 @@ convert = .std.low.convert;
 
 :: Preserve every byte and reserve two status codes outside the byte range.
 \ (x : I64) -> U16 = ^ convert.i64.u8 x {
-    Ok(b) => convert.u8.u16 b;
-    Err(e) => ^ e { Below => 256; Above => 257; };
+    Ok b => convert.u8.u16 b;
+    Err e => ^ e { Below => 256; Above => 257; };
 }

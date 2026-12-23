@@ -2,12 +2,12 @@
 Index = \ (n : Nat) -> $ { 0 } = Result (Fin n) BoundsError;
 Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
 rank = \ (n : Nat) (i : Fin n) -> Nat = ^ i {
-    First(_) => 0;
-    Next(k, p) => Nat.S (rank k p);
+    First _ => 0;
+    Next k p => Nat.S (rank k p);
 };
 add = \ (extra : Nat) (n : Nat) -> Nat = ^ n {
     Zero => extra;
-    S(k) => Nat.S (add extra k);
+    S k => Nat.S (add extra k);
 };
 &{
     inBounds : \ (n : Nat) (i : Fin n) ->

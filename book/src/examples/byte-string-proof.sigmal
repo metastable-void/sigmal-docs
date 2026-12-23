@@ -9,8 +9,8 @@ zero = List.Cons Octet (Fin.First 255) (List.Nil Octet);
 zeroByte : Eq ByteString (pack zero) b"\0" = Eq.Refl ByteString b"\0";
 
 low = \ (n : Nat) (i : Fin n) -> U8 = ^ i {
-    First(_) => 0;
-    Next(k, j) => wrapAdd8 (low k j) 1;
+    First _ => 0;
+    Next k j => wrapAdd8 (low k j) 1;
 };
 prepend = \ (x : Octet) (xs : List Octet) ->
     Eq (Vec U8 (Nat.S (bytes.length (pack xs))))

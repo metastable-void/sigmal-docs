@@ -54,6 +54,7 @@ pub(crate) enum Form {
     Number(String),
     Sort(Rc<Expr>),
     Apply(Rc<Expr>, Rc<Expr>),
+    Ascribe(Rc<Expr>, Rc<Expr>),
     Project(Rc<Expr>, Key),
     // One written group shares a result annotation. The checker builds
     // the nested products and lambdas after checking its parameters.
@@ -72,8 +73,14 @@ pub(crate) enum Form {
 #[derive(Debug, Clone)]
 pub(crate) struct Arm {
     pub key: Key,
-    pub binders: Vec<Option<Key>>,
+    pub binders: Vec<PatternBinder>,
     pub body: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PatternBinder {
+    pub name: Option<Key>,
+    pub annotation: Option<Expr>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +94,6 @@ pub(crate) enum Target {
 pub(crate) enum Binding {
     Define(Option<Key>, Option<Expr>, Expr),
     Register(Range<usize>, Expr, Expr),
-    Open(Option<Vec<(Key, Target)>>, Expr),
-    Destructure(Key, Vec<Option<Key>>, Expr),
+    Open(Option<Vec<(Key, Target, Option<Expr>)>>, Expr),
+    Destructure(Key, Vec<PatternBinder>, Expr),
 }

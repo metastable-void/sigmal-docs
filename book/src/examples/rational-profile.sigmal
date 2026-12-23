@@ -4,27 +4,27 @@ Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
 };
 
 magnitude = \ (p : Int) -> Nat = ^ p {
-    Nonnegative(n) => n;
-    NegativeStep(n) => Nat.S n;
+    Nonnegative n => n;
+    NegativeStep n => Nat.S n;
 };
 isOne = \ (n : Nat) -> Bool = ^ n {
     Zero => Bool.False;
-    S(k) => ^ k { Zero => Bool.True; S(_j) => Bool.False; };
+    S k => ^ k { Zero => Bool.True; S _j => Bool.False; };
 };
 valid = \ (p : Int) (q : Nat) -> Bool = ^ q {
     Zero => Bool.False;
-    S(_k) => isOne (gcd (magnitude p) q);
+    S _k => isOne (gcd (magnitude p) q);
 };
 R = #@{} {
     Make : \ (p : Int) (q : Nat) -> Eq Bool (valid p q) Bool.True -> R;
 };
 
-numerator = \ (r : R) -> Int = ^ r { Make(p, _q, _h) => p; };
-denominator = \ (r : R) -> Nat = ^ r { Make(_p, q, _h) => q; };
+numerator = \ (r : R) -> Int = ^ r { Make p _q _h => p; };
+denominator = \ (r : R) -> Nat = ^ r { Make _p q _h => q; };
 Valid = \ (r : R) -> $ { 0 } =
     Eq Bool (valid (numerator r) (denominator r)) Bool.True;
 invariant = \ (r : R) -> Valid r = ^ r : Valid {
-    Make(_p, _q, h) => h;
+    Make _p _q h => h;
 };
 
 half = \ (h : Eq Bool Bool.True Bool.True) -> R = R.Make 1 2 h;

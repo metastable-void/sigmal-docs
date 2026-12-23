@@ -11,8 +11,8 @@ run = \ (h : H) (ready : Bool) -> .machine.U32 = {
     result = .tryLend parent ready;
     saved = result;
     n = ^ saved {
-        Ok(child) => sample child 0;
-        Err(code) => { _ = sample parent 0; code };
+        Ok child => sample child 0;
+        Err code => { _ = sample parent 0; code };
     };
     _ = sample parent n;
     n

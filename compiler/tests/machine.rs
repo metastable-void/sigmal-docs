@@ -518,13 +518,13 @@ fn constant_shifts_and_rotations_agree_with_word_arithmetic() {
 
 #[test]
 fn sibling_patterns_reuse_calculations_from_before_their_fields() {
-    for pattern in ["W(_) => prev", "W(b) => ^ b { True => prev; False => 0; }"] {
+    for pattern in ["W _ => prev", "W b => ^ b { True => prev; False => 0; }"] {
         let mut source = String::from(
             r"&{ U32; wrapAdd; } = .machine;
             Bool = .std.core.Bool;
             Wrap = #{ W(b : Bool); };
             f = \ (w : Wrap) (v : Wrap) -> U32 = {
-                a0 : U32 = ^ w { W(b) => ^ b { True => 1; False => 0; }; };
+                a0 : U32 = ^ w { W b => ^ b { True => 1; False => 0; }; };
             ",
         );
         for i in 1..=23 {

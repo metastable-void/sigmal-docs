@@ -8,7 +8,7 @@
     };
     v = bytes.toVec s;
     ^ list.head U8 (list.fromVec U8 _ v) {
-        Some(x) => widen x;
+        Some x => widen x;
         None => 42;
     }
 }

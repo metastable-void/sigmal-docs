@@ -6,7 +6,7 @@ wfRec = \ (a : Nat) (r : Nat) (p : Nat)
           (A : $ { a }) (R : A -> A -> $ { r }) (P : A -> $ { p })
           (step : \ (z : A) -> (\ (y : A) -> R y z -> P y) -> P z)
           (x : A) (proof : Acc a r A R x) -> P x = ^ proof {
-    Intro(z, children) =>
+    Intro z children =>
         step z (\ (y : A) (edge : R y z) -> P y =
             wfRec a r p A R P step y (children y edge));
 };
