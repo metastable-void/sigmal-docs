@@ -502,15 +502,11 @@ fn a_fixed_index_and_a_varying_index_share_one_recursive_motive() {
         "Grow m t => .machine.wrapAdd (depth (N.S m) t) 1;",
         "Grow m t => depth m (T.Grow m t);",
     ));
-    let omitted = source.replace("FalseDone => 0;", "");
-    assert_eq!(
-        compiler().check(omitted.as_bytes()).unwrap_err().kind,
-        ErrorKind::Unsupported
-    );
+    reject(&source.replace("Cross m t => 0;", ""));
 
     let last = format!(
         "{}last = \\ (n : N) (x : T B.True n) -> N = ^ x {{
-            Done => n; FalseDone => 7; Step m t => last m t;
+            Done => n; Step m t => last m t;
             Cross m t => n; Grow m t => last (N.S m) t;
         }}; last 1 (T.Step 0 T.Done)",
         source.split("depth =").next().unwrap()
@@ -533,7 +529,6 @@ fn mixed_index_fold_works_when_the_fixed_index_is_last() {
         };
         depth = \ (n : N) (x : T n B.True) -> .machine.U32 = ^ x {
             Done => 0;
-            FalseDone => 0;
             Step m t => .machine.wrapAdd (depth m t) 1;
         };
         depth 1 (T.Step 0 T.Done)";
@@ -554,7 +549,6 @@ fn mixed_index_fold_can_vary_two_indices() {
         };
         depth = \ (n : N) (m : N) (x : T B.True n m) -> .machine.U32 = ^ x {
             Done => 0;
-            FalseDone => 0;
             StepN a b t => .machine.wrapAdd (depth a b t) 1;
             StepM a b t => .machine.wrapAdd (depth a b t) 2;
         };
@@ -562,6 +556,49 @@ fn mixed_index_fold_can_vary_two_indices() {
     assert_eq!(
         compiler().check(source.as_bytes()).unwrap().as_u32(),
         Some(3)
+    );
+}
+
+#[test]
+fn a_fixed_index_can_determine_a_recursive_child_field() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (b : B) (n : N) -> $ { 0 } = #{
+            Done : T B.True 0;
+            FalseDone : T B.False 0;
+            Step : \ (b : B) (n : N) -> T b n -> T b (N.S n);
+        };
+        depth = \ (n : N) (x : T B.True n) -> N = ^ x {
+            Done => 0;
+            Step b m t => N.S (depth m t);
+        };
+        depth 1 (T.Step B.True 0 T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_varying_index_can_have_a_fixed_index_in_its_type() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        At = \ (b : B) -> $ { 0 } = #{
+            Zero : At B.True;
+            Next : At B.True -> At B.True;
+            Off : At B.False;
+        };
+        T = \ (b : B) (i : At b) -> $ { 0 } = #{
+            Done : T B.True At.Zero;
+            FalseDone : T B.False At.Off;
+            Step : \ (i : At B.True) -> T B.True i -> T B.True (At.Next i);
+        };
+        depth = \ (i : At B.True) (x : T B.True i) -> N = ^ x {
+            Done => 0;
+            Step j t => N.S (depth j t);
+        };
+        depth (At.Next At.Zero) (T.Step At.Zero T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
     );
 }
 

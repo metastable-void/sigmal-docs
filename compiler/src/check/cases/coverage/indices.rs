@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! One equality covers every index used by the match. Its carrier is a
-//! dependent record, or the index type itself for a single field.
+//! One equality covers the selected indices. Its carrier is a dependent
+//! record, or the index type itself for a single field.
 use super::*;
 
 pub(super) struct Indices {
@@ -12,8 +12,14 @@ pub(super) struct Indices {
 }
 
 impl Indices {
-    pub fn new(k: &mut Kernel, family: &Instance, missing: bool) -> Result<Option<Self>> {
+    pub fn new(
+        k: &mut Kernel,
+        family: &Instance,
+        missing: bool,
+        selected: Option<&[bool]>,
+    ) -> Result<Option<Self>> {
         let (parameters, actual) = family.args.split_at(family.parameters);
+        debug_assert!(selected.is_none_or(|mask| mask.len() == actual.len()));
         let mut any = false;
         for &arg in actual {
             if constructor_head(k, arg)? {
@@ -48,7 +54,8 @@ impl Indices {
             let slot = k.put(Node::Var)?;
             binders.push((slot, domain));
             header = k.replace(result, var, slot, 0)?;
-            let mut keep = small_family(k, domain)? || small_choice(k, domain)?.is_some();
+            let mut keep = selected.is_none_or(|mask| mask[i - parameters.len()])
+                && (small_family(k, domain)? || small_choice(k, domain)?.is_some());
             for &missing in &skipped {
                 if k.mentions(domain, missing)? {
                     keep = false;

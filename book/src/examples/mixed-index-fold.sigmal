@@ -9,7 +9,6 @@ T = \ (b : B) (n : N) -> $ { 0 } = #{
 };
 depth = \ (n : N) (x : T B.True n) -> .machine.U32 = ^ x {
     Done => 0;
-    FalseDone => 0;
     Step m t => .machine.wrapAdd (depth m t) 1;
     Cross m t => 0;
     Grow m t => .machine.wrapAdd (depth (N.S m) t) 1;

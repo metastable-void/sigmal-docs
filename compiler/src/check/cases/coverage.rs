@@ -74,6 +74,16 @@ impl Checker<'_> {
         at: &Expr,
         patterns: Patterns<'_>,
     ) -> Result<Coverage> {
+        self.coverage_selected(family, at, patterns, None)
+    }
+
+    pub(in crate::check) fn coverage_selected(
+        &mut self,
+        family: &Instance,
+        at: &Expr,
+        patterns: Patterns<'_>,
+        selected: Option<&[bool]>,
+    ) -> Result<Coverage> {
         let binding = matches!(patterns, Patterns::Binding(_));
         let refine = !matches!(
             patterns,
@@ -86,7 +96,7 @@ impl Checker<'_> {
             Patterns::Binding(_) => true,
             Patterns::Match { arms, .. } => arms.iter().any(Option::is_none),
         };
-        let indices = Indices::new(self.kernel, family, missing)?;
+        let indices = Indices::new(self.kernel, family, missing, selected)?;
         let observers = if indices.is_some() {
             let lib = self.coverage_library()?;
             Some(Observers {

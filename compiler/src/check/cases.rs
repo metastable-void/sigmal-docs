@@ -210,11 +210,13 @@ impl Checker<'_> {
         f: &mut Definition,
         levels: &[Id],
         family: &Instance,
-        coverage: &Coverage,
+        coverage: &mut Coverage,
+        subject: &Expr,
+        ordered: &[Option<&Arm>],
         motive: Option<Id>,
     ) -> Result<Option<Fold>> {
         let (params, indices) = family.args.split_at(family.parameters);
-        let Some(subject) = f
+        let Some(subject_index) = f
             .binders
             .iter()
             .position(|&(var, _)| var == family.input.value)
@@ -223,29 +225,27 @@ impl Checker<'_> {
         };
         // The recursor takes indices in family order. Removing each variable
         // once also rules out repeated indices and computed arguments.
-        let mut fixed: BTreeMap<_, _> = f.binders[..subject]
+        let mut fixed: BTreeMap<_, _> = f.binders[..subject_index]
             .iter()
             .enumerate()
             .map(|(i, &(var, _))| (var, i))
             .collect();
         let mut varying = Vec::with_capacity(indices.len() + 1);
-        let mut closed_index = false;
+        let mut selected = Vec::with_capacity(indices.len());
         for index in indices {
             let Some(i) = fixed.remove(index) else {
                 if motive.is_some() || !self.kernel.free_variables(*index)?.is_empty() {
                     return Ok(None);
                 }
-                closed_index = true;
+                selected.push(true);
                 continue;
             };
+            selected.push(false);
             varying.push(f.binders[i]);
         }
-        varying.push(f.binders[subject]);
-        // DECISION(2026-12-23): Fold complete mixed-index matches with the ordinary recursor. Why: a coverage proof packing all indices holds varying indices fixed at recursive children. Rejected: using that proof for mixed indices (it gives the child the parent's index).
-        if closed_index && varying.len() != 1 && coverage.specialized() {
-            return Ok(None);
-        }
-        let arity = subject + 1;
+        let closed_index = selected.contains(&true);
+        varying.push(f.binders[subject_index]);
+        let arity = subject_index + 1;
         let trailing = &f.binders[arity..];
         // A changing accumulator may itself be a type. Close the universe
         // of the entire product just as for an explicit function result.
@@ -285,6 +285,21 @@ impl Checker<'_> {
                     return Ok(None);
                 }
             }
+        }
+        if closed_index && varying.len() != 1 && coverage.specialized() {
+            if ordered.iter().all(Option::is_some) {
+                return Ok(None);
+            }
+            // DECISION(2026-12-23): Compare only fixed indices for an omitted arm in a mixed recursive fold. Why: a child may change a varying index. Rejected: packing every index (it fixes the child's varying index to the parent's).
+            *coverage = self.coverage_selected(
+                family,
+                subject,
+                Patterns::Match {
+                    arms: ordered,
+                    explicit_motive: motive.is_some(),
+                },
+                Some(&selected),
+            )?;
         }
         let inferred = if abstract_result {
             Some(self.kernel.lambdas(&varying, result)?)
@@ -423,14 +438,14 @@ impl Checker<'_> {
         let Form::Match(subject, motive, _) = &expr.kind else {
             unreachable!()
         };
-        let (family, ordered, coverage) = self.match_layout(expr, env, depth)?;
+        let (family, ordered, mut coverage) = self.match_layout(expr, env, depth)?;
         let motive = motive
             .as_deref()
             .map(|m| self.motive(&family, m, env, depth))
             .transpose()?;
         let fold = match &mut definition {
             Some((f, levels)) if matches!(subject.kind, Form::Var(_)) => {
-                self.fold_header(f, levels, &family, &coverage, motive)?
+                self.fold_header(f, levels, &family, &mut coverage, subject, &ordered, motive)?
             }
             _ => None,
         };
