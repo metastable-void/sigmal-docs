@@ -312,7 +312,6 @@ impl Server {
                     let byte = byte_offset(&document.text, cursor)?;
                     let key = source_root_at(&document.text, byte).ok().flatten()?;
                     let target = self.unit_documents.get(&key)?;
-                    self.documents.get(target)?;
                     Some(json!({"uri": target, "range": {
                         "start": {"line": 0, "character": 0},
                         "end": {"line": 0, "character": 0}}}))
@@ -784,7 +783,10 @@ mod tests {
         assert_eq!(invalid[0]["error"]["code"], -32602);
         server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didClose",
             "params": {"textDocument": {"uri": "memory:math"}}}));
-        assert_eq!(server.handle(request(19))[0]["result"], Value::Null);
+        assert_eq!(
+            server.handle(request(19))[0]["result"]["uri"],
+            "memory:math"
+        );
     }
 
     #[test]
