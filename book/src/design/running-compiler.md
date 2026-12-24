@@ -1110,6 +1110,8 @@ cli=target/release/sigmalc
 cmp portable.ll direct.ll
 ```
 
+With the LLVM and LLD backends built in, the same `--portable` import works with `wasm32-object`, `x86_64-object`, `wasm32`, and `x86_64` in place of `ir`. For this example, each object and linked artifact matches the direct source build byte for byte.
+
 The reader checks the package's claim as a type and its value at that type. A client can still require another type with an annotation; a mismatch fails. Use `--package` for any digest imports in the portable package. In Rust, register it with `Compiler::add_portable_package(id, bytes)`. In C, set `sigmal_evidence.kind` to `SIGMAL_EVIDENCE_PORTABLE`. Ordinary `--evidence` and `SIGMAL_EVIDENCE_CLAIM` continue to check against a separately supplied source claim.
 
 The explicit portable ID is reserved for that request. It wins over a resolver's source mapping, including an alias or nontext key that selects the same ID; the resolver does not read source for it. A host cache must include the registered portable IDs and their package bytes in its request key.
