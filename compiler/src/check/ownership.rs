@@ -341,6 +341,11 @@ fn scalar(ty: Id) -> bool {
     matches!(ty, NAT | BOOL | FLOAT32 | FLOAT64 | UNIT_TYPE) || word_type(ty).is_some()
 }
 
+// DECISION(2026-12-24): Copy a symbol without granting ownership. Why: symbols are pure keys. Rejected: copying every inductive value (a nominal wrapper may carry an owner).
+fn copyable(k: &Kernel, ty: Id) -> bool {
+    scalar(ty) || k.is_symbol_type(ty)
+}
+
 impl Checker<'_> {
     pub(super) fn standard_ownership(&mut self) -> Result<Item> {
         if let Some(lib) = self.ownership {
@@ -1016,8 +1021,10 @@ fn outcome(
     match retained_access {
         Some(Input::Exclusive) => Ok(Unique(sources)),
         Some(_) => Ok(View(sources)),
-        None if scalar(ty) => Ok(Scalar),
-        None => Err(Diagnostic::unsupported("expected a copyable scalar result")),
+        None if copyable(k, ty) => Ok(Scalar),
+        None => Err(Diagnostic::unsupported(
+            "expected a copyable scalar result (Sym also qualifies)",
+        )),
     }
 }
 
@@ -1063,6 +1070,7 @@ impl Contract {
                 tail = result;
             }
             let type_parameter = matches!(k.get(tail), Node::Sort(_));
+            let copyable_domain = copyable(k, domain);
             let (tag, args) = fields(k, mode)?;
             let input = match (tag, args.as_slice()) {
                 ("Static", []) => Input::Static,
@@ -1081,7 +1089,7 @@ impl Contract {
                     moved = Some(inputs.len());
                     Input::Move
                 }
-                ("Copy", []) if scalar(domain) => Input::Copy,
+                ("Copy", []) if copyable_domain => Input::Copy,
                 ("Borrow", [access, extent]) => Extent::input(k, *access, *extent, domain)?,
                 _ => return Err(Diagnostic::unsupported("unsupported parameter use")),
             };
@@ -1287,9 +1295,9 @@ impl<'a> Usage<'a> {
                 else {
                     return Err(Diagnostic::unsupported("expected a function").at(&body.span));
                 };
-                if !scalar(input) {
+                if !copyable(self.kernel, input) {
                     return Err(Diagnostic::unsupported(
-                        "a local lambda needs copyable scalar parameters",
+                        "a local lambda needs copyable scalar parameters (Sym also qualifies)",
                     )
                     .at(&domain.span));
                 }
@@ -1618,7 +1626,7 @@ impl<'a> Usage<'a> {
         }
         for key in binders.iter().filter_map(|b| b.name.as_ref()) {
             let grant = match (self.facts.get(&key.span.start), input) {
-                (Some(Fact::Field(ty)), _) if scalar(*ty) => Scalar,
+                (Some(Fact::Field(ty)), _) if copyable(self.kernel, *ty) => Scalar,
                 (Some(Fact::Field(_)), View(_) | Parts(_) | Alias(..)) => {
                     self.kernel.spend(input.copy_cost())?;
                     input.clone()
@@ -1962,7 +1970,7 @@ impl<'a> Usage<'a> {
         // A projection inside an opaque handle can only read through a loan.
         match (actual, path.first()) {
             (value, None) => Ok(value),
-            (View(_), Some((_, ty))) if scalar(*ty) => Ok(Scalar),
+            (View(_), Some((_, ty))) if copyable(self.kernel, *ty) => Ok(Scalar),
             (value @ (View(_) | Never), _) => Ok(value),
             _ => Err(Diagnostic::unsupported("expected a borrowed record").at(span)),
         }
@@ -2196,6 +2204,33 @@ impl<'a> Usage<'a> {
         Ok(result)
     }
 
+    fn symbol_literal(&self, function: &Expr, argument: &Expr) -> bool {
+        let mut function = function;
+        while let Form::Ascribe(inner, _) = &function.kind {
+            function = inner;
+        }
+        let at = match &function.kind {
+            Form::Var(key) | Form::Root(key) | Form::Project(_, key) => key.span.start,
+            _ => return false,
+        };
+        let Some(Fact::External(id)) = self.facts.get(&at) else {
+            return false;
+        };
+        let Some(adapters) = self.kernel.symbols.as_ref().and_then(|p| p.adapters) else {
+            return false;
+        };
+        let mut argument = argument;
+        while let Form::Ascribe(inner, _) = &argument.kind {
+            argument = inner;
+        }
+        match &argument.kind {
+            Form::Literal(Literal::Text(_)) => *id == adapters.text.value,
+            Form::Number(_) => *id == adapters.number.value,
+            Form::Literal(Literal::Bytes(_)) => *id == adapters.bytes.value,
+            _ => false,
+        }
+    }
+
     fn eval(&mut self, e: &Expr, demand: Demand, depth: usize) -> Result<Grant> {
         self.kernel.step(depth)?;
         let d = depth + 1;
@@ -2252,9 +2287,13 @@ impl<'a> Usage<'a> {
                 self.check_parents(&row, &e.span)?;
                 Ok(row)
             }
-            Form::Number(_) => Ok(Scalar),
+            Form::Number(_) | Form::Local(_) => Ok(Scalar),
             Form::Ascribe(value, _) => self.eval(value, demand, d),
             Form::Lambda(..) => self.closure(e, d),
+            // DECISION(2026-12-24): Admit literal symbol adapters without a usage contract. Why: their literal arguments cannot use an owner. Rejected: trusting any call that reduces to Sym (it could move an owner).
+            Form::Apply(function, argument) if self.symbol_literal(function, argument) => {
+                Ok(Scalar)
+            }
             Form::Apply(..) => match self.call(e, d)? {
                 Unique(sources) if demand == Demand::Shared => Ok(View(sources)),
                 Ranged(loan) if demand == Demand::Shared => Ok(loan.access(false)),

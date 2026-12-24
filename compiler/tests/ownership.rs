@@ -42,6 +42,116 @@ fn moves_survive_reduction_and_refer_to_the_written_holder() {
     );
 }
 
+#[test]
+fn copying_a_symbol_does_not_grant_copies_of_an_owner() {
+    let source = r#"&{ Contract; Use; Outcome; Entries; Loan; } = .std.ownership;
+        &{ List; Nat; Sym; TextSym; } = .std.core;
+        f = \ (s : Sym) -> Sym = {
+            echo = \ (x : Sym) -> Sym = x;
+            first = echo s;
+            echo s
+        };
+        done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        _ (Contract 0 (Sym -> Sym) f) = Contract.Publish 0 (Sym -> Sym) f
+            (List.Cons Use Use.Copy (List.Nil Use)) done done Entries.NoCallbacks;
+        f (TextSym "k")"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let local = source.replace("f (TextSym \"k\")", "k = @{}; f k");
+    Compiler::new().check(local.as_bytes()).unwrap();
+
+    let projected = r#"&{ Contract; inspect; } = .std.ownership;
+        &{ Sym; TextSym; } = .std.core;
+        H = &@{} { key : Sym; };
+        get = \ (h : H) -> Sym = h.key;
+        _ (Contract 0 (H -> Sym) get) = inspect H Sym get;
+        get (&{ key = TextSym "id"; })"#;
+    Compiler::new().check(projected.as_bytes()).unwrap();
+
+    let owned = r"&{ Contract; Use; Outcome; Entries; Loan; } = .std.ownership;
+        &{ List; Nat; } = .std.core;
+        H = .handles.H;
+        f = \ (h : H) -> H = h;
+        done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        _ (Contract 0 (H -> H) f) = Contract.Publish 0 (H -> H) f
+            (List.Cons Use Use.Copy (List.Nil Use)) done done Entries.NoCallbacks;
+        f";
+    let err = client(HANDLES, owned).unwrap_err();
+    assert!(err.message.contains("unsupported parameter use"), "{err}");
+
+    let unchecked = r#"&{ Contract; inspect; } = .std.ownership;
+        H = .handles.H;
+        Sym = .std.core.Sym;
+        raw = \ (h : H) -> Sym = .std.core.TextSym "x";
+        f = \ (h : H) -> Sym = raw h;
+        _ (Contract 0 (H -> Sym) f) = inspect H Sym f;
+        f"#;
+    let err = client(HANDLES, unchecked).unwrap_err();
+    assert!(
+        err.message.contains("no checked ownership contract"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_kept_owner_can_return_a_copied_symbol_in_an_error() {
+    let source = r"&{ Contract; Use; Outcome; Entries; Loan; } = .std.ownership;
+        &{ List; Nat; Bool; Sym; Result; } = .std.core;
+        H = .handles.H;
+        take = \ (h : H) (ready : Bool) (key : Sym) -> Result H Sym = ^ ready {
+            True => Result.Ok H Sym h;
+            False => Result.Err H Sym key;
+        };
+        uses = List.Cons Use Use.Move
+            (List.Cons Use Use.Copy (List.Cons Use Use.Copy (List.Nil Use)));
+        taken : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        retry : Outcome = &{
+            retains = List.Nil Loan;
+            keeps = List.Cons Nat 0 (List.Nil Nat);
+        };
+        T = H -> Bool -> Sym -> Result H Sym;
+        _ (Contract 0 T take) =
+            Contract.Publish 0 T take uses taken retry Entries.NoCallbacks;
+        take";
+    client(HANDLES, source).unwrap();
+    for key in [
+        ".std.core.TextSym \"busy\"",
+        "(.std.core.TextSym : .std.core.Text -> Sym) (\"busy\" : .std.core.Text)",
+        ".std.core.NatSym 7",
+        ".std.core.BytesSym b\"busy\"",
+        "{ k = @{}; k }",
+    ] {
+        let literal = source.replace("Result.Err H Sym key", &format!("Result.Err H Sym ({key})"));
+        client(HANDLES, &literal).unwrap();
+    }
+    let alias = source
+        .replace("take = ", "make = .std.core.TextSym; take = ")
+        .replace("Result.Err H Sym key", "Result.Err H Sym (make \"busy\")");
+    client(HANDLES, &alias).unwrap();
+    let moving_receiver = source.replace(
+        "Result.Err H Sym key",
+        "Result.Err H Sym (({ _ = .handles.pass h; .std.core }).TextSym \"busy\")",
+    );
+    let err = client(HANDLES, &moving_receiver).unwrap_err();
+    assert!(err.message.contains("cleanup"), "{err}");
+}
+
+#[test]
+fn a_borrowed_variant_can_return_a_copied_symbol() {
+    let source = r#"&{ Contract; Use; Outcome; Entries; Loan; Access; Extent; } = .std.ownership;
+        &{ List; Nat; Option; Sym; TextSym; } = .std.core;
+        f = \ (o : Option Sym) (fallback : Sym) -> Sym = ^ o {
+            None => fallback;
+            Some key => key;
+        };
+        none : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        uses = List.Cons Use (Use.Borrow Access.Shared Extent.Whole)
+            (List.Cons Use Use.Copy (List.Nil Use));
+        T = Option Sym -> Sym -> Sym;
+        _ (Contract 0 T f) = Contract.Publish 0 T f uses none none Entries.NoCallbacks;
+        f (Option.Some Sym (TextSym "first")) (TextSym "fallback")"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+}
+
 const HEADER: &str = r"
 &{ ... } = .std.ownership;
 &{ H; pass; tag; } = .handles;

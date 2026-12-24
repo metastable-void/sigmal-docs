@@ -56,7 +56,7 @@ impl Variants {
                         return Err(Diagnostic::unsupported("both outcomes keep the owner"));
                     }
                     match types.get(index) {
-                        Some(&ty) if scalar(ty) => alloc::vec![Scalar],
+                        Some(&ty) if copyable(k, ty) => alloc::vec![Scalar],
                         None => Vec::new(),
                         _ => {
                             return Err(Diagnostic::unsupported(
