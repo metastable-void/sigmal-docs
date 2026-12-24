@@ -21,9 +21,10 @@ check_machine() (
             digest) "$cli" "$1" byteDigest bytes/2 < "$examples/byte-digest.sigmal" ;;
             shifts) "$cli" "$1" shiftWord 3 --unit "bits=$examples/word-shifts.sigmal" < "$examples/shift-word.sigmal" ;;
             reader) "$cli" "$1" readWord 4 --load-u8 load --callback-u32 fail/1 < "$examples/read-word.sigmal" ;;
+            scan) "$cli" "$1" scanZero 2 --load-u8 load --repeat again < "$examples/bounded-zero-scan.sigmal" ;;
         esac
     }
-    for module in ram device reader shifts crc update patch join digest index choice terminated countdown bounded; do
+    for module in ram device reader shifts crc update patch join digest index choice terminated countdown bounded scan; do
         machine_entry x86_64 "$module" > "$work/$module.so"
         machine_entry wasm32 "$module" > "$work/$module.wasm"
         if [ -n "$prefix" ]; then
@@ -70,6 +71,44 @@ int main(void) {
 }
 EOF
     "$work/countdown"
+
+    cat > "$work/scan.c" <<'EOF'
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <sys/mman.h>
+#include <unistd.h>
+extern uint32_t scanZero(const uint8_t *, uint32_t, uint32_t);
+int main(void) {
+    uint8_t bytes[] = {17, 0, 99, 0, 42};
+    if (scanZero(bytes, 5, 0) != 1) return 1;
+    if (scanZero(bytes, 3, 2) != 3) return 2;
+    if (scanZero(bytes, 5, 4) != 5) return 3;
+    if (scanZero(0, 0, 0) != 0 || scanZero(0, 7, 7) != 7) return 4;
+    if (scanZero(bytes, 5, UINT32_MAX) != 5) return 5;
+    long size = sysconf(_SC_PAGESIZE);
+    if (size < 2) return 6;
+    uint8_t *pages = mmap(0, (size_t)size * 2, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (pages == MAP_FAILED || mprotect(pages + size, (size_t)size, PROT_NONE)) return 7;
+    uint8_t *edge = pages + size - 2;
+    edge[0] = 255;
+    edge[1] = 0;
+    if (scanZero(edge, UINT32_MAX, 0) != 1) return 8;
+    if (scanZero(edge, 0x80000000u, 1) != 1) return 9;
+    edge[1] = 66;
+    if (scanZero(edge, 2, 0) != 2) return 10;
+    if (scanZero(pages + size, 0, 0) != 0) return 11;
+    if (munmap(pages, (size_t)size * 2)) return 12;
+    return 0;
+}
+EOF
+    "$cc" -std=c11 -Wall -Wextra -Werror "$work/scan.c" "$work/${prefix}scan.so" -o "$work/scan"
+    "$work/scan"
+    machine_entry ir scan > "$work/scan.ll"
+    "$tools/opt" -passes='default<O3>' -verify-each "$work/scan.ll" -o "$work/scan.bc"
+    "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/scan.bc" -o "$work/scan.o"
+    "$cc" -std=c11 -Wall -Wextra -Werror "$work/scan.c" "$work/scan.o" -o "$work/scan-optimized"
+    "$work/scan-optimized"
 
     # Replace just the two handwritten functions in the LLVM example.
     "$tools/llvm-extract" --delete --func=store_delta --func=read_second \
@@ -150,9 +189,9 @@ EOF
 
     # Exercise the actual linked bytes with a second Wasm instance.
     {
-        for module in ram device visit reader shifts crc update patch join digest index choice terminated countdown bounded; do
+        for module in ram device visit reader shifts crc update patch join digest index choice terminated countdown bounded scan; do
             case $module in
-                ram|device|reader|shifts|crc|update|patch|join|digest|index|choice|terminated|countdown|bounded) input=$work/$prefix$module.wasm ;;
+                ram|device|reader|shifts|crc|update|patch|join|digest|index|choice|terminated|countdown|bounded|scan) input=$work/$prefix$module.wasm ;;
                 *) input=$work/$module.wasm ;;
             esac
             printf '(module $%s binary "' "$module"
@@ -178,8 +217,9 @@ EOF
     cmp "${prefix}terminated.wasm" machine.12.wasm
     cmp "${prefix}countdown.wasm" machine.13.wasm
     cmp "${prefix}bounded.wasm" machine.14.wasm
+    cmp "${prefix}scan.wasm" machine.15.wasm
     spectest-interp machine.json
-    echo 'Byte views, folds across stores, callbacks, word decoding, shifts, block hashes and CRC-32 passed on x86-64 and Wasm.'
+    echo 'Byte views, bounded scans, folds across stores, callbacks, word decoding, shifts, block hashes and CRC-32 passed on x86-64 and Wasm.'
 )
 
 # The three fields occupy four ABI slots. Every order runs the same program

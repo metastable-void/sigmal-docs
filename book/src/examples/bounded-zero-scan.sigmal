@@ -1,0 +1,13 @@
+&{ U8; U32; eqWord; ltWord; wrapAdd; widen; } = .machine;
+
+\ (R : $ { 0 }) (done : U32 -> R)
+  (io : &{ load : U32 -> (U8 -> R) -> R; again : U32 -> U32 -> R; })
+  (limit : U32) (index : U32) -> R =
+    ^ ltWord index limit {
+        True => io.load index \ (byte : U8) -> R =
+            ^ eqWord (widen byte) 0 {
+                True => done index;
+                False => io.again limit (wrapAdd index 1);
+            };
+        False => done limit;
+    }

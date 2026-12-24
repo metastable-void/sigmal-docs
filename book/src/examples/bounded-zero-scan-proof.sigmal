@@ -1,0 +1,28 @@
+&{ Nat; } = .std.core;
+&{ U8; U32; eqWord; } = .machine;
+
+byte = \ (i : U32) -> U8 = ^ eqWord i 0 {
+    True => 65;
+    False => 0;
+};
+
+Trace = &{ result : U32; loads : Nat; };
+run = \ (fuel : Nat) -> U32 -> U32 -> Trace = ^ fuel {
+    Zero => \ (limit : U32) (_ : U32) -> Trace = &{ result = limit; loads = 0; };
+    S remaining => \ (limit : U32) (index : U32) -> Trace =
+        .scan Trace (\ (result : U32) -> Trace = &{ result = result; loads = 0; })
+            (&{
+                load = \ (at : U32) (next : U8 -> Trace) -> Trace = {
+                    after = next (byte at);
+                    &{ result = after.result; loads = Nat.S after.loads; }
+                };
+                again = \ (bound : U32) (next : U32) -> Trace = run remaining bound next;
+            }) limit index;
+};
+
+Eq = \ (x : Trace) (y : Trace) -> $ { 0 } = #{ Refl : Eq x x; };
+without_fuel : Eq (run 0 5 0) (&{ result = 5; loads = 0; }) = Eq.Refl (run 0 5 0);
+one_step : Eq (run 1 5 0) (&{ result = 5; loads = 1; }) = Eq.Refl (run 1 5 0);
+two_steps : Eq (run 2 5 0) (&{ result = 1; loads = 2; }) = Eq.Refl (run 2 5 0);
+at_zero : Eq (run 1 5 1) (&{ result = 1; loads = 1; }) = Eq.Refl (run 1 5 1);
+&{ without_fuel = without_fuel; one_step = one_step; two_steps = two_steps; at_zero = at_zero; }

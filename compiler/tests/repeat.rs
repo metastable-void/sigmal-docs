@@ -2,6 +2,44 @@
 use sigmal::{Compiler, ErrorKind, Export, Operation, Scalar::*, Startup};
 
 const SERVER: &str = include_str!("../../book/src/examples/serve.sigmal");
+const ZERO_SCAN: &str = include_str!("../../book/src/examples/bounded-zero-scan.sigmal");
+
+#[test]
+fn a_bounded_scan_loops_only_after_a_nonzero_byte() {
+    let entry = Compiler::new().check(ZERO_SCAN.as_bytes()).unwrap();
+    let binding = Export::new("scanZero", 2)
+        .with_operations(&[("load", Operation::LoadU8), ("again", Operation::Repeat)])
+        .unwrap();
+    let ir = binding.llvm_ir(&entry).unwrap();
+    assert_eq!(ir.matches("load i8").count(), 1);
+    assert_eq!(ir.matches("phi i32").count(), 2);
+    assert!(ir.contains("icmp ult i32"));
+    assert!(ir.contains("icmp eq i32"));
+    assert!(ir.contains("br label %repeat"));
+    let missing_repeat = Export::new("scanZero", 2)
+        .with_operations(&[("load", Operation::LoadU8)])
+        .unwrap()
+        .llvm_ir(&entry)
+        .unwrap_err();
+    assert_eq!(missing_repeat.kind, ErrorKind::Unsupported);
+    assert!(
+        missing_repeat.message.contains("exact operation record"),
+        "{missing_repeat}"
+    );
+    let proof = include_str!("../../book/src/examples/bounded-zero-scan-proof.sigmal");
+    let mut compiler = Compiler::new();
+    compiler.add_unit("scan", ZERO_SCAN.as_bytes()).unwrap();
+    compiler.check(proof.as_bytes()).unwrap();
+    let wrong = proof.replace(
+        "two_steps : Eq (run 2 5 0) (&{ result = 1; loads = 2; })",
+        "two_steps : Eq (run 2 5 0) (&{ result = 1; loads = 3; })",
+    );
+    assert_ne!(wrong, proof);
+    assert_eq!(
+        compiler.check(wrong.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
 
 #[test]
 fn a_pure_handler_observes_one_step_and_the_runtime_binding_can_repeat_it() {

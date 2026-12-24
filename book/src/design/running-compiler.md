@@ -4105,6 +4105,25 @@ let server = Export::new("serve", 1)
 
 In C, use `SIGMAL_REPEAT` with an empty signature in a typed table or arity zero in a word table. The compiler derives the state from the export signature. The [C caller](../examples/serve.c) reuses four connection numbers and stops with status 7 after 100,001 closes. Run `sh compiler/check.sh --llvm` to try it on x86-64 and Wasm. The callbacks simulate a server without opening a socket.
 
+### Stopping a bounded byte scan
+
+The [zero-byte scanner](../examples/bounded-zero-scan.sigmal) uses the same explicit repeat effect with a machine byte load. It returns the index of the first zero byte at or after `index` and before `limit`, or `limit` if it finds none.
+
+```sigmal
+{{#include ../examples/bounded-zero-scan.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir scanZero 2 --load-u8 load --repeat again \
+    < book/src/examples/bounded-zero-scan.sigmal
+```
+
+The export takes a readable base pointer, then `limit` and `index` as `U32` values. It tests `index < limit` before loading. A nonzero byte passes the next index to `again`; a zero returns the current index without another load. If the starting index is at or above the limit, it returns `limit` without reading memory. The caller must grant every byte the chosen execution reaches and keep those bytes unchanged during the call. In particular, if no zero occurs, the range from the starting index to `limit` must be readable. Concurrent writers need a separate synchronization contract.
+
+The native caller checks empty, terminated and unterminated ranges against a protected page, both before and after LLVM optimization. The Wasm test places `FF` and then zero in the final two bytes of linear memory, calls with a much larger limit, and verifies that execution returns at index one instead of trying to read past memory. Both use the same checked source and a loop with two state `phi` values. The [pure handler](../examples/bounded-zero-scan-proof.sigmal) checks four closed runs with finite fuel, recording both the result and the number of loads. Zero fuel returns the bound without loading, one step loads a nonzero byte, and two steps reach zero after two loads. Changing that load count makes the proof fail. These runs do not establish a theorem for every byte sequence.
+
+`Repeat` itself promises no progress: replacing `again limit (wrapAdd index 1)` with `again limit index` could loop forever. The scanner advances on every nonzero byte, and its `U32` index cannot wrap while it is below `limit`. This loop belongs to the explicit execution handler. Lowering a pure recursor on a runtime `Nat` remains separate work.
+
 ### Supplying the operations from memory
 
 In Rust, pass the pairs to `Export::with_calls`. The returned binding supports `llvm_ir`, `object` and `link` with the same inputs as [the single-call adapter](#linking-buffers-with-rust-and-c).
