@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use sigmal::{
     Compiler, Diagnostic, ErrorKind, HighlightKind, Lookup, ProviderError, highlight,
-    source_definitions, source_root_at,
+    source_definition_at, source_definitions, source_root_at,
 };
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
@@ -310,6 +310,11 @@ impl Server {
                 }
                 let result = self.documents.get(uri).and_then(|document| {
                     let byte = byte_offset(&document.text, cursor)?;
+                    if let Some(span) = source_definition_at(&document.text, byte).ok().flatten() {
+                        return Some(json!({"uri": uri, "range": {
+                            "start": position(&document.text, span.start),
+                            "end": position(&document.text, span.end)}}));
+                    }
                     let key = source_root_at(&document.text, byte).ok().flatten()?;
                     let target = self.unit_documents.get(&key)?;
                     Some(json!({"uri": target, "range": {
@@ -785,6 +790,41 @@ mod tests {
         assert_eq!(
             server.handle(request(19))[0]["result"]["uri"],
             "memory:math"
+        );
+    }
+
+    #[test]
+    fn definition_uses_lexical_spans_and_utf16_positions() {
+        let mut server = Server::default();
+        server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}));
+        let text = ":: heading\r\nnote = \"😀\"; x = 1; y = x;";
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": "memory:entry", "version": 1, "text": text}}}));
+        let byte = text.rfind("= x;").unwrap() + 2;
+        let line_start = text.find("note").unwrap();
+        let character = text[line_start..byte].encode_utf16().count();
+        assert_eq!(
+            byte_offset(text, &json!({"line": 1, "character": character})),
+            Some(byte)
+        );
+        assert!(source_definition_at(text, byte).unwrap().is_some());
+        let request = |character| {
+            json!({"jsonrpc": "2.0", "id": 2,
+            "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": "memory:entry"},
+                "position": {"line": 1, "character": character}}})
+        };
+        assert_eq!(
+            server.handle(request(character))[0]["result"],
+            json!({
+                "uri": "memory:entry", "range": {
+                    "start": {"line": 1, "character": 13},
+                    "end": {"line": 1, "character": 14}}
+            })
+        );
+        assert_eq!(
+            server.handle(request(character + 1))[0]["result"],
+            Value::Null
         );
     }
 

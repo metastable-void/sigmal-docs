@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use crate::syntax::{Binding, Expr, Form, Identity, Key, Target};
+use alloc::vec::Vec;
+use core::ops::Range;
+
+enum Entry<'a> {
+    Name(&'a str, &'a Range<usize>),
+    Blocked(&'a str),
+    Any,
+}
+
+struct Navigator<'a> {
+    byte: usize,
+    scope: Vec<Entry<'a>>,
+    answer: Option<Range<usize>>,
+}
+
+pub(super) fn definition_at(expr: &Expr, byte: usize) -> Option<Range<usize>> {
+    let mut navigator = Navigator {
+        byte,
+        scope: Vec::new(),
+        answer: None,
+    };
+    navigator.expr(expr);
+    navigator.answer
+}
+
+impl<'a> Navigator<'a> {
+    fn lookup(&self, name: &str) -> Option<Range<usize>> {
+        for entry in self.scope.iter().rev() {
+            match entry {
+                Entry::Name(found, span) if *found == name => return Some((*span).clone()),
+                Entry::Blocked(found) if *found == name => return None,
+                Entry::Any => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn identity(&mut self, identity: &'a Identity) {
+        if let Identity::Computed(expr) = identity {
+            self.expr(expr);
+        }
+    }
+
+    fn key(&mut self, key: &'a Key) {
+        self.identity(&key.name);
+    }
+
+    fn bind(&mut self, key: &'a Key) {
+        match &key.name {
+            Identity::Text(name) => self.scope.push(Entry::Name(name, &key.span)),
+            Identity::Computed(_) => self.scope.push(Entry::Any),
+            Identity::Local(_) => (),
+        }
+    }
+
+    fn reference(&mut self, key: &'a Key) {
+        self.key(key);
+        if key.span.contains(&self.byte)
+            && let Identity::Text(name) = &key.name
+        {
+            self.answer = self.lookup(name);
+        }
+    }
+
+    fn binding(&mut self, binding: &'a Binding) {
+        match binding {
+            Binding::Define(name, annotation, value) => {
+                if let Some(name) = name {
+                    self.key(name);
+                }
+                if let Some(annotation) = annotation {
+                    self.expr(annotation);
+                }
+                let base = self.scope.len();
+                if let Some(name) = name {
+                    match &name.name {
+                        Identity::Text(name) => self.scope.push(Entry::Blocked(name)),
+                        Identity::Computed(_) => self.scope.push(Entry::Any),
+                        Identity::Local(_) => (),
+                    }
+                }
+                self.expr(value);
+                self.scope.truncate(base);
+                if let Some(name) = name {
+                    self.bind(name);
+                }
+            }
+            Binding::Register(_, ty, value) => {
+                self.expr(ty);
+                self.expr(value);
+            }
+            Binding::Open(keys, value) => {
+                self.expr(value);
+                let Some(keys) = keys else {
+                    self.scope.push(Entry::Any);
+                    return;
+                };
+                // The checker resolves every selector and target before opening fields.
+                for (key, target, _) in keys {
+                    self.key(key);
+                    if let Target::Named(name) = target {
+                        self.key(name);
+                    }
+                }
+                for (key, target, annotation) in keys {
+                    if let Some(annotation) = annotation {
+                        self.expr(annotation);
+                    }
+                    match target {
+                        Target::Same => self.bind(key),
+                        Target::Named(name) => self.bind(name),
+                        Target::Discard => (),
+                    }
+                }
+            }
+            Binding::Destructure(key, binders, value) => {
+                self.expr(value);
+                self.key(key);
+                for binder in binders {
+                    if let Some(name) = &binder.name {
+                        self.key(name);
+                    }
+                }
+                for binder in binders {
+                    if let Some(annotation) = &binder.annotation {
+                        self.expr(annotation);
+                    }
+                    if let Some(name) = &binder.name {
+                        self.bind(name);
+                    }
+                }
+            }
+        }
+    }
+
+    fn expr(&mut self, expr: &'a Expr) {
+        match &expr.kind {
+            Form::Var(key) => self.reference(key),
+            Form::Root(key) => self.key(key),
+            Form::Sort(level) => self.expr(level),
+            Form::Apply(function, argument) | Form::Ascribe(function, argument) => {
+                self.expr(function);
+                self.expr(argument);
+            }
+            Form::Project(value, key) => {
+                self.expr(value);
+                self.key(key);
+            }
+            Form::Pi(name, domain, result) => {
+                self.expr(domain);
+                let base = self.scope.len();
+                if let Some(name) = name {
+                    self.key(name);
+                    self.bind(name);
+                }
+                self.expr(result);
+                self.scope.truncate(base);
+            }
+            Form::Lambda(parameters, result, body) => {
+                let base = self.scope.len();
+                for (name, domain) in parameters {
+                    self.expr(domain);
+                    if let Some(name) = name {
+                        self.key(name);
+                        self.bind(name);
+                    }
+                }
+                self.expr(result);
+                self.expr(body);
+                self.scope.truncate(base);
+            }
+            Form::Decrease(name, proof, body) => {
+                self.expr(proof);
+                let base = self.scope.len();
+                self.key(name);
+                self.bind(name);
+                self.expr(body);
+                self.scope.truncate(base);
+            }
+            Form::Block(bindings, tail) => {
+                let base = self.scope.len();
+                for binding in bindings {
+                    self.binding(binding);
+                }
+                if let Some(tail) = tail {
+                    self.expr(tail);
+                }
+                self.scope.truncate(base);
+            }
+            Form::Record(fields) | Form::Row(_, fields) => {
+                let base = self.scope.len();
+                if let Form::Row(Some(identity), _) = &expr.kind {
+                    self.identity(identity);
+                }
+                for (key, value) in fields {
+                    self.key(key);
+                    self.expr(value);
+                    self.bind(key);
+                }
+                self.scope.truncate(base);
+            }
+            Form::Enum(identity, constructors) => {
+                if let Some(identity) = identity {
+                    self.identity(identity);
+                }
+                for (key, ty) in constructors {
+                    self.key(key);
+                    self.expr(ty);
+                }
+            }
+            Form::Match(value, motive, arms) => {
+                self.expr(value);
+                if let Some(motive) = motive {
+                    self.expr(motive);
+                }
+                for arm in arms {
+                    let base = self.scope.len();
+                    self.key(&arm.key);
+                    for binder in &arm.binders {
+                        if let Some(name) = &binder.name {
+                            self.key(name);
+                        }
+                    }
+                    for binder in &arm.binders {
+                        if let Some(annotation) = &binder.annotation {
+                            self.expr(annotation);
+                        }
+                        if let Some(name) = &binder.name {
+                            self.bind(name);
+                        }
+                    }
+                    self.expr(&arm.body);
+                    self.scope.truncate(base);
+                }
+            }
+            Form::Literal(_)
+            | Form::Local(_)
+            | Form::Hole
+            | Form::Number(_)
+            | Form::ImplicitResult => (),
+        }
+    }
+}

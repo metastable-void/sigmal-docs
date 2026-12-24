@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use sigmal::{Compiler, source_definition_at};
+
+#[test]
+fn lexical_navigation_follows_the_same_written_scopes_as_checking() {
+    let source = "x = .std.core.Nat; y = { x = 2; n : .std.core.Nat = x; n }; x";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let inner = source.find("{ x =").unwrap() + 2;
+    let inner_use = source.find("= x; n").unwrap() + 2;
+    assert_eq!(
+        source_definition_at(source, inner_use).unwrap(),
+        Some(inner..inner + 1)
+    );
+    assert_eq!(
+        source_definition_at(source, source.len() - 1).unwrap(),
+        Some(0..1)
+    );
+    assert!(
+        Compiler::new()
+            .check(source.replace("x = 2", "x = .std.core.Bool").as_bytes())
+            .is_err()
+    );
+
+    let source = r"A = 1; f = \ (A : $ { 0 }) (x : A) -> A = x;";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let parameter = source.find("(A :").unwrap() + 1;
+    let domain_use = source.find("(x : A)").unwrap() + 5;
+    assert_eq!(
+        source_definition_at(source, domain_use).unwrap(),
+        Some(parameter..parameter + 1)
+    );
+    assert!(
+        Compiler::new()
+            .check(source.replace("(A : $ { 0 })", "(B : $ { 0 })").as_bytes())
+            .is_err()
+    );
+
+    let source =
+        "a = .std.core.Nat; r : &{ a : .std.core.Nat; b : .std.core.Nat; } = &{ a = 2; b = a; };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("{ a =").unwrap() + 2;
+    let use_at = source.find("b = a").unwrap() + 4;
+    assert_eq!(
+        source_definition_at(source, use_at).unwrap(),
+        Some(field..field + 1)
+    );
+}
+
+#[test]
+fn unknown_binders_abstain_while_explicit_opens_keep_other_names() {
+    let source = r#"x = 1; k = .std.core.TextSym "x"; y = { @{ k } = 2; x };"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let use_at = source.rfind("; x }").unwrap() + 2;
+    assert_eq!(source_definition_at(source, use_at).unwrap(), None);
+
+    let source = "x = 1; y = 2; r = &{ x = 3; }; z = { &{ x; } = r; &{ a = x; b = y; } };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let open = source.find("&{ x; }").unwrap() + 3;
+    let use_at = source.find("a = x").unwrap() + 4;
+    assert_eq!(
+        source_definition_at(source, use_at).unwrap(),
+        Some(open..open + 1)
+    );
+    let other = source.find("b = y").unwrap() + 4;
+    assert_eq!(source_definition_at(source, other).unwrap(), Some(7..8));
+
+    let source = "x = 1; r = &{ x = 3; }; z = { &{ ... } = r; x };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let use_at = source.rfind("; x }").unwrap() + 2;
+    assert_eq!(source_definition_at(source, use_at).unwrap(), None);
+}
+
+#[test]
+fn constructor_and_open_binders_keep_their_written_sites() {
+    let source = include_str!("../../book/src/examples/destructuring-bindings.sigmal");
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("On n = r").unwrap() + 3;
+    let use_at = source.find("r; n }").unwrap() + 3;
+    assert_eq!(
+        source_definition_at(source, use_at).unwrap(),
+        Some(field..field + 1)
+    );
+
+    let named = source.find("right = number;").unwrap() + 8;
+    let use_at = source.find("Reading.On number").unwrap() + "Reading.On ".len();
+    assert_eq!(
+        source_definition_at(source, use_at).unwrap(),
+        Some(named..named + 6)
+    );
+}
+
+#[test]
+fn recursive_self_references_do_not_jump_to_an_outer_spelling() {
+    let source = r"N = .std.core.Nat;
+        count = 9;
+        answer = {
+            count = \ (n : N) -> N = ^ n { Zero => 0; S k => N.S (count k); };
+            count 1
+        };
+        &{ outer = count; inner = answer; }";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let definition = source.find("count = \\").unwrap();
+    let recursive = source.find("count k").unwrap();
+    assert_eq!(source_definition_at(source, recursive).unwrap(), None);
+    let call = source.rfind("count 1").unwrap();
+    assert_eq!(
+        source_definition_at(source, call).unwrap(),
+        Some(definition..definition + 5)
+    );
+    let outer = source.find("outer = count").unwrap() + 8;
+    let outer_definition = source.find("count = 9").unwrap();
+    assert_eq!(
+        source_definition_at(source, outer).unwrap(),
+        Some(outer_definition..outer_definition + 5)
+    );
+
+    let source = r#"N = .std.core.Nat;
+        x = 9;
+        k = .std.core.TextSym "x";
+        answer = {
+            @{ k } = \ (n : N) -> N = ^ n { Zero => 0; S m => N.S (x m); };
+            x 1
+        };
+        answer"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let recursive = source.find("x m").unwrap();
+    assert_eq!(source_definition_at(source, recursive).unwrap(), None);
+}
+
+#[test]
+fn incomplete_tail_keeps_navigation_in_complete_definitions() {
+    let source = "x = 1; y = x; unfinished = {";
+    let use_at = source.find("y = x").unwrap() + 4;
+    assert_eq!(source_definition_at(source, use_at).unwrap(), Some(0..1));
+    assert_eq!(
+        source_definition_at(source, source.len() - 1).unwrap(),
+        None
+    );
+}
