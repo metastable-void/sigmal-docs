@@ -165,6 +165,8 @@ timeout 60 qemu-system-x86_64 -accel tcg -cpu max -m "${ram_mib}M" -smp 1 \
     -chardev "file,id=logwasm,path=$work/log-wasm32" -device isa-debugcon,iobase=0x56f,chardev=logwasm \
     -chardev "file,id=convertelf,path=$work/guest-convert.so" -device isa-debugcon,iobase=0x570,chardev=convertelf \
     -chardev "file,id=convertwasm,path=$work/guest-convert.wasm" -device isa-debugcon,iobase=0x571,chardev=convertwasm \
+    -chardev "file,id=scanelf,path=$work/guest-scan.so" -device isa-debugcon,iobase=0x572,chardev=scanelf \
+    -chardev "file,id=scanwasm,path=$work/guest-scan.wasm" -device isa-debugcon,iobase=0x573,chardev=scanwasm \
     -chardev "file,id=shared,path=$work/libanswer.so" -device isa-debugcon,iobase=0xe5,chardev=shared || status=$?
 cat "$work/log"
 # isa-debug-exit returns twice the guest's exit code plus one.

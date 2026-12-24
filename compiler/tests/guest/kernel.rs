@@ -694,6 +694,16 @@ fn machine(compiler: &Compiler, target: Target, tag: i32) {
         write(0x542, &delta);
         write(0x543, &second);
     }
+    let unit = compiler
+        .check(include_bytes!(
+            "../../../book/src/examples/bounded-zero-scan.sigmal"
+        ))
+        .unwrap();
+    let scan = Export::new("scanZero", 2)
+        .with_operations(&[("load", Operation::LoadU8), ("again", Operation::Repeat)])
+        .unwrap();
+    let image = unsafe { scan.link(&unit, target, &[]) }.unwrap();
+    write(if target == Target::Wasm32 { 0x573 } else { 0x572 }, &image);
 }
 
 fn countdown(compiler: &Compiler, target: Target) {
