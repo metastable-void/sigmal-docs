@@ -45,6 +45,7 @@ write_fixture() {
     write_fixture twice_client book/src/examples/twice-client.sigmal
     write_fixture access_source book/src/examples/byte-access.sigmal
     write_fixture c_abi_bump_source book/src/examples/c-abi-bump.sigmal
+    write_fixture c_record_argument_source book/src/examples/c-record-argument.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
     write_fixture invalid_identity_source "$work/invalid.sigmal"

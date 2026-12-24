@@ -442,10 +442,12 @@ static void test_bound_exports(int32_t operation, int32_t target) {
     const uint8_t fold[] = {SIGMAL_BYTES, SIGMAL_U32};
     uint8_t reply[] = {SIGMAL_U32, SIGMAL_I32};
     sigmal_typed_binding read_ops[] = {
-        {B("access"), SIGMAL_LOAD_U8, {0}}, {B("report"), SIGMAL_CALL, {words, sizeof words}}
+        {B("access"), SIGMAL_LOAD_U8, {0}, NULL, 0},
+        {B("report"), SIGMAL_CALL, {words, sizeof words}, NULL, 0}
     };
     sigmal_typed_binding write_ops[] = {
-        {B("report"), SIGMAL_CALL, {reply, sizeof reply}}, {B("access"), SIGMAL_STORE_U8, {0}}
+        {B("report"), SIGMAL_CALL, {reply, sizeof reply}, NULL, 0},
+        {B("access"), SIGMAL_STORE_U8, {0}, NULL, 0}
     };
     sigmal_bound_field_export fields[] = {
         {{B("peek"), {words, sizeof words}}, read_ops, 2},
@@ -598,7 +600,7 @@ static void test_void_callback(int32_t operation, int32_t target) {
                        " (io : &{ flush : (U -> R) -> R; }) -> R = io.flush done");
     const uint8_t tags[] = {SIGMAL_UNIT};
     sigmal_bytes signature = {tags, sizeof tags};
-    sigmal_typed_binding field = {B("flush"), SIGMAL_CALLBACK, signature};
+    sigmal_typed_binding field = {B("flush"), SIGMAL_CALLBACK, signature, NULL, 0};
     sigmal_artifact *slot = NULL;
     struct observed obs = {0};
     sigmal_delivery output = {&slot, NULL, report, &obs};
@@ -624,8 +626,8 @@ static void test_typed(int32_t operation, int32_t target) {
     uint8_t use[] = {SIGMAL_U8, SIGMAL_FLOAT64, SIGMAL_I16};
     sigmal_bytes signature = {entry, sizeof entry};
     sigmal_typed_binding fields[] = {
-        {B("read"), SIGMAL_LOAD_U8, {0}},
-        {B("use"), SIGMAL_CALLBACK, {use, sizeof use}},
+        {B("read"), SIGMAL_LOAD_U8, {0}, NULL, 0},
+        {B("use"), SIGMAL_CALLBACK, {use, sizeof use}, NULL, 0},
     };
     struct observed obs = {0};
     sigmal_artifact *slot = NULL;
@@ -835,6 +837,65 @@ static void test_c_records(int32_t operation) {
         assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
     }
 #endif
+    sigmal_artifact_release(artifact);
+}
+
+static void test_c_record_call(int32_t operation) {
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){c_record_argument_source, sizeof c_record_argument_source};
+    request.operation = operation;
+    request.target = SIGMAL_X86_64;
+    request.export_name = B("runPair");
+    request.arity = 1;
+    const uint8_t entry[] = {SIGMAL_U64, SIGMAL_U64};
+    sigmal_c_field members[] = {
+        {B("left"), SIGMAL_U64}, {B("right"), SIGMAL_FLOAT64}
+    };
+    sigmal_c_type types[] = {
+        {SIGMAL_C_RECORD, 0, members, 2},
+        {SIGMAL_C_RECORD, 0, members, 2}
+    };
+    sigmal_typed_binding binding = {
+        B("swapPair"), SIGMAL_RECORD_CALL, {0}, types, 2
+    };
+    struct observed obs = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery output = {&artifact, NULL, report, &obs};
+    sigmal_bytes signature = {entry, sizeof entry};
+
+    request.target = SIGMAL_WASM32;
+    assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_REQUEST_FAILED);
+    request.target = SIGMAL_X86_64;
+    binding.signature = signature;
+    assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_REQUEST_FAILED);
+    binding.signature = (sigmal_bytes){0};
+    types[1].kind = SIGMAL_C_SCALAR;
+    types[1].scalar = SIGMAL_U64;
+    types[1].fields = NULL;
+    types[1].field_count = 0;
+    assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_REQUEST_FAILED);
+    types[1] = types[0];
+    binding.kind = SIGMAL_CALL;
+    assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_REQUEST_FAILED);
+    binding.kind = SIGMAL_RECORD_CALL;
+    assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_OK);
+    assert(artifact);
+    sigmal_artifact_release(artifact);
+
+    const char prefix[] = "&{ runPair = { ";
+    const char suffix[] = " }; }";
+    uint8_t wrapped[sizeof prefix - 1 + sizeof c_record_argument_source + sizeof suffix - 1];
+    memcpy(wrapped, prefix, sizeof prefix - 1);
+    memcpy(wrapped + sizeof prefix - 1, c_record_argument_source, sizeof c_record_argument_source);
+    memcpy(wrapped + sizeof prefix - 1 + sizeof c_record_argument_source, suffix, sizeof suffix - 1);
+    request.source = (sigmal_bytes){wrapped, sizeof wrapped};
+    request.export_name = (sigmal_bytes){0};
+    request.arity = 0;
+    sigmal_bound_field_export field = {
+        {B("runPair"), {entry, sizeof entry}}, &binding, 1
+    };
+    assert(sigmal_build_bound_exports_into(&request, NULL, &field, 1, output) == SIGMAL_OK);
+    assert(artifact);
     sigmal_artifact_release(artifact);
 }
 
@@ -1060,6 +1121,7 @@ static void test_streamed_link(int32_t target) {
 
 int main(void) {
     test_c_records(SIGMAL_IR);
+    test_c_record_call(SIGMAL_IR);
     test_interface();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
@@ -1069,6 +1131,7 @@ int main(void) {
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
 #ifdef TEST_LLVM
     test_c_records(SIGMAL_OBJECT);
+    test_c_record_call(SIGMAL_OBJECT);
     test_executable();
     test_startup(SIGMAL_X86_64_LINUX);
     test_startup(SIGMAL_X86_64_QEMU_PVH);
@@ -1366,7 +1429,7 @@ int main(void) {
         assert(sigmal_build_operations(&req, &again, 1, receive, &r) == SIGMAL_REQUEST_FAILED);
         const uint8_t tags[] = {SIGMAL_U32, SIGMAL_U32};
         sigmal_bytes signature = {tags, sizeof tags};
-        sigmal_typed_binding field = {B("again"), SIGMAL_REPEAT, signature};
+        sigmal_typed_binding field = {B("again"), SIGMAL_REPEAT, signature, NULL, 0};
         sigmal_artifact *slot = NULL;
         struct observed obs = {0};
         sigmal_delivery output = {&slot, NULL, report, &obs};

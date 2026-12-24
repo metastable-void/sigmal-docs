@@ -362,11 +362,23 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8
    and SIGMAL_REPEAT. REPEAT uses all scalar inputs of this export.
    Pointers precede scalar arguments in table order as for sigmal_build_operations.
-   The 64-argument limit includes pointers on each side of the call.
+   SIGMAL_RECORD_CALL binds a linked x86-64 System V function returning a flat
+   record. Set signature empty and types to its parameter types followed by
+   one record result type, using sigmal_c_type above. Scalar parameters may
+   use any scalar tag except UNIT. Record fields use U64, I64 or FLOAT64.
+   Use SIGMAL_X86_64 even for IR. For all other kinds, set types to NULL and
+   type_count to zero. The 64-argument limit includes pointers on each side
+   of scalar calls; record calls limit flattened scalar inputs to 64.
    Keep all descriptors and their byte ranges readable and unchanged until
    return. The caller must supply functions matching the full C signatures. */
-enum { SIGMAL_CALL = 5, SIGMAL_CALLBACK = 6 };
-typedef struct { sigmal_bytes name; int32_t kind; sigmal_bytes signature; } sigmal_typed_binding;
+enum { SIGMAL_CALL = 5, SIGMAL_CALLBACK = 6, SIGMAL_RECORD_CALL = 8 };
+typedef struct {
+    sigmal_bytes name;
+    int32_t kind;
+    sigmal_bytes signature;
+    const sigmal_c_type *types;
+    size_t type_count;
+} sigmal_typed_binding;
 sigmal_status sigmal_build_typed_into(const sigmal_request *request,
                                      const sigmal_resolver *resolver,
                                      sigmal_bytes signature,
@@ -402,7 +414,7 @@ sigmal_status sigmal_build_exports_into(const sigmal_request *request,
    as sigmal_build_typed_into. Set binding_count to zero for a pure field
    or a byte fold. Pointers start at slot zero for each field in table order.
    The caller keeps each nested table and its byte ranges live through return.
-   All uses of the same linked name must agree on the exact scalar tags.
+   All uses of the same linked name must agree on the physical C signature.
    Link requests may supply trusted objects, except when a Wasm fold is
    selected. Relink saved objects by name using sigmal_build_exports_into. */
 typedef struct {

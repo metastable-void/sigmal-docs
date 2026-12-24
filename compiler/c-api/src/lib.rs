@@ -60,6 +60,8 @@ pub struct TypedBinding {
     name: Bytes,
     kind: i32,
     signature: Bytes,
+    types: *const CType,
+    type_count: usize,
 }
 
 #[repr(C)]
@@ -208,6 +210,27 @@ unsafe fn c_types<'a>(types: *const CType, count: usize) -> Result<Vec<CValue<'a
     Ok(values)
 }
 
+fn c_abi_type<'a>(ty: &'a CValue<'a>) -> CAbiType<'a> {
+    match ty {
+        CValue::Scalar(scalar) => CAbiType::Scalar(*scalar),
+        CValue::Record(fields) => CAbiType::Record(fields),
+    }
+}
+
+unsafe fn binding_types<'a>(fields: &[TypedBinding]) -> Result<Vec<Vec<CValue<'a>>>, Failure> {
+    fields
+        .iter()
+        .map(|field| match field.kind {
+            8 if field.signature.len == 0 && (1..=65).contains(&field.type_count) => unsafe {
+                c_types(field.types, field.type_count)
+            },
+            8 => Err(invalid("invalid C record call signature")),
+            _ if field.types.is_null() && field.type_count == 0 => Ok(Vec::new()),
+            _ => Err(invalid("C ABI types require a record call binding")),
+        })
+        .collect()
+}
+
 unsafe fn signature_tags<'a>(signature: Bytes) -> Result<&'a [u8], Failure> {
     if !(1..=65).contains(&signature.len) {
         return Err(invalid(
@@ -239,8 +262,9 @@ fn scalar_binding<'a>(name: &'a str, tags: &[u8]) -> Result<sigmal::BoundExport<
 unsafe fn bind_operations<'a>(
     mut bound: sigmal::BoundExport<'a>,
     fields: &'a [TypedBinding],
+    types: &'a [Vec<CValue<'a>>],
 ) -> Result<sigmal::BoundExport<'a>, Failure> {
-    for field in fields {
+    for (field, types) in fields.iter().zip(types) {
         let name = unsafe { text(field.name)? };
         bound = match field.kind {
             5 | 6 => {
@@ -253,6 +277,16 @@ unsafe fn bind_operations<'a>(
                 }
             }
             7 if field.signature.len == 0 => bound.with_operation(name, Operation::Repeat),
+            8 => {
+                let (CValue::Record(result), parameters) = types
+                    .split_last()
+                    .ok_or_else(|| invalid("missing C record call result"))?
+                else {
+                    return Err(invalid("C record call result must be a record"));
+                };
+                let parameters: Vec<_> = parameters.iter().map(c_abi_type).collect();
+                bound.with_record_call(name, &parameters, result)
+            }
             2..=4 if field.signature.len == 0 => {
                 let op = match field.kind {
                     2 => Operation::LoadU8,
@@ -271,6 +305,7 @@ unsafe fn bind_operations<'a>(
 unsafe fn record_field<'a>(
     field: &'a FieldExport,
     bindings: &'a [TypedBinding],
+    types: &'a [Vec<CValue<'a>>],
 ) -> Result<sigmal::FieldExport<'a>, Failure> {
     const BYTES: u8 = 12;
     const U32: u8 = 0;
@@ -290,7 +325,7 @@ unsafe fn record_field<'a>(
     } else {
         let entry = scalar_binding(name, tags)?;
         Ok(sigmal::FieldExport::Scalar(unsafe {
-            bind_operations(entry, bindings)?
+            bind_operations(entry, bindings, types)?
         }))
     }
 }
@@ -585,6 +620,27 @@ unsafe fn run(
         6 | 7 => sigmal::Target::WindowsX86_64,
         _ => sigmal::Target::X86_64,
     };
+    let binding_types = match &bindings {
+        Some((Bindings::Typed(_, ptr), count)) => {
+            vec![unsafe { binding_types(table(*ptr, *count)?)? }]
+        }
+        Some((Bindings::BoundExports(ptr), count)) => {
+            let mut values = Vec::new();
+            for field in unsafe { table(*ptr, *count)? } {
+                values.push(unsafe { binding_types(table(field.bindings, field.binding_count)?)? });
+            }
+            values
+        }
+        _ => Vec::new(),
+    };
+    if target != sigmal::Target::X86_64
+        && binding_types
+            .iter()
+            .flatten()
+            .any(|types| !types.is_empty())
+    {
+        return Err(invalid("C record calls require x86-64 System V"));
+    }
     if target_required && operation != BYTES_IR {
         // Another Rust dependency can enable a backend on sigmal without
         // requesting that backend on the C interface.
@@ -638,7 +694,7 @@ unsafe fn run(
                 } else {
                     let mut exports = Vec::new();
                     for field in fields {
-                        exports.push(unsafe { record_field(field, &[])? });
+                        exports.push(unsafe { record_field(field, &[], &[])? });
                     }
                     record = Some(sigmal::RecordExports::from_fields(exports).map_err(diag)?);
                 }
@@ -646,9 +702,9 @@ unsafe fn run(
             }
             Some((Bindings::BoundExports(ptr), n)) => {
                 let mut exports = Vec::new();
-                for field in unsafe { table(ptr, n)? } {
+                for (field, types) in unsafe { table(ptr, n)? }.iter().zip(&binding_types) {
                     let ops = unsafe { table(field.bindings, field.binding_count)? };
-                    exports.push(unsafe { record_field(&field.field, ops)? });
+                    exports.push(unsafe { record_field(&field.field, ops, types)? });
                 }
                 record = Some(sigmal::RecordExports::from_fields(exports).map_err(diag)?);
                 None
@@ -660,7 +716,7 @@ unsafe fn run(
                     ));
                 }
                 let bound = scalar_binding(binding.name, unsafe { signature_tags(signature)? })?;
-                Some(unsafe { bind_operations(bound, table(ptr, n)?)? })
+                Some(unsafe { bind_operations(bound, table(ptr, n)?, &binding_types[0])? })
             }
             Some((Bindings::Scalars(ptr), n)) => {
                 if arity > 64 || n != arity + 1 {
@@ -715,13 +771,7 @@ unsafe fn run(
         None
     };
     let c_entry = if let Some(ref types) = c_signature {
-        let values: Vec<_> = types
-            .iter()
-            .map(|ty| match ty {
-                CValue::Scalar(scalar) => CAbiType::Scalar(*scalar),
-                CValue::Record(fields) => CAbiType::Record(fields),
-            })
-            .collect();
+        let values: Vec<_> = types.iter().map(c_abi_type).collect();
         Some(
             binding
                 .with_c_abi(&values[..arity], values[arity])

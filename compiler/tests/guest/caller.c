@@ -308,9 +308,9 @@ int check_log(int32_t target, sigmal_bytes source, sigmal_bytes image, const uin
     const uint8_t last[] = {SIGMAL_I8, SIGMAL_FLOAT64};
     const uint8_t record[] = {SIGMAL_U16, SIGMAL_FLOAT64, SIGMAL_I16};
     const sigmal_typed_binding fields[] = {
-        {TEXT("readSample"), SIGMAL_CALLBACK, {read, sizeof read}},
-        {TEXT("lastSample"), SIGMAL_CALLBACK, {last, sizeof last}},
-        {TEXT("record"), SIGMAL_CALLBACK, {record, sizeof record}},
+        {TEXT("readSample"), SIGMAL_CALLBACK, {read, sizeof read}, NULL, 0},
+        {TEXT("lastSample"), SIGMAL_CALLBACK, {last, sizeof last}, NULL, 0},
+        {TEXT("record"), SIGMAL_CALLBACK, {record, sizeof record}, NULL, 0},
     };
     sigmal_artifact *artifact = NULL;
     struct comparison test = {0};
@@ -355,7 +355,7 @@ int check_uefi(sigmal_bytes source, sigmal_bytes image, int console) {
     if (console) {
         const uint8_t signature[] = {SIGMAL_U32, SIGMAL_U64};
         const sigmal_typed_binding field = {
-            TEXT("outputChar"), SIGMAL_CALLBACK, {signature, sizeof signature}
+            TEXT("outputChar"), SIGMAL_CALLBACK, {signature, sizeof signature}, NULL, 0
         };
         sigmal_status status = sigmal_build_typed_into(
             &request, NULL, options.signature, &field, 1, output);
