@@ -1290,6 +1290,26 @@ fn a_call_can_retain_a_smaller_range_from_each_possible_shared_view() {
     let read = "lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
     c.check(reader(&format!("{prefix} w = {call}; {read}")).as_bytes())
         .unwrap();
+    c.check(
+        reader(&format!(
+            "r = &{{ a = lend xs 0 4; b = lend xs 2 4; }};
+             w = .keep (^ 0 {{ Zero => lend r.a 2 1; S _ => lend r.b 2 1; }}) 2 1 2 1;
+             {read}"
+        ))
+        .as_bytes(),
+    )
+    .unwrap();
+    c.check(reader(&format!("w = .keep (lend xs 0 4) 2 1 2 1; {read}")).as_bytes())
+        .unwrap();
+    c.check(reader(&format!("w = lend (lend xs 0 4) 2 1; {read}")).as_bytes())
+        .unwrap();
+    c.check(
+        reader(&format!(
+            "w = lend (^ 0 {{ Zero => lend xs 0 4; S _ => lend xs 2 4; }}) 2 1; {read}"
+        ))
+        .as_bytes(),
+    )
+    .unwrap();
     c.check(reader(&format!("{prefix} w = lend v 2 1; {read}")).as_bytes())
         .unwrap();
     let outside_parent = c
@@ -1327,6 +1347,18 @@ fn a_call_can_retain_a_smaller_range_from_each_possible_shared_view() {
     }; lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
     let error = c.check(reader(escaped).as_bytes()).unwrap_err();
     assert!(error.message.contains("parent"), "{error}");
+    let inline_escape = "w = .keep ({
+        r = &{ a = lend xs 0 4; b = lend xs 2 4; };
+        ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; }
+    }) 2 1 2 1; lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    let error = c.check(reader(inline_escape).as_bytes()).unwrap_err();
+    assert!(error.message.contains("parent"), "{error}");
+    let short_inline = "w = .keep (^ 0 {
+        Zero => lend xs 0 4;
+        S _ => lend xs 2 0;
+    }) 2 1 2 1; 0";
+    let error = c.check(reader(short_inline).as_bytes()).unwrap_err();
+    assert!(error.message.contains("within"), "{error}");
     let closure = "f = {
         v = ^ 0 { Zero => lend xs 0 4; S _ => lend xs 2 4; };
         w = lend v 2 1;
@@ -1336,6 +1368,17 @@ fn a_call_can_retain_a_smaller_range_from_each_possible_shared_view() {
     assert!(error.message.contains("parent"), "{error}");
 
     c.add_unit("exclusive", WINDOWS.as_bytes()).unwrap();
+    let inline_exclusive = "w = .exclusive.lend (^ 0 {
+        Zero => lend xs 0 4;
+        S _ => lend xs 2 4;
+    }) 2 1; 0";
+    let error = c.check(reader(inline_exclusive).as_bytes()).unwrap_err();
+    assert!(error.message.contains("cannot lend exclusively"), "{error}");
+    let mixed = "w = .keep (^ 0 {
+        Zero => lend xs 0 4;
+        S _ => .exclusive.lend xs 2 4;
+    }) 2 1 2 1; 0";
+    c.check(reader(mixed).as_bytes()).unwrap();
     let exclusive = c
         .check(reader(&format!("{prefix} w = .exclusive.lend v 2 1; 0")).as_bytes())
         .unwrap_err();
@@ -1354,6 +1397,18 @@ fn a_call_can_retain_a_smaller_range_from_each_possible_shared_view() {
     };
     let pair = "v = ^ 0 { Zero => lend xs 0 4; S _ => lend ys 2 4; };
         w = .keep v 2 1 2 1;";
+    let inline_pair = "w = .keep (^ 0 { Zero => lend xs 0 4; S _ => lend ys 2 4; }) 2 1 2 1;";
+    for source in ["xs", "ys"] {
+        let error = c
+            .check(
+                two_inputs(&format!(
+                    "{inline_pair} x = .exclusive.lend {source} 2 1; _ = x; {read}"
+                ))
+                .as_bytes(),
+            )
+            .unwrap_err();
+        assert!(error.message.contains("conflicts"), "{source}: {error}");
+    }
     c.check(two_inputs(&format!("{pair} x = .exclusive.lend xs 5 1; _ = x; {read}")).as_bytes())
         .unwrap();
     for source in ["xs", "ys"] {

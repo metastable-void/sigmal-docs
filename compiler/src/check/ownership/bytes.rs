@@ -590,9 +590,51 @@ impl Usage<'_> {
         }
         let receiver = self.receiver(arg, d)?;
         if receiver.slot.is_none() {
-            return Err(Diagnostic::unsupported(
-                "a byte borrow needs a named vector",
-            ));
+            // DECISION(2026-12-25): Reborrow a temporary shared view through its existing roots. Why: the temporary owns no storage and has no holder. Rejected: inventing a parent slot (nothing could keep it live).
+            let loans = match receiver.grant {
+                Ranged(loan) => alloc::vec![loan],
+                Choice(choice) => choice.loans,
+                _ => {
+                    return Err(Diagnostic::unsupported(
+                        "a byte borrow needs a named vector or shared byte view",
+                    ));
+                }
+            };
+            if loans.is_empty() {
+                return Err(Diagnostic::unsupported("empty byte view choice"));
+            }
+            if extent.exclusive {
+                return Err(Diagnostic::new(
+                    arg.span.clone(),
+                    "a temporary shared byte view cannot lend exclusively",
+                ));
+            }
+            let window = self.window(extent, args)?;
+            let mut children = LoanChoice::default();
+            for loan in loans {
+                if loan.exclusive || !window.within(self.kernel, loan.concrete_window()?)? {
+                    return Err(Diagnostic::new(
+                        arg.span.clone(),
+                        "reborrow must fit within its parent byte range",
+                    ));
+                }
+                let child = Loan::concrete(
+                    loan.sources.clone(),
+                    false,
+                    window.clone(),
+                    loan.parents.clone(),
+                )?;
+                if !children.push(&child, self.kernel)? {
+                    return Err(Diagnostic::unsupported(
+                        "cannot reborrow a nonconcrete shared byte choice",
+                    ));
+                }
+            }
+            return if children.loans.len() == 1 {
+                Ok(Ranged(children.loans.pop().expect("one byte loan")))
+            } else {
+                Ok(Choice(Box::new(children)))
+            };
         }
         if let Ranged(parent) = &receiver.grant
             && parent.window.is_none()
