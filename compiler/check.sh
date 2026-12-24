@@ -357,14 +357,28 @@ for t in wasm32 x86_64; do
     "$cli" "$t-object" unused 0 < book/src/examples/answer.sigmal > "$work/unused.o"
     "$llvm_bin/llvm-ar" --format=gnu rcs "$work/helpers.a" "$work/other.o" "$work/unused.o"
     link_helper() {
-        PATH=/nonexistent "$cli" "$t" answer 0 --import-u32 other --object "helper=$1" \
+        first_input=$1
+        shift
+        PATH=/nonexistent "$cli" "$t" answer 0 --import-u32 other --object "helper=$first_input" "$@" \
             < book/src/examples/return-word.sigmal
     }
     link_helper "$work/other.o" > "$work/direct.$t"
     link_helper "$work/helpers.a" > "$work/archived.$t"
     cmp "$work/direct.$t" "$work/archived.$t"
+    printf '%s\n' '&{ U32; } = .machine; x : U32 = 43; x' |
+        "$cli" "$t-object" other 0 > "$work/other43.o"
+    "$llvm_bin/llvm-ar" --format=gnu rcs "$work/other43.a" "$work/other43.o"
+    link_helper "$work/other43.o" > "$work/direct43.$t"
+    if cmp "$work/direct.$t" "$work/direct43.$t" >/dev/null 2>&1; then exit 1; fi
+    link_helper "$work/helpers.a" --object "second=$work/other43.a" > "$work/first.$t"
+    cmp "$work/direct.$t" "$work/first.$t"
+    link_helper "$work/other43.a" --object "second=$work/helpers.a" > "$work/second.$t"
+    cmp "$work/direct43.$t" "$work/second.$t"
     "$llvm_bin/llvm-ar" --format=gnu rcsT "$work/thin.a" "$work/other.o"
     "$llvm_bin/llvm-ar" --format=gnu rcs "$work/wrong.a" "$work/wrong.o"
+    if link_helper "$work/helpers.a" --object "second=$work/wrong.a" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+    test ! -s "$work/unexpected"
+    grep -q 'second' "$work/diag"
     "$llvm_bin/llvm-ar" --format=gnu rcS "$work/unindexed.a" "$work/other.o"
     printf '%s\n' 'define i32 @other() { ret i32 42 }' |
         "$llvm_bin/llvm-as" -o "$work/helper.bc"
@@ -383,6 +397,7 @@ for t in wasm32 x86_64; do
     link_with_extra_object "$work/empty.o" > "$work/again.$t"
     cmp "$work/with-empty.$t" "$work/again.$t"
 done
+echo 'Ordered in-memory archives selected the first definition on Wasm and ELF.'
 # A private variable cannot satisfy or mask the function from a second
 # object. A global data definition would override the weak function.
 "$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/weak.o" <<'EOF'
