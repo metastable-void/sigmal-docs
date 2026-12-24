@@ -37,6 +37,8 @@ pub fn validate_export(name: &str, arity: usize) -> Result<()> {
 mod calls;
 pub use calls::llvm_ir;
 pub(crate) use calls::record_ir;
+mod c_abi;
+pub(crate) use c_abi::c_abi_ir;
 
 type Inputs = BTreeMap<Id, (Id, String)>;
 

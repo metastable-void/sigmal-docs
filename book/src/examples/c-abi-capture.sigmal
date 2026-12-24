@@ -1,0 +1,5 @@
+&{ U64; Float64; wrapAdd64; } = .machine;
+\ (a : U64) (b : U64) (c : U64) (d : U64) (e : U64)
+  (s : &{ value : Float64; count : U64; }) (scale : Float64)
+  -> &{ value : Float64; count : U64; scale : Float64; } =
+    &{ scale = scale; count = wrapAdd64 s.count e; value = s.value; }

@@ -2363,6 +2363,29 @@ sigmal_status status = sigmal_build_scalars_into(
 
 The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 : U64 -> Float64`. Their binary32 counterparts are `toBits` and `fromBits`. The [C client](../examples/scalar-client.c) calls all four through separately compiled Sigmal exports on both targets. It checks the input and output directions independently. The prototype supports literal rounding, selection and bit-preserving calls. The [binary32 addition dictionary](#adding-binary32-values-in-sigmal) implements arithmetic with integer operations. The machine interface has no floating-point arithmetic primitives.
 
+### Passing full-width C records by value
+
+The Rust API can now export a pure Sigmal function with flat C records on x86-64 System V. This first record profile accepts `U64`, `I64`, and `Float64` members, each occupying eight bytes with eight-byte alignment. The caller gives the C field order explicitly; Sigmal checks the exact field keys and types without depending on their source order. It accepts one or two fields in registers when all required registers remain. Otherwise it passes the complete record on the stack. Results larger than two fields use caller-provided storage. Other record layouts, nominal wrappers, Wasm, and Windows still need their own adapters.
+
+The [source function](../examples/c-abi-bump.sigmal) takes a record and returns one. Its value field comes from `bias`, and its count increases by one.
+
+```sigmal
+{{#include ../examples/c-abi-bump.sigmal}}
+```
+
+With `unit` checked from that source, the Rust embedding requests the C declaration `struct Sample bump(struct Sample, double)`, where `Sample` has a `double value` followed by a `uint64_t count`. Build `sigmal` with `llvm-x86` or `llvm` to call `object`.
+
+```rust
+use sigmal::{CAbiType as C, Export, Scalar::{Float64, U64}};
+
+let fields = [("value", Float64), ("count", U64)];
+let entry = Export::new("bump", 2).with_c_abi(
+    &[C::Record(&fields), C::Scalar(Float64)], C::Record(&fields))?;
+let object = entry.object(&unit)?;
+```
+
+`object` returns ELF object bytes in memory. The embedding can pass them to the [in-memory linker](#linking-a-separately-compiled-function) or store them through its own provider. The [C caller](../examples/source-record-caller.c) checks this return, a three-field result, two-register results, and a call in which a two-field argument moves wholly to the stack so a following scalar still gets the last integer register. The Rust test links and runs that caller on x86-64 Linux. The C ABI rule is [specified separately](ffi-layout.md#passing-records-by-value-on-x86-64-system-v).
+
 ### Passing a Boolean or checking a word
 
 Suppose a device sends the value 256 in a flag register. A C caller that converts it to `_Bool` sends true. A caller that keeps only the low byte sends zero. To detect the invalid code, pass the whole word to [`decode_word`](../examples/flag-bindings.sigmal).

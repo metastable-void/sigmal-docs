@@ -627,6 +627,23 @@ pub enum Scalar {
     Unit,
 }
 
+/// A full-width x86-64 System V C argument or result. Record fields are in
+/// C declaration order; their text keys identify fields in the Sigmal record.
+/// The first record profile admits `U64`, `I64`, and `Float64` fields only.
+#[derive(Clone, Copy, Debug)]
+pub enum CAbiType<'a> {
+    Scalar(Scalar),
+    Record(&'a [(&'a str, Scalar)]),
+}
+
+/// A pure checked function exposed through the x86-64 System V C ABI.
+#[derive(Debug)]
+pub struct BoundCExport<'a> {
+    export: Export<'a>,
+    parameters: Vec<CAbiType<'a>>,
+    result: CAbiType<'a>,
+}
+
 fn validate_parameters(parameters: &[Scalar]) -> Result<()> {
     if parameters.contains(&Scalar::Unit) {
         return Err(Diagnostic::unsupported("Unit is only valid as a result"));
@@ -728,6 +745,36 @@ impl<'a> Export<'a> {
         })
     }
 
+    /// Bind an x86-64 System V C signature with full-width scalar records.
+    /// Every record field maps to one eight-byte C member in the given order.
+    pub fn with_c_abi(
+        self,
+        parameters: &[CAbiType<'a>],
+        result: CAbiType<'a>,
+    ) -> Result<BoundCExport<'a>> {
+        self.validate()?;
+        if self.import_u32.is_some() || parameters.len() != self.arity {
+            return Err(Diagnostic::unsupported(
+                "a C ABI export needs one type per argument and no import",
+            ));
+        }
+        for ty in parameters {
+            validate_c_abi_type(*ty, false)?;
+        }
+        validate_c_abi_type(result, true)?;
+        let fields = parameters.iter().map(CAbiType::flat_len).sum::<usize>();
+        if fields > 64 {
+            return Err(Diagnostic::unsupported(
+                "C ABI export exceeds 64 flattened scalar inputs",
+            ));
+        }
+        Ok(BoundCExport {
+            export: self,
+            parameters: parameters.to_vec(),
+            result,
+        })
+    }
+
     /// Supply the complete set of word operations for a continuation-based
     /// entry. Each pair gives a symbol and its number of U32 arguments.
     /// An empty slice keeps the ordinary pure or single-import adapter.
@@ -781,6 +828,53 @@ impl<'a> Export<'a> {
         dependencies: &[LinkInput<'_>],
     ) -> Result<Vec<u8>> {
         unsafe { self.with_calls(&[])?.link(unit, target, dependencies) }
+    }
+}
+
+impl CAbiType<'_> {
+    fn flat_len(&self) -> usize {
+        match self {
+            Self::Scalar(_) => 1,
+            Self::Record(fields) => fields.len(),
+        }
+    }
+}
+
+fn validate_c_abi_type(ty: CAbiType<'_>, result: bool) -> Result<()> {
+    let full_width = |ty| matches!(ty, Scalar::U64 | Scalar::I64 | Scalar::Float64);
+    match ty {
+        CAbiType::Scalar(Scalar::Unit) if result => Ok(()),
+        CAbiType::Scalar(ty) if full_width(ty) => Ok(()),
+        CAbiType::Record(fields) if !fields.is_empty() && fields.len() <= 64 => {
+            let mut names = BTreeSet::new();
+            for &(name, field) in fields {
+                if !names.insert(name) {
+                    return Err(Diagnostic::unsupported("duplicate C record field key"));
+                }
+                if !full_width(field) {
+                    return Err(Diagnostic::unsupported(
+                        "C record fields must be U64, I64, or Float64",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(Diagnostic::unsupported(
+            "this C ABI profile supports U64, I64, Float64, and record results or arguments",
+        )),
+    }
+}
+
+impl BoundCExport<'_> {
+    /// Emit LLVM IR for the x86-64 System V C ABI.
+    pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
+        emit::c_abi_ir(unit, self)
+    }
+
+    /// Emit an x86-64 ELF relocatable object with that C signature.
+    #[cfg(feature = "llvm-x86")]
+    pub fn object(&self, unit: &Checked) -> Result<Vec<u8>> {
+        backend::object(&self.llvm_ir(unit)?, Target::X86_64).map_err(backend_error)
     }
 }
 

@@ -89,7 +89,7 @@ pub(crate) fn record_ir(
     Ok(module)
 }
 
-fn function<'a>(
+pub(super) fn function<'a>(
     k: &mut Kernel,
     item: Item,
     bound: &BoundExport<'a>,

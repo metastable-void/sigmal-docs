@@ -1,0 +1,4 @@
+&{ U64; wrapAdd64; } = .machine;
+\ (a : U64) (b : U64) (c : U64) (d : U64) (e : U64)
+  (pair : &{ left : U64; right : U64; }) (last : U64) -> U64 =
+    wrapAdd64 (wrapAdd64 pair.left pair.right) last

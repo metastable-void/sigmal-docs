@@ -1,0 +1,4 @@
+&{ U64; Float64; wrapAdd64; } = .machine;
+\ (s : &{ value : Float64; count : U64; }) (bias : Float64)
+  -> &{ value : Float64; count : U64; } =
+    &{ count = wrapAdd64 s.count 1; value = bias; }
