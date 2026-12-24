@@ -2407,6 +2407,28 @@ Here `B` constructs a `sigmal_bytes` view of a string literal, as in the [C test
 
 `object` returns ELF object bytes in memory. The embedding can pass them to the [in-memory linker](#linking-a-separately-compiled-function) or store them through its own provider. The [C caller](../examples/source-record-caller.c) checks this return, a three-field result, two-register results, and a call in which a two-field argument moves wholly to the stack so a following scalar still gets the last integer register. The Rust test links and runs that caller on x86-64 Linux. The C ABI rule is [specified separately](ffi-layout.md#passing-records-by-value-on-x86-64-system-v).
 
+### Calling a C function that returns a record
+
+An operation binding can receive a flat C record on x86-64 System V. The Sigmal source describes the request and gives the complete record to its continuation. This [example](../examples/c-record-call.sigmal) reads both fields of a result with one integer and one floating-point member.
+
+```sigmal
+{{#include ../examples/c-record-call.sigmal}}
+```
+
+The Rust embedding binds the operation key to a C symbol with the same name. The result fields use the C declaration order; the checker requires the exact Sigmal keys and types.
+
+```rust
+use sigmal::{Export, Scalar::{Float64, U64}, Target};
+
+let fields = [("left", U64), ("right", Float64)];
+let entry = Export::new("runPair", 1)
+    .with_scalars(&[U64], U64)?
+    .with_record_call("makePair", &[U64], &fields)?;
+let object = entry.object(&unit, Target::X86_64)?;
+```
+
+The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. Record parameters, other layouts, and other target ABIs still need bindings. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls` to check the linked objects. The source and IR checks run without that feature.
+
 ### Passing a Boolean or checking a word
 
 Suppose a device sends the value 256 in a flag register. A C caller that converts it to `_Bool` sends true. A caller that keeps only the low byte sends zero. To detect the invalid code, pass the whole word to [`decode_word`](../examples/flag-bindings.sigmal).

@@ -1,36 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Full-width C records on the x86-64 System V boundary.
 use super::*;
-use crate::{BoundCExport, CAbiType, Export, kernel::Field};
+use crate::{BoundCExport, CAbiType, Export};
 
 #[derive(Clone, Copy)]
 enum Passing {
     Direct,
     ByValue,
-}
-
-fn record_type(fields: &[(&str, Scalar)]) -> String {
-    let mut ty = String::from("{ ");
-    for (i, (_, field)) in fields.iter().enumerate() {
-        if i != 0 {
-            ty.push_str(", ");
-        }
-        ty.push_str(field.abi());
-    }
-    ty.push_str(" }");
-    ty
-}
-
-fn expected_row(k: &mut Kernel, fields: &[(&str, Scalar)]) -> Result<Id> {
-    let mut row = Vec::new();
-    for &(key, ty) in fields {
-        row.push(Field {
-            name: key.into(),
-            var: k.put(Node::Var)?,
-            ty: ty.ty(),
-        });
-    }
-    k.put(Node::Row(row))
 }
 
 fn argument(k: &mut Kernel, ty: CAbiType<'_>, flat: &mut Vec<(Id, Scalar)>) -> Result<(Id, Id)> {
@@ -41,7 +17,7 @@ fn argument(k: &mut Kernel, ty: CAbiType<'_>, flat: &mut Vec<(Id, Scalar)>) -> R
             Ok((var, ty.ty()))
         }
         CAbiType::Record(fields) => {
-            let expected = expected_row(k, fields)?;
+            let expected = record_row(k, fields)?;
             let mut values = Vec::new();
             for &(key, ty) in fields {
                 let var = k.put(Node::Var)?;
@@ -64,7 +40,7 @@ fn output(k: &mut Kernel, item: Item, ty: CAbiType<'_>) -> Result<Vec<(Scalar, I
             Ok(vec![(scalar, item.value)])
         }
         CAbiType::Record(fields) => {
-            let expected = expected_row(k, fields)?;
+            let expected = record_row(k, fields)?;
             if !k.equal(item.ty, expected, 0)? {
                 return Err(Diagnostic::unsupported(
                     "C record result differs from source",

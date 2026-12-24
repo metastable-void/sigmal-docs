@@ -3,8 +3,8 @@
 use crate::{
     Checked, Diagnostic, Result, Scalar, Target,
     kernel::{
-        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, I8, I16, I32, I64, Id, Item, Kernel, MEMORY,
-        Node, Op, U8, U16, U32, U64, WordOp, bool_index,
+        BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Field, I8, I16, I32, I64, Id, Item, Kernel,
+        MEMORY, Node, Op, U8, U16, U32, U64, WordOp, bool_index,
     },
 };
 use alloc::{
@@ -41,6 +41,30 @@ mod c_abi;
 pub(crate) use c_abi::c_abi_ir;
 
 type Inputs = BTreeMap<Id, (Id, String)>;
+
+fn record_type<S: AsRef<str>>(fields: &[(S, Scalar)]) -> String {
+    let mut ty = String::from("{ ");
+    for (i, (_, scalar)) in fields.iter().enumerate() {
+        if i != 0 {
+            ty.push_str(", ");
+        }
+        ty.push_str(scalar.abi());
+    }
+    ty.push_str(" }");
+    ty
+}
+
+fn record_row<S: AsRef<str>>(k: &mut Kernel, fields: &[(S, Scalar)]) -> Result<Id> {
+    let mut row = Vec::new();
+    for (name, scalar) in fields {
+        row.push(Field {
+            name: name.as_ref().into(),
+            var: k.put(Node::Var)?,
+            ty: scalar.ty(),
+        });
+    }
+    k.put(Node::Row(row))
+}
 
 impl Scalar {
     fn ty(self) -> Id {
@@ -601,6 +625,7 @@ fn fold_function(
         &BTreeMap::new(),
         false,
     )?;
+    body.finish();
     ir.push_str("}\n");
     Ok(ir)
 }
@@ -635,6 +660,8 @@ enum ByteRange {
 struct Body<'a> {
     inputs: Inputs,
     ir: &'a mut String,
+    entry_allocas: String,
+    entry_at: usize,
     block: String,
     next: usize,
     calls: usize,
@@ -644,14 +671,22 @@ struct Body<'a> {
 impl<'a> Body<'a> {
     fn new(ir: &'a mut String, inputs: Inputs) -> Self {
         ir.push_str("entry:\n");
+        let entry_at = ir.len();
         Self {
             inputs,
             ir,
+            entry_allocas: String::new(),
+            entry_at,
             block: "entry".into(),
             next: 0,
             calls: 0,
             charged: 0,
         }
+    }
+
+    fn finish(self) {
+        // DECISION(2026-12-24): Place C record result slots in the entry block. Why: Repeated calls must reuse storage instead of growing the stack on every step.
+        self.ir.insert_str(self.entry_at, &self.entry_allocas);
     }
 
     fn label(&mut self, name: String) {

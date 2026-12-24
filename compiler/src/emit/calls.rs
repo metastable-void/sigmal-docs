@@ -4,10 +4,10 @@
 use super::*;
 use crate::{
     Binding, BoundExport, FieldExport,
-    kernel::{Field, TYPE, UNIT, UNIT_TYPE},
+    kernel::{TYPE, UNIT, UNIT_TYPE},
 };
 
-type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding)>;
+type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding, Id)>;
 
 // LLVM places the extension attribute before the result type and after
 // each parameter type, on both the declaration and the call.
@@ -58,6 +58,11 @@ pub(crate) fn record_ir(
             let item = Item { value, ty };
             match entry {
                 FieldExport::Scalar(bound) => {
+                    if bound.has_record_calls() && target.is_some_and(|t| t != Target::X86_64) {
+                        return Err(Diagnostic::unsupported(
+                            "C record calls require the x86-64 System V target",
+                        ));
+                    }
                     if bound.has_callbacks() {
                         callbacks.push(name);
                     }
@@ -113,7 +118,8 @@ pub(super) fn function<'a>(
         let finish = k.arrows(&[bound.result.ty()], r)?;
         for (&name, binding) in calls {
             let var = k.put(Node::Var)?;
-            let reply = k.arrows(&[binding.reply_type()], r)?;
+            let reply_ty = binding.reply_type(k)?;
+            let reply = k.arrows(&[reply_ty], r)?;
             let ty = match binding {
                 Binding::FoldU8(_) => {
                     let step = k.arrows(&[U32, U8], U32)?;
@@ -121,7 +127,7 @@ pub(super) fn function<'a>(
                 }
                 Binding::LoadU8(_) => k.arrows(&[U32, reply], r)?,
                 Binding::StoreU8(_) => k.arrows(&[U32, U8, reply], r)?,
-                Binding::Call { parameters, .. } => {
+                Binding::Call { parameters, .. } | Binding::RecordCall { parameters, .. } => {
                     let mut args: Vec<_> = parameters.iter().map(|p| p.ty()).collect();
                     args.push(reply);
                     k.arrows(&args, r)?
@@ -133,7 +139,7 @@ pub(super) fn function<'a>(
                 ty,
             });
             let op = k.put(Node::Var)?;
-            imports.insert(op, (name, binding));
+            imports.insert(op, (name, binding, reply_ty));
             ops.push((name.into(), op));
         }
         let result = k.arrows(&parameters.map(Scalar::ty).collect::<Vec<_>>(), r)?;
@@ -181,7 +187,7 @@ pub(super) fn function<'a>(
                 result: Scalar::U32,
                 callback: None,
             };
-            imports.insert(op, (name, &nullary));
+            imports.insert(op, (name, &nullary, Scalar::U32.ty()));
             let cont = k.put(Node::Lam { var, body })?;
             k.apply(op, cont, 0)?
         } else {
@@ -200,6 +206,33 @@ pub(super) fn function<'a>(
             if i > 0 {
                 ir.push_str(", ");
             }
+            abi_parameter(&mut ir, ty);
+        }
+        ir.push_str(") nobuiltin\n");
+    }
+    for (symbol, parameters, fields) in bound.record_calls() {
+        if !declared.insert(symbol) {
+            continue;
+        }
+        ir.push_str("declare hidden ");
+        if fields.len() > 2 {
+            ir.push_str("void");
+        } else if fields.len() == 1 {
+            ir.push_str(fields[0].1.abi());
+        } else {
+            ir.push_str(&record_type(fields));
+        }
+        write!(ir, " @{symbol}(").unwrap();
+        let mut first = true;
+        if fields.len() > 2 {
+            write!(ir, "ptr sret({}) align 8", record_type(fields)).unwrap();
+            first = false;
+        }
+        for &ty in parameters {
+            if !first {
+                ir.push_str(", ");
+            }
+            first = false;
             abi_parameter(&mut ir, ty);
         }
         ir.push_str(") nobuiltin\n");
@@ -243,6 +276,7 @@ pub(super) fn function<'a>(
         &imports,
         operations,
     )?;
+    body.finish();
     ir.push_str("}\n");
 
     Ok(ir)
@@ -250,6 +284,7 @@ pub(super) fn function<'a>(
 
 enum Reply {
     Scalar(Id, String),
+    Record(Id, Vec<(String, Scalar, String)>),
     Unit,
 }
 
@@ -258,6 +293,7 @@ impl Reply {
         match self {
             Self::Unit => UNIT_TYPE,
             Self::Scalar(ty, _) => *ty,
+            Self::Record(ty, _) => *ty,
         }
     }
 }
@@ -296,30 +332,34 @@ impl Pending {
 struct Request<'a> {
     name: &'a str,
     binding: &'a Binding,
+    reply_ty: Id,
     args: Vec<Id>,
     continuation: Id,
 }
 
 impl Binding {
-    fn reply_type(&self) -> Id {
+    fn reply_type(&self, k: &mut Kernel) -> Result<Id> {
         match self {
-            Self::LoadU8(_) => U8,
-            Self::StoreU8(_) => UNIT_TYPE,
-            Self::FoldU8(_) => U32,
-            Self::Call { result, .. } => result.ty(),
+            Self::LoadU8(_) => Ok(U8),
+            Self::StoreU8(_) => Ok(UNIT_TYPE),
+            Self::FoldU8(_) => Ok(U32),
+            Self::Call { result, .. } => Ok(result.ty()),
+            Self::RecordCall { fields, .. } => record_row(k, fields),
         }
     }
 }
 
 fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Option<Request<'a>>> {
-    let Some(&(name, binding)) = imports.get(&head) else {
+    let Some(&(name, binding, reply_ty)) = imports.get(&head) else {
         return Ok(None);
     };
     let arity = match binding {
         Binding::LoadU8(_) => 1,
         Binding::StoreU8(_) => 2,
         Binding::FoldU8(_) => 4,
-        Binding::Call { parameters, .. } => parameters.len(),
+        Binding::Call { parameters, .. } | Binding::RecordCall { parameters, .. } => {
+            parameters.len()
+        }
     };
     if args.len() != arity + 1 {
         return Err(Diagnostic::unsupported("wrong operation arity"));
@@ -327,6 +367,7 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
     Ok(Some(Request {
         name,
         binding,
+        reply_ty,
         continuation: args.pop().unwrap(),
         args,
     }))
@@ -372,7 +413,7 @@ fn common_tail(k: &mut Kernel, imports: &Imports<'_>, mut arms: [Id; 2]) -> Resu
     }
     let [left, right] = ops;
     // The same unannotated lambda can ignore arguments of different types.
-    if left.binding.reply_type() != right.binding.reply_type() {
+    if left.reply_ty != right.reply_ty {
         return Ok(None);
     }
     let mut shared_request = left.name == right.name && left.args == right.args;
@@ -482,6 +523,81 @@ impl Body<'_> {
                     Ok(Reply::Scalar(result.ty(), reg))
                 }
             }
+            Binding::RecordCall { parameters, fields } => {
+                let ty = record_type(fields);
+                let mut operands = String::new();
+                if fields.len() > 2 {
+                    let slot = format!("%record_slot{n}");
+                    let alloca = format!("  {slot} = alloca {ty}, align 8\n");
+                    k.spend(alloca.len())?;
+                    self.entry_allocas.push_str(&alloca);
+                    write!(operands, "ptr sret({ty}) align 8 {slot}").unwrap();
+                }
+                for (arg, &scalar) in op.args.into_iter().zip(parameters) {
+                    let value = self.abi_value(k, arg, scalar)?;
+                    if !operands.is_empty() {
+                        operands.push_str(", ");
+                    }
+                    abi_parameter(&mut operands, scalar);
+                    write!(operands, " {value}").unwrap();
+                }
+                if fields.len() > 2 {
+                    writeln!(self.ir, "  call void @{}({operands}) nobuiltin", op.name).unwrap();
+                } else if fields.len() == 1 {
+                    writeln!(
+                        self.ir,
+                        "  {reg} = call {} @{}({operands}) nobuiltin",
+                        fields[0].1.abi(),
+                        op.name
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(
+                        self.ir,
+                        "  {reg} = call {ty} @{}({operands}) nobuiltin",
+                        op.name
+                    )
+                    .unwrap();
+                }
+                let mut values = Vec::new();
+                for (i, (name, scalar)) in fields.iter().enumerate() {
+                    let field = format!("%record{n}_{i}");
+                    let value = if fields.len() > 2 {
+                        let ptr = format!("%record_ptr{n}_{i}");
+                        writeln!(
+                            self.ir,
+                            "  {ptr} = getelementptr {ty}, ptr %record_slot{n}, i32 0, i32 {i}"
+                        )
+                        .unwrap();
+                        writeln!(
+                            self.ir,
+                            "  {field} = load {}, ptr {ptr}, align 8",
+                            scalar.abi()
+                        )
+                        .unwrap();
+                        field
+                    } else if fields.len() == 1 {
+                        reg.clone()
+                    } else {
+                        writeln!(self.ir, "  {field} = extractvalue {ty} {reg}, {i}").unwrap();
+                        field
+                    };
+                    let value = if let Some(width) = scalar.bit_width() {
+                        let bits = format!("%record_bits{n}_{i}");
+                        writeln!(
+                            self.ir,
+                            "  {bits} = bitcast {} {value} to {width}",
+                            scalar.abi()
+                        )
+                        .unwrap();
+                        bits
+                    } else {
+                        value
+                    };
+                    values.push((name.clone(), *scalar, value));
+                }
+                Ok(Reply::Record(op.reply_ty, values))
+            }
         }
     }
 
@@ -509,6 +625,15 @@ impl Body<'_> {
                 self.inputs.insert(var, (ty, reg));
                 var
             }
+            Reply::Record(_, fields) => {
+                let mut values = Vec::new();
+                for (name, scalar, reg) in fields {
+                    let var = k.put(Node::Var)?;
+                    self.inputs.insert(var, (scalar.ty(), reg));
+                    values.push((name.as_str().into(), var));
+                }
+                k.put(Node::Record(values))?
+            }
         };
         k.apply(continuation, value, 0)
     }
@@ -527,11 +652,37 @@ impl Body<'_> {
         if incoming.len() == 1 || ty == UNIT_TYPE {
             return Ok(incoming.pop().unwrap().1);
         }
+        if let Reply::Record(_, fields) = &incoming[0].1 {
+            let mut merged = Vec::new();
+            for (i, (key, scalar, _)) in fields.iter().enumerate() {
+                let field_name = format!("{name}_{i}");
+                let width = scalar_width(scalar.ty());
+                write!(self.ir, "  {field_name} = phi {width} ").unwrap();
+                for (j, (block, reply)) in incoming.iter().enumerate() {
+                    let Reply::Record(_, other) = reply else {
+                        return Err(Diagnostic::unsupported("inconsistent record replies"));
+                    };
+                    let Some((other_key, other_scalar, value)) = other.get(i) else {
+                        return Err(Diagnostic::unsupported("inconsistent record replies"));
+                    };
+                    if other_key != key || other_scalar != scalar || other.len() != fields.len() {
+                        return Err(Diagnostic::unsupported("inconsistent record replies"));
+                    }
+                    if j > 0 {
+                        self.ir.push_str(", ");
+                    }
+                    write!(self.ir, "[ {value}, %{block} ]").unwrap();
+                }
+                self.ir.push('\n');
+                merged.push((key.clone(), *scalar, field_name));
+            }
+            return Ok(Reply::Record(ty, merged));
+        }
         let width = scalar_width(ty);
         write!(self.ir, "  {name} = phi {width} ").unwrap();
         for (i, (block, reply)) in incoming.into_iter().enumerate() {
             let Reply::Scalar(_, value) = reply else {
-                unreachable!()
+                return Err(Diagnostic::unsupported("inconsistent operation results"));
             };
             if i > 0 {
                 self.ir.push_str(", ");

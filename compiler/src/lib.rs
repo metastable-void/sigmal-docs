@@ -611,6 +611,10 @@ enum Binding {
         // The callback pointer and state occupy consecutive slots.
         callback: Option<usize>,
     },
+    RecordCall {
+        parameters: Vec<Scalar>,
+        fields: Vec<(String, Scalar)>,
+    },
     LoadU8(usize),
     StoreU8(usize),
     FoldU8(usize),
@@ -934,6 +938,21 @@ impl<'a> BoundExport<'a> {
         })
     }
 
+    fn record_calls(&self) -> impl Iterator<Item = (&'a str, &[Scalar], &[(String, Scalar)])> {
+        self.imports
+            .iter()
+            .filter_map(|(&name, binding)| match binding {
+                Binding::RecordCall { parameters, fields } => {
+                    Some((name, parameters.as_slice(), fields.as_slice()))
+                }
+                _ => None,
+            })
+    }
+
+    fn has_record_calls(&self) -> bool {
+        self.record_calls().next().is_some()
+    }
+
     /// Add one operation field. With any fields present, the entry must
     /// take R, a continuation for the export result and the exact operation
     /// record before its ordinary scalar parameters.
@@ -980,6 +999,32 @@ impl<'a> BoundExport<'a> {
                 parameters: parameters.to_vec(),
                 result,
                 callback: None,
+            },
+            0,
+        )
+    }
+
+    /// Bind a linked x86-64 System V C function returning a flat record.
+    /// The checked operation receives that record once through its continuation.
+    pub fn with_record_call(
+        self,
+        name: &'a str,
+        parameters: &[Scalar],
+        fields: &[(&str, Scalar)],
+    ) -> Result<Self> {
+        validate_export(name, parameters.len())?;
+        validate_parameters(parameters)?;
+        validate_c_abi_type(CAbiType::Record(fields), true)?;
+        if name == self.export.name {
+            return Err(Diagnostic::unsupported(
+                "import and export names must differ",
+            ));
+        }
+        self.insert(
+            name,
+            Binding::RecordCall {
+                parameters: parameters.to_vec(),
+                fields: fields.iter().map(|&(key, ty)| (key.into(), ty)).collect(),
             },
             0,
         )
@@ -1042,6 +1087,11 @@ impl<'a> BoundExport<'a> {
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn object(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
+        if self.has_record_calls() && target != Target::X86_64 {
+            return Err(Diagnostic::unsupported(
+                "C record calls require the x86-64 System V target",
+            ));
+        }
         backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
     }
 
@@ -1120,6 +1170,7 @@ impl<'a> RecordExports<'a> {
     pub fn from_fields(entries: Vec<FieldExport<'a>>) -> Result<Self> {
         let names = validate_exports(entries.iter().map(FieldExport::name))?;
         let mut imports = BTreeMap::new();
+        let mut record_imports = BTreeMap::new();
         for entry in &entries {
             match entry {
                 FieldExport::Scalar(s) => {
@@ -1135,7 +1186,33 @@ impl<'a> RecordExports<'a> {
                             )));
                         }
                         let signature = (params, result);
+                        if record_imports.contains_key(name) {
+                            return Err(Diagnostic::unsupported(alloc::format!(
+                                "conflicting signatures for linked function {name}"
+                            )));
+                        }
                         if imports
+                            .insert(name, signature)
+                            .is_some_and(|old| old != signature)
+                        {
+                            return Err(Diagnostic::unsupported(alloc::format!(
+                                "conflicting signatures for linked function {name}"
+                            )));
+                        }
+                    }
+                    for (name, params, fields) in s.record_calls() {
+                        if names.contains(name) {
+                            return Err(Diagnostic::unsupported(alloc::format!(
+                                "linked function {name} conflicts with an export"
+                            )));
+                        }
+                        if imports.contains_key(name) {
+                            return Err(Diagnostic::unsupported(alloc::format!(
+                                "conflicting signatures for linked function {name}"
+                            )));
+                        }
+                        let signature = (params, fields);
+                        if record_imports
                             .insert(name, signature)
                             .is_some_and(|old| old != signature)
                         {

@@ -1,0 +1,10 @@
+&{ U64; Float64; toBits64; wrapAdd64; } = .machine;
+
+Pair = &{ left : U64; right : Float64; };
+Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
+    makePair : U64 -> (Pair -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : U64 -> R) (io : Calls R) (x : U64) -> R =
+    io.makePair x \ (pair : Pair) -> R =
+        done (wrapAdd64 pair.left (toBits64 pair.right))
