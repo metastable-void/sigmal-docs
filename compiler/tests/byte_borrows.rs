@@ -203,8 +203,17 @@ fn an_inline_symbolic_view_forwards_only_its_formal_range() {
         "(_ : Nat) (_ : Nat) -> Packet = xs;",
         "(i : Nat) (n : Nat) -> Packet = .windows.lend (.windows.lend xs i n) i n;",
     );
-    let error = compiler(WINDOWS).check(exclusive.as_bytes()).unwrap_err();
-    assert!(error.message.contains("cannot lend exclusively"), "{error}");
+    compiler(WINDOWS).check(exclusive.as_bytes()).unwrap();
+    let local = WINDOWS.replace(
+        "(_ : Nat) (_ : Nat) -> Packet = xs;",
+        "(i : Nat) (n : Nat) -> Packet = {
+            v = .windows.lend xs i n; .windows.lend { v } i n
+        };",
+    );
+    compiler(WINDOWS).check(local.as_bytes()).unwrap();
+    let changed = exclusive.replace("(.windows.lend xs i n) i n;", "(.windows.lend xs i n) n i;");
+    let error = compiler(WINDOWS).check(changed.as_bytes()).err().unwrap();
+    assert!(error.message.contains("same byte range"), "{error}");
 
     let live_child = WINDOWS.replace(
         "(_ : Nat) (_ : Nat) -> Packet = xs;",
@@ -214,6 +223,102 @@ fn an_inline_symbolic_view_forwards_only_its_formal_range() {
     );
     let error = compiler(&shared).check(live_child.as_bytes()).unwrap_err();
     assert!(error.message.contains("conflicts"), "{error}");
+
+    let shared_parent = WINDOWS.replace(
+        "(_ : Nat) (_ : Nat) -> Packet = xs;",
+        "(i : Nat) (n : Nat) -> Packet =
+            .exclusive.lend (.windows.lend xs i n) i n;",
+    );
+    let mut c = compiler(&shared);
+    c.add_unit("exclusive", WINDOWS.as_bytes()).unwrap();
+    let error = c.check(shared_parent.as_bytes()).err().unwrap();
+    assert!(error.message.contains("cannot lend exclusively"), "{error}");
+}
+
+#[test]
+fn an_inline_exclusive_byte_view_transfers_its_range() {
+    let read = "lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    check(&format!("w = lend (lend xs 0 4) 2 1; {read}")).unwrap();
+    check(&format!(
+        "w = lend (lend xs 0 4) 2 1; x = lend xs 3 1; _ = x; {read}"
+    ))
+    .unwrap();
+    check(&format!(
+        "v = lend xs 0 4; w = lend (lend v 0 4) 2 1; {read}"
+    ))
+    .unwrap();
+    check(&format!("w = lend {{ v = lend xs 0 4; v }} 2 1; {read}")).unwrap();
+    check(&format!(
+        "r = &{{ view = lend xs 0 4; }}; w = lend ({{ r }}).view 2 1; {read}"
+    ))
+    .unwrap();
+    check(&format!(
+        "w = lend (^ 0 {{ Zero => lend xs 0 4; S _ => lend xs 0 4; }}) 2 1; {read}"
+    ))
+    .unwrap();
+
+    let error = check("w = lend (lend xs 0 4) 2 1; x = lend xs 2 1; 0").unwrap_err();
+    assert!(error.message.contains("conflicts"), "{error}");
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    let mut c = compiler(WINDOWS);
+    c.add_unit("shared", shared.as_bytes()).unwrap();
+    let error = c
+        .check(reader("w = lend (.shared.lend xs 0 4) 2 1; 0").as_bytes())
+        .err()
+        .expect("an inline shared view cannot lend exclusively");
+    assert!(error.message.contains("cannot lend exclusively"), "{error}");
+    let error = check("v = lend xs 0 4; w = lend { v } 2 1; _ = v; 0")
+        .err()
+        .expect("an inline exclusive transfer must move its source holder");
+    assert!(error.message.contains("moved"), "{error}");
+    let error = check(
+        "r = &{ view = lend xs 0 4; };
+        w = lend ({ r }).view 2 1; _ = r; 0",
+    )
+    .err()
+    .expect("a projected temporary must not copy its exclusive field");
+    assert!(error.message.contains("moved"), "{error}");
+    let error = check(
+        "v = lend xs 0 4; c = lend v 2 1;
+        w = lend { v } 2 1; _ = c; 0",
+    )
+    .err()
+    .expect("a view with a live child cannot transfer again");
+    assert!(error.message.contains("parent"), "{error}");
+    let error = check("w = lend { xs } 0 4; 0")
+        .err()
+        .expect("an unnamed whole-vector grant needs an owner or holder");
+    assert!(error.message.contains("named vector"), "{error}");
+    let error = check(
+        "v = lend xs 0 4; w = lend (^ 0 {
+        Zero => v; S _ => v;
+    }) 2 1; _ = v; 0",
+    )
+    .err()
+    .expect("each match arm must move its source holder");
+    assert!(error.message.contains("moved"), "{error}");
+    let error = check("v = lend xs 0 4; w = lend (lend v 0 4) 2 1; _ = v; 0").unwrap_err();
+    assert!(error.message.contains("parent"), "{error}");
+    let error = check("w = lend ({ v = lend xs 0 4; lend v 0 4 }) 2 1; 0")
+        .err()
+        .expect("a child cannot outlive a local parent");
+    assert!(error.message.contains("parent"), "{error}");
+    let error = check(
+        "w = lend (lend xs 0 4) {
+        x = lend xs 2 1; _ = x; 2
+    } 1; 0",
+    )
+    .err()
+    .expect("a later selector cannot borrow the child's byte");
+    assert!(error.message.contains("conflicts"), "{error}");
+    let error = check(
+        "w = lend (^ 0 {
+        Zero => lend xs 0 4;
+        S _ => lend xs 4 4;
+    }) 2 1; 0",
+    )
+    .unwrap_err();
+    assert!(error.message.contains("incompatible"), "{error}");
 }
 
 #[test]

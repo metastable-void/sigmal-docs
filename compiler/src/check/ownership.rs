@@ -1704,7 +1704,7 @@ impl<'a> Usage<'a> {
     // Wrap exposes a row at its original place. Copying its grants here
     // would let the caller move the same field through two different names.
     fn scrutinee(&mut self, e: &Expr, d: usize) -> Result<Grant> {
-        let value = self.receiver(e, d)?;
+        let value = self.receiver(e, Demand::Shared, d)?;
         let input = if let Some(slot) = value.slot
             && let Some(Parts(_)) = value.grant.at(&value.path)
         {
@@ -2142,14 +2142,14 @@ impl<'a> Usage<'a> {
         Ok((expr, slot, path))
     }
 
-    fn receiver(&mut self, expr: &Expr, d: usize) -> Result<Receiver> {
+    fn receiver(&mut self, expr: &Expr, demand: Demand, d: usize) -> Result<Receiver> {
         let (expr, slot, path) = self.place(expr)?;
         let grant = if let Some(slot) = slot {
             self.slots
                 .remove(&slot)
                 .ok_or_else(|| Diagnostic::unsupported("missing local grant").at(&expr.span))?
         } else {
-            self.eval(expr, Demand::Shared, d)?
+            self.eval(expr, demand, d)?
         };
         Ok(Receiver { slot, grant, path })
     }
@@ -2195,7 +2195,7 @@ impl<'a> Usage<'a> {
     }
 
     fn projection(&mut self, e: &Expr, demand: Demand, d: usize) -> Result<Grant> {
-        let value = self.receiver(e, d)?;
+        let value = self.receiver(e, Demand::Shared, d)?;
         self.project(value, demand, &e.span)
     }
 
@@ -2257,7 +2257,7 @@ impl<'a> Usage<'a> {
                             Diagnostic::unsupported("missing or ambiguous field selection")
                                 .at(&expr.span)
                         })?;
-                    let mut value = self.receiver(expr, d)?;
+                    let mut value = self.receiver(expr, Demand::Shared, d)?;
                     if value.grant == Never {
                         return Ok(Never);
                     }

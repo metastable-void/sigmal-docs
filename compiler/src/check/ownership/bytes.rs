@@ -588,15 +588,41 @@ impl Usage<'_> {
                 )
                 .map(Ranged);
         }
-        let receiver = self.receiver(arg, d)?;
+        let receiver = self.receiver(
+            arg,
+            if extent.exclusive {
+                // Take a named view used through an inline block or match.
+                Demand::Value
+            } else {
+                Demand::Shared
+            },
+            d,
+        )?;
+        let receiver = if receiver.slot.is_none() && !receiver.path.is_empty() {
+            Receiver {
+                slot: None,
+                grant: self.project(
+                    receiver,
+                    if extent.exclusive {
+                        Demand::Value
+                    } else {
+                        Demand::Shared
+                    },
+                    &arg.span,
+                )?,
+                path: Vec::new(),
+            }
+        } else {
+            receiver
+        };
         if let Ranged(parent) = &receiver.grant
             && parent.window.is_none()
         {
-            // DECISION(2026-12-25): A temporary may forward one unchanged formal range. Why: its source and copied selector bindings stay stable without a holder.
-            if extent.exclusive && receiver.slot.is_none() {
+            // DECISION(2026-12-25): A temporary may transfer one unchanged formal range. Why: its source and copied selector bindings stay stable without a holder.
+            if extent.exclusive && !parent.exclusive {
                 return Err(Diagnostic::new(
                     arg.span.clone(),
-                    "a temporary shared byte view cannot lend exclusively",
+                    "a shared byte view cannot lend exclusively",
                 ));
             }
             let slots = self
@@ -607,7 +633,6 @@ impl Usage<'_> {
                 || !parent.parents.is_empty()
                 || declared.is_none()
                 || slots.as_ref() != declared
-                || extent.exclusive && !parent.exclusive
             {
                 return Err(Diagnostic::unsupported(
                     "forward the same byte range without increasing access",
@@ -624,7 +649,7 @@ impl Usage<'_> {
             return Ok(Ranged(child));
         }
         if receiver.slot.is_none() {
-            // DECISION(2026-12-25): Reborrow a temporary shared view through its existing roots. Why: the temporary owns no storage and has no holder. Rejected: inventing a parent slot (nothing could keep it live).
+            // DECISION(2026-12-25): An inline child inherits its source and existing parents. Why: the temporary has no holder, and exclusive transfer has one definite loan. Rejected: inventing a parent slot (none can keep it live).
             let loans = match receiver.grant {
                 Ranged(loan) => alloc::vec![loan],
                 Choice(choice) => choice.loans,
@@ -638,10 +663,27 @@ impl Usage<'_> {
                 return Err(Diagnostic::unsupported("empty byte view choice"));
             }
             if extent.exclusive {
-                return Err(Diagnostic::new(
-                    arg.span.clone(),
-                    "a temporary shared byte view cannot lend exclusively",
-                ));
+                let [loan] = loans.as_slice() else {
+                    return Err(Diagnostic::new(
+                        arg.span.clone(),
+                        "a byte view choice cannot lend exclusively",
+                    ));
+                };
+                if !loan.exclusive {
+                    return Err(Diagnostic::new(
+                        arg.span.clone(),
+                        "a shared byte view cannot lend exclusively",
+                    ));
+                }
+                let window = self.window(extent, args)?;
+                if !window.within(self.kernel, loan.concrete_window()?)? {
+                    return Err(Diagnostic::new(
+                        arg.span.clone(),
+                        "reborrow must fit within its parent byte range",
+                    ));
+                }
+                return Loan::concrete(loan.sources.clone(), true, window, loan.parents.clone())
+                    .map(Ranged);
             }
             let window = self.window(extent, args)?;
             let mut children = LoanChoice::default();
