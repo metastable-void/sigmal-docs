@@ -105,6 +105,29 @@ fn a_forwarded_local_key_identifies_its_original_producer() {
 }
 
 #[test]
+#[ignore = "Lookup::Local exposes a raw source offset instead of a stable site identity"]
+fn formatting_does_not_change_a_local_resolver_key() {
+    let lookups = |source: &[u8]| {
+        let mut queries = Vec::new();
+        let result = Compiler::new()
+            .check_with(source, None, |lookup, offer| {
+                queries.push(format!("{lookup:?}"));
+                let answer: &[u8] = match lookup {
+                    Lookup::Local { .. } => b"selected",
+                    Lookup::Read("selected") => b"7",
+                    _ => panic!("{lookup:?}"),
+                };
+                offer(answer)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result.as_nat(), Some(7));
+        queries
+    };
+    assert_eq!(lookups(b"k = @{}; .@{ k }"), lookups(b" k = @{}; .@{ k }"));
+}
+
+#[test]
 fn aliases_share_one_checked_unit_and_expose_real_cycles() {
     let compiler = Compiler::new();
     let mut requests = Vec::new();
