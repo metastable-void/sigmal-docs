@@ -2449,7 +2449,7 @@ The same result binding accepts a nominal struct with that record payload. This 
 
 Bind `branded` with one `U64` argument and a one-field C record result `[("value", U64)]`. The [Rust test](../../../compiler/tests/c_abi_records.rs) checks the generated IR and rejects a result field declared as `I64` or an extra payload field. The C caller checks the returned value. A result with a different brand remains a different Sigmal type; the C declaration only selects its checked payload representation.
 
-A C caller can also pass that record to a pure function taking `Box`. The adapter checks the payload row, constructs the public `Wrap` value, and then calls the checked Sigmal function. The [one-field source](../examples/c-abi-nominal-argument.sigmal) and [reversed two-field source](../examples/c-abi-nominal-pair-argument.sigmal) are checked by the Rust test. The C caller checks both, including a C field order different from the Sigmal declaration. A mismatched scalar type or an extra payload field is rejected.
+A C caller can also pass that record to a pure function taking `Box`. The adapter checks the payload row, constructs the public `Wrap` value, and then calls the checked Sigmal function. The [one-field source](../examples/c-abi-nominal-argument.sigmal) and [reversed two-field source](../examples/c-abi-nominal-pair-argument.sigmal) are checked by the Rust test. The C caller checks both, including a C field order different from the Sigmal declaration. The C embedding test checks a two-field nominal round trip and rejects mismatched parameter and result descriptors separately. A mismatched scalar type or an extra payload field is rejected.
 
 ### Calling a C function that returns a record
 

@@ -876,6 +876,46 @@ static void test_c_records(int32_t operation) {
     }
 #endif
     sigmal_artifact_release(artifact);
+
+    artifact = NULL;
+    request.source = B("&{ U64; I64; } = .machine; "
+                       "Pair = &@{} { left : U64; right : I64; }; "
+                       "\\ (x : Pair) -> Pair = x");
+    request.export_name = B("roundtrip_nominal");
+    request.arity = 1;
+    sigmal_c_field param_fields[] = {
+        {B("right"), SIGMAL_I64}, {B("left"), SIGMAL_U64}
+    };
+    sigmal_c_field result_fields[] = {
+        {B("right"), SIGMAL_I64}, {B("left"), SIGMAL_U64}
+    };
+    sigmal_c_type nominal_types[] = {
+        {SIGMAL_C_RECORD, 0, param_fields, 2},
+        {SIGMAL_C_RECORD, 0, result_fields, 2}
+    };
+    param_fields[0].scalar = SIGMAL_U64;
+    assert(sigmal_build_c_records_into(&request, NULL, nominal_types, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact);
+    param_fields[0].scalar = SIGMAL_I64;
+    result_fields[1].scalar = SIGMAL_I64;
+    assert(sigmal_build_c_records_into(&request, NULL, nominal_types, 2, output) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact);
+    result_fields[1].scalar = SIGMAL_U64;
+    assert(sigmal_build_c_records_into(&request, NULL, nominal_types, 2, output) == SIGMAL_OK);
+    assert(artifact);
+    bytes = sigmal_artifact_view(artifact, &length);
+    assert(bytes && length);
+    if (operation == SIGMAL_IR) {
+        static const char signature[] = "define { i64, i64 } @roundtrip_nominal";
+        int found = 0;
+        for (size_t i = 0; i + sizeof signature - 1 <= length; ++i)
+            if (!memcmp(bytes + i, signature, sizeof signature - 1)) found = 1;
+        assert(found);
+    }
+#ifdef TEST_LLVM
+    else assert(length >= 4 && !memcmp(bytes, "\177ELF", 4));
+#endif
+    sigmal_artifact_release(artifact);
 }
 
 static void test_c_record_call(int32_t operation) {
