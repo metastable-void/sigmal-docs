@@ -826,6 +826,22 @@ mod tests {
             server.handle(request(character + 1))[0]["result"],
             Value::Null
         );
+
+        let text = r"N = .std.core.Nat; f = \ (n : N) -> N = ^ n { Zero => 0; S k => f k; };";
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": "memory:entry", "version": 2},
+                "contentChanges": [{"text": text}]}}));
+        let use_at = text.find("f k").unwrap();
+        let definition = text.find("f =").unwrap();
+        assert_eq!(
+            server.handle(json!({"jsonrpc": "2.0", "id": 3,
+                "method": "textDocument/definition", "params": {
+                    "textDocument": {"uri": "memory:entry"},
+                    "position": {"line": 0, "character": use_at}}}))[0]["result"],
+            json!({"uri": "memory:entry", "range": {
+                "start": {"line": 0, "character": definition},
+                "end": {"line": 0, "character": definition + 1}}})
+        );
     }
 
     #[test]

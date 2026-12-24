@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use crate::syntax::{Binding, Expr, Form, Identity, Key, Target};
+use crate::syntax::{Arm, Binding, Expr, Form, Identity, Key, Target};
 use alloc::vec::Vec;
 use core::ops::Range;
 
 enum Entry<'a> {
     Name(&'a str, &'a Range<usize>),
-    Blocked(&'a str),
     Any,
 }
 
@@ -30,7 +29,6 @@ impl<'a> Navigator<'a> {
         for entry in self.scope.iter().rev() {
             match entry {
                 Entry::Name(found, span) if *found == name => return Some((*span).clone()),
-                Entry::Blocked(found) if *found == name => return None,
                 Entry::Any => return None,
                 _ => {}
             }
@@ -112,7 +110,6 @@ impl<'a> Navigator<'a> {
         let shadowed = self.scope[base..].iter().any(|entry| match entry {
             Entry::Name(other, _) => *other == text,
             Entry::Any => true,
-            Entry::Blocked(_) => false,
         });
         if !shadowed {
             self.bind(name);
@@ -122,6 +119,74 @@ impl<'a> Navigator<'a> {
         }
         self.scope.truncate(base);
         true
+    }
+
+    fn recursive(&mut self, value: &'a Expr, name: &'a Key) -> bool {
+        let Identity::Text(_) = &name.name else {
+            return false;
+        };
+        let mut lambda = value;
+        while let Form::Ascribe(inner, _) = &lambda.kind {
+            lambda = inner;
+        }
+        let Form::Lambda(parameters, result, body) = &lambda.kind else {
+            return false;
+        };
+        let Form::Match(subject, motive, arms) = &body.kind else {
+            return false;
+        };
+        let base = self.scope.len();
+        let mut outer = value;
+        while let Form::Ascribe(inner, annotation) = &outer.kind {
+            self.expr(annotation);
+            outer = inner;
+        }
+        for (parameter, domain) in parameters {
+            self.expr(domain);
+            if let Some(parameter) = parameter {
+                self.key(parameter);
+                self.bind(parameter);
+            }
+        }
+        self.expr(result);
+        self.expr(subject);
+        if let Some(motive) = motive {
+            self.expr(motive);
+        }
+        for arm in arms {
+            self.arm(arm, Some((name, base)));
+        }
+        self.scope.truncate(base);
+        true
+    }
+
+    fn arm(&mut self, arm: &'a Arm, recursive: Option<(&'a Key, usize)>) {
+        let base = self.scope.len();
+        self.key(&arm.key);
+        for binder in &arm.binders {
+            if let Some(name) = &binder.name {
+                self.key(name);
+            }
+        }
+        if let Some((key, start)) = recursive
+            && let Identity::Text(text) = &key.name
+            && !self.scope[start..].iter().any(|entry| match entry {
+                Entry::Name(other, _) => *other == text,
+                Entry::Any => true,
+            })
+        {
+            self.bind(key);
+        }
+        for binder in &arm.binders {
+            if let Some(annotation) = &binder.annotation {
+                self.expr(annotation);
+            }
+            if let Some(name) = &binder.name {
+                self.bind(name);
+            }
+        }
+        self.expr(&arm.body);
+        self.scope.truncate(base);
     }
 
     fn binding(&mut self, binding: &'a Binding) {
@@ -139,13 +204,18 @@ impl<'a> Navigator<'a> {
                     self.bind(name);
                     return;
                 }
+                if let Some(name) = name
+                    && self.recursive(value, name)
+                {
+                    self.bind(name);
+                    return;
+                }
                 let base = self.scope.len();
-                if let Some(name) = name {
-                    match &name.name {
-                        Identity::Text(name) => self.scope.push(Entry::Blocked(name)),
-                        Identity::Computed(_) => self.scope.push(Entry::Any),
-                        Identity::Local(_) => (),
-                    }
+                if name
+                    .as_ref()
+                    .is_some_and(|key| matches!(key.name, Identity::Computed(_)))
+                {
+                    self.scope.push(Entry::Any);
                 }
                 self.expr(value);
                 self.scope.truncate(base);
@@ -282,23 +352,7 @@ impl<'a> Navigator<'a> {
                     self.expr(motive);
                 }
                 for arm in arms {
-                    let base = self.scope.len();
-                    self.key(&arm.key);
-                    for binder in &arm.binders {
-                        if let Some(name) = &binder.name {
-                            self.key(name);
-                        }
-                    }
-                    for binder in &arm.binders {
-                        if let Some(annotation) = &binder.annotation {
-                            self.expr(annotation);
-                        }
-                        if let Some(name) = &binder.name {
-                            self.bind(name);
-                        }
-                    }
-                    self.expr(&arm.body);
-                    self.scope.truncate(base);
+                    self.arm(arm, None);
                 }
             }
             Form::Literal(_)

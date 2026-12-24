@@ -3,6 +3,20 @@ use sigmal::{Compiler, source_definition_at};
 
 #[test]
 fn lexical_navigation_follows_the_same_written_scopes_as_checking() {
+    let source = "x = 1; y = { x = x; x };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let inner = source.find("{ x =").unwrap() + 2;
+    let initializer = source.find("x = x;").unwrap() + 4;
+    let tail = source.rfind("; x }").unwrap() + 2;
+    assert_eq!(
+        source_definition_at(source, initializer).unwrap(),
+        Some(0..1)
+    );
+    assert_eq!(
+        source_definition_at(source, tail).unwrap(),
+        Some(inner..inner + 1)
+    );
+
     let source = "x = .std.core.Nat; y = { x = 2; n : .std.core.Nat = x; n }; x";
     Compiler::new().check(source.as_bytes()).unwrap();
     let inner = source.find("{ x =").unwrap() + 2;
@@ -90,7 +104,7 @@ fn constructor_and_open_binders_keep_their_written_sites() {
 }
 
 #[test]
-fn recursive_self_references_do_not_jump_to_an_outer_spelling() {
+fn recursive_self_references_follow_their_definition_without_using_an_outer_spelling() {
     let source = r"N = .std.core.Nat;
         count = 9;
         answer = {
@@ -101,7 +115,10 @@ fn recursive_self_references_do_not_jump_to_an_outer_spelling() {
     Compiler::new().check(source.as_bytes()).unwrap();
     let definition = source.find("count = \\").unwrap();
     let recursive = source.find("count k").unwrap();
-    assert_eq!(source_definition_at(source, recursive).unwrap(), None);
+    assert_eq!(
+        source_definition_at(source, recursive).unwrap(),
+        Some(definition..definition + 5)
+    );
     let call = source.rfind("count 1").unwrap();
     assert_eq!(
         source_definition_at(source, call).unwrap(),
@@ -112,6 +129,33 @@ fn recursive_self_references_do_not_jump_to_an_outer_spelling() {
     assert_eq!(
         source_definition_at(source, outer).unwrap(),
         Some(outer_definition..outer_definition + 5)
+    );
+
+    let source = r"N = .std.core.Nat;
+        count = (\ (n : N) -> N = ^ n { Zero => 0; S k => N.S (count k); }) : N -> N;";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let definition = source.find("count =").unwrap();
+    let recursive = source.find("count k").unwrap();
+    assert_eq!(
+        source_definition_at(source, recursive).unwrap(),
+        Some(definition..definition + 5)
+    );
+
+    let source = r#"N = .std.core.Nat; count = .std.core.TextSym "S";
+        answer = { count = \ (n : N) -> N = ^ n {
+            Zero => 0; @{ count } k => N.S (count k); }; count 1 };"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let outer = source.find("count =").unwrap();
+    let local = source.find("answer = { count =").unwrap() + "answer = { ".len();
+    let arm_key = source.find("@{ count }").unwrap() + 3;
+    let recursive = source.find("count k").unwrap();
+    assert_eq!(
+        source_definition_at(source, arm_key).unwrap(),
+        Some(outer..outer + 5)
+    );
+    assert_eq!(
+        source_definition_at(source, recursive).unwrap(),
+        Some(local..local + 5)
     );
 
     let source = r#"N = .std.core.Nat;
@@ -125,6 +169,22 @@ fn recursive_self_references_do_not_jump_to_an_outer_spelling() {
     Compiler::new().check(source.as_bytes()).unwrap();
     let recursive = source.find("x m").unwrap();
     assert_eq!(source_definition_at(source, recursive).unwrap(), None);
+
+    let source = r"N = .std.core.Nat;
+        count = \ (count : N) -> N = ^ count { Zero => 0; S count => count; };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let parameter = source.find("(count :").unwrap() + 1;
+    let arm = source.find("S count").unwrap() + 2;
+    let use_at = source.rfind("=> count").unwrap() + 3;
+    assert_eq!(
+        source_definition_at(source, use_at).unwrap(),
+        Some(arm..arm + 5)
+    );
+    let subject = source.find("^ count").unwrap() + 2;
+    assert_eq!(
+        source_definition_at(source, subject).unwrap(),
+        Some(parameter..parameter + 5)
+    );
 }
 
 #[test]
