@@ -864,7 +864,7 @@ The prototype also accepts an explicit lexical name for each [nontext symbol kin
 
 Explicit nontext names belong to the first profile. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
 
-The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different version 3 site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
+The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different version 4 site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
 
 ## Checking two spellings of the same function
 
@@ -3132,6 +3132,8 @@ In C, call `sigmal_build_resolved` with a `sigmal_request`, a `sigmal_resolver`,
 Handle both numeric cases in a Rust resolver. They represent the same kind of symbol. In either language, a byte string with the same bytes as a natural still selects a different key. [Symbol identity](core/symbols.md)
 
 For a [local key](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol), `Lookup::Local { producer, site }` supplies the original producer and an opaque byte path to the introduction. The C callback receives the same path in its `site` span. It is empty on every other query. Keep the whole path as a byte sequence: neither a source offset nor a display name identifies the site. Formatting and unrelated named siblings leave the path unchanged. A forwarding unit preserves the producer and path. The compiler distinguishes named owners by their resolved keys and anonymous expressions by their structural positions. Inside a computed record label, inserting a text-keyed field leaves its site path unchanged; another computed label before it can change the path. A site declared in a fixed-key field of a record built by a generic function keeps one identity across specializations. The same holds when the field's key expression mentions a parameter but reduces to a fixed symbol during checking. Using the two returned symbols as labels fails the duplicate-key check. The compiler still requires a concrete field key while checking the generic definition. [Site identity](core/symbols.md#identity-of-a-local-symbol)
+
+For an anonymous nominal type identity, a block result keeps its site when the block adds no dependency to the normalized owner. `T = &@{} {};`, `T = { &@{} {} };`, and `T = { u = 0; &@{} {} };` produce the same site path in separate revisions of one logical unit. Nested shadowed bindings remain distinct.
 
 Keep a resolver's path-to-unit mapping under the selected producer revision, including for an anonymous entry. The path locates an introduction within that revision; it does not prove that the introduction has the same normalized owner after the producer changes. The current saved-interface check rejects reuse after any input edit. Rechecking needs the resolver mapping for the selected revision, even when the path stays the same. Reusing a mapping across revisions requires separately checked owner evidence. [Saved-interface limits](implementation-gaps.md#s6-symbol-identity-and-bootstrap)
 

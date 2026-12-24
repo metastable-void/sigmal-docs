@@ -28,6 +28,30 @@ fn introduce(site: &Site, path: &[SitePart]) {
     let _ = site.path.set(path.to_vec());
 }
 
+fn nominal_identity(identity: &Identity, path: &mut Vec<SitePart>) {
+    let Identity::Local(site) = identity else {
+        return self::identity(identity, path);
+    };
+    // DECISION(2026-12-25): Erase tail-block markers before a nominal expression site. Why: a block result keeps its introduction. Rejected: erasing markers before a binding (shadowed declarations could share a site).
+    let mut normalized = Vec::new();
+    let mut i = 0;
+    while i < path.len() {
+        if matches!(path.get(i..i + 2), Some([Role(b'B'), Role(b'r')])) {
+            let start = i;
+            while matches!(path.get(i..i + 2), Some([Role(b'B'), Role(b'r')])) {
+                i += 2;
+            }
+            if matches!(path.get(i), Some(Role(b'B'))) {
+                normalized.extend_from_slice(&path[start..i]);
+            }
+        } else {
+            normalized.push(path[i].clone());
+            i += 1;
+        }
+    }
+    introduce(site, &normalized);
+}
+
 fn identity(identity: &Identity, path: &mut Vec<SitePart>) {
     match identity {
         Identity::Local(site) => introduce(site, path),
@@ -219,13 +243,13 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
         Form::Record(fields) => within(path, [Role(b'R')], |path| self::fields(fields, path)),
         Form::Row(identity, fields) => within(path, [Role(b'W')], |path| {
             if let Some(identity) = identity {
-                within(path, [Role(b'i')], |path| self::identity(identity, path));
+                within(path, [Role(b'i')], |path| nominal_identity(identity, path));
             }
             self::fields(fields, path);
         }),
         Form::Enum(identity, fields) => within(path, [Role(b'E')], |path| {
             if let Some(identity) = identity {
-                within(path, [Role(b'i')], |path| self::identity(identity, path));
+                within(path, [Role(b'i')], |path| nominal_identity(identity, path));
             }
             self::fields(fields, path);
         }),
@@ -253,7 +277,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v3".to_vec();
+        let mut out = b"sigmal-local-site-v4".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
@@ -399,5 +423,47 @@ mod tests {
             alloc::format!("{:?}", result.path.get()),
             alloc::format!("{:?}", body.path.get())
         );
+    }
+
+    #[test]
+    fn nominal_result_ignores_block_wrappers_but_not_shadowed_bindings() {
+        fn first_site(expr: &Expr) -> Site {
+            let Form::Block(bindings, _) = &expr.kind else {
+                panic!("expected a block")
+            };
+            let Binding::Define(_, _, value) = &bindings[0] else {
+                panic!("expected a definition")
+            };
+            let mut value = value;
+            while let Form::Block(_, Some(result)) = &value.kind {
+                value = result;
+            }
+            let site = match &value.kind {
+                Form::Row(Some(Identity::Local(site)), _)
+                | Form::Enum(Some(Identity::Local(site)), _) => site,
+                _ => panic!("expected a nominal type"),
+            };
+            site.clone()
+        }
+
+        let path = |site: &Site| alloc::format!("{:?}", site.path.get().unwrap());
+        let direct = crate::parser::parse("T = &@{} {}; T").unwrap();
+        let wrapped = crate::parser::parse("T = { &@{} {} }; T").unwrap();
+        let unused = crate::parser::parse("T = { u = 0; &@{} {} }; T").unwrap();
+        assert_eq!(path(&first_site(&direct)), path(&first_site(&wrapped)));
+        assert_eq!(path(&first_site(&direct)), path(&first_site(&unused)));
+
+        let enum_direct = crate::parser::parse("E = #@{} { C; }; E").unwrap();
+        let enum_wrapped = crate::parser::parse("E = { #@{} { C; } }; E").unwrap();
+        assert_eq!(
+            path(&first_site(&enum_direct)),
+            path(&first_site(&enum_wrapped))
+        );
+
+        let shadowed = crate::parser::parse("a = &@{} {}; { a = &@{} {}; a }").unwrap();
+        let Form::Block(_, Some(inner)) = &shadowed.kind else {
+            panic!("expected a block result")
+        };
+        assert_ne!(path(&first_site(&shadowed)), path(&first_site(inner)));
     }
 }
