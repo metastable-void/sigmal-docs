@@ -2433,6 +2433,8 @@ The target calls `makePair` once and supplies its result as a Sigmal record. A [
 
 An imported C function can also take a flat record. Pass `CAbiType::Record(&fields)` in the argument list. The [register example](../examples/c-record-argument.sigmal) sends an integer and a nonzero floating-point field; the [stack example](../examples/c-record-argument-stack.sigmal) sends two integer fields after five scalar arguments. The latter record cannot fit in the one remaining integer register, so the following scalar receives that register. A [third call](../examples/c-record-argument-sret.sigmal) returns three fields through a hidden result pointer, leaving five argument registers before its record parameter. The [C caller](../examples/c-record-argument-caller.c) checks all three calls. This profile still lacks C embedding descriptors for record imports, other record layouts, and other target ABIs. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls`. The source and IR checks run without that feature.
 
+Two exports may call the same C symbol with different Sigmal field keys when their ordered scalar layouts agree. Each operation still checks its exact record keys against its own source. The compiler emits one C declaration for the shared physical signature.
+
 ### Passing a Boolean or checking a word
 
 Suppose a device sends the value 256 in a flag register. A C caller that converts it to `_Bool` sends true. A caller that keeps only the low byte sends zero. To detect the invalid code, pass the whole word to [`decode_word`](../examples/flag-bindings.sigmal).

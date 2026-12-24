@@ -1228,10 +1228,21 @@ impl<'a> RecordExports<'a> {
                             )));
                         }
                         let signature = (params, fields);
-                        if record_imports
-                            .insert(name, signature)
-                            .is_some_and(|old| old != signature)
-                        {
+                        if record_imports.insert(name, signature).is_some_and(
+                            |(old_params, old_fields): (&[CAbiType<'_>], &[(String, Scalar)])| {
+                                old_params.len() != params.len()
+                                    || old_params.iter().zip(params).any(|(a, b)| match (a, b) {
+                                        (CAbiType::Scalar(a), CAbiType::Scalar(b)) => a != b,
+                                        (CAbiType::Record(a), CAbiType::Record(b)) => {
+                                            a.len() != b.len()
+                                                || a.iter().zip(*b).any(|(a, b)| a.1 != b.1)
+                                        }
+                                        _ => true,
+                                    })
+                                    || old_fields.len() != fields.len()
+                                    || old_fields.iter().zip(fields).any(|(a, b)| a.1 != b.1)
+                            },
+                        ) {
                             return Err(Diagnostic::unsupported(alloc::format!(
                                 "conflicting signatures for linked function {name}"
                             )));

@@ -115,6 +115,55 @@ fn record_and_scalar_imports_cannot_claim_one_linked_symbol() {
 }
 
 #[test]
+fn separate_logical_record_keys_can_share_one_c_declaration() {
+    let other_fields = [("first", Scalar::U64), ("second", Scalar::Float64)];
+    let other_params = [CAbiType::Record(&other_fields)];
+    let first = Export::new("first", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", PAIR_PARAM, PAIR)
+        .unwrap();
+    let second = Export::new("second", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", &other_params, &other_fields)
+        .unwrap();
+    let other_source = ARG_SOURCE
+        .replace("left", "first")
+        .replace("right", "second");
+    let record = checked(&format!(
+        "&{{ first = {{ {ARG_SOURCE} }}; second = {{ {other_source} }}; }}"
+    ));
+    let ir = RecordExports::new(vec![first, second])
+        .unwrap()
+        .llvm_ir_for(&record, Target::X86_64)
+        .unwrap();
+    assert_eq!(
+        ir.matches("declare hidden { i64, double } @swapPair")
+            .count(),
+        1,
+        "{ir}"
+    );
+
+    let incompatible = Export::new("second", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", &other_params, WORDS)
+        .unwrap();
+    let first = Export::new("first", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", PAIR_PARAM, PAIR)
+        .unwrap();
+    assert_eq!(
+        RecordExports::new(vec![first, incompatible])
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn record_replies_join_field_by_field() {
     let entry = Export::new("runPair", 1)
         .with_scalars(&[Scalar::U64], Scalar::U64)
