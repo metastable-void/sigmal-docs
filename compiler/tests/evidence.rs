@@ -21,6 +21,141 @@ fn library(id: &str, claim: &[u8], bytes: Vec<u8>) -> Compiler {
 }
 
 #[test]
+fn portable_package_supplies_its_own_checked_claim() {
+    let bytes = package(TWICE);
+    let mut compiler = Compiler::new();
+    compiler
+        .add_portable_package("twice", bytes.clone())
+        .unwrap();
+    let mut direct = Compiler::new();
+    direct.add_unit("twice", TWICE).unwrap();
+    let export = Export::new("addTwo", 1);
+    assert_eq!(
+        export.llvm_ir(&compiler.check(CLIENT).unwrap()).unwrap(),
+        export.llvm_ir(&direct.check(CLIENT).unwrap()).unwrap()
+    );
+    assert_eq!(
+        compiler
+            .check(b".twice")
+            .unwrap()
+            .into_proof_package()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        compiler
+            .check(b"f : .machine.U32 = .twice; f")
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+    assert_eq!(
+        compiler.add_unit("twice", CLAIM).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        compiler
+            .check_with(
+                b"&{ Nat; } = .std.core; .twice 0 Nat Nat.S 40",
+                None,
+                |_, _| { unreachable!() }
+            )
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+    assert_eq!(
+        compiler
+            .check_with(
+                b"&{ Nat; } = .std.core; .alias 0 Nat Nat.S 40",
+                None,
+                |query, offer| match query {
+                    Lookup::Text("alias") => offer(b"twice"),
+                    _ => panic!("portable source requested: {query:?}"),
+                }
+            )
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+    let mut invalid = Compiler::new();
+    invalid
+        .add_portable_package("bad", b"broken".as_slice())
+        .unwrap();
+    assert_eq!(invalid.check(b".bad").unwrap_err().kind, ErrorKind::Invalid);
+
+    let mut imported = Compiler::new();
+    imported
+        .add_portable_package(
+            "theorem",
+            include_bytes!("../../book/src/examples/identity-client.cbor").as_slice(),
+        )
+        .unwrap();
+    assert_eq!(
+        imported.check(b".theorem").unwrap_err().kind,
+        ErrorKind::InputMissing
+    );
+    imported
+        .check_with_packages(b".theorem", |_, offer| {
+            offer(include_bytes!(
+                "../../book/src/examples/identity-library.cbor"
+            ))
+        })
+        .unwrap();
+
+    let mut scalar = Compiler::new();
+    scalar
+        .add_portable_package("word", package(b"n : .machine.U32 = 4294967295; n"))
+        .unwrap();
+    assert_eq!(
+        scalar
+            .check(b".machine.wrapAdd (.word) 1")
+            .unwrap()
+            .as_u32(),
+        Some(0)
+    );
+}
+
+#[test]
+fn portable_package_obeys_budgets_and_grants_no_ownership_contract() {
+    let bytes = package(TWICE);
+    let mut compiler = Compiler::new();
+    compiler
+        .add_portable_package("twice", bytes.clone())
+        .unwrap();
+    compiler.limits.resolver_bytes = bytes.len() - 1;
+    assert_eq!(
+        compiler.check(b".twice").unwrap_err().kind,
+        ErrorKind::Limit
+    );
+    compiler.limits.resolver_bytes = bytes.len();
+    compiler.check(b".twice").unwrap();
+    compiler.limits.source_bytes = bytes.len() - 1;
+    assert_eq!(
+        compiler.check(b".twice").unwrap_err().kind,
+        ErrorKind::Limit
+    );
+
+    let source = br"&{ ... } = .std.ownership; H = .machine.U32;
+        pass = \ (h : H) -> H = h;
+        _ (Contract 0 (H -> H) pass) = transfer H pass;
+        pass";
+    let mut compiler = Compiler::new();
+    compiler.add_portable_package("p", package(source)).unwrap();
+    let wrapper = br"&{ ... } = .std.ownership; H = .machine.U32;
+        f = \ (h : H) -> H = .p h;
+        _ (Contract 0 (H -> H) f) = transfer H f;
+        f";
+    assert!(
+        compiler
+            .check(wrapper)
+            .unwrap_err()
+            .message
+            .contains("no checked ownership contract")
+    );
+}
+
+#[test]
 fn the_consumer_can_compute_with_a_replayed_function() {
     let bytes = package(TWICE);
     let compiler = library("twice", CLAIM, bytes.clone());

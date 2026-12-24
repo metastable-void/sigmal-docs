@@ -343,7 +343,7 @@ static void test_interface(void) {
     req.operation = SIGMAL_INTERFACE;
     assert(sigmal_build_into(&req, NULL, NULL, 0, output) == SIGMAL_OK);
     sigmal_unit unit = {B("id"), req.source};
-    sigmal_evidence entry = {unit.name, {0}};
+    sigmal_evidence entry = {unit.name, {0}, SIGMAL_EVIDENCE_CLAIM};
     entry.package.ptr = sigmal_artifact_view(saved, &entry.package.len);
     req.units = &unit;
     req.unit_count = 1;
@@ -366,7 +366,7 @@ static void test_evidence(int32_t operation, int32_t target) {
     request.source = (sigmal_bytes){twice_source, sizeof twice_source};
     request.operation = SIGMAL_PROVE;
     assert(sigmal_build_with_evidence_into(&request, NULL, NULL, 0, output) == SIGMAL_OK);
-    sigmal_evidence entry = {B("twice"), {0}};
+    sigmal_evidence entry = {B("twice"), {0}, SIGMAL_EVIDENCE_CLAIM};
     entry.package.ptr = sigmal_artifact_view(proof, &entry.package.len);
 
     sigmal_unit unit = {B("twice"), request.source};
@@ -386,13 +386,18 @@ static void test_evidence(int32_t operation, int32_t target) {
     assert(sigmal_build_with_evidence_into(&request, NULL, NULL, 1, compare) == SIGMAL_REQUEST_FAILED);
     request.units = NULL;
     request.unit_count = 0;
+    entry.kind = SIGMAL_EVIDENCE_PORTABLE;
+    assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, compare) == SIGMAL_OK);
+    entry.kind = 2;
+    assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, compare) == SIGMAL_REQUEST_FAILED);
+    entry.kind = SIGMAL_EVIDENCE_CLAIM;
     struct row row = {SIGMAL_LOOKUP_TEXT, unit.name, unit.source, 0, 0, 0};
     sigmal_resolver resolver = {B("client"), lookup, &row};
     entry.unit_id = B("test");
     assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, compare) == SIGMAL_OK);
     row.source = B(".machine.U32");
     assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, compare) == SIGMAL_REJECTED);
-    assert(obs.offers == 2 && obs.errors == 2 && row.reads == 2);
+    assert(obs.offers == 3 && obs.errors == 3 && row.reads == 2);
     sigmal_artifact_release(direct);
 
     /* Only the package reader can supply the imported definition. */
@@ -422,7 +427,7 @@ static void test_evidence(int32_t operation, int32_t target) {
                                            NULL, compare) == SIGMAL_INPUT_MISSING);
     assert(sigmal_build_with_packages_into(&request, &resolver, &entry, 1, partial_package,
                                            NULL, compare) == SIGMAL_PROVIDER_FAILED);
-    assert(reads == 2 && row.reads == 4 && obs.offers == 4 && obs.errors == 6);
+    assert(reads == 2 && row.reads == 4 && obs.offers == 5 && obs.errors == 7);
     sigmal_artifact_release(direct);
     sigmal_artifact_release(proof);
 }

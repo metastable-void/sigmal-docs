@@ -512,7 +512,7 @@ The [Agda fixture](../examples/TargetWord.agda) uses a vector of exactly *w* bit
 
 ## A portable proof package
 
-A [source client](running-compiler.md#importing-a-checked-function) can import a function from a package. The consumer supplies the expected type independently. Replay checks the package’s own judgment and compares its type with the requested one before the client applies the function. Keep the dependency’s role, claim source and exact package in the [build snapshot](compilation.md#comparing-build-inputs). Two functions can have the same type and produce different answers.
+A [source client](running-compiler.md#importing-a-checked-function) can import a function from a package. The consumer supplies the expected type independently. Replay checks the package’s own judgment and compares its type with the requested one before the client applies the function. A [portable package](running-compiler.md#importing-a-package-at-its-own-claim) instead supplies its own checked claim without source when it needs no private site or ownership contract. Keep the dependency’s role, claim source when supplied, and exact package in the [build snapshot](compilation.md#comparing-build-inputs). Two functions can have the same type and produce different answers.
 
 A producer can hand a closed claim and its evidence to an independent checker as one byte string. The package lists the inductive families and definitions the two terms use, in dependency order. Its reader reconstructs the [core inputs](core/index.md#from-source-or-a-package) before replay. It names the kernel profile and carries no source text, names of binders, or host code. Ownership and usage contracts travel separately. The consumer checks the terms under the named profile.
 

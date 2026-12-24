@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
-use crate::{ErrorKind, MAX_ID_BYTES};
+use crate::{ErrorKind, EvidenceKind, MAX_ID_BYTES};
 use alloc::rc::Rc;
 
 type Provider<'a> =
@@ -160,7 +160,7 @@ impl Checker<'_> {
             .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
                 None => Ok(item),
                 Some(evidence) => {
-                    let role = if evidence.interface {
+                    let role = if evidence.kind == EvidenceKind::Interface {
                         replay::Role::Interface(&id)
                     } else {
                         replay::Role::Unit(&id)
@@ -182,8 +182,22 @@ impl Checker<'_> {
             Symbol::Text(name) => self.compiler.units.get_key_value(name),
             _ => None,
         };
+        let portable = match key {
+            Symbol::Text(name) if table.is_none() => self
+                .compiler
+                .evidence
+                .get(name)
+                .filter(|entry| entry.kind == EvidenceKind::Portable),
+            _ => None,
+        };
         let id = match table {
             Some((name, _)) => Rc::from(name.as_str()),
+            None if portable.is_some() => {
+                let Symbol::Text(name) = key else {
+                    unreachable!()
+                };
+                Rc::from(name.as_str())
+            }
             None => self.inputs.select(key)?,
         };
         if let Some(&item) = self.inputs.completed.get(&id) {
@@ -206,15 +220,27 @@ impl Checker<'_> {
         if path.len() >= 16 + usize::from(self.inputs.named_entry) {
             return Err(Diagnostic::limit("unit nesting limit exceeded"));
         }
-        let source = match table {
-            Some((_, bytes)) => Cow::Borrowed(bytes.as_slice()),
-            None => Cow::Owned(self.inputs.fetch(
-                Lookup::Read(&id),
-                self.compiler.limits.source_bytes,
-                key,
-            )?),
+        let item = if let Some(package) = self
+            .compiler
+            .evidence
+            .get(id.as_ref())
+            .filter(|entry| entry.kind == EvidenceKind::Portable)
+        {
+            self.inputs.path.push(id.clone());
+            let result = self.portable_package(&id, &package.bytes);
+            self.inputs.path.pop();
+            result?
+        } else {
+            let source = match table {
+                Some((_, bytes)) => Cow::Borrowed(bytes.as_slice()),
+                None => Cow::Owned(self.inputs.fetch(
+                    Lookup::Read(&id),
+                    self.compiler.limits.source_bytes,
+                    key,
+                )?),
+            };
+            self.named_unit(id.clone(), source, depth)?
         };
-        let item = self.named_unit(id.clone(), source, depth)?;
         self.inputs.completed.insert(id, item);
         Ok(item)
     }

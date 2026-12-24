@@ -271,16 +271,18 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
                                 sigmal_delivery delivery);
 
 /* As for sigmal_build_into, with closed packages for selected dependencies.
-   Each unit_id names the source of the expected type in the unit table or
-   the logical ID returned by the resolver. Leave the entry ID out. Each
-   such unit evaluates to the value checked against that type. Keep the
-   table and both byte ranges readable and unchanged through return.
+   CLAIM uses the unit's source as its expected type, from the table or the
+   resolver. PORTABLE uses the package's checked claim as its type, in table
+   or resolver mode. Its ID takes precedence over resolver source lookup;
+   it cannot also have a source-table entry. It supplies
+   no local-site identity or ownership contract. Leave the entry ID out.
+   Keep the table and byte ranges readable and unchanged through return.
    Use 1 to 4096 UTF-8 bytes per ID. Package diagnostics append " (evidence)"
    to the ID. Treat the result as a display label and use the supplied length.
-   This call takes no operation table or custom scalar signatures and
-   requires source. Replay checks the requested type. Pin the package bytes
-   to specify which implementation the caller is using. */
-typedef struct { sigmal_bytes unit_id, package; } sigmal_evidence;
+   This call takes no operation table or custom scalar signatures. Pin the
+   package bytes to specify which implementation the caller is using. */
+enum { SIGMAL_EVIDENCE_CLAIM, SIGMAL_EVIDENCE_PORTABLE };
+typedef struct { sigmal_bytes unit_id, package; uint32_t kind; } sigmal_evidence;
 sigmal_status sigmal_build_with_evidence_into(const sigmal_request *request,
                                               const sigmal_resolver *resolver,
                                               const sigmal_evidence *evidence,
@@ -300,7 +302,8 @@ sigmal_status sigmal_build_with_packages_into(const sigmal_request *request,
 /* As above, with an additional table of SIGMAL_INTERFACE results. Supply
    the original source for each such ID. The checker compares its output on
    first use. Diagnostics append " (interface)" to the ID. Each ID can occur
-   only once across both tables. Both follow the lifetime rules above. */
+   only once across both tables. Interfaces use kind CLAIM. Both follow the
+   lifetime rules above. */
 sigmal_status sigmal_build_with_interfaces_into(const sigmal_request *request,
                                                 const sigmal_resolver *resolver,
                                                 const sigmal_evidence *evidence, size_t count,

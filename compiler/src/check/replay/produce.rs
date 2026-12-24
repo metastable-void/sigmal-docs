@@ -49,7 +49,7 @@ pub(super) fn encode(
     let mut checker = Checker::new(&compiler, kernel);
     let mut reader = Replay::new(&mut checker);
     reader.sites = &sites;
-    let proof = reader.package(&bytes, result.ty).map_err(|e| {
+    let proof = reader.package(&bytes, Some(result.ty)).map_err(|e| {
         if e.kind == crate::ErrorKind::Invalid {
             Diagnostic::unsupported(format!("cannot replay the exported proof: {}", e.message))
         } else {

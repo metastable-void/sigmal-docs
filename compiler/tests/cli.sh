@@ -37,6 +37,9 @@ grep -Fq 'p (interface):0..' "$tmp/err"
     < "$src/twice-client.sigmal" > "$tmp/import"
 "$cli" ir addTwo 1 < "$src/add-two.sigmal" > "$tmp/direct"
 cmp "$tmp/import" "$tmp/direct"
+"$cli" ir addTwo 1 --portable "twice=$tmp/twice.cbor" \
+    < "$src/twice-client.sigmal" > "$tmp/portable"
+cmp "$tmp/portable" "$tmp/direct"
 printf '%s\n' 'Id = &@{} { value : .machine.U32; }; x : Id = &{ value = 1; }; .twice 0 (.machine.U32) (.machine.wrapAdd x.value)' > "$tmp/inc"
 set -- --unit "twice=$src/twice-claim.sigmal" --evidence "twice=$tmp/twice.cbor"
 "$cli" interface "$@" < "$tmp/inc" > "$tmp/inc.cbor"
@@ -282,7 +285,7 @@ if "$cli" check --unit "theorem=$claim" --evidence "theorem=$client" \
     < "$consumer" 2> "$tmp/err"; then exit 1; fi
 grep -Fq "missing proof import $digest" "$tmp/err"
 if "$cli" check --package "$digest=$library" < "$consumer" 2> "$tmp/err"; then exit 1; fi
-grep -Fq 'requires replay or --evidence' "$tmp/err"
+grep -Fq 'requires replay, --evidence or --portable' "$tmp/err"
 if "$cli" ir addTwo 1 --unit "theorem=$claim" --evidence "theorem=$client" \
     --package "$digest=$pack" < "$consumer" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"

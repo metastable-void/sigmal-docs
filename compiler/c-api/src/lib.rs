@@ -29,6 +29,7 @@ pub struct Unit {
 pub struct Evidence {
     unit_id: Bytes,
     package: Bytes,
+    kind: u32,
 }
 #[repr(C)]
 pub struct Object {
@@ -866,9 +867,16 @@ unsafe fn run(
     for entry in unsafe { table(evidence.entries, evidence.count)? } {
         let id = unsafe { text(entry.unit_id)? };
         let data = unsafe { read(entry.package) }.map_err(invalid)?;
-        compiler.add_evidence(id, data).map_err(diag)?;
+        match entry.kind {
+            0 => compiler.add_evidence(id, data).map_err(diag)?,
+            1 => compiler.add_portable_package(id, data).map_err(diag)?,
+            _ => return Err(invalid("unknown evidence kind")),
+        }
     }
     for entry in unsafe { table(evidence.interfaces, evidence.interface_count)? } {
+        if entry.kind != 0 {
+            return Err(invalid("invalid interface kind"));
+        }
         let id = unsafe { text(entry.unit_id)? };
         let data = unsafe { read(entry.package) }.map_err(invalid)?;
         compiler.add_interface(id, data).map_err(diag)?;

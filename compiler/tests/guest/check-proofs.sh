@@ -289,6 +289,9 @@ sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "twice=$examples/twice-cla
     --evidence "twice=$work/twice" < "$examples/twice-client.sigmal" > "$work/from-proof"
 sh compiler/run-guest.sh ir addTwo 1 "$kernel" < "$examples/add-two.sigmal" > "$work/direct"
 cmp "$work/direct" "$work/from-proof"
+sh compiler/run-guest.sh ir addTwo 1 "$kernel" --portable "twice=$work/twice" \
+    < "$examples/twice-client.sigmal" > "$work/from-portable"
+cmp "$work/direct" "$work/from-portable"
 reject 'proof claim differs' ir addTwo 1 "$kernel" --unit "twice=$work/wrong" \
     --evidence "twice=$work/twice" < "$examples/twice-client.sigmal"
 echo 'A new guest imported twice, reproduced addTwo and rejected a different claim.'

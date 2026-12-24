@@ -1096,6 +1096,28 @@ With `--evidence`, the corresponding `--unit` supplies a type. The checker resol
 
 Replace `f (f x)` in the producer with `f x` and rebuild the package. It still has the requested type. The same client now returns `41` for input `40`. Pin the package bytes to reproduce a build. To require a particular behavior from any provider, ask for a value and a proof of that behavior in the interface.
 
+### Importing a package at its own claim
+
+When the consumer accepts the type checked inside the package, it can import that package without a producer source unit or a separate claim file. The earlier `twice.cbor` works directly:
+
+```sh
+src=book/src/examples
+cli=target/release/sigmalc
+"$cli" prove < "$src/twice.sigmal" > twice.cbor
+"$cli" ir addTwo 1 --portable twice=twice.cbor \
+    < "$src/twice-client.sigmal" > portable.ll
+"$cli" ir addTwo 1 < "$src/add-two.sigmal" > direct.ll
+cmp portable.ll direct.ll
+```
+
+The reader checks the package's claim as a type and its value at that type. A client can still require another type with an annotation; a mismatch fails. Use `--package` for any digest imports in the portable package. In Rust, register it with `Compiler::add_portable_package(id, bytes)`. In C, set `sigmal_evidence.kind` to `SIGMAL_EVIDENCE_PORTABLE`. Ordinary `--evidence` and `SIGMAL_EVIDENCE_CLAIM` continue to check against a separately supplied source claim.
+
+The explicit portable ID is reserved for that request. It wins over a resolver's source mapping, including an alias or nontext key that selects the same ID; the resolver does not read source for it. A host cache must include the registered portable IDs and their package bytes in its request key.
+
+The freestanding guest accepts the same `--portable twice=twice.cbor` option through `compiler/run-guest.sh`. Its next boot reads only the package and the client source.
+
+Portable packages provide no verified origin for a private local symbol and no checked ownership contract. The reader rejects a local site it cannot verify, and a safe caller cannot treat an imported function as transferring or lending an owner without a contract checked from source. A [saved interface](#checking-an-interface-against-source) still needs its producer source.
+
 ### Publishing a definition by digest
 
 Use `prove-library` when several clients should refer to the same implementation. It exports the checked result as [definition zero](checked-interfaces.md#importing-another-package). A client with only those bytes and an independently chosen claim can run `proof-reference`. This writes a proof that names the definition by the library’s digest.
@@ -1167,9 +1189,9 @@ let ir = sigmal::Export::new("addTwo", 1).llvm_ir(&function)?;
 
 Pass a `Vec<u8>` to transfer the buffer to `add_evidence` or a slice to copy it. The compiler checks the size at registration and parses the package only when a client uses that unit.
 
-With a [resolver](#reading-source-on-demand), leave the unit table empty, call `add_evidence` with the **resolved unit ID** and supply the claim on `Lookup::Read`. The ID must occupy 1 to 4,096 UTF-8 bytes. Two keys selecting that ID share one replay per request. Pin the key-to-ID mapping together with the claim source and package. A different ID selects a different unit, even if both sources have the same text. The compiler rejects a duplicate package for an ID or a package for the entry itself. With a unit table, every package needs a matching row.
+With a [resolver](#reading-source-on-demand), leave the unit table empty, call `add_evidence` with the **resolved unit ID** and supply the claim on `Lookup::Read`. The ID must occupy 1 to 4,096 UTF-8 bytes. Two keys selecting that ID share one replay per request. Pin the key-to-ID mapping together with the claim source and package. A different ID selects a different unit, even if both sources have the same text. The compiler rejects a duplicate package for an ID or a package for the entry itself. With a unit table, every `add_evidence` package needs a matching source row.
 
-In C, pass an array of `sigmal_evidence` entries to `sigmal_build_with_evidence_into`. Each entry pairs a `unit_id` with `package` bytes. Supply claim sources through the request’s unit table or a resolver. Keep the entries and their buffers live until the call returns. This C entry point accepts the basic request, including a word export or a byte fold. It has no parameters for custom scalar signatures, operation bindings or multiple exports. The [delivery rules](#keeping-or-borrowing-an-artifact) are the same as for `sigmal_build_into`.
+In C, pass an array of `sigmal_evidence` entries to `sigmal_build_with_evidence_into`. Each entry pairs a `unit_id` with `package` bytes and a kind. `SIGMAL_EVIDENCE_CLAIM` requires a claim source from the request’s unit table or resolver; `SIGMAL_EVIDENCE_PORTABLE` uses the checked claim in the package. Keep the entries and their buffers live until the call returns. This C entry point accepts the basic request, including a word export or a byte fold. It has no parameters for custom scalar signatures, operation bindings or multiple exports. The [delivery rules](#keeping-or-borrowing-an-artifact) are the same as for `sigmal_build_into`.
 
 Each package must fit in `source_bytes`. The compiler charges its length to `resolver_bytes` on first use. Replay shares the request’s step and node limits. Budget memory for all registered packages, including unused ones. The [checker limits](#what-the-prototype-accepts) do not bound total heap use.
 
@@ -3047,7 +3069,7 @@ Offer the answer in order. The host can reuse each buffer as soon as `offer` ret
 
 The default limits allow 1 MiB of source per unit and 16 MiB per check for IDs and source bytes offered by the resolver, proof imports and [unit evidence](#importing-a-checked-function) used by the client. A dependency chain can have up to 16 units below the entry. The checker also limits expression depth across units. Rust callers can set `limits.source_bytes` and `limits.resolver_bytes`. The caller supplies the entry source as a complete buffer. Object inputs can also come from a [provider](#reading-objects-on-demand).
 
-The CLI applies the same 1 MiB limit to the entry, each `--unit` source, each claim and each proof package. It keeps one extra byte to detect overflow. If a pipe delivers 1,048,577 bytes, the CLI can report the error while the writer still has the pipe open. At exactly 1,048,576 bytes it needs the next byte or end-of-file to decide. The CLI reads every named source and `--evidence` file before checking the entry. It opens a `--package` file only when replay requests its digest. A [booted kernel](#supplying-compile-units-at-boot) reads a dependency’s source only when the checker asks for it.
+The CLI applies the same 1 MiB limit to the entry, each `--unit` source, each claim and each proof package. It keeps one extra byte to detect overflow. If a pipe delivers 1,048,577 bytes, the CLI can report the error while the writer still has the pipe open. At exactly 1,048,576 bytes it needs the next byte or end-of-file to decide. The CLI reads every named source and `--evidence` or `--portable` file before checking the entry. It opens a `--package` file only when replay requests its digest. A [booted kernel](#supplying-compile-units-at-boot) reads a dependency’s source only when the checker asks for it.
 
 ## When a later field determines a type
 

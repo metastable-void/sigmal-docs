@@ -44,6 +44,12 @@ enum Request {
     Emit(Format),
 }
 
+enum EvidenceKind {
+    Claim,
+    Interface,
+    Portable,
+}
+
 impl Request {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
@@ -199,9 +205,11 @@ pub fn run() -> bool {
                 } else if name.starts_with(b"unit/") {
                     units.push(item);
                 } else if name.starts_with(b"evidence/") {
-                    evidence.push((item, false));
+                    evidence.push((item, EvidenceKind::Claim));
                 } else if name.starts_with(b"interface/") {
-                    evidence.push((item, true));
+                    evidence.push((item, EvidenceKind::Interface));
+                } else if name.starts_with(b"portable/") {
+                    evidence.push((item, EvidenceKind::Portable));
                 } else if name.starts_with(b"package/") {
                     packages.push(item);
                 } else if let Some(slot) = name.strip_prefix(b"object/") {
@@ -232,7 +240,9 @@ pub fn run() -> bool {
     if (proof.is_some() && !matches!(command, Request::Replay | Request::Reference))
         || (!matches!(command, Request::Replay)
             && !packages.is_empty()
-            && !evidence.iter().any(|(_, interface)| !interface))
+            && !evidence
+                .iter()
+                .any(|(_, kind)| !matches!(kind, EvidenceKind::Interface)))
     {
         fail("unexpected proof input");
     }
@@ -281,20 +291,25 @@ pub fn run() -> bool {
     }
     let mut compiler = Compiler::new();
     let limit = compiler.limits.source_bytes;
-    for (item, interface) in evidence {
+    for (item, kind) in evidence {
         let (id, item) = item.named();
-        if !index.contains_key(&id) {
-            fail(if interface {
-                "unit interface requires producer source"
-            } else {
-                "unit evidence requires a claim source"
-            });
+        match kind {
+            EvidenceKind::Claim if !index.contains_key(&id) => {
+                fail("unit evidence requires a claim source")
+            }
+            EvidenceKind::Interface if !index.contains_key(&id) => {
+                fail("unit interface requires producer source")
+            }
+            EvidenceKind::Portable if index.contains_key(&id) => {
+                fail("portable package cannot also have producer source")
+            }
+            _ => {}
         }
         let data = item.root(limit, "package byte limit exceeded");
-        if interface {
-            compiler.add_interface(&id, data)
-        } else {
-            compiler.add_evidence(&id, data)
+        match kind {
+            EvidenceKind::Claim => compiler.add_evidence(&id, data),
+            EvidenceKind::Interface => compiler.add_interface(&id, data),
+            EvidenceKind::Portable => compiler.add_portable_package(&id, data),
         }
         .unwrap_or_else(|error| fail(&error.to_string()));
     }

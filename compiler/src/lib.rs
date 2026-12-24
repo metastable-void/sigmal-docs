@@ -335,9 +335,16 @@ pub type ProviderResult = core::result::Result<(), ProviderError>;
 pub type PackageProvider<'a> =
     dyn FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EvidenceKind {
+    Claim,
+    Interface,
+    Portable,
+}
+
 struct Evidence {
     bytes: Vec<u8>,
-    interface: bool,
+    kind: EvidenceKind,
 }
 
 /// One resolver snapshot. All compilation state belongs to an individual request.
@@ -359,6 +366,12 @@ impl Compiler {
             Diagnostic::new(0..0, "reserved resolver key")
         } else if self.units.contains_key(key) {
             Diagnostic::new(0..0, "duplicate resolver key")
+        } else if self
+            .evidence
+            .get(key)
+            .is_some_and(|e| e.kind == EvidenceKind::Portable)
+        {
+            Diagnostic::unsupported("portable package cannot also have producer source")
         } else if source.len() > self.limits.source_bytes {
             Diagnostic::limit("source byte limit exceeded")
         } else {
@@ -376,18 +389,30 @@ impl Compiler {
     /// request, sharing that request's budgets and kernel. Aliases share a value.
     /// Pass an owned buffer to transfer it or a slice to copy its bytes.
     pub fn add_evidence<'a>(&mut self, id: &str, package: impl Into<Cow<'a, [u8]>>) -> Result<()> {
-        self.attach(id, package.into(), false)
+        self.attach(id, package.into(), EvidenceKind::Claim)
     }
 
     /// Require a source unit to reproduce a saved [Checked::into_interface] result.
     /// The resolver must supply the original producer source, including dependencies.
     /// Check on first use of the resolved ID. The source supplies all local identities.
     pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
-        self.attach(id, bytes.into(), true)
+        self.attach(id, bytes.into(), EvidenceKind::Interface)
     }
 
-    fn attach(&mut self, id: &str, package: Cow<'_, [u8]>, interface: bool) -> Result<()> {
-        if id.is_empty() || id.len() > MAX_ID_BYTES {
+    /// Add a checked proof package as a compile unit. In resolver mode,
+    /// its ID takes precedence over source lookup for the whole request.
+    /// Its checked claim supplies the type. Local sites and ownership contracts
+    /// cannot be recovered from this package, so imports grant neither.
+    pub fn add_portable_package<'a>(
+        &mut self,
+        id: &str,
+        package: impl Into<Cow<'a, [u8]>>,
+    ) -> Result<()> {
+        self.attach(id, package.into(), EvidenceKind::Portable)
+    }
+
+    fn attach(&mut self, id: &str, package: Cow<'_, [u8]>, kind: EvidenceKind) -> Result<()> {
+        if id.is_empty() || id.len() > MAX_ID_BYTES || matches!(id, "std" | "machine") {
             return Err(Diagnostic::unsupported(
                 "invalid unit ID for proof or interface",
             ));
@@ -399,6 +424,11 @@ impl Compiler {
         if self.evidence.contains_key(id) {
             return Err(at_id(Diagnostic::unsupported(
                 "only one proof or interface is allowed per unit ID",
+            )));
+        }
+        if kind == EvidenceKind::Portable && self.units.contains_key(id) {
+            return Err(at_id(Diagnostic::unsupported(
+                "portable package cannot also have producer source",
             )));
         }
         if package.len() > self.limits.source_bytes {
@@ -415,17 +445,16 @@ impl Compiler {
                 bytes
             }
         };
-        self.evidence
-            .insert(id.into(), Evidence { bytes, interface });
+        self.evidence.insert(id.into(), Evidence { bytes, kind });
         Ok(())
     }
 
     fn require_claims(&self) -> Result<()> {
         for (id, evidence) in &self.evidence {
-            if !self.units.contains_key(id) {
+            if evidence.kind != EvidenceKind::Portable && !self.units.contains_key(id) {
                 return Err(Diagnostic {
                     unit: Some(id.clone()),
-                    ..Diagnostic::unsupported(if evidence.interface {
+                    ..Diagnostic::unsupported(if evidence.kind == EvidenceKind::Interface {
                         "unit interface requires producer source"
                     } else {
                         "unit evidence requires a claim source"
@@ -510,7 +539,7 @@ impl Compiler {
         )
     }
 
-    /// Check against one caller-supplied snapshot. Leave the unit table empty.
+    /// Check against one caller-supplied snapshot. Leave the source unit table empty.
     /// Name the entry to detect references back to it. IDs occupy 1..=4096 bytes.
     /// The provider lends chunks in order, returning Ok only for a complete
     /// answer. Each chunk may be reused as soon as the offer returns.

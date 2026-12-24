@@ -17,6 +17,7 @@ usage() {
         [--unit KEY=PATH]... [--object KEY=PATH]...
 prove-library exports definition zero. proof-reference checks its library and writes a pinned reference.
 For any source request, pair --evidence ID=PACKAGE with --unit ID=CLAIM to import a checked value.
+Use --portable ID=PACKAGE to import a package at its checked claim without source.
 Supply its imports with --package SHA256=PATH.
 Pair --interface ID=PATH with --unit ID=SOURCE to check a saved interface.
 Each field SPEC is an arity, a scalar signature or bytes[/ARITY]. Operations apply to the preceding scalar field.
@@ -112,7 +113,7 @@ while [ "$left" -gt 0 ]; do
             [ "$checking" = no ] || usage
             printf '\000%s\000%s' "$option" "$value" >> "$work/options"
             continue ;;
-        --unit|--evidence|--interface|--package) [ "$symbol" != --link-objects ] || usage; kind=${option#--} ;;
+        --unit|--evidence|--portable|--interface|--package) [ "$symbol" != --link-objects ] || usage; kind=${option#--} ;;
         --object)
             case $format in wasm32|x86_64|x86_64-exe) kind=object ;; *) usage ;; esac ;;
         *) usage ;;
