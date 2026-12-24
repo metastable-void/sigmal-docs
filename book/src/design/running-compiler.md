@@ -93,7 +93,7 @@ Register a named function’s contract in its defining block. The function must 
 | `inspect H T f` | Lend the handle for the call and receive a copyable scalar of type `T`. |
 | `share H f` | Keep the owner and receive a shared view. A named view keeps the owner borrowed through its block. A view returned from that block carries the loan with it. |
 
-For example, given `lend` registered with `share H lend`, the body `{ t = { v = lend h; tag v }; pass h }` checks. Moving `h` inside the inner block would fail. The checker accepts local bindings, calls to checked functions and their aliases, numeric literals and scalar field reads. It reports unsupported operations in a registered body, including unhandled cleanup.
+For example, given `lend` registered with `share H lend`, the body `{ t = { v = lend h; tag v }; pass h }` checks. Moving `h` inside the inner block would fail. The checker accepts local bindings, calls to checked functions and their aliases, numeric literals and scalar field reads. It rejects an owner left at scope exit because it cannot yet arrange a close through a checked effect handler. [Scope-exit cleanup](ownership.md#scope-exit-cleanup) requires that execution contract as well as the ownership check.
 
 Only the registered functions in this example receive ownership checks. The outer word adapter uses the raw language. A contract value alone grants no authority. The compiler checks each dependency from source, including when you supply a [saved interface](#checking-an-interface-against-source). A pure proof cannot supply the missing usage information.
 
