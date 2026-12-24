@@ -8,21 +8,11 @@ const SNAPSHOT: [(&str, Scalar); 3] = [
     ("scale", Scalar::Float64),
 ];
 const PAIR: [(&str, Scalar); 2] = [("left", Scalar::U64), ("right", Scalar::U64)];
-const ONE: [(&str, Scalar); 1] = [("value", Scalar::Float64)];
-const FLOAT_PAIR: [(&str, Scalar); 2] = [("left", Scalar::Float64), ("right", Scalar::Float64)];
 const REVERSED: [(&str, Scalar); 2] = [("count", Scalar::U64), ("value", Scalar::Float64)];
 
 const BUMP: &str = include_str!("../../book/src/examples/c-abi-bump.sigmal");
 const CAPTURE: &str = include_str!("../../book/src/examples/c-abi-capture.sigmal");
 const ROLLOVER: &str = include_str!("../../book/src/examples/c-abi-rollover.sigmal");
-const SINGLE: &str = r"&{ Float64; } = .machine;
-    \ (x : &{ value : Float64; }) -> &{ value : Float64; } = x";
-const WORDS: &str = r"&{ U64; } = .machine;
-    \ (x : U64) (y : U64) -> &{ left : U64; right : U64; } =
-        &{ right = x; left = y; }";
-const FLOATS: &str = r"&{ Float64; } = .machine;
-    \ (x : Float64) (y : Float64) -> &{ left : Float64; right : Float64; } =
-        &{ right = x; left = y; }";
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new()
@@ -168,6 +158,17 @@ fn full_width_records_get_exact_source_and_sysv_signatures() {
 #[test]
 fn a_c_caller_observes_registers_stack_and_record_results() {
     use std::{fs, process::Command};
+
+    const ONE: [(&str, Scalar); 1] = [("value", Scalar::Float64)];
+    const FLOAT_PAIR: [(&str, Scalar); 2] = [("left", Scalar::Float64), ("right", Scalar::Float64)];
+    const SINGLE: &str = r"&{ Float64; } = .machine;
+    \ (x : &{ value : Float64; }) -> &{ value : Float64; } = x";
+    const WORDS: &str = r"&{ U64; } = .machine;
+    \ (x : U64) (y : U64) -> &{ left : U64; right : U64; } =
+        &{ right = x; left = y; }";
+    const FLOATS: &str = r"&{ Float64; } = .machine;
+    \ (x : Float64) (y : Float64) -> &{ left : Float64; right : Float64; } =
+        &{ right = x; left = y; }";
 
     let entries = [
         (

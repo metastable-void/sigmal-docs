@@ -10,6 +10,7 @@ use crate::{
 
 const MAX_DEPTH: usize = 64;
 const MAX_PARAMETERS: usize = 64;
+type TextRoots = Vec<(String, Range<usize>)>;
 
 pub(crate) fn parse(source: &str) -> Result<Expr, Diagnostic> {
     parse_unit(source, Origin::Profile)
@@ -19,7 +20,7 @@ pub(crate) fn parse_unit(source: &str, origin: Origin) -> Result<Expr, Diagnosti
     parse_with_roots(source, origin, false).map(|(expr, _)| expr)
 }
 
-pub(crate) fn text_roots(source: &str) -> Result<Vec<(String, Range<usize>)>, Diagnostic> {
+pub(crate) fn text_roots(source: &str) -> Result<TextRoots, Diagnostic> {
     parse_with_roots(source, Origin::Profile, true).map(|(_, roots)| roots.unwrap_or_default())
 }
 
@@ -27,7 +28,7 @@ fn parse_with_roots(
     source: &str,
     origin: Origin,
     collect_roots: bool,
-) -> Result<(Expr, Option<Vec<(String, Range<usize>)>>), Diagnostic> {
+) -> Result<(Expr, Option<TextRoots>), Diagnostic> {
     let tokens = lex(source)?;
     let closers = matching_delimiters(&tokens)?;
     let mut parser = Parser {
@@ -166,7 +167,7 @@ struct Parser {
     closers: Vec<usize>,
     next: usize,
     nesting: usize,
-    roots: Option<Vec<(String, Range<usize>)>>,
+    roots: Option<TextRoots>,
 }
 
 impl Parser {

@@ -462,13 +462,12 @@ fn byte_offset(text: &str, position: &Value) -> Option<usize> {
     let mut current_character = 0u64;
     let mut chars = text.char_indices().peekable();
     while let Some((byte, c)) = chars.next() {
-        if current_line == line {
-            if character <= current_character
+        if current_line == line
+            && (character <= current_character
                 || matches!(c, '\r' | '\n')
-                || character < current_character + c.len_utf16() as u64
-            {
-                return Some(byte);
-            }
+                || character < current_character + c.len_utf16() as u64)
+        {
+            return Some(byte);
         }
         match c {
             '\r' => {
