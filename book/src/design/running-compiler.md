@@ -840,6 +840,8 @@ The prototype also accepts an explicit lexical name for each [nontext symbol kin
 
 Explicit nontext names belong to the first profile. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
 
+The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different version 3 site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
+
 ## Checking two spellings of the same function
 
 The [grouped parameter example](../examples/grouped-lambda.sigmal) writes `first` with two parameters. `curried` takes one parameter and returns a function that takes the second. The proof compares the functions themselves.

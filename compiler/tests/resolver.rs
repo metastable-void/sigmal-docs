@@ -140,6 +140,51 @@ fn formatting_and_unrelated_siblings_do_not_change_a_local_resolver_key() {
         lookups(b"k = @{}; .@{ k }"),
         lookups(b"unused = @{}; k = @{}; .@{ k }")
     );
+    assert_eq!(
+        lookups(b"{ k = @{}; .@{ k } }"),
+        lookups(b"unused = 0; { k = @{}; .@{ k } }")
+    );
+}
+
+#[test]
+fn shadowed_sites_in_nested_result_blocks_have_distinct_resolver_paths() {
+    let sites = |source: &str, entry: Option<&str>| {
+        let mut paths = Vec::new();
+        let result = Compiler::new()
+            .check_with(source.as_bytes(), entry, |lookup, offer| {
+                let answer: &[u8] = match lookup {
+                    Lookup::Local { producer, site } if producer == entry => {
+                        paths.push(site.to_vec());
+                        if paths.len() == 1 {
+                            b"first"
+                        } else {
+                            b"second"
+                        }
+                    }
+                    Lookup::Read("first") => b"7",
+                    Lookup::Read("second") => b"11",
+                    _ => panic!("{lookup:?}"),
+                };
+                offer(answer)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result.as_nat(), Some(11));
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0], paths[1]);
+        paths
+    };
+    for entry in [None, Some("U")] {
+        for source in [
+            "a = @{}; x = .@{ a }; { a = @{}; .@{ a } }",
+            "a = @{}; x = .@{ a }; ({ a = @{}; .@{ a } } : .std.core.Nat)",
+        ] {
+            assert_eq!(
+                sites(source, entry),
+                sites(&format!("unused = 0; {source}"), entry)
+            );
+        }
+    }
 }
 
 #[test]

@@ -44,6 +44,14 @@ fn parse_with_roots(
     let start = parser.token().span.start;
     let expr = parser.body(start, End::Input)?.expr;
     crate::check::sites::assign(&expr);
+    // DECISION(2026-12-24): Assign sites in a uniform unit block before removing an empty wrapper. Why: adding the first binding must preserve local paths without adding checker depth.
+    let expr = match expr {
+        Expr {
+            kind: Form::Block(bindings, Some(result)),
+            ..
+        } if bindings.is_empty() => Rc::try_unwrap(result).unwrap_or_else(|rc| (*rc).clone()),
+        expr => expr,
+    };
     Ok((expr, parser.roots))
 }
 
@@ -358,12 +366,6 @@ impl Parser {
         let finish = self.token().span.end;
         if matches!(end, End::Brace) {
             self.next += 1;
-        }
-        if matches!(end, End::Input)
-            && bindings.is_empty()
-            && let Some(result) = result
-        {
-            return Ok(result);
         }
         Parsed::new(
             start..finish,

@@ -311,7 +311,8 @@ pub enum Lookup<'a> {
     WideNat(&'a [u8]),
     Bytes(&'a [u8]),
     /// A stable path to the introduction in the producer's source. An
-    /// anonymous entry has no ID. The path is opaque to the resolver.
+    /// anonymous entry has no ID. The path is opaque to the resolver; rebuild
+    /// persisted mappings when its encoding version changes.
     Local {
         producer: Option<&'a str>,
         site: &'a [u8],

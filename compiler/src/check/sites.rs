@@ -213,7 +213,7 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
                 }
             });
             if let Some(result) = result {
-                walk(result, path);
+                within(path, [Role(b'B'), Role(b'r')], |path| walk(result, path));
             }
         }
         Form::Record(fields) => within(path, [Role(b'R')], |path| self::fields(fields, path)),
@@ -253,7 +253,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v2".to_vec();
+        let mut out = b"sigmal-local-site-v3".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
