@@ -285,6 +285,22 @@ sed 's/pass taken/pass h/' "$ex/recover-handle.sigmal" |
 
 The checker reports `use of a moved handle`. Only `taken` owns the handle on that path. With [`Option H`](ownership.md#keeping-an-owner-on-one-outcome), use `Some` to transfer the handle and list its position in the `None` outcome to keep it.
 
+### Returning an owner through a nested result
+
+The [producer](../examples/nested-owner-result.sigmal) returns `None` while keeping `h`, or `Some` containing a `Result` that carries `h` in either arm. The two outer outcomes express the ownership transfer; no separate contract is needed for the inner `Result` because both payloads have type `H` and must own the same input.
+
+```sigmal
+{{#include ../examples/nested-owner-result.sigmal}}
+```
+
+The [client](../examples/forward-nested-owner.sigmal) matches the outer option, then the inner result. On `None`, it passes the original `h`. On `Some`, it passes the payload from `Ok` or `Err`.
+
+```sigmal
+{{#include ../examples/forward-nested-owner.sigmal}}
+```
+
+Run `cargo test -p sigmal --test ownership a_nested_result_returns_the_owner_on_both_inner_outcomes` from the repository root. The test checks all three paths with a handle numbered `42`. It also rejects using `h` after transfer, leaving `h` behind in one inner branch, and replacing one inner payload type with `Nat`. A copyable inner error that keeps `h` needs a path-specific ownership contract, which this form does not provide.
+
 ### Returning several owners
 
 Two handles can have the same type. How can a caller tell which one a function returns in `left`? In [this producer](../examples/pack-handles.sigmal), the first entry in `uses` promises that `a` goes into `left`, and the second sends `b` to `right`. The compiler checks each destination by its [symbol key](ownership.md#returning-an-owner-in-a-field). The initializers happen to run in the opposite order.

@@ -160,6 +160,45 @@ fn a_kept_owner_can_return_a_copied_symbol_in_an_error() {
 }
 
 #[test]
+fn a_nested_result_returns_the_owner_on_both_inner_outcomes() {
+    let producer = include_str!("../../book/src/examples/nested-owner-result.sigmal");
+    let consumer = include_str!("../../book/src/examples/forward-nested-owner.sigmal");
+    let run = |source: &str, client: &str| {
+        let mut compiler = Compiler::new();
+        compiler.add_unit("handles", HANDLES.as_bytes()).unwrap();
+        compiler.add_unit("nested", source.as_bytes()).unwrap();
+        compiler.add_unit("forward", client.as_bytes()).unwrap();
+        compiler
+    };
+    let compiler = run(producer, consumer);
+    for mode in 0..3 {
+        let entry = format!(".handles.tag (.forward (&{{ number = 42; }}) {mode})");
+        assert_eq!(compiler.check(entry.as_bytes()).unwrap().as_u32(), Some(42));
+    }
+    let stale = consumer.replace("Ok taken => pass taken", "Ok taken => pass h");
+    let err = run(producer, &stale).check(b".forward").unwrap_err();
+    assert!(err.message.contains("moved handle"), "{err}");
+    let discard = consumer.replace(
+        "Some result => ^ result {\n            Ok taken => pass taken;\n            Err taken => pass taken;\n        };",
+        "Some _ => pass h;",
+    );
+    let err = run(producer, &discard).check(b".forward").unwrap_err();
+    assert!(err.message.contains("discarding an owner"), "{err}");
+    let wrong = producer.replace("Result.Err H H h", "Result.Err H H (&{ number = 7; })");
+    let err = run(&wrong, consumer).check(b".forward").unwrap_err();
+    assert!(err.message.contains("different owners"), "{err}");
+    let missing = producer
+        .replace("Result H H", "Result H Nat")
+        .replace("Result.Ok H H h", "Result.Ok H Nat h")
+        .replace("Result.Err H H h", "Result.Err H Nat 7");
+    let err = run(&missing, consumer).check(b".forward").unwrap_err();
+    assert!(
+        err.message.contains("outcome must return the owner"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_symbol_adapter_checks_a_copied_argument_expression() {
     let source = r"&{ Contract; Use; Outcome; Entries; Loan; } = .std.ownership;
         &{ List; Nat; Sym; NatSym; } = .std.core;

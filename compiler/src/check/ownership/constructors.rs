@@ -23,6 +23,35 @@ pub(super) struct Variants {
 }
 
 impl Variants {
+    // DECISION(2026-12-25): A nested standard Result may carry a moved owner in both payloads. Why: the outer outcomes then account for every path. Rejected: a copyable inner error (it could leave the owner unaccounted for).
+    // shortcut: an inner outcome cannot keep the original owner; add path-specific contracts when that is needed.
+    fn nested_owner_result(
+        k: &mut Kernel,
+        ty: Id,
+        domain: Id,
+        owner: usize,
+    ) -> Result<Option<Grant>> {
+        let Some(profile) = k.indices else {
+            return Ok(None);
+        };
+        let (_, args) = k.spine(ty)?;
+        let [_, ok, err] = args.as_slice() else {
+            return Ok(None);
+        };
+        let expected = k.specialize(profile.result.value, &args[1..], 0)?;
+        if !k.equal(ty, expected, 0)? || !k.equal(*ok, domain, 0)? || !k.equal(*err, domain, 0)? {
+            return Ok(None);
+        }
+        let mut sum = Self::default();
+        sum.owners.insert(owner);
+        sum.arms
+            .insert(Rc::new(Symbol::from("Ok")), alloc::vec![Owner(owner)]);
+        sum.arms
+            .insert(Rc::new(Symbol::from("Err")), alloc::vec![Owner(owner)]);
+        sum.summarize();
+        Ok(Some(Sum(Box::new(sum))))
+    }
+
     pub(super) fn contract(
         k: &mut Kernel,
         ty: Id,
@@ -68,13 +97,18 @@ impl Variants {
                     let Some(&payload) = types.get(index) else {
                         return Err(Diagnostic::new(0..0, "Option.None must keep the owner"));
                     };
-                    if !k.equal(domains[i], payload, 0)? {
+                    if k.equal(domains[i], payload, 0)? {
+                        alloc::vec![Owner(i)]
+                    } else if let Some(nested) =
+                        Self::nested_owner_result(k, payload, domains[i], i)?
+                    {
+                        alloc::vec![nested]
+                    } else {
                         return Err(Diagnostic::new(
                             0..0,
                             "outcome must return the owner or keep it",
                         ));
                     }
-                    alloc::vec![Owner(i)]
                 };
                 sum.arms.insert(key, fields);
             }
@@ -212,6 +246,7 @@ impl Variants {
             match (self.arms.get(key).map(Vec::as_slice), fields.as_slice()) {
                 (Some([]), []) | (Some([Scalar]), [Scalar]) => true,
                 (Some([Owner(i)]), [Owner(j)]) => i == j,
+                (Some([Sum(expected)]), [Sum(actual)]) => expected.covers(actual),
                 (Some([Ranged(expected)]), [Ranged(found)]) => expected == found,
                 (Some([View(allowed)]), [View(sources)])
                 | (Some([Unique(allowed)]), [Unique(sources)]) => {
@@ -256,10 +291,25 @@ impl Variants {
                 [Ranged(loan)] => loan.sources.contains(&i),
                 [View(sources) | Unique(sources)] => sources.contains(&i),
                 [Owner(owner)] => i == *owner,
+                [Sum(inner)] => inner.owners.contains(&i),
                 _ => false,
             };
         }
         flags
+    }
+
+    fn retarget_owner(&mut self, from: usize, to: usize) {
+        if self.owners.remove(&from) {
+            self.owners.insert(to);
+        }
+        for field in self.arms.values_mut().flatten() {
+            match field {
+                Owner(i) if *i == from => *i = to,
+                Sum(inner) => inner.retarget_owner(from, to),
+                _ => {}
+            }
+        }
+        self.summarize();
     }
 
     pub(super) fn retain(&mut self, outcomes: [bool; 2], actual: &Grant) -> Result<()> {
@@ -350,13 +400,10 @@ impl Usage<'_> {
                 path: path.into_iter().map(|(key, _)| key).collect(),
             });
         }
-        sum.owners = Origins::from([owner]);
-        for field in sum.arms.values_mut().flatten() {
-            if let Owner(i) = field {
-                *i = owner;
-            }
-        }
-        sum.summarize();
+        let original = sum
+            .only_owner()
+            .ok_or_else(|| Diagnostic::unsupported("missing moved owner in result contract"))?;
+        sum.retarget_owner(original, owner);
         Ok(Sum(Box::new(sum)))
     }
 

@@ -1,0 +1,20 @@
+&{ Contract; Use; Outcome; Entries; Loan; } = .std.ownership;
+&{ List; Nat; Option; Result; } = .std.core;
+H = .handles.H;
+select = \ (h : H) (mode : Nat) -> Option (Result H H) = ^ mode {
+    Zero => Option.None (Result H H);
+    S n => ^ n {
+        Zero => Option.Some (Result H H) (Result.Ok H H h);
+        S _ => Option.Some (Result H H) (Result.Err H H h);
+    };
+};
+uses = List.Cons Use Use.Move (List.Cons Use Use.Copy (List.Nil Use));
+sent : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+kept : Outcome = &{
+    retains = List.Nil Loan;
+    keeps = List.Cons Nat 0 (List.Nil Nat);
+};
+T = H -> Nat -> Option (Result H H);
+_ (Contract 0 T select) =
+    Contract.Publish 0 T select uses sent kept Entries.NoCallbacks;
+select
