@@ -1,15 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Compiler, ErrorKind, Export, RecordExports, Scalar, Target};
+use sigmal::{CAbiType, Compiler, ErrorKind, Export, RecordExports, Scalar, Target};
+
+const U64_PARAM: &[CAbiType<'_>] = &[CAbiType::Scalar(Scalar::U64)];
 
 const PAIR: &[(&str, Scalar)] = &[("left", Scalar::U64), ("right", Scalar::Float64)];
+const WORDS: &[(&str, Scalar)] = &[("left", Scalar::U64), ("right", Scalar::U64)];
 const TRIPLE: &[(&str, Scalar)] = &[
     ("left", Scalar::U64),
     ("middle", Scalar::U64),
     ("right", Scalar::U64),
 ];
+const PAIR_PARAM: &[CAbiType<'_>] = &[CAbiType::Record(PAIR)];
+const ROLL_PARAMS: &[CAbiType<'_>] = &[
+    CAbiType::Scalar(Scalar::U64),
+    CAbiType::Scalar(Scalar::U64),
+    CAbiType::Scalar(Scalar::U64),
+    CAbiType::Scalar(Scalar::U64),
+    CAbiType::Scalar(Scalar::U64),
+    CAbiType::Record(WORDS),
+    CAbiType::Scalar(Scalar::U64),
+];
 const PAIR_SOURCE: &str = include_str!("../../book/src/examples/c-record-call.sigmal");
 const BRANCH_SOURCE: &str = include_str!("../../book/src/examples/c-record-call-branch.sigmal");
 const TRIPLE_SOURCE: &str = include_str!("../../book/src/examples/c-record-call-wide.sigmal");
+const ARG_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument.sigmal");
+const STACK_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument-stack.sigmal");
+const SRET_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument-sret.sigmal");
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new().check(source.as_bytes()).unwrap()
@@ -29,7 +45,7 @@ fn a_record_reply_has_one_call_and_an_exact_checked_shape() {
         let entry = Export::new(export, 1)
             .with_scalars(&[Scalar::U64], Scalar::U64)
             .unwrap()
-            .with_record_call(symbol, &[Scalar::U64], fields)
+            .with_record_call(symbol, U64_PARAM, fields)
             .unwrap();
         let ir = entry.llvm_ir(&checked(source)).unwrap();
         assert_eq!(ir.matches("call ").count(), 1, "{ir}");
@@ -41,7 +57,7 @@ fn a_record_reply_has_one_call_and_an_exact_checked_shape() {
         let wrong = Export::new("run", 1)
             .with_scalars(&[Scalar::U64], Scalar::U64)
             .unwrap()
-            .with_record_call(symbol, &[Scalar::U64], &[("other", Scalar::U64)])
+            .with_record_call(symbol, U64_PARAM, &[("other", Scalar::U64)])
             .unwrap();
         assert_eq!(
             wrong.llvm_ir(&checked(source)).unwrap_err().kind,
@@ -53,7 +69,7 @@ fn a_record_reply_has_one_call_and_an_exact_checked_shape() {
                 .unwrap()
                 .with_record_call(
                     symbol,
-                    &[Scalar::U64],
+                    U64_PARAM,
                     &[("left", Scalar::U64), ("right", Scalar::U64)],
                 )
                 .unwrap();
@@ -68,7 +84,7 @@ fn a_record_reply_has_one_call_and_an_exact_checked_shape() {
     let entry = Export::new("runPair", 1)
         .with_scalars(&[Scalar::U64], Scalar::U64)
         .unwrap()
-        .with_record_call("makePair", &[Scalar::U64], PAIR)
+        .with_record_call("makePair", U64_PARAM, PAIR)
         .unwrap();
     assert_eq!(
         RecordExports::new(vec![entry])
@@ -85,7 +101,7 @@ fn record_and_scalar_imports_cannot_claim_one_linked_symbol() {
     let record = Export::new("record", 0)
         .with_scalars(&[], Scalar::U64)
         .unwrap()
-        .with_record_call("makePair", &[Scalar::U64], PAIR)
+        .with_record_call("makePair", U64_PARAM, PAIR)
         .unwrap();
     let scalar = Export::new("scalar", 0)
         .with_scalars(&[], Scalar::U64)
@@ -103,7 +119,7 @@ fn record_replies_join_field_by_field() {
     let entry = Export::new("runPair", 1)
         .with_scalars(&[Scalar::U64], Scalar::U64)
         .unwrap()
-        .with_record_call("makePair", &[Scalar::U64], PAIR)
+        .with_record_call("makePair", U64_PARAM, PAIR)
         .unwrap();
     let ir = entry.llvm_ir(&checked(BRANCH_SOURCE)).unwrap();
     assert_eq!(
@@ -112,6 +128,133 @@ fn record_replies_join_field_by_field() {
         "{ir}"
     );
     assert_eq!(ir.matches("phi i64").count(), 2, "{ir}");
+}
+
+#[test]
+fn record_arguments_use_registers_or_stack_without_stealing_a_later_register() {
+    let direct = Export::new("runSwap", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", PAIR_PARAM, PAIR)
+        .unwrap();
+    let ir = direct.llvm_ir(&checked(ARG_SOURCE)).unwrap();
+    assert!(
+        ir.contains("declare hidden { i64, double } @swapPair(i64, double)"),
+        "{ir}"
+    );
+    assert!(ir.contains("call { i64, double } @swapPair(i64 "), "{ir}");
+
+    let stack = Export::new("runRoll", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("rollPair", ROLL_PARAMS, WORDS)
+        .unwrap();
+    let ir = stack.llvm_ir(&checked(STACK_SOURCE)).unwrap();
+    assert!(ir.contains("ptr byval({ i64, i64 }) align 8, i64)"), "{ir}");
+    assert!(ir.contains("%record_arg0_5 = alloca { i64, i64 }"), "{ir}");
+    assert!(ir.contains("@rollPair(i64 "), "{ir}");
+
+    let sret = Export::new("runTriplePair", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("makeTripleFromPair", &ROLL_PARAMS[..6], TRIPLE)
+        .unwrap();
+    let ir = sret.llvm_ir(&checked(SRET_SOURCE)).unwrap();
+    assert!(ir.contains("ptr sret({ i64, i64, i64 }) align 8"), "{ir}");
+    assert!(ir.contains("ptr byval({ i64, i64 }) align 8)"), "{ir}");
+
+    let wrong = Export::new("runSwap", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", &[CAbiType::Record(WORDS)], PAIR)
+        .unwrap();
+    assert_eq!(
+        wrong.llvm_ir(&checked(ARG_SOURCE)).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    assert!(
+        Export::new("run", 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_record_call(
+                "swapPair",
+                &[CAbiType::Record(&[
+                    ("left", Scalar::U64),
+                    ("left", Scalar::U64)
+                ])],
+                PAIR
+            )
+            .is_err()
+    );
+    let base = || {
+        Export::new("run", 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+    };
+    assert!(
+        base()
+            .with_record_call("swapPair", &[CAbiType::Scalar(Scalar::Unit)], PAIR)
+            .is_err()
+    );
+    assert!(
+        base()
+            .with_record_call("swapPair", &[CAbiType::Record(WORDS); 33], PAIR)
+            .is_err()
+    );
+}
+
+#[cfg(all(feature = "llvm-x86", target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn c_record_arguments_follow_the_system_v_calling_convention() {
+    use std::{fs, process::Command};
+
+    let dir =
+        std::env::temp_dir().join(format!("sigmal-c-record-arguments-{}", std::process::id()));
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+    fs::create_dir_all(&dir).unwrap();
+    for (export, symbol, source, args, fields) in [
+        ("runSwap", "swapPair", ARG_SOURCE, PAIR_PARAM, PAIR),
+        ("runRoll", "rollPair", STACK_SOURCE, ROLL_PARAMS, WORDS),
+        (
+            "runTriplePair",
+            "makeTripleFromPair",
+            SRET_SOURCE,
+            &ROLL_PARAMS[..6],
+            TRIPLE,
+        ),
+    ] {
+        let entry = Export::new(export, 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_record_call(symbol, args, fields)
+            .unwrap();
+        fs::write(
+            dir.join(format!("{export}.o")),
+            entry.object(&checked(source), Target::X86_64).unwrap(),
+        )
+        .unwrap();
+    }
+    let source = dir.join("caller.c");
+    fs::write(
+        &source,
+        include_str!("../../book/src/examples/c-record-argument-caller.c"),
+    )
+    .unwrap();
+    assert!(
+        Command::new(&cc)
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+            .arg(&source)
+            .arg(dir.join("runSwap.o"))
+            .arg(dir.join("runRoll.o"))
+            .arg(dir.join("runTriplePair.o"))
+            .arg("-o")
+            .arg(dir.join("caller"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(dir.join("caller")).status().unwrap().success());
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(all(feature = "llvm-x86", target_arch = "x86_64", target_os = "linux"))]
@@ -130,7 +273,7 @@ fn c_record_returns_are_called_once() {
         let entry = Export::new(export, 1)
             .with_scalars(&[Scalar::U64], Scalar::U64)
             .unwrap()
-            .with_record_call(symbol, &[Scalar::U64], fields)
+            .with_record_call(symbol, U64_PARAM, fields)
             .unwrap();
         fs::write(
             dir.join(format!("{export}.o")),
@@ -173,7 +316,7 @@ fn c_record_returns_are_called_once() {
     let entry = Export::new("runPair", 1)
         .with_scalars(&[Scalar::U64], Scalar::U64)
         .unwrap()
-        .with_record_call("makePair", &[Scalar::U64], PAIR)
+        .with_record_call("makePair", U64_PARAM, PAIR)
         .unwrap();
     assert!(unsafe { entry.link(&checked(PAIR_SOURCE), Target::X86_64, &[]) }.is_err());
     // The dependency object is produced by the trusted C compiler above.

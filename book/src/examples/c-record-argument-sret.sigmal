@@ -1,0 +1,11 @@
+&{ U64; wrapAdd64; } = .machine;
+
+Words = &{ left : U64; right : U64; };
+Triple = &{ left : U64; middle : U64; right : U64; };
+Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
+    makeTripleFromPair : U64 -> U64 -> U64 -> U64 -> U64 -> Words -> (Triple -> R) -> R;
+};
+
+\ (R : $ { 0 }) (done : U64 -> R) (io : Calls R) (x : U64) -> R =
+    io.makeTripleFromPair 1 2 3 4 5 &{ left = x; right = 8; }
+        \ (triple : Triple) -> R = done (wrapAdd64 triple.left triple.middle)

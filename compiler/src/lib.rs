@@ -604,7 +604,7 @@ pub enum Operation {
 }
 
 #[derive(Debug)]
-enum Binding {
+enum Binding<'a> {
     Call {
         parameters: Vec<Scalar>,
         result: Scalar,
@@ -612,7 +612,7 @@ enum Binding {
         callback: Option<usize>,
     },
     RecordCall {
-        parameters: Vec<Scalar>,
+        parameters: Vec<CAbiType<'a>>,
         fields: Vec<(String, Scalar)>,
     },
     LoadU8(usize),
@@ -644,10 +644,10 @@ pub enum Scalar {
     Unit,
 }
 
-/// A full-width x86-64 System V C argument or result. Record fields are in
-/// C declaration order; their text keys identify fields in the Sigmal record.
-/// The first record profile admits `U64`, `I64`, and `Float64` fields only.
-#[derive(Clone, Copy, Debug)]
+/// An x86-64 System V C argument or result. Record fields are in C declaration
+/// order; their text keys identify fields in the Sigmal record. The first
+/// record profile admits `U64`, `I64`, and `Float64` fields only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CAbiType<'a> {
     Scalar(Scalar),
     Record(&'a [(&'a str, Scalar)]),
@@ -899,7 +899,7 @@ impl BoundCExport<'_> {
 #[derive(Debug)]
 pub struct BoundExport<'a> {
     export: Export<'a>,
-    imports: BTreeMap<&'a str, Binding>,
+    imports: BTreeMap<&'a str, Binding<'a>>,
     repeat: Option<&'a str>,
     pointers: usize,
     parameters: Vec<Scalar>,
@@ -938,7 +938,9 @@ impl<'a> BoundExport<'a> {
         })
     }
 
-    fn record_calls(&self) -> impl Iterator<Item = (&'a str, &[Scalar], &[(String, Scalar)])> {
+    fn record_calls(
+        &self,
+    ) -> impl Iterator<Item = (&'a str, &[CAbiType<'a>], &[(String, Scalar)])> {
         self.imports
             .iter()
             .filter_map(|(&name, binding)| match binding {
@@ -1005,15 +1007,29 @@ impl<'a> BoundExport<'a> {
     }
 
     /// Bind a linked x86-64 System V C function returning a flat record.
-    /// The checked operation receives that record once through its continuation.
+    /// Parameters can be scalars or flat records. The checked operation
+    /// receives the result record once through its continuation.
     pub fn with_record_call(
         self,
         name: &'a str,
-        parameters: &[Scalar],
+        parameters: &[CAbiType<'a>],
         fields: &[(&str, Scalar)],
     ) -> Result<Self> {
         validate_export(name, parameters.len())?;
-        validate_parameters(parameters)?;
+        for &ty in parameters {
+            match ty {
+                CAbiType::Scalar(Scalar::Unit) => {
+                    return Err(Diagnostic::unsupported("Unit is only valid as a result"));
+                }
+                CAbiType::Scalar(_) => (),
+                CAbiType::Record(_) => validate_c_abi_type(ty, false)?,
+            }
+        }
+        if parameters.iter().map(CAbiType::flat_len).sum::<usize>() > 64 {
+            return Err(Diagnostic::unsupported(
+                "C record call exceeds 64 flattened scalar inputs",
+            ));
+        }
         validate_c_abi_type(CAbiType::Record(fields), true)?;
         if name == self.export.name {
             return Err(Diagnostic::unsupported(
@@ -1068,7 +1084,7 @@ impl<'a> BoundExport<'a> {
         Ok(())
     }
 
-    fn insert(mut self, name: &'a str, field: Binding, slots: usize) -> Result<Self> {
+    fn insert(mut self, name: &'a str, field: Binding<'a>, slots: usize) -> Result<Self> {
         self.check_key(name)?;
         self.pointers += slots;
         if self.pointers + self.export.arity > 64 {

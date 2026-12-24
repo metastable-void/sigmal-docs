@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Instantiate a pure program with neutral operations and lower each
 //! request on its own control-flow path.
+use super::c_abi::{Passing, passing};
 use super::*;
 use crate::{
-    Binding, BoundExport, FieldExport,
+    Binding, BoundExport, CAbiType, FieldExport,
     kernel::{TYPE, UNIT, UNIT_TYPE},
 };
 
-type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding, Id)>;
+type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding<'a>, Id)>;
 
 // LLVM places the extension attribute before the result type and after
 // each parameter type, on both the declaration and the call.
@@ -127,8 +128,19 @@ pub(super) fn function<'a>(
                 }
                 Binding::LoadU8(_) => k.arrows(&[U32, reply], r)?,
                 Binding::StoreU8(_) => k.arrows(&[U32, U8, reply], r)?,
-                Binding::Call { parameters, .. } | Binding::RecordCall { parameters, .. } => {
+                Binding::Call { parameters, .. } => {
                     let mut args: Vec<_> = parameters.iter().map(|p| p.ty()).collect();
+                    args.push(reply);
+                    k.arrows(&args, r)?
+                }
+                Binding::RecordCall { parameters, .. } => {
+                    let mut args = Vec::new();
+                    for ty in parameters {
+                        args.push(match ty {
+                            CAbiType::Scalar(scalar) => scalar.ty(),
+                            CAbiType::Record(fields) => record_row(k, fields)?,
+                        });
+                    }
                     args.push(reply);
                     k.arrows(&args, r)?
                 }
@@ -228,12 +240,26 @@ pub(super) fn function<'a>(
             write!(ir, "ptr sret({}) align 8", record_type(fields)).unwrap();
             first = false;
         }
-        for &ty in parameters {
+        let modes = passing(parameters, fields.len() > 2);
+        for (&ty, mode) in parameters.iter().zip(&modes) {
             if !first {
                 ir.push_str(", ");
             }
             first = false;
-            abi_parameter(&mut ir, ty);
+            match (ty, mode) {
+                (CAbiType::Scalar(scalar), _) => abi_parameter(&mut ir, scalar),
+                (CAbiType::Record(fields), Passing::Direct) => {
+                    for (i, &(_, scalar)) in fields.iter().enumerate() {
+                        if i != 0 {
+                            ir.push_str(", ");
+                        }
+                        abi_parameter(&mut ir, scalar);
+                    }
+                }
+                (CAbiType::Record(fields), Passing::ByValue) => {
+                    write!(ir, "ptr byval({}) align 8", record_type(fields)).unwrap();
+                }
+            }
         }
         ir.push_str(") nobuiltin\n");
     }
@@ -331,13 +357,13 @@ impl Pending {
 
 struct Request<'a> {
     name: &'a str,
-    binding: &'a Binding,
+    binding: &'a Binding<'a>,
     reply_ty: Id,
     args: Vec<Id>,
     continuation: Id,
 }
 
-impl Binding {
+impl Binding<'_> {
     fn reply_type(&self, k: &mut Kernel) -> Result<Id> {
         match self {
             Self::LoadU8(_) => Ok(U8),
@@ -357,9 +383,8 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
         Binding::LoadU8(_) => 1,
         Binding::StoreU8(_) => 2,
         Binding::FoldU8(_) => 4,
-        Binding::Call { parameters, .. } | Binding::RecordCall { parameters, .. } => {
-            parameters.len()
-        }
+        Binding::Call { parameters, .. } => parameters.len(),
+        Binding::RecordCall { parameters, .. } => parameters.len(),
     };
     if args.len() != arity + 1 {
         return Err(Diagnostic::unsupported("wrong operation arity"));
@@ -533,13 +558,58 @@ impl Body<'_> {
                     self.entry_allocas.push_str(&alloca);
                     write!(operands, "ptr sret({ty}) align 8 {slot}").unwrap();
                 }
-                for (arg, &scalar) in op.args.into_iter().zip(parameters) {
-                    let value = self.abi_value(k, arg, scalar)?;
+                let modes = passing(parameters, fields.len() > 2);
+                for (i, (arg, (&ty, mode))) in op
+                    .args
+                    .into_iter()
+                    .zip(parameters.iter().zip(&modes))
+                    .enumerate()
+                {
                     if !operands.is_empty() {
                         operands.push_str(", ");
                     }
-                    abi_parameter(&mut operands, scalar);
-                    write!(operands, " {value}").unwrap();
+                    match (ty, mode) {
+                        (CAbiType::Scalar(scalar), _) => {
+                            let value = self.abi_value(k, arg, scalar)?;
+                            abi_parameter(&mut operands, scalar);
+                            write!(operands, " {value}").unwrap();
+                        }
+                        (CAbiType::Record(fields), Passing::Direct) => {
+                            for (j, &(name, scalar)) in fields.iter().enumerate() {
+                                let field = k.project(arg, &name.into())?;
+                                let value = self.abi_value(k, field, scalar)?;
+                                if j != 0 {
+                                    operands.push_str(", ");
+                                }
+                                abi_parameter(&mut operands, scalar);
+                                write!(operands, " {value}").unwrap();
+                            }
+                        }
+                        (CAbiType::Record(fields), Passing::ByValue) => {
+                            let ty = record_type(fields);
+                            let slot = format!("%record_arg{n}_{i}");
+                            let alloca = format!("  {slot} = alloca {ty}, align 8\n");
+                            k.spend(alloca.len())?;
+                            self.entry_allocas.push_str(&alloca);
+                            for (j, &(name, scalar)) in fields.iter().enumerate() {
+                                let field = k.project(arg, &name.into())?;
+                                let value = self.abi_value(k, field, scalar)?;
+                                let ptr = format!("%record_argptr{n}_{i}_{j}");
+                                writeln!(
+                                    self.ir,
+                                    "  {ptr} = getelementptr {ty}, ptr {slot}, i32 0, i32 {j}"
+                                )
+                                .unwrap();
+                                writeln!(
+                                    self.ir,
+                                    "  store {} {value}, ptr {ptr}, align 8",
+                                    scalar.abi()
+                                )
+                                .unwrap();
+                            }
+                            write!(operands, "ptr byval({ty}) align 8 {slot}").unwrap();
+                        }
+                    }
                 }
                 if fields.len() > 2 {
                     writeln!(self.ir, "  call void @{}({operands}) nobuiltin", op.name).unwrap();

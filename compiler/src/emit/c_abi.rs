@@ -4,7 +4,7 @@ use super::*;
 use crate::{BoundCExport, CAbiType, Export};
 
 #[derive(Clone, Copy)]
-enum Passing {
+pub(super) enum Passing {
     Direct,
     ByValue,
 }
@@ -96,13 +96,13 @@ fn helper(
     Ok(ir.replacen("define ", "define internal ", 1))
 }
 
-fn passing(parameters: &[CAbiType<'_>], sret: bool) -> Vec<Passing> {
+pub(super) fn passing(parameters: &[CAbiType<'_>], sret: bool) -> Vec<Passing> {
     let mut gpr = usize::from(sret);
     let mut xmm = 0;
     let mut modes = Vec::new();
     for &ty in parameters {
         match ty {
-            CAbiType::Scalar(Scalar::Float64) => {
+            CAbiType::Scalar(Scalar::Float32 | Scalar::Float64) => {
                 xmm = (xmm + 1).min(8);
                 modes.push(Passing::Direct);
             }

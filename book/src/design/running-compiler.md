@@ -2418,16 +2418,20 @@ An operation binding can receive a flat C record on x86-64 System V. The Sigmal 
 The Rust embedding binds the operation key to a C symbol with the same name. The result fields use the C declaration order; the checker requires the exact Sigmal keys and types.
 
 ```rust
-use sigmal::{Export, Scalar::{Float64, U64}, Target};
+use sigmal::{CAbiType, Export, Scalar::{Float64, U64}, Target};
 
 let fields = [("left", U64), ("right", Float64)];
 let entry = Export::new("runPair", 1)
     .with_scalars(&[U64], U64)?
-    .with_record_call("makePair", &[U64], &fields)?;
+    .with_record_call("makePair", &[CAbiType::Scalar(U64)], &fields)?;
 let object = entry.object(&unit, Target::X86_64)?;
 ```
 
-The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. The same test supplies a C object to the embedded linker, then runs a client against the resulting shared library. Record parameters, other layouts, and other target ABIs still need bindings. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls`. The source and IR checks run without that feature.
+The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. The same test supplies a C object to the embedded linker, then runs a client against the resulting shared library.
+
+#### Passing a record argument
+
+An imported C function can also take a flat record. Pass `CAbiType::Record(&fields)` in the argument list. The [register example](../examples/c-record-argument.sigmal) sends an integer and a nonzero floating-point field; the [stack example](../examples/c-record-argument-stack.sigmal) sends two integer fields after five scalar arguments. The latter record cannot fit in the one remaining integer register, so the following scalar receives that register. A [third call](../examples/c-record-argument-sret.sigmal) returns three fields through a hidden result pointer, leaving five argument registers before its record parameter. The [C caller](../examples/c-record-argument-caller.c) checks all three calls. This profile still lacks C embedding descriptors for record imports, other record layouts, and other target ABIs. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls`. The source and IR checks run without that feature.
 
 ### Passing a Boolean or checking a word
 
