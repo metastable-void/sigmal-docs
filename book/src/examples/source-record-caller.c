@@ -8,6 +8,7 @@ struct Pair { uint64_t left; uint64_t right; };
 struct Floats { double left; double right; };
 struct Reversed { uint64_t count; double value; };
 struct One { double value; };
+struct Branded { uint64_t value; };
 
 struct Sample bump(struct Sample s, double bias);
 struct Snapshot capture(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
@@ -18,6 +19,7 @@ struct Reversed reverse(struct Sample s, double bias);
 struct One single(struct One x);
 struct Pair words(uint64_t x, uint64_t y);
 struct Floats floats(double x, double y);
+struct Branded branded(uint64_t x);
 
 _Static_assert(sizeof(struct Sample) == 16 && offsetof(struct Sample, count) == 8,
                "Sample layout");
@@ -37,9 +39,10 @@ int main(void)
     const struct One one = single((struct One){1.25});
     const struct Pair pair = words(7, 9);
     const struct Floats fs = floats(1.25, 2.5);
+    const struct Branded wrapped = branded(33);
     return b.value != 0.5 || b.count != s.count + 1
         || c.value != s.value || c.count != s.count + 5 || c.scale != 0.25
         || r != 58 || rev.count != s.count + 1 || rev.value != 0.5
         || one.value != 1.25 || pair.left != 9 || pair.right != 7
-        || fs.left != 2.5 || fs.right != 1.25;
+        || fs.left != 2.5 || fs.right != 1.25 || wrapped.value != 33;
 }

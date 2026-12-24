@@ -40,15 +40,17 @@ fn output(k: &mut Kernel, item: Item, ty: CAbiType<'_>) -> Result<Vec<(Scalar, I
             Ok(vec![(scalar, item.value)])
         }
         CAbiType::Record(fields) => {
+            let (value, row) = crate::check::export_record(k, item)?;
             let expected = record_row(k, fields)?;
-            if !k.equal(item.ty, expected, 0)? {
+            let actual = k.put(Node::Row(row))?;
+            if !k.equal(actual, expected, 0)? {
                 return Err(Diagnostic::unsupported(
                     "C record result differs from source",
                 ));
             }
             let mut outputs = Vec::new();
             for &(key, scalar) in fields {
-                outputs.push((scalar, k.project(item.value, &key.into())?));
+                outputs.push((scalar, k.project(value, &key.into())?));
             }
             Ok(outputs)
         }

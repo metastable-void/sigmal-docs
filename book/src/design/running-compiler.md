@@ -2401,7 +2401,7 @@ The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 
 
 ### Passing full-width C records by value
 
-The Rust API can now export a pure Sigmal function with flat C records on x86-64 System V. This first record profile accepts `U64`, `I64`, and `Float64` members, each occupying eight bytes with eight-byte alignment. The caller gives the C field order explicitly; Sigmal checks the exact field keys and types without depending on their source order. It accepts one or two fields in registers when all required registers remain. Otherwise it passes the complete record on the stack. Results larger than two fields use caller-provided storage. Other record layouts, nominal wrappers, Wasm, and Windows still need their own adapters.
+The Rust API can now export a pure Sigmal function with flat C records on x86-64 System V. This first record profile accepts `U64`, `I64`, and `Float64` members, each occupying eight bytes with eight-byte alignment. The caller gives the C field order explicitly; Sigmal checks the exact field keys and types without depending on their source order. It accepts one or two fields in registers when all required registers remain. Otherwise it passes the complete record on the stack. Results larger than two fields use caller-provided storage. A nominal struct may supply a record result after its checked wrapper is opened. Nominal record parameters, other layouts, Wasm, and Windows still need their own adapters.
 
 The [source function](../examples/c-abi-bump.sigmal) takes a record and returns one. Its value field comes from `bias`, and its count increases by one.
 
@@ -2440,6 +2440,14 @@ sigmal_status status = sigmal_build_c_records_into(&request, NULL, types, 3, del
 Here `B` constructs a `sigmal_bytes` view of a string literal, as in the [C test](../../../compiler/c-api/test.c). The C descriptor accepts the same three full-width scalar field types as the Rust API. The [C embedding caller](../examples/c-api-record-caller.c) links the object returned by this call and checks its result.
 
 `object` returns ELF object bytes in memory. The embedding can pass them to the [in-memory linker](#linking-a-separately-compiled-function) or store them through its own provider. The [C caller](../examples/source-record-caller.c) checks this return, a three-field result, two-register results, and a call in which a two-field argument moves wholly to the stack so a following scalar still gets the last integer register. The Rust test links and runs that caller on x86-64 Linux. The C ABI rule is [specified separately](ffi-layout.md#passing-records-by-value-on-x86-64-system-v).
+
+The same result binding accepts a nominal struct with that record payload. This [source unit](../examples/c-abi-nominal-result.sigmal) returns `Box`, whose brand is checked before the payload is projected into C field order.
+
+```sigmal
+{{#include ../examples/c-abi-nominal-result.sigmal}}
+```
+
+Bind `branded` with one `U64` argument and a one-field C record result `[("value", U64)]`. The [Rust test](../../../compiler/tests/c_abi_records.rs) checks the generated IR and rejects a result field declared as `I64`, an extra payload field, and a nominal record parameter. The C caller checks the returned value. A result with a different brand remains a different Sigmal type; the C declaration only selects its checked payload representation.
 
 ### Calling a C function that returns a record
 
