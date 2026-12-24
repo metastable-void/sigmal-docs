@@ -56,6 +56,13 @@ static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t of
     return row->status;
 }
 
+static sigmal_status select_std_id(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+                                   sigmal_offer offer, void *sink) {
+    assert(kind == SIGMAL_LOOKUP_BYTES && key.len == 3 && !memcmp(key.ptr, "std", 3) && !offset);
+    ++*(int *)ctx;
+    return offer(sink, B("std"));
+}
+
 static sigmal_status oversized_id(void *ctx, int32_t kind, sigmal_bytes key,
                                   size_t offset, sigmal_offer offer, void *sink) {
     (void)ctx;
@@ -200,6 +207,12 @@ static void report(void *ctx, sigmal_status status, sigmal_bytes output,
     assert(start <= end);
     obs->errors++;
     obs->status = status;
+}
+
+static void report_std_table(void *ctx, sigmal_status status, sigmal_bytes output,
+                             sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    assert(unit.len == 3 && !memcmp(unit.ptr, "std", 3) && !start && !end);
+    report(ctx, status, output, message, unit, start, end);
 }
 
 static sigmal_status accept_artifact(void *ctx, sigmal_bytes bytes) {
@@ -430,6 +443,26 @@ static void test_evidence(int32_t operation, int32_t target) {
     assert(reads == 2 && row.reads == 4 && obs.offers == 5 && obs.errors == 7);
     sigmal_artifact_release(direct);
     sigmal_artifact_release(proof);
+}
+
+static void test_portable_builtin_id(void) {
+    sigmal_request request = {0};
+    request.source = B(".@{ .std.core.BytesSym b\"std\" }");
+    request.operation = SIGMAL_CHECK;
+    sigmal_evidence entry = {B("std"), {proof_package, sizeof proof_package}, SIGMAL_EVIDENCE_PORTABLE};
+    int selections = 0;
+    sigmal_resolver resolver = {B("client"), select_std_id, &selections};
+    struct observed obs = {0};
+    sigmal_delivery output = {NULL, NULL, report, &obs};
+    assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, output) == SIGMAL_OK);
+    assert(selections == 1 && obs.errors == 0);
+    entry.package.len--;
+    assert(sigmal_build_with_evidence_into(&request, &resolver, &entry, 1, output) == SIGMAL_REJECTED);
+    assert(selections == 2 && obs.errors == 1);
+    entry.package.len++;
+    output.diagnostic = report_std_table;
+    assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, output) == SIGMAL_REQUEST_FAILED);
+    assert(selections == 2 && obs.errors == 2);
 }
 
 static void test_bound_exports(int32_t operation, int32_t target) {
@@ -1125,6 +1158,7 @@ static void test_streamed_link(int32_t target) {
 #endif
 
 int main(void) {
+    test_portable_builtin_id();
     test_c_records(SIGMAL_IR);
     test_c_record_call(SIGMAL_IR);
     test_interface();

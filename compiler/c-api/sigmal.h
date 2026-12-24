@@ -274,8 +274,11 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
    CLAIM uses the unit's source as its expected type, from the table or the
    resolver. PORTABLE uses the package's checked claim as its type, in table
    or resolver mode. Its ID takes precedence over resolver source lookup;
-   it cannot also have a source-table entry. It supplies
-   no local-site identity or ownership contract. Leave the entry ID out.
+   it cannot also have a source-table entry. The built-in text roots std and
+   machine cannot be table keys. Evidence and interfaces with either ID are
+   rejected in table mode; in resolver mode another text or nontext key may
+   select those IDs. A PORTABLE package supplies no local-site identity or
+   ownership contract. Leave the entry ID out.
    Keep the table and byte ranges readable and unchanged through return.
    Use 1 to 4096 UTF-8 bytes per ID. Package diagnostics append " (evidence)"
    to the ID. Treat the result as a display label and use the supplied length.
