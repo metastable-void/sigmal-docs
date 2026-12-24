@@ -173,6 +173,17 @@ pub(crate) fn export_record(kernel: &mut Kernel, value: Item) -> Result<(Id, Vec
     Ok((obj.value, row.clone()))
 }
 
+pub(crate) fn import_record(kernel: &mut Kernel, ty: Id, payload: Item) -> Result<Option<Id>> {
+    let Some((head, args)) = Checker::new(&Compiler::new(), kernel).wrapper(ty)? else {
+        return Ok(None);
+    };
+    if !kernel.equal(args[1], payload.ty, 0)? {
+        return Ok(None);
+    }
+    let wrap = kernel.constructor(head, 0, &args)?;
+    Ok(Some(kernel.apply(wrap.value, payload.value, 0)?))
+}
+
 impl<'a> Checker<'a> {
     fn new(compiler: &'a Compiler, kernel: &'a mut Kernel) -> Self {
         Self {

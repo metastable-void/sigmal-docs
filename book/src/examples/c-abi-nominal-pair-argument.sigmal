@@ -1,0 +1,3 @@
+&{ U64; I64; } = .machine;
+Pair = &@{} { left : U64; right : I64; };
+\ (x : Pair) -> Pair = x

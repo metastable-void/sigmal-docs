@@ -1,0 +1,3 @@
+&{ U64; } = .machine;
+Box = &@{} { value : U64; };
+\ (x : Box) -> U64 = x.value

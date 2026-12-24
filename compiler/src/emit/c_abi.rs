@@ -147,13 +147,24 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
                 i + 1
             )));
         };
-        let (arg, expected) = argument(&mut k, ty, &mut flat)?;
-        if !k.equal(domain, expected, 0)? {
-            return Err(Diagnostic::unsupported(format!(
-                "C ABI parameter {} differs from source",
-                i + 1
-            )));
+        let (raw, expected) = argument(&mut k, ty, &mut flat)?;
+        let arg = if k.equal(domain, expected, 0)? {
+            Some(raw)
+        } else if matches!(ty, CAbiType::Record(_)) {
+            crate::check::import_record(
+                &mut k,
+                domain,
+                Item {
+                    value: raw,
+                    ty: expected,
+                },
+            )?
+        } else {
+            None
         }
+        .ok_or_else(|| {
+            Diagnostic::unsupported(format!("C ABI parameter {} differs from source", i + 1))
+        })?;
         item.ty = k.replace(result, var, arg, 0)?;
         item.value = k.apply(item.value, arg, 0)?;
     }

@@ -2401,7 +2401,7 @@ The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 
 
 ### Passing full-width C records by value
 
-The Rust API can now export a pure Sigmal function with flat C records on x86-64 System V. This first record profile accepts `U64`, `I64`, and `Float64` members, each occupying eight bytes with eight-byte alignment. The caller gives the C field order explicitly; Sigmal checks the exact field keys and types without depending on their source order. It accepts one or two fields in registers when all required registers remain. Otherwise it passes the complete record on the stack. Results larger than two fields use caller-provided storage. A nominal struct may supply a record result after its checked wrapper is opened. Nominal record parameters, other layouts, Wasm, and Windows still need their own adapters.
+The Rust API can now export a pure Sigmal function with flat C records on x86-64 System V. This first record profile accepts `U64`, `I64`, and `Float64` members, each occupying eight bytes with eight-byte alignment. The caller gives the C field order explicitly; Sigmal checks the exact field keys and types without depending on their source order. It accepts one or two fields in registers when all required registers remain. Otherwise it passes the complete record on the stack. Results larger than two fields use caller-provided storage. A nominal struct can supply a record parameter or result when its public payload matches the C record exactly. Other layouts, Wasm, and Windows still need their own adapters.
 
 The [source function](../examples/c-abi-bump.sigmal) takes a record and returns one. Its value field comes from `bias`, and its count increases by one.
 
@@ -2447,7 +2447,9 @@ The same result binding accepts a nominal struct with that record payload. This 
 {{#include ../examples/c-abi-nominal-result.sigmal}}
 ```
 
-Bind `branded` with one `U64` argument and a one-field C record result `[("value", U64)]`. The [Rust test](../../../compiler/tests/c_abi_records.rs) checks the generated IR and rejects a result field declared as `I64`, an extra payload field, and a nominal record parameter. The C caller checks the returned value. A result with a different brand remains a different Sigmal type; the C declaration only selects its checked payload representation.
+Bind `branded` with one `U64` argument and a one-field C record result `[("value", U64)]`. The [Rust test](../../../compiler/tests/c_abi_records.rs) checks the generated IR and rejects a result field declared as `I64` or an extra payload field. The C caller checks the returned value. A result with a different brand remains a different Sigmal type; the C declaration only selects its checked payload representation.
+
+A C caller can also pass that record to a pure function taking `Box`. The adapter checks the payload row, constructs the public `Wrap` value, and then calls the checked Sigmal function. The [one-field source](../examples/c-abi-nominal-argument.sigmal) and [reversed two-field source](../examples/c-abi-nominal-pair-argument.sigmal) are checked by the Rust test. The C caller checks both, including a C field order different from the Sigmal declaration. A mismatched scalar type or an extra payload field is rejected.
 
 ### Calling a C function that returns a record
 
