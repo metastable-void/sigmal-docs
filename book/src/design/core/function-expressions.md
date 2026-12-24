@@ -90,6 +90,8 @@ A typed phrase supplies a binder only where the surrounding form expects one: a 
 
 Parentheses enclose one phrase. Leave them out when the next token already ends that phrase, as in `x : T = value;`. Keep them around a function parameter or a typed pattern field, where the following arrow or field binder would otherwise be part of the annotation. The parameter's closing parenthesis already ends its domain, so `\ (f : A -> B) -> C = body` needs no inner group. A dependent product uses the function binder form `\ (x : A) -> B`; a bare arrow takes a type on its left and binds no name. A colon after a bodiless product ascribes that whole product: `\ (x : A) -> B : U`. Write `\ (x : A) -> (B : U)` to ascribe only its result.
 
+This also applies when the arrow's left side is a grouped typed phrase. If `T : $ { 0 }` names a type, `(T : $ { 0 }) -> Nat` takes an argument of type `T`; it does not bind a new `T`. Write `\ (T : $ { 0 }) -> Nat` to bind a type parameter.
+
 The Rust parser and checker exercise these boundaries with `cargo test -p sigmal --lib parser::tests` and `cargo test -p sigmal --test typed_phrases`. They also check that a typed constructor pattern agrees with its field type.
 
 ## Scope of a nondependent arrow

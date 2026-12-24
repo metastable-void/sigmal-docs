@@ -47,6 +47,11 @@ fn a_colon_after_an_annotation_needs_grouping() {
         Some(3)
     );
     check("($ { 0 } -> Nat : $ { 1 })");
+    assert_eq!(
+        check("T : $ { 0 } = Nat; f : (T : $ { 0 }) -> Nat = \\ (_ : Nat) -> Nat = 7; f 3")
+            .as_nat(),
+        Some(7)
+    );
     check("(\\ (_ : $ { 0 }) -> Nat : $ { 1 })");
     check("\\ (_ : $ { 0 }) -> (Nat : $ { 0 })");
     check("id = \\ (T : $ { 0 }) -> $ { 0 } = T; (id \\ (n : Nat) -> Nat : $ { 0 })");
