@@ -3188,7 +3188,7 @@ The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, 
 
 For a dynamically linked glibc host, also install the [math archives](#building-the-compiler-for-glibc) before running the build below.
 
-Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
+Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. If a required static archive is outside the C++ driver’s library search path, add its directory to `LIBRARY_PATH`. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
 
 With `llvm-x86`, the build also uses the configured C++ driver to assemble the Linux and QEMU startup objects once. Both libraries include the object bytes. Selecting [built-in startup](#running-one-program-on-linux-and-qemu) needs no assembler or external object at runtime.
 
