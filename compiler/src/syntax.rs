@@ -100,10 +100,14 @@ pub(crate) enum Target {
     Discard,
 }
 
+// DECISION(2026-12-25): Keep uncommon binding type expressions behind Rc. Why: 8,192 ordinary bindings must fit in the bare guest's 8 MiB arena. Rejected: increasing the arena (the guest has only 16 MiB of RAM).
 #[derive(Debug, Clone)]
 pub(crate) enum Binding {
-    Define(Option<Key>, Option<Expr>, Expr),
-    Register(Range<usize>, Expr, Expr),
+    Define(Option<Key>, Option<Rc<Expr>>, Expr),
+    Register(Range<usize>, Rc<Expr>, Expr),
     Open(Option<Vec<(Key, Target, Option<Expr>)>>, Expr),
     Destructure(Key, Vec<PatternBinder>, Expr),
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<Binding>() <= 256);

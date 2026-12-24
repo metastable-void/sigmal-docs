@@ -390,7 +390,7 @@ impl Parser {
             .map_or(depth, |expr| depth.max(expr.depth))
             .max(value.depth);
         Ok((
-            Binding::Define(name, annotation.map(|expr| expr.expr), value.expr),
+            Binding::Define(name, annotation.map(|expr| Rc::new(expr.expr)), value.expr),
             depth,
         ))
     }
@@ -403,7 +403,7 @@ impl Parser {
         let value = self.expression(Context::EXPRESSION)?;
         self.require(";", "expected ';' after default")?;
         Ok((
-            Binding::Register(span, ty.expr, value.expr),
+            Binding::Register(span, Rc::new(ty.expr), value.expr),
             ty.depth.max(value.depth),
         ))
     }
