@@ -752,16 +752,15 @@ mod tests {
     #[test]
     fn definition_follows_only_mapped_text_roots() {
         let mut server = Server::default();
+        let entry =
+            "x = \"😀\"; value = .math; r = value.math; direct = .@{ .std.core.TextSym \"math\" };";
         let initialized = server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"initializationOptions": {"unitDocuments": {"math": "memory:math"}}}}));
         assert_eq!(
             initialized[0]["result"]["capabilities"]["definitionProvider"],
             true
         );
-        for (uri, text) in [
-            ("memory:math", "42"),
-            ("memory:entry", "x = \"😀\"; value = .math; r = value.math;"),
-        ] {
+        for (uri, text) in [("memory:math", "42"), ("memory:entry", entry)] {
             server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
                 "params": {"textDocument": {"uri": uri, "version": 1, "text": text}}}));
         }
@@ -780,6 +779,22 @@ mod tests {
             })
         );
         assert_eq!(server.handle(request(37))[0]["result"], Value::Null);
+        let direct = entry[..entry.find(".@{").unwrap()].encode_utf16().count();
+        assert_eq!(
+            server.handle(request(direct))[0]["result"]["uri"],
+            "memory:math"
+        );
+        let constructor = entry[..entry.find("TextSym").unwrap()]
+            .encode_utf16()
+            .count();
+        let literal = entry[..entry.rfind("\"math\"").unwrap()]
+            .encode_utf16()
+            .count();
+        assert_eq!(
+            server.handle(request(constructor))[0]["result"],
+            Value::Null
+        );
+        assert_eq!(server.handle(request(literal))[0]["result"], Value::Null);
         let invalid = server.handle(json!({"jsonrpc": "2.0", "id": 3,
             "method": "textDocument/definition", "params": {
                 "textDocument": {"uri": "memory:entry"},

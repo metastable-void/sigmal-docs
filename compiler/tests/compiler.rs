@@ -77,6 +77,55 @@ fn source_roots_distinguish_imports_from_projections_and_grouping() {
 }
 
 #[test]
+fn source_roots_follow_direct_text_symbol_literals() {
+    let source = r#"a = .@{ .std.core.TextSym "math" }; b = .@{ .std.core.BytesSym b"math" }; k = .std.core.TextSym "math"; c = .@{ k }"#;
+    let first = source.find(".@{").unwrap();
+    let second = source[first + 1..].find(".@{").unwrap() + first + 1;
+    let third = source[second + 1..].find(".@{").unwrap() + second + 1;
+    assert_eq!(
+        source_root_at(source, first).unwrap().as_deref(),
+        Some("math")
+    );
+    assert_eq!(
+        source_root_at(source, first + 1).unwrap().as_deref(),
+        Some("math")
+    );
+    assert_eq!(
+        source_root_at(source, source.find(".std").unwrap())
+            .unwrap()
+            .as_deref(),
+        Some("std")
+    );
+    assert_eq!(
+        source_root_at(source, source.find("TextSym").unwrap()).unwrap(),
+        None
+    );
+    assert_eq!(
+        source_root_at(source, source.find("\"math\"").unwrap()).unwrap(),
+        None
+    );
+    assert_eq!(source_root_at(source, second).unwrap(), None);
+    assert_eq!(source_root_at(source, third).unwrap(), None);
+    for (literal, key) in [(r#""a b""#, "a b"), (r#""ma\u{74}h""#, "math")] {
+        let source = format!(".@{{ .std.core.TextSym {literal} }}");
+        assert_eq!(source_root_at(&source, 0).unwrap().as_deref(), Some(key));
+    }
+    for source in [".math", r#".@{ .std.core.TextSym "math" }"#] {
+        let checked = Compiler::new()
+            .check_with(source.as_bytes(), None, |lookup, offer| {
+                let bytes: &[u8] = match lookup {
+                    sigmal::Lookup::Text("math") => b"unit",
+                    sigmal::Lookup::Read("unit") => b"7",
+                    _ => panic!("{lookup:?}"),
+                };
+                offer(bytes)
+            })
+            .unwrap();
+        assert_eq!(checked.as_nat(), Some(7));
+    }
+}
+
+#[test]
 fn book_units_supply_their_standard_names() {
     let carrier = include_str!("../../book/src/examples/carrier-transfer.sigmal");
     let report = include_str!("../../book/src/examples/level-report.sigmal");

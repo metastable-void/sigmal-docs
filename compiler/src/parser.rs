@@ -5,7 +5,9 @@ use core::ops::Range;
 use crate::{
     Diagnostic,
     lexer::{Kind, Token, lex},
-    syntax::{Arm, Binding, Expr, Form, Identity, Key, Origin, PatternBinder, Site, Target},
+    syntax::{
+        Arm, Binding, Expr, Form, Identity, Key, Literal, Origin, PatternBinder, Site, Target,
+    },
 };
 
 const MAX_DEPTH: usize = 64;
@@ -626,9 +628,16 @@ impl Parser {
             let start = self.tokens[self.next - 1].span.start;
             let (name, depth) = self.lookup_key()?;
             let end = self.previous_end();
-            if let (Some(roots), Identity::Text(text)) = (&mut self.roots, &name.name) {
-                roots.push((text.clone(), start..start + 1));
-                roots.push((text.clone(), name.span.clone()));
+            if let Some(text) = static_text_root(&name.name)
+                && let Some(roots) = &mut self.roots
+            {
+                roots.push((String::from(text), start..start + 1));
+                let span = if matches!(&name.name, Identity::Text(_)) {
+                    name.span.clone()
+                } else {
+                    name.span.start..name.span.start + 1
+                };
+                roots.push((String::from(text), span));
             }
             Parsed::new(start..end, Form::Root(name), depth)?
         } else {
@@ -871,6 +880,35 @@ impl Parser {
             Form::Match(scrutinee.share(), motive.map(Parsed::share), arms),
             depth,
         )
+    }
+}
+
+fn static_text_root(name: &Identity) -> Option<&str> {
+    match name {
+        Identity::Text(text) => Some(text),
+        Identity::Computed(expr) => {
+            let Form::Apply(head, arg) = &expr.kind else {
+                return None;
+            };
+            let Form::Literal(Literal::Text(text)) = &arg.kind else {
+                return None;
+            };
+            let Form::Project(core, key) = &head.kind else {
+                return None;
+            };
+            let Form::Project(std, field) = &core.kind else {
+                return None;
+            };
+            if matches!((&key.name, &field.name, &std.kind),
+                (Identity::Text(key), Identity::Text(field), Form::Root(root))
+                if key == "TextSym" && field == "core" && matches!(&root.name, Identity::Text(name) if name == "std"))
+            {
+                Some(text)
+            } else {
+                None
+            }
+        }
+        Identity::Local(_) => None,
     }
 }
 
