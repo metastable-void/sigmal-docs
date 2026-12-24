@@ -589,6 +589,40 @@ impl Usage<'_> {
                 .map(Ranged);
         }
         let receiver = self.receiver(arg, d)?;
+        if let Ranged(parent) = &receiver.grant
+            && parent.window.is_none()
+        {
+            // DECISION(2026-12-25): A temporary may forward one unchanged formal range. Why: its source and copied selector bindings stay stable without a holder.
+            if extent.exclusive && receiver.slot.is_none() {
+                return Err(Diagnostic::new(
+                    arg.span.clone(),
+                    "a temporary shared byte view cannot lend exclusively",
+                ));
+            }
+            let slots = self
+                .holder(args[extent.start].1)
+                .zip(self.holder(args[extent.length].1));
+            let declared = parent.sources.first().and_then(|i| self.ranges.get(i));
+            if parent.sources.len() != 1
+                || !parent.parents.is_empty()
+                || declared.is_none()
+                || slots.as_ref() != declared
+                || extent.exclusive && !parent.exclusive
+            {
+                return Err(Diagnostic::unsupported(
+                    "forward the same byte range without increasing access",
+                ));
+            }
+            let demand = if extent.exclusive {
+                Demand::Exclusive
+            } else {
+                Demand::Shared
+            };
+            let Ranged(child) = self.project(receiver, demand, &arg.span)? else {
+                return Err(Diagnostic::unsupported("expected a byte range"));
+            };
+            return Ok(Ranged(child));
+        }
         if receiver.slot.is_none() {
             // DECISION(2026-12-25): Reborrow a temporary shared view through its existing roots. Why: the temporary owns no storage and has no holder. Rejected: inventing a parent slot (nothing could keep it live).
             let loans = match receiver.grant {
@@ -635,31 +669,6 @@ impl Usage<'_> {
             } else {
                 Ok(Choice(Box::new(children)))
             };
-        }
-        if let Ranged(parent) = &receiver.grant
-            && parent.window.is_none()
-        {
-            let slots = self
-                .holder(args[extent.start].1)
-                .zip(self.holder(args[extent.length].1));
-            let declared = parent.sources.first().and_then(|i| self.ranges.get(i));
-            if declared.is_none()
-                || slots.as_ref() != declared
-                || extent.exclusive && !parent.exclusive
-            {
-                return Err(Diagnostic::unsupported(
-                    "forward the same byte range without increasing access",
-                ));
-            }
-            let demand = if extent.exclusive {
-                Demand::Exclusive
-            } else {
-                Demand::Shared
-            };
-            let Ranged(child) = self.project(receiver, demand, &arg.span)? else {
-                return Err(Diagnostic::unsupported("expected a byte range"));
-            };
-            return Ok(Ranged(child));
         }
         let window = self.window(extent, args)?;
         let demand = Demand::Bytes(&window, extent.exclusive);

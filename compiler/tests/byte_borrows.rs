@@ -182,6 +182,41 @@ fn a_wrapper_must_forward_both_copied_parameters() {
 }
 
 #[test]
+fn an_inline_symbolic_view_forwards_only_its_formal_range() {
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    let wrapper = shared.replace(
+        "(_ : Nat) (_ : Nat) -> Packet = xs;",
+        "(i : Nat) (n : Nat) -> Packet = .windows.lend (.windows.lend xs i n) i n;",
+    );
+    compiler(&shared).check(wrapper.as_bytes()).unwrap();
+
+    for args in ["n i", "i i", "i 0", "0 n", "0 1"] {
+        let changed = wrapper.replace(
+            "(.windows.lend xs i n) i n;",
+            &format!("(.windows.lend xs i n) {args};"),
+        );
+        let error = compiler(&shared).check(changed.as_bytes()).unwrap_err();
+        assert!(error.message.contains("same byte range"), "{args}: {error}");
+    }
+
+    let exclusive = WINDOWS.replace(
+        "(_ : Nat) (_ : Nat) -> Packet = xs;",
+        "(i : Nat) (n : Nat) -> Packet = .windows.lend (.windows.lend xs i n) i n;",
+    );
+    let error = compiler(WINDOWS).check(exclusive.as_bytes()).unwrap_err();
+    assert!(error.message.contains("cannot lend exclusively"), "{error}");
+
+    let live_child = WINDOWS.replace(
+        "(_ : Nat) (_ : Nat) -> Packet = xs;",
+        "(i : Nat) (n : Nat) -> Packet = {
+            r = .windows.lend (.windows.lend xs i n) i n; xs
+        };",
+    );
+    let error = compiler(&shared).check(live_child.as_bytes()).unwrap_err();
+    assert!(error.message.contains("conflicts"), "{error}");
+}
+
+#[test]
 fn even_an_empty_loan_prevents_moving_the_vector() {
     let owner = WINDOWS.split_once("lend =").unwrap().0;
     for (body, valid) in [
