@@ -337,9 +337,9 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        sigmal_delivery delivery);
 
 /* A pure x86-64 System V entry with flat C records. Supply arity + 1 types
-   in argument order followed by the result. A scalar type has a U64, I64 or
-   FLOAT64 tag, null fields and zero field_count; UNIT is also valid as the
-   result. A record type has scalar zero and 1 to 64
+   in argument order followed by the result. A scalar type uses any scalar
+   tag except UNIT in an argument, with null fields and zero field_count;
+   UNIT is valid as a result. A record type has scalar zero and 1 to 64
    fields in C declaration order. Each field key must match exactly one Sigmal
    field; only U64, I64 and FLOAT64 are supported. No nested or padded fields.
    Use IR or OBJECT and SIGMAL_X86_64 only; link
