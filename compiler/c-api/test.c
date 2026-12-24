@@ -1082,6 +1082,34 @@ static void test_c_record_call(int32_t operation) {
     assert(sigmal_build_bound_exports_into(&request, NULL, &field, 1, output) == SIGMAL_OK);
     assert(artifact);
     sigmal_artifact_release(artifact);
+
+#if defined(TEST_LLVM) && defined(__linux__) && defined(__x86_64__)
+    if (operation == SIGMAL_OBJECT) {
+        sigmal_bytes startup = {linux_entry, sizeof linux_entry};
+        sigmal_bytes imported = {record_call_import, sizeof record_call_import};
+        sigmal_object objects[] = {
+            {B("startup"), &startup}, {B("import"), &imported}
+        };
+        sigmal_request exe = {0};
+        exe.source = (sigmal_bytes){c_record_argument_source, sizeof c_record_argument_source};
+        exe.operation = SIGMAL_LINK;
+        exe.target = SIGMAL_X86_64_EXE;
+        exe.export_name = B("addTwo");
+        exe.arity = 1;
+        exe.objects = objects;
+        exe.object_count = 1;
+        artifact = NULL;
+        assert(sigmal_build_typed_into(&exe, NULL, signature, &binding, 1, output) == SIGMAL_REQUEST_FAILED);
+        assert(!artifact);
+        exe.object_count = 2;
+        assert(sigmal_build_typed_into(&exe, NULL, signature, &binding, 1, output) == SIGMAL_OK);
+        const uint8_t *image = sigmal_artifact_view(artifact, &length);
+        assert(length >= 64 && !memcmp(image, "\177ELF\2\1", 6));
+        FILE *file = fopen("record-call-exe", "wb");
+        assert(file && fwrite(image, 1, length, file) == length && fclose(file) == 0);
+        sigmal_artifact_release(artifact);
+    }
+#endif
 }
 
 #ifdef TEST_LLVM

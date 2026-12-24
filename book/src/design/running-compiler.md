@@ -2512,6 +2512,8 @@ sigmal_typed_binding operation = {
 
 This describes the [register example](../examples/c-record-argument.sigmal): `swapPair` receives and returns the same C record. The [C API test](../../../compiler/c-api/test.c) builds both a direct export and a selected field from an export record with this descriptor. With the LLVM and Wasm tools, the [Wasm C caller](../examples/c-record-call-wasm-caller.c) calls the generated function and checks the returned fields and call count. For ordinary scalar calls, callbacks, memory operations, and repeats, set `types` to null and `type_count` to zero.
 
+On Linux x86-64, the C API test also links an executable from the same Sigmal source, a [freestanding C import](../examples/c-record-call-exe-import.c) and a [caller-supplied startup](../examples/linux-entry.S). The process exits with status 67 after the record's integer and floating-point fields cross the call and return boundaries.
+
 Two exports may call the same C symbol with different Sigmal field keys when their ordered scalar layouts agree. Each operation still checks its exact record keys against its own source. The compiler emits one C declaration for the shared physical signature.
 
 ### Passing a Boolean or checking a word

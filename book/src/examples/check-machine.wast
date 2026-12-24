@@ -58,25 +58,25 @@
 
 ;; A zero in the last byte must stop the scan before another load traps.
 (module
-  (import "scan" "memory" (memory 1 1))
-  (data (i32.const 65534) "\ff\00"))
+  (import "scan" "memory" (memory 2))
+  (data (i32.const 131070) "\ff\00"))
 (module $zero_scan
   (import "scan" "scanZero" (func $scan (param i32 i32 i32) (result i32)))
   (func (export "run") (param i32) (param i32) (param i32) (result i32)
     (call $scan (local.get 0) (local.get 1) (local.get 2))))
-(assert_return (invoke $zero_scan "run" (i32.const 65534) (i32.const -1) (i32.const 0))
+(assert_return (invoke $zero_scan "run" (i32.const 131070) (i32.const -1) (i32.const 0))
   (i32.const 1))
-(assert_return (invoke $zero_scan "run" (i32.const 65534) (i32.const -2147483648) (i32.const 1))
+(assert_return (invoke $zero_scan "run" (i32.const 131070) (i32.const -2147483648) (i32.const 1))
   (i32.const 1))
-(assert_return (invoke $zero_scan "run" (i32.const 65534) (i32.const 1) (i32.const 0))
+(assert_return (invoke $zero_scan "run" (i32.const 131070) (i32.const 1) (i32.const 0))
   (i32.const 1))
-(assert_return (invoke $zero_scan "run" (i32.const 65534) (i32.const 2) (i32.const 1))
+(assert_return (invoke $zero_scan "run" (i32.const 131070) (i32.const 2) (i32.const 1))
   (i32.const 1))
 (assert_return (invoke $zero_scan "run" (i32.const -1) (i32.const 0) (i32.const 0))
   (i32.const 0))
 (assert_return (invoke $zero_scan "run" (i32.const -1) (i32.const 2) (i32.const 3))
   (i32.const 2))
-(assert_return (invoke $zero_scan "run" (i32.const 65534) (i32.const 2) (i32.const -1))
+(assert_return (invoke $zero_scan "run" (i32.const 131070) (i32.const 2) (i32.const -1))
   (i32.const 2))
 
 ;; Fill the last twelve bytes of the slice adapter's exchange buffer.

@@ -83,6 +83,15 @@ lsp=$bin/sigmal-lsp
 if [ "$llvm" = yes ]; then
     "$cc" -c book/src/examples/linux-entry.S -o "$work/linux-entry.o"
     write_fixture linux_entry "$work/linux-entry.o" >> "$work/identity-fixture.h"
+    case $(uname -s):$(uname -m) in
+        Linux:x86_64)
+            "$cc" -std=c11 -O2 -Wall -Wextra -Werror -ffreestanding \
+                -fno-stack-protector -c book/src/examples/c-record-call-exe-import.c \
+                -o "$work/record-call-import.o"
+            write_fixture record_call_import "$work/record-call-import.o" \
+                >> "$work/identity-fixture.h"
+            ;;
+    esac
     write_fixture greeting_source book/src/examples/greeting.sigmal >> "$work/identity-fixture.h"
     printf '%s\n' '.section .interp,"a",@progbits' '.asciz "/unwanted"' |
         "$cc" -c -x assembler - -o "$work/interp.o"
@@ -105,12 +114,17 @@ fi
 
 check_c() {
     # LDFLAGS and the remaining arguments supply the host link libraries.
+    expect_llvm=no
+    for option do
+        if [ "$option" = -DTEST_LLVM ]; then expect_llvm=yes; fi
+    done
     if [ "$coff_test" = yes ]; then set -- -DTEST_COFF "$@"; fi
     "$cc" -std=c11 -Wall -Wextra -Werror -I"$work" compiler/c-api/test.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
     rm -f "$work/record.o"
     rm -f "$work/record-wasm.o"
     rm -f "$work/record-call-wasm.o"
+    rm -f "$work/record-call-exe"
     rm -f "$work/checked-byte.o"
     (
         cd "$work"
@@ -121,6 +135,7 @@ check_c() {
         cmp sentinel sigmal.o
         cmp sentinel sigmal-output
         test ! -e unwanted.tar
+        if [ "$expect_llvm" = yes ]; then test -f record.o; fi
         if [ -f record.o ]; then
             case $(uname -s):$(uname -m) in
                 Linux:x86_64)
@@ -132,22 +147,32 @@ check_c() {
                         "$repo/book/src/examples/checked-byte-c-record.c" checked-byte.o \
                         -o checked-byte-client
                     ./checked-byte-client
+                    if [ "$expect_llvm" = yes ]; then
+                        test -f record-call-exe
+                        chmod +x record-call-exe
+                        status=0
+                        ./record-call-exe || status=$?
+                        test "$status" -eq 67
+                    fi
                     ;;
             esac
         fi
         if [ -f record-wasm.o ]; then
             llvm_tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+            wasm_ld="${LLD_PREFIX:-$(dirname "$llvm_tools")}/bin/wasm-ld"
             "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
-                -std=c11 -O2 -c "$repo/book/src/examples/c-api-record-caller.c" \
+                -std=c11 -O2 -Dmain=check_record_export \
+                -c "$repo/book/src/examples/c-api-record-caller.c" \
                 -o record-caller-wasm.o
-            "$llvm_tools/wasm-ld" --no-entry --export=main record-caller-wasm.o \
+            "$wasm_ld" --no-entry --export=check_record_export record-caller-wasm.o \
                 record-wasm.o -o record-client.wasm
-            test "$(wasm-interp record-client.wasm -r main)" = 'main() => i32:0'
+            test "$(wasm-interp record-client.wasm -r check_record_export)" = \
+                'check_record_export() => i32:0'
 
             "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
                 -std=c11 -O2 -c "$repo/book/src/examples/c-record-call-wasm-caller.c" \
                 -o record-call-caller-wasm.o
-            "$llvm_tools/wasm-ld" --no-entry --export=check_record_call \
+            "$wasm_ld" --no-entry --export=check_record_call \
                 record-call-caller-wasm.o record-call-wasm.o -o record-call-client.wasm
             test "$(wasm-interp record-call-client.wasm -r check_record_call)" = \
                 'check_record_call() => i32:0'
