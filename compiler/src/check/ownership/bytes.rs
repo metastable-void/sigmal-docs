@@ -306,7 +306,19 @@ impl Grant {
 impl Usage<'_> {
     pub(super) fn check_parents(&mut self, value: &Grant, span: &Range<usize>) -> Result<()> {
         value.visit_parents(self.kernel, |parent| {
-            if matches!(self.slots.get(&parent.slot).and_then(|g| g.at(&parent.path)), Some(Ranged(loan)) if parent.names(parent.slot, loan)) {
+            let live = match self
+                .slots
+                .get(&parent.slot)
+                .and_then(|g| g.at(&parent.path))
+            {
+                Some(Ranged(loan)) => parent.names(parent.slot, loan),
+                Some(Choice(choice)) => choice
+                    .loans
+                    .iter()
+                    .any(|loan| parent.names(parent.slot, loan)),
+                _ => false,
+            };
+            if live {
                 Ok(())
             } else {
                 Err(Diagnostic::new(
@@ -437,10 +449,31 @@ impl Usage<'_> {
                 }
                 (loan.sources.clone(), loan.exclusive, loan.parents.clone())
             }
-            Choice(_) => {
-                return Err(Diagnostic::unsupported(
-                    "narrowing a choice of byte views needs per-source ranges",
-                ));
+            Choice(choice) => {
+                if choice.loans.is_empty() {
+                    return Err(Diagnostic::unsupported("empty byte view choice"));
+                }
+                let mut narrowed = LoanChoice::default();
+                for loan in &choice.loans {
+                    if loan.exclusive || !window.within(self.kernel, loan.concrete_window()?)? {
+                        return Err(Diagnostic::new(
+                            0..0,
+                            "result retains bytes the call did not borrow",
+                        ));
+                    }
+                    let child = Loan::concrete(
+                        loan.sources.clone(),
+                        false,
+                        window.clone(),
+                        loan.parents.clone(),
+                    )?;
+                    if !narrowed.push(&child, self.kernel)? {
+                        return Err(Diagnostic::unsupported(
+                            "cannot retain a nonconcrete shared byte choice",
+                        ));
+                    }
+                }
+                return Ok(Choice(Box::new(narrowed)));
             }
             _ => return Err(Diagnostic::unsupported("expected a borrowed vector result")),
         };
@@ -511,16 +544,49 @@ impl Usage<'_> {
         arg: &Expr,
         args: &[(&Expr, &Expr)],
         d: usize,
-    ) -> Result<Rc<Loan>> {
-        if let Some(parent) = self.concrete_view(arg)? {
+    ) -> Result<Grant> {
+        let (_, slot, path) = self.place(arg)?;
+        if let Some(slot) = slot
+            && let Some(Choice(choice)) = self.slots.get(&slot).and_then(|g| g.at(&path))
+        {
+            let loans = choice.loans.clone();
+            if loans.is_empty() {
+                return Err(Diagnostic::unsupported("empty byte view choice"));
+            }
             let window = self.window(extent, args)?;
-            return self.reborrow(
-                parent,
-                window,
-                extent.exclusive,
-                &arg.span,
-                "reborrow must fit within its parent byte range",
-            );
+            let mut children = LoanChoice::default();
+            for loan in loans {
+                let parent = Parent::new(slot, &path, &loan);
+                let child = self.reborrow(
+                    (parent, loan),
+                    window.clone(),
+                    extent.exclusive,
+                    &arg.span,
+                    "reborrow must fit within its parent byte range",
+                )?;
+                if !children.push(&child, self.kernel)? {
+                    return Err(Diagnostic::unsupported(
+                        "cannot reborrow a nonconcrete shared byte choice",
+                    ));
+                }
+            }
+            return Ok(Choice(Box::new(children)));
+        }
+        if let Some(slot) = slot
+            && let Some(Ranged(loan)) = self.slots.get(&slot).and_then(|g| g.at(&path))
+            && loan.window.is_some()
+        {
+            let parent = (Parent::new(slot, &path, loan), loan.clone());
+            let window = self.window(extent, args)?;
+            return self
+                .reborrow(
+                    parent,
+                    window,
+                    extent.exclusive,
+                    &arg.span,
+                    "reborrow must fit within its parent byte range",
+                )
+                .map(Ranged);
         }
         let receiver = self.receiver(arg, d)?;
         if receiver.slot.is_none() {
@@ -551,7 +617,7 @@ impl Usage<'_> {
             let Ranged(child) = self.project(receiver, demand, &arg.span)? else {
                 return Err(Diagnostic::unsupported("expected a byte range"));
             };
-            return Ok(child);
+            return Ok(Ranged(child));
         }
         let window = self.window(extent, args)?;
         let demand = Demand::Bytes(&window, extent.exclusive);
@@ -566,7 +632,7 @@ impl Usage<'_> {
                 ));
             }
         };
-        Loan::concrete(sources, extent.exclusive, window, Rc::default())
+        Loan::concrete(sources, extent.exclusive, window, Rc::default()).map(Ranged)
     }
 
     pub(super) fn lookup(&mut self, args: &[(&Expr, &Expr)], d: usize) -> Result<Grant> {

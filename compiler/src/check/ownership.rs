@@ -519,7 +519,7 @@ use Grant::*;
 
 #[derive(Clone, PartialEq, Eq, Default)]
 struct LoanChoice {
-    // shortcut: choices cannot be reborrowed or narrowed, add an exact parent identity before allowing children.
+    // shortcut: children use one concrete window across all alternatives, add per-source bounds when contracts can express them.
     loans: Vec<Rc<Loan>>,
     sources: Origins,
 }
@@ -843,6 +843,14 @@ impl Grant {
     fn retain_loan(&mut self, actual: &Grant) -> Result<()> {
         match (&mut *self, actual) {
             (Ranged(expected), Ranged(loan)) => *self = loan.access(expected.exclusive),
+            (Ranged(expected), Choice(choice)) if !expected.exclusive => {
+                *self = Choice(choice.clone())
+            }
+            (Ranged(_), Choice(_)) => {
+                return Err(Diagnostic::unsupported(
+                    "a shared byte choice cannot provide exclusive result access",
+                ));
+            }
             (View(set) | Unique(set), View(origins) | Unique(origins)) => set.extend(origins),
             _ => return Err(Diagnostic::unsupported("missing loan payload")),
         }
@@ -1411,8 +1419,13 @@ impl<'a> Usage<'a> {
             exclusive.remove(&owner);
         }
         loans.retain(|i| !exclusive.contains(i));
-        // A view created and released inside the body is not a capture.
-        parents.retain(|p| matches!(self.slots.get(&p.slot), Some(Ranged(_) | Parts(_))));
+        // FAILED(2026-12-25): Filtering closure parents to single loans and records -> a child of a Choice escaped its parent. Now: retain live Choice holders too.
+        parents.retain(|p| {
+            matches!(
+                self.slots.get(&p.slot),
+                Some(Ranged(_) | Choice(_) | Parts(_))
+            )
+        });
         self.capture(Callable(Box::new(Applied {
             callee: Callee::Local(arity),
             parents,
@@ -1537,10 +1550,8 @@ impl<'a> Usage<'a> {
             let (actual, expected) = match &input {
                 Input::Static => continue,
                 Input::Bytes(extent) => (
-                    Ranged(
-                        self.borrow_bytes(extent, arg, &args, d)
-                            .map_err(|err| err.at(&arg.span))?,
-                    ),
+                    self.borrow_bytes(extent, arg, &args, d)
+                        .map_err(|err| err.at(&arg.span))?,
                     "expected a byte borrow",
                 ),
                 Input::Shared => (
@@ -1584,7 +1595,7 @@ impl<'a> Usage<'a> {
                 }
                 (Input::Shared, View(_))
                 | (Input::Exclusive, Unique(_))
-                | (Input::Bytes(_), Ranged(_)) => {
+                | (Input::Bytes(_), Ranged(_) | Choice(_)) => {
                     if partial && let View(origins) | Unique(origins) = &actual {
                         if matches!(actual, Unique(_)) {
                             call.exclusive.extend(origins);

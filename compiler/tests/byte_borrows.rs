@@ -1276,6 +1276,100 @@ fn joined_shared_byte_views_keep_both_parent_fields() {
 }
 
 #[test]
+fn a_call_can_retain_a_smaller_range_from_each_possible_shared_view() {
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    let mut c = compiler(&shared);
+    c.add_unit(
+        "keep",
+        KEEP.replace("Access.Exclusive", "Access.Shared").as_bytes(),
+    )
+    .unwrap();
+    let prefix = "r = &{ a = lend xs 0 4; b = lend xs 2 4; };
+        v = ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; };";
+    let call = ".keep v 2 1 2 1";
+    let read = "lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    c.check(reader(&format!("{prefix} w = {call}; {read}")).as_bytes())
+        .unwrap();
+    c.check(reader(&format!("{prefix} w = lend v 2 1; {read}")).as_bytes())
+        .unwrap();
+    let outside_parent = c
+        .check(reader(&format!("{prefix} w = lend v 3 1; 0")).as_bytes())
+        .unwrap_err();
+    assert!(
+        outside_parent.message.contains("within"),
+        "{outside_parent}"
+    );
+    let unborrowed = c
+        .check(reader(&format!("{prefix} w = .keep v 2 1 3 1; 0")).as_bytes())
+        .unwrap_err();
+    assert!(
+        unborrowed.message.contains("did not borrow"),
+        "{unborrowed}"
+    );
+    let outside = c
+        .check(
+            reader(&format!(
+                "{prefix} w = {call}; lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.Next 5 (Fin.First 4))))"
+            ))
+            .as_bytes(),
+        )
+        .unwrap_err();
+    assert!(outside.message.contains("outside"), "{outside}");
+    let short = "r = &{ a = lend xs 0 4; b = lend xs 2 0; };
+        v = ^ 0 { Zero => r.a; S _ => r.b; };
+        w = .keep v 2 1 2 1; 0";
+    let error = c.check(reader(short).as_bytes()).unwrap_err();
+    assert!(error.message.contains("within"), "{error}");
+    let escaped = "w = {
+        r = &{ a = lend xs 0 4; b = lend xs 2 4; };
+        v = ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; };
+        .keep v 2 1 2 1
+    }; lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    let error = c.check(reader(escaped).as_bytes()).unwrap_err();
+    assert!(error.message.contains("parent"), "{error}");
+    let closure = "f = {
+        v = ^ 0 { Zero => lend xs 0 4; S _ => lend xs 2 4; };
+        w = lend v 2 1;
+        \\ (_ : Nat) -> U8 = lookup U8 8 w (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))
+    }; f 0";
+    let error = c.check(reader(closure).as_bytes()).unwrap_err();
+    assert!(error.message.contains("parent"), "{error}");
+
+    c.add_unit("exclusive", WINDOWS.as_bytes()).unwrap();
+    let exclusive = c
+        .check(reader(&format!("{prefix} w = .exclusive.lend v 2 1; 0")).as_bytes())
+        .unwrap_err();
+    assert!(
+        exclusive.message.contains("cannot lend exclusively"),
+        "{exclusive}"
+    );
+    let two_inputs = |body: &str| {
+        reader(body)
+            .replace("(xs : Packet) -> U8", "(xs : Packet) (ys : Packet) -> U8")
+            .replace("Packet -> U8", "Packet -> Packet -> U8")
+            .replace(
+                "(List.Nil Use);\ndone",
+                "(List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use));\ndone",
+            )
+    };
+    let pair = "v = ^ 0 { Zero => lend xs 0 4; S _ => lend ys 2 4; };
+        w = .keep v 2 1 2 1;";
+    c.check(two_inputs(&format!("{pair} x = .exclusive.lend xs 5 1; _ = x; {read}")).as_bytes())
+        .unwrap();
+    for source in ["xs", "ys"] {
+        let error = c
+            .check(
+                two_inputs(&format!(
+                    "{pair} x = .exclusive.lend {source} 2 1; _ = x; {read}"
+                ))
+                .as_bytes(),
+            )
+            .unwrap_err();
+        assert!(error.message.contains("conflicts"), "{source}: {error}");
+    }
+}
+
+#[test]
 fn joined_byte_views_protect_each_source_and_window() {
     let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
     let mut c = compiler(&shared);
