@@ -198,7 +198,7 @@ pub unsafe extern "C" fn sigmal_build_scalars_into(
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
-/// Build a pure entry with flat C records on x86-64 System V.
+/// Build a pure entry with flat C records on x86-64 System V or wasm32.
 ///
 /// # Safety
 /// Follow the requirements of [`sigmal_build_into`]. Keep the type table,

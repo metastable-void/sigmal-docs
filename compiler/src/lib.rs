@@ -694,7 +694,7 @@ pub enum Scalar {
     Unit,
 }
 
-/// An x86-64 System V C argument or result. Record fields are in C declaration
+/// An x86-64 System V or wasm32 C argument or result. Fields are in C declaration
 /// order; their text keys identify fields in the Sigmal record. The first
 /// record profile admits `U64`, `I64`, and `Float64` fields only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -703,7 +703,7 @@ pub enum CAbiType<'a> {
     Record(&'a [(&'a str, Scalar)]),
 }
 
-/// A pure checked function exposed through the x86-64 System V C ABI.
+/// A pure checked function exposed through an explicit target C ABI.
 #[derive(Debug)]
 pub struct BoundCExport<'a> {
     export: Export<'a>,
@@ -812,7 +812,7 @@ impl<'a> Export<'a> {
         })
     }
 
-    /// Bind an x86-64 System V C signature with full-width scalar records.
+    /// Bind a target C signature with full-width scalar records.
     /// Every record field maps to one eight-byte C member in the given order.
     pub fn with_c_abi(
         self,
@@ -937,13 +937,25 @@ fn validate_c_abi_type(ty: CAbiType<'_>, result: bool) -> Result<()> {
 impl BoundCExport<'_> {
     /// Emit LLVM IR for the x86-64 System V C ABI.
     pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
-        emit::c_abi_ir(unit, self)
+        self.llvm_ir_for(unit, Target::X86_64)
+    }
+
+    /// Emit LLVM IR for the selected target's C ABI.
+    pub fn llvm_ir_for(&self, unit: &Checked, target: Target) -> Result<String> {
+        emit::c_abi_ir(unit, self, target)
     }
 
     /// Emit an x86-64 ELF relocatable object with that C signature.
     #[cfg(feature = "llvm-x86")]
     pub fn object(&self, unit: &Checked) -> Result<Vec<u8>> {
-        backend::object(&self.llvm_ir(unit)?, Target::X86_64).map_err(backend_error)
+        self.object_for(unit, Target::X86_64)
+    }
+
+    /// Emit a relocatable object with the selected target's C signature.
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn object_for(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.llvm_ir_for(unit, target)?, target).map_err(backend_error)
     }
 }
 

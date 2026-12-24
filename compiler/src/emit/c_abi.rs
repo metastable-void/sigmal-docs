@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Full-width C records on the x86-64 System V boundary.
+//! Full-width C records on the x86-64 System V and wasm32 C boundaries.
 use super::*;
-use crate::{BoundCExport, CAbiType, Export};
+use crate::{BoundCExport, CAbiType, Export, Target};
 
 #[derive(Clone, Copy)]
 pub(super) enum Passing {
@@ -131,7 +131,16 @@ pub(super) fn passing(parameters: &[CAbiType<'_>], sret: bool) -> Vec<Passing> {
     modes
 }
 
-pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<String> {
+pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target) -> Result<String> {
+    let wasm = match target {
+        Target::Wasm32 => true,
+        Target::X86_64 => false,
+        Target::WindowsX86_64 => {
+            return Err(Diagnostic::unsupported(
+                "C record exports do not support the Windows x64 ABI",
+            ));
+        }
+    };
     let mut k = unit.kernel.clone();
     let mut item = unit.result;
     let mut flat = Vec::new();
@@ -175,7 +184,9 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
             writeln!(ir, "%sigmal_arg{i} = type {}", record_type(fields)).unwrap();
         }
     }
-    let sret = matches!(bound.result, CAbiType::Record(fields) if fields.len() > 2);
+    let direct_result_fields = if wasm { 1 } else { 2 };
+    let sret =
+        matches!(bound.result, CAbiType::Record(fields) if fields.len() > direct_result_fields);
     if let CAbiType::Record(fields) = bound.result {
         writeln!(ir, "%sigmal_result = type {}", record_type(fields)).unwrap();
     }
@@ -192,7 +203,7 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
             result
         }
         CAbiType::Record(fields) if fields.len() == 1 => fields[0].1.abi().to_string(),
-        CAbiType::Record(fields) if fields.len() == 2 => record_type(fields),
+        CAbiType::Record(fields) if fields.len() == 2 && !sret => record_type(fields),
         CAbiType::Record(_) => String::from("void"),
     };
     write!(ir, "define {result_type} @{}(", bound.export.name).unwrap();
@@ -200,7 +211,18 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
     if sret {
         parameters.push(String::from("ptr sret(%sigmal_result) align 8 %out"));
     }
-    let modes = passing(&bound.parameters, sret);
+    let modes = if wasm {
+        bound
+            .parameters
+            .iter()
+            .map(|ty| match ty {
+                CAbiType::Record(fields) if fields.len() > 1 => Passing::ByValue,
+                _ => Passing::Direct,
+            })
+            .collect()
+    } else {
+        passing(&bound.parameters, sret)
+    };
     let mut index = 0;
     for (i, (&ty, mode)) in bound.parameters.iter().zip(&modes).enumerate() {
         match (ty, mode) {
@@ -269,7 +291,7 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
         CAbiType::Record(fields) if fields.len() == 1 => {
             writeln!(ir, "  ret {} %result0", fields[0].1.abi()).unwrap();
         }
-        CAbiType::Record(fields) if fields.len() == 2 => {
+        CAbiType::Record(fields) if fields.len() == 2 && !sret => {
             let ty = record_type(fields);
             writeln!(
                 ir,

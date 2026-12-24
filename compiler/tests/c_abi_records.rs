@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{CAbiType as C, Compiler, ErrorKind, Export, Scalar};
+use sigmal::{CAbiType as C, Compiler, ErrorKind, Export, Scalar, Target};
 
 const SAMPLE: [(&str, Scalar); 2] = [("value", Scalar::Float64), ("count", Scalar::U64)];
 const SNAPSHOT: [(&str, Scalar); 3] = [
@@ -255,6 +255,107 @@ fn full_width_records_get_exact_source_and_sysv_signatures() {
                 C::Scalar(Scalar::U64)
             )
             .is_err()
+    );
+}
+
+#[test]
+fn wasm_c_records_use_direct_single_fields_and_indirect_larger_records() {
+    let bump = Export::new("bump", 2)
+        .with_c_abi(
+            &[C::Record(&SAMPLE), C::Scalar(Scalar::Float64)],
+            C::Record(&SAMPLE),
+        )
+        .unwrap();
+    let ir = bump.llvm_ir_for(&checked(BUMP), Target::Wasm32).unwrap();
+    assert!(
+        ir.contains("define void @bump(ptr sret(%sigmal_result) align 8 %out, ptr byval(%sigmal_arg0) align 8 %arg0, double %flat2)"),
+        "{ir}"
+    );
+    assert!(!ir.contains("insertvalue"), "{ir}");
+
+    let one = Export::new("one", 1)
+        .with_c_abi(&[C::Record(&BRANDED)], C::Record(&BRANDED))
+        .unwrap();
+    let ir = one
+        .llvm_ir_for(
+            &checked("\\ (r : &{ value : .machine.U64; }) -> &{ value : .machine.U64; } = r"),
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(ir.contains("define i64 @one(i64 %flat0)"), "{ir}");
+
+    let floating = [("value", Scalar::Float64)];
+    let one_float = Export::new("one_float", 1)
+        .with_c_abi(&[C::Record(&floating)], C::Record(&floating))
+        .unwrap();
+    let ir = one_float
+        .llvm_ir_for(
+            &checked(
+                "\\ (r : &{ value : .machine.Float64; }) -> &{ value : .machine.Float64; } = r",
+            ),
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(
+        ir.contains("define double @one_float(double %flat0)"),
+        "{ir}"
+    );
+
+    let source = format!(
+        "\\ {} (r : &{{ value : .machine.U64; }}) -> .machine.U64 = r.value",
+        "(_ : .machine.U64)".repeat(6)
+    );
+    let parameters = [C::Scalar(Scalar::U64); 6]
+        .into_iter()
+        .chain([C::Record(&BRANDED)])
+        .collect::<Vec<_>>();
+    let exhausted = Export::new("last", 7)
+        .with_c_abi(&parameters, C::Scalar(Scalar::U64))
+        .unwrap();
+    let source = checked(&source);
+    let x86 = exhausted.llvm_ir(&source).unwrap();
+    assert!(
+        x86.contains("ptr byval(%sigmal_arg6) align 8 %arg6"),
+        "{x86}"
+    );
+    let wasm = exhausted.llvm_ir_for(&source, Target::Wasm32).unwrap();
+    assert!(wasm.contains("i64 %flat5, i64 %flat6)"), "{wasm}");
+
+    let three = Export::new("capture", 7)
+        .with_c_abi(
+            &[
+                C::Scalar(Scalar::U64),
+                C::Scalar(Scalar::U64),
+                C::Scalar(Scalar::U64),
+                C::Scalar(Scalar::U64),
+                C::Scalar(Scalar::U64),
+                C::Record(&SAMPLE),
+                C::Scalar(Scalar::Float64),
+            ],
+            C::Record(&SNAPSHOT),
+        )
+        .unwrap();
+    let ir = three
+        .llvm_ir_for(&checked(CAPTURE), Target::Wasm32)
+        .unwrap();
+    assert!(ir.contains("ptr sret(%sigmal_result) align 8 %out"), "{ir}");
+    assert!(
+        ir.contains("ptr byval(%sigmal_arg5) align 8 %arg5, double %flat7"),
+        "{ir}"
+    );
+    assert_eq!(
+        three
+            .llvm_ir_for(&checked(CAPTURE), Target::WindowsX86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+
+    #[cfg(feature = "llvm-wasm")]
+    assert!(
+        bump.object_for(&checked(BUMP), Target::Wasm32)
+            .unwrap()
+            .starts_with(b"\0asm")
     );
 }
 

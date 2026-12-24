@@ -2445,6 +2445,8 @@ Here `B` constructs a `sigmal_bytes` view of a string literal, as in the [C test
 
 `object` returns ELF object bytes in memory. The embedding can pass them to the [in-memory linker](#linking-a-separately-compiled-function) or store them through its own provider. The [C caller](../examples/source-record-caller.c) checks this return, a three-field result, two-register results, and a call in which a two-field argument moves wholly to the stack so a following scalar still gets the last integer register. The Rust test links and runs that caller on x86-64 Linux. The C ABI rule is [specified separately](ffi-layout.md#passing-records-by-value-on-x86-64-system-v).
 
+For wasm32, call `entry.llvm_ir_for(&unit, Target::Wasm32)` or, with the `llvm-wasm` feature, `entry.object_for(&unit, Target::Wasm32)`. The C embedding uses the same `sigmal_c_type` table with `request.target = SIGMAL_WASM32`. The IR test checks a direct one-field record, indirect two- and three-field records, and a mixed floating-point argument. The C API test checks the two-field signature and, with the LLVM and Wasm tools, links the object with a C caller that checks both returned fields. The [wasm32 C ABI rule](ffi-layout.md#passing-full-width-records-by-value-on-wasm32) gives the external shape; the x86-64 methods above keep their existing signatures.
+
 The same result binding accepts a nominal struct with that record payload. This [source unit](../examples/c-abi-nominal-result.sigmal) returns `Box`, whose brand is checked before the payload is projected into C field order.
 
 ```sigmal

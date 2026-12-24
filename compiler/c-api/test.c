@@ -879,6 +879,29 @@ static void test_c_records(int32_t operation) {
     sigmal_artifact_release(artifact);
 
     artifact = NULL;
+    request.target = SIGMAL_WASM32;
+    assert(sigmal_build_c_records_into(&request, NULL, types, 3, output) == SIGMAL_OK);
+    bytes = sigmal_artifact_view(artifact, &length);
+    assert(bytes && length);
+    if (operation == SIGMAL_IR) {
+        static const char signature[] =
+            "define void @bump(ptr sret(%sigmal_result) align 8 %out, ptr byval(%sigmal_arg0) align 8 %arg0, double %flat2)";
+        int found = 0;
+        for (size_t i = 0; i + sizeof signature - 1 <= length; ++i)
+            if (!memcmp(bytes + i, signature, sizeof signature - 1)) found = 1;
+        assert(found);
+    }
+#ifdef TEST_LLVM
+    else {
+        assert(length >= 4 && !memcmp(bytes, "\0asm", 4));
+        FILE *file = fopen("record-wasm.o", "wb");
+        assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+    }
+#endif
+    sigmal_artifact_release(artifact);
+    request.target = SIGMAL_X86_64;
+
+    artifact = NULL;
     request.source = (sigmal_bytes){checked_byte_c_record_source,
                                     sizeof checked_byte_c_record_source};
     request.export_name = B("checked_byte");

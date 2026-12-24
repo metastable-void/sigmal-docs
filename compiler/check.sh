@@ -109,6 +109,7 @@ check_c() {
     "$cc" -std=c11 -Wall -Wextra -Werror -I"$work" compiler/c-api/test.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
     rm -f "$work/record.o"
+    rm -f "$work/record-wasm.o"
     rm -f "$work/checked-byte.o"
     (
         cd "$work"
@@ -132,6 +133,15 @@ check_c() {
                     ./checked-byte-client
                     ;;
             esac
+        fi
+        if [ -f record-wasm.o ]; then
+            llvm_tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+            "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
+                -std=c11 -O2 -c "$repo/book/src/examples/c-api-record-caller.c" \
+                -o record-caller-wasm.o
+            "$llvm_tools/wasm-ld" --no-entry --export=main record-caller-wasm.o \
+                record-wasm.o -o record-client.wasm
+            test "$(wasm-interp record-client.wasm -r main)" = 'main() => i32:0'
         fi
     )
 }

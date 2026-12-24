@@ -615,7 +615,7 @@ unsafe fn run(
         return Err(invalid("checking takes no import binding"));
     }
     let ir_target = matches!(target, 0 | 1 | 6 | 7);
-    let c_abi_target = target == 1;
+    let c_abi_target = matches!(target, 0 | 1);
     let target = match target {
         0 => sigmal::Target::Wasm32,
         6 | 7 => sigmal::Target::WindowsX86_64,
@@ -732,7 +732,7 @@ unsafe fn run(
             Some((Bindings::CRecords(ptr), n)) => {
                 if !c_abi_target || !matches!(operation, 1 | 2) {
                     return Err(invalid(
-                        "C record exports require x86-64 System V IR or object",
+                        "C record exports require wasm32 or x86-64 C ABI IR or object",
                     ));
                 }
                 if arity > 64 || n != arity + 1 {
@@ -947,12 +947,15 @@ unsafe fn run(
     if let Some(entry) = c_entry {
         return match operation {
             1 => entry
-                .llvm_ir(&checked)
+                .llvm_ir_for(&checked, target)
                 .map(String::into_bytes)
                 .map(Artifact::from)
                 .map_err(diag),
-            #[cfg(feature = "llvm-x86")]
-            2 => entry.object(&checked).map(Artifact::from).map_err(diag),
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            2 => entry
+                .object_for(&checked, target)
+                .map(Artifact::from)
+                .map_err(diag),
             _ => Err(invalid("invalid C record export request")),
         };
     }

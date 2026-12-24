@@ -480,6 +480,12 @@ An LLVM adapter can express `capture` with a `void` IR return, an `sret` pointer
 
 The conformance caller checks both layouts, then calls both functions. Its `bump` provider adds the bias to the value and increments the count. Its `capture` provider copies the value and scale and adds `10000*a + 1000*b + 100*c + 10*d + e` to the count, using unsigned 64-bit arithmetic. A count above 2³² detects truncation, and the five decimal place values distinguish the integer argument positions. The caller exits zero when both records contain the expected fields. [Complete C11 caller](../examples/check-aggregates.c)
 
+## Passing full-width records by value on wasm32
+
+The wasm32 Basic C ABI passes a nonempty struct containing one scalar directly as that scalar. It passes a struct with two or more scalars through an address in linear memory. For a result, that address is an extra first parameter supplied by the caller. An indirect argument still has C value semantics: the caller makes a copy if it needs to keep its original object unchanged, because the callee may write through the address. [WebAssembly Basic C ABI, function arguments and return values](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#function-arguments-and-return-values)
+
+The compiler's current record adapter accepts only `U64`, `I64`, and `Float64` fields, so every member starts at an eight-byte offset and a record containing two or more fields has alignment eight. For `struct Sample { double value; uint64_t count; }`, `bump(Sample, double) -> Sample` has the Wasm parameter and result shape `(out: i32, sample: i32, bias: f64) -> void`. The generated LLVM IR uses `sret` on `out` and `byval` on `sample`. A one-field record returns or takes its `i64` or `f64` directly, even after earlier arguments exhaust the x86-64 register classes.
+
 ## Serializing a layout
 
 A binding can hand a layout to another tool as one byte string. The description gives the facts a handler needs to place each access. It carries no C declaration, so a reader needs no C parser and no knowledge of the target’s layout algorithm. The bytes use the [deterministic CBOR subset of the proof package](checked-interfaces.md#a-portable-proof-package).
