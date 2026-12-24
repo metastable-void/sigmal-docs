@@ -69,8 +69,8 @@ pub fn source_root_at(source: &str, byte: usize) -> Result<Option<String>> {
         .map(|(name, _)| name))
 }
 
-/// Find an explicit lexical definition under a UTF-8 byte offset.
-/// Unknown computed binders leave no answer rather than guessing a target.
+/// Find an explicit lexical definition or a literal record field under a UTF-8 byte offset.
+/// Unknown computed binders and fields leave no answer rather than guessing a target.
 pub fn source_definition_at(source: &str, byte: usize) -> Result<Option<Range<usize>>> {
     let parsed = parse_complete_prefix(source, parser::parse)?;
     Ok(navigation::definition_at(&parsed, byte))

@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 enum Entry<'a> {
-    Name(&'a str, &'a Range<usize>),
+    Name(&'a str, &'a Range<usize>, Option<&'a Expr>),
     Any,
 }
 
@@ -25,10 +25,10 @@ pub(super) fn definition_at(expr: &Expr, byte: usize) -> Option<Range<usize>> {
 }
 
 impl<'a> Navigator<'a> {
-    fn lookup(&self, name: &str) -> Option<Range<usize>> {
+    fn lookup(&self, name: &str) -> Option<(&'a Range<usize>, Option<&'a Expr>)> {
         for entry in self.scope.iter().rev() {
             match entry {
-                Entry::Name(found, span) if *found == name => return Some((*span).clone()),
+                Entry::Name(found, span, value) if *found == name => return Some((span, *value)),
                 Entry::Any => return None,
                 _ => {}
             }
@@ -48,9 +48,17 @@ impl<'a> Navigator<'a> {
 
     fn bind(&mut self, key: &'a Key) {
         match &key.name {
-            Identity::Text(name) => self.scope.push(Entry::Name(name, &key.span)),
+            Identity::Text(name) => self.scope.push(Entry::Name(name, &key.span, None)),
             Identity::Computed(_) => self.scope.push(Entry::Any),
             Identity::Local(_) => (),
+        }
+    }
+
+    fn bind_value(&mut self, key: &'a Key, value: &'a Expr) {
+        if let Identity::Text(name) = &key.name {
+            self.scope.push(Entry::Name(name, &key.span, Some(value)));
+        } else {
+            self.bind(key);
         }
     }
 
@@ -59,7 +67,7 @@ impl<'a> Navigator<'a> {
         if key.span.contains(&self.byte)
             && let Identity::Text(name) = &key.name
         {
-            self.answer = self.lookup(name);
+            self.answer = self.lookup(name).map(|(span, _)| span.clone());
         }
     }
 
@@ -108,7 +116,7 @@ impl<'a> Navigator<'a> {
             self.key(key);
         }
         let shadowed = self.scope[base..].iter().any(|entry| match entry {
-            Entry::Name(other, _) => *other == text,
+            Entry::Name(other, _, _) => *other == text,
             Entry::Any => true,
         });
         if !shadowed {
@@ -171,7 +179,7 @@ impl<'a> Navigator<'a> {
         if let Some((key, start)) = recursive
             && let Identity::Text(text) = &key.name
             && !self.scope[start..].iter().any(|entry| match entry {
-                Entry::Name(other, _) => *other == text,
+                Entry::Name(other, _, _) => *other == text,
                 Entry::Any => true,
             })
         {
@@ -220,7 +228,7 @@ impl<'a> Navigator<'a> {
                 self.expr(value);
                 self.scope.truncate(base);
                 if let Some(name) = name {
-                    self.bind(name);
+                    self.bind_value(name, value);
                 }
             }
             Binding::Register(_, ty, value) => {
@@ -283,6 +291,18 @@ impl<'a> Navigator<'a> {
             Form::Project(value, key) => {
                 self.expr(value);
                 self.key(key);
+                if key.span.contains(&self.byte)
+                    && let Identity::Text(name) = &key.name
+                {
+                    let receiver = match &value.kind {
+                        Form::Var(base) => match &base.name {
+                            Identity::Text(base) => self.lookup(base).and_then(|(_, value)| value),
+                            _ => None,
+                        },
+                        _ => Some(value.as_ref()),
+                    };
+                    self.answer = receiver.and_then(|value| record_field(value, name));
+                }
             }
             Form::Pi(name, domain, result) => {
                 self.expr(domain);
@@ -362,4 +382,27 @@ impl<'a> Navigator<'a> {
             | Form::ImplicitResult => (),
         }
     }
+}
+
+fn record_field(value: &Expr, name: &str) -> Option<Range<usize>> {
+    let mut value = value;
+    while let Form::Ascribe(inner, _) = &value.kind {
+        value = inner;
+    }
+    let Form::Record(fields) = &value.kind else {
+        return None;
+    };
+    let mut found = None;
+    for (key, _) in fields {
+        let Identity::Text(text) = &key.name else {
+            return None;
+        };
+        if text == name {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(key.span.clone());
+        }
+    }
+    found
 }

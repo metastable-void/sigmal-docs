@@ -842,6 +842,22 @@ mod tests {
                 "start": {"line": 0, "character": definition},
                 "end": {"line": 0, "character": definition + 1}}})
         );
+
+        let text = "r = &{ a = 1; }; r.a";
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": "memory:entry", "version": 3},
+                "contentChanges": [{"text": text}]}}));
+        let field = text.find("a = 1").unwrap();
+        let projection = text.rfind(".a").unwrap() + 1;
+        assert_eq!(
+            server.handle(json!({"jsonrpc": "2.0", "id": 4,
+                "method": "textDocument/definition", "params": {
+                    "textDocument": {"uri": "memory:entry"},
+                    "position": {"line": 0, "character": projection}}}))[0]["result"],
+            json!({"uri": "memory:entry", "range": {
+                "start": {"line": 0, "character": field},
+                "end": {"line": 0, "character": field + 1}}})
+        );
     }
 
     #[test]

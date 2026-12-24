@@ -244,3 +244,47 @@ fn incomplete_tail_keeps_navigation_in_complete_definitions() {
         None
     );
 }
+
+#[test]
+fn record_projection_follows_a_written_literal_field() {
+    let source = "r = &{ a = 1; b = 2; }; r.b";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("b = 2").unwrap();
+    let projection = source.rfind(".b").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+
+    let source = "(&{ a = 1; }).a";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = 1").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+}
+
+#[test]
+fn record_projection_abstains_when_syntax_does_not_identify_the_field() {
+    let source = "b = 0; r = &{ a = 1; }; r.b";
+    let projection = source.rfind(".b").unwrap() + 1;
+    assert_eq!(source_definition_at(source, projection).unwrap(), None);
+
+    let cases = [
+        r#"k = .std.core.TextSym "z"; r = &{ @{ k } = 1; a = 2; }; r.a"#,
+        "r = &{ a = 1; }; f = \\ (r : &{ a : .std.core.Nat; }) -> .std.core.Nat = r.a;",
+        "r = &{ a = 1; }; s = &{ r = &{ a = 2; }; }; x = { &{ ... } = s; r.a } ;",
+        "R = &{ a : .std.core.Nat; }; R.a",
+        "r = &{ a = 1; a = 2; }; r.a",
+    ];
+    for source in cases {
+        let projection = source.rfind(".a").unwrap() + 1;
+        assert_eq!(
+            source_definition_at(source, projection).unwrap(),
+            None,
+            "{source}"
+        );
+    }
+}
