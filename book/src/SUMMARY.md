@@ -1,6 +1,7 @@
 # Summary
 
 [Introduction](index.md)
+[Sigmal の設計概要（日本語）](qiita-overview.ja.md)
 
 # The language
 
