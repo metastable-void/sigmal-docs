@@ -864,7 +864,7 @@ The prototype also accepts an explicit lexical name for each [nontext symbol kin
 
 Explicit nontext names belong to the first profile. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
 
-The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different version 4 site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
+The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different version 5 site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
 
 ## Checking two spellings of the same function
 
@@ -3149,7 +3149,7 @@ The first profile admits one open key per record. It rejects a second field whil
 
 A variant returning `U32` selects the field after specialization. The compiler test compares its LLVM IR and linked Wasm and ELF bytes with a direct `U32` identity function. The symbol and record need no runtime representation for that call.
 
-For an anonymous nominal type identity, a block result keeps its site when the block adds no dependency to the normalized owner. `T = &@{} {};`, `T = { &@{} {} };`, and `T = { u = 0; &@{} {} };` produce the same site path in separate revisions of one logical unit. Nested shadowed bindings remain distinct.
+For an anonymous nominal type identity, a block result keeps its site when the block adds no dependency to the normalized owner. `T = &@{} {};`, `T = { &@{} {} };`, and `T = { u = 0; &@{} {} };` produce the same site path in separate revisions of one logical unit. Binding-free wrappers also preserve the site of an inner definition: `T = { { x = &@{} {}; x } };` and `T = { x = &@{} {}; x };` agree. Nested shadowed bindings remain distinct.
 
 Keep a resolver's path-to-unit mapping under the selected producer revision, including for an anonymous entry. The path locates an introduction within that revision; it does not prove that the introduction has the same normalized owner after the producer changes. The current saved-interface check rejects reuse after any input edit. Rechecking needs the resolver mapping for the selected revision, even when the path stays the same. Reusing a mapping across revisions requires separately checked owner evidence. [Saved-interface limits](implementation-gaps.md#s6-symbol-identity-and-bootstrap)
 

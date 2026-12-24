@@ -10,7 +10,16 @@ use alloc::vec::Vec;
 use SitePart::{ComputedKey, Index, Key as Named, Role};
 
 pub(crate) fn assign(expr: &Expr) {
-    walk(expr, &mut Vec::new());
+    let mut path = Vec::new();
+    // The compile-unit frame anchors paths when unrelated definitions are added.
+    match &expr.kind {
+        Form::Block(bindings, Some(result)) if bindings.is_empty() => {
+            within(&mut path, [Role(b'B'), Role(b'r')], |path| {
+                walk(result, path)
+            });
+        }
+        _ => walk(expr, &mut path),
+    }
 }
 
 fn within(
@@ -221,6 +230,8 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
             within(path, [Role(b'd')], |path| walk(domain, path));
             within(path, [Role(b'b')], |path| walk(body, path));
         }),
+        // DECISION(2026-12-25): Erase nested binding-free blocks from site paths. Why: they add no owner or scope change. Rejected: erasing blocks with bindings (shadowed sites can collide).
+        Form::Block(bindings, Some(result)) if bindings.is_empty() => walk(result, path),
         Form::Block(bindings, result) => {
             within(path, [Role(b'B')], |path| {
                 let mut anonymous = 0;
@@ -280,7 +291,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v4".to_vec();
+        let mut out = b"sigmal-local-site-v5".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
@@ -445,6 +456,16 @@ mod tests {
 
     #[test]
     fn nominal_result_ignores_block_wrappers_but_not_shadowed_bindings() {
+        fn first_value(expr: &Expr) -> &Expr {
+            let Form::Block(bindings, _) = &expr.kind else {
+                panic!("expected a block")
+            };
+            let Binding::Define(_, _, value) = &bindings[0] else {
+                panic!("expected a definition")
+            };
+            value
+        }
+
         fn first_site(expr: &Expr) -> Site {
             let Form::Block(bindings, _) = &expr.kind else {
                 panic!("expected a block")
@@ -476,6 +497,16 @@ mod tests {
         assert_eq!(
             path(&first_site(&enum_direct)),
             path(&first_site(&enum_wrapped))
+        );
+
+        let direct = crate::parser::parse("T = { x = &@{} {}; x }; T").unwrap();
+        let wrapped = crate::parser::parse("T = { { x = &@{} {}; x } }; T").unwrap();
+        let Form::Block(_, Some(inner)) = &first_value(&wrapped).kind else {
+            panic!("expected a binding-free block")
+        };
+        assert_eq!(
+            path(&first_site(first_value(&direct))),
+            path(&first_site(inner))
         );
 
         let shadowed = crate::parser::parse("a = &@{} {}; { a = &@{} {}; a }").unwrap();

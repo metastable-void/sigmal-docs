@@ -178,6 +178,7 @@ fn shadowed_sites_in_nested_result_blocks_have_distinct_resolver_paths() {
         for source in [
             "a = @{}; x = .@{ a }; { a = @{}; .@{ a } }",
             "a = @{}; x = .@{ a }; ({ a = @{}; .@{ a } } : .std.core.Nat)",
+            "a = @{}; x = .@{ a }; { { a = @{}; .@{ a } } }",
         ] {
             assert_eq!(
                 sites(source, entry),
@@ -213,6 +214,10 @@ fn field_owners_use_resolved_keys_and_generic_sites_do_not_multiply() {
         found.unwrap()
     };
     let left = site("r = &{ left = { k = @{}; k }; right = { k = @{}; k }; }; .@{ r.left }");
+    assert_eq!(
+        site("k = { x = @{}; x }; .@{ k }"),
+        site("k = { { x = @{}; x } }; .@{ k }")
+    );
     assert_eq!(
         left,
         site("r = &{ right = { k = @{}; k }; left = { k = @{}; k }; }; .@{ r.left }")
