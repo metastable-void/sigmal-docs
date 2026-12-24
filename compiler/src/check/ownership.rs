@@ -1422,13 +1422,18 @@ impl<'a> Usage<'a> {
                             "expected one symbol payload",
                         ));
                     };
-                    return if self.symbol_literal(id, arg) {
-                        Ok(Scalar)
+                    // DECISION(2026-12-24): Check computed symbol payloads through ordinary usage evaluation. Why: their expressions may move or borrow an owner. Rejected: treating any well-typed payload as inert (it could hide a move).
+                    return match if self.symbol_literal(id, arg) {
+                        Scalar
                     } else {
-                        Err(Diagnostic::unsupported(
-                            "symbol adapter needs a literal argument in a checked body",
+                        self.eval(arg, Demand::Value, d)?
+                    } {
+                        Scalar => Ok(Scalar),
+                        Never => Ok(Never),
+                        _ => Err(Diagnostic::unsupported(
+                            "symbol adapter needs a copyable argument in a checked body",
                         )
-                        .at(&arg.span))
+                        .at(&arg.span)),
                     };
                 }
                 _ => {

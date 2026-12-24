@@ -160,6 +160,34 @@ fn a_kept_owner_can_return_a_copied_symbol_in_an_error() {
 }
 
 #[test]
+fn a_symbol_adapter_checks_a_copied_argument_expression() {
+    let source = r"&{ Contract; Use; Outcome; Entries; Loan; } = .std.ownership;
+        &{ List; Nat; Sym; NatSym; } = .std.core;
+        f = \ (n : Nat) -> Sym = NatSym (Nat.S n);
+        done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        _ (Contract 0 (Nat -> Sym) f) = Contract.Publish 0 (Nat -> Sym) f
+            (List.Cons Use Use.Copy (List.Nil Use)) done done Entries.NoCallbacks;
+        f 6";
+    for body in [
+        "NatSym (Nat.S n)",
+        "NatSym Nat.Zero",
+        "NatSym (Nat.S Nat.Zero)",
+    ] {
+        let source = source.replace("NatSym (Nat.S n)", body);
+        Compiler::new().check(source.as_bytes()).unwrap();
+    }
+
+    let moved = r"&{ Contract; inspect; } = .std.ownership;
+        &{ Sym; NatSym; } = .std.core;
+        H = .handles.H;
+        f = \ (h : H) -> Sym = NatSym ({ moved = .handles.pass h; 7 });
+        _ (Contract 0 (H -> Sym) f) = inspect H Sym f;
+        f";
+    let err = client(HANDLES, moved).unwrap_err();
+    assert!(err.message.contains("expected ownership"), "{err}");
+}
+
+#[test]
 fn a_borrowed_variant_can_return_a_copied_symbol() {
     let source = r#"&{ Contract; Use; Outcome; Entries; Loan; Access; Extent; } = .std.ownership;
         &{ List; Nat; Option; Sym; TextSym; } = .std.core;
