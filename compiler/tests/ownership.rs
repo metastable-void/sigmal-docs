@@ -127,6 +127,30 @@ fn a_kept_owner_can_return_a_copied_symbol_in_an_error() {
         .replace("take = ", "make = .std.core.TextSym; take = ")
         .replace("Result.Err H Sym key", "Result.Err H Sym (make \"busy\")");
     client(HANDLES, &alias).unwrap();
+    for (adapter, payload) in [
+        ("TextSym", "\"busy\""),
+        ("NatSym", "7"),
+        ("BytesSym", "b\"busy\""),
+    ] {
+        let local_alias = source.replace(
+            "Result.Err H Sym key",
+            &format!(
+                "{{ make = .std.core.{adapter}; first = make {payload}; Result.Err H Sym (make {payload}) }}"
+            ),
+        );
+        client(HANDLES, &local_alias).unwrap();
+    }
+    let record_alias = source.replace(
+        "Result.Err H Sym key",
+        "{ adapters = &{ make = .std.core.TextSym; }; Result.Err H Sym (adapters.make \"busy\") }",
+    );
+    client(HANDLES, &record_alias).unwrap();
+    let moving_alias = source.replace(
+        "Result.Err H Sym key",
+        "{ make = { moved = .handles.pass h; .std.core.TextSym }; Result.Err H Sym (make \"busy\") }",
+    );
+    let err = client(HANDLES, &moving_alias).unwrap_err();
+    assert!(err.message.contains("cleanup"), "{err}");
     let moving_receiver = source.replace(
         "Result.Err H Sym key",
         "Result.Err H Sym (({ _ = .handles.pass h; .std.core }).TextSym \"busy\")",

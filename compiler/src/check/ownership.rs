@@ -494,6 +494,7 @@ enum Grant {
     View(Origins),
     Unique(Origins),
     Scalar,
+    SymbolAdapter(Id),
     Callable(Box<Applied>),
     Parts(Box<RecordGrants>),
     Alias(Slot, Vec<Selector>),
@@ -580,7 +581,7 @@ impl RecordGrants {
                     }
                     siblings.push(loan.clone());
                 }
-                Scalar | Moved => {}
+                Scalar | SymbolAdapter(_) | Moved => {}
                 // A failed transfer can restore an owner without changing any loan.
                 Owner(i) if self.owners.contains(i) => {}
                 _ => {
@@ -1414,6 +1415,22 @@ impl<'a> Usage<'a> {
                         )),
                     };
                 }
+                SymbolAdapter(id) => {
+                    let [(_, arg)] = args.as_slice() else {
+                        return Err(Diagnostic::new(
+                            e.span.clone(),
+                            "expected one symbol payload",
+                        ));
+                    };
+                    return if self.symbol_literal(id, arg) {
+                        Ok(Scalar)
+                    } else {
+                        Err(Diagnostic::unsupported(
+                            "symbol adapter needs a literal argument in a checked body",
+                        )
+                        .at(&arg.span))
+                    };
+                }
                 _ => {
                     return Err(
                         Diagnostic::unsupported("expected a checked function").at(&head.span)
@@ -2204,18 +2221,19 @@ impl<'a> Usage<'a> {
         Ok(result)
     }
 
-    fn symbol_literal(&self, function: &Expr, argument: &Expr) -> bool {
-        let mut function = function;
-        while let Form::Ascribe(inner, _) = &function.kind {
-            function = inner;
-        }
-        let at = match &function.kind {
-            Form::Var(key) | Form::Root(key) | Form::Project(_, key) => key.span.start,
-            _ => return false,
-        };
-        let Some(Fact::External(id)) = self.facts.get(&at) else {
+    fn symbol_adapter(&self, id: Id) -> bool {
+        let Some(adapters) = self.kernel.symbols.as_ref().and_then(|p| p.adapters) else {
             return false;
         };
+        [
+            adapters.text.value,
+            adapters.number.value,
+            adapters.bytes.value,
+        ]
+        .contains(&id)
+    }
+
+    fn symbol_literal(&self, id: Id, argument: &Expr) -> bool {
         let Some(adapters) = self.kernel.symbols.as_ref().and_then(|p| p.adapters) else {
             return false;
         };
@@ -2224,9 +2242,9 @@ impl<'a> Usage<'a> {
             argument = inner;
         }
         match &argument.kind {
-            Form::Literal(Literal::Text(_)) => *id == adapters.text.value,
-            Form::Number(_) => *id == adapters.number.value,
-            Form::Literal(Literal::Bytes(_)) => *id == adapters.bytes.value,
+            Form::Literal(Literal::Text(_)) => id == adapters.text.value,
+            Form::Number(_) => id == adapters.number.value,
+            Form::Literal(Literal::Bytes(_)) => id == adapters.bytes.value,
             _ => false,
         }
     }
@@ -2254,6 +2272,8 @@ impl<'a> Usage<'a> {
                     Some(Fact::Holder(_)) if matches!(e.kind, Form::Var(_) | Form::Hole) => {
                         self.projection(e, demand, d)
                     }
+                    // DECISION(2026-12-24): Keep the standard symbol adapters as pure callable grants. Why: a local alias must preserve the adapter without erasing a move in its initializer. Rejected: trusting every Sym-producing call (it could use an owner).
+                    Some(Fact::External(id)) if self.symbol_adapter(*id) => Ok(SymbolAdapter(*id)),
                     Some(Fact::External(id)) => match self.kernel.get(*id) {
                         _ if self.kernel.indices.is_some_and(|p| p.lookup.value == *id) => {
                             Ok(Lookup)
@@ -2290,10 +2310,6 @@ impl<'a> Usage<'a> {
             Form::Number(_) | Form::Local(_) => Ok(Scalar),
             Form::Ascribe(value, _) => self.eval(value, demand, d),
             Form::Lambda(..) => self.closure(e, d),
-            // DECISION(2026-12-24): Admit literal symbol adapters without a usage contract. Why: their literal arguments cannot use an owner. Rejected: trusting any call that reduces to Sym (it could move an owner).
-            Form::Apply(function, argument) if self.symbol_literal(function, argument) => {
-                Ok(Scalar)
-            }
             Form::Apply(..) => match self.call(e, d)? {
                 Unique(sources) if demand == Demand::Shared => Ok(View(sources)),
                 Ranged(loan) if demand == Demand::Shared => Ok(loan.access(false)),
