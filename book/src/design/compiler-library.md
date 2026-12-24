@@ -151,7 +151,7 @@ The [hosted fixture](embedded-backend-tests.md#what-the-backend-tests-cover) lin
 | A relocatable object from the other backend, or one from the same backend for wasm64 or 32-bit x86 | Report an object-format error for the requested target. |
 | The original object supplied again | Link succeeds and reproduces the first artifact byte for byte with the same build inputs. |
 
-The [reference compiler](running-compiler.md#reading-objects-on-demand) accepts both supplied buffers and a callback that reads the remaining objects in order. A successful read of zero bytes reaches the same format check as an empty buffer. A failed read stops the request before the driver can use a partial object.
+The [reference compiler](running-compiler.md#reading-objects-on-demand) accepts both supplied buffers and a callback that reads the remaining link inputs in order. A successful read of zero bytes reaches the same format check as an empty buffer. A failed read stops the request before the driver can use partial input.
 
 For a Wasm or x86-64 ELF link, an additional input may instead be an indexed, self-contained GNU archive. The reference compiler checks every member and every index reference before LLD sees the bytes. It rejects thin archives because their external members would need separate snapshot lookups. On ELF it also checks hidden call targets in every member, including members LLD would not select; an archive with such an unused unresolved call can therefore fail this first implementation. The [archive ordering rule](compilation.md#when-both-archives-define-the-requested-function) still applies to accepted archives.
 
