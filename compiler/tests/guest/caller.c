@@ -57,9 +57,9 @@ int check_producer(sigmal_bytes source, sigmal_bytes expected, sigmal_bytes clai
     return status == SIGMAL_OK && test.calls == 4 && test.equal;
 }
 
-static sigmal_status read_claim(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+static sigmal_status read_claim(void *ctx, int32_t kind, sigmal_bytes key, sigmal_bytes site,
                                 sigmal_offer offer, void *sink) {
-    if (offset || key.len != 5 || memcmp(key.ptr, "claim", 5)) return SIGMAL_INPUT_MISSING;
+    if (site.len || key.len != 5 || memcmp(key.ptr, "claim", 5)) return SIGMAL_INPUT_MISSING;
     if (kind == SIGMAL_LOOKUP_TEXT) return offer(sink, key);
     if (kind == SIGMAL_LOOKUP_READ) return offer(sink, *(const sigmal_bytes *)ctx);
     return SIGMAL_INPUT_MISSING;
@@ -91,13 +91,13 @@ struct store {
     int interrupted;
 };
 
-static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, sigmal_bytes site,
                             sigmal_offer offer, void *sink) {
     struct store *store = ctx;
-    if (!offset && kind == SIGMAL_LOOKUP_BYTES && key.len == 7 && !memcmp(key.ptr, "add\0two", 7)) {
+    if (!site.len && kind == SIGMAL_LOOKUP_BYTES && key.len == 7 && !memcmp(key.ptr, "add\0two", 7)) {
         return offer(sink, (sigmal_bytes){(const uint8_t *)"addTwo", 6});
     }
-    if (kind != SIGMAL_LOOKUP_READ || key.len != 6 || memcmp(key.ptr, "addTwo", 6))
+    if (site.len || kind != SIGMAL_LOOKUP_READ || key.len != 6 || memcmp(key.ptr, "addTwo", 6))
         return SIGMAL_INPUT_MISSING;
     if (!store->interrupted) {
         offer(sink, (sigmal_bytes){(const uint8_t *)"42", 2});
@@ -116,11 +116,11 @@ static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t of
     return SIGMAL_OK;
 }
 
-static sigmal_status count_reads(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+static sigmal_status count_reads(void *ctx, int32_t kind, sigmal_bytes key, sigmal_bytes site,
                                  sigmal_offer offer, void *sink) {
     (void)kind;
     (void)key;
-    (void)offset;
+    (void)site;
     (void)offer;
     (void)sink;
     ++*(int *)ctx;
