@@ -65,6 +65,65 @@ impl<'a> Navigator<'a> {
         }
     }
 
+    fn inductive(&mut self, value: &'a Expr, name: &'a Key) -> bool {
+        let Identity::Text(text) = &name.name else {
+            return false;
+        };
+        let mut family = value;
+        while let Form::Ascribe(inner, _) = &family.kind {
+            family = inner;
+        }
+        let (parameters, result, body) = match &family.kind {
+            Form::Enum(..) => (None, None, family),
+            Form::Lambda(parameters, result, body) if matches!(body.kind, Form::Enum(..)) => (
+                Some(parameters.as_slice()),
+                Some(result.as_ref()),
+                body.as_ref(),
+            ),
+            _ => return false,
+        };
+        let base = self.scope.len();
+        let mut outer = value;
+        while let Form::Ascribe(inner, annotation) = &outer.kind {
+            self.expr(annotation);
+            outer = inner;
+        }
+        if let Some(parameters) = parameters {
+            for (parameter, domain) in parameters {
+                self.expr(domain);
+                if let Some(parameter) = parameter {
+                    self.key(parameter);
+                    self.bind(parameter);
+                }
+            }
+        }
+        if let Some(result) = result {
+            self.expr(result);
+        }
+        let Form::Enum(identity, constructors) = &body.kind else {
+            unreachable!()
+        };
+        if let Some(identity) = identity {
+            self.identity(identity);
+        }
+        for (key, _) in constructors {
+            self.key(key);
+        }
+        let shadowed = self.scope[base..].iter().any(|entry| match entry {
+            Entry::Name(other, _) => *other == text,
+            Entry::Any => true,
+            Entry::Blocked(_) => false,
+        });
+        if !shadowed {
+            self.bind(name);
+        }
+        for (_, signature) in constructors {
+            self.expr(signature);
+        }
+        self.scope.truncate(base);
+        true
+    }
+
     fn binding(&mut self, binding: &'a Binding) {
         match binding {
             Binding::Define(name, annotation, value) => {
@@ -73,6 +132,12 @@ impl<'a> Navigator<'a> {
                 }
                 if let Some(annotation) = annotation {
                     self.expr(annotation);
+                }
+                if let Some(name) = name
+                    && self.inductive(value, name)
+                {
+                    self.bind(name);
+                    return;
                 }
                 let base = self.scope.len();
                 if let Some(name) = name {

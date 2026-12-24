@@ -128,6 +128,53 @@ fn recursive_self_references_do_not_jump_to_an_outer_spelling() {
 }
 
 #[test]
+fn inductive_self_references_follow_their_constructor_scope() {
+    let source = "List = #{ Nil; Cons (tail : List); }; List.Nil";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let self_use = source.find("tail : List").unwrap() + "tail : ".len();
+    assert_eq!(source_definition_at(source, self_use).unwrap(), Some(0..4));
+
+    let source = "List = #{ Nil; Cons (tail : List); } : $ { 0 }; List.Nil";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let self_use = source.find("tail : List").unwrap() + "tail : ".len();
+    assert_eq!(source_definition_at(source, self_use).unwrap(), Some(0..4));
+
+    let source = "Box = \\ (A : $ { 0 }) -> $ { 0 } = #{ Wrap : A -> Box A; };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let self_use = source.find("Box A").unwrap();
+    assert_eq!(source_definition_at(source, self_use).unwrap(), Some(0..3));
+
+    let source =
+        "Box = (\\ (A : $ { 0 }) -> $ { 0 } = #{ Wrap : A -> Box A; }) : $ { 0 } -> $ { 0 };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let self_use = source.find("Box A").unwrap();
+    assert_eq!(source_definition_at(source, self_use).unwrap(), Some(0..3));
+
+    let source = "T = \\ (T : $ { 0 }) -> $ { 0 } = #{ Wrap (item : T); };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let parameter = source.find("(T :").unwrap() + 1;
+    let use_at = source.find("item : T").unwrap() + "item : ".len();
+    assert_eq!(
+        source_definition_at(source, use_at).unwrap(),
+        Some(parameter..parameter + 1)
+    );
+
+    let source = r#"Tag = .std.core.TextSym "Only";
+        value = { Tag = #@ @{ Tag } { @{ Tag } : Tag; }; Tag };"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let identity = source.find("#@ @{ Tag }").unwrap() + "#@ @{ ".len();
+    let label = source.find("{ @{ Tag }").unwrap() + "{ @{ ".len();
+    let signature = source.find(": Tag;").unwrap() + 2;
+    assert_eq!(source_definition_at(source, identity).unwrap(), Some(0..3));
+    assert_eq!(source_definition_at(source, label).unwrap(), Some(0..3));
+    let local = source.find("Tag = #@").unwrap();
+    assert_eq!(
+        source_definition_at(source, signature).unwrap(),
+        Some(local..local + 3)
+    );
+}
+
+#[test]
 fn incomplete_tail_keeps_navigation_in_complete_definitions() {
     let source = "x = 1; y = x; unfinished = {";
     let use_at = source.find("y = x").unwrap() + 4;
