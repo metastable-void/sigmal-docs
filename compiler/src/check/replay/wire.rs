@@ -128,3 +128,29 @@ pub(super) fn parse(
         Ok(chunked)
     })
 }
+
+#[test]
+fn open_keys_need_a_scoped_binder_and_version_seven() {
+    let key = Array(vec![Uint(4), Uint(0)]);
+    let scope = Scope {
+        families: &[],
+        visible: 0,
+        definitions: 0,
+        locals: 1,
+        first_version: 7,
+    };
+    assert!(scoped_key(&key, scope, true).is_ok());
+    assert!(scoped_key(&key, Scope { locals: 0, ..scope }, true).is_err());
+    assert!(
+        scoped_key(
+            &key,
+            Scope {
+                first_version: 6,
+                ..scope
+            },
+            true
+        )
+        .is_err()
+    );
+    assert!(scoped_key(&key, scope, false).is_err());
+}

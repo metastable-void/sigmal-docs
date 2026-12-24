@@ -46,8 +46,19 @@ fn key(item: &Item) -> Checked<&Item> {
     match list(item)? {
         [Uint(0), Text(_)] | [Uint(2), Bytes(_)] | [Uint(3), Uint(_)] => Ok(item),
         [Uint(1), n] if natural(n) => Ok(item),
+        [Uint(4), Uint(_)] => Ok(item),
         _ => Err("malformed key".into()),
     }
+}
+
+fn scoped_key<'a>(item: &'a Item, scope: Scope<'_>, open: bool) -> Checked<&'a Item> {
+    key(item)?;
+    if let [Uint(4), Uint(i)] = list(item)? {
+        if !open || scope.first_version < 7 || *i >= scope.locals {
+            return Err("open key out of scope".into());
+        }
+    }
+    Ok(item)
 }
 
 /// Validates the payload of a compact literal against its carrier.
@@ -93,15 +104,18 @@ fn literal(carrier: &Item, payload: &Item) -> Checked<()> {
     if valid { Ok(()) } else { Err("the literal payload does not fit its carrier".into()) }
 }
 
-fn keyed(entries: &Item) -> Checked<Vec<(&Item, &[Item])>> {
+fn scoped_keyed<'a>(entries: &'a Item, scope: Scope<'_>, open: bool) -> Checked<Vec<(&'a Item, &'a [Item])>> {
     let mut seen = BTreeSet::new();
     let mut out: Vec<(&Item, &[Item])> = Vec::new();
     for entry in list(entries)? {
         let [k, rest @ ..] = list(entry)? else { return Err("keyed entry expected".into()) };
-        if !seen.insert(key(k)?) {
+        if !seen.insert(scoped_key(k, scope, open)?) {
             return Err("duplicate key".into());
         }
         out.push((k, rest));
+    }
+    if open && out.len() > 1 && out.iter().any(|(key, _)| matches!(list(key), Ok([Uint(4), _]))) {
+        return Err("open key needs a single field".into());
     }
     Ok(out)
 }
@@ -131,7 +145,7 @@ impl<'a> Scope<'a> {
         inner.term(result)?;
         let own = Scope { visible: self.visible + 1, ..inner };
         let mut keys = BTreeSet::new();
-        for (k, rest) in keyed(constructors)? {
+        for (k, rest) in scoped_keyed(constructors, own, false)? {
             keys.insert(k);
             let [fields, result] = rest else { return Err("constructor expected".into()) };
             own.telescope(fields)?.term(result)?;
@@ -180,20 +194,20 @@ impl<'a> Scope<'a> {
                 [Uint(5), f, a] => pending.extend([(scope, a, false), (scope, f, false)]),
                 [Uint(6), ty, value, body] => pending.extend([(scope.under(1), body, false), (scope, value, false), (scope, ty, false)]),
                 [Uint(7), fields] => {
-                    for (i, (_, rest)) in keyed(fields)?.into_iter().enumerate().rev() {
+                    for (i, (_, rest)) in scoped_keyed(fields, scope, true)?.into_iter().enumerate().rev() {
                         let [ty] = rest else { return Err("field type expected".into()) };
                         pending.push((scope.under(i as u64), ty, false));
                     }
                 }
                 [Uint(8), ty, fields] => {
-                    for (_, rest) in keyed(fields)?.into_iter().rev() {
+                    for (_, rest) in scoped_keyed(fields, scope, true)?.into_iter().rev() {
                         let [value] = rest else { return Err("field value expected".into()) };
                         pending.push((scope, value, false));
                     }
                     pending.push((scope, ty, false));
                 }
                 [Uint(9), record, k] => {
-                    key(k)?;
+                    scoped_key(k, scope, true)?;
                     pending.push((scope, record, false));
                 }
                 [Uint(18), zero, successor, Uint(_)] => match (list(zero)?, list(successor)?) {
@@ -203,7 +217,7 @@ impl<'a> Scope<'a> {
                 [Uint(10), Uint(n)] => { scope.family(n)?; }
                 [Uint(11), Uint(n), k] => {
                     let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
-                    if !family.contains(key(k)?) {
+                    if !family.contains(scoped_key(k, scope, false)?) {
                         return Err("unknown constructor key".into());
                     }
                 }
@@ -217,7 +231,7 @@ impl<'a> Scope<'a> {
                         _ => return Err("unknown term form".into()),
                     };
                     let family = scope.families.get(scope.family(n)?).ok_or("constructors are not declared yet")?;
-                    let branches = keyed(branches)?;
+                    let branches = scoped_keyed(branches, scope, false)?;
                     if matches!(family, ConstructorKeys::Profile([])) {
                         return Err("this profile family has no public eliminator".into());
                     }
@@ -351,7 +365,7 @@ impl Contents<'_> {
 }
 
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(version @ 1..=6), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
+    let [Text(magic), Uint(version @ 1..=7), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
         return Err("package header expected".into());
     };
     if magic != "sigmal-proof" {

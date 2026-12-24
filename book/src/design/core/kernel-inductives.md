@@ -837,6 +837,8 @@ In `PairTree.Branch`, changing the type of `right` to `&@ Frame { child : PairTr
 
 Applications and projections can also alternate. For a field `g : Nat -> &{ take : Bool -> D; }` of a family `D`, the hypothesis takes `i : Nat` and `b : Bool` and yields `P (((g i).take) b)`. Construct it by applying `g` to `i`, projecting `take`, and applying the result to `b`. The single recursive component in the record introduces no record wrapper around that hypothesis.
 
+A family parameter `K : Sym` may name the sole field of a recursive record, as in `&{ @{ K } : Tree K; }`. Substitute the constructor's actual `K` before selecting that child and before comparing the branch's projection path. The branch then recognizes `r.@{ K }` as the recursive child even when the caller supplies a different concrete key at each use.
+
 The [checked field-shape algorithm](../../examples/PositiveFields.agda) takes resolved fields after type checking and normalization. For each shape it either proves the occurrence rule above or refutes it. For every admitted shape it proves that the generated hypotheses reach exactly the prescribed paths through applications and projections. It also checks the `PairTree` branch for an arbitrary motive, computes both example scores, and verifies the order of operations in the alternating example. Field types, key distinctness, uniform arguments, and universe levels are premises supplied by the declaration checker.
 
 #### Checking the path to each child

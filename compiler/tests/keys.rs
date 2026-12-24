@@ -13,7 +13,8 @@ fn check(src: &str) -> sigmal::Checked {
 fn reject(src: &str) {
     let e = Compiler::new()
         .check(format!("{PRELUDE} {src}").as_bytes())
-        .unwrap_err();
+        .err()
+        .unwrap_or_else(|| panic!("accepted {src}"));
     assert_eq!(e.kind, ErrorKind::Invalid, "{e}\n{src}");
 }
 
@@ -175,6 +176,85 @@ fn labels_must_reduce_and_must_be_distinct() {
 }
 
 #[test]
+fn one_open_record_key_remains_a_first_class_function_argument() {
+    let definitions = r#"make = \ (K : Sym) -> &{ @{ K } : Nat; } = &{ @{ K } = 7; };
+        read = \ (f : \ (J : Sym) -> &{ @{ J } : Nat; }) (K : Sym) -> Nat = (f K).@{ K };"#;
+    for key in [r#"TextSym "answer""#, "NatSym 3", r#"BytesSym b"answer""#] {
+        assert_eq!(
+            check(&format!("{definitions} read make ({key})")).as_nat(),
+            Some(7)
+        );
+    }
+    assert_eq!(
+        check(&format!(
+            "{definitions} local = @{{}}; r = &{{ f = make; }}; read r.f local"
+        ))
+        .as_nat(),
+        Some(7)
+    );
+    reject(
+        r#"\ (K : Sym) -> &{ @{ K } : Nat; answer : Nat; } =
+        &{ @{ K } = 1; answer = 2; }"#,
+    );
+    reject(r"\ (K : Sym) (J : Sym) -> Nat = (&{ @{ K } = 1; }).@{ J }");
+}
+
+#[test]
+fn an_open_key_argument_must_reduce_before_specialization() {
+    let src = r#"make = \ (K : Sym) -> &{ @{ K } : Nat; } = &{ @{ K } = 7; };
+        pick = \ (b : Bool) -> Sym = ^ b {
+            True => TextSym "answer"; False => TextSym "other";
+        };"#;
+    assert_eq!(
+        check(&format!("{src} (make (pick Bool.True)).answer")).as_nat(),
+        Some(7)
+    );
+    assert!(
+        Compiler::new()
+            .check(
+                format!(r"{PRELUDE} {src} \ (b : Bool) -> Nat = {{ _ = make (pick b); 0 }}")
+                    .as_bytes()
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn an_open_key_inside_a_recursive_record_field_specializes() {
+    let src = r#"Tree = \ (K : Sym) -> $ { 0 } = #{
+            End : Tree K;
+            Branch : &{ @{ K } : Tree K; } -> Tree K;
+        };
+        score = \ (K : Sym) (t : Tree K) -> Nat = ^ t {
+            End => 0;
+            Branch r => Nat.S (score K r.@{ K });
+        };
+        k = TextSym "a";
+        one = Tree.Branch k (&{ a = Tree.End k; });
+        score k one"#;
+    assert_eq!(check(src).as_nat(), Some(1));
+}
+
+#[test]
+fn alpha_renaming_preserves_an_open_key() {
+    let src = r#"get : \ (K : Sym) (r : &{ @{ K } : Nat; }) -> Nat =
+        \ (J : Sym) (r : &{ @{ J } : Nat; }) -> Nat = r.@{ J };
+        get (TextSym "a") (&{ a = 7; })"#;
+    assert_eq!(check(src).as_nat(), Some(7));
+}
+
+#[test]
+fn an_open_field_keeps_its_local_site_across_specializations() {
+    let src = r#"make = \ (K : Sym) -> &{ @{ K } : Sym; } =
+        &{ @{ K } = { site = @{}; site }; };
+        a = make (TextSym "a"); b = make (TextSym "b");
+        x : &@ @{ a.a } {} = &{};
+        y : &@ @{ b.b } {} = x;
+        y"#;
+    check(src);
+}
+
+#[test]
 fn imports_use_the_exported_site_and_preserve_key_identity() {
     let mut compiler = Compiler::new();
     let src = b"k = @{}; &{ key = k; table = &{ @{ k } = 23; }; }";
@@ -254,7 +334,7 @@ fn constructor_bindings_refine_only_the_rest_of_the_block() {
     let err = Compiler::new()
         .check(format!("{PRELUDE} {src}").as_bytes())
         .unwrap_err();
-    assert!(err.message.contains("concrete symbol"), "{err}");
+    assert!(err.message.contains("unknown field"), "{err}");
     check(&src.replace(
         "^ q { Refl => r.@{ k }; }",
         "{ _ = ^ q { Refl => 0; }; r.@{ k } }",
@@ -307,6 +387,20 @@ fn static_keys_disappear_before_lowering() {
             .llvm_ir("selectWord", 3)
             .unwrap(),
         check(direct).llvm_ir("selectWord", 3).unwrap()
+    );
+}
+
+#[test]
+fn an_open_key_disappears_before_machine_lowering() {
+    let src = r#"&{ U32; } = .machine;
+        make = \ (K : Sym) (x : U32) -> &{ @{ K } : U32; } = &{ @{ K } = x; };
+        read = \ (f : \ (K : Sym) (x : U32) -> &{ @{ K } : U32; }) (x : U32) -> U32 =
+            (f (TextSym "answer") x).answer;
+        \ (x : U32) -> U32 = read make x"#;
+    let direct = r"&{ U32; } = .machine; \ (x : U32) -> U32 = x";
+    assert_eq!(
+        check(src).llvm_ir("openKey", 1).unwrap(),
+        check(direct).llvm_ir("openKey", 1).unwrap()
     );
 }
 

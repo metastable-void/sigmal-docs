@@ -712,7 +712,7 @@ fn both_scalar_replays_share_the_import_snapshot() {
 #[test]
 fn invalid_headers_stop_before_the_first_lookup() {
     for (position, value, kind) in [
-        (1, Uint(7), ErrorKind::Invalid),
+        (1, Uint(8), ErrorKind::Invalid),
         (2, Text("later".into()), ErrorKind::Unsupported),
         (3, a![Bytes(vec![0; 31])], ErrorKind::Invalid),
         (3, a![Uint(0)], ErrorKind::Invalid),

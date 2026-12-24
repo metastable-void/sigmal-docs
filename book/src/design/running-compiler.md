@@ -3131,7 +3131,21 @@ In C, call `sigmal_build_resolved` with a `sigmal_request`, a `sigmal_resolver`,
 
 Handle both numeric cases in a Rust resolver. They represent the same kind of symbol. In either language, a byte string with the same bytes as a natural still selects a different key. [Symbol identity](core/symbols.md)
 
-For a [local key](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol), `Lookup::Local { producer, site }` supplies the original producer and an opaque byte path to the introduction. The C callback receives the same path in its `site` span. It is empty on every other query. Keep the whole path as a byte sequence: neither a source offset nor a display name identifies the site. Formatting and unrelated named siblings leave the path unchanged. A forwarding unit preserves the producer and path. The compiler distinguishes named owners by their resolved keys and anonymous expressions by their structural positions. Inside a computed record label, inserting a text-keyed field leaves its site path unchanged; another computed label before it can change the path. A site declared in a fixed-key field of a record built by a generic function keeps one identity across specializations. The same holds when the field's key expression mentions a parameter but reduces to a fixed symbol during checking. Using the two returned symbols as labels fails the duplicate-key check. The compiler still requires a concrete field key while checking the generic definition. [Site identity](core/symbols.md#identity-of-a-local-symbol)
+For a [local key](compile-units.md#looking-up-a-root-field-with-an-imported-local-symbol), `Lookup::Local { producer, site }` supplies the original producer and an opaque byte path to the introduction. The C callback receives the same path in its `site` span. It is empty on every other query. Keep the whole path as a byte sequence: neither a source offset nor a display name identifies the site. Formatting and unrelated named siblings leave the path unchanged. A forwarding unit preserves the producer and path. The compiler distinguishes named owners by their resolved keys and anonymous expressions by their structural positions. Inside a computed record label, inserting a text-keyed field leaves its site path unchanged; another computed label before it can change the path. A site declared in the sole field of a generic record keeps one identity across specializations, even when the field key is a rigid `Sym` parameter. Using two returned symbols as labels fails the duplicate-key check. [Site identity](core/symbols.md#identity-of-a-local-symbol)
+
+### Checking records with open symbol keys
+
+This generic record function is an ordinary value. `read` receives it before either function sees the concrete key. The final expression returns `7`:
+
+```sigmal
+&{ Sym; Nat; TextSym; } = .std.core.prelude;
+make = \ (K : Sym) -> &{ @{ K } : Nat; } = &{ @{ K } = 7; };
+read = \ (f : \ (J : Sym) -> &{ @{ J } : Nat; }) (K : Sym) -> Nat
+    = (f K).@{ K };
+read make (TextSym "answer")
+```
+
+The first profile admits one open key per record. It rejects a second field while that key remains open, because the caller could supply the second field’s key. The open key becomes a concrete symbol on specialization; the [version 7 proof form](checked-interfaces.md#replaying-an-open-record-key) preserves the binder when another unit imports the generic function.
 
 For an anonymous nominal type identity, a block result keeps its site when the block adds no dependency to the normalized owner. `T = &@{} {};`, `T = { &@{} {} };`, and `T = { u = 0; &@{} {} };` produce the same site path in separate revisions of one logical unit. Nested shadowed bindings remain distinct.
 

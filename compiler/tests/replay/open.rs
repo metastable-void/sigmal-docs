@@ -48,6 +48,42 @@ fn replay_nominal_construction_and_elimination_at_an_inferred_level() {
 }
 
 #[test]
+fn replay_one_open_symbol_key_in_a_generic_record() {
+    let ty = r"\ (K : Sym) -> &{ @{ K } : Nat; }";
+    let proof = check(&format!(r"{ty} = &{{ @{{ K }} = 7; }}"), ty);
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit("make", format!("{CORE} {ty}").as_bytes())
+        .unwrap();
+    compiler.add_evidence("make", proof).unwrap();
+    for (key, field) in [
+        (r#"TextSym "answer""#, "answer"),
+        ("NatSym 3", "@{ NatSym 3 }"),
+    ] {
+        let src = format!("{CORE} (.make ({key})).{field}");
+        assert_eq!(compiler.check(src.as_bytes()).unwrap().as_nat(), Some(7));
+    }
+}
+
+#[test]
+fn replay_open_key_uses_its_binder_beyond_the_first_slot() {
+    let ty = r"\ (x : Nat) (K : Sym) -> &{ @{ K } : Nat; }";
+    let proof = check(&format!(r"{ty} = &{{ @{{ K }} = x; }}"), ty);
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit("make", format!("{CORE} {ty}").as_bytes())
+        .unwrap();
+    compiler.add_evidence("make", proof).unwrap();
+    assert_eq!(
+        compiler
+            .check(format!(r#"{CORE} (.make 7 (TextSym "answer")).answer"#).as_bytes())
+            .unwrap()
+            .as_nat(),
+        Some(7)
+    );
+}
+
+#[test]
 fn replay_nominal_producers_and_consumers_specialize_to_the_same_type() {
     let make = r"\ (n : Nat) (A : $ { n }) (x : A) -> &@ Box { value : A; }";
     let get = r"Box = \ (n : Nat) (A : $ { n }) -> $ { n } = &@ Box { value : A; };

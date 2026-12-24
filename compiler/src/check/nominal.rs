@@ -25,13 +25,37 @@ impl Checker<'_> {
     }
 
     pub(super) fn key(&mut self, key: &Key, env: &mut Env, depth: usize) -> Result<Symbol> {
+        self.key_with_open(key, env, depth, false)
+    }
+
+    pub(super) fn key_with_open(
+        &mut self,
+        key: &Key,
+        env: &mut Env,
+        depth: usize,
+        open: bool,
+    ) -> Result<Symbol> {
         let symbol = if let Identity::Text(name) = &key.name {
             Symbol::Text(name.clone())
         } else {
             let value = self.identity(&key.name, env, depth)?;
-            self.resolved_symbol(env, value)?.ok_or_else(|| {
-                Diagnostic::new(key.span.clone(), "key must reduce to a concrete symbol")
-            })?
+            match self.resolved_symbol(env, value)? {
+                Some(symbol) => symbol,
+                // shortcut: one rigid symbol binder can name an open field; add computed open keys with conversion evidence.
+                None if open
+                    && matches!(&key.name, Identity::Computed(expr) if matches!(expr.kind, Form::Var(_)))
+                    && matches!(self.kernel.get(value), Node::Var)
+                    && env.known_binders().any(|item| item.value == value) =>
+                {
+                    Symbol::Open(value)
+                }
+                None => {
+                    return Err(Diagnostic::new(
+                        key.span.clone(),
+                        "key must reduce to a concrete symbol",
+                    ));
+                }
+            }
         };
         if key.resolved.get().is_none() {
             let _ = key.resolved.set(symbol.clone());

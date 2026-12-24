@@ -4,7 +4,7 @@ A record type binds a variable for each field. Looking up a field on a record su
 
 ## Terms and scope
 
-These three forms of the [core grammar](index.md#abstract-grammar) extend the [function fragment](kernel.md). The keys in these forms have normalized to concrete `Sym` values. The labels `A` and `default` below stand for those symbols. A [generic key justified by equality evidence](index.md#generic-projection-keys) can reach this form after branch refinement.
+These three forms of the [core grammar](index.md#abstract-grammar) extend the [function fragment](kernel.md). The closed fragment below uses keys normalized to concrete `Sym` values; `A` and `default` stand for those symbols. The first profile also admits one field keyed by a rigid `Sym` binder, with a projection at that same key. Substitution must rewrite the key alongside field types and values. A [generic key justified by equality evidence](index.md#generic-projection-keys) can instead reach a concrete key after branch refinement.
 
 ```text
 (RecT [(k₁, x₁, A₁), …, (kₙ, xₙ, Aₙ)])
@@ -293,7 +293,7 @@ Use an [entry with a stored key](../collections.md#searching-a-list-by-a-symbol-
 
 ### When a computed label reduces under a binder
 
-To use a computed expression as a concrete field key, first check it at `Sym`, then reduce it in its declaration context. Its normal form must identify the whole key, including the payload. For example, `NatSym n` identifies the constructor but still needs the value of `n` to select a particular numeric field. A generic expression can also reduce to a concrete key while its argument remains unknown. [Closed symbol values](symbols.md#other-symbol-constructors)
+To use a computed expression as a concrete field key, first check it at `Sym`, then reduce it in its declaration context. Its normal form must identify the whole key, including the payload. For example, `NatSym n` identifies the constructor but still needs the value of `n` to select a particular numeric field. A generic expression can also reduce to a concrete key while its argument remains unknown. A rigid `k : Sym` may instead name the sole field of a record. Its key stays symbolic until substitution, and the same `k` can project that field. A second field requires evidence that its key differs from `k`; the first profile does not infer that evidence. [Closed symbol values](symbols.md#other-symbol-constructors)
 
 The following unit assumes the standard symbol constructors, `Nat`, `Bool`, and the ordinary equality family `Eq`. Both result fields contain 11. [Source unit](../../examples/computed-record-key.sigmal)
 

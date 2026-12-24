@@ -25,6 +25,7 @@ impl Writer<'_> {
             Some(Symbol::Nat(n)) => ("NatSym", literal(0, magnitude(self.k, n)?)),
             Some(Symbol::Bytes(b)) => ("BytesSym", self.string(Literal::Bytes(b))?),
             Some(Symbol::Local(site)) => return Ok(Array(vec![Uint(13), self.site(site)?])),
+            Some(Symbol::Open(_)) => return Err(unavailable()),
         };
         Ok(Array(vec![Uint(5), self.profile_function(name), arg]))
     }

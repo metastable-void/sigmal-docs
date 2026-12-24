@@ -25,6 +25,7 @@ pub(crate) enum SitePart {
     Role(u8),
     Index(usize),
     Key(Rc<OnceCell<Symbol>>),
+    ComputedKey(Rc<OnceCell<Symbol>>, usize),
 }
 
 #[derive(Debug, Clone)]

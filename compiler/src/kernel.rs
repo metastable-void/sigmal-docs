@@ -147,6 +147,7 @@ pub enum Symbol {
     Nat(Nat),
     Bytes(Vec<u8>),
     Local(Id),
+    Open(Id),
 }
 
 impl core::fmt::Display for Symbol {
@@ -162,6 +163,7 @@ impl core::fmt::Display for Symbol {
                 f.write_str("\" }")
             }
             Self::Local(_) => f.write_str("(local symbol)"),
+            Self::Open(_) => f.write_str("(open symbol)"),
         }
     }
 }
@@ -469,7 +471,13 @@ impl Kernel {
             | Float32(_)
             | Float64(_)
             | Builtin(_) => {}
-            Next { prev: t, .. } | Sort(t) | Projection(t, _) | Constructor(t, _) => add(*t, None)?,
+            Next { prev: t, .. } | Sort(t) | Constructor(t, _) => add(*t, None)?,
+            Projection(t, key) => {
+                add(*t, None)?;
+                if let Symbol::Open(key) = key {
+                    add(*key, None)?;
+                }
+            }
             Lam { var: x, body: t } => add(*t, Some(*x))?,
             Max(l, r) | App(l, r) | Binary(_, l, r) => {
                 add(*l, None)?;
@@ -491,6 +499,16 @@ impl Kernel {
             Row(row) => {
                 let mut bound = BTreeSet::new();
                 for f in row {
+                    if let Symbol::Open(key) = f.name {
+                        self.spend(self.terms[key].free.len())?;
+                        slots.extend(
+                            self.terms[key]
+                                .free
+                                .iter()
+                                .copied()
+                                .filter(|s| !bound.contains(s)),
+                        );
+                    }
                     self.spend(self.terms[f.ty].free.len())?;
                     slots.extend(
                         self.terms[f.ty]
@@ -503,8 +521,11 @@ impl Kernel {
                 }
             }
             Record(fields) => {
-                for (_, v) in fields {
-                    add(*v, None)?
+                for (key, v) in fields {
+                    if let Symbol::Open(key) = key {
+                        add(*key, None)?;
+                    }
+                    add(*v, None)?;
                 }
             }
             Cases { subject, elim } => {
@@ -590,6 +611,18 @@ impl Kernel {
             return Err(Diagnostic::limit("term limit exceeded"));
         }
         let mut keys = BTreeSet::new();
+        let open_with_other_fields = match &node {
+            Node::Row(fields) if fields.len() > 1 => fields
+                .iter()
+                .any(|field| matches!(field.name, Symbol::Open(_))),
+            Node::Record(fields) if fields.len() > 1 => {
+                fields.iter().any(|(key, _)| matches!(key, Symbol::Open(_)))
+            }
+            _ => false,
+        };
+        if open_with_other_fields {
+            return Err(Diagnostic::new(0..0, "open key needs a single field"));
+        }
         let duplicate = match &node {
             Node::Row(fields) => fields.iter().any(|f| !keys.insert(&f.name)),
             Node::Record(fields) => fields.iter().any(|(key, _)| !keys.insert(key)),
@@ -1244,6 +1277,25 @@ impl Kernel {
         )
     }
 
+    fn rewrite_symbol(
+        &mut self,
+        symbol: &Symbol,
+        map: &BTreeMap<Id, Id>,
+        depth: usize,
+    ) -> Result<Symbol> {
+        let Symbol::Open(id) = symbol else {
+            return Ok(symbol.clone());
+        };
+        let value = self.rewrite(*id, map, depth + 1)?;
+        if let Some(symbol) = self.symbol(value)? {
+            return Ok(symbol);
+        }
+        if matches!(self.get(value), Node::Var) {
+            return Ok(Symbol::Open(value));
+        }
+        Err(Diagnostic::unsupported("computed open symbol key"))
+    }
+
     fn rebuild(
         &mut self,
         id: Id,
@@ -1314,17 +1366,25 @@ impl Kernel {
                         continue;
                     }
                     Node::Row(ref fields) => {
+                        let mut fields = fields.clone();
+                        for field in &mut fields {
+                            field.name = self.rewrite_symbol(&field.name, &map, level)?;
+                        }
                         if let Some(first) = fields.first() {
                             let next = first.ty;
-                            pending.push(Pending::Row(term, fields.clone(), 0, map.clone()));
+                            pending.push(Pending::Row(term, fields, 0, map.clone()));
                             term = next;
                             continue;
                         }
                         term
                     }
                     Node::Record(ref fields) => {
+                        let mut fields = fields.clone();
+                        for (key, _) in &mut fields {
+                            *key = self.rewrite_symbol(key, &map, level)?;
+                        }
                         if let Some(&(_, first)) = fields.first() {
-                            pending.push(Pending::Field(term, fields.clone(), 0));
+                            pending.push(Pending::Field(term, fields, 0));
                             term = first;
                             continue;
                         }
@@ -1404,7 +1464,8 @@ impl Kernel {
                         let Node::Projection(_, ref key) = *self.get(parent) else {
                             unreachable!()
                         };
-                        value = self.project(value, &key.clone())?;
+                        let key = self.rewrite_symbol(&key.clone(), &map, d)?;
+                        value = self.project(value, &key)?;
                         parent
                     }
                     Pending::Subject(parent, recursive) => {
@@ -1513,7 +1574,7 @@ impl Kernel {
                         value = if row
                             .iter()
                             .zip(original)
-                            .all(|(a, b)| a.ty == b.ty && a.var == b.var)
+                            .all(|(a, b)| a.name == b.name && a.ty == b.ty && a.var == b.var)
                         {
                             parent
                         } else {
@@ -1531,7 +1592,7 @@ impl Kernel {
                         let Node::Record(original) = self.get(parent) else {
                             unreachable!()
                         };
-                        value = if fields.iter().zip(original).all(|(a, b)| a.1 == b.1) {
+                        value = if fields.iter().zip(original).all(|(a, b)| a == b) {
                             parent
                         } else {
                             self.put(Node::Record(fields))?
@@ -2908,6 +2969,28 @@ mod tests {
             ty: NAT,
         };
         assert!(k.put(Node::Row(alloc::vec![f.clone(), f])).is_err());
+        assert!(
+            k.put(Node::Row(alloc::vec![
+                Field {
+                    name: Symbol::Open(var),
+                    var,
+                    ty: NAT,
+                },
+                Field {
+                    name: "a".into(),
+                    var,
+                    ty: NAT,
+                },
+            ]))
+            .is_err()
+        );
+        assert!(
+            k.put(Node::Record(alloc::vec![
+                (Symbol::Open(var), ZERO),
+                ("a".into(), UNIT),
+            ]))
+            .is_err()
+        );
         Ok(())
     }
 }

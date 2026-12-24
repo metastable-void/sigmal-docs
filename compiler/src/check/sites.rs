@@ -7,7 +7,7 @@ use crate::{
 };
 use alloc::vec::Vec;
 
-use SitePart::{Index, Key as Named, Role};
+use SitePart::{ComputedKey, Index, Key as Named, Role};
 
 pub(crate) fn assign(expr: &Expr) {
     walk(expr, &mut Vec::new());
@@ -140,13 +140,16 @@ fn arm(arm: &Arm, path: &mut Vec<SitePart>, index: usize) {
 fn fields(fields: &[(Key, Expr)], path: &mut Vec<SitePart>) {
     let mut computed = 0;
     for (key, value) in fields {
+        let owner = if matches!(key.name, Identity::Text(_)) {
+            Named(key.resolved.clone())
+        } else {
+            ComputedKey(key.resolved.clone(), computed)
+        };
         if !matches!(key.name, Identity::Text(_)) {
             key_expression(key, path, computed);
             computed += 1;
         }
-        within(path, [Role(b'f'), Named(key.resolved.clone())], |path| {
-            walk(value, path)
-        });
+        within(path, [Role(b'f'), owner], |path| walk(value, path));
     }
 }
 
@@ -292,6 +295,18 @@ impl Checker<'_> {
                         .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
                     self.encode_symbol(symbol, &mut out)?;
                 }
+                ComputedKey(key, index) => {
+                    let symbol = key
+                        .get()
+                        .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
+                    if matches!(symbol, Symbol::Open(_)) {
+                        out.push(1);
+                        out.extend_from_slice(&(*index as u64).to_be_bytes());
+                    } else {
+                        out.push(2);
+                        self.encode_symbol(symbol, &mut out)?;
+                    }
+                }
             }
         }
         Ok(out)
@@ -335,6 +350,9 @@ impl Checker<'_> {
                     }
                 }
                 bytes(out, path);
+            }
+            Symbol::Open(_) => {
+                return Err(Diagnostic::unsupported("open owner key has no stable path"));
             }
         }
         Ok(())

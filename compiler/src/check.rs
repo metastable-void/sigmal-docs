@@ -542,7 +542,7 @@ impl<'a> Checker<'a> {
                     return Ok(*item);
                 }
                 let obj = self.term(base, env, None, d)?;
-                let name = self.key(key, env, d)?;
+                let name = self.key_with_open(key, env, d, true)?;
                 let item = self.field(obj, &name).map_err(|err| err.at(&key.span))?;
                 if let Some(trace) = &env.usage {
                     trace.label(key, &name);
@@ -565,7 +565,7 @@ impl<'a> Checker<'a> {
                 let mut levels = Vec::new();
                 let mut seen = alloc::collections::BTreeSet::new();
                 for (key, a) in fields {
-                    let name = self.field_key(key, &mut scope, d, &mut seen)?;
+                    let name = self.field_key(key, &mut scope, d, &mut seen, fields.len() == 1)?;
                     let (ty, level) = self.type_of(a, &mut scope, d)?;
                     let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
                     bind_field(&mut scope, &name, Item { value: var, ty });
@@ -652,11 +652,12 @@ impl<'a> Checker<'a> {
         scope: &mut Env,
         depth: usize,
         seen: &mut alloc::collections::BTreeSet<Symbol>,
+        open: bool,
     ) -> Result<Symbol> {
         if seen.len() >= 256 {
             return Err(Diagnostic::limit("record field limit exceeded"));
         }
-        let name = self.key(key, scope, depth)?;
+        let name = self.key_with_open(key, scope, depth, open)?;
         if !seen.insert(name.clone()) {
             return Err(Diagnostic::new(key.span.clone(), "duplicate record key"));
         }
@@ -702,7 +703,7 @@ impl<'a> Checker<'a> {
             let mut scope = env.clone();
             let mut values = Vec::with_capacity(fields.len());
             for (key, expr) in fields {
-                let name = self.field_key(key, &mut scope, d, &mut seen)?;
+                let name = self.field_key(key, &mut scope, d, &mut seen, fields.len() == 1)?;
                 let item = self.term(expr, &mut scope, None, d)?;
                 bind_initializer(&mut scope, &name, item, expr);
                 values.push((name, item));
@@ -727,7 +728,7 @@ impl<'a> Checker<'a> {
             .iter()
             .rposition(|(key, _)| matches!(key.name, Identity::Computed(_)));
         for (i, (key, expr)) in fields.iter().enumerate() {
-            let name = self.field_key(key, &mut partial, d, &mut seen)?;
+            let name = self.field_key(key, &mut partial, d, &mut seen, fields.len() == 1)?;
             let Some(&field) = by_key.get(&name) else {
                 return Err(Diagnostic::new(
                     key.span.clone(),

@@ -256,12 +256,23 @@ fn site(sites: &[Id], slot: u64) -> Result<Id> {
         .ok_or_else(|| Diagnostic::unsupported("local symbols need a verified site table"))
 }
 
-fn key(t: &Term, sites: &[Id]) -> Result<Symbol> {
+fn key(t: &Term, sites: &[Id], locals: &[Option<Item>], k: &mut Kernel) -> Result<Symbol> {
     match list(t)? {
         [Uint(0), Text(s)] => Ok(Symbol::Text(s.clone())),
         [Uint(1), n] => Ok(Symbol::Nat(magnitude(n)?)),
         [Uint(2), Bytes(b)] => Ok(Symbol::Bytes(b.clone())),
         [Uint(3), Uint(i)] => Ok(Symbol::Local(site(sites, *i)?)),
+        [Uint(4), Uint(i)] => {
+            let item = usize::try_from(*i)
+                .ok()
+                .and_then(|i| locals.get(i))
+                .and_then(|item| *item)
+                .ok_or_else(invalid)?;
+            if !k.is_symbol_type(item.ty) || !matches!(k.get(item.value), Node::Var) {
+                return Err(invalid());
+            }
+            Ok(Symbol::Open(item.value))
+        }
         _ => Err(invalid()),
     }
 }
@@ -460,7 +471,7 @@ impl<'a, 'b> Replay<'a, 'b> {
         }
         let sig = k.products(&fields, ty)?;
         h.inspect(k, sig, prefix)?;
-        Ok((key(name, self.sites)?, sig))
+        Ok((key(name, self.sites, &self.locals, k)?, sig))
     }
 
     fn sort(&mut self, n: Id) -> Result<Item> {
@@ -593,7 +604,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             [Uint(8), ty, fields] => self.record(ty, list(fields)?, d),
             [Uint(9), record, name] => {
                 let item = self.term(record, d)?;
-                let name = key(name, self.sites)?;
+                let name = key(name, self.sites, &self.locals, self.checker.kernel)?;
                 let k = &mut *self.checker.kernel;
                 let Node::Row(row) = k.get(item.ty).clone() else {
                     return Err(Diagnostic::new(0..0, "projection requires a record"));
@@ -608,7 +619,8 @@ impl<'a, 'b> Replay<'a, 'b> {
                 let family = self.families.get(*n as usize).ok_or_else(invalid)?.value;
                 let k = &mut *self.checker.kernel;
                 let (head, hidden) = k.spine(family)?;
-                let index = k.family(head)?.index(&key(name, self.sites)?)?;
+                let name = key(name, self.sites, &self.locals, k)?;
+                let index = k.family(head)?.index(&name)?;
                 k.constructor(head, index, &hidden)
             }
             [Uint(12), args @ ..] => self.eliminate(args, d),
@@ -682,7 +694,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             let (ty, level) = self.ty(t, d)?;
             let var = self.bind(ty)?;
             fields.push(Field {
-                name: key(k, self.sites)?,
+                name: key(k, self.sites, &self.locals, self.checker.kernel)?,
                 var,
                 ty,
             });
@@ -707,7 +719,7 @@ impl<'a, 'b> Replay<'a, 'b> {
             let [k, t] = list(entry)? else {
                 return Err(invalid());
             };
-            by_key.insert(key(k, self.sites)?, t);
+            by_key.insert(key(k, self.sites, &self.locals, self.checker.kernel)?, t);
         }
         let mismatch = || Diagnostic::new(0..0, "record has the wrong field set");
         if by_key.len() != row.len() {
@@ -804,5 +816,42 @@ fn compact_payloads_convert_to_source_values() -> Result<()> {
             "{source}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn replay_open_key_requires_a_symbol_binder() -> Result<()> {
+    let mut kernel = Compiler::new().check(b"0")?.kernel;
+    let sym = kernel.key_profile()?.sym;
+    let nat_var = kernel.put(Node::Var)?;
+    let sym_var = kernel.put(Node::Var)?;
+    let locals = [
+        Some(Item {
+            value: nat_var,
+            ty: NAT,
+        }),
+        Some(Item {
+            value: sym_var,
+            ty: sym,
+        }),
+    ];
+    assert!(
+        key(
+            &Array(alloc::vec![Uint(4), Uint(0)]),
+            &[],
+            &locals,
+            &mut kernel
+        )
+        .is_err()
+    );
+    assert_eq!(
+        key(
+            &Array(alloc::vec![Uint(4), Uint(1)]),
+            &[],
+            &locals,
+            &mut kernel
+        )?,
+        Symbol::Open(sym_var)
+    );
     Ok(())
 }

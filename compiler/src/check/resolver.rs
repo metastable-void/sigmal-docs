@@ -108,6 +108,9 @@ impl Inputs<'_> {
             Symbol::Bytes(b) => Lookup::Bytes(b),
             Symbol::Nat(Nat::Small(n)) => Lookup::Nat(*n),
             Symbol::Nat(Nat::Large(n)) => Lookup::WideNat(n.bytes()),
+            Symbol::Open(_) => {
+                return Err(Diagnostic::new(0..0, "unit key must be concrete"));
+            }
             Symbol::Local(site) => {
                 let Some((origin, path)) = self.sites.get(site).cloned() else {
                     return Err(Diagnostic::unsupported("local symbol has no source site"));

@@ -313,9 +313,10 @@ impl Kernel {
                 let mut inner = map.clone();
                 let mut children = Vec::new();
                 for field in fields.clone() {
-                    let v = self.project(value, &field.name)?;
+                    let name = self.rewrite_symbol(&field.name, map, d)?;
+                    let v = self.project(value, &name)?;
                     if let Some(child) = self.field_children(binder, field.ty, v, &inner, d)? {
-                        children.push((field.name, child));
+                        children.push((name, child));
                     }
                     inner.insert(field.var, v);
                 }

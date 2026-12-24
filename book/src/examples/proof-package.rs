@@ -10,6 +10,10 @@ include!("cbor-items.rs");
 include!("word-operations.rs");
 include!("package-scope.rs");
 
+fn keyed(entries: &Item) -> Checked<Vec<(&Item, &[Item])>> {
+    scoped_keyed(entries, Scope { families: &[], visible: 0, definitions: 0, locals: 0, first_version: 1 }, false)
+}
+
 #[derive(Debug)]
 struct Package {
     profile: String,
@@ -913,7 +917,7 @@ mod tests {
             (zero.clone(), node(0, vec![Uint(0)]), "variable out of scope"),
             (node(1, vec![Uint(0)]), node(1, vec![Uint(1)]), "definition reference out of scope"),
             (zero.clone(), node(14, vec![Uint(0), text("Zero")]), "unknown term form"),
-            (Uint(1), Uint(7), "package header"),
+            (Uint(1), Uint(8), "package header"),
         ] {
             let error = patched(&from, &to).err().unwrap_or_else(|| panic!("{message} was accepted"));
             assert!(error.contains(message), "{message}: {error}");

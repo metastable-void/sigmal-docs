@@ -180,6 +180,15 @@ impl Writer<'_> {
                 Array(vec![Uint(2), Bytes(b)])
             }
             Symbol::Local(id) => Array(vec![Uint(3), self.site(id)?]),
+            Symbol::Open(id) => {
+                self.version = self.version.max(7);
+                let index = self
+                    .locals
+                    .iter()
+                    .position(|item| item.value == id)
+                    .ok_or_else(unavailable)?;
+                Array(vec![Uint(4), Uint(index as u64)])
+            }
         })
     }
 
