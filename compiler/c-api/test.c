@@ -916,6 +916,35 @@ static void test_c_records(int32_t operation) {
     else assert(length >= 4 && !memcmp(bytes, "\177ELF", 4));
 #endif
     sigmal_artifact_release(artifact);
+
+    artifact = NULL;
+    request.source = B("\\ (n : .machine.I8) (_ : &{ value : .machine.U64; }) -> .machine.I8 = n");
+    request.export_name = B("echo_signed");
+    request.arity = 2;
+    sigmal_c_field narrow_field[] = {{B("value"), SIGMAL_U64}};
+    sigmal_c_type narrow_types[] = {
+        {SIGMAL_C_SCALAR, SIGMAL_U8, NULL, 0},
+        {SIGMAL_C_RECORD, 0, narrow_field, 1},
+        {SIGMAL_C_SCALAR, SIGMAL_I8, NULL, 0}
+    };
+    assert(sigmal_build_c_records_into(&request, NULL, narrow_types, 3, output) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact);
+    narrow_types[0].scalar = SIGMAL_I8;
+    assert(sigmal_build_c_records_into(&request, NULL, narrow_types, 3, output) == SIGMAL_OK);
+    assert(artifact);
+    bytes = sigmal_artifact_view(artifact, &length);
+    assert(bytes && length);
+    if (operation == SIGMAL_IR) {
+        static const char signature[] = "define signext i8 @echo_signed(i8 signext %flat0, i64 %flat1)";
+        int found = 0;
+        for (size_t i = 0; i + sizeof signature - 1 <= length; ++i)
+            if (!memcmp(bytes + i, signature, sizeof signature - 1)) found = 1;
+        assert(found);
+    }
+#ifdef TEST_LLVM
+    else assert(length >= 4 && !memcmp(bytes, "\177ELF", 4));
+#endif
+    sigmal_artifact_release(artifact);
 }
 
 static void test_c_record_call(int32_t operation) {
