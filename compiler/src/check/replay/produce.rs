@@ -17,8 +17,9 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         mut kernel,
         result,
         limits,
+        snapshot,
     } = unit;
-    encode(&mut kernel, result, limits, format)
+    encode(&mut kernel, result, limits, format, snapshot)
 }
 
 pub(super) fn encode(
@@ -26,6 +27,7 @@ pub(super) fn encode(
     result: Item,
     limits: crate::Limits,
     format: Export,
+    snapshot: [u8; 32],
 ) -> Result<Vec<u8>> {
     let mut sites = Vec::new();
     let bytes = Writer {
@@ -64,7 +66,8 @@ pub(super) fn encode(
     if format == Export::Interface {
         let bytes = wire::serialize(&Array(vec![
             Text("sigmal-interface".into()),
-            Uint(1),
+            Uint(2),
+            Bytes(snapshot.to_vec()),
             Uint(sites.len() as u64),
             Bytes(bytes),
         ]));

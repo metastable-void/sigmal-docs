@@ -474,6 +474,8 @@ Keep an owner’s introductions as distinct binders during normalization. Substi
 
 Bound references also let a site occur in its own declaration without embedding its final identity. References to external opaque declarations retain their checked identities. Changing an unrelated sibling leaves the owner’s normalized definition and site intact. Diagnostic spans, formatter whitespace, comments, a counter across the unit, and raw source revision hashes contribute nothing to a brand. Build and proof replay still check the actual dependency snapshot. A brand alone supplies no ownership grant.
 
+The reference compiler's [saved-interface cache](../checked-interfaces.md#checking-a-saved-interface-against-source) currently hashes exact source inputs. Reformatting can therefore invalidate a saved interface while leaving these nominal identities unchanged. Rechecking the source obtains the same brands under the same logical unit and owner declarations.
+
 | Operation | Result |
 | --- | --- |
 | Call a function twice when its body returns the symbol of one local declaration | Both calls return the same key. Inlining or specializing the function preserves that site. |

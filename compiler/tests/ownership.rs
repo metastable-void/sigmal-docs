@@ -528,10 +528,21 @@ fn replay_rechecks_the_current_source_without_granting_authority_to_bytes() {
     let producer = || Compiler::new().check(source.as_bytes()).unwrap();
     let saved = producer().into_interface().unwrap();
     for (name, ok) in [("transfer", true), ("share", false)] {
-        let mut c = Compiler::new();
-        c.add_unit("p", source.replace("transfer", name).as_bytes())
+        let current_source = source.replace("transfer", name);
+        let current = Compiler::new()
+            .check(current_source.as_bytes())
+            .unwrap()
+            .into_interface()
             .unwrap();
-        c.add_interface("p", saved.as_slice()).unwrap();
+        if !ok {
+            let mut stale = Compiler::new();
+            stale.add_unit("p", current_source.as_bytes()).unwrap();
+            stale.add_interface("p", saved.as_slice()).unwrap();
+            assert_eq!(stale.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+        }
+        let mut c = Compiler::new();
+        c.add_unit("p", current_source.as_bytes()).unwrap();
+        c.add_interface("p", current).unwrap();
         c.check(b".p").unwrap();
         let result = c.check(wrapper);
         if ok {

@@ -12,13 +12,16 @@ fn export(source: &[u8]) -> Vec<u8> {
         .unwrap()
 }
 
+fn judgment(interface: &[u8]) -> Item {
+    edit(&mut decode(interface).unwrap(), &[4]).clone()
+}
+
 #[test]
 fn pinned_producer_shares_one_introduction_and_keeps_its_twins_apart() {
     let saved = export(SITES);
-    assert_eq!(
-        saved,
-        export(&[b":: reformatted\n ".as_slice(), SITES].concat())
-    );
+    let reformatted = export(&[b":: reformatted\n ".as_slice(), SITES].concat());
+    assert_ne!(saved, reformatted);
+    assert_eq!(judgment(&saved), judgment(&reformatted));
     let mut c = Compiler::new();
     for id in ["src", "copy"] {
         c.add_unit(id, SITES).unwrap();
@@ -63,12 +66,17 @@ fn independent_public_fields_keep_their_sites_when_reordered() {
     let original = b"&{ left = &@{} {}; right = &@{} {}; }";
     let reordered = b"&{ right = &@{} {}; left = &@{} {}; }";
     let saved = export(original);
-    assert_eq!(saved, export(reordered));
-    assert_ne!(saved, export(b"&{ left = &@{} {}; right = left; }"));
+    let fresh = export(reordered);
+    assert_ne!(saved, fresh);
+    assert_eq!(judgment(&saved), judgment(&fresh));
+    assert_ne!(
+        judgment(&saved),
+        judgment(&export(b"&{ left = &@{} {}; right = left; }"))
+    );
 
     let mut compiler = Compiler::new();
     compiler.add_unit("p", reordered).unwrap();
-    compiler.add_interface("p", saved).unwrap();
+    compiler.add_interface("p", fresh).unwrap();
     compiler.check(b".p").unwrap();
     compiler
         .check(b"x : .p.left = &{}; y : .p.left = x; y")
@@ -83,7 +91,10 @@ fn independent_public_fields_keep_their_sites_when_reordered() {
 
     let nested = b"&{ group = &{ left = &@{} {}; right = &@{} {}; }; }";
     let nested_reordered = b"&{ group = &{ right = &@{} {}; left = &@{} {}; }; }";
-    assert_eq!(export(nested), export(nested_reordered));
+    assert_eq!(
+        judgment(&export(nested)),
+        judgment(&export(nested_reordered))
+    );
 
     let reads_sibling = b"z = 9; &{ z = 7; a = z; }";
     let reads_outer = b"z = 9; &{ a = z; z = 7; }";
@@ -112,7 +123,7 @@ fn local_key_and_symbol_share_a_slot_and_the_resolver_budget() {
     let src = br"k = @{}; &{ key = k; @{ k } = 42; }";
     let saved = export(src);
     let mut c = Compiler::new();
-    assert_eq!(*edit(&mut decode(&saved).unwrap(), &[2]), Uint(1));
+    assert_eq!(*edit(&mut decode(&saved).unwrap(), &[3]), Uint(1));
     let limit = 2 * "row".len() + src.len() + saved.len();
     c.add_interface("row", saved).unwrap();
     for budget in [limit, limit - 1] {
@@ -153,8 +164,8 @@ fn loading_a_dependency_first_cannot_renumber_constructors_or_arms() {
     for first in ["_ = .a;", "_ = .b; _ = .c;", "_ = .c; _ = .b;"] {
         let unit = format!("{first} .p");
         assert_eq!(
-            c.check(unit.as_bytes()).unwrap().into_interface().unwrap(),
-            saved
+            judgment(&c.check(unit.as_bytes()).unwrap().into_interface().unwrap()),
+            judgment(&saved)
         );
         let client = format!("{first} .p.read (.p.x)");
         assert_eq!(c.check(client.as_bytes()).unwrap().as_nat(), Some(7));
@@ -194,8 +205,8 @@ fn the_interface_records_sharing_but_the_source_supplies_the_sites() {
     let mut c = Compiler::new();
     c.add_unit("q", one).unwrap();
     let forwarded = c.check(b".q").unwrap().into_interface().unwrap();
-    assert_eq!(forwarded, export(one));
-    assert_ne!(forwarded, export(two));
+    assert_eq!(judgment(&forwarded), judgment(&export(one)));
+    assert_ne!(judgment(&forwarded), judgment(&export(two)));
     for (source, other) in [
         (one.as_slice(), two.as_slice()),
         (two.as_slice(), one.as_slice()),
@@ -226,8 +237,8 @@ fn interfaces_cannot_substitute_for_proofs_or_choose_a_site() {
     let src = b"a = @{}; b = @{}; &{ x = a; y = b; }";
     let saved = export(src);
     let mut envelope = decode(&saved).unwrap();
-    assert_eq!(*edit(&mut envelope, &[2]), Uint(2));
-    let Bytes(proof) = edit(&mut envelope, &[3]) else {
+    assert_eq!(*edit(&mut envelope, &[3]), Uint(2));
+    let Bytes(proof) = edit(&mut envelope, &[4]) else {
         panic!()
     };
     let mut c = Compiler::new();
@@ -253,19 +264,24 @@ fn interfaces_cannot_substitute_for_proofs_or_choose_a_site() {
 }
 
 #[test]
-fn unrelated_sibling_keeps_a_saved_private_site_interface() {
+fn unrelated_sibling_requires_a_new_saved_interface() {
     let original = b"a = @{}; b = @{}; &{ x = a; y = b; }";
     let sibling = b"a = @{}; b = @{}; n = 0; &{ x = a; y = b; }";
     let saved = export(original);
-    assert_eq!(saved, export(sibling));
+    let fresh = export(sibling);
+    assert_ne!(saved, fresh);
+    assert_eq!(judgment(&saved), judgment(&fresh));
     let mut compiler = Compiler::new();
     compiler.add_unit("p", sibling).unwrap();
     compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", fresh).unwrap();
     compiler.check(b".p").unwrap();
 }
 
 #[test]
-#[ignore = "interface v1 does not bind private slots to source owners"]
 fn saved_interface_rejects_a_change_to_private_site_owners() {
     let original = b"a = @{}; b = @{}; &{ x = a; y = b; }";
     let swapped = b"a = @{}; b = @{}; &{ x = b; y = a; }";
@@ -279,4 +295,108 @@ fn saved_interface_rejects_a_change_to_private_site_owners() {
         ),
         Ok(_) => panic!("the changed source was accepted with the old interface"),
     }
+}
+
+#[test]
+fn saved_interface_checks_a_reexported_sites_source() {
+    let original = b"a = @{}; b = @{}; &{ x = a; y = b; }";
+    let swapped = b"a = @{}; b = @{}; &{ x = b; y = a; }";
+    let root = b".middle";
+    let mut before = Compiler::new();
+    before.add_unit("d", original).unwrap();
+    before.add_unit("middle", b".d.x").unwrap();
+    let saved = before.check(root).unwrap().into_interface().unwrap();
+
+    let mut after = Compiler::new();
+    after.add_unit("d", swapped).unwrap();
+    after.add_unit("middle", b".d.x").unwrap();
+    assert_eq!(
+        judgment(&saved),
+        judgment(&after.check(root).unwrap().into_interface().unwrap())
+    );
+    after.add_unit("p", root).unwrap();
+    after.add_interface("p", saved).unwrap();
+    assert_eq!(after.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn saved_interface_checks_the_resolved_dependency_id() {
+    let dependency = b"k = @{}; k";
+    let root = b".d";
+    let saved = Compiler::new()
+        .check_with(root, None, |query, offer| match query {
+            Lookup::Text("d") => offer(b"first"),
+            Lookup::Read("first") => offer(dependency),
+            _ => panic!("{query:?}"),
+        })
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let fresh = Compiler::new()
+        .check_with(root, None, |query, offer| match query {
+            Lookup::Text("d") => offer(b"second"),
+            Lookup::Read("second") => offer(dependency),
+            _ => panic!("{query:?}"),
+        })
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    assert_eq!(judgment(&saved), judgment(&fresh));
+    assert_ne!(saved, fresh);
+
+    let mut compiler = Compiler::new();
+    compiler.add_interface("p", saved).unwrap();
+    let error = compiler
+        .check_with(b".p", None, |query, offer| match query {
+            Lookup::Text("p") => offer(b"p"),
+            Lookup::Read("p") => offer(root),
+            Lookup::Text("d") => offer(b"second"),
+            Lookup::Read("second") => offer(dependency),
+            _ => panic!("{query:?}"),
+        })
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(error.unit.as_deref(), Some("p (interface)"));
+}
+
+#[test]
+fn saved_interface_checks_attached_claim_evidence() {
+    let root = b"_ = .d; 0";
+    let proof = |n: &[u8]| {
+        Compiler::new()
+            .check(n)
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    };
+    let mut before = Compiler::new();
+    before.add_unit("d", b".std.core.Nat").unwrap();
+    before.add_evidence("d", proof(b"0")).unwrap();
+    let saved = before.check(root).unwrap().into_interface().unwrap();
+
+    let mut after = Compiler::new();
+    after.add_unit("d", b".std.core.Nat").unwrap();
+    after.add_evidence("d", proof(b"1")).unwrap();
+    assert_eq!(
+        judgment(&saved),
+        judgment(&after.check(root).unwrap().into_interface().unwrap())
+    );
+    after.add_unit("p", root).unwrap();
+    after.add_interface("p", saved).unwrap();
+    assert_eq!(after.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn old_interface_envelopes_do_not_verify() {
+    let source = b"k = @{}; k";
+    let mut envelope = decode(&export(source)).unwrap();
+    let Array(ref mut fields) = envelope else {
+        panic!()
+    };
+    fields[1] = Uint(1);
+    fields.remove(2);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", source).unwrap();
+    compiler.add_interface("p", bytes(&envelope)).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
 }

@@ -1257,9 +1257,15 @@ fn replay_uses_the_current_retained_extent_for_the_same_pure_function() {
         "Option.Some Extent (Extent.Bytes 3 4)",
         "Option.None Extent",
     );
-    for (source, valid) in [(KEEP, true), (wider.as_str(), false)] {
+    let fresh = compiler(WINDOWS)
+        .check(wider.as_bytes())
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    assert_ne!(saved, fresh);
+    for (source, interface, valid) in [(KEEP, &saved, true), (wider.as_str(), &fresh, false)] {
         let mut c = with_keep(source);
-        c.add_interface("keep", saved.as_slice()).unwrap();
+        c.add_interface("keep", interface.as_slice()).unwrap();
         c.check(b".keep").unwrap();
         let result = c.check(MARKER.as_bytes());
         if valid {

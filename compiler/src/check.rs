@@ -152,12 +152,23 @@ pub(crate) fn check(
         result =
             checker.verify_package(result, source.len(), replay::Role::Request(entry_id), bytes)?;
     }
+    let mut snapshot = checker
+        .inputs
+        .root_snapshot
+        .expect("checked entry has a snapshot");
+    if let Some(bytes) = proof {
+        let mut transcript = b"sigmal-interface-request-v1".to_vec();
+        transcript.extend_from_slice(&snapshot);
+        transcript.extend_from_slice(&replay::digest(bytes));
+        snapshot = replay::digest(&transcript);
+    }
     let mut limits = compiler.limits;
     limits.resolver_bytes = checker.inputs.remaining;
     Ok(Checked {
         kernel,
         result,
         limits,
+        snapshot,
     })
 }
 

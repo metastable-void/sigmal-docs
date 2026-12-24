@@ -16,8 +16,53 @@ pub(super) struct Inputs<'a> {
     path: Vec<Rc<str>>,
     named_entry: bool,
     selected: BTreeMap<Symbol, Rc<str>>,
-    completed: BTreeMap<Rc<str>, Item>,
+    completed: BTreeMap<Rc<str>, (Item, [u8; 32])>,
+    snapshots: Vec<Snapshot>,
+    pub(super) root_snapshot: Option<[u8; 32]>,
     pub(super) remaining: usize,
+}
+
+// DECISION(2026-12-24): Pin v2 interfaces to exact checked inputs. Why: slot-only bytes can accept changed site owners. Rejected: owner descriptors (the checker does not track them yet).
+// shortcut: harmless edits invalidate the cache, add checked owner descriptors when cross-revision reuse is needed.
+struct Snapshot {
+    digest: [u8; 32],
+}
+
+impl Snapshot {
+    fn source(source: &[u8]) -> Self {
+        let mut transcript = b"sigmal-interface-inputs-v2-source".to_vec();
+        transcript.extend_from_slice(&replay::digest(source));
+        Self {
+            digest: replay::digest(&transcript),
+        }
+    }
+
+    fn portable(package: &[u8]) -> [u8; 32] {
+        let mut transcript = b"sigmal-interface-inputs-v2-portable".to_vec();
+        transcript.extend_from_slice(&replay::digest(package));
+        replay::digest(&transcript)
+    }
+
+    fn dependency(&mut self, id: &str, digest: [u8; 32]) {
+        let mut event = self.digest.to_vec();
+        event.push(b'D');
+        event.extend_from_slice(&(id.len() as u64).to_be_bytes());
+        event.extend_from_slice(id.as_bytes());
+        event.extend_from_slice(&digest);
+        self.digest = replay::digest(&event);
+    }
+
+    fn evidence(&mut self, bytes: &[u8]) {
+        let mut event = [0; 65];
+        event[..32].copy_from_slice(&self.digest);
+        event[32] = b'E';
+        event[33..].copy_from_slice(&replay::digest(bytes));
+        self.digest = replay::digest(&event);
+    }
+
+    fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
 }
 
 fn missing(key: &Symbol) -> Diagnostic {
@@ -35,6 +80,25 @@ fn failed(message: impl Into<String>) -> Diagnostic {
 }
 
 impl Inputs<'_> {
+    fn begin(&mut self, source: &[u8]) {
+        self.snapshots.push(Snapshot::source(source));
+    }
+
+    pub(super) fn current_snapshot(&self) -> [u8; 32] {
+        self.snapshots.last().expect("checking a unit").digest()
+    }
+
+    fn finish(&mut self) -> [u8; 32] {
+        self.snapshots.pop().expect("checking a unit").digest()
+    }
+
+    fn record_dependency(&mut self, id: &str, digest: [u8; 32]) {
+        self.snapshots
+            .last_mut()
+            .expect("checking an importing unit")
+            .dependency(id, digest);
+    }
+
     fn select(&mut self, key: &Symbol) -> Result<Rc<str>> {
         if let Some(id) = self.selected.get(key) {
             return Ok(id.clone());
@@ -141,25 +205,47 @@ impl Checker<'_> {
         self.inputs.remaining = self.compiler.limits.resolver_bytes;
         self.inputs.named_entry = entry_id.is_some();
         match entry_id {
-            None => self.unit(source.into(), Origin::Entry, 0),
+            None => {
+                self.inputs.begin(source);
+                let result = self.unit(source.into(), Origin::Entry, 0);
+                self.inputs.root_snapshot = Some(self.inputs.finish());
+                result
+            }
             Some(id) if id.is_empty() || id.len() > MAX_ID_BYTES => {
                 Err(Diagnostic::unsupported("invalid entry unit ID"))
             }
             Some(id) if self.compiler.evidence.contains_key(id) => Err(Diagnostic::unsupported(
                 "the entry cannot supply unit evidence",
             )),
-            Some(id) => self.named_unit(id.into(), source.into(), 0),
+            Some(id) => {
+                let (item, snapshot) = self.named_unit(id.into(), source.into(), 0)?;
+                self.inputs.root_snapshot = Some(snapshot);
+                Ok(item)
+            }
         }
     }
 
-    fn named_unit(&mut self, id: Rc<str>, source: Cow<'_, [u8]>, depth: usize) -> Result<Item> {
+    fn named_unit(
+        &mut self,
+        id: Rc<str>,
+        source: Cow<'_, [u8]>,
+        depth: usize,
+    ) -> Result<(Item, [u8; 32])> {
         self.inputs.path.push(id.clone());
         let len = source.len();
+        self.inputs.begin(&source);
         let result = self
             .unit(source, Origin::Unit(id.clone()), depth)
             .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
                 None => Ok(item),
                 Some(evidence) => {
+                    if evidence.kind == EvidenceKind::Claim {
+                        self.inputs
+                            .snapshots
+                            .last_mut()
+                            .expect("checking a unit")
+                            .evidence(&evidence.bytes);
+                    }
                     let role = if evidence.kind == EvidenceKind::Interface {
                         replay::Role::Interface(&id)
                     } else {
@@ -169,7 +255,8 @@ impl Checker<'_> {
                 }
             });
         self.inputs.path.pop();
-        result.map_err(|mut e| {
+        let snapshot = self.inputs.finish();
+        result.map(|item| (item, snapshot)).map_err(|mut e| {
             if e.unit.is_none() {
                 e.unit = Some(id.as_ref().into());
             }
@@ -200,7 +287,8 @@ impl Checker<'_> {
             }
             None => self.inputs.select(key)?,
         };
-        if let Some(&item) = self.inputs.completed.get(&id) {
+        if let Some(&(item, snapshot)) = self.inputs.completed.get(&id) {
+            self.inputs.record_dependency(&id, snapshot);
             return Ok(item);
         }
         let path = &self.inputs.path;
@@ -220,7 +308,7 @@ impl Checker<'_> {
         if path.len() >= 16 + usize::from(self.inputs.named_entry) {
             return Err(Diagnostic::limit("unit nesting limit exceeded"));
         }
-        let item = if let Some(package) = self
+        let (item, snapshot) = if let Some(package) = self
             .compiler
             .evidence
             .get(id.as_ref())
@@ -229,7 +317,7 @@ impl Checker<'_> {
             self.inputs.path.push(id.clone());
             let result = self.portable_package(&id, &package.bytes);
             self.inputs.path.pop();
-            result?
+            (result?, Snapshot::portable(&package.bytes))
         } else {
             let source = match table {
                 Some((_, bytes)) => Cow::Borrowed(bytes.as_slice()),
@@ -241,7 +329,8 @@ impl Checker<'_> {
             };
             self.named_unit(id.clone(), source, depth)?
         };
-        self.inputs.completed.insert(id, item);
+        self.inputs.completed.insert(id.clone(), (item, snapshot));
+        self.inputs.record_dependency(&id, snapshot);
         Ok(item)
     }
 }

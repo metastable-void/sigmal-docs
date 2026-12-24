@@ -396,8 +396,8 @@ impl Compiler {
     }
 
     /// Require a source unit to reproduce a saved [Checked::into_interface] encoding.
-    /// Pin the original source: this format cannot verify changed private site origins.
-    /// The resolver must supply the original producer source, including dependencies.
+    /// Version 2 pins the exact source and resolved dependency graph.
+    /// An edit, even one that preserves nominal identities, needs a new interface.
     /// Check on first use of the resolved ID. The source supplies all local identities.
     pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
         self.attach(id, bytes.into(), EvidenceKind::Interface)
@@ -1344,6 +1344,7 @@ pub struct Checked {
     kernel: Kernel,
     result: Item,
     limits: Limits,
+    snapshot: [u8; 32],
 }
 
 impl Checked {
@@ -1365,9 +1366,9 @@ impl Checked {
         check::replay::produce(self, check::replay::Export::Library)
     }
 
-    /// Save this judgment up to renaming of local sites. Equal bytes can
-    /// describe distinct producers or changed private site origins. Pin the
-    /// producer source and resolver answers when reusing an interface.
+    /// Save this judgment up to renaming of local sites, with a digest of the
+    /// checked source and resolved dependency graph. Equal bytes can describe
+    /// distinct root producers; verification binds the sites to each producer.
     /// [Compiler::add_interface] checks it against independently supplied source.
     /// A standalone proof cannot establish the meaning of a private site number.
     pub fn into_interface(self) -> Result<Vec<u8>> {

@@ -260,9 +260,15 @@ fn rechecking_an_interface_uses_its_current_contract() {
         .into_interface()
         .unwrap();
     let broader = LOOKUP.replace("(retain 0)", BOTH);
-    for (source, ok) in [(LOOKUP, true), (broader.as_str(), false)] {
+    let fresh = compiler(&broader)
+        .check(broader.as_bytes())
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    assert_ne!(package, fresh);
+    for (source, interface, ok) in [(LOOKUP, &package, true), (broader.as_str(), &fresh, false)] {
         let mut c = compiler(source);
-        c.add_interface("lookup", package.as_slice()).unwrap();
+        c.add_interface("lookup", interface.as_slice()).unwrap();
         c.check(b".lookup").unwrap();
         let result = c.check(OTHER.as_bytes());
         if ok {
