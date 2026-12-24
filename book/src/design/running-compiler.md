@@ -2384,6 +2384,25 @@ let entry = Export::new("bump", 2).with_c_abi(
 let object = entry.object(&unit)?;
 ```
 
+The C embedding may choose a different field order. Give `sigmal_build_c_records_into` one descriptor per argument and one for the result; the returned artifact stays in memory until the caller chooses to save or link it. This example uses `struct Sample { uint64_t count; double value; }`.
+
+```c
+sigmal_c_field fields[] = {
+    {B("count"), SIGMAL_U64}, {B("value"), SIGMAL_FLOAT64}
+};
+sigmal_c_type types[] = {
+    {SIGMAL_C_RECORD, 0, fields, 2},
+    {SIGMAL_C_SCALAR, SIGMAL_FLOAT64, NULL, 0},
+    {SIGMAL_C_RECORD, 0, fields, 2}
+};
+request.operation = SIGMAL_OBJECT;
+request.target = SIGMAL_X86_64;
+request.arity = 2;
+sigmal_status status = sigmal_build_c_records_into(&request, NULL, types, 3, delivery);
+```
+
+Here `B` constructs a `sigmal_bytes` view of a string literal, as in the [C test](../../../compiler/c-api/test.c). The C descriptor accepts the same three full-width scalar field types as the Rust API. The [C embedding caller](../examples/c-api-record-caller.c) links the object returned by this call and checks its result.
+
 `object` returns ELF object bytes in memory. The embedding can pass them to the [in-memory linker](#linking-a-separately-compiled-function) or store them through its own provider. The [C caller](../examples/source-record-caller.c) checks this return, a three-field result, two-register results, and a call in which a two-field argument moves wholly to the stack so a following scalar still gets the last integer register. The Rust test links and runs that caller on x86-64 Linux. The C ABI rule is [specified separately](ffi-layout.md#passing-records-by-value-on-x86-64-system-v).
 
 ### Passing a Boolean or checking a word

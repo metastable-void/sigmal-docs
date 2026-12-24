@@ -10,7 +10,7 @@ use resolver::Resolver;
 
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
-use sigmal::{Artifact, Operation, Scalar};
+use sigmal::{Artifact, CAbiType, Operation, Scalar};
 #[cfg(not(any(target_os = "none", target_os = "uefi")))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -69,6 +69,25 @@ pub struct BoundFieldExport {
     binding_count: usize,
 }
 
+#[repr(C)]
+pub struct CField {
+    key: Bytes,
+    scalar: u8,
+}
+
+#[repr(C)]
+pub struct CType {
+    kind: i32,
+    scalar: u8,
+    fields: *const CField,
+    field_count: usize,
+}
+
+enum CValue<'a> {
+    Scalar(Scalar),
+    Record(Vec<(&'a str, Scalar)>),
+}
+
 enum Bindings {
     BoundExports(*const BoundFieldExport),
     Typed(Bytes, *const TypedBinding),
@@ -76,6 +95,7 @@ enum Bindings {
     Words(*const WordImport),
     Operations(*const Binding),
     Scalars(*const u8),
+    CRecords(*const CType),
 }
 
 #[repr(C)]
@@ -166,6 +186,26 @@ fn scalar(tag: u8) -> Result<Scalar, Failure> {
         11 => Ok(Scalar::Unit),
         _ => Err(invalid("unknown scalar type")),
     }
+}
+
+unsafe fn c_types<'a>(types: *const CType, count: usize) -> Result<Vec<CValue<'a>>, Failure> {
+    let mut values = Vec::new();
+    for ty in unsafe { table(types, count)? } {
+        match ty.kind {
+            1 if ty.fields.is_null() && ty.field_count == 0 => {
+                values.push(CValue::Scalar(scalar(ty.scalar)?));
+            }
+            2 if ty.scalar == 0 && (1..=64).contains(&ty.field_count) => {
+                let mut fields = Vec::new();
+                for field in unsafe { table(ty.fields, ty.field_count)? } {
+                    fields.push((unsafe { text(field.key)? }, scalar(field.scalar)?));
+                }
+                values.push(CValue::Record(fields));
+            }
+            _ => return Err(invalid("invalid C ABI type descriptor")),
+        }
+    }
+    Ok(values)
 }
 
 unsafe fn signature_tags<'a>(signature: Bytes) -> Result<&'a [u8], Failure> {
@@ -539,6 +579,7 @@ unsafe fn run(
         return Err(invalid("checking takes no import binding"));
     }
     let ir_target = matches!(target, 0 | 1 | 6 | 7);
+    let c_abi_target = target == 1;
     let target = match target {
         0 => sigmal::Target::Wasm32,
         6 | 7 => sigmal::Target::WindowsX86_64,
@@ -570,6 +611,7 @@ unsafe fn run(
         }
     };
     let mut record = None;
+    let mut c_signature = None;
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut saved_exports = Vec::new();
     let mut binding = sigmal::Export::new("", arity);
@@ -630,6 +672,18 @@ unsafe fn run(
                     signature_tags(Bytes { ptr, len: n })?
                 })?)
             }
+            Some((Bindings::CRecords(ptr), n)) => {
+                if !c_abi_target || !matches!(operation, 1 | 2) {
+                    return Err(invalid(
+                        "C record exports require x86-64 System V IR or object",
+                    ));
+                }
+                if arity > 64 || n != arity + 1 {
+                    return Err(invalid("expected one C ABI type per argument and a result"));
+                }
+                c_signature = Some(unsafe { c_types(ptr, n)? });
+                None
+            }
             Some((Bindings::Words(ptr), n)) => {
                 let mut operations = Vec::new();
                 for entry in unsafe { table(ptr, n)? } {
@@ -657,6 +711,22 @@ unsafe fn run(
                 Some(binding.with_operations(&operations).map_err(diag)?)
             }
         }
+    } else {
+        None
+    };
+    let c_entry = if let Some(ref types) = c_signature {
+        let values: Vec<_> = types
+            .iter()
+            .map(|ty| match ty {
+                CValue::Scalar(scalar) => CAbiType::Scalar(*scalar),
+                CValue::Record(fields) => CAbiType::Record(fields),
+            })
+            .collect();
+        Some(
+            binding
+                .with_c_abi(&values[..arity], values[arity])
+                .map_err(diag)?,
+        )
     } else {
         None
     };
@@ -814,6 +884,18 @@ unsafe fn run(
             #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
             3 => unsafe { link.link_record_with(&record, &checked, target, &inputs) }.map_err(diag),
             _ => Err(invalid("invalid record export request")),
+        };
+    }
+    if let Some(entry) = c_entry {
+        return match operation {
+            1 => entry
+                .llvm_ir(&checked)
+                .map(String::into_bytes)
+                .map(Artifact::from)
+                .map_err(diag),
+            #[cfg(feature = "llvm-x86")]
+            2 => entry.object(&checked).map(Artifact::from).map_err(diag),
+            _ => Err(invalid("invalid C record export request")),
         };
     }
     let Some(entry) = entry else {

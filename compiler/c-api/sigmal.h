@@ -330,6 +330,29 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
                                        sigmal_bytes signature,
                                        sigmal_delivery delivery);
 
+/* A pure x86-64 System V entry with flat C records. Supply arity + 1 types
+   in argument order followed by the result. A scalar type has a U64, I64 or
+   FLOAT64 tag, null fields and zero field_count; UNIT is also valid as the
+   result. A record type has scalar zero and 1 to 64
+   fields in C declaration order. Each field key must match exactly one Sigmal
+   field; only U64, I64 and FLOAT64 are supported. No nested or padded fields.
+   Use IR or OBJECT and SIGMAL_X86_64 only; link
+   returned object bytes with LINK_OBJECTS or another compatible linker.
+   Keep all tables and keys readable and unchanged until return. Resolver and
+   delivery follow sigmal_build_into. */
+enum { SIGMAL_C_SCALAR = 1, SIGMAL_C_RECORD = 2 };
+typedef struct { sigmal_bytes key; uint8_t scalar; } sigmal_c_field;
+typedef struct {
+    int32_t kind;
+    uint8_t scalar;
+    const sigmal_c_field *fields;
+    size_t field_count;
+} sigmal_c_type;
+sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
+                                          const sigmal_resolver *resolver,
+                                          const sigmal_c_type *types, size_t count,
+                                          sigmal_delivery delivery);
+
 /* Bind the exact nonempty operation record of a continuation-based entry.
    Use the entry signature, arity, resolver and delivery rules of
    sigmal_build_scalars_into. Each SIGMAL_CALL or SIGMAL_CALLBACK field

@@ -198,6 +198,23 @@ pub unsafe extern "C" fn sigmal_build_scalars_into(
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
+/// Build a pure entry with flat C records on x86-64 System V.
+///
+/// # Safety
+/// Follow the requirements of [`sigmal_build_into`]. Keep the type table,
+/// nested field tables, and field keys readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_c_records_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    types: *const super::CType,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::CRecords(types), count));
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
+}
+
 type ReadObject =
     unsafe extern "C" fn(*mut c_void, Bytes, super::resolver::Offer, *mut c_void) -> i32;
 

@@ -30,6 +30,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-check.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 work=$(cd "$work" && pwd)
+repo=$(pwd)
 fixture=book/src/examples/closed-identity.sigmal
 sed 's/) Unary\.Zero =$/) (Unary.Next Unary.Zero) =/' "$fixture" > "$work/invalid.sigmal"
 grep -Fqx 'proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =' "$work/invalid.sigmal"
@@ -43,6 +44,7 @@ write_fixture() {
     write_fixture twice_claim book/src/examples/twice-claim.sigmal
     write_fixture twice_client book/src/examples/twice-client.sigmal
     write_fixture access_source book/src/examples/byte-access.sigmal
+    write_fixture c_abi_bump_source book/src/examples/c-abi-bump.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
     write_fixture invalid_identity_source "$work/invalid.sigmal"
@@ -104,6 +106,7 @@ check_c() {
     if [ "$coff_test" = yes ]; then set -- -DTEST_COFF "$@"; fi
     "$cc" -std=c11 -Wall -Wextra -Werror -I"$work" compiler/c-api/test.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
+    rm -f "$work/record.o"
     (
         cd "$work"
         printf '%s\n' 'unrelated host file' > sentinel
@@ -113,6 +116,16 @@ check_c() {
         cmp sentinel sigmal.o
         cmp sentinel sigmal-output
         test ! -e unwanted.tar
+        if [ -f record.o ]; then
+            case $(uname -s):$(uname -m) in
+                Linux:x86_64)
+                    "$cc" -std=c11 -Wall -Wextra -Werror \
+                        "$repo/book/src/examples/c-api-record-caller.c" record.o \
+                        -o record-client
+                    ./record-client
+                    ;;
+            esac
+        fi
     )
 }
 

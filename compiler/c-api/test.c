@@ -3,6 +3,9 @@
 #include "identity-fixture.h"
 #include <assert.h>
 #include <string.h>
+#ifdef TEST_LLVM
+#include <stdio.h>
+#endif
 #define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
 typedef struct { int called, status, has_ir, named_unit; size_t start, end, output_len; } result;
 static void receive(void *ctx, int32_t status, sigmal_bytes output,
@@ -786,6 +789,55 @@ static void test_scalars(int32_t operation, int32_t target) {
     }
 }
 
+static void test_c_records(int32_t operation) {
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){c_abi_bump_source, sizeof c_abi_bump_source};
+    request.operation = operation;
+    request.target = SIGMAL_X86_64;
+    request.export_name = B("bump");
+    request.arity = 2;
+    sigmal_c_field fields[] = {
+        {B("count"), SIGMAL_U64}, {B("value"), SIGMAL_FLOAT64}
+    };
+    sigmal_c_type types[] = {
+        {SIGMAL_C_RECORD, 0, fields, 2},
+        {SIGMAL_C_SCALAR, SIGMAL_FLOAT64, NULL, 0},
+        {SIGMAL_C_RECORD, 0, fields, 2}
+    };
+    struct observed obs = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery output = {&artifact, NULL, report, &obs};
+
+    assert(sigmal_build_c_records_into(&request, NULL, NULL, 3, output) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact);
+    fields[1].key = fields[0].key;
+    assert(sigmal_build_c_records_into(&request, NULL, types, 3, output) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact);
+    fields[1].key = B("value");
+    request.target = SIGMAL_X86_64_EXE;
+    assert(sigmal_build_c_records_into(&request, NULL, types, 3, output) == SIGMAL_REQUEST_FAILED);
+    request.target = SIGMAL_X86_64;
+    assert(sigmal_build_c_records_into(&request, NULL, types, 3, output) == SIGMAL_OK);
+    assert(artifact);
+    size_t length;
+    const uint8_t *bytes = sigmal_artifact_view(artifact, &length);
+    assert(bytes && length);
+    if (operation == SIGMAL_IR) {
+        int named = 0;
+        for (size_t i = 0; i + 4 <= length; ++i)
+            if (!memcmp(bytes + i, "bump", 4)) named = 1;
+        assert(named);
+    }
+#ifdef TEST_LLVM
+    else {
+        assert(length >= 4 && !memcmp(bytes, "\177ELF", 4));
+        FILE *file = fopen("record.o", "wb");
+        assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+    }
+#endif
+    sigmal_artifact_release(artifact);
+}
+
 #ifdef TEST_LLVM
 static sigmal_status read_object(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
     struct row *row = ctx;
@@ -1007,6 +1059,7 @@ static void test_streamed_link(int32_t target) {
 #endif
 
 int main(void) {
+    test_c_records(SIGMAL_IR);
     test_interface();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
@@ -1015,6 +1068,7 @@ int main(void) {
     test_delivery(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery(SIGMAL_BYTES_IR, SIGMAL_WASM32);
 #ifdef TEST_LLVM
+    test_c_records(SIGMAL_OBJECT);
     test_executable();
     test_startup(SIGMAL_X86_64_LINUX);
     test_startup(SIGMAL_X86_64_QEMU_PVH);
