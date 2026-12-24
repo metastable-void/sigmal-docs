@@ -210,6 +210,12 @@ fn field_owners_use_resolved_keys_and_generic_sites_do_not_multiply() {
         Compiler::new().check(distinct.as_bytes()).unwrap().as_nat(),
         Some(4)
     );
+    let computed_field = r#"fixed = \ (_ : .std.core.Sym) -> .std.core.Sym = .std.core.TextSym "token"; get = \ (K : .std.core.Sym) -> .std.core.Sym = { r = &{ @{ fixed K } = { s = @{}; s }; }; r.token };"#;
+    let duplicate = format!(
+        r#"{computed_field} &{{ @{{ get (.std.core.TextSym "a") }} = 1; @{{ get (.std.core.TextSym "bcd") }} = 2; }}"#
+    );
+    let error = Compiler::new().check(duplicate.as_bytes()).unwrap_err();
+    assert!(error.message.contains("duplicate record key"), "{error:?}");
     let grouped = "get = \\ (x : .std.core.Nat) (y : .std.core.Nat) (z : .std.core.Nat) -> .std.core.Sym = { k = @{}; k }; .@{ get 0 1 2 }";
     let nested = "get = \\ (x : .std.core.Nat) -> .std.core.Nat -> .std.core.Nat -> .std.core.Sym = \\ (y : .std.core.Nat) (z : .std.core.Nat) -> .std.core.Sym = { k = @{}; k }; .@{ get 0 1 2 }";
     let regrouped = "get = \\ (x : .std.core.Nat) (y : .std.core.Nat) -> .std.core.Nat -> .std.core.Sym = \\ (z : .std.core.Nat) -> .std.core.Sym = { k = @{}; k }; .@{ get 0 1 2 }";
