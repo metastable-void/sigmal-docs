@@ -739,6 +739,7 @@ fn transfer(compiler: &Compiler, target: Target, tag: i32) {
             include_bytes!(concat!(env!("WIRE_OBJECTS"), "/ports.elf.o")),
             0xed,
         ),
+        Target::WindowsX86_64 => unreachable!("guest test uses Wasm or ELF"),
     };
     let binding = Export::new("transfer", 2)
         .with_calls(&[("samplePort", 1), ("sendWord", 2), ("finishTransfer", 0)])
@@ -920,6 +921,7 @@ fn log_sample(compiler: &Compiler, target: Target, tag: i32) {
     let (entry, port) = match target {
         Target::Wasm32 => (ptr::null(), 0x56f),
         Target::X86_64 => (unsafe { native::log_sample(&image) }, 0x56e),
+        Target::WindowsX86_64 => unreachable!("guest test uses Wasm or ELF"),
     };
     let range = |b: &[u8]| Bytes {
         ptr: b.as_ptr(),
@@ -955,6 +957,7 @@ fn scalar(compiler: &Compiler, target: Target, tag: i32) {
         Target::Wasm32 => ptr::null(),
         // This trusted leaf takes two integers and a double and returns a double.
         Target::X86_64 => unsafe { native::sample_or(image) },
+        Target::WindowsX86_64 => unreachable!("guest test uses Wasm or ELF"),
     };
     let cases = [source.as_slice(), image].map(|data| Bytes {
         ptr: data.as_ptr(),
@@ -1209,6 +1212,7 @@ fn division(compiler: &Compiler, target: Target) {
             include_bytes!(concat!(env!("WIRE_OBJECTS"), "/division.elf.o")),
             0x548,
         ),
+        Target::WindowsX86_64 => unreachable!("guest test uses Wasm or ELF"),
     };
     let input = |key, bytes| LinkInput {
         key,
@@ -1275,6 +1279,7 @@ fn option(compiler: &Compiler, target: Target) {
             let image = unsafe { binding.link(&entry, target, &objects) }.unwrap();
             write(0xe2, &image);
         }
+        Target::WindowsX86_64 => unreachable!("guest test uses Wasm or ELF"),
     }
 }
 

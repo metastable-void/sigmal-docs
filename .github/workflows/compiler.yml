@@ -18,4 +18,6 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --offline --workspace --features cli --all-targets -- -D warnings
+      - run: rustup target add x86_64-unknown-none
+      - run: cargo check --locked --offline --target x86_64-unknown-none -p sigmal-c-api
       - run: sh compiler/check.sh

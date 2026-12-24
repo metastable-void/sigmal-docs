@@ -623,7 +623,7 @@ unsafe fn run(
     };
     let binding_types = match &bindings {
         Some((Bindings::Typed(_, ptr), count)) => {
-            vec![unsafe { binding_types(table(*ptr, *count)?)? }]
+            alloc::vec![unsafe { binding_types(table(*ptr, *count)?)? }]
         }
         Some((Bindings::BoundExports(ptr), count)) => {
             let mut values = Vec::new();
