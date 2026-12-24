@@ -909,8 +909,10 @@ impl CAbiType<'_> {
 fn validate_c_abi_type(ty: CAbiType<'_>, result: bool) -> Result<()> {
     let full_width = |ty| matches!(ty, Scalar::U64 | Scalar::I64 | Scalar::Float64);
     match ty {
-        CAbiType::Scalar(Scalar::Unit) if result => Ok(()),
-        CAbiType::Scalar(ty) if full_width(ty) => Ok(()),
+        CAbiType::Scalar(Scalar::Unit) if !result => Err(Diagnostic::unsupported(
+            "Unit is only valid as a C ABI result",
+        )),
+        CAbiType::Scalar(_) => Ok(()),
         CAbiType::Record(fields) if !fields.is_empty() && fields.len() <= 64 => {
             let mut names = BTreeSet::new();
             for &(name, field) in fields {
@@ -925,8 +927,8 @@ fn validate_c_abi_type(ty: CAbiType<'_>, result: bool) -> Result<()> {
             }
             Ok(())
         }
-        _ => Err(Diagnostic::unsupported(
-            "this C ABI profile supports U64, I64, Float64, and record results or arguments",
+        CAbiType::Record(_) => Err(Diagnostic::unsupported(
+            "C ABI records need one to 64 fields",
         )),
     }
 }

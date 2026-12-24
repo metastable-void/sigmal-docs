@@ -186,7 +186,11 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
     }
 
     let result_type = match bound.result {
-        CAbiType::Scalar(ty) => ty.abi().to_string(),
+        CAbiType::Scalar(ty) => {
+            let mut result = String::new();
+            calls::abi_result(&mut result, ty);
+            result
+        }
         CAbiType::Record(fields) if fields.len() == 1 => fields[0].1.abi().to_string(),
         CAbiType::Record(fields) if fields.len() == 2 => record_type(fields),
         CAbiType::Record(_) => String::from("void"),
@@ -201,7 +205,9 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
     for (i, (&ty, mode)) in bound.parameters.iter().zip(&modes).enumerate() {
         match (ty, mode) {
             (CAbiType::Scalar(scalar), _) => {
-                parameters.push(format!("{} %flat{index}", scalar.abi()));
+                let mut parameter = String::new();
+                calls::abi_parameter(&mut parameter, scalar);
+                parameters.push(format!("{parameter} %flat{index}"));
                 index += 1;
             }
             (CAbiType::Record(fields), Passing::Direct) => {
@@ -240,7 +246,11 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
     let inputs = flat
         .iter()
         .enumerate()
-        .map(|(i, &(_, ty))| format!("{} %flat{i}", ty.abi()))
+        .map(|(i, &(_, ty))| {
+            let mut input = String::new();
+            calls::abi_parameter(&mut input, ty);
+            format!("{input} %flat{i}")
+        })
         .collect::<Vec<_>>()
         .join(", ");
     for (i, &(ty, _)) in outputs.iter().enumerate() {
@@ -248,7 +258,9 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>) -> Result<Strin
         if ty == Scalar::Unit {
             writeln!(ir, "  call void @{name}({inputs})").unwrap();
         } else {
-            writeln!(ir, "  %result{i} = call {} @{name}({inputs})", ty.abi()).unwrap();
+            write!(ir, "  %result{i} = call ").unwrap();
+            calls::abi_result(&mut ir, ty);
+            writeln!(ir, " @{name}({inputs})").unwrap();
         }
     }
     match bound.result {

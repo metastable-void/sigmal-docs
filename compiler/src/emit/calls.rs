@@ -12,14 +12,14 @@ type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding<'a>, Id)>;
 
 // LLVM places the extension attribute before the result type and after
 // each parameter type, on both the declaration and the call.
-fn abi_result(ir: &mut String, ty: Scalar) {
+pub(super) fn abi_result(ir: &mut String, ty: Scalar) {
     if let Some(ext) = ty.extension() {
         write!(ir, "{ext} ").unwrap();
     }
     ir.push_str(ty.abi());
 }
 
-fn abi_parameter(ir: &mut String, ty: Scalar) {
+pub(super) fn abi_parameter(ir: &mut String, ty: Scalar) {
     ir.push_str(ty.abi());
     if let Some(ext) = ty.extension() {
         write!(ir, " {ext}").unwrap();

@@ -23,6 +23,7 @@ struct Floats floats(double x, double y);
 struct Branded branded(uint64_t x);
 uint64_t read_branded(struct Branded x);
 struct BrandedPair roundtrip_branded_pair(struct BrandedPair x);
+int8_t echo_signed(int8_t n, struct Branded r);
 
 _Static_assert(sizeof(struct Sample) == 16 && offsetof(struct Sample, count) == 8,
                "Sample layout");
@@ -50,5 +51,6 @@ int main(void)
         || r != 58 || rev.count != s.count + 1 || rev.value != 0.5
         || one.value != 1.25 || pair.left != 9 || pair.right != 7
         || fs.left != 2.5 || fs.right != 1.25 || wrapped.value != 33
-        || unwrapped != 34 || reordered.right != -17 || reordered.left != 35;
+        || unwrapped != 34 || reordered.right != -17 || reordered.left != 35
+        || echo_signed(-17, (struct Branded){99}) != -17;
 }

@@ -153,12 +153,111 @@ fn full_width_records_get_exact_source_and_sysv_signatures() {
     );
     assert!(
         Export::new("bad", 1)
+            .with_c_abi(&[C::Scalar(Scalar::Unit)], C::Scalar(Scalar::U64))
+            .is_err()
+    );
+    assert!(
+        Export::new("bad", 1)
             .with_c_abi(
                 &[C::Record(&[("x", Scalar::U64), ("x", Scalar::U64)])],
                 C::Scalar(Scalar::U64)
             )
             .is_err()
     );
+}
+
+#[test]
+fn narrow_scalar_slots_keep_their_c_extension_attributes() {
+    for (scalar, ty, abi, extension) in [
+        (Scalar::U8, ".machine.U8", "i8", "zeroext"),
+        (Scalar::I8, ".machine.I8", "i8", "signext"),
+        (Scalar::Bool, ".std.core.Bool", "i1", "zeroext"),
+    ] {
+        let source = format!("\\ (n : {ty}) (r : &{{ value : .machine.U64; }}) -> {ty} = n");
+        let export = Export::new("echo", 2)
+            .with_c_abi(&[C::Scalar(scalar), C::Record(&BRANDED)], C::Scalar(scalar))
+            .unwrap();
+        let ir = export.llvm_ir(&checked(&source)).unwrap();
+        assert!(
+            ir.contains(&format!(
+                "define {extension} {abi} @echo({abi} {extension} %flat0, i64 %flat1)"
+            )),
+            "{ir}"
+        );
+        assert!(
+            ir.contains(&format!(
+                "define internal {extension} {abi} @SigmalRecordOutput0({abi} {extension} %arg0"
+            )),
+            "{ir}"
+        );
+        assert!(
+            ir.contains(&format!(
+                "call {extension} {abi} @SigmalRecordOutput0({abi} {extension} %flat0, i64 %flat1)"
+            )),
+            "{ir}"
+        );
+        assert!(ir.contains(&format!("ret {abi} %result0")), "{ir}");
+    }
+    let source =
+        "\\ (n : .machine.Float32) (r : &{ value : .machine.U64; }) -> .machine.Float32 = n";
+    let export = Export::new("echo", 2)
+        .with_c_abi(
+            &[C::Scalar(Scalar::Float32), C::Record(&BRANDED)],
+            C::Scalar(Scalar::Float32),
+        )
+        .unwrap();
+    let ir = export.llvm_ir(&checked(source)).unwrap();
+    assert!(
+        ir.contains("define float @echo(float %flat0, i64 %flat1)"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("call float @SigmalRecordOutput0(float %flat0, i64 %flat1)"),
+        "{ir}"
+    );
+    let mismatch = Export::new("echo", 2)
+        .with_c_abi(
+            &[C::Scalar(Scalar::U8), C::Record(&BRANDED)],
+            C::Scalar(Scalar::I8),
+        )
+        .unwrap();
+    assert_eq!(
+        mismatch
+            .llvm_ir(&checked(
+                "\\ (n : .machine.I8) (_ : &{ value : .machine.U64; }) -> .machine.I8 = n"
+            ))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn narrow_scalars_use_their_own_register_class_before_a_record() {
+    for (scalar, ty, stack) in [
+        (Scalar::Float32, "Float32", false),
+        (Scalar::I8, "I8", true),
+    ] {
+        let source = format!(
+            "\\ (_ : .machine.{ty}) (_ : .machine.{ty}) (_ : .machine.{ty}) \
+             (_ : .machine.{ty}) (_ : .machine.{ty}) \
+             (r : &{{ left : .machine.U64; right : .machine.U64; }}) -> .machine.U64 = r.left"
+        );
+        let parameters = [C::Scalar(scalar); 5]
+            .into_iter()
+            .chain([C::Record(&PAIR)])
+            .collect::<Vec<_>>();
+        let ir = Export::new("read", 6)
+            .with_c_abi(&parameters, C::Scalar(Scalar::U64))
+            .unwrap()
+            .llvm_ir(&checked(&source))
+            .unwrap();
+        assert_eq!(
+            ir.contains("ptr byval(%sigmal_arg5) align 8 %arg5"),
+            stack,
+            "{ir}"
+        );
+    }
 }
 
 #[test]
@@ -396,6 +495,16 @@ fn a_c_caller_observes_registers_stack_and_record_results() {
                 .with_c_abi(&[C::Record(&BRANDED_PAIR)], C::Record(&BRANDED_PAIR))
                 .unwrap(),
         ),
+        (
+            "echo_signed",
+            checked(r"\ (n : .machine.I8) (_ : &{ value : .machine.U64; }) -> .machine.I8 = n"),
+            Export::new("echo_signed", 2)
+                .with_c_abi(
+                    &[C::Scalar(Scalar::I8), C::Record(&BRANDED)],
+                    C::Scalar(Scalar::I8),
+                )
+                .unwrap(),
+        ),
     ];
     let dir = std::env::temp_dir().join(format!("sigmal-c-records-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -423,6 +532,7 @@ fn a_c_caller_observes_registers_stack_and_record_results() {
         .arg(dir.join("branded.o"))
         .arg(dir.join("read_branded.o"))
         .arg(dir.join("roundtrip_branded_pair.o"))
+        .arg(dir.join("echo_signed.o"))
         .arg("-o")
         .arg(&executable)
         .status()
