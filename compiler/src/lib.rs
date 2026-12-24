@@ -310,9 +310,11 @@ pub enum Lookup<'a> {
     /// encoding has at least 17 bytes and ends in a nonzero byte.
     WideNat(&'a [u8]),
     Bytes(&'a [u8]),
-    /// A stable path to the introduction in the producer's source. An
-    /// anonymous entry has no ID. The path is opaque to the resolver; rebuild
-    /// persisted mappings when its encoding version changes.
+    /// An opaque structural path to an introduction in the producer. An
+    /// anonymous entry has no ID. The path alone does not identify the owner's
+    /// checked definition: scope persisted mappings to the pinned source and
+    /// dependency snapshot unless owner correspondence has been verified.
+    /// Rebuild mappings when the path encoding version changes.
     Local {
         producer: Option<&'a str>,
         site: &'a [u8],
