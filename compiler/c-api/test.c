@@ -1024,7 +1024,7 @@ static void test_c_record_call(int32_t operation) {
     sigmal_delivery output = {&artifact, NULL, report, &obs};
     sigmal_bytes signature = {entry, sizeof entry};
 
-    request.target = SIGMAL_WASM32;
+    request.target = SIGMAL_WINDOWS_X86_64;
     assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_REQUEST_FAILED);
     request.target = SIGMAL_X86_64;
     binding.signature = signature;
@@ -1042,6 +1042,30 @@ static void test_c_record_call(int32_t operation) {
     assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_OK);
     assert(artifact);
     sigmal_artifact_release(artifact);
+
+    artifact = NULL;
+    request.target = SIGMAL_WASM32;
+    assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_OK);
+    size_t length;
+    const uint8_t *bytes = sigmal_artifact_view(artifact, &length);
+    assert(bytes && length);
+    if (operation == SIGMAL_IR) {
+        static const char declaration[] =
+            "declare hidden void @swapPair(ptr sret({ i64, double }) align 8, ptr byval({ i64, double }) align 8)";
+        int found = 0;
+        for (size_t i = 0; i + sizeof declaration - 1 <= length; ++i)
+            if (!memcmp(bytes + i, declaration, sizeof declaration - 1)) found = 1;
+        assert(found);
+    }
+#ifdef TEST_LLVM
+    else {
+        assert(length >= 4 && !memcmp(bytes, "\0asm", 4));
+        FILE *file = fopen("record-call-wasm.o", "wb");
+        assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+    }
+#endif
+    sigmal_artifact_release(artifact);
+    request.target = SIGMAL_X86_64;
 
     const char prefix[] = "&{ runPair = { ";
     const char suffix[] = " }; }";

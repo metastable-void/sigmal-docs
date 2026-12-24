@@ -369,11 +369,11 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8
    and SIGMAL_REPEAT. REPEAT uses all scalar inputs of this export.
    Pointers precede scalar arguments in table order as for sigmal_build_operations.
-   SIGMAL_RECORD_CALL binds a linked x86-64 System V function returning a flat
+   SIGMAL_RECORD_CALL binds a linked x86-64 System V or wasm32 C function returning a flat
    record. Set signature empty and types to its parameter types followed by
    one record result type, using sigmal_c_type above. Scalar parameters may
    use any scalar tag except UNIT. Record fields use U64, I64 or FLOAT64.
-   Use SIGMAL_X86_64 even for IR. For all other kinds, set types to NULL and
+   Use SIGMAL_X86_64 or SIGMAL_WASM32 even for IR. For all other kinds, set types to NULL and
    type_count to zero. The 64-argument limit includes pointers on each side
    of scalar calls; record calls limit flattened scalar inputs to 64.
    Keep all descriptors and their byte ranges readable and unchanged until

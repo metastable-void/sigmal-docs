@@ -2469,7 +2469,7 @@ Bind the result as `[ ("status", U64), ("value", U64) ]` with one `I64` argument
 
 ### Calling a C function that returns a record
 
-An operation binding can receive a flat C record on x86-64 System V. The Sigmal source describes the request and gives the complete record to its continuation. This [example](../examples/c-record-call.sigmal) reads both fields of a result with one integer and one floating-point member.
+An operation binding can receive a flat C record on x86-64 System V or wasm32. The Sigmal source describes the request and gives the complete record to its continuation. This [example](../examples/c-record-call.sigmal) reads both fields of a result with one integer and one floating-point member.
 
 ```sigmal
 {{#include ../examples/c-record-call.sigmal}}
@@ -2489,11 +2489,13 @@ let object = entry.object(&unit, Target::X86_64)?;
 
 The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. The same test supplies a C object to the embedded linker, then runs a client against the resulting shared library.
 
+Select `Target::Wasm32` in `object` or `llvm_ir_for` for the [wasm32 C ABI](ffi-layout.md#passing-full-width-records-by-value-on-wasm32). A record with one full-width field travels as that scalar. A record with two or more fields uses an indirect argument or hidden result pointer, regardless of earlier scalar arguments. The [Rust IR test](../../../compiler/tests/c_record_calls.rs) checks these cases and keeps the targetless `llvm_ir` spelling equivalent to x86-64 System V.
+
 #### Passing a record argument
 
-An imported C function can also take a flat record. Pass `CAbiType::Record(&fields)` in the argument list. The [register example](../examples/c-record-argument.sigmal) sends an integer and a nonzero floating-point field; the [stack example](../examples/c-record-argument-stack.sigmal) sends two integer fields after five scalar arguments. The latter record cannot fit in the one remaining integer register, so the following scalar receives that register. A [third call](../examples/c-record-argument-sret.sigmal) returns three fields through a hidden result pointer, leaving five argument registers before its record parameter. The [C caller](../examples/c-record-argument-caller.c) checks all three calls. Other record layouts and target ABIs still need adapters. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls`. The source and IR checks run without that feature.
+An imported C function can also take a flat record. Pass `CAbiType::Record(&fields)` in the argument list. The [register example](../examples/c-record-argument.sigmal) sends an integer and a nonzero floating-point field; the [stack example](../examples/c-record-argument-stack.sigmal) sends two integer fields after five scalar arguments. On x86-64, the latter record cannot fit in the one remaining integer register, so the following scalar receives that register. A [third call](../examples/c-record-argument-sret.sigmal) returns three fields through a hidden result pointer, leaving five argument registers before its record parameter. The [C caller](../examples/c-record-argument-caller.c) checks all three calls. Other record layouts and target ABIs still need adapters. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls`. The source and IR checks run without that feature.
 
-The C embedding uses the same `sigmal_c_type` descriptors for a record import. Give a `sigmal_typed_binding` the kind `SIGMAL_RECORD_CALL`, an empty scalar signature, and its parameter types followed by one record result type. Set `request.target` to `SIGMAL_X86_64`, including for IR. The same binding works inside `sigmal_bound_field_export`.
+The C embedding uses the same `sigmal_c_type` descriptors for a record import. Give a `sigmal_typed_binding` the kind `SIGMAL_RECORD_CALL`, an empty scalar signature, and its parameter types followed by one record result type. Set `request.target` to `SIGMAL_X86_64` or `SIGMAL_WASM32`, including for IR. The same binding works inside `sigmal_bound_field_export`.
 
 ```c
 sigmal_c_field members[] = {
@@ -2508,7 +2510,7 @@ sigmal_typed_binding operation = {
 };
 ```
 
-This describes the [register example](../examples/c-record-argument.sigmal): `swapPair` receives and returns the same C record. The [C API test](../../../compiler/c-api/test.c) builds both a direct export and a selected field from an export record with this descriptor. For ordinary scalar calls, callbacks, memory operations, and repeats, set `types` to null and `type_count` to zero.
+This describes the [register example](../examples/c-record-argument.sigmal): `swapPair` receives and returns the same C record. The [C API test](../../../compiler/c-api/test.c) builds both a direct export and a selected field from an export record with this descriptor. With the LLVM and Wasm tools, the [Wasm C caller](../examples/c-record-call-wasm-caller.c) calls the generated function and checks the returned fields and call count. For ordinary scalar calls, callbacks, memory operations, and repeats, set `types` to null and `type_count` to zero.
 
 Two exports may call the same C symbol with different Sigmal field keys when their ordered scalar layouts agree. Each operation still checks its exact record keys against its own source. The compiler emits one C declaration for the shared physical signature.
 

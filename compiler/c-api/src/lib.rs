@@ -634,13 +634,13 @@ unsafe fn run(
         }
         _ => Vec::new(),
     };
-    if target != sigmal::Target::X86_64
+    if !c_abi_target
         && binding_types
             .iter()
             .flatten()
             .any(|types| !types.is_empty())
     {
-        return Err(invalid("C record calls require x86-64 System V"));
+        return Err(invalid("C record calls require wasm32 or x86-64 C ABI"));
     }
     if target_required && operation != BYTES_IR {
         // Another Rust dependency can enable a backend on sigmal without
@@ -971,7 +971,7 @@ unsafe fn run(
     }
     if operation == 1 {
         return entry
-            .llvm_ir(&checked)
+            .llvm_ir_for(&checked, target)
             .map(String::into_bytes)
             .map(Artifact::from)
             .map_err(diag);

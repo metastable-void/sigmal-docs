@@ -1015,10 +1015,6 @@ impl<'a> BoundExport<'a> {
             })
     }
 
-    fn has_record_calls(&self) -> bool {
-        self.record_calls().next().is_some()
-    }
-
     /// Add one operation field. With any fields present, the entry must
     /// take R, a continuation for the export result and the exact operation
     /// record before its ordinary scalar parameters.
@@ -1070,7 +1066,7 @@ impl<'a> BoundExport<'a> {
         )
     }
 
-    /// Bind a linked x86-64 System V C function returning a flat record.
+    /// Bind a linked x86-64 System V or wasm32 C function returning a flat record.
     /// Parameters can be scalars or flat records. The checked operation
     /// receives the result record once through its continuation.
     pub fn with_record_call(
@@ -1160,19 +1156,21 @@ impl<'a> BoundExport<'a> {
         Ok(self)
     }
 
+    /// Emit targetless IR using the x86-64 System V ABI for C record calls.
+    /// Use [`Self::llvm_ir_for`] when compiling the IR for a target.
     pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
         emit::llvm_ir(unit, self)
+    }
+
+    /// Emit LLVM IR using the selected target's record-call ABI.
+    pub fn llvm_ir_for(&self, unit: &Checked, target: Target) -> Result<String> {
+        emit::llvm_ir_for(unit, self, Some(target))
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn object(&self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        if self.has_record_calls() && target != Target::X86_64 {
-            return Err(Diagnostic::unsupported(
-                "C record calls require the x86-64 System V target",
-            ));
-        }
-        backend::object(&self.llvm_ir(unit)?, target).map_err(backend_error)
+        backend::object(&self.llvm_ir_for(unit, target)?, target).map_err(backend_error)
     }
 
     /// Emit the entry object and link it before the given dependencies.
@@ -1328,7 +1326,8 @@ impl<'a> RecordExports<'a> {
     }
 
     /// Lower every selected field in the same checked arena. An error in
-    /// any field prevents publication of the whole module.
+    /// any field prevents publication of the whole module. Targetless C
+    /// record calls use x86-64 System V; use [`Self::llvm_ir_for`] for Wasm.
     pub fn llvm_ir(&self, unit: &Checked) -> Result<String> {
         emit::record_ir(unit, &self.entries, None)
     }

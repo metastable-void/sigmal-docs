@@ -110,6 +110,7 @@ check_c() {
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
     rm -f "$work/record.o"
     rm -f "$work/record-wasm.o"
+    rm -f "$work/record-call-wasm.o"
     rm -f "$work/checked-byte.o"
     (
         cd "$work"
@@ -142,6 +143,14 @@ check_c() {
             "$llvm_tools/wasm-ld" --no-entry --export=main record-caller-wasm.o \
                 record-wasm.o -o record-client.wasm
             test "$(wasm-interp record-client.wasm -r main)" = 'main() => i32:0'
+
+            "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
+                -std=c11 -O2 -c "$repo/book/src/examples/c-record-call-wasm-caller.c" \
+                -o record-call-caller-wasm.o
+            "$llvm_tools/wasm-ld" --no-entry --export=check_record_call \
+                record-call-caller-wasm.o record-call-wasm.o -o record-call-client.wasm
+            test "$(wasm-interp record-call-client.wasm -r check_record_call)" = \
+                'check_record_call() => i32:0'
         fi
     )
 }

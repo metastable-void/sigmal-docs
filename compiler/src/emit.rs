@@ -36,6 +36,7 @@ pub fn validate_export(name: &str, arity: usize) -> Result<()> {
 
 mod calls;
 pub use calls::llvm_ir;
+pub(crate) use calls::llvm_ir_for;
 pub(crate) use calls::record_ir;
 mod c_abi;
 pub(crate) use c_abi::c_abi_ir;
@@ -617,7 +618,7 @@ fn fold_function(
         write!(params, ", i32 %arg{i}").unwrap();
     }
     let mut ir = format!("define i32 @{name}(ptr %data, {size} %len{params}) {{\n");
-    let mut body = Body::new(&mut ir, names);
+    let mut body = Body::new(&mut ir, names, target);
     body.emit(
         k,
         action,
@@ -659,6 +660,7 @@ enum ByteRange {
 
 struct Body<'a> {
     inputs: Inputs,
+    target: Target,
     ir: &'a mut String,
     entry_allocas: String,
     entry_at: usize,
@@ -669,11 +671,12 @@ struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    fn new(ir: &'a mut String, inputs: Inputs) -> Self {
+    fn new(ir: &'a mut String, inputs: Inputs, target: Target) -> Self {
         ir.push_str("entry:\n");
         let entry_at = ir.len();
         Self {
             inputs,
+            target,
             ir,
             entry_allocas: String::new(),
             entry_at,

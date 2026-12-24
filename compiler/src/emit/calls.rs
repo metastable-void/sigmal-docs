@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Instantiate a pure program with neutral operations and lower each
 //! request on its own control-flow path.
-use super::c_abi::{Passing, passing};
+use super::c_abi::{Passing, indirect_result, passing};
 use super::*;
 use crate::{
     Binding, BoundExport, CAbiType, FieldExport,
@@ -27,11 +27,20 @@ pub(super) fn abi_parameter(ir: &mut String, ty: Scalar) {
 }
 
 pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
+    llvm_ir_for(unit, bound, None)
+}
+
+pub(crate) fn llvm_ir_for(
+    unit: &Checked,
+    bound: &BoundExport<'_>,
+    target: Option<Target>,
+) -> Result<String> {
     let mut ir = function(
         &mut unit.kernel.clone(),
         unit.result,
         bound,
         &mut BTreeSet::new(),
+        target,
     )?;
     if bound.has_callbacks() {
         mark_exports(&mut ir, &[bound.export.name], &[]);
@@ -59,15 +68,10 @@ pub(crate) fn record_ir(
             let item = Item { value, ty };
             match entry {
                 FieldExport::Scalar(bound) => {
-                    if bound.has_record_calls() && target.is_some_and(|t| t != Target::X86_64) {
-                        return Err(Diagnostic::unsupported(
-                            "C record calls require the x86-64 System V target",
-                        ));
-                    }
                     if bound.has_callbacks() {
                         callbacks.push(name);
                     }
-                    function(&mut k, item, bound, &mut declared)
+                    function(&mut k, item, bound, &mut declared, target)
                 }
                 FieldExport::ByteFold { words, .. } => {
                     let target = target.ok_or_else(|| {
@@ -100,7 +104,9 @@ pub(super) fn function<'a>(
     item: Item,
     bound: &BoundExport<'a>,
     declared: &mut BTreeSet<&'a str>,
+    target: Option<Target>,
 ) -> Result<String> {
+    let record_target = target.unwrap_or(Target::X86_64);
     let export = bound.export;
     let calls = &bound.imports;
     let mut ir = String::new();
@@ -227,7 +233,8 @@ pub(super) fn function<'a>(
             continue;
         }
         ir.push_str("declare hidden ");
-        if fields.len() > 2 {
+        let indirect = indirect_result(fields.len(), record_target)?;
+        if indirect {
             ir.push_str("void");
         } else if fields.len() == 1 {
             ir.push_str(fields[0].1.abi());
@@ -236,11 +243,11 @@ pub(super) fn function<'a>(
         }
         write!(ir, " @{symbol}(").unwrap();
         let mut first = true;
-        if fields.len() > 2 {
+        if indirect {
             write!(ir, "ptr sret({}) align 8", record_type(fields)).unwrap();
             first = false;
         }
-        let modes = passing(parameters, fields.len() > 2);
+        let modes = passing(parameters, indirect, record_target)?;
         for (&ty, mode) in parameters.iter().zip(&modes) {
             if !first {
                 ir.push_str(", ");
@@ -280,7 +287,7 @@ pub(super) fn function<'a>(
         write!(ir, " %arg{i}").unwrap();
     }
     ir.push_str(") {\n");
-    let mut body = Body::new(&mut ir, inputs);
+    let mut body = Body::new(&mut ir, inputs, record_target);
     for (i, param) in bound.parameters.iter().enumerate() {
         if let Some(width) = param.bit_width() {
             writeln!(
@@ -550,15 +557,16 @@ impl Body<'_> {
             }
             Binding::RecordCall { parameters, fields } => {
                 let ty = record_type(fields);
+                let indirect = indirect_result(fields.len(), self.target)?;
                 let mut operands = String::new();
-                if fields.len() > 2 {
+                if indirect {
                     let slot = format!("%record_slot{n}");
                     let alloca = format!("  {slot} = alloca {ty}, align 8\n");
                     k.spend(alloca.len())?;
                     self.entry_allocas.push_str(&alloca);
                     write!(operands, "ptr sret({ty}) align 8 {slot}").unwrap();
                 }
-                let modes = passing(parameters, fields.len() > 2);
+                let modes = passing(parameters, indirect, self.target)?;
                 for (i, (arg, (&ty, mode))) in op
                     .args
                     .into_iter()
@@ -611,7 +619,7 @@ impl Body<'_> {
                         }
                     }
                 }
-                if fields.len() > 2 {
+                if indirect {
                     writeln!(self.ir, "  call void @{}({operands}) nobuiltin", op.name).unwrap();
                 } else if fields.len() == 1 {
                     writeln!(
@@ -632,7 +640,7 @@ impl Body<'_> {
                 let mut values = Vec::new();
                 for (i, (name, scalar)) in fields.iter().enumerate() {
                     let field = format!("%record{n}_{i}");
-                    let value = if fields.len() > 2 {
+                    let value = if indirect {
                         let ptr = format!("%record_ptr{n}_{i}");
                         writeln!(
                             self.ir,

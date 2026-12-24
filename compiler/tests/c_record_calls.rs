@@ -86,14 +86,73 @@ fn a_record_reply_has_one_call_and_an_exact_checked_shape() {
         .unwrap()
         .with_record_call("makePair", U64_PARAM, PAIR)
         .unwrap();
+    let ir = RecordExports::new(vec![entry])
+        .unwrap()
+        .llvm_ir_for(&record, Target::Wasm32)
+        .unwrap();
+    assert!(
+        ir.contains("declare hidden void @makePair(ptr sret({ i64, double }) align 8, i64)"),
+        "{ir}"
+    );
+}
+
+#[test]
+fn wasm_record_calls_share_the_export_abi_rules() {
+    let pair = Export::new("runSwap", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", PAIR_PARAM, PAIR)
+        .unwrap();
+    let source = checked(ARG_SOURCE);
+    let ir = pair.llvm_ir_for(&source, Target::Wasm32).unwrap();
+    assert!(
+        ir.contains("declare hidden void @swapPair(ptr sret({ i64, double }) align 8, ptr byval({ i64, double }) align 8)"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("%record_slot0 = alloca { i64, double }"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("%record_arg0_0 = alloca { i64, double }"),
+        "{ir}"
+    );
+    assert!(ir.contains("call void @swapPair(ptr sret("), "{ir}");
+    assert!(!ir.contains("extractvalue"), "{ir}");
     assert_eq!(
-        RecordExports::new(vec![entry])
-            .unwrap()
-            .llvm_ir_for(&record, Target::Wasm32)
+        pair.llvm_ir(&source).unwrap(),
+        pair.llvm_ir_for(&source, Target::X86_64).unwrap()
+    );
+    assert_eq!(
+        pair.llvm_ir_for(&source, Target::WindowsX86_64)
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported
     );
+
+    let stack = Export::new("runRoll", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("rollPair", ROLL_PARAMS, WORDS)
+        .unwrap();
+    let ir = stack
+        .llvm_ir_for(&checked(STACK_SOURCE), Target::Wasm32)
+        .unwrap();
+    assert!(ir.contains("ptr byval({ i64, i64 }) align 8, i64)"), "{ir}");
+    assert!(ir.contains("%record_arg0_5 = alloca { i64, i64 }"), "{ir}");
+
+    let one = [("value", Scalar::Float64)];
+    let source = checked(
+        "&{ U64; Float64; toBits64; } = .machine; One = &{ value : Float64; }; Calls = \\ (R : $ { 0 }) -> $ { 0 } = &{ echo : One -> (One -> R) -> R; }; \\ (R : $ { 0 }) (done : U64 -> R) (io : Calls R) (x : Float64) -> R = io.echo &{ value = x; } \\ (r : One) -> R = done (toBits64 r.value)",
+    );
+    let entry = Export::new("runOne", 1)
+        .with_scalars(&[Scalar::Float64], Scalar::U64)
+        .unwrap()
+        .with_record_call("echo", &[CAbiType::Record(&one)], &one)
+        .unwrap();
+    let ir = entry.llvm_ir_for(&source, Target::Wasm32).unwrap();
+    assert!(ir.contains("declare hidden double @echo(double)"), "{ir}");
+    assert!(ir.contains("call double @echo(double "), "{ir}");
 }
 
 #[test]
@@ -176,6 +235,12 @@ fn record_replies_join_field_by_field() {
         2,
         "{ir}"
     );
+    assert_eq!(ir.matches("phi i64").count(), 2, "{ir}");
+
+    let ir = entry
+        .llvm_ir_for(&checked(BRANCH_SOURCE), Target::Wasm32)
+        .unwrap();
+    assert_eq!(ir.matches("call void @makePair").count(), 2, "{ir}");
     assert_eq!(ir.matches("phi i64").count(), 2, "{ir}");
 }
 

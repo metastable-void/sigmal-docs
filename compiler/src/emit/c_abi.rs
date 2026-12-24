@@ -94,11 +94,43 @@ fn helper(
         },
         &bound,
         &mut BTreeSet::new(),
+        None,
     )?;
     Ok(ir.replacen("define ", "define internal ", 1))
 }
 
-pub(super) fn passing(parameters: &[CAbiType<'_>], sret: bool) -> Vec<Passing> {
+pub(super) fn indirect_result(fields: usize, target: Target) -> Result<bool> {
+    match target {
+        Target::Wasm32 => Ok(fields > 1),
+        Target::X86_64 => Ok(fields > 2),
+        Target::WindowsX86_64 => Err(Diagnostic::unsupported(
+            "C records do not support the Windows x64 ABI",
+        )),
+    }
+}
+
+pub(super) fn passing(
+    parameters: &[CAbiType<'_>],
+    sret: bool,
+    target: Target,
+) -> Result<Vec<Passing>> {
+    match target {
+        Target::Wasm32 => {
+            return Ok(parameters
+                .iter()
+                .map(|ty| match ty {
+                    CAbiType::Record(fields) if fields.len() > 1 => Passing::ByValue,
+                    _ => Passing::Direct,
+                })
+                .collect());
+        }
+        Target::X86_64 => (),
+        Target::WindowsX86_64 => {
+            return Err(Diagnostic::unsupported(
+                "C records do not support the Windows x64 ABI",
+            ));
+        }
+    }
     let mut gpr = usize::from(sret);
     let mut xmm = 0;
     let mut modes = Vec::new();
@@ -128,19 +160,10 @@ pub(super) fn passing(parameters: &[CAbiType<'_>], sret: bool) -> Vec<Passing> {
             }
         }
     }
-    modes
+    Ok(modes)
 }
 
 pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target) -> Result<String> {
-    let wasm = match target {
-        Target::Wasm32 => true,
-        Target::X86_64 => false,
-        Target::WindowsX86_64 => {
-            return Err(Diagnostic::unsupported(
-                "C record exports do not support the Windows x64 ABI",
-            ));
-        }
-    };
     let mut k = unit.kernel.clone();
     let mut item = unit.result;
     let mut flat = Vec::new();
@@ -184,9 +207,13 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target)
             writeln!(ir, "%sigmal_arg{i} = type {}", record_type(fields)).unwrap();
         }
     }
-    let direct_result_fields = if wasm { 1 } else { 2 };
-    let sret =
-        matches!(bound.result, CAbiType::Record(fields) if fields.len() > direct_result_fields);
+    let sret = indirect_result(
+        match bound.result {
+            CAbiType::Record(fields) => fields.len(),
+            CAbiType::Scalar(_) => 0,
+        },
+        target,
+    )?;
     if let CAbiType::Record(fields) = bound.result {
         writeln!(ir, "%sigmal_result = type {}", record_type(fields)).unwrap();
     }
@@ -211,18 +238,7 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target)
     if sret {
         parameters.push(String::from("ptr sret(%sigmal_result) align 8 %out"));
     }
-    let modes = if wasm {
-        bound
-            .parameters
-            .iter()
-            .map(|ty| match ty {
-                CAbiType::Record(fields) if fields.len() > 1 => Passing::ByValue,
-                _ => Passing::Direct,
-            })
-            .collect()
-    } else {
-        passing(&bound.parameters, sret)
-    };
+    let modes = passing(&bound.parameters, sret, target)?;
     let mut index = 0;
     for (i, (&ty, mode)) in bound.parameters.iter().zip(&modes).enumerate() {
         match (ty, mode) {
