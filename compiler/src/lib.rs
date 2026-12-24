@@ -395,7 +395,8 @@ impl Compiler {
         self.attach(id, package.into(), EvidenceKind::Claim)
     }
 
-    /// Require a source unit to reproduce a saved [Checked::into_interface] result.
+    /// Require a source unit to reproduce a saved [Checked::into_interface] encoding.
+    /// Pin the original source: this format cannot verify changed private site origins.
     /// The resolver must supply the original producer source, including dependencies.
     /// Check on first use of the resolved ID. The source supplies all local identities.
     pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
@@ -500,7 +501,7 @@ impl Compiler {
     }
 
     /// Replay a closed proof package against a caller-supplied Sigmal type.
-    /// Accept version 1 and experimental versions 2 through 4 under the first profile.
+    /// Accept version 1 and experimental versions 2 through 6 under the first profile.
     /// The unit table resolves references in the requested type only.
     /// Success returns the checked evidence.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
@@ -1363,7 +1364,8 @@ impl Checked {
     }
 
     /// Save this judgment up to renaming of local sites. Equal bytes can
-    /// describe distinct producers. Pin the source and resolver answers separately.
+    /// describe distinct producers or changed private site origins. Pin the
+    /// producer source and resolver answers when reusing an interface.
     /// [Compiler::add_interface] checks it against independently supplied source.
     /// A standalone proof cannot establish the meaning of a private site number.
     pub fn into_interface(self) -> Result<Vec<u8>> {
