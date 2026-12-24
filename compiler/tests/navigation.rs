@@ -267,6 +267,27 @@ fn record_projection_follows_a_written_literal_field() {
 }
 
 #[test]
+fn record_projection_follows_a_block_result_literal() {
+    let source = "r = { x = 1; &{ a = x; } }; s = r; s.a";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = x").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+
+    let source = "({ x = 1; &{ a = x; } }).a";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = x").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+}
+
+#[test]
 fn record_projection_abstains_when_syntax_does_not_identify_the_field() {
     let source = "b = 0; r = &{ a = 1; }; r.b";
     let projection = source.rfind(".b").unwrap() + 1;
@@ -323,6 +344,11 @@ fn record_alias_keeps_the_literal_selected_at_its_definition() {
 fn record_alias_abstains_when_its_source_is_not_a_written_literal() {
     let source =
         "r = &{ a = 1; }; f = \\ (r : &{ a : .std.core.Nat; }) -> .std.core.Nat = { s = r; s.a };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(source_definition_at(source, projection).unwrap(), None);
+
+    let source = "s = &{ a = 0; }; r = { s = &{ a = 1; }; s }; r.a";
     Compiler::new().check(source.as_bytes()).unwrap();
     let projection = source.rfind(".a").unwrap() + 1;
     assert_eq!(source_definition_at(source, projection).unwrap(), None);

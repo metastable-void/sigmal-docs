@@ -66,6 +66,9 @@ impl<'a> Navigator<'a> {
     fn record_of(&self, value: &'a Expr) -> Option<&'a Expr> {
         match &unwrapped(value).kind {
             Form::Record(_) => Some(value),
+            Form::Block(_, Some(tail)) if matches!(unwrapped(tail).kind, Form::Record(_)) => {
+                Some(tail)
+            }
             Form::Var(base) => match &base.name {
                 Identity::Text(base) => self.lookup(base).and_then(|(_, value)| value),
                 _ => None,
