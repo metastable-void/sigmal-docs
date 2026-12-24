@@ -40,6 +40,7 @@ fn two_callers_receive_distinct_tickets_from_one_host_counter() {
     let object = dir.join("ticket.o");
     fs::write(&object, entry.object(&checked, Target::X86_64).unwrap()).unwrap();
     let executable = dir.join("check-atomic-callback");
+    // Host rustc must not search the target's musl archives.
     let status = Command::new("rustc")
         .arg("--edition=2024")
         .arg(concat!(
@@ -50,6 +51,7 @@ fn two_callers_receive_distinct_tickets_from_one_host_counter() {
         .arg(format!("link-arg={}", object.display()))
         .arg("-o")
         .arg(&executable)
+        .env_remove("LIBRARY_PATH")
         .status()
         .unwrap();
     assert!(status.success());
