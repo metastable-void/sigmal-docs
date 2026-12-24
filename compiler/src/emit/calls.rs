@@ -473,7 +473,7 @@ fn common_tail(k: &mut Kernel, imports: &Imports<'_>, mut arms: [Id; 2]) -> Resu
     }))
 }
 
-// Each reply gets a fresh slot that no sibling branch can name.
+// Each reply gets fresh SSA names that no sibling branch can name.
 impl Body<'_> {
     fn issue(&mut self, k: &mut Kernel, op: Request<'_>) -> Result<Reply> {
         let n = self.calls;
@@ -559,11 +559,12 @@ impl Body<'_> {
                 let ty = record_type(fields);
                 let indirect = indirect_result(fields.len(), self.target)?;
                 let mut operands = String::new();
-                if indirect {
-                    let slot = format!("%record_slot{n}");
-                    let alloca = format!("  {slot} = alloca {ty}, align 8\n");
-                    k.spend(alloca.len())?;
-                    self.entry_allocas.push_str(&alloca);
+                let result_slot = if indirect {
+                    Some(self.record_slot(k, &ty, n, None)?)
+                } else {
+                    None
+                };
+                if let Some(slot) = &result_slot {
                     write!(operands, "ptr sret({ty}) align 8 {slot}").unwrap();
                 }
                 let modes = passing(parameters, indirect, self.target)?;
@@ -595,10 +596,7 @@ impl Body<'_> {
                         }
                         (CAbiType::Record(fields), Passing::ByValue) => {
                             let ty = record_type(fields);
-                            let slot = format!("%record_arg{n}_{i}");
-                            let alloca = format!("  {slot} = alloca {ty}, align 8\n");
-                            k.spend(alloca.len())?;
-                            self.entry_allocas.push_str(&alloca);
+                            let slot = self.record_slot(k, &ty, n, Some(i))?;
                             for (j, &(name, scalar)) in fields.iter().enumerate() {
                                 let field = k.project(arg, &name.into())?;
                                 let value = self.abi_value(k, field, scalar)?;
@@ -640,11 +638,11 @@ impl Body<'_> {
                 let mut values = Vec::new();
                 for (i, (name, scalar)) in fields.iter().enumerate() {
                     let field = format!("%record{n}_{i}");
-                    let value = if indirect {
+                    let value = if let Some(slot) = &result_slot {
                         let ptr = format!("%record_ptr{n}_{i}");
                         writeln!(
                             self.ir,
-                            "  {ptr} = getelementptr {ty}, ptr %record_slot{n}, i32 0, i32 {i}"
+                            "  {ptr} = getelementptr {ty}, ptr {slot}, i32 0, i32 {i}"
                         )
                         .unwrap();
                         writeln!(

@@ -663,6 +663,7 @@ struct Body<'a> {
     target: Target,
     ir: &'a mut String,
     entry_allocas: String,
+    record_slots: BTreeMap<(String, Option<usize>), String>,
     entry_at: usize,
     block: String,
     next: usize,
@@ -679,6 +680,7 @@ impl<'a> Body<'a> {
             target,
             ir,
             entry_allocas: String::new(),
+            record_slots: BTreeMap::new(),
             entry_at,
             block: "entry".into(),
             next: 0,
@@ -688,8 +690,30 @@ impl<'a> Body<'a> {
     }
 
     fn finish(self) {
-        // DECISION(2026-12-24): Place C record result slots in the entry block. Why: Repeated calls must reuse storage instead of growing the stack on every step.
+        // DECISION(2026-12-25): Place C record slots in the entry block. Why: Call sites with the same layout and parameter position can share storage.
         self.ir.insert_str(self.entry_at, &self.entry_allocas);
+    }
+
+    fn record_slot(
+        &mut self,
+        k: &mut Kernel,
+        ty: &str,
+        call: usize,
+        argument: Option<usize>,
+    ) -> Result<String> {
+        let key = (ty.to_string(), argument);
+        if let Some(slot) = self.record_slots.get(&key) {
+            return Ok(slot.clone());
+        }
+        let slot = match argument {
+            Some(i) => format!("%record_arg{call}_{i}"),
+            None => format!("%record_slot{call}"),
+        };
+        let alloca = format!("  {slot} = alloca {ty}, align 8\n");
+        k.spend(alloca.len())?;
+        self.entry_allocas.push_str(&alloca);
+        self.record_slots.insert(key, slot.clone());
+        Ok(slot)
     }
 
     fn label(&mut self, name: String) {

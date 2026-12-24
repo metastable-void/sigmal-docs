@@ -241,7 +241,49 @@ fn record_replies_join_field_by_field() {
         .llvm_ir_for(&checked(BRANCH_SOURCE), Target::Wasm32)
         .unwrap();
     assert_eq!(ir.matches("call void @makePair").count(), 2, "{ir}");
+    assert_eq!(
+        ir.matches(" = alloca { i64, double }, align 8").count(),
+        1,
+        "{ir}"
+    );
+    assert_eq!(
+        ir.matches("ptr sret({ i64, double }) align 8 %record_slot0")
+            .count(),
+        2,
+        "{ir}"
+    );
     assert_eq!(ir.matches("phi i64").count(), 2, "{ir}");
+}
+
+#[test]
+fn sequential_wasm_record_calls_reuse_slots_without_aliasing_arguments() {
+    let source = checked(
+        r#"&{ U64; Float64; } = .machine;
+        Pair = &{ left : U64; right : Float64; };
+        Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
+            swapPair : Pair -> Pair -> (Pair -> R) -> R;
+        };
+        \ (R : $ { 0 }) (done : U64 -> R) (io : Calls R) (x : U64) -> R =
+            io.swapPair &{ left = x; right = 1.5; } &{ left = x; right = 2.5; }
+                \ (first : Pair) -> R =
+                    io.swapPair first first \ (second : Pair) -> R = done second.left"#,
+    );
+    let arguments = [CAbiType::Record(PAIR), CAbiType::Record(PAIR)];
+    let entry = Export::new("runPair", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("swapPair", &arguments, PAIR)
+        .unwrap();
+    let ir = entry.llvm_ir_for(&source, Target::Wasm32).unwrap();
+    assert_eq!(ir.matches("call void @swapPair").count(), 2, "{ir}");
+    assert_eq!(
+        ir.matches(" = alloca { i64, double }, align 8").count(),
+        3,
+        "{ir}"
+    );
+    for slot in ["%record_slot0", "%record_arg0_0", "%record_arg0_1"] {
+        assert_eq!(ir.matches(&format!("align 8 {slot}")).count(), 2, "{ir}");
+    }
 }
 
 #[test]
