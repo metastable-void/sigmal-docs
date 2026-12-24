@@ -2455,6 +2455,16 @@ Bind `branded` with one `U64` argument and a one-field C record result `[("value
 
 A C caller can also pass that record to a pure function taking `Box`. The adapter checks the payload row, constructs the public `Wrap` value, and then calls the checked Sigmal function. The [one-field source](../examples/c-abi-nominal-argument.sigmal) and [reversed two-field source](../examples/c-abi-nominal-pair-argument.sigmal) are checked by the Rust test. The C caller checks both, including a C field order different from the Sigmal declaration. The C embedding test checks a two-field nominal round trip and rejects mismatched parameter and result descriptors separately. A mismatched scalar type or an extra payload field is rejected.
 
+#### Returning a checked result to C
+
+An explicit adapter can turn a nominal `Result` into a record for a C boundary. The [checked byte conversion](../examples/checked-byte-c-record.sigmal) returns `status = 0` and the byte value on success, `status = 1` below range, or `status = 2` above range. Both error cases initialize `value` to zero.
+
+```sigmal
+{{#include ../examples/checked-byte-c-record.sigmal}}
+```
+
+Bind the result as `[ ("status", U64), ("value", U64) ]` with one `I64` argument. On x86-64 System V, the two members return in integer registers. The [C caller](../examples/checked-byte-c-record.c) checks every byte and both signed endpoints. The Rust test also checks that the source selects the expected result for success and both errors, and rejects a C descriptor with the wrong field key. The encoding is explicit in Sigmal; no new enum layout or trusted conversion rule is needed.
+
 ### Calling a C function that returns a record
 
 An operation binding can receive a flat C record on x86-64 System V. The Sigmal source describes the request and gives the complete record to its continuation. This [example](../examples/c-record-call.sigmal) reads both fields of a result with one integer and one floating-point member.

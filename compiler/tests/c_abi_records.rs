@@ -20,11 +20,103 @@ const BRANDED_ARGUMENT: &str =
     include_str!("../../book/src/examples/c-abi-nominal-argument.sigmal");
 const BRANDED_PAIR_ARGUMENT: &str =
     include_str!("../../book/src/examples/c-abi-nominal-pair-argument.sigmal");
+const CHECKED_BYTE_RECORD: &str =
+    include_str!("../../book/src/examples/checked-byte-c-record.sigmal");
+const CHECKED_BYTE_FIELDS: [(&str, Scalar); 2] = [("status", Scalar::U64), ("value", Scalar::U64)];
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new()
         .check(source.as_bytes())
         .unwrap_or_else(|err| panic!("{err}: {source}"))
+}
+
+#[test]
+fn a_result_can_cross_the_c_boundary_as_an_explicit_record() {
+    let unit = checked(CHECKED_BYTE_RECORD);
+    let export = Export::new("checked_byte", 1)
+        .with_c_abi(&[C::Scalar(Scalar::I64)], C::Record(&CHECKED_BYTE_FIELDS))
+        .unwrap();
+    let ir = export.llvm_ir(&unit).unwrap();
+    assert!(
+        ir.contains("define { i64, i64 } @checked_byte(i64 %flat0)"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("define internal i64 @SigmalRecordOutput0"),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("define internal i64 @SigmalRecordOutput1"),
+        "{ir}"
+    );
+
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit("codec", CHECKED_BYTE_RECORD.as_bytes())
+        .unwrap();
+    for (input, status, value) in [
+        ("0", 0, 0),
+        ("255", 0, 255),
+        ("256", 2, 0),
+        (".machine.fromBitsI64 0xffff_ffff_ffff_ffff", 1, 0),
+        (".machine.fromBitsI64 0x8000_0000_0000_0000", 1, 0),
+        (".machine.fromBitsI64 0x7fff_ffff_ffff_ffff", 2, 0),
+    ] {
+        for (field, expected) in [("status", status), ("value", value)] {
+            let source = format!("(.codec ({input})).{field}");
+            assert_eq!(
+                compiler.check(source.as_bytes()).unwrap().as_u64(),
+                Some(expected),
+                "{source}"
+            );
+        }
+    }
+
+    let wrong_field = Export::new("checked_byte", 1)
+        .with_c_abi(
+            &[C::Scalar(Scalar::I64)],
+            C::Record(&[("code", Scalar::U64), ("value", Scalar::U64)]),
+        )
+        .unwrap();
+    assert_eq!(
+        wrong_field.llvm_ir(&unit).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let wrong_kind = Export::new("checked_byte", 1)
+        .with_c_abi(
+            &[C::Scalar(Scalar::I64)],
+            C::Record(&[("status", Scalar::I64), ("value", Scalar::U64)]),
+        )
+        .unwrap();
+    assert_eq!(
+        wrong_kind.llvm_ir(&unit).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let wrong_argument = Export::new("checked_byte", 1)
+        .with_c_abi(&[C::Scalar(Scalar::U64)], C::Record(&CHECKED_BYTE_FIELDS))
+        .unwrap();
+    assert_eq!(
+        wrong_argument.llvm_ir(&unit).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    Export::new("checked_byte", 1)
+        .with_c_abi(
+            &[C::Scalar(Scalar::I64)],
+            C::Record(&[("value", Scalar::U64), ("status", Scalar::U64)]),
+        )
+        .unwrap()
+        .llvm_ir(&unit)
+        .unwrap();
+
+    let direct = checked(
+        "&{ I64; U8; } = .machine; \
+         \\ (x : I64) -> .std.core.Result U8 (.std.low.convert.RangeError) = \
+         .std.low.convert.i64.u8 x",
+    );
+    assert_eq!(
+        export.llvm_ir(&direct).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
 }
 
 #[test]

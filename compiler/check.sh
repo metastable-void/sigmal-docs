@@ -45,6 +45,7 @@ write_fixture() {
     write_fixture twice_client book/src/examples/twice-client.sigmal
     write_fixture access_source book/src/examples/byte-access.sigmal
     write_fixture c_abi_bump_source book/src/examples/c-abi-bump.sigmal
+    write_fixture checked_byte_c_record_source book/src/examples/checked-byte-c-record.sigmal
     write_fixture c_record_argument_source book/src/examples/c-record-argument.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
@@ -108,6 +109,7 @@ check_c() {
     "$cc" -std=c11 -Wall -Wextra -Werror -I"$work" compiler/c-api/test.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
     rm -f "$work/record.o"
+    rm -f "$work/checked-byte.o"
     (
         cd "$work"
         printf '%s\n' 'unrelated host file' > sentinel
@@ -124,6 +126,10 @@ check_c() {
                         "$repo/book/src/examples/c-api-record-caller.c" record.o \
                         -o record-client
                     ./record-client
+                    "$cc" -std=c11 -Wall -Wextra -Werror \
+                        "$repo/book/src/examples/checked-byte-c-record.c" checked-byte.o \
+                        -o checked-byte-client
+                    ./checked-byte-client
                     ;;
             esac
         fi

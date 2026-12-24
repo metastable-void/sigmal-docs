@@ -1,0 +1,12 @@
+&{ I64; U64; } = .machine;
+convert = .std.low.convert;
+
+:: A C caller receives one explicit tag and one initialized payload.
+\ (x : I64) -> &{ status : U64; value : U64; } =
+    ^ convert.i64.u8 x {
+        Ok b => &{ status = 0; value = convert.u8.u64 b; };
+        Err e => ^ e {
+            Below => &{ status = 1; value = 0; };
+            Above => &{ status = 2; value = 0; };
+        };
+    }
