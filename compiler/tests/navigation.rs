@@ -339,3 +339,30 @@ fn record_alias_abstains_when_its_source_is_not_a_written_literal() {
     let projection = source.rfind(".a").unwrap() + 1;
     assert_eq!(source_definition_at(source, projection).unwrap(), None);
 }
+
+#[test]
+fn earlier_record_fields_supply_literal_aliases_in_later_initializers() {
+    let source = "r = &{ a = 1; }; value = &{ r = &{ a = 2; }; s = r; picked = s.a; };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = 2").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+
+    let source = r#"r = &{ a = 1; }; k = .std.core.TextSym "r";
+        value = &{ @{ k } = &{ a = 2; }; picked = r.a; };"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(source_definition_at(source, projection).unwrap(), None);
+
+    let source = "v : &{ s : &{ a : .std.core.Nat; }; r : &{ a : .std.core.Nat; }; picked : .std.core.Nat; } = &{ r = &{ a = 2; }; s = r; picked = s.a; };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = 2").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+}

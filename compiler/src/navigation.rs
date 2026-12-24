@@ -359,7 +359,11 @@ impl<'a> Navigator<'a> {
                 for (key, value) in fields {
                     self.key(key);
                     self.expr(value);
-                    self.bind(key);
+                    if matches!(&expr.kind, Form::Record(_)) {
+                        self.bind_value(key, value);
+                    } else {
+                        self.bind(key);
+                    }
                 }
                 self.scope.truncate(base);
             }
