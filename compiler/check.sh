@@ -354,6 +354,32 @@ for t in wasm32 x86_64; do
         test ! -s "$work/unexpected"
         grep -q '@extra' "$work/diag"
     done
+    "$cli" "$t-object" unused 0 < book/src/examples/answer.sigmal > "$work/unused.o"
+    "$llvm_bin/llvm-ar" --format=gnu rcs "$work/helpers.a" "$work/other.o" "$work/unused.o"
+    link_helper() {
+        PATH=/nonexistent "$cli" "$t" answer 0 --import-u32 other --object "helper=$1" \
+            < book/src/examples/return-word.sigmal
+    }
+    link_helper "$work/other.o" > "$work/direct.$t"
+    link_helper "$work/helpers.a" > "$work/archived.$t"
+    cmp "$work/direct.$t" "$work/archived.$t"
+    "$llvm_bin/llvm-ar" --format=gnu rcsT "$work/thin.a" "$work/other.o"
+    "$llvm_bin/llvm-ar" --format=gnu rcs "$work/wrong.a" "$work/wrong.o"
+    "$llvm_bin/llvm-ar" --format=gnu rcS "$work/unindexed.a" "$work/other.o"
+    printf '%s\n' 'define i32 @other() { ret i32 42 }' |
+        "$llvm_bin/llvm-as" -o "$work/helper.bc"
+    "$llvm_bin/llvm-ar" --format=gnu rcs "$work/bitcode.a" "$work/helper.bc"
+    for f in "$work/thin.a" "$work/wrong.a" "$work/unindexed.a" "$work/bitcode.a"; do
+        if link_helper "$f" > "$work/unexpected" 2> "$work/diag"; then echo "unexpected archive success $t $f"; exit 1; fi
+        test ! -s "$work/unexpected"
+        grep -q 'helper' "$work/diag"
+    done
+    cp "$work/helpers.a" "$work/bad-index.a"
+    # GNU ar stores the first member offset at bytes 72 through 75.
+    printf '\000\000\000\010' | dd of="$work/bad-index.a" bs=1 seek=72 conv=notrunc 2>/dev/null
+    if link_helper "$work/bad-index.a" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+    test ! -s "$work/unexpected"
+    grep -Fq 'archive index names an unvalidated member' "$work/diag"
     link_with_extra_object "$work/empty.o" > "$work/again.$t"
     cmp "$work/with-empty.$t" "$work/again.$t"
 done

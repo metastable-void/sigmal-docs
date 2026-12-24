@@ -4,6 +4,7 @@
 #include <lld/Common/ErrorHandler.h>
 #include <lld/Common/Filesystem.h>
 #include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/StringSet.h>
@@ -340,6 +341,14 @@ static llvm::Error validateCoffArchive(llvm::StringRef bytes, llvm::StringRef na
   return error;
 }
 
+static bool matchesObject(const llvm::object::ObjectFile &obj, unsigned target) {
+  return obj.isRelocatableObject() &&
+         (target == 0 ? obj.isWasm() && obj.getArch() == llvm::Triple::wasm32
+          : target == 1 ? obj.isELF() && obj.getArch() == llvm::Triple::x86_64 &&
+                            obj.isLittleEndian() && obj.getBytesInAddress() == 8
+                        : obj.isCOFF() && obj.getArch() == llvm::Triple::x86_64);
+}
+
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
                                   unsigned target, bool executable, llvm::ArrayRef<ObjectBuffer> entries,
                                   Calls &calls, WasmExports &requirements) {
@@ -350,11 +359,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   if (!file)
     return file.takeError();
   const auto &obj = **file;
-  bool matches = target == 0 ? obj.isWasm() && obj.getArch() == llvm::Triple::wasm32
-                 : target == 1 ? obj.isELF() && obj.getArch() == llvm::Triple::x86_64 &&
-                                       obj.isLittleEndian() && obj.getBytesInAddress() == 8
-                               : obj.isCOFF() && obj.getArch() == llvm::Triple::x86_64;
-  if (!obj.isRelocatableObject() || !matches)
+  if (!matchesObject(obj, target))
     return llvm::createStringError("expected a relocatable object for the link target");
   if (target == 1) {
     if (auto error = collectCalls(obj, calls, executable))
@@ -419,6 +424,47 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     llvm::StringRef name(entry.data, entry.size);
     if (!found.lookup(name))
       return llvm::createStringError(llvm::Twine("object does not define an export named ") + name);
+  }
+  return llvm::Error::success();
+}
+
+static llvm::Error validateArchive(llvm::StringRef bytes, llvm::StringRef name,
+                                   unsigned target, bool executable, Calls &calls) {
+  if (!bytes.starts_with("!<arch>\n"))
+    return llvm::createStringError("expected a self-contained GNU object archive");
+  auto archive = llvm::object::Archive::create(llvm::MemoryBufferRef(bytes, name));
+  if (!archive)
+    return archive.takeError();
+  if ((*archive)->isThin() || (*archive)->kind() != llvm::object::Archive::K_GNU ||
+      !(*archive)->hasSymbolTable())
+    return llvm::createStringError("expected an indexed, self-contained GNU object archive");
+  llvm::DenseSet<uint64_t> offsets;
+  llvm::Error error = llvm::Error::success();
+  for (const auto &member : (*archive)->children(error)) {
+    offsets.insert(member.getChildOffset());
+    auto file = member.getAsBinary();
+    if (!file)
+      return file.takeError();
+    auto *object = llvm::dyn_cast<llvm::object::ObjectFile>(file->get());
+    if (!object || !matchesObject(*object, target))
+      return llvm::createStringError("archive contains a non-relocatable or wrong-target member");
+    if (target == 1) {
+      // shortcut: unused ELF members can fail this call check, narrow it after tracking selected members.
+      if (auto failure = collectCalls(*object, calls, executable))
+        return failure;
+    }
+  }
+  if (error)
+    return error;
+  if (offsets.empty())
+    return llvm::createStringError("archive has no object members");
+  // DECISION(2026-12-24): Check every indexed member against the validated walk. Why: Wasm LLD can follow an index offset into bytes the walk never visited.
+  for (const auto &symbol : (*archive)->symbols()) {
+    auto member = symbol.getMember();
+    if (!member)
+      return member.takeError();
+    if (!offsets.contains(member->getChildOffset()))
+      return llvm::createStringError("archive index names an unvalidated member");
   }
   return llvm::Error::success();
 }
@@ -566,7 +612,11 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
     auto name = i == 0 ? inputName.str() : "sigmal-" + std::to_string(i) + ".o";
     llvm::StringRef bytes(objects[i].data, objects[i].size);
     auto entry = i == 0 ? exports : llvm::ArrayRef<ObjectBuffer>();
-    if (auto error = validateObject(bytes, name, target, executable, entry, calls, requirements)) {
+    const bool archive = i != 0 && target != 2 &&
+                         (bytes.starts_with("!<arch>\n") || bytes.starts_with("!<thin>\n"));
+    auto error = archive ? validateArchive(bytes, name, target, executable, calls)
+                         : validateObject(bytes, name, target, executable, entry, calls, requirements);
+    if (error) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }

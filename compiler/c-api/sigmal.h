@@ -433,18 +433,20 @@ sigmal_status sigmal_build_bound_exports_into(const sigmal_request *request,
                                              const sigmal_bound_field_export *fields,
                                              size_t count, sigmal_delivery delivery);
 
-/* Link with per-request limits and an optional provider of trusted objects.
+/* Link with per-request limits and an optional provider of trusted inputs.
    Zero-initialize options. Set each byte limit to SIZE_MAX for no limit.
    provider_bytes counts all chunks from read_object. output_bytes counts
    the linked image alone. Exceeding either returns SIGMAL_REQUEST_FAILED.
 
-   Before entering LLD, the library reads objects in plan order. Each NULL
+   Before entering LLD, the library reads inputs in plan order. Each NULL
    contents pointer requests one call to read_object. An earlier error can
    stop the build. A missing callback means missing input.
    The key is borrowed UTF-8 and may contain zero bytes. Use the same pinned
    snapshot throughout the build. Offer chunks and return status as for
-   sigmal_lookup. A successful empty stream denotes a present empty object.
-   All supplied objects must come from trusted toolchains. */
+   sigmal_lookup. A successful empty stream denotes a present empty input.
+   The first input must be a relocatable object. Later inputs may also be
+   indexed, self-contained target archives. All inputs must come from trusted
+   toolchains. */
 typedef sigmal_status (*sigmal_read_object)(void *ctx, sigmal_bytes key,
                                             sigmal_offer offer, void *sink);
 typedef struct {

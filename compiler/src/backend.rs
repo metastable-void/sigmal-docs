@@ -7,7 +7,9 @@ use crate::{
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, slice};
 
-/// An ordered link input. `Some` supplies the complete object, even if empty.
+/// An ordered link input. The first must be a relocatable object. Later inputs
+/// may also be indexed, self-contained target archives. `Some` supplies the
+/// complete bytes, even if empty.
 /// `None` asks the [`LinkOptions`] provider or reports a missing input.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkInput<'a> {
@@ -71,8 +73,8 @@ pub(crate) fn object(ir: &str, target: Target) -> Result<Vec<u8>, String> {
 /// The first input must define the exported function.
 ///
 /// # Safety
-/// Use inputs from trusted toolchains only. LLVM and LLD parse native object
-/// formats in process. Their format checks do not make arbitrary bytes safe.
+/// Use inputs from trusted toolchains only. LLVM and LLD parse object and
+/// archive formats in process. Their format checks do not make arbitrary bytes safe.
 pub unsafe fn link_objects(
     target: Target,
     export: &str,
@@ -95,7 +97,7 @@ impl Artifact {
     }
 }
 
-/// Supply one trusted relocatable object in order, in as many chunks as needed.
+/// Supply one trusted link input in order, in as many chunks as needed.
 /// Return success only after the last byte. A chunk can be reused on return
 /// from `offer`. All reads must use the same snapshot as the rest of the build.
 pub type ObjectProvider<'a> =

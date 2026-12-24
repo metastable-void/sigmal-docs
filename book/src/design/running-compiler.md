@@ -3461,7 +3461,7 @@ cli=target/release/sigmalc
 wasm-interp answer.wasm -r answer
 ```
 
-The last command prints `answer() => i32:42`. Use `x86_64-object` and `x86_64` for an ELF build. The CLI opens `other.o` when the compiler requests `provider` after emitting the entry object. The library receives the logical key and the bytes. Supply additional `--object KEY=PATH` arguments in link order.
+The last command prints `answer() => i32:42`. Use `x86_64-object` and `x86_64` for an ELF build. The CLI opens `other.o` when the compiler requests `provider` after emitting the entry object. The library receives the logical key and the bytes. Supply additional `--object KEY=PATH` arguments in link order. An additional input can be an indexed, self-contained GNU archive of relocatable objects for that target. LLD selects only the members it needs. The first input in a saved link must still be a relocatable object defining the requested export. The compiler rejects thin archives, missing indices, bitcode and wrong-target members before linking.
 
 This binding supports one external function with the C signature `uint32_t other(void)` or the Wasm signature `() -> i32`. The exported function calls it once per invocation, even if the Sigmal function ignores the result or uses it twice. The export arity counts the remaining `U32` parameters. The names must differ and follow the [export restrictions](#what-the-prototype-accepts). The binding author must check the external signature. An ELF symbol alone cannot establish the C prototype. The hosted test uses a C function that increments a counter on each call. Both a continuation that adds the word to itself and one that always returns `7` must advance the counter exactly once.
 
