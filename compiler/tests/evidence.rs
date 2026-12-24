@@ -117,6 +117,63 @@ fn portable_package_supplies_its_own_checked_claim() {
 }
 
 #[test]
+fn built_in_root_names_can_be_resolver_unit_ids() {
+    let mut claim = Compiler::new();
+    claim.add_evidence("std", package(b"42")).unwrap();
+    let table_error = claim.check(b"0").unwrap_err();
+    assert_eq!(table_error.kind, ErrorKind::Unsupported);
+    assert_eq!(table_error.unit.as_deref(), Some("std"));
+    assert!(table_error.message.contains("table mode"));
+    assert_eq!(
+        claim
+            .check_with(
+                br#"_ = .std.core.Nat; .@{ .std.core.BytesSym b"std" }"#,
+                None,
+                |lookup, offer| match lookup {
+                    Lookup::Bytes(b"std") => offer(b"std"),
+                    Lookup::Read("std") => offer(b".std.core.Nat"),
+                    _ => panic!("{lookup:?}"),
+                },
+            )
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+
+    let mut portable = Compiler::new();
+    portable
+        .add_portable_package("machine", package(b"41"))
+        .unwrap();
+    assert_eq!(
+        portable.check(b"0").unwrap_err().unit.as_deref(),
+        Some("machine")
+    );
+    assert_eq!(
+        portable
+            .check_with(
+                br#".@{ .std.core.BytesSym b"machine" }"#,
+                None,
+                |lookup, offer| match lookup {
+                    Lookup::Bytes(b"machine") => offer(b"machine"),
+                    _ => panic!("portable source requested: {lookup:?}"),
+                },
+            )
+            .unwrap()
+            .as_nat(),
+        Some(41)
+    );
+    assert_eq!(
+        portable
+            .check_with(b".machine.wrapAdd 1 2", None, |lookup, _| {
+                panic!("built-in root requested: {lookup:?}")
+            })
+            .unwrap()
+            .as_u32(),
+        Some(3)
+    );
+}
+
+#[test]
 fn portable_package_obeys_budgets_and_grants_no_ownership_contract() {
     let bytes = package(TWICE);
     let mut compiler = Compiler::new();

@@ -222,6 +222,15 @@ fn limits_apply_to_the_assembled_row() {
 #[test]
 fn selection_is_separate_from_builtin_keys_and_from_reading_bytes() {
     let mut c = Compiler::new();
+    assert!(Compiler::new().add_unit(&"x".repeat(4096), b"0").is_ok());
+    assert_eq!(
+        c.add_unit("", b"0").unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        c.add_unit(&"x".repeat(4097), b"0").unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
     let entry = br#"_ = .std.core.Nat; .@{ .std.core.BytesSym b"std" }"#;
     let checked = c
         .check_with(entry, None, |lookup, offer| {

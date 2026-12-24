@@ -361,8 +361,11 @@ impl Compiler {
     }
 
     /// Install an immutable source unit under a key such as `id` for `.id`.
+    /// The key is also its nonempty unit ID, limited to 4096 UTF-8 bytes.
     pub fn add_unit(&mut self, key: &str, source: &[u8]) -> Result<()> {
-        let error = if matches!(key, "std" | "machine") {
+        let error = if key.is_empty() || key.len() > MAX_ID_BYTES {
+            Diagnostic::unsupported("invalid unit ID")
+        } else if matches!(key, "std" | "machine") {
             Diagnostic::new(0..0, "reserved resolver key")
         } else if self.units.contains_key(key) {
             Diagnostic::new(0..0, "duplicate resolver key")
@@ -401,6 +404,8 @@ impl Compiler {
 
     /// Add a checked proof package as a compile unit. In resolver mode,
     /// its ID takes precedence over source lookup for the whole request.
+    /// The built-in `.std` and `.machine` roots still take precedence over
+    /// matching text keys; another key may select either ID.
     /// Its checked claim supplies the type. Local sites and ownership contracts
     /// cannot be recovered from this package, so imports grant neither.
     pub fn add_portable_package<'a>(
@@ -412,7 +417,7 @@ impl Compiler {
     }
 
     fn attach(&mut self, id: &str, package: Cow<'_, [u8]>, kind: EvidenceKind) -> Result<()> {
-        if id.is_empty() || id.len() > MAX_ID_BYTES || matches!(id, "std" | "machine") {
+        if id.is_empty() || id.len() > MAX_ID_BYTES {
             return Err(Diagnostic::unsupported(
                 "invalid unit ID for proof or interface",
             ));
@@ -451,6 +456,12 @@ impl Compiler {
 
     fn require_claims(&self) -> Result<()> {
         for (id, evidence) in &self.evidence {
+            if matches!(id.as_str(), "std" | "machine") {
+                return Err(Diagnostic {
+                    unit: Some(id.clone()),
+                    ..Diagnostic::unsupported("built-in root cannot select this unit in table mode")
+                });
+            }
             if evidence.kind != EvidenceKind::Portable && !self.units.contains_key(id) {
                 return Err(Diagnostic {
                     unit: Some(id.clone()),

@@ -1114,7 +1114,7 @@ With the LLVM and LLD backends built in, the same `--portable` import works with
 
 The reader checks the package's claim as a type and its value at that type. A client can still require another type with an annotation; a mismatch fails. Use `--package` for any digest imports in the portable package. In Rust, register it with `Compiler::add_portable_package(id, bytes)`. In C, set `sigmal_evidence.kind` to `SIGMAL_EVIDENCE_PORTABLE`. Ordinary `--evidence` and `SIGMAL_EVIDENCE_CLAIM` continue to check against a separately supplied source claim.
 
-The explicit portable ID is reserved for that request. It wins over a resolver's source mapping, including an alias or nontext key that selects the same ID; the resolver does not read source for it. A host cache must include the registered portable IDs and their package bytes in its request key.
+The explicit portable ID is reserved for that request. It wins over a resolver's source mapping, including an alias or nontext key that selects the same ID; the resolver does not read source for it. The built-in `.std` and `.machine` roots still win over those text keys. In resolver mode, another key can select a portable package whose ID is `std` or `machine`. Unit-table mode rejects such packages because no key could reach them. A host cache must include the registered portable IDs and their package bytes in its request key.
 
 The freestanding guest accepts the same `--portable twice=twice.cbor` option through `compiler/run-guest.sh`. Its next boot reads only the package and the client source.
 
