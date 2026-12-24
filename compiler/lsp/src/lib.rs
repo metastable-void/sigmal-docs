@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use sigmal::{
     Compiler, Diagnostic, ErrorKind, HighlightKind, Lookup, ProviderError, highlight,
-    source_definitions,
+    source_definitions, source_root_at,
 };
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Write};
@@ -115,6 +115,7 @@ impl Server {
                     "jsonrpc": "2.0", "id": id,
                     "result": {"capabilities": {"textDocumentSync": 1,
                         "documentSymbolProvider": true,
+                        "definitionProvider": true,
                         "semanticTokensProvider": {
                             "legend": {"tokenTypes": ["variable", "number", "string", "comment", "operator"],
                                        "tokenModifiers": []},
@@ -287,6 +288,37 @@ impl Server {
                 });
                 vec![json!({"jsonrpc": "2.0", "id": id, "result": result})]
             }
+            "textDocument/definition" => {
+                let Some(id) = id else {
+                    return Vec::new();
+                };
+                let Some(uri) = message
+                    .get("params")
+                    .and_then(|p| p.get("textDocument"))
+                    .and_then(|d| d.get("uri"))
+                    .and_then(Value::as_str)
+                else {
+                    return vec![error(id, -32602, "Missing document URI")];
+                };
+                let Some(cursor) = message.get("params").and_then(|p| p.get("position")) else {
+                    return vec![error(id, -32602, "Missing position")];
+                };
+                if cursor.get("line").and_then(Value::as_u64).is_none()
+                    || cursor.get("character").and_then(Value::as_u64).is_none()
+                {
+                    return vec![error(id, -32602, "Invalid position")];
+                }
+                let result = self.documents.get(uri).and_then(|document| {
+                    let byte = byte_offset(&document.text, cursor)?;
+                    let key = source_root_at(&document.text, byte).ok().flatten()?;
+                    let target = self.unit_documents.get(&key)?;
+                    self.documents.get(target)?;
+                    Some(json!({"uri": target, "range": {
+                        "start": {"line": 0, "character": 0},
+                        "end": {"line": 0, "character": 0}}}))
+                });
+                vec![json!({"jsonrpc": "2.0", "id": id, "result": result})]
+            }
             "initialized" | "textDocument/didSave" | "$/cancelRequest" => Vec::new(),
             _ => id
                 .map(|id| vec![error(id, -32601, "Method not found")])
@@ -422,6 +454,39 @@ fn position(text: &str, byte: usize) -> Value {
         }
     }
     json!({"line": line, "character": character})
+}
+
+fn byte_offset(text: &str, position: &Value) -> Option<usize> {
+    let line = position.get("line")?.as_u64()?;
+    let character = position.get("character")?.as_u64()?;
+    let mut current_line = 0u64;
+    let mut current_character = 0u64;
+    let mut chars = text.char_indices().peekable();
+    while let Some((byte, c)) = chars.next() {
+        if current_line == line {
+            if character <= current_character
+                || matches!(c, '\r' | '\n')
+                || character < current_character + c.len_utf16() as u64
+            {
+                return Some(byte);
+            }
+        }
+        match c {
+            '\r' => {
+                if chars.peek().is_some_and(|&(_, next)| next == '\n') {
+                    chars.next();
+                }
+                current_line += 1;
+                current_character = 0;
+            }
+            '\n' => {
+                current_line += 1;
+                current_character = 0;
+            }
+            _ => current_character += c.len_utf16() as u64,
+        }
+    }
+    (current_line == line).then_some(text.len())
 }
 
 fn semantic_tokens(text: &str) -> Vec<u32> {
@@ -679,6 +744,73 @@ mod tests {
         server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didClose",
             "params": {"textDocument": {"uri": "mem://unit"}}}));
         assert_eq!(server.handle(request())[0]["result"], Value::Null);
+    }
+
+    #[test]
+    fn definition_follows_only_mapped_text_roots() {
+        let mut server = Server::default();
+        let initialized = server.handle(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"initializationOptions": {"unitDocuments": {"math": "memory:math"}}}}));
+        assert_eq!(
+            initialized[0]["result"]["capabilities"]["definitionProvider"],
+            true
+        );
+        for (uri, text) in [
+            ("memory:math", "42"),
+            ("memory:entry", "x = \"😀\"; value = .math; r = value.math;"),
+        ] {
+            server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                "params": {"textDocument": {"uri": uri, "version": 1, "text": text}}}));
+        }
+        let request = |character| {
+            json!({"jsonrpc": "2.0", "id": 2,
+            "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": "memory:entry"},
+                "position": {"line": 0, "character": character}}})
+        };
+        assert_eq!(
+            server.handle(request(19))[0]["result"],
+            json!({
+                "uri": "memory:math", "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 0}}
+            })
+        );
+        assert_eq!(server.handle(request(37))[0]["result"], Value::Null);
+        let invalid = server.handle(json!({"jsonrpc": "2.0", "id": 3,
+            "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": "memory:entry"},
+                "position": {"line": -1, "character": 0}}}));
+        assert_eq!(invalid[0]["error"]["code"], -32602);
+        server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didClose",
+            "params": {"textDocument": {"uri": "memory:math"}}}));
+        assert_eq!(server.handle(request(19))[0]["result"], Value::Null);
+    }
+
+    #[test]
+    fn byte_offsets_follow_utf16_and_line_endings() {
+        let text = "a😀\r\né\rZ\n";
+        assert_eq!(
+            byte_offset(text, &json!({"line": 0, "character": 1})),
+            Some(1)
+        );
+        assert_eq!(
+            byte_offset(text, &json!({"line": 0, "character": 2})),
+            Some(1)
+        );
+        assert_eq!(
+            byte_offset(text, &json!({"line": 0, "character": 9})),
+            Some(5)
+        );
+        assert_eq!(
+            byte_offset(text, &json!({"line": 1, "character": 0})),
+            Some(7)
+        );
+        assert_eq!(
+            byte_offset(text, &json!({"line": 2, "character": 0})),
+            Some(10)
+        );
+        assert_eq!(byte_offset(text, &json!({"line": 4, "character": 0})), None);
     }
 
     #[test]

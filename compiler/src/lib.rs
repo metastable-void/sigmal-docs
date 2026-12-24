@@ -38,11 +38,42 @@ pub struct SourceDefinition {
 /// Parse complete leading definitions for editor outlines, even if later source is invalid.
 /// This does not resolve imports or check types.
 pub fn source_definitions(source: &str) -> Result<Vec<SourceDefinition>> {
+    let parsed = parse_complete_prefix(source, parser::parse)?;
+    let syntax::Form::Block(bindings, _) = parsed.kind else {
+        return Ok(Vec::new());
+    };
+    Ok(bindings
+        .into_iter()
+        .filter_map(|binding| {
+            let syntax::Binding::Define(Some(key), _, _) = binding else {
+                return None;
+            };
+            let syntax::Identity::Text(name) = key.name else {
+                return None;
+            };
+            Some(SourceDefinition {
+                name,
+                span: key.span,
+            })
+        })
+        .collect())
+}
+
+/// Find a written text compile unit root under a UTF-8 byte offset.
+/// The result is syntax-only and does not imply that the root resolves.
+pub fn source_root_at(source: &str, byte: usize) -> Result<Option<String>> {
+    Ok(parse_complete_prefix(source, parser::text_roots)?
+        .into_iter()
+        .find(|(_, span)| span.contains(&byte))
+        .map(|(name, _)| name))
+}
+
+fn parse_complete_prefix<T>(source: &str, parse: impl Fn(&str) -> Result<T>) -> Result<T> {
     let mut cut = source.len();
-    let parsed = loop {
-        match parser::parse(&source[..cut]) {
-            Ok(parsed) => break parsed,
-            // DECISION(2026-12-24): Recover outlines only after invalid syntax. Why: A resource-limit failure must remain an error instead of a truncated success.
+    loop {
+        match parse(&source[..cut]) {
+            Ok(parsed) => return Ok(parsed),
+            // DECISION(2026-12-24): Recover leading editor syntax only after invalid syntax. Why: A resource-limit failure must remain an error instead of a truncated success.
             Err(error) if error.kind == ErrorKind::Invalid => {
                 let Some(prefix) = source.get(..error.span.start) else {
                     return Err(error);
@@ -70,25 +101,7 @@ pub fn source_definitions(source: &str) -> Result<Vec<SourceDefinition>> {
             }
             Err(error) => return Err(error),
         }
-    };
-    let syntax::Form::Block(bindings, _) = parsed.kind else {
-        return Ok(Vec::new());
-    };
-    Ok(bindings
-        .into_iter()
-        .filter_map(|binding| {
-            let syntax::Binding::Define(Some(key), _, _) = binding else {
-                return None;
-            };
-            let syntax::Identity::Text(name) = key.name else {
-                return None;
-            };
-            Some(SourceDefinition {
-                name,
-                span: key.span,
-            })
-        })
-        .collect())
+    }
 }
 
 #[repr(u32)]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Checked, Compiler, ErrorKind, source_definitions};
+use sigmal::{Checked, Compiler, ErrorKind, source_definitions, source_root_at};
 
 const ANSWER: &[u8] = include_bytes!("../../book/src/examples/answer.sigmal");
 const ADD_TWO: &[u8] = include_bytes!("../../book/src/examples/add-two.sigmal");
@@ -36,6 +36,43 @@ fn source_outline_keeps_only_complete_leading_definitions() {
     assert_eq!(
         source_definitions(&too_deep).unwrap_err().kind,
         ErrorKind::Limit
+    );
+}
+
+#[test]
+fn source_roots_distinguish_imports_from_projections_and_grouping() {
+    let source = "x = (.math); y = f .size; z = f (.other); w = .  math; broken = (";
+    assert_eq!(
+        source_root_at(source, source.find(".math").unwrap()).unwrap(),
+        Some("math".into())
+    );
+    assert_eq!(
+        source_root_at(source, source.find("math").unwrap()).unwrap(),
+        Some("math".into())
+    );
+    assert_eq!(
+        source_root_at(source, source.find('(').unwrap()).unwrap(),
+        None
+    );
+    assert_eq!(
+        source_root_at(source, source.find("size").unwrap()).unwrap(),
+        None
+    );
+    assert_eq!(
+        source_root_at(source, source.find("other").unwrap()).unwrap(),
+        Some("other".into())
+    );
+    assert_eq!(
+        source_root_at(source, source.find(".  math").unwrap() + 1).unwrap(),
+        None
+    );
+    assert_eq!(
+        source_root_at(source, source.rfind("math").unwrap()).unwrap(),
+        Some("math".into())
+    );
+    assert_eq!(
+        source_root_at(source, source.find("broken").unwrap()).unwrap(),
+        None
     );
 }
 

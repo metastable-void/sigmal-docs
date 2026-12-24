@@ -16,6 +16,18 @@ pub(crate) fn parse(source: &str) -> Result<Expr, Diagnostic> {
 }
 
 pub(crate) fn parse_unit(source: &str, origin: Origin) -> Result<Expr, Diagnostic> {
+    parse_with_roots(source, origin, false).map(|(expr, _)| expr)
+}
+
+pub(crate) fn text_roots(source: &str) -> Result<Vec<(String, Range<usize>)>, Diagnostic> {
+    parse_with_roots(source, Origin::Profile, true).map(|(_, roots)| roots.unwrap_or_default())
+}
+
+fn parse_with_roots(
+    source: &str,
+    origin: Origin,
+    collect_roots: bool,
+) -> Result<(Expr, Option<Vec<(String, Range<usize>)>>), Diagnostic> {
     let tokens = lex(source)?;
     let closers = matching_delimiters(&tokens)?;
     let mut parser = Parser {
@@ -24,9 +36,11 @@ pub(crate) fn parse_unit(source: &str, origin: Origin) -> Result<Expr, Diagnosti
         closers,
         next: 0,
         nesting: 0,
+        roots: collect_roots.then(Vec::new),
     };
     let start = parser.token().span.start;
-    Ok(parser.body(start, End::Input)?.expr)
+    let expr = parser.body(start, End::Input)?.expr;
+    Ok((expr, parser.roots))
 }
 
 fn matching_delimiters(tokens: &[Token]) -> Result<Vec<usize>, Diagnostic> {
@@ -152,6 +166,7 @@ struct Parser {
     closers: Vec<usize>,
     next: usize,
     nesting: usize,
+    roots: Option<Vec<(String, Range<usize>)>>,
 }
 
 impl Parser {
@@ -609,7 +624,12 @@ impl Parser {
         let mut expression = if self.eat(".") {
             let start = self.tokens[self.next - 1].span.start;
             let (name, depth) = self.lookup_key()?;
-            Parsed::new(start..self.previous_end(), Form::Root(name), depth)?
+            let end = self.previous_end();
+            if let (Some(roots), Identity::Text(text)) = (&mut self.roots, &name.name) {
+                roots.push((text.clone(), start..start + 1));
+                roots.push((text.clone(), name.span.clone()));
+            }
+            Parsed::new(start..end, Form::Root(name), depth)?
         } else {
             self.atom(context)?
         };
