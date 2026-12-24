@@ -373,9 +373,11 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    record. Set signature empty and types to its parameter types followed by
    one record result type, using sigmal_c_type above. Scalar parameters may
    use any scalar tag except UNIT. Record fields use U64, I64 or FLOAT64.
-   Use SIGMAL_X86_64 or SIGMAL_WASM32 even for IR. For all other kinds, set types to NULL and
-   type_count to zero. The 64-argument limit includes pointers on each side
-   of scalar calls; record calls limit flattened scalar inputs to 64.
+   Use SIGMAL_X86_64 or SIGMAL_WASM32 for IR and objects. An x86-64 executable
+   with caller-supplied startup may use SIGMAL_X86_64_EXE. For all other kinds,
+   set types to NULL and type_count to zero. The 64-argument limit includes
+   pointers on each side of scalar calls; record calls limit flattened scalar
+   inputs to 64.
    Keep all descriptors and their byte ranges readable and unchanged until
    return. The caller must supply functions matching the full C signatures. */
 enum { SIGMAL_CALL = 5, SIGMAL_CALLBACK = 6, SIGMAL_RECORD_CALL = 8 };

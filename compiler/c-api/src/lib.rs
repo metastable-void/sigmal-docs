@@ -616,6 +616,7 @@ unsafe fn run(
     }
     let ir_target = matches!(target, 0 | 1 | 6 | 7);
     let c_abi_target = matches!(target, 0 | 1);
+    let record_call_target = c_abi_target || (target == 2 && executable);
     let target = match target {
         0 => sigmal::Target::Wasm32,
         6 | 7 => sigmal::Target::WindowsX86_64,
@@ -634,7 +635,7 @@ unsafe fn run(
         }
         _ => Vec::new(),
     };
-    if !c_abi_target
+    if !record_call_target
         && binding_types
             .iter()
             .flatten()
