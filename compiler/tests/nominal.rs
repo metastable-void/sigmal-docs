@@ -136,6 +136,52 @@ fn the_same_exported_site_survives_aliases_but_not_a_second_unit() {
 }
 
 #[test]
+fn an_imported_generic_site_keeps_its_identity_across_specializations() {
+    let producer = br#"&{ Sym; } = .std.core.prelude;
+        get = \ (K : Sym) -> Sym = { r = &{ token = { k = K; s = @{}; s }; }; r.token };
+        &{ get = get; }"#;
+    let mut c = Compiler::new();
+    c.add_unit("producer", producer).unwrap();
+    c.add_unit("alias", b".producer").unwrap();
+    c.add_unit("copy", producer).unwrap();
+    for unit in ["producer", "alias"] {
+        let source = format!(
+            r#"&{{ Sym; TextSym; }} = .std.core.prelude;
+            a = .producer.get (TextSym "a"); b = .{unit}.get (TextSym "b");
+            x : &@ @{{ a }} {{}} = &{{}}; y : &@ @{{ b }} {{}} = x; y"#
+        );
+        c.check(source.as_bytes()).unwrap();
+    }
+    let duplicate = br#"TextSym = .std.core.TextSym;
+        get = .producer.get;
+        &{ @{ get (TextSym "a") } = 1; @{ get (TextSym "b") } = 2; }"#;
+    assert!(
+        c.check(duplicate)
+            .unwrap_err()
+            .message
+            .contains("duplicate record key")
+    );
+    c.check(
+        br#"TextSym = .std.core.TextSym;
+        &{ @{ .producer.get (TextSym "a") } = 1;
+           @{ .copy.get (TextSym "b") } = 2; }"#,
+    )
+    .unwrap();
+    let distinct = r#"TextSym = .std.core.TextSym;
+        a = .producer.get (TextSym "a"); b = .copy.get (TextSym "b");
+        x : &@ @{ a } {} = &{}; y : &@ @{ b } {} = x; y"#;
+    c.check(distinct.replace(".producer.get", ".copy.get").as_bytes())
+        .unwrap();
+    let error = c.check(distinct.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(
+        error
+            .message
+            .contains("expression does not have the expected type")
+    );
+}
+
+#[test]
 fn supplied_keys_are_ordinary_symbol_values() {
     let src = r#"
         &{ Nat; TextSym; } = .std.core.prelude;

@@ -484,7 +484,7 @@ The reference compiler's [saved-interface cache](../checked-interfaces.md#checki
 
 | Operation | Result |
 | --- | --- |
-| Call a function twice when its body returns the symbol of one local declaration | Both calls return the same key. Inlining or specializing the function preserves that site. |
+| Call a function twice when its body returns the symbol of one local declaration, including through an imported alias | Both calls return the same key. Inlining or specializing the function preserves that site. |
 | Import that returned key and use it to project a field in another unit | The projection selects the producer's field, provided the imported key normalizes to that site. |
 | Evaluate two local declarations with identical display names | The keys differ. A display name is not part of the comparison. |
 | Re-export a key through two intermediate units | Both paths refer to the original site. Neither intermediate unit creates a new key. |
