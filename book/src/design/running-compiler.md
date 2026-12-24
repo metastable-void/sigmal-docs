@@ -4162,6 +4162,26 @@ The native caller checks empty, terminated and unterminated ranges against a pro
 
 `Repeat` itself promises no progress: replacing `again limit (wrapAdd index 1)` with `again limit index` could loop forever. The scanner advances on every nonzero byte, and its `U32` index cannot wrap while it is below `limit`. This loop belongs to the explicit execution handler. Lowering a pure recursor on a runtime `Nat` remains separate work.
 
+### Incrementing a number in caller storage
+
+The [byte successor](../examples/byte-successor.sigmal) increments a nonnegative integer in a caller-owned byte buffer. The first `length` bytes hold a little-endian payload; an empty payload means zero, and a nonempty payload must end in a nonzero byte. The caller grants readable and writable access to the same `capacity` bytes, with no concurrent writer, and starts the three internal state arguments `index`, `pivot`, and `phase` at zero. This is a raw machine entry; its pointer grant is a caller obligation. A wrapper offered to untrusted callers must fix those three arguments at zero, since other phase values can bypass validation.
+
+```sigmal
+{{#include ../examples/byte-successor.sigmal}}
+```
+
+The entry validates the length and canonical form before writing. It then scans for the first byte below 255. If every payload byte is 255, it checks for one spare byte before changing anything. The write phase clears the lower bytes and increments the pivot byte, or appends a byte with value 1. The result is a `U32` status:
+
+| Status | Meaning |
+| ---: | --- |
+| 0 | Success; the payload length is unchanged. |
+| 1 | Success; the payload length increases by one. |
+| 2 | Insufficient capacity; the buffer is unchanged. |
+| 3 | Noncanonical payload; the buffer is unchanged. |
+| 4 | Length exceeds capacity; the buffer is unchanged. |
+
+The [C caller](../examples/check-byte-successor.c) compares the emitted x86-64 and Wasm objects with a separate successor implementation. It checks guard bytes, 32-byte carry, failure before writes, and repeated increments across a length change. Run `sh compiler/check.sh --llvm` to replay it. This demonstrates explicit machine effects on arbitrary-length caller storage. Lowering the pure `Nat.S` operation for an unknown runtime `Nat` is still separate work.
+
 ### Supplying the operations from memory
 
 In Rust, pass the pairs to `Export::with_calls`. The returned binding supports `llvm_ir`, `object` and `link` with the same inputs as [the single-call adapter](#linking-buffers-with-rust-and-c).

@@ -308,3 +308,28 @@ EOF
     check_fold refill book/src/examples/check-refill.c
     echo 'Both targets passed the 62-word slice test and folded a suffix after a branch.'
 )
+
+check_byte_successor() (
+    src=book/src/examples/byte-successor.sigmal
+    caller=book/src/examples/check-byte-successor.c
+    clang=${CLANG:-clang}
+    if [ -z "${CLANG:-}" ] && ! command -v clang >/dev/null; then
+        clang=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/clang
+    fi
+    for target in x86_64 wasm32; do
+        "$cli" "$target-object" byteSuccessor 5 --load-u8 load --store-u8 store \
+            --repeat again < "$src" > "$work/$target-byte-successor.o"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
+        "$work/x86_64-byte-successor.o" -o "$work/byte-successor"
+    "$work/byte-successor"
+    "$clang" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
+        -Wall -Wextra -Werror -c "$caller" -o "$work/byte-successor-caller.o"
+    "$cli" wasm32 checkByteSuccessor 0 --import-u32 run_case \
+        --object "successor=$work/wasm32-byte-successor.o" \
+        --object "caller=$work/byte-successor-caller.o" \
+        < book/src/examples/return-word.sigmal > "$work/byte-successor.wasm"
+    test "$(wasm-interp "$work/byte-successor.wasm" -r checkByteSuccessor)" = \
+        'checkByteSuccessor() => i32:0'
+    echo 'In-place byte successor matched its C model on x86-64 and Wasm.'
+)

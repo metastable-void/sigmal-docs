@@ -1,0 +1,50 @@
+&{ U8; U32; eqWord; ltWord; wrapAdd; wrapSub; lowByte; widen; } = .machine;
+Unit = .std.core.Unit;
+
+\ (R : $ { 0 }) (done : U32 -> R)
+  (io : &{
+      load : U32 -> (U8 -> R) -> R;
+      store : U32 -> U8 -> (Unit -> R) -> R;
+      again : U32 -> U32 -> U32 -> U32 -> U32 -> R;
+  })
+  (length : U32) (capacity : U32) (index : U32) (pivot : U32)
+  (phase : U32) -> R =
+    ^ eqWord phase 0 {
+        True => ^ ltWord capacity length {
+            True => done 4;
+            False => ^ eqWord length 0 {
+                True => ^ eqWord capacity 0 {
+                    True => done 2;
+                    False => io.again length capacity 0 0 2;
+                };
+                False => io.load (wrapSub length 1) \ (last : U8) -> R =
+                    ^ eqWord (widen last) 0 {
+                        True => done 3;
+                        False => io.again length capacity 0 0 1;
+                    };
+            };
+        };
+        False => ^ eqWord phase 1 {
+            True => ^ ltWord index length {
+                True => io.load index \ (byte : U8) -> R =
+                    ^ eqWord (widen byte) 255 {
+                        True => io.again length capacity (wrapAdd index 1) pivot 1;
+                        False => io.again length capacity 0 index 2;
+                    };
+                False => ^ ltWord length capacity {
+                    True => io.again length capacity 0 length 2;
+                    False => done 2;
+                };
+            };
+            False => ^ ltWord index pivot {
+                True => io.store index 0 \ (_ : Unit) -> R =
+                    io.again length capacity (wrapAdd index 1) pivot 2;
+                False => ^ eqWord pivot length {
+                    True => io.store pivot 1 \ (_ : Unit) -> R = done 1;
+                    False => io.load pivot \ (byte : U8) -> R =
+                        io.store pivot (lowByte (wrapAdd (widen byte) 1))
+                            \ (_ : Unit) -> R = done 0;
+                };
+            };
+        };
+    }
