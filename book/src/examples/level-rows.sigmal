@@ -1,0 +1,18 @@
+Nat = .std.core.Nat;
+Bool = .std.core.Bool;
+Rows = \ (u : Nat) (P : Nat -> $ { u }) -> $ { u } = #{
+    End : Rows u P;
+    More : (\ (k : Nat) -> P k) -> Rows u P -> Rows u P;
+};
+firstAt = \ (u : Nat) (P : Nat -> $ { u }) (k : Nat)
+    (fallback : P k) (xs : Rows u P) -> P k =
+    ^ xs { End => fallback; More row rest => row k; };
+P = \ (k : Nat) -> $ { 0 } = ^ k { Zero => Nat; S _ => Bool; };
+row = \ (k : Nat) -> P k = ^ k : P { Zero => 42; S _ => Bool.True; };
+xs = Rows.More 0 P row (Rows.End 0 P);
+later : Bool = firstAt 0 P 1 Bool.False xs;
+Q = \ (_ : Nat) -> $ { 1 } = $ { 0 };
+types = Rows.More 1 Q (\ (_ : Nat) -> $ { 0 } = Nat) (Rows.End 1 Q);
+chosen : $ { 0 } = firstAt 1 Q 5 Bool types;
+result : chosen = firstAt 0 P 0 0 xs;
+^ later { True => result; False => 0; }

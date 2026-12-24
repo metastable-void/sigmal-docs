@@ -327,6 +327,24 @@ fn book_telescope_and_vector_indices() {
     );
 }
 
+#[test]
+fn a_recursive_family_stores_a_dependent_function_at_a_uniform_level() {
+    let rows = include_str!("../../book/src/examples/level-rows.sigmal");
+    assert_eq!(check(rows).as_nat(), Some(42));
+    let storage = rows.replace("-> $ { u } = #{", "-> $ { 0 } = #{");
+    let err = Compiler::new().check(storage.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert!(
+        err.message
+            .contains("stored field exceeds the family universe"),
+        "{err}"
+    );
+    error(
+        &rows.replace("firstAt 0 P 1 Bool.False xs", "firstAt 0 P 1 0 xs"),
+        ErrorKind::Invalid,
+    );
+}
+
 const ADVANCE: &str = r"N = .std.core.Nat;
 add = \ (n : N) (i : N) -> N = ^ i {
     Zero => n;
