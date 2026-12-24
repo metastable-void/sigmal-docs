@@ -161,6 +161,19 @@ struct LinkRequest {
   LinkRequest(void *context, Allocate allocate) : context(context), allocate(allocate) {}
 };
 
+struct Scratch {
+  void *bytes = nullptr;
+  ~Scratch() { std::free(bytes); }
+};
+
+static uint8_t *scratchAllocate(void *context, size_t size, size_t align) {
+  auto &scratch = *static_cast<Scratch *>(context);
+  if (scratch.bytes || !size || align > alignof(std::max_align_t))
+    return nullptr;
+  scratch.bytes = std::calloc(1, size);
+  return static_cast<uint8_t *>(scratch.bytes);
+}
+
 LinkRequest *active = nullptr;
 constexpr llvm::StringLiteral inputName = "sigmal.o";
 constexpr llvm::StringLiteral outputName = "sigmal-output";
@@ -209,7 +222,7 @@ sigmal_lld_output(llvm::StringRef name, size_t size, unsigned) {
   if (!active || active->requested || name != outputName || size == 0)
     return llvm::createStringError(std::errc::invalid_argument, "unexpected output request");
   active->requested = true;
-  // Rust owns this zeroed allocation for the entire link. LLD only borrows it.
+  // The callback owns a zeroed allocation for the entire link. LLD only borrows it.
   auto *bytes = active->allocate(active->context, size, alignof(std::max_align_t));
   if (!bytes)
     return llvm::createStringError(std::errc::not_enough_memory, "cannot allocate link output");
@@ -428,8 +441,10 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   return llvm::Error::success();
 }
 
+using ArchiveMembers = llvm::StringMap<llvm::StringRef>;
+
 static llvm::Error validateArchive(llvm::StringRef bytes, llvm::StringRef name,
-                                   unsigned target, bool executable, Calls &calls) {
+                                   unsigned target, ArchiveMembers &members) {
   if (!bytes.starts_with("!<arch>\n"))
     return llvm::createStringError("expected a self-contained GNU object archive");
   auto archive = llvm::object::Archive::create(llvm::MemoryBufferRef(bytes, name));
@@ -449,9 +464,19 @@ static llvm::Error validateArchive(llvm::StringRef bytes, llvm::StringRef name,
     if (!object || !matchesObject(*object, target))
       return llvm::createStringError("archive contains a non-relocatable or wrong-target member");
     if (target == 1) {
-      // shortcut: unused ELF members can fail this call check, narrow it after tracking selected members.
-      if (auto failure = collectCalls(*object, calls, executable))
-        return failure;
+      auto memberName = member.getName();
+      if (!memberName)
+        return memberName.takeError();
+      if (memberName->contains('\n') || memberName->contains('\r'))
+        return llvm::createStringError("archive member name contains a line break");
+      auto memberBytes = member.getBuffer();
+      if (!memberBytes)
+        return memberBytes.takeError();
+      // shortcut: empty marks repeated names; LLD's text trace has no member offset.
+      auto tracedName = (llvm::Twine(name) + "(" + *memberName + ")").str();
+      auto [entry, inserted] = members.try_emplace(tracedName, *memberBytes);
+      if (!inserted)
+        entry->second = {};
     }
   }
   if (error)
@@ -466,6 +491,36 @@ static llvm::Error validateArchive(llvm::StringRef bytes, llvm::StringRef name,
     if (!offsets.contains(member->getChildOffset()))
       return llvm::createStringError("archive index names an unvalidated member");
   }
+  return llvm::Error::success();
+}
+
+static llvm::Error collectSelectedCalls(llvm::StringRef trace,
+                                        const ArchiveMembers &members,
+                                        const llvm::StringSet<> &direct,
+                                        Calls &calls, bool executable) {
+  llvm::StringSet<> seen;
+  while (!trace.empty()) {
+    auto [line, rest] = trace.split('\n');
+    trace = rest;
+    if (line.empty() || !seen.insert(line).second)
+      return llvm::createStringError("invalid archive selection trace");
+    if (direct.contains(line))
+      continue;
+    auto member = members.find(line);
+    if (member == members.end())
+      return llvm::createStringError("archive selection trace names an unknown input");
+    if (member->second.empty())
+      return llvm::createStringError("selected archive member has a repeated name");
+    auto file = llvm::object::ObjectFile::createObjectFile(
+        llvm::MemoryBufferRef(member->second, line));
+    if (!file)
+      return file.takeError();
+    if (auto failure = collectCalls(**file, calls, executable))
+      return failure;
+  }
+  for (const auto &name : direct)
+    if (!seen.contains(name.getKey()))
+      return llvm::createStringError("archive selection trace omitted an input");
   return llvm::Error::success();
 }
 
@@ -525,15 +580,18 @@ static llvm::Error validatePe(llvm::StringRef bytes, bool executable) {
 #endif
 
 static bool runLink(LinkRequest &request, Destination dest, llvm::ArrayRef<const char *> args,
-                    lld::DriverDef driver) {
+                    lld::DriverDef driver, std::string *trace = nullptr) {
   if (!driver.d)
     return dest.error("linker driver unavailable");
   std::string diagnostic;
-  llvm::raw_null_ostream out;
+  std::string output;
+  llvm::raw_string_ostream out(output);
   llvm::raw_string_ostream errors(diagnostic);
   active = &request;
   auto result = lld::lldMain(args, out, errors, {driver});
   active = nullptr;
+  if (trace)
+    *trace = std::move(output);
   if (!result.canRunAgain)
     lld::exitLld(result.retCode ? result.retCode : 1);
   if (result.retCode != 0)
@@ -586,6 +644,9 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
     return dest.error("unknown link target");
   LinkRequest request(context, allocate);
   Calls calls;
+  bool hasArchive = false;
+  ArchiveMembers members;
+  llvm::StringSet<> direct;
   if (executable && target == 1)
     calls["_start"].required = true;
   WasmExports requirements;
@@ -614,12 +675,15 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
     auto entry = i == 0 ? exports : llvm::ArrayRef<ObjectBuffer>();
     const bool archive = i != 0 && target != 2 &&
                          (bytes.starts_with("!<arch>\n") || bytes.starts_with("!<thin>\n"));
-    auto error = archive ? validateArchive(bytes, name, target, executable, calls)
+    hasArchive |= archive;
+    auto error = archive ? validateArchive(bytes, name, target, members)
                          : validateObject(bytes, name, target, executable, entry, calls, requirements);
     if (error) {
       *failed = i;
       return dest.error(llvm::toString(std::move(error)));
     }
+    if (!archive)
+      direct.insert(name);
     auto input = request.inputs.try_emplace(name, bytes);
     request.inputIds.try_emplace(name, i + 1);
     args.push_back(input.first->getKeyData());
@@ -634,11 +698,6 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
                                              runtimeObject.size());
     request.inputIds.try_emplace("sigmal-runtime.o", count + 1);
     args.push_back(input.first->getKeyData());
-  }
-  for (const auto &call : calls) {
-    const auto &target = call.second;
-    if (target.required && (!target.defined || !target.allCode))
-      return dest.error((llvm::Twine("expected a function definition for ") + call.first()).str());
   }
   llvm::SmallVector<std::string, 1> exportArgs;
   if (target == 0) {
@@ -679,6 +738,25 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
   if (target == 2)
     driver = {lld::WinLink, lld::coff::link};
 #endif
+  if (target == 1 && hasArchive) {
+    // DECISION(2026-12-24): Trace selected ELF members in a private link. Why: unused members cannot satisfy or fail call checks. Rejected: final-image relocation checks (they lose original symbol bindings).
+    Scratch scratch;
+    LinkRequest probe(&scratch, scratchAllocate);
+    for (const auto &input : request.inputs)
+      probe.inputs.try_emplace(input.getKey(), input.getValue());
+    auto probeArgs = args;
+    probeArgs.push_back("-t");
+    std::string trace;
+    if (!runLink(probe, dest, probeArgs, driver, &trace))
+      return false;
+    if (auto error = collectSelectedCalls(trace, members, direct, calls, executable))
+      return dest.error(llvm::toString(std::move(error)));
+  }
+  for (const auto &call : calls) {
+    const auto &target = call.second;
+    if (target.required && (!target.defined || !target.allCode))
+      return dest.error((llvm::Twine("expected a function definition for ") + call.first()).str());
+  }
   if (!runLink(request, dest, args, driver))
     return false;
   if (executable && target == 1) {

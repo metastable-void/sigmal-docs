@@ -365,6 +365,58 @@ for t in wasm32 x86_64; do
     link_helper "$work/other.o" > "$work/direct.$t"
     link_helper "$work/helpers.a" > "$work/archived.$t"
     cmp "$work/direct.$t" "$work/archived.$t"
+    if [ "$t" = x86_64 ]; then
+        "$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/unused-call.o" <<'EOF'
+__attribute__((visibility("hidden"))) extern unsigned missing(void);
+unsigned unused(void) { return missing(); }
+EOF
+        "$llvm_bin/llvm-ar" --format=gnu rcs "$work/unused-call.a" "$work/other.o" "$work/unused-call.o"
+        link_helper "$work/unused-call.a" > "$work/with-unused-call.so"
+        cmp "$work/direct.$t" "$work/with-unused-call.so"
+        cp "$work/unused.o" "$work/same.o"
+        "$llvm_bin/llvm-ar" --format=gnu rcs "$work/dup-unused.a" "$work/other.o" "$work/same.o"
+        "$llvm_bin/llvm-ar" --format=gnu qs "$work/dup-unused.a" "$work/same.o"
+        link_helper "$work/dup-unused.a" > "$work/with-dup-unused.so"
+        cmp "$work/direct.$t" "$work/with-dup-unused.so"
+        cp "$work/other.o" "$work/selected.o"
+        "$llvm_bin/llvm-ar" --format=gnu rcs "$work/dup-selected.a" "$work/selected.o"
+        "$llvm_bin/llvm-ar" --format=gnu qs "$work/dup-selected.a" "$work/selected.o"
+        if link_helper "$work/dup-selected.a" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+        test ! -s "$work/unexpected"
+        grep -Fq 'selected archive member has a repeated name' "$work/diag"
+        "$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/other-call.o" <<'EOF'
+__attribute__((visibility("hidden"))) extern unsigned bad(void);
+unsigned other(void) { return bad(); }
+EOF
+        "$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/bad-data.o" <<'EOF'
+unsigned bad = 7;
+EOF
+        "$llvm_bin/llvm-ar" --format=gnu rcs "$work/call-data.a" "$work/other-call.o" "$work/bad-data.o"
+        if link_helper "$work/call-data.a" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+        test ! -s "$work/unexpected"
+        grep -Fq 'expected a function definition for bad' "$work/diag"
+        "$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/other-start-section.o" <<'EOF'
+__attribute__((section("mytext"))) unsigned helper(void) { return 7; }
+__attribute__((visibility("hidden"))) extern unsigned __start_mytext(void);
+unsigned other(void) { return __start_mytext(); }
+EOF
+        "$llvm_bin/llvm-ar" --format=gnu rcs "$work/call-start-section.a" "$work/other-start-section.o"
+        if link_helper "$work/call-start-section.a" > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+        test ! -s "$work/unexpected"
+        grep -Fq 'expected a function definition for __start_mytext' "$work/diag"
+        "$cc" -c -x assembler - -o "$work/hidden-start.o" <<'EOF'
+.globl _start
+.hidden _start
+.type _start, @function
+_start:
+  mov $60, %eax
+  xor %edi, %edi
+  syscall
+EOF
+        "$cli" x86_64-exe run 0 --import-u32 other --object "start=$work/hidden-start.o" \
+            --object "helper=$work/helpers.a" < book/src/examples/return-word.sigmal > "$work/hidden-start.elf"
+        test -s "$work/hidden-start.elf"
+    fi
     printf '%s\n' '&{ U32; } = .machine; x : U32 = 43; x' |
         "$cli" "$t-object" other 0 > "$work/other43.o"
     "$llvm_bin/llvm-ar" --format=gnu rcs "$work/other43.a" "$work/other43.o"
