@@ -56,9 +56,21 @@ impl<'a> Navigator<'a> {
 
     fn bind_value(&mut self, key: &'a Key, value: &'a Expr) {
         if let Identity::Text(name) = &key.name {
-            self.scope.push(Entry::Name(name, &key.span, Some(value)));
+            let record = self.record_of(value);
+            self.scope.push(Entry::Name(name, &key.span, record));
         } else {
             self.bind(key);
+        }
+    }
+
+    fn record_of(&self, value: &'a Expr) -> Option<&'a Expr> {
+        match &unwrapped(value).kind {
+            Form::Record(_) => Some(value),
+            Form::Var(base) => match &base.name {
+                Identity::Text(base) => self.lookup(base).and_then(|(_, value)| value),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -294,13 +306,7 @@ impl<'a> Navigator<'a> {
                 if key.span.contains(&self.byte)
                     && let Identity::Text(name) = &key.name
                 {
-                    let receiver = match &value.kind {
-                        Form::Var(base) => match &base.name {
-                            Identity::Text(base) => self.lookup(base).and_then(|(_, value)| value),
-                            _ => None,
-                        },
-                        _ => Some(value.as_ref()),
-                    };
+                    let receiver = self.record_of(value);
                     self.answer = receiver.and_then(|value| record_field(value, name));
                 }
             }
@@ -384,12 +390,15 @@ impl<'a> Navigator<'a> {
     }
 }
 
-fn record_field(value: &Expr, name: &str) -> Option<Range<usize>> {
-    let mut value = value;
+fn unwrapped(mut value: &Expr) -> &Expr {
     while let Form::Ascribe(inner, _) = &value.kind {
         value = inner;
     }
-    let Form::Record(fields) = &value.kind else {
+    value
+}
+
+fn record_field(value: &Expr, name: &str) -> Option<Range<usize>> {
+    let Form::Record(fields) = &unwrapped(value).kind else {
         return None;
     };
     let mut found = None;

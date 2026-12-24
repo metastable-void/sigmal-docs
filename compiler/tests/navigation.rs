@@ -288,3 +288,54 @@ fn record_projection_abstains_when_syntax_does_not_identify_the_field() {
         );
     }
 }
+
+#[test]
+fn record_alias_keeps_the_literal_selected_at_its_definition() {
+    let source = "r = &{ a = 1; }; s = r; t = s; x = { r = &{ a = 2; }; t.a };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = 1").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+
+    let source = "r = &{ a = 1; }; s = (r : &{ a : .std.core.Nat; }); s.a";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = 1").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+
+    let source = "r = &{ a = 1; }; s = r; (s : &{ a : .std.core.Nat; }).a";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let field = source.find("a = 1").unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(
+        source_definition_at(source, projection).unwrap(),
+        Some(field..field + 1)
+    );
+}
+
+#[test]
+fn record_alias_abstains_when_its_source_is_not_a_written_literal() {
+    let source =
+        "r = &{ a = 1; }; f = \\ (r : &{ a : .std.core.Nat; }) -> .std.core.Nat = { s = r; s.a };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(source_definition_at(source, projection).unwrap(), None);
+
+    let source =
+        r#"r = &{ a = 1; }; k = .std.core.TextSym "r"; x = { @{ k } = &{ a = 2; }; s = r; s.a };"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(source_definition_at(source, projection).unwrap(), None);
+
+    let source =
+        r#"r = &{ a = 1; }; s = r; k = .std.core.TextSym "s"; x = { @{ k } = &{ a = 2; }; s.a };"#;
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let projection = source.rfind(".a").unwrap() + 1;
+    assert_eq!(source_definition_at(source, projection).unwrap(), None);
+}

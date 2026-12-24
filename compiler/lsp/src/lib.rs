@@ -843,7 +843,7 @@ mod tests {
                 "end": {"line": 0, "character": definition + 1}}})
         );
 
-        let text = "r = &{ a = 1; }; r.a";
+        let text = "r = &{ a = 1; }; s = r; s.a";
         server.handle(json!({"jsonrpc": "2.0", "method": "textDocument/didChange",
             "params": {"textDocument": {"uri": "memory:entry", "version": 3},
                 "contentChanges": [{"text": text}]}}));
