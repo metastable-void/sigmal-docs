@@ -99,6 +99,24 @@ fn fresh_sites_follow_the_introduction_not_its_uses() {
 }
 
 #[test]
+fn computed_labels_can_introduce_distinct_local_sites() {
+    let compiler = Compiler::new();
+    compiler
+        .check(b"r = &{ @{ { s = @{}; s } } = 7; @{ { s = @{}; s } } = 9; }; r")
+        .unwrap();
+    compiler.check(b"s = @{}; r = &{ @{ s } = 7; }; r").unwrap();
+    for duplicate in [
+        "s = @{}; r = &{ @{ s } = 7; @{ s } = 9; }; r",
+        "r = { s = @{}; &{ @{ s } = 7; @{ s } = 9; } }; r",
+        "get = \\ (_ : .std.core.Nat) -> .std.core.Sym = { s = @{}; s }; r = &{ @{ get 0 } = 7; @{ get 1 } = 9; }; r",
+    ] {
+        let error = compiler.check(duplicate.as_bytes()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Invalid);
+        assert!(error.message.contains("duplicate record key"), "{error:?}");
+    }
+}
+
+#[test]
 fn the_same_exported_site_survives_aliases_but_not_a_second_unit() {
     let mut c = Compiler::new();
     let producer = b"k = @{}; T = &@ @{ k } {}; x : T = &{}; &{ k = k; T = T; x = x; }";

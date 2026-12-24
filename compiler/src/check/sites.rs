@@ -114,8 +114,12 @@ fn arm(arm: &Arm, path: &mut Vec<SitePart>, index: usize) {
 }
 
 fn fields(fields: &[(Key, Expr)], path: &mut Vec<SitePart>) {
-    for (i, (key, value)) in fields.iter().enumerate() {
-        key_expression(key, path, i);
+    let mut computed = 0;
+    for (key, value) in fields {
+        if !matches!(key.name, Identity::Text(_)) {
+            key_expression(key, path, computed);
+            computed += 1;
+        }
         within(path, [Role(b'f'), Named(key.resolved.clone())], |path| {
             walk(value, path)
         });

@@ -219,6 +219,43 @@ fn field_owners_use_resolved_keys_and_generic_sites_do_not_multiply() {
 }
 
 #[test]
+fn inline_key_sites_stay_distinct_and_ignore_unrelated_text_fields() {
+    let paths = |source: &str| {
+        let mut sites = Vec::new();
+        Compiler::new()
+            .check_with(source.as_bytes(), None, |lookup, offer| {
+                let answer: &[u8] = match lookup {
+                    Lookup::Local {
+                        producer: None,
+                        site,
+                    } => {
+                        sites.push(site.to_vec());
+                        b"selected"
+                    }
+                    Lookup::Read("selected") => b"7",
+                    _ => panic!("{lookup:?}"),
+                };
+                offer(answer)?;
+                Ok(())
+            })
+            .unwrap();
+        sites
+    };
+    let inline = "@{ { a = @{}; a } } = { t = @{}; .@{ t } };";
+    let one = paths(&format!("r = &{{ {inline} }}; r"));
+    assert_eq!(one.len(), 1);
+    assert_eq!(one, paths(&format!("r = &{{ other = 0; {inline} }}; r")));
+    let two = paths(&format!("r = &{{ {inline} {inline} }}; r"));
+    assert_eq!(two.len(), 2);
+    assert_ne!(two[0], two[1]);
+    let nested = paths(&format!(
+        "r = &{{ left = &{{ {inline} }}; right = &{{ {inline} }}; }}; r"
+    ));
+    assert_eq!(nested.len(), 2);
+    assert_ne!(nested[0], nested[1]);
+}
+
+#[test]
 fn aliases_share_one_checked_unit_and_expose_real_cycles() {
     let compiler = Compiler::new();
     let mut requests = Vec::new();
