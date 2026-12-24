@@ -854,7 +854,7 @@ target/release/sigmalc ir answer 0 < book/src/examples/grouped-lambda.sigmal
 
 The compiler checks the proof and emits a function that returns 42. Change the inner body of `curried` to `y` and the proof fails. Giving just the inner lambda a different result type also fails, even if the outer annotation still matches the original.
 
-The parser keeps the parameters after one backslash together. The checker reads their types from left to right, so later parameters can depend on earlier ones. It then [builds nested products and lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A group can fill all 64 slots in a [scalar export](#passing-a-floating-point-value-across-a-call). Separately written lambdas still count toward the nesting limits.
+The parser keeps the parameters after one backslash together. The checker reads their types from left to right, so later parameters can depend on earlier ones. It then [builds nested products and lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A local symbol in the body gets the same site path as in equivalent separately written lambdas. A group can fill all 64 slots in a [scalar export](#passing-a-floating-point-value-across-a-call). Separately written lambdas still count toward the nesting limits.
 
 The checker reads the domains in `A -> B -> C` from left to right, then computes their universe bounds from right to left. In `f x y` it checks `f` first and visits the arguments in order. Both loops use one checker frame for the sequence. One test calls a function with 48 value arguments twice. The first call supplies the element type and the second leaves `_` for inference.
 

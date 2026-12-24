@@ -196,6 +196,13 @@ fn field_owners_use_resolved_keys_and_generic_sites_do_not_multiply() {
         site(&format!("{generic} .@{{ get 0 }}")),
         site(&format!("{generic} .@{{ get 1 }}"))
     );
+    let grouped = "get = \\ (x : .std.core.Nat) (y : .std.core.Nat) (z : .std.core.Nat) -> .std.core.Sym = { k = @{}; k }; .@{ get 0 1 2 }";
+    let nested = "get = \\ (x : .std.core.Nat) -> .std.core.Nat -> .std.core.Nat -> .std.core.Sym = \\ (y : .std.core.Nat) (z : .std.core.Nat) -> .std.core.Sym = { k = @{}; k }; .@{ get 0 1 2 }";
+    let regrouped = "get = \\ (x : .std.core.Nat) (y : .std.core.Nat) -> .std.core.Nat -> .std.core.Sym = \\ (z : .std.core.Nat) -> .std.core.Sym = { k = @{}; k }; .@{ get 0 1 2 }";
+    assert_eq!(site(grouped), site(nested));
+    assert_eq!(site(grouped), site(regrouped));
+    let block = "get = \\ (x : .std.core.Nat) -> .std.core.Nat -> .std.core.Nat -> .std.core.Sym = { k = @{}; \\ (y : .std.core.Nat) (z : .std.core.Nat) -> .std.core.Sym = k }; .@{ get 0 1 2 }";
+    assert_ne!(site(grouped), site(block));
     let first = "first = \\ (a : .std.core.Sym) (_ : .std.core.Sym) -> .std.core.Sym = a;";
     let second = "second = \\ (_ : .std.core.Sym) (b : .std.core.Sym) -> .std.core.Sym = b;";
     let arguments = "{ k = @{}; k } { k = @{}; k }";

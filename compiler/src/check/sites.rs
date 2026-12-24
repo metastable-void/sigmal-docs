@@ -162,16 +162,26 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
             within(path, [Role(b'P'), Role(b'b')], |path| walk(base, path));
             within(path, [Role(b'P')], |path| key_expression(key, path, 0));
         }
-        Form::Lambda(parameters, result, body) => within(path, [Role(b'L')], |path| {
-            for (i, (name, domain)) in parameters.iter().enumerate() {
+        // DECISION(2026-12-24): Give each grouped parameter the path of its nested lambda. Why: regrouping parameters must preserve brands. Rejected: one slot per group (grouped and nested forms got different brands).
+        Form::Lambda(parameters, result, body) => {
+            let base = path.len();
+            for (name, domain) in parameters {
+                path.push(Role(b'L'));
                 if let Some(name) = name {
-                    key_expression(name, path, i);
+                    key_expression(name, path, 0);
                 }
-                within(path, [Role(b'p'), Index(i)], |path| walk(domain, path));
+                within(path, [Role(b'p'), Index(0)], |path| walk(domain, path));
+                path.push(Role(b'b'));
+            }
+            if parameters.is_empty() {
+                path.push(Role(b'L'));
+            } else {
+                path.pop();
             }
             within(path, [Role(b'r')], |path| walk(result, path));
             within(path, [Role(b'b')], |path| walk(body, path));
-        }),
+            path.truncate(base);
+        }
         Form::Decrease(key, proof, body) => within(path, [Role(b'D')], |path| {
             key_expression(key, path, 0);
             within(path, [Role(b'p')], |path| walk(proof, path));
@@ -243,7 +253,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v1".to_vec();
+        let mut out = b"sigmal-local-site-v2".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
@@ -348,5 +358,46 @@ mod tests {
             outer.path.get().unwrap().as_slice(),
             [Role(b't'), Index(0)]
         ));
+    }
+
+    #[test]
+    fn grouped_lambda_keeps_written_sites_distinct() {
+        let site = || Site {
+            slot: Rc::default(),
+            origin: Origin::Entry,
+            offset: 0,
+            path: Rc::default(),
+        };
+        let sites = [site(), site(), site(), site()];
+        let term = |site: &Site| Expr {
+            span: 0..0,
+            kind: Form::Local(site.clone()),
+        };
+        assign(&Expr {
+            span: 0..0,
+            kind: Form::Lambda(
+                alloc::vec![(None, term(&sites[0])), (None, term(&sites[1]))],
+                Rc::new(term(&sites[2])),
+                Rc::new(term(&sites[3])),
+            ),
+        });
+        let paths = sites.map(|site| alloc::format!("{:?}", site.path.get().unwrap()));
+        for (i, left) in paths.iter().enumerate() {
+            for right in &paths[i + 1..] {
+                assert_ne!(left, right);
+            }
+        }
+        let result = site();
+        let body = site();
+        assign(&Expr {
+            span: 0..0,
+            kind: Form::Lambda(Vec::new(), Rc::new(term(&result)), Rc::new(term(&body))),
+        });
+        assert!(result.path.get().is_some());
+        assert!(body.path.get().is_some());
+        assert_ne!(
+            alloc::format!("{:?}", result.path.get()),
+            alloc::format!("{:?}", body.path.get())
+        );
     }
 }
