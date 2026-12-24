@@ -1332,7 +1332,74 @@ static void test_streamed_link(int32_t target) {
 }
 #endif
 
+struct nat_observation { sigmal_bytes expected; int calls, status; };
+
+static void receive_nat(void *ctx, int32_t status, sigmal_bytes output,
+                        sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    struct nat_observation *obs = ctx;
+    obs->calls++;
+    obs->status = status;
+    if (status == SIGMAL_OK) {
+        assert(!unit.len && !start && !end);
+        assert(!message.len && output.len == obs->expected.len);
+        assert((output.ptr == NULL) == (output.len == 0));
+        if (output.len) assert(!memcmp(output.ptr, obs->expected.ptr, output.len));
+    } else {
+        assert(status == SIGMAL_REJECTED && message.len && !output.len);
+    }
+}
+
+static void test_nat_bytes(void) {
+    static const uint8_t wide[17] = {[16] = 1};
+    struct nat_observation obs = {{wide, sizeof wide}, 0, 0};
+    sigmal_bytes empty = {0};
+    assert(sigmal_compile(B("340282366920938463463374607431768211456"), NULL, 0,
+                          SIGMAL_NAT_BYTES, B("ignored"), 99, -1, receive_nat, &obs) == SIGMAL_OK);
+    assert(obs.calls == 1 && obs.status == SIGMAL_OK);
+    obs.expected = empty;
+    assert(sigmal_compile(B("0"), NULL, 0, SIGMAL_NAT_BYTES, empty, 0, -1,
+                          receive_nat, &obs) == SIGMAL_OK);
+    assert(obs.calls == 2 && obs.status == SIGMAL_OK);
+    const uint8_t two_bytes[] = {0, 1};
+    const uint8_t one_byte[] = {255};
+    obs.expected = (sigmal_bytes){two_bytes, sizeof two_bytes};
+    assert(sigmal_compile(B("256"), NULL, 0, SIGMAL_NAT_BYTES, empty, 0, -1,
+                          receive_nat, &obs) == SIGMAL_OK);
+    obs.expected = (sigmal_bytes){one_byte, sizeof one_byte};
+    assert(sigmal_compile(B("255"), NULL, 0, SIGMAL_NAT_BYTES, empty, 0, -1,
+                          receive_nat, &obs) == SIGMAL_OK);
+    assert(sigmal_compile(B("x : .machine.U32 = 42; x"), NULL, 0, SIGMAL_NAT_BYTES,
+                          empty, 0, -1, receive_nat, &obs) == SIGMAL_REJECTED);
+    assert(obs.calls == 5 && obs.status == SIGMAL_REJECTED);
+    assert(sigmal_compile(B("x ="), NULL, 0, SIGMAL_NAT_BYTES,
+                          empty, 0, -1, receive_nat, &obs) == SIGMAL_REJECTED);
+    assert(obs.calls == 6 && obs.status == SIGMAL_REJECTED);
+
+    sigmal_request req = {0};
+    req.source = B("Nat = .std.core.Nat; Nat.S 340282366920938463463374607431768211455");
+    req.operation = SIGMAL_NAT_BYTES;
+    sigmal_artifact *owned = NULL;
+    struct observed report_state = {0};
+    sigmal_delivery delivery = {&owned, NULL, report, &report_state};
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    size_t len = 0;
+    const uint8_t *bytes = sigmal_artifact_view(owned, &len);
+    assert(len == sizeof wide && !memcmp(bytes, wide, len));
+    sigmal_artifact_release(owned);
+    req.source = B("0");
+    owned = NULL;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    bytes = sigmal_artifact_view(owned, &len);
+    assert(!bytes && !len && !report_state.errors);
+    sigmal_artifact_release(owned);
+    req.source = B("x : .machine.U32 = 42; x");
+    owned = NULL;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REJECTED);
+    assert(!owned && report_state.errors == 1 && report_state.status == SIGMAL_REJECTED);
+}
+
 int main(void) {
+    test_nat_bytes();
     test_portable_builtin_id();
     test_c_records(SIGMAL_IR);
     test_c_record_call(SIGMAL_IR);

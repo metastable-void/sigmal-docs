@@ -2225,6 +2225,8 @@ The checker stores small naturals inline and shares the bytes of larger values. 
 
 For a closed natural, Rust’s `Checked::nat_le_bytes()` returns its shortest unsigned little-endian encoding. Zero gives `Some(vec![])`. A result of another type gives `None`. The convenience method `as_nat()` returns `Some(n)` only for naturals that fit in a `u128`.
 
+C callers can request the same bytes with `SIGMAL_NAT_BYTES` through `sigmal_compile`, `sigmal_build`, or `sigmal_build_into`. The request checks the compile unit's final expression, even when the unit binds names before it. It ignores the export name, arity, and target, and needs no LLVM backend. The success callback runs once even for zero, whose output is a null pointer with length zero; an owned artifact has the same empty view. A checked result that is not a closed `Nat` returns `SIGMAL_REJECTED` with a diagnostic. Ordinary source errors retain their usual diagnostics. These bytes describe a value computed during checking; they are not a runtime representation for an exported `Nat` function.
+
 ### Checking a wide offset by recursion
 
 Suppose the first entry of a table starts at byte *b* and each entry occupies three bytes. Entry *n*, counting from zero, starts at *b + 3n*. The [claim](../examples/wide-offset-claim.sigmal) asks for a function and a proof of one calculation. With *b* = 2¹²⁸ − 1 and *n* = 2¹²⁸ + 1, the offset is 2¹³⁰ + 2. These are mathematical offsets. Using one as a machine address would require a separate range check.

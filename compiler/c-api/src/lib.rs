@@ -552,7 +552,9 @@ unsafe fn run(
     const PROVE: i32 = 8;
     const PROVE_LIBRARY: i32 = 9;
     const INTERFACE: i32 = 10;
-    let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE);
+    // DECISION(2026-12-25): Export closed Nat as bytes through the C artifact path. Why: C callers can read values beyond machine-word width without a runtime Nat ABI. Rejected: scalar export (width-bounded).
+    const NAT_BYTES: i32 = 11;
+    let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
     let target_required = matches!(operation, 2..=BYTES_LINK);
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
@@ -562,7 +564,7 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=INTERFACE)
+    if !matches!(operation, 0..=NAT_BYTES)
         || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
     {
         return Err(invalid("invalid operation or target"));
@@ -900,6 +902,12 @@ unsafe fn run(
             _ => checked.into_proof_package(),
         };
         return output.map(Artifact::from).map_err(diag);
+    }
+    if operation == NAT_BYTES {
+        return checked
+            .nat_le_bytes()
+            .map(Artifact::from)
+            .ok_or_else(|| (1, Cow::Borrowed("expected a closed Nat result"), None, 0, 0));
     }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if let Some(startup) = startup {

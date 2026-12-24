@@ -53,6 +53,11 @@ enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 /* INTERFACE saves a judgment up to renaming of local sites. The original
    source must reproduce it. Closed proof readers reject this format. */
 enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
+/* Return the final value of the checked unit when it is a closed Nat.
+   Output is its shortest unsigned little-endian encoding; zero has no bytes.
+   A checked result of another type or an open Nat returns SIGMAL_REJECTED.
+   This operation needs no LLVM backend. */
+enum { SIGMAL_NAT_BYTES = 11 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation
@@ -87,7 +92,8 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    Units must point to count properly aligned, initialized entries. The receiver
    must return normally; its byte ranges expire on return from the callback.
    Empty callback ranges always have a null pointer and zero length.
-   SIGMAL_CHECK, SIGMAL_PROVE, SIGMAL_PROVE_LIBRARY and SIGMAL_INTERFACE
+   SIGMAL_CHECK, SIGMAL_PROVE, SIGMAL_PROVE_LIBRARY, SIGMAL_INTERFACE and
+   SIGMAL_NAT_BYTES
    ignore export_name, arity and target.
    SIGMAL_IR uses target only for records containing a byte fold. All
    other operations use target. The compiler validates the operation,
