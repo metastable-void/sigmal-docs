@@ -54,6 +54,8 @@ fn keys_survive_lookup_and_chunked_delivery() {
 fn a_forwarded_local_key_identifies_its_original_producer() {
     let producer = "\u{feff}first = (@{}); second = @{}; &{ first = first; second = second; }";
     let compiler = Compiler::new();
+    let mut first_site = None;
+    let mut second_site = None;
     for (pick, expected) in [
         ("KeysA", [7, 11, 7]),
         ("KeysB", [9, 13, 7]),
@@ -82,14 +84,24 @@ fn a_forwarded_local_key_identifies_its_original_producer() {
                         Lookup::Read(id) => id,
                         Lookup::Local {
                             producer: Some(unit),
-                            offset,
+                            site,
                         } => {
-                            assert!(producer[offset..].starts_with("@{}"));
-                            match (unit, offset == producer.find('@').unwrap()) {
-                                ("KeysA", true) => "7",
-                                ("KeysA", false) => "11",
-                                ("KeysB", true) => "9",
-                                ("KeysB", false) => "13",
+                            if first_site.is_none() && field == "pick.first" {
+                                first_site = Some(site.to_vec());
+                            }
+                            if second_site.is_none() && field == "pick.second" {
+                                second_site = Some(site.to_vec());
+                            }
+                            assert!(!site.is_empty());
+                            match (
+                                unit,
+                                first_site.as_deref() == Some(site),
+                                second_site.as_deref() == Some(site),
+                            ) {
+                                ("KeysA", true, false) => "7",
+                                ("KeysA", false, true) => "11",
+                                ("KeysB", true, false) => "9",
+                                ("KeysB", false, true) => "13",
                                 _ => panic!("{lookup:?}"),
                             }
                         }
@@ -105,8 +117,7 @@ fn a_forwarded_local_key_identifies_its_original_producer() {
 }
 
 #[test]
-#[ignore = "Lookup::Local exposes a raw source offset instead of a stable site identity"]
-fn formatting_does_not_change_a_local_resolver_key() {
+fn formatting_and_unrelated_siblings_do_not_change_a_local_resolver_key() {
     let lookups = |source: &[u8]| {
         let mut queries = Vec::new();
         let result = Compiler::new()
@@ -125,6 +136,86 @@ fn formatting_does_not_change_a_local_resolver_key() {
         queries
     };
     assert_eq!(lookups(b"k = @{}; .@{ k }"), lookups(b" k = @{}; .@{ k }"));
+    assert_eq!(
+        lookups(b"k = @{}; .@{ k }"),
+        lookups(b"unused = @{}; k = @{}; .@{ k }")
+    );
+}
+
+#[test]
+fn field_owners_use_resolved_keys_and_generic_sites_do_not_multiply() {
+    assert!(Compiler::new().check(b"k = @{}; k = @{}; k").is_err());
+    let site = |source: &str| {
+        let mut found = None;
+        let result = Compiler::new()
+            .check_with(source.as_bytes(), None, |lookup, offer| {
+                let answer: &[u8] = match lookup {
+                    Lookup::Local {
+                        producer: None,
+                        site,
+                    } => {
+                        assert!(found.replace(site.to_vec()).is_none());
+                        b"selected"
+                    }
+                    Lookup::Read("selected") => b"7",
+                    _ => panic!("{lookup:?}"),
+                };
+                offer(answer)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result.as_nat(), Some(7));
+        found.unwrap()
+    };
+    let left = site("r = &{ left = { k = @{}; k }; right = { k = @{}; k }; }; .@{ r.left }");
+    assert_eq!(
+        left,
+        site("r = &{ right = { k = @{}; k }; left = { k = @{}; k }; }; .@{ r.left }")
+    );
+    assert_ne!(
+        left,
+        site("r = &{ left = { k = @{}; k }; right = { k = @{}; k }; }; .@{ r.right }")
+    );
+    assert_eq!(
+        site("r = &{ @{ .std.core.TextSym \"left\" } = { k = @{}; k }; }; .@{ r.left }"),
+        site(
+            "name = .std.core.TextSym \"left\"; r = &{ @{ name } = { k = @{}; k }; }; .@{ r.left }"
+        )
+    );
+    assert_ne!(
+        site("key = @{}; r = &{ @{ key } = { k = @{}; k }; }; .@{ r.@{ key } }"),
+        left
+    );
+    let result_site = ".@{ (&{ value = { k = @{}; k }; }).value }";
+    assert_eq!(
+        site(result_site),
+        site(&format!("unused = 0; {result_site}"))
+    );
+    let generic = "get = \\ (_ : .std.core.Nat) -> .std.core.Sym = { k = @{}; k };";
+    assert_eq!(
+        site(&format!("{generic} .@{{ get 0 }}")),
+        site(&format!("{generic} .@{{ get 1 }}"))
+    );
+    let first = "first = \\ (a : .std.core.Sym) (_ : .std.core.Sym) -> .std.core.Sym = a;";
+    let second = "second = \\ (_ : .std.core.Sym) (b : .std.core.Sym) -> .std.core.Sym = b;";
+    let arguments = "{ k = @{}; k } { k = @{}; k }";
+    assert_ne!(
+        site(&format!("{first} .@{{ first {arguments} }}")),
+        site(&format!("{second} .@{{ second {arguments} }}"))
+    );
+    let first_three = "first = \\ (a : .std.core.Sym) (_ : .std.core.Sym) (_ : .std.core.Sym) -> .std.core.Sym = a;";
+    assert_eq!(
+        site(&format!("{first} .@{{ first {arguments} }}")),
+        site(&format!(
+            "{first_three} .@{{ first {arguments} {{ k = @{{}}; k }} }}"
+        ))
+    );
+    let arm = |value| {
+        format!(
+            "B = .std.core.Bool; x = B.{value}; .@{{ ^ x {{ False => {{ k = @{{}}; k }}; True => {{ k = @{{}}; k }}; }} }}"
+        )
+    };
+    assert_ne!(site(&arm("False")), site(&arm("True")));
 }
 
 #[test]
@@ -332,12 +423,8 @@ fn a_named_entry_is_already_on_the_dependency_path() {
     assert!(e.message.contains("A -> B -> A"));
     let e = c
         .check_with(b"k = @{}; .@{ k }", Some("A"), |query, offer| {
-            assert_eq!(
-                query,
-                Lookup::Local {
-                    producer: Some("A"),
-                    offset: 4
-                }
+            assert!(
+                matches!(query, Lookup::Local { producer: Some("A"), site } if !site.is_empty())
             );
             offer(b"A")?;
             Ok(())
@@ -353,8 +440,8 @@ fn empty_inputs_and_total_byte_budget() {
         match query {
             Lookup::Local {
                 producer: None,
-                offset: 4,
-            } => offer(b"empty")?,
+                site,
+            } if !site.is_empty() => offer(b"empty")?,
             Lookup::Read("empty") => offer(b"")?,
             _ => panic!("{query:?}"),
         }
@@ -391,8 +478,8 @@ fn a_retry_with_an_inferred_motive_keeps_the_resolver_diagnostic() {
             match query {
                 Lookup::Local {
                     producer: Some("Entry"),
-                    offset,
-                } if local[offset..].starts_with("@{}") => offer(b"K"),
+                    site,
+                } if !site.is_empty() => offer(b"K"),
                 Lookup::Read("K") => offer(b"42"),
                 _ => panic!("{query:?}"),
             }

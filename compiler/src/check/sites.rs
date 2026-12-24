@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use super::Checker;
+use crate::{
+    Diagnostic, Result,
+    kernel::{Nat, Symbol},
+    syntax::{Arm, Binding, Expr, Form, Identity, Key, PatternBinder, Site, SitePart, Target},
+};
+use alloc::vec::Vec;
+
+use SitePart::{Index, Key as Named, Role};
+
+pub(crate) fn assign(expr: &Expr) {
+    walk(expr, &mut Vec::new());
+}
+
+fn within(
+    path: &mut Vec<SitePart>,
+    parts: impl IntoIterator<Item = SitePart>,
+    f: impl FnOnce(&mut Vec<SitePart>),
+) {
+    let len = path.len();
+    path.extend(parts);
+    f(path);
+    path.truncate(len);
+}
+
+fn introduce(site: &Site, path: &[SitePart]) {
+    let _ = site.path.set(path.to_vec());
+}
+
+fn identity(identity: &Identity, path: &mut Vec<SitePart>) {
+    match identity {
+        Identity::Local(site) => introduce(site, path),
+        Identity::Computed(expr) => walk(expr, path),
+        Identity::Text(_) => (),
+    }
+}
+
+fn key_expression(key: &Key, path: &mut Vec<SitePart>, index: usize) {
+    within(path, [Role(b'k'), Index(index)], |path| {
+        identity(&key.name, path)
+    });
+}
+
+fn binding(binding: &Binding, path: &mut Vec<SitePart>, index: usize) {
+    match binding {
+        Binding::Define(name, annotation, value) => {
+            if let Some(name) = name {
+                key_expression(name, path, index);
+            }
+            let owner = name
+                .as_ref()
+                .map_or(Index(index), |name| Named(name.resolved.clone()));
+            within(path, [Role(b'd'), owner], |path| {
+                if let Some(annotation) = annotation {
+                    within(path, [Role(b't')], |path| walk(annotation, path));
+                }
+                within(path, [Role(b'v')], |path| walk(value, path));
+            });
+        }
+        Binding::Register(_, ty, value) => within(path, [Role(b'g'), Index(index)], |path| {
+            within(path, [Role(b't')], |path| walk(ty, path));
+            within(path, [Role(b'v')], |path| walk(value, path));
+        }),
+        Binding::Open(keys, value) => within(path, [Role(b'o'), Index(index)], |path| {
+            within(path, [Role(b'v')], |path| walk(value, path));
+            if let Some(keys) = keys {
+                for (i, (key, target, annotation)) in keys.iter().enumerate() {
+                    key_expression(key, path, i);
+                    if let Target::Named(key) = target {
+                        within(path, [Role(b'n')], |path| key_expression(key, path, i));
+                    }
+                    if let Some(annotation) = annotation {
+                        within(path, [Role(b't'), Index(i)], |path| walk(annotation, path));
+                    }
+                }
+            }
+        }),
+        Binding::Destructure(key, binders, value) => {
+            within(path, [Role(b'x'), Index(index)], |path| {
+                key_expression(key, path, 0);
+                for (i, binder) in binders.iter().enumerate() {
+                    within(path, [Role(b'p')], |path| pattern_binder(binder, path, i));
+                }
+                within(path, [Role(b'v')], |path| walk(value, path));
+            })
+        }
+    }
+}
+
+fn pattern_binder(binder: &PatternBinder, path: &mut Vec<SitePart>, index: usize) {
+    if let Some(name) = &binder.name {
+        key_expression(name, path, index);
+    }
+    if let Some(annotation) = &binder.annotation {
+        within(path, [Role(b't'), Index(index)], |path| {
+            walk(annotation, path)
+        });
+    }
+}
+
+fn arm(arm: &Arm, path: &mut Vec<SitePart>, index: usize) {
+    key_expression(&arm.key, path, index);
+    within(
+        path,
+        [Role(b'a'), Named(arm.key.resolved.clone())],
+        |path| {
+            for (i, binder) in arm.binders.iter().enumerate() {
+                pattern_binder(binder, path, i);
+            }
+            within(path, [Role(b'v')], |path| walk(&arm.body, path));
+        },
+    );
+}
+
+fn fields(fields: &[(Key, Expr)], path: &mut Vec<SitePart>) {
+    for (i, (key, value)) in fields.iter().enumerate() {
+        key_expression(key, path, i);
+        within(path, [Role(b'f'), Named(key.resolved.clone())], |path| {
+            walk(value, path)
+        });
+    }
+}
+
+fn ascribed(value: &Expr, annotation: &Expr, path: &mut Vec<SitePart>, depth: usize) {
+    if let Form::Ascribe(inner, inner_annotation) = &value.kind {
+        ascribed(inner, inner_annotation, path, depth + 1);
+    } else {
+        walk(value, path);
+    }
+    within(path, [Role(b't'), Index(depth)], |path| {
+        walk(annotation, path)
+    });
+}
+
+fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
+    match &expr.kind {
+        Form::Local(site) => introduce(site, path),
+        Form::Var(key) => within(path, [Role(b'V')], |path| key_expression(key, path, 0)),
+        Form::Root(key) => within(path, [Role(b'O')], |path| key_expression(key, path, 0)),
+        Form::Sort(level) => within(path, [Role(b's')], |path| walk(level, path)),
+        Form::Apply(..) => {
+            let mut args = Vec::new();
+            let mut head = expr;
+            while let Form::Apply(function, arg) = &head.kind {
+                args.push(arg.as_ref());
+                head = function;
+            }
+            within(path, [Role(b'A'), Role(b'h')], |path| walk(head, path));
+            for (i, arg) in args.into_iter().rev().enumerate() {
+                within(path, [Role(b'A'), Role(b'a'), Index(i)], |path| {
+                    walk(arg, path)
+                });
+            }
+        }
+        Form::Ascribe(value, annotation) => ascribed(value, annotation, path, 0),
+        Form::Project(base, key) => {
+            within(path, [Role(b'P'), Role(b'b')], |path| walk(base, path));
+            within(path, [Role(b'P')], |path| key_expression(key, path, 0));
+        }
+        Form::Lambda(parameters, result, body) => within(path, [Role(b'L')], |path| {
+            for (i, (name, domain)) in parameters.iter().enumerate() {
+                if let Some(name) = name {
+                    key_expression(name, path, i);
+                }
+                within(path, [Role(b'p'), Index(i)], |path| walk(domain, path));
+            }
+            within(path, [Role(b'r')], |path| walk(result, path));
+            within(path, [Role(b'b')], |path| walk(body, path));
+        }),
+        Form::Decrease(key, proof, body) => within(path, [Role(b'D')], |path| {
+            key_expression(key, path, 0);
+            within(path, [Role(b'p')], |path| walk(proof, path));
+            within(path, [Role(b'b')], |path| walk(body, path));
+        }),
+        Form::Pi(name, domain, body) => within(path, [Role(b'I')], |path| {
+            if let Some(name) = name {
+                key_expression(name, path, 0);
+            }
+            within(path, [Role(b'd')], |path| walk(domain, path));
+            within(path, [Role(b'b')], |path| walk(body, path));
+        }),
+        Form::Block(bindings, result) => {
+            within(path, [Role(b'B')], |path| {
+                let mut anonymous = 0;
+                for binding in bindings {
+                    let unnamed = !matches!(
+                        binding,
+                        Binding::Define(
+                            Some(Key {
+                                name: Identity::Text(_),
+                                ..
+                            }),
+                            ..
+                        )
+                    );
+                    self::binding(binding, path, anonymous);
+                    anonymous += usize::from(unnamed);
+                }
+            });
+            if let Some(result) = result {
+                walk(result, path);
+            }
+        }
+        Form::Record(fields) => within(path, [Role(b'R')], |path| self::fields(fields, path)),
+        Form::Row(identity, fields) => within(path, [Role(b'W')], |path| {
+            if let Some(identity) = identity {
+                within(path, [Role(b'i')], |path| self::identity(identity, path));
+            }
+            self::fields(fields, path);
+        }),
+        Form::Enum(identity, fields) => within(path, [Role(b'E')], |path| {
+            if let Some(identity) = identity {
+                within(path, [Role(b'i')], |path| self::identity(identity, path));
+            }
+            self::fields(fields, path);
+        }),
+        Form::Match(subject, motive, arms) => within(path, [Role(b'M')], |path| {
+            within(path, [Role(b's')], |path| walk(subject, path));
+            if let Some(motive) = motive {
+                within(path, [Role(b'm')], |path| walk(motive, path));
+            }
+            for (i, arm) in arms.iter().enumerate() {
+                self::arm(arm, path, i);
+            }
+        }),
+        Form::Literal(_) | Form::Hole | Form::Number(_) | Form::ImplicitResult => (),
+    }
+}
+
+fn bytes(out: &mut Vec<u8>, payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    out.extend_from_slice(payload);
+}
+
+impl Checker<'_> {
+    pub(super) fn site_path(&self, site: &Site) -> Result<Vec<u8>> {
+        let parts = site.path.get().ok_or_else(|| {
+            Diagnostic::unsupported("local symbol has no owner path")
+                .at(&(site.offset..site.offset))
+        })?;
+        let mut out = b"sigmal-local-site-v1".to_vec();
+        for part in parts {
+            match part {
+                Role(role) => out.extend_from_slice(&[0, *role]),
+                Index(index) => {
+                    out.push(1);
+                    out.extend_from_slice(&(*index as u64).to_be_bytes());
+                }
+                Named(key) => {
+                    out.push(2);
+                    let symbol = key
+                        .get()
+                        .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
+                    self.encode_symbol(symbol, &mut out)?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn encode_symbol(&self, symbol: &Symbol, out: &mut Vec<u8>) -> Result<()> {
+        match symbol {
+            Symbol::Text(text) => {
+                out.push(b't');
+                bytes(out, text.as_bytes());
+            }
+            Symbol::Bytes(value) => {
+                out.push(b'b');
+                bytes(out, value);
+            }
+            Symbol::Nat(value) => {
+                out.push(b'n');
+                let digits = match value {
+                    Nat::Small(value) => value.to_le_bytes().to_vec(),
+                    Nat::Large(value) => value.bytes().to_vec(),
+                };
+                let len = digits
+                    .iter()
+                    .rposition(|digit| *digit != 0)
+                    .map_or(0, |i| i + 1);
+                bytes(out, &digits[..len]);
+            }
+            Symbol::Local(id) => {
+                out.push(b'l');
+                let (origin, path) = self
+                    .inputs
+                    .sites
+                    .get(id)
+                    .ok_or_else(|| Diagnostic::unsupported("owner key has no local site"))?;
+                match origin {
+                    crate::syntax::Origin::Profile => out.push(0),
+                    crate::syntax::Origin::Entry => out.push(1),
+                    crate::syntax::Origin::Unit(unit) => {
+                        out.push(2);
+                        bytes(out, unit.as_bytes());
+                    }
+                }
+                bytes(out, path);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::syntax::Origin;
+    use alloc::rc::Rc;
+
+    #[test]
+    fn nested_ascriptions_keep_value_site_and_separate_annotation_sites() {
+        let site = || Site {
+            slot: Rc::default(),
+            origin: Origin::Entry,
+            offset: 0,
+            path: Rc::default(),
+        };
+        let value = site();
+        let inner = site();
+        let outer = site();
+        let term = |site: Site| Expr {
+            span: 0..0,
+            kind: Form::Local(site),
+        };
+        let expr = Expr {
+            span: 0..0,
+            kind: Form::Ascribe(
+                Rc::new(Expr {
+                    span: 0..0,
+                    kind: Form::Ascribe(Rc::new(term(value.clone())), Rc::new(term(inner.clone()))),
+                }),
+                Rc::new(term(outer.clone())),
+            ),
+        };
+        assign(&expr);
+        assert!(value.path.get().unwrap().is_empty());
+        assert!(matches!(
+            inner.path.get().unwrap().as_slice(),
+            [Role(b't'), Index(1)]
+        ));
+        assert!(matches!(
+            outer.path.get().unwrap().as_slice(),
+            [Role(b't'), Index(0)]
+        ));
+    }
+}

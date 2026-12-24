@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use alloc::{rc::Rc, string::String, vec::Vec};
-use core::ops::Range;
+use core::{cell::OnceCell, ops::Range};
 
 use crate::{
     Diagnostic,
@@ -43,6 +43,7 @@ fn parse_with_roots(
     };
     let start = parser.token().span.start;
     let expr = parser.body(start, End::Input)?.expr;
+    crate::check::sites::assign(&expr);
     Ok((expr, parser.roots))
 }
 
@@ -257,6 +258,7 @@ impl Parser {
             Key {
                 name,
                 span: start..self.previous_end(),
+                resolved: Rc::new(OnceCell::new()),
             },
             depth,
         ))
@@ -717,6 +719,7 @@ impl Parser {
             slot: Rc::default(),
             origin: self.origin.clone(),
             offset,
+            path: Rc::default(),
         }
     }
 

@@ -22,12 +22,12 @@ static void execute(sqlite3 *db, const char *sql) {
 
 /* A name is also its logical unit ID in this store. Only the source bytes
    can be evicted. An absent binding and an unavailable read differ. */
-static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, sigmal_bytes site,
                             sigmal_offer offer, void *sink) {
     struct store *s = ctx;
     if (kind != SIGMAL_LOOKUP_TEXT && kind != SIGMAL_LOOKUP_READ)
         return SIGMAL_INPUT_MISSING;
-    assert(offset == 0);
+    assert(site.len == 0);
     const char *sql = kind == SIGMAL_LOOKUP_TEXT
         ? "SELECT name FROM units WHERE revision = ? AND name = ?"
         : "SELECT source FROM units WHERE revision = ? AND name = ?";

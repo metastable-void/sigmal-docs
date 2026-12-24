@@ -187,8 +187,8 @@ sigmal_status sigmal_build_operations(const sigmal_request *request,
    and supplies source bytes. TEXT uses UTF-8. NAT uses minimal unsigned
    little-endian bytes, empty for zero. BYTES preserves every byte. For
    LOCAL the key is the original producer ID (empty for an anonymous entry)
-   and offset locates the @ token within that exact source. All other offsets
-   are zero. Treat every key as borrowed until the lookup returns.
+   and site is an opaque, stable path to the introduction. The site is empty
+   for all other queries. Treat both byte spans as borrowed until return.
 
    The compiler supplies the text keys std and machine. Keep answers stable
    throughout the build. Call offer(sink, chunk) in order on the calling thread
@@ -216,7 +216,7 @@ sigmal_status sigmal_replay_with(sigmal_bytes package, sigmal_bytes expected,
                                  sigmal_receiver receiver, void *ctx);
 
 typedef sigmal_status (*sigmal_lookup)(void *ctx, int32_t kind, sigmal_bytes key,
-                                       size_t offset, sigmal_offer offer, void *sink);
+                                       sigmal_bytes site, sigmal_offer offer, void *sink);
 typedef struct { sigmal_bytes entry_id; sigmal_lookup lookup; void *ctx; } sigmal_resolver;
 
 /* Keep the resolver descriptor and entry ID readable and unchanged until

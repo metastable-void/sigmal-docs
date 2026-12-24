@@ -10,7 +10,7 @@ type Provider<'a> =
 pub(super) struct Inputs<'a> {
     pub(super) provider: Option<&'a mut Provider<'a>>,
     pub(super) imports: Option<&'a mut crate::PackageProvider<'a>>,
-    pub(super) sites: BTreeMap<Id, (Origin, usize)>,
+    pub(super) sites: BTreeMap<Id, (Origin, Vec<u8>)>,
     // Only caller-supplied units have logical IDs. Builtins live in the
     // separate root field map, even if the caller has a row named "std".
     path: Vec<Rc<str>>,
@@ -109,7 +109,7 @@ impl Inputs<'_> {
             Symbol::Nat(Nat::Small(n)) => Lookup::Nat(*n),
             Symbol::Nat(Nat::Large(n)) => Lookup::WideNat(n.bytes()),
             Symbol::Local(site) => {
-                let Some((origin, offset)) = self.sites.get(site).cloned() else {
+                let Some((origin, path)) = self.sites.get(site).cloned() else {
                     return Err(Diagnostic::unsupported("local symbol has no source site"));
                 };
                 let producer = match &origin {
@@ -121,7 +121,13 @@ impl Inputs<'_> {
                     Origin::Entry => None,
                     Origin::Unit(id) => Some(id.as_ref()),
                 };
-                return self.select_id(Lookup::Local { producer, offset }, key);
+                return self.select_id(
+                    Lookup::Local {
+                        producer,
+                        site: &path,
+                    },
+                    key,
+                );
             }
         };
         self.select_id(lookup, key)

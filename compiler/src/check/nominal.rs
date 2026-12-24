@@ -9,9 +9,8 @@ impl Checker<'_> {
         let keys = self.kernel.key_profile()?;
         let (site_type, local) = (keys.site, keys.local);
         let id = self.kernel.put(Node::Parameter(site_type))?;
-        self.inputs
-            .sites
-            .insert(id, (site.origin.clone(), site.offset));
+        let path = self.site_path(site)?;
+        self.inputs.sites.insert(id, (site.origin.clone(), path));
         let value = self.kernel.apply(local, id, 0)?;
         Ok(*site.slot.get_or_init(|| value))
     }
@@ -26,13 +25,18 @@ impl Checker<'_> {
     }
 
     pub(super) fn key(&mut self, key: &Key, env: &mut Env, depth: usize) -> Result<Symbol> {
-        if let Identity::Text(name) = &key.name {
-            return Ok(Symbol::Text(name.clone()));
+        let symbol = if let Identity::Text(name) = &key.name {
+            Symbol::Text(name.clone())
+        } else {
+            let value = self.identity(&key.name, env, depth)?;
+            self.resolved_symbol(env, value)?.ok_or_else(|| {
+                Diagnostic::new(key.span.clone(), "key must reduce to a concrete symbol")
+            })?
+        };
+        if key.resolved.get().is_none() {
+            let _ = key.resolved.set(symbol.clone());
         }
-        let value = self.identity(&key.name, env, depth)?;
-        self.resolved_symbol(env, value)?.ok_or_else(|| {
-            Diagnostic::new(key.span.clone(), "key must reduce to a concrete symbol")
-        })
+        Ok(symbol)
     }
 
     pub(super) fn lexical(&mut self, key: &Key, env: &mut Env, depth: usize) -> Result<Item> {

@@ -310,11 +310,11 @@ pub enum Lookup<'a> {
     /// encoding has at least 17 bytes and ends in a nonzero byte.
     WideNat(&'a [u8]),
     Bytes(&'a [u8]),
-    /// The original @ token in the producer's current source. An anonymous
-    /// entry has no ID. Never reuse a byte offset across source revisions.
+    /// A stable path to the introduction in the producer's source. An
+    /// anonymous entry has no ID. The path is opaque to the resolver.
     Local {
         producer: Option<&'a str>,
-        offset: usize,
+        site: &'a [u8],
     },
     Read(&'a str),
 }

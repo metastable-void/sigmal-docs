@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use crate::kernel::Symbol;
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{cell::OnceCell, ops::Range};
 
@@ -16,6 +17,14 @@ pub(crate) struct Site {
     pub slot: Rc<OnceCell<usize>>,
     pub origin: Origin,
     pub offset: usize,
+    pub path: Rc<OnceCell<Vec<SitePart>>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum SitePart {
+    Role(u8),
+    Index(usize),
+    Key(Rc<OnceCell<Symbol>>),
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +44,7 @@ pub(crate) struct Expr {
 pub(crate) struct Key {
     pub name: Identity,
     pub span: Range<usize>,
+    pub resolved: Rc<OnceCell<Symbol>>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]

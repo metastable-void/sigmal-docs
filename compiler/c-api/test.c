@@ -25,24 +25,25 @@ static void receive(void *ctx, int32_t status, sigmal_bytes output,
 struct row {
     int32_t kind;
     sigmal_bytes key, source;
-    size_t offset;
+    size_t site_present;
     sigmal_status status;
     int reads;
 };
 
-static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, sigmal_bytes site,
                             sigmal_offer offer, void *sink) {
     struct row *row = ctx;
     assert((key.ptr == NULL) == (key.len == 0));
+    assert((site.ptr == NULL) == (site.len == 0));
     if (kind != SIGMAL_LOOKUP_READ) {
-        if (kind != row->kind || offset != row->offset || key.len != row->key.len ||
+        if (kind != row->kind || (site.len != 0) != row->site_present || key.len != row->key.len ||
             (key.len && memcmp(key.ptr, row->key.ptr, key.len)))
             return SIGMAL_INPUT_MISSING;
         assert(offer(sink, B("te")) == SIGMAL_OK);
         assert(offer(sink, B("st")) == SIGMAL_OK);
         return SIGMAL_OK;
     }
-    assert(!offset && key.len == 4 && !memcmp(key.ptr, "test", 4));
+    assert(!site.len && key.len == 4 && !memcmp(key.ptr, "test", 4));
     row->reads++;
     if (row->source.ptr) {
         for (size_t i = 0; i < row->source.len; i++) {
@@ -56,18 +57,18 @@ static sigmal_status lookup(void *ctx, int32_t kind, sigmal_bytes key, size_t of
     return row->status;
 }
 
-static sigmal_status select_std_id(void *ctx, int32_t kind, sigmal_bytes key, size_t offset,
+static sigmal_status select_std_id(void *ctx, int32_t kind, sigmal_bytes key, sigmal_bytes site,
                                    sigmal_offer offer, void *sink) {
-    assert(kind == SIGMAL_LOOKUP_BYTES && key.len == 3 && !memcmp(key.ptr, "std", 3) && !offset);
+    assert(kind == SIGMAL_LOOKUP_BYTES && key.len == 3 && !memcmp(key.ptr, "std", 3) && !site.len);
     ++*(int *)ctx;
     return offer(sink, B("std"));
 }
 
 static sigmal_status oversized_id(void *ctx, int32_t kind, sigmal_bytes key,
-                                  size_t offset, sigmal_offer offer, void *sink) {
+                                  sigmal_bytes site, sigmal_offer offer, void *sink) {
     (void)ctx;
     static const uint8_t oversized[4097] = {0};
-    assert(kind == SIGMAL_LOOKUP_TEXT && key.len == 2 && offset == 0);
+    assert(kind == SIGMAL_LOOKUP_TEXT && key.len == 2 && site.len == 0);
     assert(offer(sink, (sigmal_bytes){oversized, sizeof oversized}) == SIGMAL_PROVIDER_FAILED);
     return SIGMAL_OK;
 }
@@ -130,7 +131,7 @@ static void test_resolver(void) {
             {SIGMAL_LOOKUP_BYTES, B("x\0y"), B("15"), 0, 0, 0}},
         {B(".@{ .std.core.NatSym 256 }"), {SIGMAL_LOOKUP_NAT, B("\x00\x01"), B("16"), 0, 0, 0}},
         {B(".@{ .std.core.NatSym 0 }"), {SIGMAL_LOOKUP_NAT, B(""), B("17"), 0, 0, 0}},
-        {B("k = @{}; .@{ k }"), {SIGMAL_LOOKUP_LOCAL, B("Entry"), B("18"), 4, 0, 0}},
+        {B("k = @{}; .@{ k }"), {SIGMAL_LOOKUP_LOCAL, B("Entry"), B("18"), 1, 0, 0}},
         {B(".@{ .std.core.NatSym 0x1_0000_0000_0000_0000_0000_0000_0000_0001 }"),
             {SIGMAL_LOOKUP_NAT, B("\1\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\1"), B("19"), 0, 0, 0}},
     };
@@ -144,7 +145,7 @@ static void test_resolver(void) {
         assert(sigmal_build_resolved(&req, &resolver, NULL, 0, receive, &r) == SIGMAL_OK);
         assert(r.called == 1 && examples[i].row.reads == 1);
     }
-    struct row local = {SIGMAL_LOOKUP_LOCAL, B(""), B("18"), 4, 0, 0};
+    struct row local = {SIGMAL_LOOKUP_LOCAL, B(""), B("18"), 1, 0, 0};
     r = (result){0};
     resolver.ctx = &local;
     resolver.entry_id = B("");

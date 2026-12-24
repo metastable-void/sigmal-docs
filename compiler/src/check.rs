@@ -13,6 +13,7 @@ mod numeral;
 mod ownership;
 pub(crate) mod replay;
 mod resolver;
+pub(crate) mod sites;
 mod symbols;
 
 use crate::{

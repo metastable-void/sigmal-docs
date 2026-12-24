@@ -3,7 +3,7 @@ use super::{Bytes, bytes, c_void, read};
 use sigmal::{Lookup, ProviderError, ProviderResult};
 
 pub(super) type Offer = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
-type Provider = unsafe extern "C" fn(*mut c_void, i32, Bytes, usize, Offer, *mut c_void) -> i32;
+type Provider = unsafe extern "C" fn(*mut c_void, i32, Bytes, Bytes, Offer, *mut c_void) -> i32;
 
 #[repr(C)]
 pub struct Resolver {
@@ -52,20 +52,20 @@ pub(super) unsafe fn fetch(
     append: &mut dyn FnMut(&[u8]) -> ProviderResult,
 ) -> Result<(), ProviderError> {
     let digits;
-    let (kind, key, offset) = match query {
-        Lookup::Text(s) => (0, s.as_bytes(), 0),
+    let (kind, key, site) = match query {
+        Lookup::Text(s) => (0, s.as_bytes(), &[][..]),
         Lookup::Nat(n) => {
             digits = n.to_le_bytes();
             let len = (u128::BITS - n.leading_zeros()).div_ceil(8) as usize;
-            (1, &digits[..len], 0)
+            (1, &digits[..len], &[][..])
         }
-        Lookup::WideNat(digits) => (1, digits, 0),
-        Lookup::Bytes(b) => (2, b, 0),
-        Lookup::Local { producer, offset } => (3, producer.unwrap_or("").as_bytes(), offset),
-        Lookup::Read(id) => (4, id.as_bytes(), 0),
+        Lookup::WideNat(digits) => (1, digits, &[][..]),
+        Lookup::Bytes(b) => (2, b, &[][..]),
+        Lookup::Local { producer, site } => (3, producer.unwrap_or("").as_bytes(), site),
+        Lookup::Read(id) => (4, id.as_bytes(), &[][..]),
     };
     supply(append, |offer, sink| unsafe {
-        lookup(ctx, kind, bytes(key), offset, offer, sink)
+        lookup(ctx, kind, bytes(key), bytes(site), offer, sink)
     })
 }
 
