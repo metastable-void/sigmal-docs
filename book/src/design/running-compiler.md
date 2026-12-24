@@ -876,7 +876,7 @@ The checker infers that `A` and `x` are parameters of `Same`. The third argument
 
 In the [dependent match on Unit](../examples/unit-elimination.sigmal), the result type varies with the value being matched. The annotation `^ u : P` tells the checker to expect `P {}` in the sole branch and `P u` for the match as a whole. Try that file with the same `check` command.
 
-A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep(A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
+A constructor that stores a small type needs room for the type itself. For example, `Box : $ { 1 } = #{ Keep (A : $ { 0 }); };` checks. Change the annotation on `Box` to `$ { 0 }` and the field no longer fits. For a family with no parameters or indices, the compiler uses level zero when no expected universe is available. [Field levels](core/kernel-inductives.md#checking-a-directly-recursive-declaration)
 
 ## Exporting a proof from source
 
@@ -1267,7 +1267,7 @@ target/release/sigmalc prove < book/src/examples/zero-left.sigmal |
     target/release/sigmalc replay book/src/examples/zero-left-claim.sigmal
 ```
 
-The consumer gets `Nat` from its own [checked profile](checked-interfaces.md#referring-to-a-standard-family). In a copy of the claim, replace `.std.core.Nat` with `#{ Zero; S(n : Nat); }` and `add 0` with `add Nat.Zero`. The new claim is well typed. Replay rejects the original proof because the claim now concerns a different type.
+The consumer gets `Nat` from its own [checked profile](checked-interfaces.md#referring-to-a-standard-family). In a copy of the claim, replace `.std.core.Nat` with `#{ Zero; S (n : Nat); }` and `add 0` with `add Nat.Zero`. The new claim is well typed. Replay rejects the original proof because the claim now concerns a different type.
 
 Try replacing the last arm’s body with `Eq.Refl (Nat.S k)`. Reduction stops at `add 0 k` because `k` is unknown. The checker rejects that proof.
 
@@ -1818,7 +1818,7 @@ The compiler checks [`Fin`, `List` and the three string types](../examples/seque
 
 A position of type [`Fin n`](collections.md#indexing-a-vector-with-a-bounded-natural) selects an element of a vector of length `n`. When the vector is empty, the [lookup function](../examples/vector-lookup.sigmal) receives `i : Fin 0`. Both position constructors require a positive bound, so `^ i {}` covers every possibility.
 
-For a nonempty vector, `First` selects the head. In the `Next(_, prev)` arm, the constructor’s bound matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
+For a nonempty vector, `First` selects the head. In the `Next _ prev` arm, the constructor’s bound matches the vector length `S k`. The [checker](core/indexed-elimination.md#transporting-the-remaining-fields-together) lets the recursive call use `prev : Fin k` with the tail. The [two equations](../examples/vector-lookup-proof.sigmal) hold by reflexivity even when the head and tail are unknown. The same unit proves that a standalone `Cons` binding and its one-arm match return the same tail for any nonempty vector.
 
 The compiler checks both equations before it accelerates the standard `lookup`. For each `Next` it skips one `Cons`. At `First` it returns the head. For a [compact position](#replaying-a-257-bit-position), it reads the offset directly. The [packet example](#reading-a-byte-string-as-a-vector) still builds the full vector and visits the prefix for each lookup.
 
@@ -2107,7 +2107,7 @@ target/release/sigmalc ir addTwo 1 \
     < book/src/examples/counted-add.sigmal
 ```
 
-The [natural number unit](../examples/naturals.sigmal) supplies the standard `Nat` to both the entry unit and [Euclid’s algorithm](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available). The compiler computes `.gcd 6 4` as `2`. The `S(k)` arm uses the function computed for the predecessor `k`. After two steps the compiler has the same two additions as in the opening example. Only the word `x` remains unknown.
+The [natural number unit](../examples/naturals.sigmal) supplies the standard `Nat` to both the entry unit and [Euclid’s algorithm](core/well-founded-recursion.md#computing-gcd-before-the-prelude-is-available). The compiler computes `.gcd 6 4` as `2`. The `S k` arm uses the function computed for the predecessor `k`. After two steps the compiler has the same two additions as in the opening example. Only the word `x` remains unknown.
 
 Try replacing `add k x` with `add n x`. The latter calls `add` on the original input. The checker rejects the call even if the surrounding code discards its answer. In the arms of a named function’s defining match, the name refers to that function. An unsupported recursive call produces a diagnostic even when an outer function has the same name. [Structural recursion](core/type-system.md#a-recursive-call-in-a-match-arm)
 
@@ -2519,7 +2519,7 @@ target/release/sigmalc ir append 2 \
 
 For inputs `4` and `2`, the accumulator starts at `0`, becomes `4` and ends at `42`. The length and both constructors are known at compile time. That lets the compiler unfold both steps, leaving word arithmetic on the two arguments. The exported function accepts any two unsigned words and wraps modulo 2³².
 
-Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons(_, x, tail)` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
+Inside the [fold](core/type-system.md#a-recursive-call-with-a-changing-accumulator), `Cons _ x tail` leaves the tail length unnamed. The checker infers it from the type of `tail` in `foldFrom _ _ step _ tail (step acc x)`. Passing the original length fails the argument check. Passing the original length and the original vector together fails the termination check.
 
 ### Keeping a fixed argument after the length
 
@@ -2646,7 +2646,7 @@ advance = \ (n : Nat) (m : Nat) -> Nat = ^ n {
     Zero => m;
     S k => advance k (Nat.S m);
 };
-Pair = #{ Mk(n : Nat)(b : Bool); };
+Pair = #{ Mk (n : Nat) (b : Bool); };
 read = \ (p : Pair) -> Nat = ^ p {
     Mk n b => ^ b { True => 0; False => advance n 1; };
 };
@@ -4646,7 +4646,7 @@ The same unit also checks an equality before the caller supplies either input. H
 
 The second field ties the first to `quotient x d`, including the result on failure. Changing only `value` to `quotient d x` or `remainder x d` invalidates the proof. This checks which computation the record returns. Proving the division algorithm correct for all inputs would require a separate argument about its steps.
 
-Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. When two lambdas bind different internal variables, the checker gives their parameters one fresh name. It only rewrites a body that uses its parameter. For a pattern like `S(_)`, this lets the checker reuse the comparison of a shared result even across separately written matches.
+Each division step uses the tentative remainder to compute both the next quotient bit and the next remainder. The checker can reach the same pair of expressions by many paths. It keeps a list of operand and match comparisons and records each pair before unfolding either side. That lets two arms share the comparison of a suspended call. Every pending pair must agree. When two lambdas bind different internal variables, the checker gives their parameters one fresh name. It only rewrites a body that uses its parameter. For a pattern like `S _`, this lets the checker reuse the comparison of a shared result even across separately written matches.
 
 Only `value` reaches the export. The [guest test](#booting-a-rust-kernel-in-qemu) compiles `checkedQuotient` inside the kernel and `quotient` on the host. Both routes have to produce the same Wasm and ELF bytes.
 

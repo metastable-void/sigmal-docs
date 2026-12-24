@@ -627,8 +627,8 @@ The [Rust experiment](../examples/usage-contracts.rs) keeps both possible loans 
 | --- | --- | --- | --- |
 | After the call | Held by `r` on `Ok` | Held by `r` on `Err` | `z` |
 | Before the match | Held by `saved` on `Ok` | Held by `saved` on `Err` | `moved` |
-| In `Err(miss)` | None | Held by `miss` | `moved` |
-| In `Ok(hit)` | Held by `hit` | None | `moved` |
+| In `Err miss` | None | Held by `miss` | `moved` |
+| In `Ok hit` | Held by `hit` | None | `moved` |
 
 The checker compares each returning arm of the producer with its [published contract](#registering-a-contract). For example, returning `entry` in `Ok` requires the success contract to cover the loan from parameter 0. The model takes two typed exits as input and checks the source of each returned view. It rejects an unidentified constructor or a source missing from the corresponding outcome. The caller uses the checked contract without inspecting the producer’s body.
 
@@ -636,7 +636,7 @@ Until the match, both possible loans block conflicting uses. Transferring `r` to
 
 This distinction matters when two calls borrow the same owners. Matching the first result leaves the second result’s loans intact. If `a` and `b` name one owner, either arm still borrows it. A closure that captures the whole result keeps both possible sources live. If a loan carries no condition, the match cannot remove it.
 
-The payload needs a fresh binding identity. Suppose a second call has returned `Err` and still holds a loan on `b`. If the first call’s `Ok(hit)` reused the second result’s identity for `hit`, the match would discard the second loan as well. Shadowing a name is harmless when the checker gives the two bindings distinct identities.
+The payload needs a fresh binding identity. Suppose a second call has returned `Err` and still holds a loan on `b`. If the first call’s `Ok hit` reused the second result’s identity for `hit`, the match would discard the second loan as well. Shadowing a name is harmless when the checker gives the two bindings distinct identities.
 
 [ResultLoans.agda](../examples/ResultLoans.agda) checks this example and three properties of the loan lists. For the proof, each binding has a known constructor or an unknown one. An unknown constructor keeps both possibilities open.
 

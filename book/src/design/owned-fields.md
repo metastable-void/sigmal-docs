@@ -113,7 +113,7 @@ _ = { &{ left = _; } = p; };
 passPair p
 ```
 
-The inner block checks that `p` has a `left` field and moves nothing. No close is due when it returns, and the outer scope can still pass the intact pair to `passPair`. Changing the key to `middle` fails because the field is absent. With `passPair p` on the right-hand side, the temporary owns both handles, and the handler closes both when the block exits. A constructor pattern differs. `Two(h, _)` consumes the matched value, so its unnamed field still owes a close.
+The inner block checks that `p` has a `left` field and moves nothing. No close is due when it returns, and the outer scope can still pass the intact pair to `passPair`. Changing the key to `middle` fails because the field is absent. With `passPair p` on the right-hand side, the temporary owns both handles, and the handler closes both when the block exits. A constructor pattern differs. `Two h _` consumes the matched value, so its unnamed field still owes a close.
 
 The Rust fixture checks both cases with the pattern `Pair { left: _, .. }`. After the block that selects from `p`, the close trace is empty and `pass_pair(p)` still compiles. After the block that selects from the call result, the trace holds both closes.
 
@@ -126,7 +126,7 @@ The same accounting applies inside a constructor arm. For example, let an owned 
 }
 ```
 
-On `One(a)` the result owns `a` and the handler has nothing to close. On `Two(a, b)` the result owns `a` and the handler closes `b` once on exit. The leading underscore in `_spare` suppresses the unused-name warning. Writing `Two(h, _)` leaves the second handle unnamed. This consuming match still owes the same close for `b`. The kernel can type the match in isolation. The safe checker rejects the arm if the enclosing computation cannot discharge that obligation.
+On `One a` the result owns `a` and the handler has nothing to close. On `Two a b` the result owns `a` and the handler closes `b` once on exit. The leading underscore in `_spare` suppresses the unused-name warning. Writing `Two h _` leaves the second handle unnamed. This consuming match still owes the same close for `b`. The kernel can type the match in isolation. The safe checker rejects the arm if the enclosing computation cannot discharge that obligation.
 
 The [compiler example](running-compiler.md#moving-handles-through-an-enum) uses two constructors that both carry two handles. Each arm transfers both owners to the result. The prototype rejects a spare owner until it can check the handler that will close it.
 

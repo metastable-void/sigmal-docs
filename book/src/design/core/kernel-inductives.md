@@ -82,7 +82,7 @@ Since `z` cannot convert to the fresh variable `i`, the uniform prefix is empty.
 Resolve the implicit constructor result in the family header's scope. Carry those binder references under the constructor fields when building the full signature. In this example both the header parameter and the stored field are called `n`.
 
 ```sigmal
-Stamp = \ (n : Nat) -> $ { 0 } = #@{} { Mark(n : Nat); };
+Stamp = \ (n : Nat) -> $ { 0 } = #@{} { Mark (n : Nat); };
 read = \ (s : Stamp 3) -> Nat = ^ s { Mark k => k; };
 read (Stamp.Mark 3 7)
 ```
@@ -93,7 +93,7 @@ Writing the explicit signature `Mark : \ (n : Nat) -> Stamp n;` changes that res
 
 ### Where the prefix ends
 
-Suppose a family has header `Tagged tag n`, with both arguments of type `Nat`, and a single constructor `Start : Tagged tag 0;`. The uniform prefix is `tag`. The constructor call `Tagged.Start 7` has type `Tagged 7 0`, and its match pattern is just `Start`. If the author declares the arguments in the opposite order and writes `Start : Tagged 0 tag;`, zero ends the prefix at the first position. The later `tag` is now an index and is unavailable in that constructor signature. To store it, write `Start : \ (k : Nat) -> Tagged 0 k;`. The pattern for this version is `Start(k)`.
+Suppose a family has header `Tagged tag n`, with both arguments of type `Nat`, and a single constructor `Start : Tagged tag 0;`. The uniform prefix is `tag`. The constructor call `Tagged.Start 7` has type `Tagged 7 0`, and its match pattern is just `Start`. If the author declares the arguments in the opposite order and writes `Start : Tagged 0 tag;`, zero ends the prefix at the first position. The later `tag` is now an index and is unavailable in that constructor signature. To store it, write `Start : \ (k : Nat) -> Tagged 0 k;`. The pattern for this version is `Start k`.
 
 A later argument’s type can itself depend on the position where the prefix ends. This unit returns an inhabitant of `Pin 0 (Fin.First 0)`. The [bounded natural family](../collections.md#indexing-a-vector-with-a-bounded-natural) gives `Fin.First k` the type `Fin (S k)`.
 
@@ -269,7 +269,7 @@ p : Signal 7 = Signal.Ack 7;
 ^ p { Ack k => k; }
 ```
 
-The ordinary call still checks and the unit returns 7. The receiver in `(Signal 7).Ack` now supplies an index, so that qualification fails. A match binds the stored field with `Ack(k)`. Here the scrutinee has index seven, which rules out `Reset`. A match at an unknown index must also handle `Reset`. Reordering the two constructors preserves their roles. [Constructor qualification](matches.md#where-constructor-qualification-stops) · [Contradictions in natural-number indices](indexed-elimination.md#finding-a-contradiction-in-natural-number-indices)
+The ordinary call still checks and the unit returns 7. The receiver in `(Signal 7).Ack` now supplies an index, so that qualification fails. A match binds the stored field with `Ack k`. Here the scrutinee has index seven, which rules out `Reset`. A match at an unknown index must also handle `Reset`. Reordering the two constructors preserves their roles. [Constructor qualification](matches.md#where-constructor-qualification-stops) · [Contradictions in natural-number indices](indexed-elimination.md#finding-a-contradiction-in-natural-number-indices)
 
 The [Agda fixture](../../examples/FamilyConstructors.agda) takes a resolved family header and constructor field telescopes. It exposes the fixed finite result universe by conversion, then checks and normalizes each constructor signature in the full header scope, finds the matching prefix at each result and recursive child, and takes the shortest of those prefixes across the family. It then derives each callable type from its original telescope. The fixture covers function-valued fields, including a child at a fixed index inside a function result. Its input grammar covers functions and local definitions. [Recursive record fields](#recursive-children-inside-nested-fields) have their own fixture.
 
@@ -296,7 +296,7 @@ D = \ (n : Nat) -> $ { 0 } = #{
 D.Step 3 D.Zero
 ```
 
-The unit returns a value of type `D 3`. In a match, `Step(k, z)` binds the stored index and its child `z : D 0`. For a motive `P`, the recursive hypothesis has type `P 0 z` and the branch must return a value of type `P k (D.Step k z)`. The call `D.Step 3 (D.Step 1 D.Zero)` fails because the proposed child has type `D 1`. Another design keeps `n` uniform by changing the original field to `Step : D n -> D n;`. Its constructors then take `n` as a parameter, as in `D.Step 3 (D.Zero 3)`.
+The unit returns a value of type `D 3`. In a match, `Step k z` binds the stored index and its child `z : D 0`. For a motive `P`, the recursive hypothesis has type `P 0 z` and the branch must return a value of type `P k (D.Step k z)`. The call `D.Step 3 (D.Step 1 D.Zero)` fails because the proposed child has type `D 1`. Another design keeps `n` uniform by changing the original field to `Step : D n -> D n;`. Its constructors then take `n` as a parameter, as in `D.Step 3 (D.Zero 3)`.
 
 The [scope fixture](../../examples/ConstructorScope.agda) checks the removal of a resolved binder in the finite function grammar. Inserting a binder and then removing it recovers the original term, even under later constructor fields. In the other direction, a successful removal gives a term that reconstructs the input when the binder is reinserted. If removal fails, no term in the smaller scope reconstructs that syntax. The fixture checks both the scope of the repaired declaration and the indexed family’s branch type.
 
@@ -321,11 +321,11 @@ A family’s result annotation may name a universe through a transparent definit
 
 ```sigmal
 Small : $ { 1 } = $ { 0 };
-Box = \ (A : Small) -> Small = #{ Keep(x : A); };
+Box = \ (A : Small) -> Small = #{ Keep (x : A); };
 Box.Keep Nat 7
 ```
 
-With `Nat` in scope, the call has type `Box Nat`. Unfolding `Small` gives level zero. Writing `$ { 0 }` in both places gives the same structural family. Changing the field to `Keep(B : $ { 0 });` makes the declaration fail because storing a small type requires level one. The [source test](../../examples/check-identity-source.sh) checks both declarations with `Unary` in scope and checks `Box.Keep Unary Unary.Zero` at `Box Unary` for the first.
+With `Nat` in scope, the call has type `Box Nat`. Unfolding `Small` gives level zero. Writing `$ { 0 }` in both places gives the same structural family. Changing the field to `Keep (B : $ { 0 });` makes the declaration fail because storing a small type requires level one. The [source test](../../examples/check-identity-source.sh) checks both declarations with `Unary` in scope and checks `Box.Keep Unary Unary.Zero` at `Box Unary` for the first.
 
 Check the result universe even when the family has no constructors. If the only information about `Small` is an opaque assumption `Small : $ { 1 }`, the checker cannot establish that it denotes a universe. Replaying the header written with `Small` requires its checked transparent definition. A producer may instead supply the expanded header for independent checking. A reduction limit reached during conversion leaves the check unfinished. [Checking dependency references](../checked-interfaces.md#interpreting-a-producers-dependency-references) · [Family checker](../../examples/FamilyConstructors.agda) · [Structural comparison](../../examples/FamilyComparison.agda)
 

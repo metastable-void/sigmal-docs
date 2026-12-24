@@ -207,7 +207,7 @@ Shape = \ (A : $ { 0 }) -> $ { 0 } = #{
     ::[[ No extent. ]]::
     Empty;
     ::: One corner and a size.
-    Box(corner : Point)(size : A);
+    Box (corner : Point) (size : A);
 };
 ```
 

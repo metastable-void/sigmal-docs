@@ -64,7 +64,7 @@ For the concrete producer above, reduction exposes `UserId` and its public field
 
 ### Passing a value between two abstract carriers
 
-Let `s` and `t` be parameters of type `.idOps`. Each carrier is a small type. The interface gives `x : s.T` no visible constructor, so a generic client cannot match `Wrap(r)` on `x`. If a caller also supplies evidence that `s.T` and `t.T` are equal, the client can transport `x` to `t.T`. Alternatively, it can read a number through `s` and ask `t` to construct a value from that number. The following unit opens `Nat` and defines both functions and a pair of providers. [Source fixture](../examples/carrier-transfer.sigmal)
+Let `s` and `t` be parameters of type `.idOps`. Each carrier is a small type. The interface gives `x : s.T` no visible constructor, so a generic client cannot match `Wrap r` on `x`. If a caller also supplies evidence that `s.T` and `t.T` are equal, the client can transport `x` to `t.T`. Alternatively, it can read a number through `s` and ask `t` to construct a value from that number. The following unit opens `Nat` and defines both functions and a pair of providers. [Source fixture](../examples/carrier-transfer.sigmal)
 
 ```sigmal
 {{#include ../examples/carrier-transfer.sigmal}}
@@ -1159,7 +1159,7 @@ This fixture handles a projection as the function body. It reports incomplete re
 
 Form 18 abbreviates a count of successor applications to a zero. It names both constructors, so it adds no trusted rule. A checker may expand `[18, z, s, n]` to `s` applied *n* times to `z` and check that term, or keep the numeral compact when its typing and comparisons agree with the expansion. A numeral whose two terms are not constructor references is rejected. [Literal replay](core/kernel-literals.md#replaying-a-payload)
 
-For a structural type such as `Depth = #{ Stop; Step(d : Depth); };`, the prototype can write 4,096 nested applications of `Depth.Step` to `Depth.Stop` as one numeral. The references identify the actual constructors. Their names and declaration order carry no special meaning.
+For a structural type such as `Depth = #{ Stop; Step (d : Depth); };`, the prototype can write 4,096 nested applications of `Depth.Step` to `Depth.Stop` as one numeral. The references identify the actual constructors. Their names and declaration order carry no special meaning.
 
 In the [page advance proof](running-compiler.md#advancing-one-page-from-any-starting-offset), the base is a variable. Form 18 cannot name that base. The writer represents a long run of standard successors with the ordinary `Nat` eliminator (form 12) applied to the count. Its zero arm returns the base in the original scope. The successor arm ignores the predecessor and applies `Nat.S` to the recursive answer. The same checks apply as for a handwritten recursor.
 

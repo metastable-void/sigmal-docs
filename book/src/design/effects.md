@@ -138,8 +138,8 @@ The [Sigmal example](../examples/short-writes.sigmal) takes `List` from `.std.co
 
 | Reply | What the handler reports | What the continuation does |
 | --- | --- | --- |
-| `Wrote(ys, cut)` | The sink accepted exactly the nonempty prefix ending where suffix `ys` begins. The witness `cut : Tail ys xs` identifies that split. | Offer `ys`, or finish if it is empty. |
-| `NoProgress(e)` | The request ended and the sink accepted zero bytes from this offer. | Return `e` and the whole current offer to the caller. |
+| `Wrote ys cut` | The sink accepted exactly the nonempty prefix ending where suffix `ys` begins. The witness `cut : Tail ys xs` identifies that split. | Offer `ys`, or finish if it is empty. |
+| `NoProgress e` | The request ended and the sink accepted zero bytes from this offer. | Return `e` and the whole current offer to the caller. |
 
 Each `Wrote` shortens the list. The [decrease clause](core/well-founded-recursion.md#surface-shorthand) uses that fact to construct the description. For the three-byte example, if the second request reports no progress, the caller receives the error and `[42]`. The caller can offer that one byte again. Offering the original input can send 17 and 0 twice.
 

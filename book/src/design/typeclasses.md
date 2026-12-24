@@ -146,7 +146,7 @@ Suppose a record has a `size : Nat` field and a caller supplies a key `k : Sym`.
 {{#include ../examples/checked-comparison.sigmal}}
 ```
 
-The match remembers how it reached its arm. In the `True` arm, `yes` proves that `d.equal x y` returned `True`, so the call to `d.sound` produces the required equality. At the end of the block, reflexivity supplies the equation between the original call and its own result. A caller matching on `recognize Sym d sizeKey k` can pass the proof from `Some(p)` to `readSize r k p`. If the proof is opaque, the elimination inside `readSize` can remain stuck during checking. Its type still checks.
+The match remembers how it reached its arm. In the `True` arm, `yes` proves that `d.equal x y` returned `True`, so the call to `d.sound` produces the required equality. At the end of the block, reflexivity supplies the equation between the original call and its own result. A caller matching on `recognize Sym d sizeKey k` can pass the proof from `Some p` to `readSize r k p`. If the proof is opaque, the elimination inside `readSize` can remain stuck during checking. Its type still checks.
 
 `None` means this dictionary supplied no proof. For example, a comparator can recognize only `sizeKey` compared with itself and return `False` for every other pair. It satisfies `sound` even when it misses two copies of the same other key. Conversely, a comparator that always returns `True` would need to prove that two distinct keys are equal to satisfy `sound`. A caller that needs a negative answer to rule out equality can also require a proof that the comparison returns `True` at every pair `x, x`. Substituting equals then rules out a `False` answer at equal inputs. The [checked example](../examples/ComparisonEvidence.agda) covers both kinds of comparator and the extra law.
 
@@ -172,7 +172,7 @@ If both comparisons return `False`, suppose a selector at `k` existed. Its `Coun
 | `TextSym "A"` | `Missing`. The packet contains its carrier field, but this reader exposes only the count and the item. |
 | `NatSym 0` | `Missing`. Neither selector has a numeric key. |
 
-The keys are the distinct text symbols `count` and `item`. An input cannot match both. A caller receiving `Found(T, s)` can read a value of type `T` and return it paired with that type. This package lives in `$ { 1 }`. For an input supplied at runtime, the reader still projects at the two fixed keys in its checked branches.
+The keys are the distinct text symbols `count` and `item`. An input cannot match both. A caller receiving `Found T s` can read a value of type `T` and return it paired with that type. This package lives in `$ { 1 }`. For an input supplied at runtime, the reader still projects at the two fixed keys in its checked branches.
 
 The [Agda fixture](../examples/PacketLookup.agda) proves that transporting a selector along any key identity preserves the value read. Equality elimination reduces the proof to reflexivity at the original key. Its sample dictionary recognizes equal text keys and returns false for every other pair, even two copies of `NatSym 0`. All four cases in the table compute with that dictionary. A call with an opaque comparison or identity proof can stay neutral during checking.
 
