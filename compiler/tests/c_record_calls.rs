@@ -117,9 +117,11 @@ fn record_replies_join_field_by_field() {
 #[cfg(all(feature = "llvm-x86", target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn c_record_returns_are_called_once() {
+    use sigmal::LinkInput;
     use std::{fs, process::Command};
 
     let dir = std::env::temp_dir().join(format!("sigmal-c-record-calls-{}", std::process::id()));
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     fs::create_dir_all(&dir).unwrap();
     for (export, symbol, source, fields) in [
         ("runPair", "makePair", PAIR_SOURCE, PAIR),
@@ -144,7 +146,7 @@ fn c_record_returns_are_called_once() {
         include_str!("../../book/src/examples/c-record-call-caller.c"),
     )
     .unwrap();
-    let status = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
+    let status = Command::new(&cc)
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
         .arg(&source)
         .arg(dir.join("runPair.o"))
@@ -155,5 +157,55 @@ fn c_record_returns_are_called_once() {
         .unwrap();
     assert!(status.success());
     assert!(Command::new(dir.join("caller")).status().unwrap().success());
+
+    let provider = dir.join("provider.o");
+    assert!(
+        Command::new(&cc)
+            .args(["-std=c11", "-fPIC", "-DSIGMAL_PROVIDER_ONLY", "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&provider)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let provider = fs::read(provider).unwrap();
+    let entry = Export::new("runPair", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("makePair", &[Scalar::U64], PAIR)
+        .unwrap();
+    assert!(unsafe { entry.link(&checked(PAIR_SOURCE), Target::X86_64, &[]) }.is_err());
+    // The dependency object is produced by the trusted C compiler above.
+    let image = unsafe {
+        entry.link(
+            &checked(PAIR_SOURCE),
+            Target::X86_64,
+            &[LinkInput {
+                key: "provider.o",
+                bytes: Some(&provider),
+            }],
+        )
+    }
+    .unwrap();
+    let library = dir.join("libpair.so");
+    fs::write(&library, image).unwrap();
+    let linked_source = dir.join("linked.c");
+    fs::write(
+        &linked_source,
+        "#include <stdint.h>\nextern uint64_t runPair(uint64_t);\nint main(void) { return runPair(20) != 42; }\n",
+    )
+    .unwrap();
+    assert!(
+        Command::new(&cc)
+            .arg(&linked_source)
+            .arg(&library)
+            .arg("-o")
+            .arg(dir.join("linked"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new(dir.join("linked")).status().unwrap().success());
     fs::remove_dir_all(dir).unwrap();
 }

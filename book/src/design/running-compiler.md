@@ -2427,7 +2427,7 @@ let entry = Export::new("runPair", 1)
 let object = entry.object(&unit, Target::X86_64)?;
 ```
 
-The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. Record parameters, other layouts, and other target ABIs still need bindings. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls` to check the linked objects. The source and IR checks run without that feature.
+The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. The same test supplies a C object to the embedded linker, then runs a client against the resulting shared library. Record parameters, other layouts, and other target ABIs still need bindings. With the embedded LLVM and LLD build available, run `cargo test --offline -p sigmal --features llvm-x86 --test c_record_calls`. The source and IR checks run without that feature.
 
 ### Passing a Boolean or checking a word
 
