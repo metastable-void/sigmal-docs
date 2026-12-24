@@ -315,6 +315,8 @@ A pure model can take a finite schedule and thread one word through the requests
 
 This interface permits concurrent atomic access to the designated word. It grants neither caller an ordinary mutable slice of the word. Each holder can learn from its result that the other holder has advanced the counter. The backing word stays live and all concurrent accesses in this example are atomic. The order of increments on this counter alone supplies no guarantee about when another caller can read an unrelated payload. [LLVM and WebAssembly counter fixture](llvm-lowering.md#checking-a-shared-counter)
 
+Compiled Sigmal code can [send this request to a caller-supplied atomic callback](running-compiler.md#sharing-an-atomic-counter-through-a-callback). The callback owns the target operation; the checked Sigmal function describes when to request it and where to send its answer.
+
 ### Publishing one word to another caller
 
 A one-use publisher and a reader share two disjoint, four-byte-aligned words in coherent RAM. The library initializes the atomic flag to zero before sharing its endpoints. Only the publisher may write either word. Its safe contract transfers this permission into the once-usable publish request. Executing the request stores one `U32` payload and gives up permission to edit it again. A release store of one to the flag then publishes the frozen payload and uses the publisher’s final permission to write the flag. Constructing the request changes no RAM. [Ownership of a deferred action](region-borrows.md#moving-and-running-a-borrowed-action)

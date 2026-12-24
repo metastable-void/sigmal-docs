@@ -4093,6 +4093,28 @@ uint32_t read_second(uint32_t (*read)(void *), void *state);
 
 With byte 4 initially 17, `store_delta(p, p + 4)` stores 42 and returns 25. With a fresh buffer, `store_delta(p, p + 5)` stores 42 in the adjacent byte and returns zero. The [test caller](../examples/check-lowering.rs) checks the bytes as well as the results. A callback that yields 17 and then 42 advances its cursor twice, even though `read_second` returns only the second word.
 
+### Sharing an atomic counter through a callback
+
+The [counter request](machine-and-memory.md#sharing-an-atomic-counter) needs one indivisible increment each time it runs. Sigmal can describe the request using its existing callback binding. The checked function calls `next` once and returns the old value that the handler supplies. The host callback provides the atomicity and memory access grant; the Sigmal type alone cannot establish either property.
+
+```sigmal
+{{#include ../examples/atomic-callback.sigmal}}
+```
+
+Build `ticket` with `--callback-u32 next/0`. Its native signature is `uint32_t ticket(uint32_t (*next)(void *), void *state);`. On x86-64 Linux with LLVM 20 tools, run:
+
+```sh
+target/debug/sigmalc ir ticket 0 --callback-u32 next/0 \
+    < book/src/examples/atomic-callback.sigmal > ticket.ll
+llc-20 -mtriple=x86_64-unknown-linux-musl -relocation-model=pic \
+    -filetype=obj ticket.ll -o ticket.o
+rustc --edition=2024 book/src/examples/check-atomic-callback.rs \
+    -C link-arg=ticket.o -o check-atomic-callback
+./check-atomic-callback
+```
+
+The [Rust caller](../examples/check-atomic-callback.rs) keeps an `AtomicU32` alive and uses relaxed `fetch_add` in the callback. Two threads collect each old value from zero through 8,191 exactly once. The test also checks wraparound and a call whose return value the Rust caller ignores. The caller gives the callback permission to access the counter and uses no ordinary non-atomic access while calls are active. The callback does not publish unrelated memory; that would need a stronger ordering contract. This example runs on the native target. The existing callback adapter also emits Wasm, but a shared counter there needs a host handler and shared-memory contract.
+
 ### Binding an operation record
 
 Use the same generic entry shape as for [linked calls](#calling-foreign-functions-in-sequence). Here `R` is the entry’s result parameter. A word call of arity `n` takes `n` curried `U32` arguments before the continuation. A [typed call](#calling-c-with-different-scalar-types) uses the parameter and result types from its signature.

@@ -1,0 +1,3 @@
+\ (R : $ { 0 }) (done : .machine.U32 -> R)
+  (ops : &{ next : (.machine.U32 -> R) -> R; }) -> R =
+    ops.next done
