@@ -64,7 +64,10 @@ impl Live {
     }
 
     fn reserve(&mut self, grant: &Grant, holder: Option<Slot>, k: &mut Kernel) -> Result<()> {
-        if matches!(grant, Ranged(_) | Parts(_) | Sum(_) | Callable(_)) {
+        if matches!(
+            grant,
+            Ranged(_) | Choice(_) | Parts(_) | Sum(_) | Callable(_)
+        ) {
             let mut named = false;
             grant.visit_parents(k, |parent| {
                 if holder.is_some() {
@@ -80,6 +83,12 @@ impl Live {
         }
         if let Ranged(loan) = grant {
             self.bytes.push((holder, loan.clone()));
+            return Ok(());
+        }
+        if let Choice(choice) = grant {
+            k.spend(choice.loans.len())?;
+            self.bytes
+                .extend(choice.loans.iter().map(|loan| (holder, loan.clone())));
             return Ok(());
         }
         if let Sum(sum) = grant
@@ -490,6 +499,7 @@ enum Grant {
     Static,
     Owner(usize),
     Ranged(Rc<Loan>),
+    Choice(Box<LoanChoice>),
     Lookup,
     View(Origins),
     Unique(Origins),
@@ -506,6 +516,27 @@ enum Grant {
     Never,
 }
 use Grant::*;
+
+#[derive(Clone, PartialEq, Eq, Default)]
+struct LoanChoice {
+    // shortcut: choices cannot be reborrowed or narrowed, add an exact parent identity before allowing children.
+    loans: Vec<Rc<Loan>>,
+    sources: Origins,
+}
+
+impl LoanChoice {
+    fn push(&mut self, loan: &Rc<Loan>, k: &mut Kernel) -> Result<bool> {
+        if loan.exclusive || loan.window.is_none() || loan.sources.len() != 1 {
+            return Ok(false);
+        }
+        k.spend(self.loans.len() + 1)?;
+        if !self.loans.iter().any(|old| Rc::ptr_eq(old, loan)) {
+            self.sources.extend(&loan.sources);
+            self.loans.push(loan.clone());
+        }
+        Ok(true)
+    }
+}
 
 // A matching record type alone never splits an opaque owner.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -539,6 +570,28 @@ fn add_exclusive_fields(
     Ok(())
 }
 
+fn add_byte_field(
+    bytes: &mut BTreeMap<usize, Vec<Rc<Loan>>>,
+    loan: &Rc<Loan>,
+    k: &mut Kernel,
+    span: &Range<usize>,
+) -> Result<()> {
+    let source = *loan
+        .sources
+        .first()
+        .ok_or_else(|| Diagnostic::unsupported("missing byte source"))?;
+    let siblings = bytes.entry(source).or_default();
+    k.spend(siblings.len())?;
+    let window = loan.concrete_window()?;
+    for other in siblings.iter() {
+        if (loan.exclusive || other.exclusive) && window.overlaps(k, other.concrete_window()?)? {
+            return Err(Diagnostic::new(span.clone(), "overlapping byte fields"));
+        }
+    }
+    siblings.push(loan.clone());
+    Ok(())
+}
+
 impl RecordGrants {
     fn loan_cost(&self) -> usize {
         self.loans.len()
@@ -565,21 +618,12 @@ impl RecordGrants {
                     pending.extend(row.fields.values());
                 }
                 Ranged(loan) if loan.window.is_some() && loan.sources.len() == 1 => {
-                    let source = *loan
-                        .sources
-                        .first()
-                        .ok_or_else(|| Diagnostic::unsupported("missing byte source"))?;
-                    let siblings = self.bytes.entry(source).or_default();
-                    k.spend(siblings.len())?;
-                    let window = loan.concrete_window()?;
-                    for other in siblings.iter() {
-                        if (loan.exclusive || other.exclusive)
-                            && window.overlaps(k, other.concrete_window()?)?
-                        {
-                            return Err(Diagnostic::new(span.clone(), "overlapping byte fields"));
-                        }
+                    add_byte_field(&mut self.bytes, loan, k, span)?;
+                }
+                Choice(choice) => {
+                    for loan in &choice.loans {
+                        add_byte_field(&mut self.bytes, loan, k, span)?;
                     }
-                    siblings.push(loan.clone());
                 }
                 Scalar | SymbolAdapter(_) | Moved => {}
                 // A failed transfer can restore an owner without changing any loan.
@@ -753,7 +797,7 @@ impl Grant {
 
     fn can_release(&self) -> bool {
         match self {
-            Unique(_) | Ranged(_) => true,
+            Unique(_) | Ranged(_) | Choice(_) => true,
             Parts(row) => {
                 row.incomplete && !row.held()
                     || !row.has_opaque_fields && !row.bytes.is_empty() && row.owners.is_empty()
@@ -809,6 +853,7 @@ impl Grant {
         match self {
             View(origins) => Some(origins),
             Ranged(loan) if !loan.exclusive => Some(&loan.sources),
+            Choice(choice) => Some(&choice.sources),
             Callable(call) => Some(&call.loans),
             Parts(row) => Some(&row.loans),
             Sum(sum) => Some(&sum.loans),
@@ -829,6 +874,14 @@ impl Grant {
         match self {
             View(origins) | Unique(origins) => origins.len(),
             Ranged(loan) => loan.parents.len(),
+            Choice(choice) => {
+                choice.loans.len()
+                    + choice
+                        .loans
+                        .iter()
+                        .map(|loan| loan.parents.len())
+                        .sum::<usize>()
+            }
             Callable(call) => {
                 call.parents.len()
                     + call.loans.len()
@@ -1324,7 +1377,7 @@ impl<'a> Usage<'a> {
             self.slots.remove(&slot);
         }
         match &result {
-            Owner(_) | Scalar | View(_) | Unique(_) | Sum(_) => {}
+            Owner(_) | Scalar | View(_) | Unique(_) | Choice(_) | Sum(_) => {}
             Parts(row) if row.fields.values().all(|g| matches!(g, Owner(_))) => {}
             _ => {
                 return Err(
@@ -1572,6 +1625,35 @@ impl<'a> Usage<'a> {
     fn join_result(&mut self, result: &mut Grant, value: Grant, span: &Range<usize>) -> Result<()> {
         let incompatible =
             || Diagnostic::new(span.clone(), "match arms return incompatible grants");
+        if matches!(&*result, Ranged(_) | Choice(_)) && matches!(&value, Ranged(_) | Choice(_)) {
+            if *result == value {
+                return Ok(());
+            }
+            let mut choices = LoanChoice::default();
+            for grant in [&*result, &value] {
+                match grant {
+                    Ranged(loan) => {
+                        if !choices.push(loan, self.kernel)? {
+                            return Err(incompatible());
+                        }
+                    }
+                    Choice(group) => {
+                        for loan in &group.loans {
+                            if !choices.push(loan, self.kernel)? {
+                                return Err(incompatible());
+                            }
+                        }
+                    }
+                    _ => return Err(incompatible()),
+                }
+            }
+            *result = if choices.loans.len() == 1 {
+                Ranged(choices.loans.pop().expect("one loan"))
+            } else {
+                Choice(Box::new(choices))
+            };
+            return Ok(());
+        }
         match (result, value) {
             (View(all), View(next)) | (Unique(all), Unique(next)) => {
                 self.kernel.spend(next.len())?;
@@ -1914,6 +1996,27 @@ impl<'a> Usage<'a> {
                 grant.clone()
             };
             return self.capture(value);
+        }
+        if let Choice(choice) = grant {
+            if !path.is_empty() || !matches!(demand, Demand::Value | Demand::Shared) {
+                return Err(error(
+                    "expected shared access within the borrowed byte ranges",
+                ));
+            }
+            self.kernel.spend(choice.loans.len())?;
+            for loan in &choice.loans {
+                let window = loan.concrete_window()?;
+                for i in &loan.sources {
+                    if let Some(active) = self.active_exclusive(*i, place, holder.is_some())?
+                        && (active.is_none() || active != holder)
+                    {
+                        return Err(error("exclusive byte borrow is suspended"));
+                    }
+                    self.check_bytes(*i, Demand::Bytes(window, false), true, &loan.parents)
+                        .map_err(|e| e.at(span))?;
+                }
+            }
+            return self.capture(grant.clone());
         }
         let shared = matches!(demand, Demand::Shared | Demand::Bytes(_, false)) || !path.is_empty();
         if let Some(place) = place

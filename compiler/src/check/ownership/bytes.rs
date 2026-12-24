@@ -279,6 +279,14 @@ impl Grant {
                         visit(parent)?;
                     }
                 }
+                Choice(choice) => {
+                    for loan in &choice.loans {
+                        for parent in loan.parents.iter() {
+                            k.spend(parent.path.len())?;
+                            visit(parent)?;
+                        }
+                    }
+                }
                 Parts(row) => pending.extend(row.fields.values()),
                 Sum(sum) => pending.extend(sum.arms.values().flatten()),
                 Callable(call) => {
@@ -366,9 +374,12 @@ impl Usage<'_> {
             if shared && !loan.exclusive || !loan.sources.contains(&source) {
                 continue;
             }
-            if slot
-                .is_some_and(|s| !matches!(self.slots.get(&s), Some(Ranged(_) | Sum(_) | Parts(_))))
-            {
+            if slot.is_some_and(|s| {
+                !matches!(
+                    self.slots.get(&s),
+                    Some(Ranged(_) | Choice(_) | Sum(_) | Parts(_))
+                )
+            }) {
                 continue;
             }
             if let Some(s) = slot {
@@ -425,6 +436,11 @@ impl Usage<'_> {
                     ));
                 }
                 (loan.sources.clone(), loan.exclusive, loan.parents.clone())
+            }
+            Choice(_) => {
+                return Err(Diagnostic::unsupported(
+                    "narrowing a choice of byte views needs per-source ranges",
+                ));
             }
             _ => return Err(Diagnostic::unsupported("expected a borrowed vector result")),
         };
@@ -581,6 +597,14 @@ impl Usage<'_> {
                     let i = fin_index(self.kernel, self.facts.value(index)?)?;
                     if !window.contains(self.kernel, &i)? {
                         return Err(Diagnostic::new(index.span.clone(), outside));
+                    }
+                }
+                Choice(choice) => {
+                    let i = fin_index(self.kernel, self.facts.value(index)?)?;
+                    for loan in &choice.loans {
+                        if !loan.concrete_window()?.contains(self.kernel, &i)? {
+                            return Err(Diagnostic::new(index.span.clone(), outside));
+                        }
                     }
                 }
                 _ => {

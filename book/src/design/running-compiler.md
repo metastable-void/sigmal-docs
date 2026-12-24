@@ -543,6 +543,8 @@ If an arm returns the record inside `Option.Some`, match the option to recover i
 
 The same rules apply to [nested and nominal records](owned-fields.md#moving-one-field-of-a-record). A closure or a saved result inside a record can still keep the whole vector borrowed.
 
+The checker can save a shared byte view selected from different record fields or input buffers. It retains each possible window with its own parent fields. A lookup through the saved view must fit every possible window; an exclusive borrow outside those windows can proceed. The [byte-borrow tests](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/byte_borrows.rs) check both conditions and reject a view that escapes either parent. A choice stored inside an enum protects whole possible sources until a match exposes its payload. Child reborrows and contract narrowing of a selected view still need per-alternative handling.
+
 ### Borrowing directly from a field
 
 Suppose the decoder wants to lend the tail to another consumer and read the marker itself. It can lend through `parts.body` and keep the field in place.

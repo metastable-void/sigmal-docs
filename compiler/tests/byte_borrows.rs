@@ -1227,6 +1227,108 @@ fn a_record_of_byte_views_can_end_or_move_into_a_result_in_one_arm() {
 }
 
 #[test]
+fn joined_shared_byte_views_keep_both_parent_fields() {
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    let prefix = "r = &{ a = lend xs 0 4; b = lend xs 2 4; };
+        v = ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; };";
+    let read = "lookup U8 8 v (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    let c = compiler(&shared);
+    c.check(reader(&format!("{prefix} {read}")).as_bytes())
+        .unwrap();
+    let saved = format!(
+        "{prefix} saved = .std.core.Option.Some Packet v;
+         ^ saved {{ Some x => lookup U8 8 x (Fin.Next 7 (Fin.Next 6 (Fin.First 5)));
+                   None => 0; }}"
+    );
+    c.check(reader(&saved).as_bytes()).unwrap();
+    let escaped = "saved = {
+        r = &{ a = lend xs 0 4; b = lend xs 2 4; };
+        v = ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; };
+        .std.core.Option.Some Packet v
+    }; ^ saved {
+        Some x => lookup U8 8 x (Fin.Next 7 (Fin.Next 6 (Fin.First 5)));
+        None => 0;
+    }";
+    let error = c
+        .check(reader(escaped).as_bytes())
+        .err()
+        .expect("an optional joined view cannot outlive its parent fields");
+    assert!(error.message.contains("parent"), "{error}");
+    let invalid = format!(
+        "v = {{ r = &{{ a = lend xs 0 4; b = lend xs 2 4; }};
+         ^ 0 {{ Zero => lend r.a 2 1; S _ => lend r.b 2 1; }} }}; {read}"
+    );
+    let error = c
+        .check(reader(&invalid).as_bytes())
+        .err()
+        .expect("a joined view cannot outlive its parent fields");
+    assert!(error.message.contains("parent"), "{error}");
+    let closure = "f = {
+        r = &{ a = lend xs 0 4; b = lend xs 2 4; };
+        v = ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; };
+        \\ (_ : Nat) -> U8 = lookup U8 8 v (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))
+    }; f 0";
+    let error = c
+        .check(reader(closure).as_bytes())
+        .err()
+        .expect("a closure cannot take a joined child past its parents");
+    assert!(error.message.contains("parent"), "{error}");
+}
+
+#[test]
+fn joined_byte_views_protect_each_source_and_window() {
+    let shared = WINDOWS.replace("Access.Exclusive", "Access.Shared");
+    let mut c = compiler(&shared);
+    c.add_unit("exclusive", WINDOWS.as_bytes()).unwrap();
+    let source = |body: &str| {
+        reader(body)
+            .replace("(xs : Packet) -> U8", "(xs : Packet) (ys : Packet) -> U8")
+            .replace("Packet -> U8", "Packet -> Packet -> U8")
+            .replace(
+                "(List.Nil Use);\ndone",
+                "(List.Cons Use (Use.Borrow Access.Exclusive Extent.Whole) (List.Nil Use));\ndone",
+            )
+    };
+    let read = "lookup U8 8 s.v (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    let prefix = "s = &{ v = ^ 0 { Zero => lend xs 0 4; S _ => lend ys 2 4; }; };";
+    let disjoint = format!("{prefix} x = .exclusive.lend xs 5 1; _ = x; {read}");
+    c.check(source(&disjoint).as_bytes()).unwrap();
+    let outside = format!("{prefix} lookup U8 8 s.v (Fin.Next 7 (Fin.First 6))");
+    let error = c
+        .check(source(&outside).as_bytes())
+        .err()
+        .expect("an index must fit every possible byte window");
+    assert!(error.message.contains("outside"), "{error}");
+    for input in ["xs 2 1", "ys 3 1"] {
+        let overlapping = format!("{prefix} x = .exclusive.lend {input}; _ = x; {read}");
+        let error = c
+            .check(source(&overlapping).as_bytes())
+            .err()
+            .expect("a possible source must stay borrowed");
+        assert!(error.message.contains("conflicts"), "{error}");
+    }
+    let parents = "r = &{ a = .exclusive.lend xs 0 4; b = .exclusive.lend ys 2 4; };
+        v = ^ 0 { Zero => lend r.a 2 1; S _ => lend r.b 2 1; };";
+    let through_parent = "lookup U8 8 v (Fin.Next 7 (Fin.Next 6 (Fin.First 5)))";
+    let disjoint = format!("{parents} x = .exclusive.lend r.a 3 1; _ = x; {through_parent}");
+    c.check(source(&disjoint).as_bytes()).unwrap();
+    let overlapping = format!("{parents} x = .exclusive.lend r.a 2 1; _ = x; {through_parent}");
+    let error = c
+        .check(source(&overlapping).as_bytes())
+        .err()
+        .expect("the selected child keeps its exclusive parent suspended");
+    assert!(error.message.contains("conflicts"), "{error}");
+    for (start, valid) in [(3, true), (5, false)] {
+        let body = format!(
+            "s = &{{ v = ^ 0 {{ Zero => lend xs 1 1; S _ => lend xs 5 1; }}; }};
+             x = .exclusive.lend xs {start} 1; _ = x; _ = s.v; 0"
+        );
+        let result = c.check(reader(&body).as_bytes());
+        assert_eq!(result.is_ok(), valid, "{start}: {:?}", result.err());
+    }
+}
+
+#[test]
 fn a_field_released_in_one_arm_is_unavailable_after_the_join() {
     for arms in [
         "Zero => { _ = r.a; 0 }; S _ => 1;",

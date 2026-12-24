@@ -163,6 +163,7 @@ impl Variants {
 
     // Only flat alternatives can be tracked independently. Aggregates and
     // captures use the conservative whole-source summary above.
+    // shortcut: a sealed choice uses whole-source loans, track members to allow disjoint writes.
     pub(super) fn byte_fields(&self) -> Option<impl Iterator<Item = &Grant>> {
         if self.arms.len() > 2 || !self.owners.is_empty() {
             return None;
@@ -480,7 +481,8 @@ impl Usage<'_> {
                     self.borrowed = before;
                     return Ok(Never);
                 }
-                Scalar | Owner(_) | Sum(_) | View(_) | Unique(_) | Ranged(_) | Parts(_) => {}
+                Scalar | Owner(_) | Sum(_) | View(_) | Unique(_) | Ranged(_) | Choice(_)
+                | Parts(_) => {}
                 _ => {
                     return Err(Diagnostic::unsupported(
                         "expected an owner, a view or a copyable constructor field",
