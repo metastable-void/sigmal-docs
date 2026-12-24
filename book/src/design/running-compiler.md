@@ -1118,6 +1118,16 @@ The freestanding guest accepts the same `--portable twice=twice.cbor` option thr
 
 Portable packages provide no verified origin for a private local symbol and no checked ownership contract. The reader rejects a local site it cannot verify, and a safe caller cannot treat an imported function as transferring or lending an owner without a contract checked from source. A [saved interface](#checking-an-interface-against-source) still needs its producer source.
 
+#### Reusing a public nominal identity
+
+An explicit symbol value can deliberately give two packages the same nominal identity. This source exports a type with the public `TextSym "Cell"` brand:
+
+```sigmal
+{{#include ../examples/portable-brand.sigmal}}
+```
+
+Compile it twice, changing only `note` from `1` to `2` in the second package. A client can pass a value of `.left.Type` where `.right.Type` is expected. Changing `"Cell"` or the payload field type in the second package makes that check fail. Anyone can use the same public symbol; use a local `@{}` site when independently introduced types must stay distinct, and supply source when an import needs to verify that private site.
+
 ### Publishing a definition by digest
 
 Use `prove-library` when several clients should refer to the same implementation. It exports the checked result as [definition zero](checked-interfaces.md#importing-another-package). A client with only those bytes and an independently chosen claim can run `proof-reference`. This writes a proof that names the definition by the library’s digest.

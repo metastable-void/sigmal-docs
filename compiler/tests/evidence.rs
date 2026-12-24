@@ -156,6 +156,37 @@ fn portable_package_obeys_budgets_and_grants_no_ownership_contract() {
 }
 
 #[test]
+fn explicit_symbol_brands_match_across_distinct_portable_packages() {
+    let source = include_str!("../../book/src/examples/portable-brand.sigmal");
+    let client = b"x : .left.Type = &{ value = 7; }; y : .right.Type = x; y.value";
+    let mut compiler = Compiler::new();
+    compiler
+        .add_portable_package("left", package(source.as_bytes()))
+        .unwrap();
+    compiler
+        .add_portable_package(
+            "right",
+            package(source.replace("note = 1", "note = 2").as_bytes()),
+        )
+        .unwrap();
+    assert_eq!(compiler.check(client).unwrap().as_nat(), Some(7));
+
+    for changed in [
+        source.replace("\"Cell\"", "\"Other\""),
+        source.replace(".std.core.Nat", ".std.core.Bool"),
+    ] {
+        let mut wrong = Compiler::new();
+        wrong
+            .add_portable_package("left", package(source.as_bytes()))
+            .unwrap();
+        wrong
+            .add_portable_package("right", package(changed.as_bytes()))
+            .unwrap();
+        assert_eq!(wrong.check(client).unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
 fn the_consumer_can_compute_with_a_replayed_function() {
     let bytes = package(TWICE);
     let compiler = library("twice", CLAIM, bytes.clone());

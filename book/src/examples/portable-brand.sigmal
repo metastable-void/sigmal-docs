@@ -1,0 +1,4 @@
+&{
+    Type = &@ @{ .std.core.TextSym "Cell" } { value : .std.core.Nat; };
+    note = 1;
+}
