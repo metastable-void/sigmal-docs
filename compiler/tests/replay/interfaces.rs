@@ -251,3 +251,32 @@ fn interfaces_cannot_substitute_for_proofs_or_choose_a_site() {
     assert_eq!(err.unit.as_deref(), Some("p (interface)"));
     assert_eq!(err.kind, ErrorKind::Invalid);
 }
+
+#[test]
+fn unrelated_sibling_keeps_a_saved_private_site_interface() {
+    let original = b"a = @{}; b = @{}; &{ x = a; y = b; }";
+    let sibling = b"a = @{}; b = @{}; n = 0; &{ x = a; y = b; }";
+    let saved = export(original);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
+#[ignore = "interface v1 does not bind private slots to source owners"]
+fn saved_interface_rejects_a_change_to_private_site_owners() {
+    let original = b"a = @{}; b = @{}; &{ x = a; y = b; }";
+    let swapped = b"a = @{}; b = @{}; &{ x = b; y = a; }";
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", swapped).unwrap();
+    compiler.add_interface("p", export(original)).unwrap();
+    match compiler.check(b".p") {
+        Err(error) => assert_eq!(
+            (error.kind, error.unit.as_deref()),
+            (ErrorKind::Invalid, Some("p (interface)"))
+        ),
+        Ok(_) => panic!("the changed source was accepted with the old interface"),
+    }
+}
