@@ -5283,6 +5283,15 @@ In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::l
 
 By default the [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT. The default build also needs static glibc development files. For a [musl build](#booting-with-musl), use `--musl` and the matching toolchain.
 
+With the [embedded backend toolchain](#building-the-embedded-backends) configured, build the `no_std` compiler and C API for a bare x86-64 target directly:
+
+```sh
+cargo build --locked --offline --release --target x86_64-unknown-none \
+    -p sigmal-c-api --features llvm
+```
+
+This produces `libsigmal.rlib`, `libsigmal_c_api.rlib`, and `libsigmal_c_api.a` under `target/x86_64-unknown-none/release/`. The guest check below links the library into a kernel, boots it, and checks the resulting artifacts.
+
 ```sh
 sh compiler/check-guest.sh
 ```
