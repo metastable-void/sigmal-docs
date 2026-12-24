@@ -398,10 +398,20 @@ fn an_open_key_disappears_before_machine_lowering() {
             (f (TextSym "answer") x).answer;
         \ (x : U32) -> U32 = read make x"#;
     let direct = r"&{ U32; } = .machine; \ (x : U32) -> U32 = x";
+    let generic = check(src);
+    let direct = check(direct);
     assert_eq!(
-        check(src).llvm_ir("openKey", 1).unwrap(),
-        check(direct).llvm_ir("openKey", 1).unwrap()
+        generic.llvm_ir("openKey", 1).unwrap(),
+        direct.llvm_ir("openKey", 1).unwrap()
     );
+    reject(&src.replace("f (TextSym \"answer\") x", "f (TextSym \"other\") x"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::Wasm32, sigmal::Target::X86_64] {
+        assert_eq!(
+            generic.link("openKey", 1, target).unwrap(),
+            direct.link("openKey", 1, target).unwrap()
+        );
+    }
 }
 
 #[test]

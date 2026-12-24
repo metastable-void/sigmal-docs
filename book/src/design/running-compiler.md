@@ -3147,6 +3147,8 @@ read make (TextSym "answer")
 
 The first profile admits one open key per record. It rejects a second field while that key remains open, because the caller could supply the second field’s key. The open key becomes a concrete symbol on specialization; the [version 7 proof form](checked-interfaces.md#replaying-an-open-record-key) preserves the binder when another unit imports the generic function.
 
+A variant returning `U32` selects the field after specialization. The compiler test compares its LLVM IR and linked Wasm and ELF bytes with a direct `U32` identity function. The symbol and record need no runtime representation for that call.
+
 For an anonymous nominal type identity, a block result keeps its site when the block adds no dependency to the normalized owner. `T = &@{} {};`, `T = { &@{} {} };`, and `T = { u = 0; &@{} {} };` produce the same site path in separate revisions of one logical unit. Nested shadowed bindings remain distinct.
 
 Keep a resolver's path-to-unit mapping under the selected producer revision, including for an anonymous entry. The path locates an introduction within that revision; it does not prove that the introduction has the same normalized owner after the producer changes. The current saved-interface check rejects reuse after any input edit. Rechecking needs the resolver mapping for the selected revision, even when the path stays the same. Reusing a mapping across revisions requires separately checked owner evidence. [Saved-interface limits](implementation-gaps.md#s6-symbol-identity-and-bootstrap)
