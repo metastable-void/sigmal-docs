@@ -3527,7 +3527,7 @@ target/release/sigmalc windows-x86_64 addTwo 'U32->U32' \
 llvm-readobj-20 --coff-exports --coff-imports add-two.dll
 ```
 
-The image exports `addTwo`, has no imports, and records a zero timestamp. Use `windows-x86_64-object` for a relocatable COFF object. Rust callers select `Target::WindowsX86_64`; C callers select `SIGMAL_WINDOWS_X86_64` with `SIGMAL_OBJECT`, `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [two-object test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.rs) links a checked function that calls a second checked object. Run `sh compiler/check.sh --uefi` to include its Rust and C checks.
+The image exports `addTwo`, has no imports, and records a zero timestamp. Use `windows-x86_64-object` for a relocatable COFF object. Rust callers select `Target::WindowsX86_64`; C callers select `SIGMAL_WINDOWS_X86_64` with `SIGMAL_OBJECT`, `SIGMAL_LINK` or `SIGMAL_LINK_OBJECTS`. The [two-object test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.rs) links a checked function that calls a second checked object. Run `sh compiler/check.sh --uefi` to include its Rust and C checks. Set `CLANG` if the Clang executable is not in LLVM's binary directory.
 
 ### Building a Windows x86-64 console executable
 
