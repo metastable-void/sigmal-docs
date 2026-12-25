@@ -38,7 +38,31 @@ To resolve imports from other open buffers, pass `initializationOptions.unitDocu
 
 `textDocument/definition` follows a written text root such as `.math` to the start of its mapped URI. It also follows the outer dot or `@` of `.@{ .std.core.TextSym "math" }` when that direct literal names a mapped unit. The editor may open that URI even if its buffer is currently closed; the server does not read it. A written text reference can also lead to its explicit lexical binding in the same buffer, including a parameter, a block binding, an earlier record field or a selected field opened by name. A named inductive's constructor signatures can lead to the family declaration; its header, identity operand and constructor keys still use the earlier scope. A named function's self-reference in an arm of its defining match leads to that function's binding; its header, scrutinee and motive still use the preceding scope. Other initializers use the preceding scope, so a same-spelled reference can lead to an earlier binding. A projection from a directly written record value, a block whose final expression is a record literal, a definition or earlier record field initialized by one, or a direct alias of either leads to its written text field when every field key is text and that name occurs once. An alias keeps the binding it resolved when declared, even if a later scope shadows that name. Navigation works in complete definitions before a later syntax error. When a computed binding or wildcard open could shadow an outer name, the server returns `null` rather than guessing. Projections through other values, other computed roots, missing mappings, and parser limits also return `null`. Nontext names still need semantic navigation.
 
-After an open, change, or close, the server checks all remaining open documents. An error in an imported unit appears at its own buffer's range, with a note at the start of each importer that failed to check. This first implementation rechecks on the protocol thread, so large sets of open documents can delay editing. Clients still need to start the server and associate it with Sigmal buffers. Run `cargo test --offline -p sigmal-lsp` to check the resolver mapping, protocol transcript, highlighting, lexical and import navigation, document symbols, and byte framing.
+After an open, change, or close, the server checks all remaining open documents. An error in an imported unit appears at its own buffer's range, with a note at the start of each importer that failed to check. This first implementation rechecks on the protocol thread, so large sets of open documents can delay editing. Run `cargo test --offline -p sigmal-lsp` to check the resolver mapping, protocol transcript, highlighting, lexical and import navigation, document symbols, and byte framing.
+
+### Connecting an editor
+
+Put `sigmal-lsp` on `PATH`, or replace the command below with its absolute path. In [Neovim 0.11 or later](https://neovim.io/doc/user/lsp.html), add this to `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { sigmal = 'sigmal' } })
+vim.lsp.config('sigmal', { cmd = { 'sigmal-lsp' }, filetypes = { 'sigmal' } })
+vim.lsp.enable('sigmal')
+```
+
+For a buffer that is not a `.sigmal` file, use `:setfiletype sigmal`. Neovim requests the server's semantic tokens and displays its diagnostics and navigation results. The current token legend distinguishes names, operators, numbers, strings, and comments. It does not color every delimiter or distinguish a constructor from another name.
+
+In Emacs with [Eglot](https://github.com/joaotavora/eglot), add this to `init.el`:
+
+```elisp
+(require 'eglot)
+(define-derived-mode sigmal-mode prog-mode "Sigmal" "Major mode for Sigmal.")
+(add-to-list 'auto-mode-alist '("\\.sigmal\\'" . sigmal-mode))
+(add-to-list 'eglot-server-programs '(sigmal-mode "sigmal-lsp"))
+(add-hook 'sigmal-mode-hook #'eglot-ensure)
+```
+
+Use `M-x sigmal-mode` for a buffer without that extension. Eglot provides diagnostics and navigation through the same server; semantic-token coloring depends on the installed Eglot version. These editor mappings are conveniences for buffers and file names, not requirements on compile-unit storage. To resolve an import from another open buffer, configure [the exact `unitDocuments` URI mapping](#editing-with-the-language-server); the snippets do not guess it from file paths.
 
 ## Selecting a local addition function
 
