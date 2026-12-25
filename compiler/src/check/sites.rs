@@ -3,23 +3,22 @@ use super::Checker;
 use crate::{
     Diagnostic, Result,
     kernel::{Nat, Symbol},
-    syntax::{Arm, Binding, Expr, Form, Identity, Key, PatternBinder, Site, SitePart, Target},
+    syntax::{
+        Arm, Binding, Expr, Form, Identity, Key, PatternBinder, PriorName, Site, SitePart, Target,
+    },
 };
-use alloc::vec::Vec;
+use alloc::{rc::Rc, vec::Vec};
 
-use SitePart::{ComputedKey, Index, Key as Named, Role};
+use SitePart::{BindingKey, ComputedKey, Index, Key as Named, Role};
 
 pub(crate) fn assign(expr: &Expr) {
-    let mut path = Vec::new();
-    // The compile-unit frame anchors paths when unrelated definitions are added.
-    match &expr.kind {
-        Form::Block(bindings, Some(result)) if bindings.is_empty() => {
-            within(&mut path, [Role(b'B'), Role(b'r')], |path| {
-                walk(result, path)
-            });
-        }
-        _ => walk(expr, &mut path),
-    }
+    walk(expr, &mut Vec::new());
+}
+
+#[derive(Default)]
+struct Chain {
+    previous: Option<Rc<PriorName>>,
+    anonymous: usize,
 }
 
 fn within(
@@ -37,30 +36,6 @@ fn introduce(site: &Site, path: &[SitePart]) {
     let _ = site.path.set(path.to_vec());
 }
 
-fn nominal_identity(identity: &Identity, path: &mut Vec<SitePart>) {
-    let Identity::Local(site) = identity else {
-        return self::identity(identity, path);
-    };
-    // DECISION(2026-12-25): Erase tail-block markers before a nominal expression site. Why: a block result keeps its introduction. Rejected: erasing markers before a binding (shadowed declarations could share a site).
-    let mut normalized = Vec::new();
-    let mut i = 0;
-    while i < path.len() {
-        if matches!(path.get(i..i + 2), Some([Role(b'B'), Role(b'r')])) {
-            let start = i;
-            while matches!(path.get(i..i + 2), Some([Role(b'B'), Role(b'r')])) {
-                i += 2;
-            }
-            if matches!(path.get(i), Some(Role(b'B'))) {
-                normalized.extend_from_slice(&path[start..i]);
-            }
-        } else {
-            normalized.push(path[i].clone());
-            i += 1;
-        }
-    }
-    introduce(site, &normalized);
-}
-
 fn identity(identity: &Identity, path: &mut Vec<SitePart>) {
     match identity {
         Identity::Local(site) => introduce(site, path),
@@ -75,15 +50,16 @@ fn key_expression(key: &Key, path: &mut Vec<SitePart>, index: usize) {
     });
 }
 
-fn binding(binding: &Binding, path: &mut Vec<SitePart>, index: usize) {
+fn binding(binding: &Binding, path: &mut Vec<SitePart>, chain: &mut Chain) {
+    let index = chain.anonymous;
     match binding {
         Binding::Define(name, annotation, value) => {
             if let Some(name) = name {
                 key_expression(name, path, index);
             }
-            let owner = name
-                .as_ref()
-                .map_or(Index(index), |name| Named(name.resolved.clone()));
+            let owner = name.as_ref().map_or(Index(index), |name| {
+                BindingKey(name.resolved.clone(), chain.previous.clone())
+            });
             within(path, [Role(b'd'), owner], |path| {
                 if let Some(annotation) = annotation {
                     within(path, [Role(b't')], |path| walk(annotation, path));
@@ -118,6 +94,24 @@ fn binding(binding: &Binding, path: &mut Vec<SitePart>, index: usize) {
                 within(path, [Role(b'v')], |path| walk(value, path));
             })
         }
+    }
+    if let Binding::Define(Some(name), ..) = binding {
+        chain.previous = Some(Rc::new(PriorName {
+            key: name.resolved.clone(),
+            previous: chain.previous.take(),
+        }));
+    }
+    if !matches!(
+        binding,
+        Binding::Define(
+            Some(Key {
+                name: Identity::Text(_),
+                ..
+            }),
+            ..
+        )
+    ) {
+        chain.anonymous += 1;
     }
 }
 
@@ -162,15 +156,42 @@ fn fields(fields: &[(Key, Expr)], path: &mut Vec<SitePart>) {
     }
 }
 
-fn ascribed(value: &Expr, annotation: &Expr, path: &mut Vec<SitePart>, depth: usize) {
+fn ascribed(value: &Expr, annotation: &Expr, path: &mut Vec<SitePart>, depth: usize, chain: Chain) {
     if let Form::Ascribe(inner, inner_annotation) = &value.kind {
-        ascribed(inner, inner_annotation, path, depth + 1);
+        ascribed(inner, inner_annotation, path, depth + 1, chain);
     } else {
-        walk(value, path);
+        result(value, path, chain, depth + 1);
     }
     within(path, [Role(b't'), Index(depth)], |path| {
         walk(annotation, path)
     });
+}
+
+fn result(expr: &Expr, path: &mut Vec<SitePart>, chain: Chain, annotation_depth: usize) {
+    match &expr.kind {
+        Form::Block(bindings, tail) => {
+            block(bindings, tail.as_deref(), path, chain, annotation_depth)
+        }
+        Form::Ascribe(value, annotation) => {
+            ascribed(value, annotation, path, annotation_depth, chain)
+        }
+        _ => walk(expr, path),
+    }
+}
+
+fn block(
+    bindings: &[Binding],
+    tail: Option<&Expr>,
+    path: &mut Vec<SitePart>,
+    mut chain: Chain,
+    annotation_depth: usize,
+) {
+    for binding in bindings {
+        self::binding(binding, path, &mut chain);
+    }
+    if let Some(tail) = tail {
+        result(tail, path, chain, annotation_depth);
+    }
 }
 
 fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
@@ -193,7 +214,7 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
                 });
             }
         }
-        Form::Ascribe(value, annotation) => ascribed(value, annotation, path, 0),
+        Form::Ascribe(value, annotation) => ascribed(value, annotation, path, 0, Chain::default()),
         Form::Project(base, key) => {
             within(path, [Role(b'P'), Role(b'b')], |path| walk(base, path));
             within(path, [Role(b'P')], |path| key_expression(key, path, 0));
@@ -230,40 +251,20 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
             within(path, [Role(b'd')], |path| walk(domain, path));
             within(path, [Role(b'b')], |path| walk(body, path));
         }),
-        // DECISION(2026-12-25): Erase nested binding-free blocks from site paths. Why: they add no owner or scope change. Rejected: erasing blocks with bindings (shadowed sites can collide).
-        Form::Block(bindings, Some(result)) if bindings.is_empty() => walk(result, path),
+        // DECISION(2026-12-25): Keep one owner chain across result-position blocks. Why: lexical wrappers leave the introductions of earlier and later bindings in order. Rejected: dropping block markers without numbering shadowed binders (different sites would collide).
         Form::Block(bindings, result) => {
-            within(path, [Role(b'B')], |path| {
-                let mut anonymous = 0;
-                for binding in bindings {
-                    let unnamed = !matches!(
-                        binding,
-                        Binding::Define(
-                            Some(Key {
-                                name: Identity::Text(_),
-                                ..
-                            }),
-                            ..
-                        )
-                    );
-                    self::binding(binding, path, anonymous);
-                    anonymous += usize::from(unnamed);
-                }
-            });
-            if let Some(result) = result {
-                within(path, [Role(b'B'), Role(b'r')], |path| walk(result, path));
-            }
+            block(bindings, result.as_deref(), path, Chain::default(), 0)
         }
         Form::Record(fields) => within(path, [Role(b'R')], |path| self::fields(fields, path)),
         Form::Row(identity, fields) => within(path, [Role(b'W')], |path| {
             if let Some(identity) = identity {
-                within(path, [Role(b'i')], |path| nominal_identity(identity, path));
+                within(path, [Role(b'i')], |path| self::identity(identity, path));
             }
             self::fields(fields, path);
         }),
         Form::Enum(identity, fields) => within(path, [Role(b'E')], |path| {
             if let Some(identity) = identity {
-                within(path, [Role(b'i')], |path| nominal_identity(identity, path));
+                within(path, [Role(b'i')], |path| self::identity(identity, path));
             }
             self::fields(fields, path);
         }),
@@ -291,7 +292,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v5".to_vec();
+        let mut out = b"sigmal-local-site-v6".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
@@ -305,6 +306,23 @@ impl Checker<'_> {
                         .get()
                         .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
                     self.encode_symbol(symbol, &mut out)?;
+                }
+                BindingKey(key, previous) => {
+                    out.push(3);
+                    let symbol = key
+                        .get()
+                        .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
+                    self.encode_symbol(symbol, &mut out)?;
+                    let mut rank = 0u64;
+                    let mut previous = previous.as_deref();
+                    while let Some(node) = previous {
+                        let earlier = node.key.get().ok_or_else(|| {
+                            Diagnostic::unsupported("earlier owner key was not resolved")
+                        })?;
+                        rank += u64::from(earlier == symbol);
+                        previous = node.previous.as_deref();
+                    }
+                    out.extend_from_slice(&rank.to_be_bytes());
                 }
                 ComputedKey(key, index) => {
                     let symbol = key
@@ -411,6 +429,36 @@ mod tests {
             outer.path.get().unwrap().as_slice(),
             [Role(b't'), Index(0)]
         ));
+
+        let wrapped_inner = site();
+        let wrapped_outer = site();
+        assign(&Expr {
+            span: 0..0,
+            kind: Form::Ascribe(
+                Rc::new(Expr {
+                    span: 0..0,
+                    kind: Form::Block(
+                        Vec::new(),
+                        Some(Rc::new(Expr {
+                            span: 0..0,
+                            kind: Form::Ascribe(
+                                Rc::new(term(site())),
+                                Rc::new(term(wrapped_inner.clone())),
+                            ),
+                        })),
+                    ),
+                }),
+                Rc::new(term(wrapped_outer.clone())),
+            ),
+        });
+        assert_eq!(
+            alloc::format!("{:?}", wrapped_inner.path.get()),
+            alloc::format!("{:?}", inner.path.get())
+        );
+        assert_eq!(
+            alloc::format!("{:?}", wrapped_outer.path.get()),
+            alloc::format!("{:?}", outer.path.get())
+        );
     }
 
     #[test]
@@ -514,5 +562,43 @@ mod tests {
             panic!("expected a block result")
         };
         assert_ne!(path(&first_site(&shadowed)), path(&first_site(inner)));
+    }
+
+    #[test]
+    fn anonymous_sites_keep_their_slots_across_result_blocks() {
+        fn paths(source: &str) -> Vec<alloc::string::String> {
+            let unit = crate::parser::parse(source).unwrap();
+            let Form::Block(definitions, _) = &unit.kind else {
+                panic!("expected a unit")
+            };
+            let Binding::Define(_, _, value) = &definitions[0] else {
+                panic!("expected a definition")
+            };
+            let mut body: &Expr = value;
+            let mut paths = Vec::new();
+            while let Form::Block(bindings, result) = &body.kind {
+                for binding in bindings {
+                    if let Binding::Define(
+                        None,
+                        _,
+                        Expr {
+                            kind: Form::Row(Some(Identity::Local(site)), _),
+                            ..
+                        },
+                    ) = binding
+                    {
+                        paths.push(alloc::format!("{:?}", site.path.get().unwrap()));
+                    }
+                }
+                let Some(next) = result else { break };
+                body = next;
+            }
+            paths
+        }
+        let flat = paths("T = { _ = &@{} {}; _ = &@{} {}; 0 }; T");
+        let nested = paths("T = { _ = &@{} {}; { _ = &@{} {}; 0 } }; T");
+        assert_eq!(flat, nested);
+        assert_eq!(flat.len(), 2);
+        assert_ne!(flat[0], flat[1]);
     }
 }

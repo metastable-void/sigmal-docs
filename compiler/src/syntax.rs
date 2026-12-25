@@ -25,7 +25,14 @@ pub(crate) enum SitePart {
     Role(u8),
     Index(usize),
     Key(Rc<OnceCell<Symbol>>),
+    BindingKey(Rc<OnceCell<Symbol>>, Option<Rc<PriorName>>),
     ComputedKey(Rc<OnceCell<Symbol>>, usize),
+}
+
+#[derive(Debug)]
+pub(crate) struct PriorName {
+    pub key: Rc<OnceCell<Symbol>>,
+    pub previous: Option<Rc<PriorName>>,
 }
 
 #[derive(Debug, Clone)]

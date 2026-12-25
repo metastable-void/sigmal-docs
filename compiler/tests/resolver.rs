@@ -179,6 +179,8 @@ fn shadowed_sites_in_nested_result_blocks_have_distinct_resolver_paths() {
             "a = @{}; x = .@{ a }; { a = @{}; .@{ a } }",
             "a = @{}; x = .@{ a }; ({ a = @{}; .@{ a } } : .std.core.Nat)",
             "a = @{}; x = .@{ a }; { { a = @{}; .@{ a } } }",
+            "a = @{}; x = .@{ a }; { u = 0; { a = @{}; .@{ a } } }",
+            "key = .std.core.TextSym \"a\"; @{ key } = @{}; x = .@{ a }; { @{ key } = @{}; .@{ a } }",
         ] {
             assert_eq!(
                 sites(source, entry),
@@ -186,6 +188,38 @@ fn shadowed_sites_in_nested_result_blocks_have_distinct_resolver_paths() {
             );
         }
     }
+}
+
+#[test]
+fn result_position_blocks_keep_the_same_local_owner_path() {
+    let site = |source: &str| {
+        let mut path = None;
+        let result = Compiler::new()
+            .check_with(source.as_bytes(), None, |lookup, offer| {
+                offer(match lookup {
+                    Lookup::Local { site, .. } => {
+                        assert!(path.replace(site.to_vec()).is_none());
+                        b"selected"
+                    }
+                    Lookup::Read("selected") => b"7",
+                    _ => panic!("{lookup:?}"),
+                })?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result.as_nat(), Some(7));
+        path.unwrap()
+    };
+    let flat = "k = { u = 0; s = @{}; s }; .@{ k }";
+    assert_eq!(site(flat), site("k = { u = 0; { s = @{}; s } }; .@{ k }"));
+    assert_eq!(
+        site(flat),
+        site("k = { u = 0; ({ s = @{}; s } : .std.core.Sym) }; .@{ k }")
+    );
+    assert_eq!(
+        site("k = { u = 0; @{ .std.core.TextSym \"s\" } = @{}; s }; .@{ k }"),
+        site("k = { u = 0; { @{ .std.core.TextSym \"s\" } = @{}; s } }; .@{ k }")
+    );
 }
 
 #[test]
@@ -250,6 +284,12 @@ fn field_owners_use_resolved_keys_and_generic_sites_do_not_multiply() {
     let generic_record = format!("get = {generic_body};");
     let duplicate = format!(
         "{generic_record} &{{ @{{ get (.std.core.TextSym \"a\") }} = 1; @{{ get (.std.core.TextSym \"b\") }} = 2; }}"
+    );
+    let error = Compiler::new().check(duplicate.as_bytes()).unwrap_err();
+    assert!(error.message.contains("duplicate record key"), "{error:?}");
+    let open_field = "get = \\ (K : .std.core.Sym) -> .std.core.Sym = { r = &{ @{ K } = { s = @{}; s }; }; r.@{ K } };";
+    let duplicate = format!(
+        "{open_field} &{{ @{{ get (.std.core.TextSym \"a\") }} = 1; @{{ get (.std.core.TextSym \"b\") }} = 2; }}"
     );
     let error = Compiler::new().check(duplicate.as_bytes()).unwrap_err();
     assert!(error.message.contains("duplicate record key"), "{error:?}");
