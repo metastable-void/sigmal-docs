@@ -311,14 +311,95 @@ fn direct_sites_survive_unrelated_siblings_and_binding_order() {
 }
 
 #[test]
-fn other_site_owners_still_require_an_exact_token_snapshot() {
+fn named_owner_sites_use_the_tokens_through_the_owner() {
     let source = b"a = { s = @{}; s }; &{ x = a; }";
     let sibling = b"a = { s = @{}; s }; n = 0; &{ x = a; }";
-    assert_ne!(export(source), export(sibling));
+    let saved = export(source);
+    assert_eq!(saved, export(sibling));
     let mut compiler = Compiler::new();
     compiler.add_unit("p", sibling).unwrap();
-    compiler.add_interface("p", export(source)).unwrap();
-    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    compiler.add_interface("p", saved.as_slice()).unwrap();
+    compiler.check(b".p").unwrap();
+
+    for changed in [
+        b"n = 0; a = { s = @{}; s }; &{ x = a; }".as_slice(),
+        b"a = { s = @{}; ignored = 0; s }; &{ x = a; }",
+    ] {
+        assert_ne!(saved, export(changed));
+        let mut compiler = Compiler::new();
+        compiler.add_unit("p", changed).unwrap();
+        compiler.add_interface("p", saved.as_slice()).unwrap();
+        assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    }
+
+    let dependent = b"n = 0; a = { s = @{}; ignored = n; s }; a";
+    let changed = b"n = 1; a = { s = @{}; ignored = n; s }; a";
+    assert_eq!(judgment(&export(dependent)), judgment(&export(changed)));
+    assert_ne!(export(dependent), export(changed));
+
+    let shadowed = b"a = { a = @{}; a }; a";
+    assert_eq!(export(shadowed), export(b"a = { a = @{}; a }; n = 0; a"));
+    assert_ne!(
+        export(shadowed),
+        export(b"a = { a = @{}; ignored = 0; a }; a")
+    );
+
+    let profile = b"id = { s = @{}; ignored = 0; s }; &{ ... } = .std.core.prelude; id";
+    let changed = b"id = { s = @{}; s }; &{ ... } = .std.core.prelude; id";
+    assert_ne!(export(profile), export(changed));
+}
+
+#[test]
+fn an_import_after_an_owner_changes_the_dependency_transcript() {
+    let source = b"a = { s = @{}; s }; a";
+    let later_import = b"a = { s = @{}; s }; u = .q; a";
+    let saved = export(source);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("q", b"0").unwrap();
+    let changed = compiler
+        .check(later_import)
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    assert_ne!(saved, changed);
+}
+
+#[test]
+fn anonymous_result_owners_still_use_the_exact_token_snapshot() {
+    let source = b"&{ x = { s = @{}; s }; }";
+    let sibling = b"n = 0; &{ x = { s = @{}; s }; }";
+    assert_ne!(export(source), export(sibling));
+}
+
+#[test]
+fn generic_owner_site_survives_a_later_sibling() {
+    let make = br#"&{ ... } = .std.core.prelude;
+        make = \ (K : Sym) -> &{ @{ K } : Sym; } =
+            &{ @{ K } = { s = @{}; s }; };"#;
+    let rest = br#"a = make (TextSym "a"); b = make (TextSym "b");
+        &{ x = a.a; y = b.b; }"#;
+    let original = [make.as_slice(), rest].concat();
+    let sibling = [make.as_slice(), b"unused = 0; ", rest].concat();
+    let saved = export(&original);
+    assert_eq!(*edit(&mut decode(&saved).unwrap(), &[3]), Uint(1));
+    assert_eq!(saved, export(&sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", &sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
+fn nominal_owner_sites_survive_a_later_sibling() {
+    let source = b"R = &@{} { value : .std.core.Nat; }; E = #@{} { A; B; }; &{ R = R; E = E; }";
+    let sibling =
+        b"R = &@{} { value : .std.core.Nat; }; E = #@{} { A; B; }; unused = 0; &{ R = R; E = E; }";
+    let saved = export(source);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
 }
 
 #[test]

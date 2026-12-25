@@ -153,6 +153,7 @@ impl Checker<'_> {
                         dependencies: self.inputs.current_dependencies(),
                         sites: &self.inputs.sites,
                         direct: &self.inputs.direct_sites,
+                        owner_prefixes: &self.inputs.owner_prefixes,
                         root: match role {
                             Role::Interface(id) => Some(id),
                             _ => None,

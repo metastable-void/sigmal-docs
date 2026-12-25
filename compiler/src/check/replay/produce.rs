@@ -17,6 +17,7 @@ pub(super) struct InterfaceContext<'a> {
     pub dependencies: [u8; 32],
     pub sites: &'a BTreeMap<Id, (Origin, Vec<u8>)>,
     pub direct: &'a BTreeSet<Id>,
+    pub owner_prefixes: &'a BTreeMap<Id, [u8; 32]>,
     pub root: Option<&'a str>,
     pub has_contracts: bool,
 }
@@ -30,6 +31,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         dependency_snapshot,
         sites,
         direct_sites,
+        owner_prefixes,
         root_id,
         has_contracts,
     } = unit;
@@ -43,6 +45,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
             dependencies: dependency_snapshot,
             sites: &sites,
             direct: &direct_sites,
+            owner_prefixes: &owner_prefixes,
             root: root_id.as_deref(),
             has_contracts,
         },
@@ -91,17 +94,17 @@ pub(super) fn encode(
         ));
     }
     if format == Export::Interface {
-        // DECISION(2026-12-25): Reuse interfaces only for fixed direct sites without ownership contracts. Why: each used slot then has a verified source path and a fixed checked definition. Rejected: all site paths (other owner bodies can change at the same path).
+        // DECISION(2026-12-25): Pin the token prefix of a named owner before reusing its site. Why: earlier local bindings can affect the owner's meaning. Rejected: hashing only the owner text (earlier references could change).
         let reusable = !context.has_contracts
             && sites.iter().all(|id| {
-                context.direct.contains(id)
+                (context.direct.contains(id) || context.owner_prefixes.contains_key(id))
                     && context
                         .sites
                         .get(id)
                         .is_some_and(|(origin, _)| !matches!(origin, Origin::Profile))
             });
         let mut transcript = if reusable {
-            let mut transcript = b"sigmal-interface-v4-direct-sites".to_vec();
+            let mut transcript = b"sigmal-interface-v5-owner-prefix".to_vec();
             transcript.extend_from_slice(&context.dependencies);
             transcript.extend_from_slice(&(sites.len() as u64).to_be_bytes());
             for id in &sites {
@@ -118,10 +121,16 @@ pub(super) fn encode(
                 }
                 transcript.extend_from_slice(&(path.len() as u64).to_be_bytes());
                 transcript.extend_from_slice(path);
+                if context.direct.contains(id) {
+                    transcript.push(0);
+                } else {
+                    transcript.push(1);
+                    transcript.extend_from_slice(&context.owner_prefixes[id]);
+                }
             }
             transcript
         } else {
-            let mut transcript = b"sigmal-interface-v4-exact-tokens".to_vec();
+            let mut transcript = b"sigmal-interface-v5-exact-tokens".to_vec();
             transcript.extend_from_slice(&context.snapshot);
             transcript
         };
@@ -129,7 +138,7 @@ pub(super) fn encode(
         let snapshot = digest(&transcript);
         let bytes = wire::serialize(&Array(vec![
             Text("sigmal-interface".into()),
-            Uint(4),
+            Uint(5),
             Bytes(snapshot.to_vec()),
             Uint(sites.len() as u64),
             Bytes(bytes),

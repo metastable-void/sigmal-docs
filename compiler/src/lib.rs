@@ -399,9 +399,11 @@ impl Compiler {
     }
 
     /// Require a source unit to reproduce a saved [Checked::into_interface] encoding.
-    /// Version 4 pins the checked judgment and dependencies. Direct, text-named
-    /// local sites in a pure unit can survive unrelated sibling edits; other
-    /// site owners and ownership contracts require the exact source tokens.
+    /// Version 5 pins the checked judgment and dependencies. A direct local
+    /// site can survive sibling edits; a site inside a named initializer can
+    /// survive edits after its owner when dependencies and evidence stay the same.
+    /// Other sites and ownership contracts
+    /// require the exact source tokens.
     /// Check on first use of the resolved ID. The source supplies all local identities.
     pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
         self.attach(id, bytes.into(), EvidenceKind::Interface)
@@ -1363,6 +1365,7 @@ pub struct Checked {
     dependency_snapshot: [u8; 32],
     sites: BTreeMap<kernel::Id, (syntax::Origin, Vec<u8>)>,
     direct_sites: BTreeSet<kernel::Id>,
+    owner_prefixes: BTreeMap<kernel::Id, [u8; 32]>,
     root_id: Option<String>,
     has_contracts: bool,
 }
@@ -1387,7 +1390,7 @@ impl Checked {
     }
 
     /// Save this judgment up to renaming of local sites, with a digest of the
-    /// checked judgment, direct site owners or source tokens, and dependencies.
+    /// checked judgment, site owners or source tokens, and dependencies.
     /// Equal bytes can describe distinct root producers; verification binds
     /// the sites to each producer.
     /// [Compiler::add_interface] checks it against independently supplied source.

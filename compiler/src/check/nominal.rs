@@ -11,6 +11,25 @@ impl Checker<'_> {
         let id = self.kernel.put(Node::Parameter(site_type))?;
         let path = self.site_path(site)?;
         self.inputs.sites.insert(id, (site.origin.clone(), path));
+        if !matches!(site.origin, Origin::Profile)
+            && let Some(
+                [
+                    SitePart::Role(b'd'),
+                    SitePart::BindingKey(key, _),
+                    SitePart::Role(b'v'),
+                    ..,
+                ],
+            ) = site.path.get().map(Vec::as_slice)
+            && matches!(key.get(), Some(Symbol::Text(_)))
+        {
+            let owner = Rc::as_ptr(key) as usize;
+            self.inputs
+                .candidate_owners
+                .entry(owner)
+                .or_insert_with(|| (key.clone(), Vec::new()))
+                .1
+                .push(id);
+        }
         let value = self.kernel.apply(local, id, 0)?;
         Ok(*site.slot.get_or_init(|| value))
     }

@@ -175,6 +175,7 @@ pub(crate) fn check(
     limits.resolver_bytes = checker.inputs.remaining;
     let sites = core::mem::take(&mut checker.inputs.sites);
     let direct_sites = core::mem::take(&mut checker.inputs.direct_sites);
+    let owner_prefixes = core::mem::take(&mut checker.inputs.owner_prefixes);
     let has_contracts = checker
         .inputs
         .root_contracts
@@ -187,6 +188,7 @@ pub(crate) fn check(
         dependency_snapshot,
         sites,
         direct_sites,
+        owner_prefixes,
         root_id: entry_id.map(String::from),
         has_contracts,
     })
