@@ -1381,7 +1381,7 @@ impl Checked {
     }
 
     /// Save this judgment up to renaming of local sites, with a digest of the
-    /// checked source and resolved dependency graph. Equal bytes can describe
+    /// source tokens and resolved dependency graph. Equal bytes can describe
     /// distinct root producers; verification binds the sites to each producer.
     /// [Compiler::add_interface] checks it against independently supplied source.
     /// A standalone proof cannot establish the meaning of a private site number.
