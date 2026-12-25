@@ -181,6 +181,7 @@ fn shadowed_sites_in_nested_result_blocks_have_distinct_resolver_paths() {
             "a = @{}; x = .@{ a }; { { a = @{}; .@{ a } } }",
             "a = @{}; x = .@{ a }; { u = 0; { a = @{}; .@{ a } } }",
             "key = .std.core.TextSym \"a\"; @{ key } = @{}; x = .@{ a }; { @{ key } = @{}; .@{ a } }",
+            "first = \\ (s : .std.core.Sym) (_ : .std.core.Nat) -> .std.core.Sym = s; k = ({ a = @{}; x = .@{ a }; { a = @{}; first a } }) 0; .@{ k }",
         ] {
             assert_eq!(
                 sites(source, entry),
@@ -219,6 +220,27 @@ fn result_position_blocks_keep_the_same_local_owner_path() {
     assert_eq!(
         site("k = { u = 0; @{ .std.core.TextSym \"s\" } = @{}; s }; .@{ k }"),
         site("k = { u = 0; { @{ .std.core.TextSym \"s\" } = @{}; s } }; .@{ k }")
+    );
+    let prefix = "first = \\ (a : .std.core.Sym) (_ : .std.core.Nat) -> .std.core.Sym = a;";
+    let direct = site(&format!(
+        "{prefix} k = first {{ s = @{{}}; s }} 0; .@{{ k }}"
+    ));
+    for wrapped in [
+        format!("{prefix} k = ({{ first {{ s = @{{}}; s }} }}) 0; .@{{ k }}"),
+        format!("{prefix} k = ({{ unused = 0; first {{ s = @{{}}; s }} }}) 0; .@{{ k }}"),
+        format!(
+            "{prefix} k = ((first {{ s = @{{}}; s }}) : .std.core.Nat -> .std.core.Sym) 0; .@{{ k }}"
+        ),
+    ] {
+        assert_eq!(direct, site(&wrapped), "{wrapped}");
+    }
+    assert_eq!(
+        site(&format!(
+            "{prefix} k = ({{ s = @{{}}; first s }}) 0; .@{{ k }}"
+        )),
+        site(&format!(
+            "{prefix} k = {{ s = @{{}}; first s 0 }}; .@{{ k }}"
+        ))
     );
 }
 

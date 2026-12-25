@@ -175,6 +175,7 @@ fn result(expr: &Expr, path: &mut Vec<SitePart>, chain: Chain, annotation_depth:
         Form::Ascribe(value, annotation) => {
             ascribed(value, annotation, path, annotation_depth, chain)
         }
+        Form::Apply(..) => application(expr, path, chain, annotation_depth),
         _ => walk(expr, path),
     }
 }
@@ -194,26 +195,62 @@ fn block(
     }
 }
 
+// DECISION(2026-12-25): Flatten application heads through result blocks and ascriptions. Why: these wrappers leave argument introductions in place. Rejected: ending the spine at a wrapper (equivalent calls gave different site paths).
+fn application(expr: &Expr, path: &mut Vec<SitePart>, mut chain: Chain, mut depth: usize) {
+    let mut args = Vec::new();
+    let mut annotations = Vec::new();
+    let mut head = Some(expr);
+    while let Some(current) = head {
+        match &current.kind {
+            Form::Apply(function, arg) => {
+                args.push(arg.as_ref());
+                head = Some(function);
+            }
+            Form::Block(bindings, tail) => {
+                for binding in bindings {
+                    self::binding(binding, path, &mut chain);
+                }
+                head = tail.as_deref();
+            }
+            Form::Ascribe(value, annotation) => {
+                annotations.push((args.len(), depth, annotation.as_ref()));
+                depth += 1;
+                head = Some(value);
+            }
+            _ => break,
+        }
+    }
+    let count = args.len();
+    if let Some(head) = head {
+        within(path, [Role(b'A'), Role(b'h')], |path| walk(head, path));
+    }
+    for (outside, depth, annotation) in annotations.into_iter().rev() {
+        within(
+            path,
+            [
+                Role(b'A'),
+                Role(b'h'),
+                Role(b't'),
+                Index(count - outside),
+                Index(depth),
+            ],
+            |path| walk(annotation, path),
+        );
+    }
+    for (i, arg) in args.into_iter().rev().enumerate() {
+        within(path, [Role(b'A'), Role(b'a'), Index(i)], |path| {
+            walk(arg, path)
+        });
+    }
+}
+
 fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
     match &expr.kind {
         Form::Local(site) => introduce(site, path),
         Form::Var(key) => within(path, [Role(b'V')], |path| key_expression(key, path, 0)),
         Form::Root(key) => within(path, [Role(b'O')], |path| key_expression(key, path, 0)),
         Form::Sort(level) => within(path, [Role(b's')], |path| walk(level, path)),
-        Form::Apply(..) => {
-            let mut args = Vec::new();
-            let mut head = expr;
-            while let Form::Apply(function, arg) = &head.kind {
-                args.push(arg.as_ref());
-                head = function;
-            }
-            within(path, [Role(b'A'), Role(b'h')], |path| walk(head, path));
-            for (i, arg) in args.into_iter().rev().enumerate() {
-                within(path, [Role(b'A'), Role(b'a'), Index(i)], |path| {
-                    walk(arg, path)
-                });
-            }
-        }
+        Form::Apply(..) => application(expr, path, Chain::default(), 0),
         Form::Ascribe(value, annotation) => ascribed(value, annotation, path, 0, Chain::default()),
         Form::Project(base, key) => {
             within(path, [Role(b'P'), Role(b'b')], |path| walk(base, path));
@@ -292,7 +329,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v6".to_vec();
+        let mut out = b"sigmal-local-site-v7".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
@@ -459,6 +496,53 @@ mod tests {
             alloc::format!("{:?}", wrapped_outer.path.get()),
             alloc::format!("{:?}", outer.path.get())
         );
+    }
+
+    #[test]
+    fn application_head_ascriptions_keep_annotation_sites_distinct() {
+        let site = || Site {
+            slot: Rc::default(),
+            origin: Origin::Entry,
+            offset: 0,
+            path: Rc::default(),
+        };
+        let inner = site();
+        let outer = site();
+        let term = |site: Site| Expr {
+            span: 0..0,
+            kind: Form::Local(site),
+        };
+        let head = Expr {
+            span: 0..0,
+            kind: Form::Ascribe(
+                Rc::new(Expr {
+                    span: 0..0,
+                    kind: Form::Block(
+                        Vec::new(),
+                        Some(Rc::new(Expr {
+                            span: 0..0,
+                            kind: Form::Ascribe(
+                                Rc::new(term(site())),
+                                Rc::new(term(inner.clone())),
+                            ),
+                        })),
+                    ),
+                }),
+                Rc::new(term(outer.clone())),
+            ),
+        };
+        assign(&Expr {
+            span: 0..0,
+            kind: Form::Apply(Rc::new(head), Rc::new(term(site()))),
+        });
+        assert!(matches!(
+            outer.path.get().unwrap().as_slice(),
+            [Role(b'A'), Role(b'h'), Role(b't'), Index(0), Index(0)]
+        ));
+        assert!(matches!(
+            inner.path.get().unwrap().as_slice(),
+            [Role(b'A'), Role(b'h'), Role(b't'), Index(0), Index(1)]
+        ));
     }
 
     #[test]
