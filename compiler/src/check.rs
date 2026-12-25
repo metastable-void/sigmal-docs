@@ -157,19 +157,38 @@ pub(crate) fn check(
         .inputs
         .root_snapshot
         .expect("checked entry has a snapshot");
+    let mut dependency_snapshot = checker
+        .inputs
+        .root_dependencies
+        .expect("checked entry has dependency evidence");
     if let Some(bytes) = proof {
         let mut transcript = b"sigmal-interface-request-v1".to_vec();
         transcript.extend_from_slice(&snapshot);
         transcript.extend_from_slice(&replay::digest(bytes));
         snapshot = replay::digest(&transcript);
+        let mut dependencies = b"sigmal-interface-request-v1".to_vec();
+        dependencies.extend_from_slice(&dependency_snapshot);
+        dependencies.extend_from_slice(&replay::digest(bytes));
+        dependency_snapshot = replay::digest(&dependencies);
     }
     let mut limits = compiler.limits;
     limits.resolver_bytes = checker.inputs.remaining;
+    let sites = core::mem::take(&mut checker.inputs.sites);
+    let direct_sites = core::mem::take(&mut checker.inputs.direct_sites);
+    let has_contracts = checker
+        .inputs
+        .root_contracts
+        .expect("checked entry has contract evidence");
     Ok(Checked {
         kernel,
         result,
         limits,
         snapshot,
+        dependency_snapshot,
+        sites,
+        direct_sites,
+        root_id: entry_id.map(String::from),
+        has_contracts,
     })
 }
 

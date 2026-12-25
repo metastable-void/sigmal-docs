@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
 use crate::{ErrorKind, EvidenceKind, MAX_ID_BYTES};
-use alloc::rc::Rc;
+use alloc::{collections::BTreeSet, rc::Rc};
 
 type Provider<'a> =
     dyn FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
@@ -11,21 +11,27 @@ pub(super) struct Inputs<'a> {
     pub(super) provider: Option<&'a mut Provider<'a>>,
     pub(super) imports: Option<&'a mut crate::PackageProvider<'a>>,
     pub(super) sites: BTreeMap<Id, (Origin, Vec<u8>)>,
+    pub(super) direct_sites: BTreeSet<Id>,
     // Only caller-supplied units have logical IDs. Builtins live in the
     // separate root field map, even if the caller has a row named "std".
     path: Vec<Rc<str>>,
     named_entry: bool,
     selected: BTreeMap<Symbol, Rc<str>>,
-    completed: BTreeMap<Rc<str>, (Item, [u8; 32])>,
+    completed: BTreeMap<Rc<str>, (Item, [u8; 32], bool)>,
     snapshots: Vec<Snapshot>,
     pub(super) root_snapshot: Option<[u8; 32]>,
+    pub(super) root_dependencies: Option<[u8; 32]>,
+    pub(super) root_contracts: Option<bool>,
     pub(super) remaining: usize,
 }
 
-// DECISION(2026-12-25): Pin v3 interfaces to lexical source and checked dependencies. Why: token-equivalent edits preserve checked meaning and sites, while changed ownership registrations must invalidate the cache. Rejected: raw source bytes (formatting invalidated interfaces).
-// shortcut: edits to unused sibling tokens invalidate the cache, add checked owner descriptors when cross-revision reuse is needed.
+// DECISION(2026-12-25): Keep a token snapshot for v4's exact fallback. Why: owner evidence is still missing for general sites. Rejected: raw source bytes (formatting invalidated interfaces).
+// shortcut: non-direct owners still invalidate after unused sibling edits, add checked owner descriptors when cross-revision reuse is needed.
 struct Snapshot {
     digest: [u8; 32],
+    dependencies: [u8; 32],
+    // DECISION(2026-12-25): Track contracts per checked unit graph. Why: a caller's registration cannot change a producer's interface class. Rejected: the checker's global contract map (caller order affected verification).
+    contracts: bool,
 }
 
 impl Snapshot {
@@ -50,6 +56,8 @@ impl Snapshot {
         transcript.extend_from_slice(&replay::digest(&tokens));
         Self {
             digest: replay::digest(&transcript),
+            dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
+            contracts: false,
         }
     }
 
@@ -59,21 +67,27 @@ impl Snapshot {
         replay::digest(&transcript)
     }
 
-    fn dependency(&mut self, id: &str, digest: [u8; 32]) {
-        let mut event = self.digest.to_vec();
-        event.push(b'D');
-        event.extend_from_slice(&(id.len() as u64).to_be_bytes());
-        event.extend_from_slice(id.as_bytes());
-        event.extend_from_slice(&digest);
-        self.digest = replay::digest(&event);
+    fn dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool) {
+        self.contracts |= contracts;
+        for snapshot in [&mut self.digest, &mut self.dependencies] {
+            let mut event = snapshot.to_vec();
+            event.push(b'D');
+            event.extend_from_slice(&(id.len() as u64).to_be_bytes());
+            event.extend_from_slice(id.as_bytes());
+            event.extend_from_slice(&digest);
+            *snapshot = replay::digest(&event);
+        }
     }
 
     fn evidence(&mut self, bytes: &[u8]) {
-        let mut event = [0; 65];
-        event[..32].copy_from_slice(&self.digest);
-        event[32] = b'E';
-        event[33..].copy_from_slice(&replay::digest(bytes));
-        self.digest = replay::digest(&event);
+        let evidence = replay::digest(bytes);
+        for snapshot in [&mut self.digest, &mut self.dependencies] {
+            let mut event = [0; 65];
+            event[..32].copy_from_slice(snapshot);
+            event[32] = b'E';
+            event[33..].copy_from_slice(&evidence);
+            *snapshot = replay::digest(&event);
+        }
     }
 
     fn digest(&self) -> [u8; 32] {
@@ -104,15 +118,30 @@ impl Inputs<'_> {
         self.snapshots.last().expect("checking a unit").digest()
     }
 
-    fn finish(&mut self) -> [u8; 32] {
-        self.snapshots.pop().expect("checking a unit").digest()
+    pub(super) fn current_dependencies(&self) -> [u8; 32] {
+        self.snapshots.last().expect("checking a unit").dependencies
     }
 
-    fn record_dependency(&mut self, id: &str, digest: [u8; 32]) {
+    pub(super) fn current_contracts(&self) -> bool {
+        self.snapshots.last().expect("checking a unit").contracts
+    }
+
+    pub(super) fn mark_contract(&mut self) {
+        self.snapshots
+            .last_mut()
+            .expect("checking a unit")
+            .contracts = true;
+    }
+
+    fn finish(&mut self) -> Snapshot {
+        self.snapshots.pop().expect("checking a unit")
+    }
+
+    fn record_dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool) {
         self.snapshots
             .last_mut()
             .expect("checking an importing unit")
-            .dependency(id, digest);
+            .dependency(id, digest, contracts);
     }
 
     fn select(&mut self, key: &Symbol) -> Result<Rc<str>> {
@@ -233,7 +262,10 @@ impl Checker<'_> {
             None => {
                 self.inputs.begin(source);
                 let result = self.unit(source.into(), Origin::Entry, 0);
-                self.inputs.root_snapshot = Some(self.inputs.finish());
+                let snapshot = self.inputs.finish();
+                self.inputs.root_snapshot = Some(snapshot.digest());
+                self.inputs.root_dependencies = Some(snapshot.dependencies);
+                self.inputs.root_contracts = Some(snapshot.contracts);
                 result
             }
             Some(id) if id.is_empty() || id.len() > MAX_ID_BYTES => {
@@ -244,7 +276,9 @@ impl Checker<'_> {
             )),
             Some(id) => {
                 let (item, snapshot) = self.named_unit(id.into(), source.into(), 0)?;
-                self.inputs.root_snapshot = Some(snapshot);
+                self.inputs.root_snapshot = Some(snapshot.digest());
+                self.inputs.root_dependencies = Some(snapshot.dependencies);
+                self.inputs.root_contracts = Some(snapshot.contracts);
                 Ok(item)
             }
         }
@@ -255,7 +289,7 @@ impl Checker<'_> {
         id: Rc<str>,
         source: Cow<'_, [u8]>,
         depth: usize,
-    ) -> Result<(Item, [u8; 32])> {
+    ) -> Result<(Item, Snapshot)> {
         self.inputs.path.push(id.clone());
         let len = source.len();
         self.inputs.begin(&source);
@@ -312,8 +346,8 @@ impl Checker<'_> {
             }
             None => self.inputs.select(key)?,
         };
-        if let Some(&(item, snapshot)) = self.inputs.completed.get(&id) {
-            self.inputs.record_dependency(&id, snapshot);
+        if let Some(&(item, snapshot, contracts)) = self.inputs.completed.get(&id) {
+            self.inputs.record_dependency(&id, snapshot, contracts);
             return Ok(item);
         }
         let path = &self.inputs.path;
@@ -342,7 +376,14 @@ impl Checker<'_> {
             self.inputs.path.push(id.clone());
             let result = self.portable_package(&id, &package.bytes);
             self.inputs.path.pop();
-            (result?, Snapshot::portable(&package.bytes))
+            (
+                result?,
+                Snapshot {
+                    digest: Snapshot::portable(&package.bytes),
+                    dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
+                    contracts: false,
+                },
+            )
         } else {
             let source = match table {
                 Some((_, bytes)) => Cow::Borrowed(bytes.as_slice()),
@@ -354,8 +395,11 @@ impl Checker<'_> {
             };
             self.named_unit(id.clone(), source, depth)?
         };
-        self.inputs.completed.insert(id.clone(), (item, snapshot));
-        self.inputs.record_dependency(&id, snapshot);
+        self.inputs
+            .completed
+            .insert(id.clone(), (item, snapshot.digest(), snapshot.contracts));
+        self.inputs
+            .record_dependency(&id, snapshot.digest(), snapshot.contracts);
         Ok(item)
     }
 }

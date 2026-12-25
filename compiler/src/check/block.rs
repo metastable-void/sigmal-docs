@@ -96,6 +96,17 @@ impl Checker<'_> {
                     } else {
                         initializer(self, scope, expr, ty, symbol.as_ref())?
                     };
+                    if name.is_some()
+                        && let Form::Local(site) = &expr.kind
+                        && site.path.get().is_some_and(|parts| {
+                            matches!(parts.as_slice(),
+                                [SitePart::Role(b'd'), SitePart::BindingKey(key, _), SitePart::Role(b'v')]
+                                if matches!(key.get(), Some(Symbol::Text(_))))
+                        })
+                        && let Some(Symbol::Local(id)) = self.kernel.symbol(item.value)?
+                    {
+                        self.inputs.direct_sites.insert(id);
+                    }
                     if let (Some(key), Some(name)) = (symbol, name) {
                         define(scope, &mut defined, &key, item, &name.span)?;
                         if let Some(trace) = &mut scope.usage {

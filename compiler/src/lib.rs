@@ -399,8 +399,9 @@ impl Compiler {
     }
 
     /// Require a source unit to reproduce a saved [Checked::into_interface] encoding.
-    /// Version 3 pins source tokens and the resolved dependency graph.
-    /// An edit that changes tokens, even if it preserves nominal identities, needs a new interface.
+    /// Version 4 pins the checked judgment and dependencies. Direct, text-named
+    /// local sites in a pure unit can survive unrelated sibling edits; other
+    /// site owners and ownership contracts require the exact source tokens.
     /// Check on first use of the resolved ID. The source supplies all local identities.
     pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
         self.attach(id, bytes.into(), EvidenceKind::Interface)
@@ -1359,6 +1360,11 @@ pub struct Checked {
     result: Item,
     limits: Limits,
     snapshot: [u8; 32],
+    dependency_snapshot: [u8; 32],
+    sites: BTreeMap<kernel::Id, (syntax::Origin, Vec<u8>)>,
+    direct_sites: BTreeSet<kernel::Id>,
+    root_id: Option<String>,
+    has_contracts: bool,
 }
 
 impl Checked {
@@ -1381,8 +1387,9 @@ impl Checked {
     }
 
     /// Save this judgment up to renaming of local sites, with a digest of the
-    /// source tokens and resolved dependency graph. Equal bytes can describe
-    /// distinct root producers; verification binds the sites to each producer.
+    /// checked judgment, direct site owners or source tokens, and dependencies.
+    /// Equal bytes can describe distinct root producers; verification binds
+    /// the sites to each producer.
     /// [Compiler::add_interface] checks it against independently supplied source.
     /// A standalone proof cannot establish the meaning of a private site number.
     pub fn into_interface(self) -> Result<Vec<u8>> {

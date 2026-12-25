@@ -396,6 +396,7 @@ impl Checker<'_> {
                     "contract conflicts with the published contract",
                 ));
             }
+            self.inputs.mark_contract();
             return Ok(());
         }
         let body = bodies.get(&subject).ok_or_else(|| {
@@ -490,6 +491,7 @@ impl Checker<'_> {
             ));
         }
         self.contracts.insert(subject, contract);
+        self.inputs.mark_contract();
         Ok(())
     }
 }

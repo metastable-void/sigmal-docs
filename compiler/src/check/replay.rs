@@ -148,7 +148,17 @@ impl Checker<'_> {
                     claim,
                     self.compiler.limits,
                     Export::Interface,
-                    self.inputs.current_snapshot(),
+                    produce::InterfaceContext {
+                        snapshot: self.inputs.current_snapshot(),
+                        dependencies: self.inputs.current_dependencies(),
+                        sites: &self.inputs.sites,
+                        direct: &self.inputs.direct_sites,
+                        root: match role {
+                            Role::Interface(id) => Some(id),
+                            _ => None,
+                        },
+                        has_contracts: self.inputs.current_contracts(),
+                    },
                 )?;
                 self.kernel.spend(bytes.len())?;
                 if actual != bytes {
@@ -189,6 +199,7 @@ pub(crate) fn reference(unit: Checked, library: &[u8]) -> Result<Vec<u8>> {
         result,
         limits,
         snapshot: _,
+        ..
     } = unit;
     let role = Role::Request(None);
     let wanted = role.requested_type(&kernel, result, 0)?;

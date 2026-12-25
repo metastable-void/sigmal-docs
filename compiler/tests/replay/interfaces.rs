@@ -285,21 +285,68 @@ fn interfaces_cannot_substitute_for_proofs_or_choose_a_site() {
 }
 
 #[test]
-fn unrelated_sibling_requires_a_new_saved_interface() {
+fn direct_sites_survive_unrelated_siblings_and_binding_order() {
     let original = b"a = @{}; b = @{}; &{ x = a; y = b; }";
-    let sibling = b"a = @{}; b = @{}; n = 0; &{ x = a; y = b; }";
     let saved = export(original);
-    let fresh = export(sibling);
-    assert_ne!(saved, fresh);
-    assert_eq!(judgment(&saved), judgment(&fresh));
+    for source in [
+        b"a = @{}; b = @{}; n = 0; &{ x = a; y = b; }".as_slice(),
+        b"c = @{}; a = @{}; b = @{}; &{ x = a; y = b; }",
+        b"b = @{}; a = @{}; &{ x = a; y = b; }",
+    ] {
+        assert_eq!(saved, export(source));
+        let mut compiler = Compiler::new();
+        for id in ["p", "q"] {
+            compiler.add_unit(id, source).unwrap();
+            compiler.add_interface(id, saved.as_slice()).unwrap();
+        }
+        compiler.check(b".p").unwrap();
+        assert_eq!(
+            compiler
+                .check(b"x : &@ @{ .p.x } {} = &{}; y : &@ @{ .q.x } {} = x; y")
+                .unwrap_err()
+                .kind,
+            ErrorKind::Invalid
+        );
+    }
+}
+
+#[test]
+fn other_site_owners_still_require_an_exact_token_snapshot() {
+    let source = b"a = { s = @{}; s }; &{ x = a; }";
+    let sibling = b"a = { s = @{}; s }; n = 0; &{ x = a; }";
+    assert_ne!(export(source), export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", export(source)).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn site_free_pure_interfaces_survive_unrelated_siblings() {
+    let original = b"x = 1; x";
+    let sibling = b"unrelated = 0; x = 1; x";
+    let saved = export(original);
+    assert_eq!(saved, export(sibling));
+    assert_ne!(saved, export(b"x = 2; x"));
     let mut compiler = Compiler::new();
     compiler.add_unit("p", sibling).unwrap();
     compiler.add_interface("p", saved).unwrap();
-    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    assert_eq!(compiler.check(b".p").unwrap().as_nat(), Some(1));
+}
+
+#[test]
+fn callers_contracts_do_not_change_a_producers_interface_class() {
     let mut compiler = Compiler::new();
-    compiler.add_unit("p", sibling).unwrap();
-    compiler.add_interface("p", fresh).unwrap();
-    compiler.check(b".p").unwrap();
+    compiler.add_unit("p", b"k = @{}; unused = 0; k").unwrap();
+    compiler.add_interface("p", export(b"k = @{}; k")).unwrap();
+    compiler
+        .check(
+            br"&{ ... } = .std.ownership; H = .machine.U32;
+               pass = \ (h : H) -> H = h;
+               _ (Contract 0 (H -> H) pass) = transfer H pass;
+               .p",
+        )
+        .unwrap();
 }
 
 #[test]

@@ -12,14 +12,41 @@ pub(crate) enum Export {
     Interface,
 }
 
+pub(super) struct InterfaceContext<'a> {
+    pub snapshot: [u8; 32],
+    pub dependencies: [u8; 32],
+    pub sites: &'a BTreeMap<Id, (Origin, Vec<u8>)>,
+    pub direct: &'a BTreeSet<Id>,
+    pub root: Option<&'a str>,
+    pub has_contracts: bool,
+}
+
 pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
     let Checked {
         mut kernel,
         result,
         limits,
         snapshot,
+        dependency_snapshot,
+        sites,
+        direct_sites,
+        root_id,
+        has_contracts,
     } = unit;
-    encode(&mut kernel, result, limits, format, snapshot)
+    encode(
+        &mut kernel,
+        result,
+        limits,
+        format,
+        InterfaceContext {
+            snapshot,
+            dependencies: dependency_snapshot,
+            sites: &sites,
+            direct: &direct_sites,
+            root: root_id.as_deref(),
+            has_contracts,
+        },
+    )
 }
 
 pub(super) fn encode(
@@ -27,7 +54,7 @@ pub(super) fn encode(
     result: Item,
     limits: crate::Limits,
     format: Export,
-    snapshot: [u8; 32],
+    context: InterfaceContext<'_>,
 ) -> Result<Vec<u8>> {
     let mut sites = Vec::new();
     let bytes = Writer {
@@ -64,9 +91,45 @@ pub(super) fn encode(
         ));
     }
     if format == Export::Interface {
+        // DECISION(2026-12-25): Reuse interfaces only for fixed direct sites without ownership contracts. Why: each used slot then has a verified source path and a fixed checked definition. Rejected: all site paths (other owner bodies can change at the same path).
+        let reusable = !context.has_contracts
+            && sites.iter().all(|id| {
+                context.direct.contains(id)
+                    && context
+                        .sites
+                        .get(id)
+                        .is_some_and(|(origin, _)| !matches!(origin, Origin::Profile))
+            });
+        let mut transcript = if reusable {
+            let mut transcript = b"sigmal-interface-v4-direct-sites".to_vec();
+            transcript.extend_from_slice(&context.dependencies);
+            transcript.extend_from_slice(&(sites.len() as u64).to_be_bytes());
+            for id in &sites {
+                let (origin, path) = &context.sites[id];
+                match origin {
+                    Origin::Entry => transcript.push(0),
+                    Origin::Unit(id) if context.root == Some(id.as_ref()) => transcript.push(0),
+                    Origin::Unit(id) => {
+                        transcript.push(1);
+                        transcript.extend_from_slice(&(id.len() as u64).to_be_bytes());
+                        transcript.extend_from_slice(id.as_bytes());
+                    }
+                    Origin::Profile => unreachable!("profile sites cannot be direct source sites"),
+                }
+                transcript.extend_from_slice(&(path.len() as u64).to_be_bytes());
+                transcript.extend_from_slice(path);
+            }
+            transcript
+        } else {
+            let mut transcript = b"sigmal-interface-v4-exact-tokens".to_vec();
+            transcript.extend_from_slice(&context.snapshot);
+            transcript
+        };
+        transcript.extend_from_slice(&digest(&bytes));
+        let snapshot = digest(&transcript);
         let bytes = wire::serialize(&Array(vec![
             Text("sigmal-interface".into()),
-            Uint(3),
+            Uint(4),
             Bytes(snapshot.to_vec()),
             Uint(sites.len() as u64),
             Bytes(bytes),
