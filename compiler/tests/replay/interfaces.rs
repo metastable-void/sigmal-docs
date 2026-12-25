@@ -20,7 +20,7 @@ fn judgment(interface: &[u8]) -> Item {
 fn pinned_producer_shares_one_introduction_and_keeps_its_twins_apart() {
     let saved = export(SITES);
     let reformatted = export(&[b":: reformatted\n ".as_slice(), SITES].concat());
-    assert_ne!(saved, reformatted);
+    assert_eq!(saved, reformatted);
     assert_eq!(judgment(&saved), judgment(&reformatted));
     let mut c = Compiler::new();
     for id in ["src", "copy"] {
@@ -59,6 +59,27 @@ fn pinned_producer_shares_one_introduction_and_keeps_its_twins_apart() {
             ErrorKind::Invalid
         );
     }
+}
+
+#[test]
+fn a_saved_interface_accepts_token_equivalent_source() {
+    let original = b"k = @{}; &{ key = k; @{ k } = 42; }";
+    let reformatted = b":: prefix\n k\t= @{}; :: middle\n &{ key = k; @{ k } = 42; }";
+    let saved = export(original);
+    assert_eq!(saved, export(reformatted));
+    let mut c = Compiler::new();
+    c.add_unit("p", reformatted).unwrap();
+    c.add_interface("p", saved.clone()).unwrap();
+    assert_eq!(c.check(b".p.@{ .p.key }").unwrap().as_nat(), Some(42));
+
+    let mut old = decode(&saved).unwrap();
+    *edit(&mut old, &[1]) = Uint(2);
+    let mut old_bytes = Vec::new();
+    encode(&old, &mut old_bytes);
+    let mut c = Compiler::new();
+    c.add_unit("p", original).unwrap();
+    c.add_interface("p", old_bytes).unwrap();
+    assert_eq!(c.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
 }
 
 #[test]

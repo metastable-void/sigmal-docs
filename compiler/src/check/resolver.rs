@@ -22,23 +22,39 @@ pub(super) struct Inputs<'a> {
     pub(super) remaining: usize,
 }
 
-// DECISION(2026-12-24): Pin v2 interfaces to exact checked inputs. Why: slot-only bytes can accept changed site owners. Rejected: owner descriptors (the checker does not track them yet).
-// shortcut: harmless edits invalidate the cache, add checked owner descriptors when cross-revision reuse is needed.
+// DECISION(2026-12-25): Pin v3 interfaces to lexical source and checked dependencies. Why: token-equivalent edits preserve checked meaning and sites, while changed ownership registrations must invalidate the cache. Rejected: raw source bytes (formatting invalidated interfaces).
+// shortcut: edits to unused sibling tokens invalidate the cache, add checked owner descriptors when cross-revision reuse is needed.
 struct Snapshot {
     digest: [u8; 32],
 }
 
 impl Snapshot {
     fn source(source: &[u8]) -> Self {
-        let mut transcript = b"sigmal-interface-inputs-v2-source".to_vec();
-        transcript.extend_from_slice(&replay::digest(source));
+        let mut tokens = b"sigmal-interface-inputs-v3-tokens".to_vec();
+        if let Ok(source_text) = core::str::from_utf8(source)
+            && let Ok(lexed) = crate::lexer::lex(source_text)
+        {
+            for token in lexed {
+                if !matches!(token.kind, crate::lexer::Kind::Eof) {
+                    let spelling = &source[token.span];
+                    tokens.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
+                    tokens.extend_from_slice(spelling);
+                }
+            }
+        } else {
+            // An invalid source cannot produce an interface; still give it a snapshot.
+            tokens = b"sigmal-interface-inputs-v3-invalid-source".to_vec();
+            tokens.extend_from_slice(source);
+        }
+        let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
+        transcript.extend_from_slice(&replay::digest(&tokens));
         Self {
             digest: replay::digest(&transcript),
         }
     }
 
     fn portable(package: &[u8]) -> [u8; 32] {
-        let mut transcript = b"sigmal-interface-inputs-v2-portable".to_vec();
+        let mut transcript = b"sigmal-interface-inputs-v3-portable".to_vec();
         transcript.extend_from_slice(&replay::digest(package));
         replay::digest(&transcript)
     }

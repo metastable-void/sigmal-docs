@@ -399,8 +399,8 @@ impl Compiler {
     }
 
     /// Require a source unit to reproduce a saved [Checked::into_interface] encoding.
-    /// Version 2 pins the exact source and resolved dependency graph.
-    /// An edit, even one that preserves nominal identities, needs a new interface.
+    /// Version 3 pins source tokens and the resolved dependency graph.
+    /// An edit that changes tokens, even if it preserves nominal identities, needs a new interface.
     /// Check on first use of the resolved ID. The source supplies all local identities.
     pub fn add_interface<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
         self.attach(id, bytes.into(), EvidenceKind::Interface)

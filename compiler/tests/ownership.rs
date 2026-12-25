@@ -728,6 +728,11 @@ fn replay_rechecks_the_current_source_without_granting_authority_to_bytes() {
         f";
     let producer = || Compiler::new().check(source.as_bytes()).unwrap();
     let saved = producer().into_interface().unwrap();
+    let reformatted = format!(":: shifted\n{source}");
+    let mut shifted = Compiler::new();
+    shifted.add_unit("p", reformatted.as_bytes()).unwrap();
+    shifted.add_interface("p", saved.clone()).unwrap();
+    shifted.check(wrapper).unwrap();
     for (name, ok) in [("transfer", true), ("share", false)] {
         let current_source = source.replace("transfer", name);
         let current = Compiler::new()

@@ -66,7 +66,7 @@ pub(super) fn encode(
     if format == Export::Interface {
         let bytes = wire::serialize(&Array(vec![
             Text("sigmal-interface".into()),
-            Uint(2),
+            Uint(3),
             Bytes(snapshot.to_vec()),
             Uint(sites.len() as u64),
             Bytes(bytes),
