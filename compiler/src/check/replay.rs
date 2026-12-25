@@ -7,7 +7,7 @@ mod wire;
 
 pub(crate) use produce::{Export, produce};
 pub(super) use scalar::ScalarProfile;
-pub(super) use wire::digest;
+pub(super) use wire::{Sha256, digest};
 
 use super::*;
 use family::Header;

@@ -40,10 +40,10 @@ struct Snapshot {
 
 impl Snapshot {
     fn source(source: &[u8]) -> Self {
-        let mut tokens = b"sigmal-interface-inputs-v3-tokens".to_vec();
+        let mut tokens = replay::Sha256::new();
+        tokens.update(b"sigmal-interface-inputs-v3-tokens");
         let mut prefixes = Vec::new();
         let mut prefix = replay::digest(b"sigmal-interface-v5-token-prefix");
-        let mut event = Vec::new();
         let mut braces = 0usize;
         let mut preceding = [None, None];
         let mut has_site = false;
@@ -58,14 +58,15 @@ impl Snapshot {
             for token in lexed {
                 if !matches!(&token.kind, crate::lexer::Kind::Eof) {
                     let spelling = &source[token.span.clone()];
-                    tokens.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
-                    tokens.extend_from_slice(spelling);
+                    let length = (spelling.len() as u64).to_be_bytes();
+                    tokens.update(&length);
+                    tokens.update(spelling);
                     if may_have_sites {
-                        event.clear();
-                        event.extend_from_slice(&prefix);
-                        event.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
-                        event.extend_from_slice(spelling);
-                        prefix = replay::digest(&event);
+                        let mut event = replay::Sha256::new();
+                        event.update(&prefix);
+                        event.update(&length);
+                        event.update(spelling);
+                        prefix = event.finish();
                         if spelling == b"}"
                             && preceding[1] == Some(b"{".as_slice())
                             && matches!(preceding[0], Some(b"@" | b"&@" | b"#@"))
@@ -91,11 +92,12 @@ impl Snapshot {
             }
         } else {
             // An invalid source cannot produce an interface; still give it a snapshot.
-            tokens = b"sigmal-interface-inputs-v3-invalid-source".to_vec();
-            tokens.extend_from_slice(source);
+            tokens = replay::Sha256::new();
+            tokens.update(b"sigmal-interface-inputs-v3-invalid-source");
+            tokens.update(source);
         }
         let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
-        transcript.extend_from_slice(&replay::digest(&tokens));
+        transcript.extend_from_slice(&tokens.finish());
         Self {
             digest: replay::digest(&transcript),
             dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
@@ -454,5 +456,55 @@ impl Checker<'_> {
         self.inputs
             .record_dependency(&id, snapshot.digest(), snapshot.contracts);
         Ok(item)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn streamed_source_snapshot_matches_the_original_token_transcript() {
+        for source in [b"".as_slice(), b"s = @{}; s", b"\xff", b"\"unterminated"] {
+            let mut tokens = b"sigmal-interface-inputs-v3-tokens".to_vec();
+            if let Ok(text) = core::str::from_utf8(source)
+                && let Ok(lexed) = crate::lexer::lex(text)
+            {
+                for token in lexed {
+                    if !matches!(token.kind, crate::lexer::Kind::Eof) {
+                        let spelling = &source[token.span];
+                        tokens.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
+                        tokens.extend_from_slice(spelling);
+                    }
+                }
+            } else {
+                tokens = b"sigmal-interface-inputs-v3-invalid-source".to_vec();
+                tokens.extend_from_slice(source);
+            }
+            let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
+            transcript.extend_from_slice(&replay::digest(&tokens));
+            assert_eq!(Snapshot::source(source).digest, replay::digest(&transcript));
+        }
+
+        let source = b"s = @{}; s";
+        let mut prefix = replay::digest(b"sigmal-interface-v5-token-prefix");
+        for token in crate::lexer::lex(core::str::from_utf8(source).unwrap()).unwrap() {
+            if matches!(token.kind, crate::lexer::Kind::Eof) {
+                break;
+            }
+            let spelling = &source[token.span.clone()];
+            let mut event = prefix.to_vec();
+            event.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
+            event.extend_from_slice(spelling);
+            prefix = replay::digest(&event);
+            if spelling == b";" {
+                assert_eq!(
+                    Snapshot::source(source).prefixes,
+                    vec![(token.span.start, prefix)]
+                );
+                break;
+            }
+        }
     }
 }
