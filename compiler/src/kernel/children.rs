@@ -134,16 +134,14 @@ impl Kernel {
     }
 
     // Recognize F(0) = seed; F(S k) = S^stride (F k) without reducing an open input.
-    pub(crate) fn fixed_fold(&self, value: Id) -> Option<(Id, &Nat, u32)> {
+    pub(crate) fn fixed_fold(&self, value: Id) -> Option<(Id, Id, u32)> {
         let Node::Cases { subject, elim } = self.get(value) else {
             return None;
         };
         if elim.family != NAT || !elim.recursive {
             return None;
         }
-        let Node::Natural(seed) = self.get(*elim.arms.get(NAT_ZERO)?) else {
-            return None;
-        };
+        let seed = *elim.arms.get(NAT_ZERO)?;
         let stride = self.fixed_stride(*elim.arms.get(NAT_SUCCESSOR)?, 1)?;
         Some((*subject, seed, stride.try_into().ok()?))
     }

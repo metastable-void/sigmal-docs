@@ -31,6 +31,18 @@ extern uint32_t runtimeTriple5(const uint8_t *, size_t, uint8_t *, size_t,
                                size_t *, uint8_t *, size_t);
 extern uint32_t runtimeStride257(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
+extern uint32_t runtimeTwice(const uint8_t *, size_t, uint8_t *, size_t,
+                             size_t *, uint8_t *, size_t);
+extern uint32_t runtimeFourfold(const uint8_t *, size_t, uint8_t *, size_t,
+                                size_t *, uint8_t *, size_t);
+extern uint32_t runtimeThreePlus1(const uint8_t *, size_t, uint8_t *, size_t,
+                                  size_t *, uint8_t *, size_t);
+extern uint32_t runtimeNinePlus20(const uint8_t *, size_t, uint8_t *, size_t,
+                                  size_t *, uint8_t *, size_t);
+extern uint32_t runtimeFourPlus2(const uint8_t *, size_t, uint8_t *, size_t,
+                                 size_t *, uint8_t *, size_t);
+extern uint32_t runtimePlusMax(const uint8_t *, size_t, uint8_t *, size_t,
+                               size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant0(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant5(const uint8_t *, size_t, uint8_t *, size_t,
@@ -79,7 +91,8 @@ int check_runtime_nat(void) {
     CHECK(succeeds(runtimePlus256, plus256_input, 2,
                    plus256_result, 3) == 0);
     for (uint32_t n = 0; n <= 1023; ++n) {
-        uint8_t small[4], twice[4], triple[4], stride257[4];
+        uint8_t small[4], twice[4], triple[4], stride257[4], four[4], three1[4];
+        uint8_t nine20[4], four2[4];
         size_t length = encode(n, small);
         CHECK(succeeds(runtimeDouble, small, length,
                        twice, encode(2 * n, twice)) == 0);
@@ -87,6 +100,16 @@ int check_runtime_nat(void) {
                        triple, encode(3 * n + 5, triple)) == 0);
         CHECK(succeeds(runtimeStride257, small, length,
                        stride257, encode(257 * n, stride257)) == 0);
+        CHECK(succeeds(runtimeTwice, small, length,
+                       twice, encode(2 * n, twice)) == 0);
+        CHECK(succeeds(runtimeFourfold, small, length,
+                       four, encode(4 * n, four)) == 0);
+        CHECK(succeeds(runtimeThreePlus1, small, length,
+                       three1, encode(3 * n + 1, three1)) == 0);
+        CHECK(succeeds(runtimeNinePlus20, small, length,
+                       nine20, encode(9 * n + 20, nine20)) == 0);
+        CHECK(succeeds(runtimeFourPlus2, small, length,
+                       four2, encode(4 * n + 2, four2)) == 0);
     }
     uint8_t wide_double[301], wide_triple[301];
     fill(wide_double, sizeof wide_double, 0xff);
@@ -95,6 +118,24 @@ int check_runtime_nat(void) {
     fill(wide_triple, sizeof wide_triple, 0);
     wide_triple[0] = 2;
     wide_triple[300] = 3;
+    uint8_t wide_fourfold[301], wide_three_plus1[301];
+    fill(wide_fourfold, sizeof wide_fourfold, 0xff);
+    wide_fourfold[0] = 0xfc;
+    wide_fourfold[300] = 3;
+    fill(wide_three_plus1, sizeof wide_three_plus1, 0xff);
+    wide_three_plus1[0] = 0xfe;
+    wide_three_plus1[300] = 2;
+    uint8_t wide_nine20[301], wide_four2[301], wide_plus_max[301];
+    fill(wide_nine20, sizeof wide_nine20, 0);
+    wide_nine20[0] = 11;
+    wide_nine20[300] = 9;
+    fill(wide_four2, sizeof wide_four2, 0xff);
+    wide_four2[0] = 0xfe;
+    wide_four2[300] = 3;
+    fill(wide_plus_max, sizeof wide_plus_max, 0);
+    wide_plus_max[0] = 0xfe;
+    fill(wide_plus_max + 1, 7, 0xff);
+    wide_plus_max[300] = 1;
     uint8_t wide_stride257[302];
     fill(wide_stride257, sizeof wide_stride257, 0xff);
     wide_stride257[1] = 0xfe;
@@ -115,10 +156,23 @@ int check_runtime_nat(void) {
                    wide_triple, sizeof wide_triple) == 0);
     CHECK(succeeds(runtimeStride257, input, sizeof input,
                    wide_stride257, sizeof wide_stride257) == 0);
+    CHECK(succeeds(runtimeTwice, input, sizeof input,
+                   wide_double, sizeof wide_double) == 0);
+    CHECK(succeeds(runtimeFourfold, input, sizeof input,
+                   wide_fourfold, sizeof wide_fourfold) == 0);
+    CHECK(succeeds(runtimeThreePlus1, input, sizeof input,
+                   wide_three_plus1, sizeof wide_three_plus1) == 0);
+    CHECK(succeeds(runtimeNinePlus20, input, sizeof input,
+                   wide_nine20, sizeof wide_nine20) == 0);
+    CHECK(succeeds(runtimeFourPlus2, input, sizeof input,
+                   wide_four2, sizeof wide_four2) == 0);
+    CHECK(succeeds(runtimePlusMax, input, sizeof input,
+                   wide_plus_max, sizeof wide_plus_max) == 0);
     CHECK(succeeds(runtimeConstant0, input, sizeof input, NULL, 0) == 0);
     CHECK(succeeds(runtimeConstant5, input, sizeof input, five, 1) == 0);
     uint8_t eight_ff[8];
     fill(eight_ff, sizeof eight_ff, 0xff);
+    CHECK(succeeds(runtimePlusMax, NULL, 0, eight_ff, sizeof eight_ff) == 0);
     CHECK(succeeds(runtimeConstant64, input, sizeof input,
                    eight_ff, sizeof eight_ff) == 0);
     uint8_t constant300[301];

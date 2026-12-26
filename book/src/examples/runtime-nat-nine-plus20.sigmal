@@ -1,0 +1,7 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+triple5 = \ (n : Nat) -> Nat = ^ n {
+    Zero => 5;
+    S k => S (S (S (triple5 k)));
+};
+\ (n : Nat) -> Nat = triple5 (triple5 n)

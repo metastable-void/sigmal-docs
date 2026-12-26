@@ -383,7 +383,7 @@ check_runtime_nat() (
     fi
     wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
     for target in x86_64 wasm32; do
-        for kind in identity plus1 plus256 plus257 double triple5 stride257 constant0 constant5 constant64 constant300; do
+        for kind in identity plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300; do
             case $kind in
                 identity) name=runtimeIdentity ;;
                 plus1) name=runtimePlus1 ;;
@@ -392,6 +392,12 @@ check_runtime_nat() (
                 double) name=runtimeDouble ;;
                 triple5) name=runtimeTriple5 ;;
                 stride257) name=runtimeStride257 ;;
+                twice) name=runtimeTwice ;;
+                fourfold) name=runtimeFourfold ;;
+                three-plus1) name=runtimeThreePlus1 ;;
+                nine-plus20) name=runtimeNinePlus20 ;;
+                four-plus2) name=runtimeFourPlus2 ;;
+                plus-max) name=runtimePlusMax ;;
                 constant0) name=runtimeConstant0 ;;
                 constant5) name=runtimeConstant5 ;;
                 constant64) name=runtimeConstant64 ;;
@@ -417,12 +423,18 @@ check_runtime_nat() (
         -o "$work/runtime-nat.wasm"
     test "$(wasm-interp "$work/runtime-nat.wasm" -r check_runtime_nat)" = \
         'check_runtime_nat() => i32:0'
-    for kind in plus1 double triple5 stride257 constant0 constant5 constant64 constant300; do
+    for kind in plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300; do
         case $kind in
             plus1) name=runtimePlus1 ;;
             double) name=runtimeDouble ;;
             triple5) name=runtimeTriple5 ;;
             stride257) name=runtimeStride257 ;;
+            twice) name=runtimeTwice ;;
+            fourfold) name=runtimeFourfold ;;
+            three-plus1) name=runtimeThreePlus1 ;;
+            nine-plus20) name=runtimeNinePlus20 ;;
+            four-plus2) name=runtimeFourPlus2 ;;
+            plus-max) name=runtimePlusMax ;;
             constant0) name=runtimeConstant0 ;;
             constant5) name=runtimeConstant5 ;;
             constant64) name=runtimeConstant64 ;;
@@ -442,6 +454,10 @@ check_runtime_nat() (
         "$work/x86_64-runtime-plus256.o" "$work/x86_64-runtime-plus257.o" \
         "$work/runtime-nat-double-optimized.o" "$work/runtime-nat-triple5-optimized.o" \
         "$work/runtime-nat-stride257-optimized.o" \
+        "$work/runtime-nat-twice-optimized.o" "$work/runtime-nat-fourfold-optimized.o" \
+        "$work/runtime-nat-three-plus1-optimized.o" \
+        "$work/runtime-nat-nine-plus20-optimized.o" "$work/runtime-nat-four-plus2-optimized.o" \
+        "$work/runtime-nat-plus-max-optimized.o" \
         "$work/runtime-nat-constant0-optimized.o" "$work/runtime-nat-constant5-optimized.o" \
         "$work/runtime-nat-constant64-optimized.o" \
         "$work/runtime-nat-constant300-optimized.o" \

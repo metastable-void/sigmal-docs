@@ -114,7 +114,7 @@ fn buffered_nat_export_lowers_closed_constants() {
 }
 
 #[test]
-fn buffered_nat_export_lowers_checked_fixed_stride_folds() {
+fn buffered_nat_export_lowers_checked_affine_folds() {
     for (source, seed, stride) in [
         (
             include_bytes!("../../book/src/examples/runtime-nat-double.sigmal").as_slice(),
@@ -131,6 +131,36 @@ fn buffered_nat_export_lowers_checked_fixed_stride_folds() {
             0,
             257,
         ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-twice.sigmal").as_slice(),
+            0,
+            2,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-fourfold.sigmal").as_slice(),
+            0,
+            4,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-three-plus1.sigmal").as_slice(),
+            1,
+            3,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-nine-plus20.sigmal").as_slice(),
+            20,
+            9,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-four-plus2.sigmal").as_slice(),
+            2,
+            4,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-plus-max.sigmal").as_slice(),
+            u64::MAX,
+            1,
+        ),
     ] {
         let unit = Compiler::new().check(source).unwrap();
         let ir = Export::new("linearNat", 1)
@@ -139,20 +169,6 @@ fn buffered_nat_export_lowers_checked_fixed_stride_folds() {
         assert!(ir.contains(&format!("%carry = phi i64 [ {seed}, %start ]")));
         assert!(ir.contains(&format!("%product = mul i64 %digit, {stride}")));
     }
-    let open_seed = r"Nat = .std.core.Nat;
-        S = Nat.S;
-        add = \ (a : Nat) (b : Nat) -> Nat = ^ b {
-            Zero => a;
-            S k => S (add a k);
-        };
-        \ (n : Nat) -> Nat = add n n";
-    let unit = Compiler::new().check(open_seed.as_bytes()).unwrap();
-    assert!(
-        Export::new("openSeed", 1)
-            .nat_ir(&unit, Target::X86_64)
-            .is_err()
-    );
-
     let shifted = r"Nat = .std.core.Nat;
         S = Nat.S;
         f = \ (n : Nat) -> Nat = ^ n {
@@ -192,7 +208,54 @@ fn buffered_nat_export_lowers_checked_fixed_stride_folds() {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert_eq!(
             export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
-            "buffered Nat seed exceeds U64"
+            "buffered Nat offset exceeds U64"
         );
     }
+
+    let source = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        advance = \ (n : Nat) (count : Nat) -> Nat = ^ count {
+            Zero => n;
+            S k => S (advance n k);
+        };
+        scale = \ (n : Nat) -> Nat = ^ n {
+            Zero => 0;
+            S k => advance (scale k) 257;
+        };
+        \ (n : Nat) -> Nat = scale (scale (scale (scale n)))";
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(
+        export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
+        "buffered Nat coefficient exceeds U32"
+    );
+
+    let near_max = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        advance = \ (n : Nat) (count : Nat) -> Nat = ^ count {
+            Zero => n; S k => S (advance n k);
+        };
+        a = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => advance (a k) 256; };
+        b = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => advance (b k) 255; };
+        \ (n : Nat) -> Nat = a (a (a (b (advance 0 n))))";
+    let unit = Compiler::new().check(near_max.as_bytes()).unwrap();
+    assert!(
+        export
+            .nat_ir(&unit, Target::X86_64)
+            .unwrap()
+            .contains("%product = mul i64 %digit, 4278190080")
+    );
+
+    let quadratic = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        add = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => a; S k => S (add a k); };
+        mul = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => 0; S k => add a (mul a k); };
+        \ (n : Nat) -> Nat = mul n n";
+    let unit = Compiler::new().check(quadratic.as_bytes()).unwrap();
+    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
+
+    let predecessor = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => S (S k); }";
+    let unit = Compiler::new().check(predecessor.as_bytes()).unwrap();
+    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
 }

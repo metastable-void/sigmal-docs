@@ -1,0 +1,7 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+double = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S k => S (S (double k));
+};
+\ (n : Nat) -> Nat = double (double n)

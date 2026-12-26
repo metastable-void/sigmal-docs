@@ -1,6 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! A checked linear or constant Nat expression over a caller-supplied Nat.
+//! A checked affine or constant Nat expression over a caller-supplied Nat.
 use super::*;
+
+fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
+    let entry = work.entry(id).or_default();
+    *entry = entry
+        .checked_add(count)
+        .ok_or_else(|| Diagnostic::unsupported("buffered Nat affine multiplicity exceeds U64"))?;
+    Ok(())
+}
+
+fn affine(k: &mut Kernel, value: Id, input: Id) -> Result<Option<(u32, u64)>> {
+    let mut work = BTreeMap::from([(value, 1)]);
+    let (mut coefficient, mut offset) = (0u64, 0u64);
+    // DECISION(2026-12-26): Visit affine terms by descending arena ID. Why: parents precede shared children, so each term is expanded once. Rejected: recursive traversal (deep compositions could exhaust the host stack).
+    while let Some((id, count)) = work.pop_last() {
+        k.spend(1)?;
+        if id == input {
+            coefficient = coefficient
+                .checked_add(count)
+                .ok_or_else(|| Diagnostic::unsupported("buffered Nat coefficient exceeds U64"))?;
+            continue;
+        }
+        let (base, successors) = k.open_successors(id);
+        if base != id {
+            offset = offset
+                .checked_add(
+                    u64::try_from(successors)
+                        .ok()
+                        .and_then(|n| n.checked_mul(count))
+                        .ok_or_else(|| {
+                            Diagnostic::unsupported("buffered Nat offset exceeds U64")
+                        })?,
+                )
+                .ok_or_else(|| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
+            add_work(&mut work, base, count)?;
+        } else if let Node::Natural(n) = k.get(id) {
+            offset = offset
+                .checked_add(
+                    n.as_u128()
+                        .and_then(|n| u64::try_from(n).ok())
+                        .and_then(|n| n.checked_mul(count))
+                        .ok_or_else(|| {
+                            Diagnostic::unsupported("buffered Nat offset exceeds U64")
+                        })?,
+                )
+                .ok_or_else(|| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
+        } else if let Some((subject, zero, stride)) = k.fixed_fold(id) {
+            add_work(&mut work, zero, count)?;
+            add_work(
+                &mut work,
+                subject,
+                count.checked_mul(stride.into()).ok_or_else(|| {
+                    Diagnostic::unsupported("buffered Nat affine multiplicity exceeds U64")
+                })?,
+            )?;
+        } else {
+            return Ok(None);
+        }
+    }
+    let coefficient = u32::try_from(coefficient)
+        .map_err(|_| Diagnostic::unsupported("buffered Nat coefficient exceeds U32"))?;
+    Ok(Some((coefficient, offset)))
+}
 
 pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     if target == Target::WindowsX86_64 {
@@ -28,27 +90,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
     }
     let value = k.apply(unit.result.value, input, 0)?;
     let (base, successors) = k.open_successors(value);
-    let (input_end, source, carry, stride, constant) = if base == input {
-        (
-            "%input_len".into(),
-            "%input".into(),
-            u64::try_from(successors)
-                .map_err(|_| Diagnostic::unsupported("buffered Nat seed exceeds U64"))?,
-            1,
-            None,
-        )
-    } else if let Some((_, seed, stride)) = k
-        .fixed_fold(base)
-        .filter(|(subject, _, _)| *subject == input)
-    {
-        // shortcut: wide fold seeds need byte-array addition in the loop.
-        let carry = seed
-            .as_u128()
-            .and_then(|n| u64::try_from(n).ok())
-            .and_then(|n| n.checked_add(u64::try_from(successors).ok()?))
-            .ok_or_else(|| Diagnostic::unsupported("buffered Nat seed exceeds U64"))?;
-        ("%input_len".into(), "%input".into(), carry, stride, None)
-    } else if let Node::Natural(seed) = k.get(base) {
+    let (input_end, source, carry, stride, constant) = if let Node::Natural(seed) = k.get(base) {
         let bytes = seed.to_bytes();
         if target == Target::Wasm32 && u32::try_from(bytes.len()).is_err() {
             return Err(Diagnostic::unsupported(
@@ -68,9 +110,17 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
             1,
             (!bytes.is_empty()).then_some(bytes),
         )
+    } else if let Some((stride, carry)) = affine(&mut k, value, input)? {
+        (
+            if stride == 0 { "0" } else { "%input_len" }.into(),
+            "%input".into(),
+            carry,
+            stride,
+            None,
+        )
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, successor chain, or linear fold over its input",
+            "a buffered Nat export currently supports only a constant or affine composition of fixed successor folds over its input",
         ));
     };
     let size = count_type(target);
