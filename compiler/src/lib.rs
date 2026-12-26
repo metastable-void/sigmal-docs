@@ -507,7 +507,7 @@ impl Compiler {
     }
 
     /// Replay a closed proof package against a caller-supplied Sigmal type.
-    /// Accept version 1 and experimental versions 2 through 6 under the first profile.
+    /// Accept version 1 and experimental versions 2 through 7 under the first profile.
     /// The unit table resolves references in the requested type only.
     /// Success returns the checked evidence.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
