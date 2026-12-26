@@ -27,6 +27,151 @@ const TREE_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn a_scalar_match_can_inspect_a_selected_recursive_answer() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-selected-answer.sigmal"
+        ))
+        .unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, V::Child, V::Child][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("selectedAnswer", 0)
+            .variant_result_ir(&checked, cases, target)
+            .unwrap();
+        assert!(ir.contains("variant_scalar_arm"));
+    }
+}
+
+#[test]
+fn repeated_selected_answer_matches_keep_one_scalar_consumer() {
+    let mut sum = String::from("0");
+    for _ in 0..9 {
+        sum = format!(
+            "wrapAdd ({sum}) (^ (^ flag {{ True => rewrite left; False => rewrite right; }}) {{ Leaf value => value; Pick next a b => 0; }})"
+        );
+    }
+    let source = format!(
+        "&{{ Bool; }} = .std.core; &{{ U32; wrapAdd; }} = .machine;\n\
+         Tree = #@{{}} {{ Leaf(value : U32); Pick(flag : Bool)(left : Tree)(right : Tree); }};\n\
+         rewrite = \\ (tree : Tree) -> Tree = ^ tree {{\n\
+           Leaf value => Tree.Leaf value;\n\
+           Pick flag left right => Tree.Leaf ({sum});\n\
+         }};\nrewrite"
+    );
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let ir = Export::new("manySelectedAnswers", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Pick", &[FLAG, V::Child, V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(
+        ir.len() < 150_000,
+        "selected matches duplicated their consumer"
+    );
+}
+
+#[test]
+fn unrelated_family_choices_keep_their_scalar_lowering() {
+    let mut sum = String::from("0");
+    for _ in 0..10 {
+        sum = format!(
+            "wrapAdd ({sum}) (^ (^ flag {{ True => Opt.Some 1; False => Opt.None; }}) {{ Some value => value; None => 0; }})"
+        );
+    }
+    let source = format!(
+        "&{{ Bool; }} = .std.core; &{{ U32; wrapAdd; }} = .machine;\n\
+         Opt = #@{{}} {{ None; Some(value : U32); }};\n\
+         Tree = #@{{}} {{ Leaf(value : U32); Pick(flag : Bool)(left : Tree)(right : Tree); }};\n\
+         rewrite = \\ (tree : Tree) -> Tree = ^ tree {{\n\
+           Leaf value => Tree.Leaf value;\n\
+           Pick flag left right => Tree.Leaf (wrapAdd ({sum}) (^ (rewrite left) {{ Leaf value => value; Pick next a b => 0; }}));\n\
+         }};\nrewrite"
+    );
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let ir = Export::new("unrelatedChoices", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Pick", &[FLAG, V::Child, V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(
+        ir.len() < 150_000,
+        "unrelated family choices grew exponentially"
+    );
+}
+
+#[test]
+fn unrelated_family_choices_keep_their_branch_facts() {
+    let source = br"&{ Bool; } = .std.core;
+        &{ U32; wrapAdd; } = .machine;
+        Opt = #@{} { None; Some(value : U32); };
+        Tree = #@{} { Leaf(value : U32); Pick(flag : Bool)(left : Tree)(right : Tree); };
+        rewrite = \ (tree : Tree) -> Tree = ^ tree {
+            Leaf value => Tree.Leaf value;
+            Pick flag left right => Tree.Leaf (wrapAdd
+                (^ (^ flag { True => Opt.Some 1; False => Opt.None; }) {
+                    Some value => ^ flag {
+                        True => value;
+                        False => ^ left { Leaf word => word; Pick next a b => 0; };
+                    };
+                    None => 0;
+                })
+                (^ (rewrite left) { Leaf value => value; Pick next a b => 0; }));
+        };
+        rewrite";
+    let checked = Compiler::new().check(source).unwrap();
+    Export::new("branchFacts", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Pick", &[FLAG, V::Child, V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+}
+
+#[test]
+fn equal_boolean_arms_do_not_evaluate_a_discarded_selected_answer() {
+    let source = br"&{ Bool; } = .std.core;
+        &{ U32; eqWord; } = .machine;
+        Tree = #@{} { Leaf(value : U32); Pick(flag : Bool)(left : Tree)(right : Tree); };
+        rewrite = \ (tree : Tree) -> Tree = ^ tree {
+            Leaf value => Tree.Leaf value;
+            Pick flag left right => Tree.Pick
+                (^ (eqWord (^ (^ flag { True => rewrite left; False => rewrite right; }) {
+                    Leaf value => ^ left { Leaf word => word; Pick next a b => 0; };
+                    Pick next a b => 0;
+                }) 0) { True => flag; False => flag; })
+                (rewrite left) (rewrite right);
+        };
+        rewrite";
+    let checked = Compiler::new().check(source).unwrap();
+    Export::new("discardedTest", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Pick", &[FLAG, V::Child, V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    #[cfg(feature = "llvm-wasm")]
+    assert!(
+        Export::new("discardedTest", 0)
+            .variant_result_object(
+                &checked,
+                &[("Leaf", &[WORD]), ("Pick", &[FLAG, V::Child, V::Child])],
+                Target::Wasm32,
+            )
+            .unwrap()
+            .starts_with(b"\0asm")
+    );
+}
+
+#[test]
 fn a_variant_result_matches_a_transformed_child_for_a_scalar_field() {
     let checked = Compiler::new()
         .check(include_bytes!(

@@ -38,6 +38,10 @@ extern uint32_t VARIANT_ABI rewriteScalar(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI selectedAnswer(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -150,6 +154,13 @@ int main(void) {
         tree_len != 10 || tree_output[6] != 0 || tree_output[7] != 11 ||
         tree_output[8] != 1 || tree_output[9] != 3)
         return 31;
+    for (uint64_t flag = 0; flag < 2; ++flag) {
+        const uint64_t selected[] = {0, 3, 0, 7, 1, flag, 0, 1};
+        tree_len = 99;
+        if (selectedAnswer(selected, 8, tree_scratch, 6, tree_output, 6, &tree_len) != 0 ||
+            tree_len != 6 || tree_output[4] != 0 || tree_output[5] != (flag ? 3 : 7))
+            return 32;
+    }
     if (rewriteTree(wrapped, 4, tree_scratch, 4, tree_output, 4, &tree_len) != 0 ||
         tree_len != 4 || tree_output[0] != 0 || tree_output[1] != 5 ||
         tree_output[2] != 1 || tree_output[3] != 0)

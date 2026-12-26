@@ -71,13 +71,13 @@ fn scalar_branch(
     ty: Id,
     inputs: &Inputs,
     answers: &BTreeMap<Id, OutputRef>,
-) -> Result<Option<(Id, Option<Id>, bool)>> {
+) -> Result<Option<(Id, Id, Id, bool)>> {
     let mut seen = BTreeSet::new();
-    let mut work = vec![(value, Some(ty), false)];
-    while let Some((id, scalar_ty, ready)) = work.pop() {
+    let mut work = vec![(value, value, ty, false)];
+    while let Some((id, operand, operand_ty, ready)) = work.pop() {
         k.step(0)?;
         if ready {
-            return Ok(Some((id, scalar_ty, false)));
+            return Ok(Some((id, operand, operand_ty, false)));
         }
         if !seen.insert(id) || inputs.contains_key(&id) {
             continue;
@@ -85,25 +85,37 @@ fn scalar_branch(
         match *k.get(id) {
             Node::Binary(op, left, right) => {
                 work.extend([
-                    (right, Some(op.input), false),
-                    (left, Some(op.input), false),
+                    (right, right, op.input, false),
+                    (left, left, op.input, false),
                 ]);
             }
             Node::App(function, arg) if matches!(k.get(function), Node::Cast(..)) => {
                 let Node::Cast(source, _) = *k.get(function) else {
                     unreachable!()
                 };
-                work.push((arg, Some(source), false));
+                work.push((arg, arg, source, false));
             }
             Node::App(function, _) | Node::Projection(function, _) => {
-                work.push((function, None, false));
+                work.push((function, operand, operand_ty, false));
             }
             Node::Cases { subject, .. } if answers.contains_key(&subject) => {
-                return Ok(Some((id, scalar_ty, true)));
+                return Ok(Some((id, operand, operand_ty, true)));
             }
             Node::Cases { subject, ref elim } if elim.family == BOOL => {
-                work.push((id, scalar_ty, true));
-                work.push((subject, Some(BOOL), false));
+                let choice = Choice::find(k, id)?;
+                work.push((id, operand, operand_ty, true));
+                if choice.yes != choice.no {
+                    work.push((subject, subject, BOOL, false));
+                }
+            }
+            // DECISION(2026-12-27): Follow only a choice between two bound answers. Why: traversing unrelated family matches can duplicate scalar consumers and lose branch assumptions. Rejected: walking every non-Nat match subject (it regresses existing programs).
+            Node::Cases { subject, ref elim } if elim.family != NAT => {
+                if matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL) {
+                    let choice = Choice::find(k, subject)?;
+                    if answers.contains_key(&choice.yes) && answers.contains_key(&choice.no) {
+                        work.push((subject, operand, operand_ty, false));
+                    }
+                }
             }
             _ => {}
         }
@@ -455,14 +467,12 @@ impl Body<'_> {
         if !mentioned {
             return self.scalar_bits_with_folds(k, value, ty, depth);
         }
-        let Some((branch, scalar_ty, is_answer)) =
+        let Some((branch, operand, operand_ty, is_answer)) =
             scalar_branch(k, value, ty, &self.inputs, answers)?
         else {
             return self.scalar_bits_with_folds(k, value, ty, depth);
         };
-        // shortcut: a function or record head still splits its scalar consumer; lower such heads as values if they exhaust the output budget.
-        let operand = if scalar_ty.is_some() { branch } else { value };
-        let operand_ty = scalar_ty.unwrap_or(ty);
+        // shortcut: nested selected-answer choices can duplicate branch bodies; join ordinals first if they exhaust the output budget.
         if !is_answer {
             let choice = Choice::find(k, branch)?;
             if choice.yes == choice.no {
@@ -502,7 +512,7 @@ impl Body<'_> {
             }
             let var = k.put(Node::Var)?;
             self.inputs.insert(var, (operand_ty, result));
-            let rest = k.replace(value, branch, var, 0)?;
+            let rest = k.replace(value, operand, var, 0)?;
             let result = self.variant_scalar_bits(k, rest, ty, answers, cases, depth + 1);
             self.inputs.remove(&var);
             return result;
@@ -619,7 +629,7 @@ impl Body<'_> {
         }
         let var = k.put(Node::Var)?;
         self.inputs.insert(var, (operand_ty, result));
-        let rest = k.replace(value, branch, var, 0)?;
+        let rest = k.replace(value, operand, var, 0)?;
         let result = self.variant_scalar_bits(k, rest, ty, answers, cases, depth + 1);
         self.inputs.remove(&var);
         result

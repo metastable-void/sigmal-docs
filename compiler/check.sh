@@ -53,6 +53,7 @@ write_fixture() {
     write_fixture variant_choice_source book/src/examples/variant-choice-head.sigmal
     write_fixture variant_inspect_source book/src/examples/variant-inspect-child.sigmal
     write_fixture variant_scalar_source book/src/examples/variant-scalar-child.sigmal
+    write_fixture variant_selected_source book/src/examples/variant-selected-answer.sigmal
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture identity_source "$fixture"
@@ -166,6 +167,8 @@ check_c() {
             test -f variant-inspect-permuted-c-api-wasm.o
             test -f variant-scalar-c-api-x86.o
             test -f variant-scalar-c-api-wasm.o
+            test -f variant-selected-c-api-x86.o
+            test -f variant-selected-c-api-wasm.o
             test -f variant-nat-c-api-x86.o
             test -f variant-nat-c-api-wasm.o
         fi
@@ -188,6 +191,7 @@ check_c() {
                         variant-inspect-c-api-x86.o \
                         variant-inspect-permuted-c-api-x86.o \
                         variant-scalar-c-api-x86.o \
+                        variant-selected-c-api-x86.o \
                         variant-nat-c-api-x86.o \
                         -o variant-client
                     ./variant-client
@@ -231,6 +235,7 @@ check_c() {
                 variant-inspect-c-api-wasm.o \
                 variant-inspect-permuted-c-api-wasm.o \
                 variant-scalar-c-api-wasm.o \
+                variant-selected-c-api-wasm.o \
                 -o variant-client.wasm
             test "$(wasm-interp variant-client.wasm -r check_variant_export)" = \
                 'check_variant_export() => i32:0'
