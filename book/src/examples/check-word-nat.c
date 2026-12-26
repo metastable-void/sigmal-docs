@@ -17,6 +17,7 @@ extern uint32_t wordConstant(uint64_t count);
 extern uint32_t foldArg(uint32_t count);
 extern uint32_t foldChoiceArg(uint32_t flag, uint64_t count);
 extern uint32_t projectedCall(uint32_t flag, uint32_t count);
+extern uint32_t sharedProjected(uint32_t flag, uint32_t count);
 extern uint32_t inactiveZeroFold(uint64_t count, uint64_t other);
 extern uint32_t repeatFold(uint32_t current, uint32_t count);
 extern uint32_t ramFoldBounds(const uint8_t *data, uint32_t start,
@@ -87,6 +88,9 @@ int check_word_nat(void) {
         foldChoiceArg(1, 5) != 248 || sent != 4) return 45;
     if (projectedCall(0, 3) != 11 ||
         projectedCall(1, UINT32_MAX) != 12 || sent != 6) return 124;
+    if (sharedProjected(0, UINT32_MAX) != 15 ||
+        sharedProjected(1, 0) != 0 ||
+        sharedProjected(1, 5) != 20) return 125;
     if (inactiveZeroFold(1, UINT64_MAX) != 7 ||
         inactiveZeroFold(0, 5) != 243) return 46;
     if (repeatFold(0, 5) != 10 || repeatFold(0, 0) != 8 ||

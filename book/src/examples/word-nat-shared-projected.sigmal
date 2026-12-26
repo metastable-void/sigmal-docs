@@ -1,0 +1,20 @@
+Nat = .std.core.Nat;
+&{ U32; eqWord; wrapAdd; } = .machine;
+twice = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0; S k => wrapAdd (twice k) 2;
+};
+\ (flag : U32) (n : U32) -> U32 = {
+    s = (^ eqWord flag 0 {
+        True => &{ key = (1 : U32); };
+        False => &{ key = (0 : U32); };
+    }).key;
+    x = (^ eqWord s 0 {
+        True => &{ value = twice (.std.low.convert.u32.nat n); };
+        False => &{ value = (7 : U32); };
+    }).value;
+    g = (^ eqWord s 1 {
+        True => &{ f = \ (y : U32) -> U32 = wrapAdd y 1; };
+        False => &{ f = \ (y : U32) -> U32 = y; };
+    }).f;
+    wrapAdd x (g x)
+}

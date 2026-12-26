@@ -369,6 +369,8 @@ check_word_nat() (
             < book/src/examples/word-nat-choice-call-argument.sigmal > "$work/$target-word-nat-choice-call-argument.o"
         "$cli" "$target-object" projectedCall 2 --call-u32 sendWord/1 \
             < book/src/examples/word-nat-projected-call.sigmal > "$work/$target-word-nat-projected-call.o"
+        "$cli" "$target-object" sharedProjected 2 \
+            < book/src/examples/word-nat-shared-projected.sigmal > "$work/$target-word-nat-shared-projected.o"
         "$cli" "$target-object" inactiveZeroFold 'U64,U64->U32' \
             < book/src/examples/word-nat-zero-arm-fold.sigmal > "$work/$target-word-nat-zero-arm-fold.o"
         "$cli" "$target-object" repeatFold 2 --repeat again \
@@ -395,6 +397,7 @@ check_word_nat() (
         "$work/x86_64-word-nat-call-argument.o" \
         "$work/x86_64-word-nat-choice-call-argument.o" \
         "$work/x86_64-word-nat-projected-call.o" \
+        "$work/x86_64-word-nat-shared-projected.o" \
         "$work/x86_64-word-nat-zero-arm-fold.o" \
         "$work/x86_64-repeat-word-nat.o" \
         "$work/x86_64-ram-fold-bounds.o" \
@@ -420,6 +423,7 @@ check_word_nat() (
         --object "call-argument=$work/wasm32-word-nat-call-argument.o" \
         --object "choice-call-argument=$work/wasm32-word-nat-choice-call-argument.o" \
         --object "projected-call=$work/wasm32-word-nat-projected-call.o" \
+        --object "shared-projected=$work/wasm32-word-nat-shared-projected.o" \
         --object "zero-arm-fold=$work/wasm32-word-nat-zero-arm-fold.o" \
         --object "repeat-word-nat=$work/wasm32-repeat-word-nat.o" \
         --object "ram-fold-bounds=$work/wasm32-ram-fold-bounds.o" \

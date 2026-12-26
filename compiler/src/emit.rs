@@ -1128,37 +1128,51 @@ impl<'a> Body<'a> {
         ty: Id,
         depth: usize,
     ) -> Result<String> {
-        k.step(depth)?;
-        k.spend(self.inputs.len())?;
-        let mut active: BTreeSet<_> = self.inputs.iter().map(|(&id, (ty, _))| (id, *ty)).collect();
-        k.spend(active.len())?;
-        let mut seen = active.clone();
-        let operands = strict_operands(k, value, ty, &mut seen)?;
+        let mut value = value;
         let mut installed = Vec::new();
         let result = (|| -> Result<String> {
-            for operand in operands {
-                match operand {
-                    StrictOperand::Fold(id, scalar) => {
-                        let result = self.nat_fold(k, id, scalar, depth + 1)?.ok_or_else(|| {
-                            Diagnostic::unsupported(
-                                "word-backed natural fold changed during lowering",
-                            )
-                        })?;
-                        self.charge_output(k)?;
-                        self.inputs.insert(id, (scalar.ty(), result));
-                        active.insert((id, scalar.ty()));
-                        installed.push(id);
+            // shortcut: rescanning costs more for many independent folds; upgrade if large sums exhaust the budget.
+            loop {
+                k.step(depth)?;
+                k.spend(self.inputs.len())?;
+                let active: BTreeSet<_> =
+                    self.inputs.iter().map(|(&id, (ty, _))| (id, *ty)).collect();
+                k.spend(active.len())?;
+                let mut seen = active.clone();
+                let operands = strict_operands(k, value, ty, &mut seen)?;
+                let mut next = None;
+                for operand in operands {
+                    next = match operand {
+                        StrictOperand::Fold(id, scalar) => {
+                            let result =
+                                self.nat_fold(k, id, scalar, depth + 1)?.ok_or_else(|| {
+                                    Diagnostic::unsupported(
+                                        "word-backed natural fold changed during lowering",
+                                    )
+                                })?;
+                            self.charge_output(k)?;
+                            Some((id, scalar.ty(), result))
+                        }
+                        StrictOperand::Choice(id, choice_ty)
+                            if choice_arms_need_fold(k, id, choice_ty, &active)? =>
+                        {
+                            let result = self.choice_value(k, id, choice_ty, depth + 1)?;
+                            Some((id, choice_ty, result))
+                        }
+                        StrictOperand::Choice(..) => None,
+                    };
+                    if next.is_some() {
+                        break;
                     }
-                    StrictOperand::Choice(id, choice_ty)
-                        if choice_arms_need_fold(k, id, choice_ty, &active)? =>
-                    {
-                        let result = self.choice_value(k, id, choice_ty, depth + 1)?;
-                        self.inputs.insert(id, (choice_ty, result));
-                        active.insert((id, choice_ty));
-                        installed.push(id);
-                    }
-                    StrictOperand::Choice(..) => {}
                 }
+                let Some((id, next_ty, register)) = next else {
+                    break;
+                };
+                // DECISION(2026-12-26): Freeze emitted operands as Vars. Why: later choice rewrites can rebuild a fold with a new ID.
+                let var = k.put(Node::Var)?;
+                value = k.replace(value, id, var, depth)?;
+                self.inputs.insert(var, (next_ty, register));
+                installed.push(var);
             }
             self.scalar(k, value, ty)
         })();
