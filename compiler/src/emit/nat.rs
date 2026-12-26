@@ -10,12 +10,70 @@ fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
     Ok(())
 }
 
+// DECISION(2026-12-26): Erase only nonrecursive matches with equal, field-independent Nat arms. Why: their total pure scrutinee cannot change the result.
+fn uniform_match(k: &mut Kernel, mut value: Id) -> Result<Id> {
+    loop {
+        let Node::Cases { elim, .. } = k.get(value) else {
+            return Ok(value);
+        };
+        if elim.recursive {
+            return Ok(value);
+        }
+        let (family, arms) = (elim.family, elim.arms.clone());
+        k.step(0)?;
+        let (head, _) = k.spine(family)?;
+        let def = k.family(head)?;
+        let (parameters, signatures): (_, Vec<_>) = (
+            def.parameters,
+            def.constructors
+                .iter()
+                .map(|(_, signature)| *signature)
+                .collect(),
+        );
+        if signatures.len() != arms.len() {
+            return Ok(value);
+        }
+        let mut common = None;
+        for (mut signature, arm) in signatures.into_iter().zip(arms) {
+            let mut arity = 0usize;
+            while let Node::Pi { result, .. } = *k.get(signature) {
+                k.step(0)?;
+                arity += 1;
+                signature = result;
+            }
+            let Some(fields) = arity.checked_sub(parameters) else {
+                return Ok(value);
+            };
+            let mut body = k.force_arm(arm, 0)?;
+            for _ in 0..fields {
+                let Node::Lam { var, body: next } = *k.get(body) else {
+                    return Ok(value);
+                };
+                if k.mentions(next, var)? {
+                    return Ok(value);
+                }
+                body = next;
+            }
+            if let Some(first) = common {
+                if !k.equal(first, body, 0)? {
+                    return Ok(value);
+                }
+            } else {
+                common = Some(body);
+            }
+        }
+        let Some(next) = common else { return Ok(value) };
+        value = next;
+    }
+}
+
 fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<(Vec<u32>, u64)>> {
     let mut work = BTreeMap::from([(value, 1)]);
     let (mut coefficients, mut offset) = (vec![0u64; inputs.len()], 0u64);
-    // DECISION(2026-12-26): Visit affine terms by descending arena ID. Why: parents precede shared children, so each term is expanded once. Rejected: recursive traversal (deep compositions could exhaust the host stack).
+    // DECISION(2026-12-26): Visit affine terms by descending arena ID. Why: parents precede shared children unless a match exposes a new body. Rejected: recursive traversal (deep compositions could exhaust the host stack).
     while let Some((id, count)) = work.pop_last() {
         k.spend(1)?;
+        let id = uniform_match(k, id)?;
         if let Some(index) = inputs.iter().position(|input| *input == id) {
             coefficients[index] = coefficients[index]
                 .checked_add(count)
@@ -97,6 +155,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
         ));
     }
     let value = k.apply(unit.result.value, input, 0)?;
+    let value = uniform_match(&mut k, value)?;
     let (base, successors) = k.open_successors(value);
     let (input_end, source, carry, stride, constant) = if let Node::Natural(seed) = k.get(base) {
         let bytes = seed.to_bytes();
@@ -257,6 +316,7 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     }
     let first = k.apply(unit.result.value, a, 0)?;
     let value = k.apply(first, b, 0)?;
+    let value = uniform_match(&mut k, value)?;
     let size = count_type(target);
     let constant = match k.get(value) {
         Node::Natural(n) => {

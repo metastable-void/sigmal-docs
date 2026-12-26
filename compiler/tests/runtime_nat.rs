@@ -138,6 +138,66 @@ fn buffered_two_input_nat_export_lowers_wide_closed_constants() {
 }
 
 #[test]
+fn buffered_nat_export_removes_only_uniform_matches() {
+    for (source, arity, expected) in [
+        (
+            include_str!("../../book/src/examples/runtime-nat-uniform-match.sigmal"),
+            1,
+            "[1 x i8] c\"\\07\"",
+        ),
+        (
+            r"Nat = .std.core.Nat; \ (n : Nat) -> Nat = ^ n { Zero => n; S k => n; }",
+            1,
+            "%index, %input_len",
+        ),
+        (
+            r"Nat = .std.core.Nat; Bool = .std.core.Bool; S = Nat.S; g = \ (b : Bool) (m : Nat) -> Nat = ^ b { False => S m; True => 6; }; \ (n : Nat) -> Nat = { b = ^ n { Zero => Bool.False; S k => Bool.True; }; g b 5 }",
+            1,
+            "[1 x i8] c\"\\06\"",
+        ),
+        (
+            r"Nat = .std.core.Nat; S = Nat.S; \ (n : Nat) -> Nat = S (^ n { Zero => 5; S k => 5; })",
+            1,
+            "%carry = phi i64 [ 6, %start ]",
+        ),
+        (
+            r"Nat = .std.core.Nat; \ (n : Nat) -> Nat = ^ n { Zero => 0x112233445566778800aabbccddeeff0011; S k => 0x112233445566778800aabbccddeeff0011; }",
+            1,
+            "[17 x i8] c\"",
+        ),
+        (
+            r"Nat = .std.core.Nat; \ (n : Nat) -> Nat = { inner = ^ n { Zero => 9; S j => 9; }; ^ n { Zero => inner; S k => inner; } }",
+            1,
+            "[1 x i8] c\"\\09\"",
+        ),
+        (
+            include_str!("../../book/src/examples/runtime-nat-two-uniform-match.sigmal"),
+            2,
+            "%a_product = mul i64 %a_digit, 1",
+        ),
+    ] {
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        let export = Export::new("uniformNat", arity);
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains(expected), "{source}\n{ir}");
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
+    }
+    let export = Export::new("uniformNat", 1);
+    for body in [
+        "^ n { Zero => 5; S k => 6; }",
+        "^ n { Zero => 0; S k => k; }",
+        "^ n { Zero => n; S k => Nat.S k; }",
+    ] {
+        let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+    }
+}
+
+#[test]
 fn buffered_nat_export_lowers_checked_product_only() {
     let source = include_str!("../../book/src/examples/runtime-nat-mul.sigmal");
     let export = Export::new("runtimeMul", 2);
@@ -212,18 +272,9 @@ fn buffered_nat_export_lowers_closed_constants() {
             assert!(ir.contains("[2 x i8] c\"\\00\\01\""));
         }
     }
-    for body in [
-        "^ n { Zero => 5; S k => 5; }",
-        "^ n { Zero => 5; S k => f k; }",
-    ] {
-        let source = if body.contains("f k") {
-            format!("Nat = .std.core.Nat; f = \\ (n : Nat) -> Nat = {body}; f")
-        } else {
-            format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}")
-        };
-        let unit = Compiler::new().check(source.as_bytes()).unwrap();
-        assert!(export.nat_ir(&unit, Target::X86_64).is_err());
-    }
+    let source = "Nat = .std.core.Nat; f = \\ (n : Nat) -> Nat = ^ n { Zero => 5; S k => f k; }; f";
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
 }
 
 #[test]

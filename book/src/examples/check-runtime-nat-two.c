@@ -16,6 +16,8 @@ extern uint32_t runtimeMul(const uint8_t *, size_t, const uint8_t *, size_t,
                            uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstantTwo(const uint8_t *, size_t, const uint8_t *, size_t,
                                    uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeUniformTwo(const uint8_t *, size_t, const uint8_t *, size_t,
+                                  uint8_t *, size_t, size_t *, uint8_t *, size_t);
 
 static size_t encode(uint64_t n, uint8_t *out) {
     size_t length = 0;
@@ -70,6 +72,8 @@ int check_runtime_nat_two(void) {
     CHECK(check(runtimeWeighted, wide, sizeof wide, NULL, 0,
                 expected, 301) == 0);
     CHECK(check(runtimeLeft, &one, 1, wide, sizeof wide, &one, 1) == 0);
+    CHECK(check(runtimeUniformTwo, wide, sizeof wide, &one, 1,
+                wide, sizeof wide) == 0);
     CHECK(check(runtimeMul, wide, sizeof wide, &one, 1,
                 wide, sizeof wide) == 0);
     CHECK(check(runtimeMul, &one, 1, wide, sizeof wide,
@@ -106,6 +110,8 @@ int check_runtime_nat_two(void) {
                              scratch, 0) == 1);
     CHECK(runtimeConstantTwo(NULL, 0, invalid, 2, out, 0, &length,
                              scratch, 0) == 1);
+    CHECK(runtimeUniformTwo(&one, 1, invalid, 2, out, 0, &length,
+                            scratch, 0) == 1);
     CHECK(length == 777 && out[0] == 0xa5);
     CHECK(runtimeConstantTwo(NULL, 0, NULL, 0, out, 0, &length,
                              scratch, 16) == 2);

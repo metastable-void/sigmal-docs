@@ -47,6 +47,8 @@ extern uint32_t runtimeConstant0(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant5(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
+extern uint32_t runtimeUniform(const uint8_t *, size_t, uint8_t *, size_t,
+                               size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant64(const uint8_t *, size_t, uint8_t *, size_t,
                                   size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant300(const uint8_t *, size_t, uint8_t *, size_t,
@@ -82,6 +84,8 @@ int check_runtime_nat(void) {
     CHECK(succeeds(runtimeConstant0, NULL, 0, NULL, 0) == 0);
     uint8_t five[] = {5};
     CHECK(succeeds(runtimeConstant5, NULL, 0, five, 1) == 0);
+    uint8_t seven[] = {7};
+    CHECK(succeeds(runtimeUniform, NULL, 0, seven, 1) == 0);
     CHECK(succeeds(runtimePlus1, NULL, 0, one, 1) == 0);
     CHECK(succeeds(runtimePlus256, NULL, 0, two_fifty_six, 2) == 0);
     CHECK(succeeds(runtimeIdentity, two_fifty_six, 2, two_fifty_six, 2) == 0);
@@ -170,6 +174,7 @@ int check_runtime_nat(void) {
                    wide_plus_max, sizeof wide_plus_max) == 0);
     CHECK(succeeds(runtimeConstant0, input, sizeof input, NULL, 0) == 0);
     CHECK(succeeds(runtimeConstant5, input, sizeof input, five, 1) == 0);
+    CHECK(succeeds(runtimeUniform, input, sizeof input, seven, 1) == 0);
     uint8_t eight_ff[8];
     fill(eight_ff, sizeof eight_ff, 0xff);
     CHECK(succeeds(runtimePlusMax, NULL, 0, eight_ff, sizeof eight_ff) == 0);
@@ -190,6 +195,8 @@ int check_runtime_nat(void) {
     CHECK(length == 777);
     CHECK(runtimeConstant5(invalid, sizeof invalid, output, 1, &length,
                            scratch, 1) == 1);
+    CHECK(runtimeUniform(invalid, sizeof invalid, output, 1, &length,
+                         scratch, 1) == 1);
     CHECK(length == 777 && output[0] == 0xa5);
     CHECK(runtimeConstant5(input, sizeof input, output, 1, &length,
                            scratch, 0) == 2);

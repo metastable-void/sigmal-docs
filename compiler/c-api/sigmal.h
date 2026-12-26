@@ -61,7 +61,8 @@ enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat function. The one-argument
    form accepts a closed constant or affine composition of fixed-stride folds.
    The two-argument form also accepts closed constants, affine compositions
-   and an exact checked product. Set arity to 1 or 2.
+   and an exact checked product. A field-independent uniform match can
+   surround these results. Set arity to 1 or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.
