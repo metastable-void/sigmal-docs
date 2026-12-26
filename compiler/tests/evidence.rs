@@ -156,6 +156,13 @@ fn portable_package_keeps_its_own_nominal_brands_distinct() {
         .unwrap();
     assert_eq!(
         separate
+            .check(b".b.readUser (.b.makeUser 7)")
+            .unwrap()
+            .as_nat(),
+        Some(7)
+    );
+    assert_eq!(
+        separate
             .check(b"x : .a.UserId = &{ value = 7; }; y : .b.UserId = x; y")
             .unwrap_err()
             .kind,

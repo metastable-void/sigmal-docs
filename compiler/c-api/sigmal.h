@@ -136,8 +136,9 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t operation, sigmal_bytes export_name, size_t arity,
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
-/* Replay a closed proof (version 1 or experimental versions 2 through 4) against a
-   Sigmal type supplied as source. Only that type uses the unit table. Follow the
+/* Replay a closed proof (version 1 or experimental versions 2 through 7) against a
+   Sigmal type supplied as source. Version 8 needs a selected owner and is not
+   accepted here. Only that type uses the unit table. Follow the
    borrowing and receiver rules of sigmal_compile. Success has empty output.
    Proof diagnostics name <proof> and span the package. */
 sigmal_status sigmal_replay(sigmal_bytes package, sigmal_bytes expected,

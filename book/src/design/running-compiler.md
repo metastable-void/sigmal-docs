@@ -1176,6 +1176,8 @@ target/release/sigmalc check --portable ids=ids.cbor \
     < book/src/examples/portable-local-brand-client.sigmal
 ```
 
+The C embedding test exports this fixture with `SIGMAL_PROVE`, loads the same bytes under two portable IDs, and checks that a value made under one ID cannot pass to a function expecting the other's nominal type.
+
 #### Reusing a public nominal identity
 
 An explicit symbol value can deliberately give two packages the same nominal identity. This source exports a type with the public `TextSym "Cell"` brand:

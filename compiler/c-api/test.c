@@ -466,6 +466,42 @@ static void test_portable_builtin_id(void) {
     assert(selections == 2 && obs.errors == 2);
 }
 
+static void test_portable_local_brands(void) {
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){portable_local_brands, sizeof portable_local_brands};
+    request.operation = SIGMAL_PROVE;
+    sigmal_artifact *proof = NULL;
+    struct observed obs = {0};
+    sigmal_delivery delivery = {&proof, NULL, report, &obs};
+    assert(sigmal_build_into(&request, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    sigmal_bytes package = {0};
+    package.ptr = sigmal_artifact_view(proof, &package.len);
+    sigmal_evidence entries[] = {
+        {B("left"), package, SIGMAL_EVIDENCE_PORTABLE},
+        {B("right"), package, SIGMAL_EVIDENCE_PORTABLE},
+    };
+
+    request.source = B("x = .left.readUser (.left.makeUser 7); .right.readUser (.right.makeUser x)");
+    request.operation = SIGMAL_NAT_BYTES;
+    sigmal_artifact *answer = NULL;
+    delivery.out = &answer;
+    assert(sigmal_build_with_evidence_into(&request, NULL, entries, 2, delivery) == SIGMAL_OK);
+    size_t length = 0;
+    const uint8_t *value = sigmal_artifact_view(answer, &length);
+    assert(length == 1 && value[0] == 7);
+    sigmal_artifact_release(answer);
+
+    request.source = B(".left.readUser (.right.makeUser 7)");
+    answer = NULL;
+    result mismatch = {0};
+    delivery.diagnostic = receive;
+    delivery.ctx = &mismatch;
+    assert(sigmal_build_with_evidence_into(&request, NULL, entries, 2, delivery) == SIGMAL_REJECTED);
+    assert(!answer && !obs.errors && mismatch.called == 1 && mismatch.status == SIGMAL_REJECTED);
+    assert(mismatch.start == 15 && mismatch.end == 34);
+    sigmal_artifact_release(proof);
+}
+
 static void test_bound_exports(int32_t operation, int32_t target) {
     sigmal_request request = {0};
     request.operation = operation;
@@ -1510,6 +1546,7 @@ int main(void) {
     test_nat_bytes();
     test_nat_export();
     test_portable_builtin_id();
+    test_portable_local_brands();
     test_c_records(SIGMAL_IR);
     test_c_record_call(SIGMAL_IR);
     test_interface();
