@@ -4,6 +4,8 @@
 
 extern uint32_t escape(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t filterSuffix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t tidy(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t mix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 
 uint32_t check_list_output(void) {
     const uint8_t input[] = {0, 17, 0};
@@ -25,6 +27,27 @@ uint32_t check_list_output(void) {
         length != 2 || output[0] != 17 || output[1] != 9) return 8;
     if (filterSuffix(0, 0, output, 1, &length) != 0 ||
         length != 1 || output[0] != 9) return 9;
+    const uint8_t lines[] = {'a', 10, 10, 10, 'b'};
+    if (tidy(lines, 5, output, 4, &length) != 0 || length != 4 ||
+        output[0] != 'a' || output[1] != 10 ||
+        output[2] != 'b' || output[3] != 10) return 10;
+    output[0] = 99;
+    length = 101;
+    if (tidy(lines, 1, output, 1, &length) != 3 ||
+        length != 2 || output[0] != 99) return 11;
+    if (tidy(lines, 2, output, 2, &length) != 0 ||
+        length != 2 || output[0] != 'a' || output[1] != 10) return 12;
+    if (tidy(0, 0, 0, 0, &length) != 0 || length != 0) return 13;
+    const uint8_t mixed[] = {5, 2, 7};
+    output[0] = 99;
+    length = 101;
+    if (mix(mixed, 3, output, 3, &length) != 3 ||
+        length != 4 || output[0] != 99) return 14;
+    if (mix(mixed, 3, output, 4, &length) != 0 || length != 4 ||
+        output[0] != 1 || output[1] != 5 ||
+        output[2] != 2 || output[3] != 7) return 15;
+    if (mix(0, 0, output, 1, &length) != 0 ||
+        length != 1 || output[0] != 1) return 16;
     return 0;
 }
 

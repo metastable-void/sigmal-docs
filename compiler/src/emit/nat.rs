@@ -707,7 +707,6 @@ complete:
     )
 }
 
-// shortcut: composed Nat operations need a checked runtime expression plan, when more than one result must be staged.
 fn nat2_subtraction_middle(size: &str, swapped: bool) -> String {
     let (left, right) = if swapped { ("b", "a") } else { ("a", "b") };
     format!(

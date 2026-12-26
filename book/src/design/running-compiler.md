@@ -5012,6 +5012,8 @@ The `list` export mode accepts one checked `List U8 -> List U8` function and emi
 
 The first exporter recognizes one recursive match on the whole input. The `Nil` arm builds a fixed finite list. The `Cons` arm may choose branches using only the current byte, emit zero or more bytes computed from that byte, then use the recursive result exactly once at the end. It cannot use the tail separately, inspect the recursive result, duplicate it or reorder input. This is a lowering limit, not a change to the meaning of `List`.
 
+The same export can carry one `U32` state. Its closed seed is computed before reading the input. Each `Cons` arm supplies the next state to its recursive hypothesis; emitted bytes and branch conditions may use the current byte and state. The `Nil` arm may use the final state. The [newline example](../examples/list-byte-tidy.sigmal) suppresses repeated and leading newlines and appends a final newline when needed. The native and Wasm caller checks `a\n\n\nb` becoming `a\nb\n`, a short output, and empty input. A [second example](../examples/list-byte-state-fold.sigmal) computes the next state and last byte with a checked Nat fold, testing control flow opened inside those scalar expressions. Both count and write passes compute the state, so expensive state steps run twice.
+
 ```sh
 target/release/sigmalc x86_64-object escape list < book/src/examples/list-byte-escape.sigmal > escape.o
 target/release/sigmalc wasm32-object escape list < book/src/examples/list-byte-escape.sigmal > escape-wasm.o

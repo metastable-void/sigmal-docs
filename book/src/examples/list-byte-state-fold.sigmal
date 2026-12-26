@@ -1,0 +1,17 @@
+Nat = .std.core.Nat;
+&{ List; } = .std.core;
+&{ U8; U32; wrapAdd; lowByte; widen; } = .machine;
+nat = .std.low.convert.u32.nat;
+
+count = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (count k) 1;
+};
+
+mix = \ (xs : List U8) (state : U32) -> List U8 = ^ xs {
+    Nil => List.Cons U8 (lowByte (count (nat state))) (List.Nil U8);
+    Cons byte tail => List.Cons U8 (lowByte state)
+        (mix tail (count (nat (widen byte))));
+};
+
+\ (xs : List U8) -> List U8 = mix xs 1

@@ -1,0 +1,18 @@
+&{ List; } = .std.core;
+&{ U8; U32; eqWord; widen; } = .machine;
+
+tidy = \ (xs : List U8) (last : U32) -> List U8 = ^ xs {
+    Nil => ^ eqWord last 10 {
+        True => List.Nil U8;
+        False => List.Cons U8 10 (List.Nil U8);
+    };
+    Cons byte tail => ^ eqWord (widen byte) 10 {
+        True => ^ eqWord last 10 {
+            True => tidy tail 10;
+            False => List.Cons U8 10 (tidy tail 10);
+        };
+        False => List.Cons U8 byte (tidy tail (widen byte));
+    };
+};
+
+\ (xs : List U8) -> List U8 = tidy xs 10

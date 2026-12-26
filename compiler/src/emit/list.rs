@@ -4,9 +4,16 @@ use super::*;
 use alloc::boxed::Box;
 
 enum Plan {
-    Done,
+    Done(Option<Id>),
     Emit(Vec<Id>, Box<Self>),
     If(Id, Box<Self>, Box<Self>),
+}
+
+#[derive(Clone, Copy)]
+struct Scope {
+    byte: Option<Id>,
+    state: Option<Id>,
+    ih: Option<Id>,
 }
 
 fn leading(emits: Vec<Id>, rest: Plan) -> Plan {
@@ -21,8 +28,10 @@ fn unsupported() -> Diagnostic {
     Diagnostic::unsupported("a List U8 output needs one forward recursive constructor tree")
 }
 
-fn uses_only(k: &mut Kernel, term: Id, byte: Option<Id>) -> Result<bool> {
-    Ok(k.free_variables(term)?.iter().all(|var| Some(*var) == byte))
+fn uses_only(k: &mut Kernel, term: Id, scope: Scope) -> Result<bool> {
+    Ok(k.free_variables(term)?
+        .iter()
+        .all(|var| Some(*var) == scope.byte || Some(*var) == scope.state))
 }
 
 fn plan(
@@ -30,8 +39,7 @@ fn plan(
     mut value: Id,
     family: Id,
     expected: &[Id],
-    byte: Option<Id>,
-    ih: Option<Id>,
+    scope: Scope,
     depth: usize,
 ) -> Result<Plan> {
     // shortcut: nested choice plans stop at 64; use an explicit stack if deeper trees are needed.
@@ -43,8 +51,17 @@ fn plan(
     let mut emits = Vec::new();
     loop {
         k.step(0)?;
-        if Some(value) == ih {
-            return Ok(leading(emits, Plan::Done));
+        if Some(value) == scope.ih && scope.state.is_none() {
+            return Ok(leading(emits, Plan::Done(None)));
+        }
+        if let Node::App(f, next) = *k.get(value)
+            && Some(f) == scope.ih
+            && scope.state.is_some()
+        {
+            if !uses_only(k, next, scope)? {
+                return Err(unsupported());
+            }
+            return Ok(leading(emits, Plan::Done(Some(next))));
         }
         let (head, args) = k.spine(value)?;
         if let Node::Constructor(owner, index) = *k.get(head)
@@ -64,11 +81,11 @@ fn plan(
                     return Err(unsupported());
                 }
             }
-            if index == nil && ih.is_none() && args.len() == parameters {
-                return Ok(leading(emits, Plan::Done));
+            if index == nil && scope.ih.is_none() && args.len() == parameters {
+                return Ok(leading(emits, Plan::Done(None)));
             }
             if index == cons && args.len() == parameters + 2 {
-                if !uses_only(k, args[parameters], byte)? {
+                if !uses_only(k, args[parameters], scope)? {
                     return Err(unsupported());
                 }
                 emits.push(args[parameters]);
@@ -78,7 +95,7 @@ fn plan(
         }
         if matches!(k.get(value), Node::Cases { elim, .. } if elim.family == BOOL) {
             let choice = Choice::find(k, value)?;
-            if !uses_only(k, choice.subject, byte)? {
+            if !uses_only(k, choice.subject, scope)? {
                 return Err(unsupported());
             }
             let yes = choice.reduce(k, value, true)?;
@@ -86,13 +103,13 @@ fn plan(
             if yes == no {
                 return Ok(leading(
                     emits,
-                    plan(k, yes, family, expected, byte, ih, depth + 1)?,
+                    plan(k, yes, family, expected, scope, depth + 1)?,
                 ));
             }
             let branch = Plan::If(
                 choice.subject,
-                Box::new(plan(k, yes, family, expected, byte, ih, depth + 1)?),
-                Box::new(plan(k, no, family, expected, byte, ih, depth + 1)?),
+                Box::new(plan(k, yes, family, expected, scope, depth + 1)?),
+                Box::new(plan(k, no, family, expected, scope, depth + 1)?),
             );
             return Ok(leading(emits, branch));
         }
@@ -108,11 +125,15 @@ impl Body<'_> {
         index: String,
         write: bool,
         size: &str,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<String>)> {
         k.step(0)?;
         self.charge_output(k)?;
         match plan {
-            Plan::Done => Ok(index),
+            Plan::Done(next) => Ok((
+                index,
+                next.map(|value| self.scalar_bits_with_folds(k, value, U32, 0))
+                    .transpose()?,
+            )),
             Plan::Emit(values, rest) => {
                 let mut index = index;
                 for value in values {
@@ -161,11 +182,11 @@ impl Body<'_> {
                 )
                 .unwrap();
                 self.label(format!("list_yes{n}"));
-                let yes_index = self.list_cells(k, yes, index.clone(), write, size)?;
+                let (yes_index, yes_state) = self.list_cells(k, yes, index.clone(), write, size)?;
                 let yes_exit = self.block.clone();
                 writeln!(self.ir, "  br label %list_join{n}").unwrap();
                 self.label(format!("list_no{n}"));
-                let no_index = self.list_cells(k, no, index, write, size)?;
+                let (no_index, no_state) = self.list_cells(k, no, index, write, size)?;
                 let no_exit = self.block.clone();
                 writeln!(self.ir, "  br label %list_join{n}").unwrap();
                 self.label(format!("list_join{n}"));
@@ -175,7 +196,20 @@ impl Body<'_> {
                     "  {result} = phi {size} [ {yes_index}, %{yes_exit} ], [ {no_index}, %{no_exit} ]"
                 )
                 .unwrap();
-                Ok(result)
+                let state = match (yes_state, no_state) {
+                    (Some(yes), Some(no)) => {
+                        let merged = format!("%list_state{n}");
+                        writeln!(
+                            self.ir,
+                            "  {merged} = phi i32 [ {yes}, %{yes_exit} ], [ {no}, %{no_exit} ]"
+                        )
+                        .unwrap();
+                        Some(merged)
+                    }
+                    (None, None) => None,
+                    _ => return Err(unsupported()),
+                };
+                Ok((result, state))
             }
         }
     }
@@ -187,15 +221,28 @@ impl Body<'_> {
         suffix: &Plan,
         byte: Id,
         write: bool,
-        size: &str,
+        state: Option<(Id, &str)>,
     ) -> Result<String> {
+        let size = count_type(self.target);
         let tag = if write { "write" } else { "count" };
         let from = self.block.clone();
         writeln!(self.ir, "  br label %{tag}_test").unwrap();
         self.label(format!("{tag}_test"));
         writeln!(
             self.ir,
-            "  %{tag}_i = phi {size} [ 0, %{from} ], [ %{tag}_next, %{tag}_latch ]\n  %{tag}_j = phi {size} [ 0, %{from} ], [ %{tag}_body_j, %{tag}_latch ]\n  %{tag}_more = icmp ult {size} %{tag}_i, %input_len\n  br i1 %{tag}_more, label %{tag}_loop, label %{tag}_suffix"
+            "  %{tag}_i = phi {size} [ 0, %{from} ], [ %{tag}_next, %{tag}_latch ]\n  %{tag}_j = phi {size} [ 0, %{from} ], [ %{tag}_body_j, %{tag}_latch ]"
+        )
+        .unwrap();
+        if let Some((_, seed)) = state {
+            writeln!(
+                self.ir,
+                "  %{tag}_state = phi i32 [ {seed}, %{from} ], [ %{tag}_body_state, %{tag}_latch ]"
+            )
+            .unwrap();
+        }
+        writeln!(
+            self.ir,
+            "  %{tag}_more = icmp ult {size} %{tag}_i, %input_len\n  br i1 %{tag}_more, label %{tag}_loop, label %{tag}_suffix"
         )
         .unwrap();
         self.label(format!("{tag}_loop"));
@@ -205,19 +252,45 @@ impl Body<'_> {
         )
         .unwrap();
         self.inputs.insert(byte, (U8, format!("%{tag}_byte")));
+        if let Some((var, _)) = state {
+            self.inputs.insert(var, (U32, format!("%{tag}_state")));
+        }
         let result = self.list_cells(k, step, format!("%{tag}_j"), write, size);
         self.inputs.remove(&byte);
-        let result = result?;
+        if let Some((var, _)) = state {
+            self.inputs.remove(&var);
+        }
+        let (result, next_state) = result?;
         let exit = self.block.clone();
         writeln!(self.ir, "  br label %{tag}_latch").unwrap();
         self.label(format!("{tag}_latch"));
         writeln!(
             self.ir,
-            "  %{tag}_body_j = phi {size} [ {result}, %{exit} ]\n  %{tag}_next = add {size} %{tag}_i, 1\n  br label %{tag}_test"
+            "  %{tag}_body_j = phi {size} [ {result}, %{exit} ]"
+        )
+        .unwrap();
+        if state.is_some() {
+            let next_state = next_state.ok_or_else(unsupported)?;
+            writeln!(
+                self.ir,
+                "  %{tag}_body_state = phi i32 [ {next_state}, %{exit} ]"
+            )
+            .unwrap();
+        }
+        writeln!(
+            self.ir,
+            "  %{tag}_next = add {size} %{tag}_i, 1\n  br label %{tag}_test"
         )
         .unwrap();
         self.label(format!("{tag}_suffix"));
-        self.list_cells(k, suffix, format!("%{tag}_j"), write, size)
+        if let Some((var, _)) = state {
+            self.inputs.insert(var, (U32, format!("%{tag}_state")));
+        }
+        let result = self.list_cells(k, suffix, format!("%{tag}_j"), write, size);
+        if let Some((var, _)) = state {
+            self.inputs.remove(&var);
+        }
+        result.map(|(index, _)| index)
     }
 }
 
@@ -247,7 +320,16 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
     }
     let input = k.put(Node::Var)?;
     let value = k.apply(unit.result.value, input, 0)?;
-    let Node::Cases { subject, elim } = k.get(value).clone() else {
+    let (match_value, seed) = match *k.get(value) {
+        Node::Cases { .. } => (value, None),
+        Node::App(fold, seed) if matches!(k.get(fold), Node::Cases { .. }) => (fold, Some(seed)),
+        _ => {
+            return Err(Diagnostic::unsupported(
+                "byte-list export needs a recursive match",
+            ));
+        }
+    };
+    let Node::Cases { subject, elim } = k.get(match_value).clone() else {
         return Err(Diagnostic::unsupported(
             "byte-list export needs a recursive match",
         ));
@@ -262,11 +344,29 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             "byte-list match needs a result motive",
         ));
     };
-    if !k.equal(motive, list_u8, 0)? {
-        return Err(Diagnostic::unsupported(
-            "byte-list match must return List U8",
-        ));
-    }
+    let state = if let Some(seed) = seed {
+        let Node::Pi {
+            domain: U32,
+            result,
+            ..
+        } = *k.get(motive)
+        else {
+            return Err(Diagnostic::unsupported(
+                "byte-list state must have type U32",
+            ));
+        };
+        if !k.equal(result, list_u8, 0)? || !k.free_variables(seed)?.is_empty() {
+            return Err(unsupported());
+        }
+        Some((k.put(Node::Var)?, seed))
+    } else {
+        if !k.equal(motive, list_u8, 0)? {
+            return Err(Diagnostic::unsupported(
+                "byte-list match must return List U8",
+            ));
+        }
+        None
+    };
     let (head, parameters) = k.spine(elim.family)?;
     let family = k.family(head)?;
     let nil = elim.arms[family.index(&"Nil".into())?];
@@ -274,16 +374,53 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
     let byte = k.put(Node::Var)?;
     let tail = k.put(Node::Var)?;
     let ih = k.put(Node::Var)?;
-    let nil_value = k.force_arm(nil, 0)?;
-    let suffix = plan(&mut k, nil_value, head, &parameters, None, None, 0)?;
-    let step = k.specialize(cons, &[byte, tail, ih], 0)?;
-    let step = plan(&mut k, step, head, &parameters, Some(byte), Some(ih), 0)?;
+    let nil_value = if let Some((state_var, _)) = state {
+        k.apply(nil, state_var, 0)?
+    } else {
+        k.force_arm(nil, 0)?
+    };
+    let suffix = plan(
+        &mut k,
+        nil_value,
+        head,
+        &parameters,
+        Scope {
+            byte: None,
+            state: state.map(|(var, _)| var),
+            ih: None,
+        },
+        0,
+    )?;
+    let step = if let Some((state_var, _)) = state {
+        k.specialize(cons, &[byte, tail, ih, state_var], 0)?
+    } else {
+        k.specialize(cons, &[byte, tail, ih], 0)?
+    };
+    let step = plan(
+        &mut k,
+        step,
+        head,
+        &parameters,
+        Scope {
+            byte: Some(byte),
+            state: state.map(|(var, _)| var),
+            ih: Some(ih),
+        },
+        0,
+    )?;
     let size = count_type(target);
     let mut ir = format!(
         "define i32 @{name}(ptr %input, {size} %input_len, ptr %output, {size} %output_cap, ptr %output_len) #0 {{\n"
     );
     let mut body = Body::new(&mut ir, BTreeMap::new(), target);
-    let need = body.list_pass(&mut k, &step, &suffix, byte, false, size)?;
+    let seed = state
+        .map(|(var, seed)| {
+            body.scalar_bits_with_folds(&mut k, seed, U32, 0)
+                .map(|value| (var, value))
+        })
+        .transpose()?;
+    let binding = seed.as_ref().map(|(var, value)| (*var, value.as_str()));
+    let need = body.list_pass(&mut k, &step, &suffix, byte, false, binding)?;
     writeln!(
         body.ir,
         "  %short = icmp ugt {size} {need}, %output_cap\n  br i1 %short, label %short_output, label %ready"
@@ -296,7 +433,7 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
     )
     .unwrap();
     body.label("ready".into());
-    let written = body.list_pass(&mut k, &step, &suffix, byte, true, size)?;
+    let written = body.list_pass(&mut k, &step, &suffix, byte, true, binding)?;
     writeln!(
         body.ir,
         "  %same = icmp eq {size} {written}, {need}\n  br i1 %same, label %success, label %changed"

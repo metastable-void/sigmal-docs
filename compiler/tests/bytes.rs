@@ -64,6 +64,8 @@ const LIST_FOLD: &str = include_str!("../../book/src/examples/list-byte-fold.sig
 const LIST_WORDS: &str = include_str!("../../book/src/examples/list-byte-fold-words.sigmal");
 const LIST_RECORD: &str = include_str!("../../book/src/examples/list-byte-record-fold.sigmal");
 const LIST_ESCAPE: &str = include_str!("../../book/src/examples/list-byte-escape.sigmal");
+const LIST_TIDY: &str = include_str!("../../book/src/examples/list-byte-tidy.sigmal");
+const LIST_STATE_FOLD: &str = include_str!("../../book/src/examples/list-byte-state-fold.sigmal");
 
 #[test]
 fn a_pure_byte_list_producer_has_a_buffered_export() {
@@ -91,6 +93,51 @@ fn a_pure_byte_list_producer_has_a_buffered_export() {
                 .kind,
             ErrorKind::Unsupported
         );
+    }
+}
+
+#[test]
+fn a_byte_list_producer_can_thread_one_u32_state() {
+    let unit = Compiler::new().check(LIST_TIDY.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.list_ir("tidy", target).unwrap();
+        assert!(ir.contains("%count_state = phi i32"));
+        assert!(ir.contains("%write_state = phi i32"));
+    }
+    for source in [
+        r"&{ List; } = .std.core; &{ U8; U32; widen; } = .machine;
+           bad = \ (xs : List U8) (last : U32) -> List U8 = ^ xs {
+               Nil => List.Nil U8;
+               Cons byte tail => List.Cons U8 byte
+                   (bad tail (widen (^ tail { Nil => 0; Cons next rest => next; })));
+           };
+           \ (xs : List U8) -> List U8 = bad xs 0",
+        r"&{ List; } = .std.core; &{ U8; } = .machine;
+           reverse = \ (xs : List U8) (acc : List U8) -> List U8 = ^ xs {
+               Nil => acc;
+               Cons byte tail => reverse tail (List.Cons U8 byte acc);
+           };
+           \ (xs : List U8) -> List U8 = reverse xs (List.Nil U8)",
+    ] {
+        let checked = Compiler::new().check(source.as_bytes()).unwrap();
+        assert_eq!(
+            checked
+                .list_ir("rejected", Target::X86_64)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+}
+
+#[test]
+fn a_state_step_and_suffix_can_run_checked_nat_folds() {
+    let unit = Compiler::new().check(LIST_STATE_FOLD.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.list_ir("mix", target).unwrap();
+        assert!(ir.contains("%count_body_state = phi i32"));
+        assert!(ir.contains("%write_body_state = phi i32"));
+        assert!(ir.contains("nat_test"));
     }
 }
 
