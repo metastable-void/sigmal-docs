@@ -338,6 +338,9 @@ impl<'a> Checker<'a> {
                 ))
                 .and_then(|source| self.term(&source, &mut env, None, 0))
                 .map_err(numeral::profile_error)?;
+                let u64_conversions = self.field(convert, &"u64".into())?;
+                let from_word = self.field(u64_conversions, &"nat".into())?;
+                self.kernel.word_nat_u64 = Some(from_word.value);
                 env.names.insert("convert".into(), convert);
                 let low = parser::parse(include_str!(
                     "../../book/src/examples/fixed-arithmetic.sigmal"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Checked, Compiler, ErrorKind};
+use sigmal::{Checked, Compiler, ErrorKind, Export, Operation, Scalar};
 
 fn check(source: &str) -> Checked {
     Compiler::new()
@@ -13,6 +13,153 @@ fn error(source: &str, kind: ErrorKind) {
 }
 
 const NAT: &str = "&{ Nat; Bool; } = .std.core.prelude;";
+
+#[test]
+fn a_word_backed_natural_recursor_uses_a_finite_loop() {
+    let ir = check(include_str!(
+        "../../book/src/examples/word-nat-power.sigmal"
+    ))
+    .llvm_ir("wordPower", 2)
+    .unwrap();
+    assert!(ir.contains("icmp ult i64"));
+    assert!(ir.contains("phi i64"));
+    assert!(ir.contains("mul i32 %arg0"));
+
+    let direct = r"Nat = .std.core.Nat;
+        &{ U64; U32; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1;
+            S k => wrapMul 257 (power k);
+        };
+        \ (w : U64) -> U32 = power (.std.low.convert.u64.nat w)";
+    let ir = Export::new("powerWord64", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&check(direct))
+        .unwrap();
+    assert!(ir.contains("icmp ult i64 %nat_i0, %arg0"));
+    assert!(ir.contains("add i64 %nat_i0, 1"));
+
+    let ir = Export::new("constantWord64", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&check(include_str!(
+            "../../book/src/examples/word-nat-constant.sigmal"
+        )))
+        .unwrap();
+    assert!(ir.contains("icmp ne i64 %arg0, 0"));
+    assert!(!ir.contains("nat_test"));
+
+    let plain = r"&{ U32; U64; } = .machine;
+        \ (n : U64) -> U32 = ^ (.std.low.convert.u64.nat n) {
+            Zero => 1;
+            S _ => 2;
+        }";
+    let ir = Export::new("plainWord64", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&check(plain))
+        .unwrap();
+    assert!(ir.contains("icmp ne i64 %arg0, 0"));
+    assert!(!ir.contains("nat_test"));
+
+    let identity = r"Nat = .std.core.Nat;
+        &{ U32; U64; } = .machine;
+        keep = \ (x : U32) (n : Nat) -> U32 = ^ n {
+            Zero => x;
+            S k => keep x k;
+        };
+        \ (x : U32) (n : U64) -> U32 =
+            keep x (.std.low.convert.u64.nat n)";
+    let ir = Export::new("identityWord64", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U64], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&check(identity))
+        .unwrap();
+    assert!(ir.contains("ret i32 %arg0"));
+    assert!(!ir.contains("nat_test"));
+
+    let branched = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapMul; } = .machine;
+        power = \ (base : U32) (n : Nat) -> U32 = ^ n {
+            Zero => 1;
+            S k => wrapMul base (power base k);
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (io : &{ read : (U32 -> R) -> R; }) (n : U32) -> R =
+            io.read (\ (x : U32) -> R = ^ eqWord x 0 {
+                True => done (power 3 (.std.low.convert.u32.nat n));
+                False => done (power x (.std.low.convert.u32.nat x));
+            })";
+    let ir = Export::new("twoWordLoops", 1)
+        .with_operations(&[("read", Operation::CallbackU32(0))])
+        .unwrap()
+        .llvm_ir(&check(branched))
+        .unwrap();
+    assert!(ir.contains("phi i64 [ 0, %b1 ]"));
+    assert!(ir.contains("phi i64 [ 0, %b0 ]"));
+
+    let branch = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapMul; } = .machine;
+        factor = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1;
+            S k => wrapMul 257 (factor k);
+        };
+        \ (n : U32) -> U32 = factor (^ eqWord n 0 {
+            True => .std.low.convert.u32.nat 2;
+            False => .std.low.convert.u32.nat 3;
+        })";
+    let ir = check(branch).llvm_ir("branchWordNat", 1).unwrap();
+    assert!(ir.contains("select i1"));
+    assert!(!ir.contains("nat_test"));
+
+    let fake = r"Nat = .std.core.Nat;
+        &{ U64; eqWord64; U32; wrapMul; } = .machine;
+        fake = \ (w : U64) -> Nat = ^ eqWord64 w 0 {
+            True => 0;
+            False => 1;
+        };
+        factor = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1;
+            S k => wrapMul 257 (factor k);
+        };
+        \ (w : U64) -> U32 = factor (fake w)";
+    let ir = Export::new("fakeWordNat", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&check(fake))
+        .unwrap();
+    assert!(ir.contains("select i1"));
+    assert!(!ir.contains("nat_test"));
+
+    let predecessor = r"Nat = .std.core.Nat;
+        &{ U32; wrapAdd; } = .machine;
+        inspect = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0;
+            S k => ^ k { Zero => 1; S _ => wrapAdd (inspect k) 1; };
+        };
+        \ (n : U32) -> U32 = inspect (.std.low.convert.u32.nat n)";
+    assert_eq!(
+        check(predecessor)
+            .llvm_ir("inspectWord", 1)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Limit
+    );
+
+    let package = check(include_str!(
+        "../../book/src/examples/word-nat-power.sigmal"
+    ))
+    .into_proof_package()
+    .unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U32 -> .machine.U32 -> .machine.U32")
+        .unwrap();
+    assert_eq!(
+        replayed.llvm_ir("replayedWordPower", 2).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
 
 #[test]
 fn standard_constructors_and_literals_are_interchangeable() {

@@ -4,7 +4,7 @@ use crate::{
     Checked, Diagnostic, Result, Scalar, Target,
     kernel::{
         BOOL, BYTES, FLOAT32, FLOAT64, FOLD_BYTES, Field, I8, I16, I32, I64, Id, Item, Kernel,
-        MEMORY, Node, Op, U8, U16, U32, U64, WordOp, bool_index,
+        MEMORY, NAT, Node, Op, U8, U16, U32, U64, WordOp, bool_index,
     },
 };
 use alloc::{
@@ -539,6 +539,28 @@ impl Choice {
     }
 }
 
+// Find the word tested by the checked fromWord conversion. Equality with
+// that conversion, below, decides whether this candidate is its input.
+// shortcut: inspect 16 wrappers, extend the walk if deeper checked conversions need this lowering.
+fn word_nat_candidate(k: &Kernel, mut id: Id) -> Option<Id> {
+    for _ in 0..16 {
+        id = match k.get(id) {
+            Node::Projection(base, _) => *base,
+            Node::Cases { subject, .. } => *subject,
+            Node::Binary(
+                WordOp {
+                    kind: Op::Eq,
+                    input: U64,
+                },
+                word,
+                zero,
+            ) if matches!(k.get(*zero), Node::Word(U64, 0)) => return Some(*word),
+            _ => return None,
+        };
+    }
+    None
+}
+
 fn instruction(op: WordOp) -> &'static str {
     match op.kind {
         Op::Add => "add",
@@ -797,6 +819,88 @@ loop{tag}:
         .unwrap();
         self.label(format!("done{tag}"));
         Ok(result)
+    }
+
+    fn nat_fold(&mut self, k: &mut Kernel, result: Id) -> Result<Option<String>> {
+        let Node::Cases { subject, elim } = k.get(result).clone() else {
+            return Ok(None);
+        };
+        if elim.family != NAT {
+            return Ok(None);
+        }
+        let Some(word) = word_nat_candidate(k, subject) else {
+            return Ok(None);
+        };
+        let Some(from_word) = k.word_nat_u64 else {
+            return Ok(None);
+        };
+        let expected = k.apply(from_word, word, 0)?;
+        if !k.equal(subject, expected, 0)? {
+            return Ok(None);
+        }
+        if !matches!(k.get(elim.motive), Node::Lam { body: U32, .. }) {
+            return Ok(None);
+        }
+        let family = k.family(NAT)?;
+        let zero = elim.arms[family.index(&"Zero".into())?];
+        let step = elim.arms[family.index(&"S".into())?];
+        let pred = k.put(Node::Var)?;
+        let acc = k.put(Node::Var)?;
+        let next = if elim.recursive {
+            k.specialize(step, &[pred, acc], 0)?
+        } else {
+            k.specialize(step, &[pred], 0)?
+        };
+        if k.mentions(next, pred)? {
+            return Ok(None);
+        }
+        if next == acc {
+            return self.scalar(k, zero, U32).map(Some);
+        }
+        let count = self.scalar(k, word, U64)?;
+        let seed = self.scalar(k, zero, U32)?;
+        let n = self.calls;
+        self.calls += 1;
+        let answer = format!("%nat_acc{n}");
+        if !elim.recursive || !k.mentions(next, acc)? {
+            let from = self.block.clone();
+            writeln!(
+                self.ir,
+                "  %nat_nonzero{n} = icmp ne i64 {count}, 0\n  br i1 %nat_nonzero{n}, label %nat_step{n}, label %nat_done{n}"
+            )
+            .unwrap();
+            self.label(format!("nat_step{n}"));
+            let stepped = self.scalar(k, next, U32)?;
+            writeln!(self.ir, "  br label %nat_done{n}").unwrap();
+            self.label(format!("nat_done{n}"));
+            writeln!(
+                self.ir,
+                "  {answer} = phi i32 [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]"
+            )
+            .unwrap();
+            return Ok(Some(answer));
+        }
+        self.inputs.insert(acc, (U32, answer.clone()));
+        let mut step_body = String::new();
+        let stepped = emit_value(k, next, U32, &self.inputs, &mut self.next, &mut step_body)?;
+        self.inputs.remove(&acc);
+        let from = self.block.clone();
+        writeln!(self.ir, "  br label %nat_test{n}").unwrap();
+        self.label(format!("nat_test{n}"));
+        writeln!(
+            self.ir,
+            "  %nat_i{n} = phi i64 [ 0, %{from} ], [ %nat_next{n}, %nat_step{n} ]\n  {answer} = phi i32 [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]\n  %nat_more{n} = icmp ult i64 %nat_i{n}, {count}\n  br i1 %nat_more{n}, label %nat_step{n}, label %nat_done{n}"
+        )
+        .unwrap();
+        self.label(format!("nat_step{n}"));
+        self.ir.push_str(&step_body);
+        writeln!(
+            self.ir,
+            "  %nat_next{n} = add i64 %nat_i{n}, 1\n  br label %nat_test{n}"
+        )
+        .unwrap();
+        self.label(format!("nat_done{n}"));
+        Ok(Some(answer))
     }
 }
 

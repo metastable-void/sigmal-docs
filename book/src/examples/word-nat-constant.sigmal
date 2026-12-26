@@ -1,0 +1,10 @@
+Nat = .std.core.Nat;
+Bool = .std.core.Bool;
+&{ U32; U64; } = .machine;
+
+constant = \ (stop : Bool) (n : Nat) -> U32 = ^ n {
+    Zero => 1;
+    S k => ^ stop { True => 2; False => constant stop k; };
+};
+
+\ (n : U64) -> U32 = constant Bool.True (.std.low.convert.u64.nat n)

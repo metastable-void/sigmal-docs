@@ -1,0 +1,10 @@
+Nat = .std.core.Nat;
+&{ U32; wrapMul; } = .machine;
+
+power = \ (base : U32) (n : Nat) -> U32 = ^ n {
+    Zero => 1;
+    S k => wrapMul base (power base k);
+};
+
+\ (base : U32) (n : U32) -> U32 =
+    power base (.std.low.convert.u32.nat n)

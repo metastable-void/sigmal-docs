@@ -4212,7 +4212,7 @@ The export takes a readable base pointer, then `limit` and `index` as `U32` valu
 
 The native caller checks empty, terminated and unterminated ranges against a protected page, both before and after LLVM optimization. The Wasm test places `FF` and then zero in the final two bytes of linear memory, calls with a much larger limit, and verifies that execution returns at index one instead of trying to read past memory. The QEMU compiler guest emits both scan modules; the host compares them with direct builds and runs the same boundary checks. Both use the same checked source and a loop with two state `phi` values. The [pure handler](../examples/bounded-zero-scan-proof.sigmal) checks four closed runs with finite fuel, recording both the result and the number of loads. Zero fuel returns the bound without loading, one step loads a nonzero byte, and two steps reach zero after two loads. Changing that load count makes the proof fail. These runs do not establish a theorem for every byte sequence.
 
-`Repeat` itself promises no progress: replacing `again limit (wrapAdd index 1)` with `again limit index` could loop forever. The scanner advances on every nonzero byte, and its `U32` index cannot wrap while it is below `limit`. This loop belongs to the explicit execution handler. Lowering a pure recursor on a runtime `Nat` remains separate work.
+`Repeat` itself promises no progress: replacing `again limit (wrapAdd index 1)` with `again limit index` could loop forever. The scanner advances on every nonzero byte, and its `U32` index cannot wrap while it is below `limit`. This loop belongs to the explicit execution handler. A [word-bounded pure recursor](#recursing-over-a-word-converted-to-nat) has a separate finite lowering.
 
 ### Incrementing a number in caller storage
 
@@ -4487,6 +4487,20 @@ target/release/sigmalc check --unit add=book/src/examples/narrow-add.sigmal \
 The [Sigmal definitions](../examples/integer-conversions.sigmal) cover every pair of `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `u64`, `i64`, `nat` and `int`. These names under `.std.low.convert` are provisional. A conversion from `S` to `D` has type `S -> D` when the [entire source range fits](core/numbers.md#integer-conversions). Otherwise it has type `S -> Result D RangeError`, even for a literal that fits. The constructors `Below` and `Above` belong to `.std.low.convert.RangeError` here. The identically named constructors of `.std.low.Overflow` have a different type.
 
 The checker evaluates closed conversions involving `Nat` and `Int`. The [boundary proofs](../examples/integer-conversion-proof.sigmal) cover the largest `U64`, its successor and the smallest `I64`. The [addition proofs](../examples/narrow-add-proof.sigmal) check [narrowing before a saturating addition](core/numbers.md#widening-narrowing-and-saturating-in-one-call). Runtime scalar exports still require machine types. The [Rust caller](../examples/check-conversions.rs) compares all 64 machine integer conversions with `TryFrom` on x86-64 and Wasm. It checks every input at 8 and 16 bits and values near the limits at 32 and 64 bits.
+
+### Recursing over a word converted to Nat
+
+A pure `Nat` recursor can consume a runtime machine word in a narrow case. This [power function](../examples/word-nat-power.sigmal) converts its `U32` count to `Nat`, then recursively multiplies a `U32` accumulator. The compiler checks the ordinary recursive definition and emits a finite counted loop. The count comes from the checked `.std.low.convert.u32.nat` conversion; the successor arm uses the recursive answer without inspecting the predecessor.
+
+```sigmal
+{{#include ../examples/word-nat-power.sigmal}}
+```
+
+```sh
+target/release/sigmalc ir wordPower 2 < book/src/examples/word-nat-power.sigmal
+```
+
+The loop starts at zero, compares its `U64` index below the converted word, and increments only after a successful comparison. The generated code therefore performs exactly the input count of multiplications, including when the count is zero. The [C caller](../examples/check-word-nat.c) checks linked native and Wasm results against wrapping multiplication. This is still a total pure computation: a machine word bounds every run, although a large count can take a long time. When the successor arm ignores the recursive answer, the backend checks whether the count is zero and evaluates the arm at most once. The [constant example](../examples/word-nat-constant.sigmal) calls this path with the largest `U64` count on both targets. A step that just returns the prior answer returns the seed directly. The backend also handles a plain match with the same result shape. It currently requires a `U32` result and a successor arm that does not use the predecessor. A step that inspects the predecessor, an arbitrary runtime `Nat`, or a runtime `Nat` result still needs another lowering. A replayed proof package does not yet carry the checked standard-conversion reference this lowering uses; compiling the replayed function can exhaust the checking budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
 
 ## Extracting the low bits of an integer
 

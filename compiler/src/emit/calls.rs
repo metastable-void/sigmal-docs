@@ -932,7 +932,17 @@ impl Body<'_> {
                         if result_type == Scalar::Unit {
                             self.ir.push_str("  ret void\n");
                         } else {
-                            let value = self.abi_value(k, result, result_type)?;
+                            let value = if result_type == Scalar::U32 {
+                                match self.nat_fold(k, result)? {
+                                    Some(value) => {
+                                        self.charge_output(k)?;
+                                        value
+                                    }
+                                    None => self.abi_value(k, result, result_type)?,
+                                }
+                            } else {
+                                self.abi_value(k, result, result_type)?
+                            };
                             writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
                         }
                         break;

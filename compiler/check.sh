@@ -366,6 +366,7 @@ check_word_steps
 check_machine
 check_machine_order
 check_byte_successor
+check_word_nat
 . ./compiler/tests/division.sh
 division_objects
 check_division
