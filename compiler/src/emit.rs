@@ -579,7 +579,12 @@ fn word_nat_candidate(k: &Kernel, mut id: Id) -> Option<Id> {
 }
 
 fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id, Id, Id)>> {
-    let Node::Cases { subject, elim } = k.get(result).clone() else {
+    let (fold, trailing) = match *k.get(result) {
+        Node::Cases { .. } => (result, None),
+        Node::App(fold, arg) if matches!(k.get(fold), Node::Cases { .. }) => (fold, Some(arg)),
+        _ => return Ok(None),
+    };
+    let Node::Cases { subject, elim } = k.get(fold).clone() else {
         return Ok(None);
     };
     if elim.family != NAT {
@@ -588,7 +593,18 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
     let Some(word) = word_nat_candidate(k, subject) else {
         return Ok(None);
     };
-    if !matches!(k.get(elim.motive), Node::Lam { body, .. } if *body == output_ty) {
+    let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
+        return Ok(None);
+    };
+    if let Some(arg) = trailing {
+        let Node::Pi { var, result, .. } = *k.get(motive) else {
+            return Ok(None);
+        };
+        let result = k.replace(result, var, arg, 0)?;
+        if !k.equal(result, output_ty, 0)? {
+            return Ok(None);
+        }
+    } else if motive != output_ty {
         return Ok(None);
     }
     let from_word = crate::check::word_nat_u64(k)?;
@@ -597,11 +613,32 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
         return Ok(None);
     }
     let family = k.family(NAT)?;
-    let zero = elim.arms[family.index(&"Zero".into())?];
+    let mut zero = elim.arms[family.index(&"Zero".into())?];
     let step = elim.arms[family.index(&"S".into())?];
     let pred = k.put(Node::Var)?;
     let acc = k.put(Node::Var)?;
-    let next = if elim.recursive {
+    let next = if let Some(arg) = trailing {
+        zero = k.apply(zero, arg, 0)?;
+        if elim.recursive {
+            let ih = k.put(Node::Var)?;
+            let open = k.specialize(step, &[pred, ih, arg], 0)?;
+            let ignored = k.put(Node::Var)?;
+            let constant = k.put(Node::Lam {
+                var: ignored,
+                body: acc,
+            })?;
+            let next = k.specialize(step, &[pred, constant, arg], 0)?;
+            let applied = k.apply(ih, arg, 0)?;
+            let restored = k.replace(next, acc, applied, 0)?;
+            // DECISION(2026-12-26): Check one trailing argument by conversion before using a scalar accumulator. Why: the step may use its induction hypothesis at another argument. Rejected: distributing application through the match (unsound).
+            if !k.equal(open, restored, 0)? {
+                return Ok(None);
+            }
+            next
+        } else {
+            k.specialize(step, &[pred, arg], 0)?
+        }
+    } else if elim.recursive {
         k.specialize(step, &[pred, acc], 0)?
     } else {
         k.specialize(step, &[pred], 0)?

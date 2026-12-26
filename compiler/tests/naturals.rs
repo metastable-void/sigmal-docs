@@ -15,6 +15,47 @@ fn error(source: &str, kind: ErrorKind) {
 const NAT: &str = "&{ Nat; Bool; } = .std.core.prelude;";
 
 #[test]
+fn a_word_fold_with_a_trailing_argument_keeps_recursive_calls_at_that_argument() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; U64; wrapAdd64; } = .machine;
+        walk = \ (n : Nat) (m : U64) -> U64 = ^ n {
+            Zero => m;
+            S k => wrapAdd64 (walk k m) 1;
+        };
+        \ (n : U32) (m : U64) -> U64 = walk (.std.low.convert.u32.nat n) m";
+    let bound = Export::new("fixedTrailing", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U64], Scalar::U64)
+        .unwrap();
+    let checked = check(source);
+    assert!(
+        bound
+            .llvm_ir(&checked)
+            .unwrap()
+            .contains("%nat_acc0 = phi i64 [ %arg1, %entry ]")
+    );
+    let package = checked.into_proof_package().unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U32 -> .machine.U64 -> .machine.U64")
+        .unwrap();
+    assert!(bound.llvm_ir(&replayed).unwrap().contains("nat_test0:"));
+
+    let nonrecursive = source.replace("S k => wrapAdd64 (walk k m) 1;", "S k => wrapAdd64 m 1;");
+    assert!(
+        bound
+            .llvm_ir(&check(&nonrecursive))
+            .unwrap()
+            .contains("icmp ne i64")
+    );
+    for step in [
+        "S k => walk k (wrapAdd64 m 1);",
+        "S k => wrapAdd64 (walk k m) (walk k (wrapAdd64 m 1));",
+    ] {
+        let changed = source.replace("S k => wrapAdd64 (walk k m) 1;", step);
+        assert!(bound.llvm_ir(&check(&changed)).is_err(), "{step}");
+    }
+}
+
+#[test]
 fn a_scalar_nat_step_can_run_nested_scalar_and_record_folds() {
     let checked = check(include_str!(
         "../../book/src/examples/word-nat-scalar-nested-step.sigmal"

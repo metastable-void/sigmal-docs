@@ -13,10 +13,10 @@ count = \ (n : Nat) -> U64 = ^ n {
     Zero => 0;
     S k => wrapAdd64 (count k) 1;
 };
-outer = \ (m : U32) (n : Nat) -> U64 = ^ n {
+outer = \ (n : Nat) (m : U32) -> U64 = ^ n {
     Zero => 0;
     S k => {
-        old = outer m k;
+        old = outer k m;
         ^ eqWord64 old 0 {
             True => wrapAdd64 (pair (.std.low.convert.u32.nat m)).a
                 (count (.std.low.convert.u32.nat m));
@@ -25,4 +25,4 @@ outer = \ (m : U32) (n : Nat) -> U64 = ^ n {
     };
 };
 
-\ (n : U32) (m : U32) -> U64 = outer m (.std.low.convert.u32.nat n)
+\ (n : U32) (m : U32) -> U64 = outer (.std.low.convert.u32.nat n) m
