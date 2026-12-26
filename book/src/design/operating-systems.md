@@ -120,6 +120,28 @@ ld.lld -static -e _start -o probe entry.o status.o
 
 On x86-64 Linux, invoking `./probe` from a shell gave status 42. Invoking `./probe x` gave 43. The linked ELF image had no interpreter or shared-library dependency. Tracing the second invocation showed only the launch and the exit system call. Omitting `status.o` failed to link at the unresolved function. The [compiler test](running-compiler.md#linking-a-static-executable) checks both exit statuses with the Sigmal implementation. The entry adapter makes no use of the filesystem, environment strings, or a C runtime.
 
+## Counting newline bytes with a Linux handler
+
+The [line counter](../examples/linux-line-count.sigmal) describes one read and one bounded scan. Its `again` field asks the execution handler to run another step. The source itself terminates when checked; the handler can repeat the step for as long as input arrives. The count is the number of newline bytes, so a final line without `\n` does not increase it.
+
+The [Linux x86-64 adapter](../examples/linux-line-count-entry.S) owns a 4 KiB buffer and passes its address as the callback state. It uses raw `read`, `write` and `exit` system calls, with no libc or OS SDK. `readChunk` retries an interrupted read, returns zero at EOF, and maps other errors to `U32_MAX`. Before scanning, the Sigmal step rejects every count above 4096. The adapter grants the scan access to the first `n` initialized bytes and does not change them until the scan ends. The ordinary foreign ABI does not prove this memory grant; the handler supplies it.
+
+The step accumulates a `U64` count. It reserves `U64_MAX` as an error result, so a successful run counts at most `U64_MAX - 1` newlines. A read error or count overflow exits with status 1 and prints no count. A failed `write` system call exits with status 1; default `SIGPIPE` handling can terminate the process first when the reader closes a pipe. A short write can leave a prefix on stdout. The adapter retries interrupted and short writes.
+
+After [building the compiler with LLVM](running-compiler.md#building-the-embedded-backends), run this example on x86-64 Linux:
+
+```sh
+cc -c book/src/examples/linux-line-count-entry.S -o line-entry.o
+target/release/sigmalc x86_64-exe countLines 'U64->U64' \
+    --callback 'readChunk=->U32' --fold-u8 scan --repeat again \
+    --object entry=line-entry.o \
+    < book/src/examples/linux-line-count.sigmal > count-lines
+chmod +x count-lines
+printf 'a\nb\n' | ./count-lines
+```
+
+The command prints `2`. An empty input prints `0`. The [compiler gate](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/executable.sh) also checks a newline after 5,000 bytes, a multi-digit result across several reads, a failed read or write, an oversized callback reply, and overflow. It verifies that the executable has no dynamic dependency or executable stack. Omitting `--repeat again` fails the explicit operation-record check.
+
 ## An x86-64 Windows console executable
 
 A Windows build can select a console subsystem and supply its own process entry point. In this example the loader resolves imports from two DLLs before the entry adapter runs. The adapter calls `probe.dll!read_pid` and `KERNEL32.dll!GetCurrentProcessId`. Both calls return a 32-bit process ID. A pure comparison selects 42 if they agree in all 32 bits and 37 otherwise. The adapter passes that status to `ExitProcess`. In Sigmal the Windows handler performs the calls and exits. Comparing the two words requires no OS capability. [Windows load-time linking](https://learn.microsoft.com/en-us/windows/win32/dlls/load-time-dynamic-linking) · [GetCurrentProcessId](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getcurrentprocessid) · [ExitProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-exitprocess)

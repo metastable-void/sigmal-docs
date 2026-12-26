@@ -127,3 +127,50 @@ status=0
 timeout 10 "$work/process" extra || status=$?
 test "$status" -eq 43
 echo 'The Sigmal process saw argc 1 and 2 and returned 42 and 43.'
+
+# The host handler fills its buffer with raw Linux read; Sigmal counts and repeats.
+line_source=$examples/linux-line-count.sigmal
+"$cc" -c "$examples/linux-line-count-entry.S" -o "$work/line-entry.o"
+line_ops='U64->U64'
+PATH=/nonexistent "$cli" x86_64-exe countLines "$line_ops" \
+    --callback 'readChunk=->U32' --fold-u8 scan --repeat again \
+    --object "entry=$work/line-entry.o" < "$line_source" > "$work/line-counter"
+LC_ALL=C readelf -hlWd "$work/line-counter" > "$work/line-elf"
+grep -Eq 'Type: +EXEC' "$work/line-elf"
+if grep -E 'INTERP|DYNAMIC|NEEDED|GNU_STACK.*RWE' "$work/line-elf"; then
+    echo 'expected a static line counter with a non-executable stack' >&2
+    exit 1
+fi
+chmod +x "$work/line-counter"
+printf 'a\nb\n' | timeout 10 "$work/line-counter" > "$work/line-out"
+printf '2\n' | cmp - "$work/line-out"
+timeout 10 "$work/line-counter" < /dev/null > "$work/line-out"
+printf '0\n' | cmp - "$work/line-out"
+awk 'BEGIN { for (i = 0; i < 5000; i++) printf "a"; printf "\n" }' |
+    timeout 10 "$work/line-counter" > "$work/line-out"
+printf '1\n' | cmp - "$work/line-out"
+awk 'BEGIN { for (i = 0; i < 5000; i++) print "a" }' > "$work/lines"
+timeout 10 "$work/line-counter" < "$work/lines" > "$work/line-out"
+printf '5000\n' | cmp - "$work/line-out"
+status=0
+timeout 10 sh -c 'exec "$1" <&-' test "$work/line-counter" > "$work/line-out" || status=$?
+test "$status" -eq 1
+test ! -s "$work/line-out"
+status=0
+timeout 10 sh -c 'exec "$1" >&-' test "$work/line-counter" < /dev/null || status=$?
+test "$status" -eq 1
+
+"$cli" x86_64-object countLines "$line_ops" \
+    --callback 'readChunk=->U32' --fold-u8 scan --repeat again \
+    < "$line_source" > "$work/line-count.o"
+"$cc" -std=c11 -Wall -Wextra -Werror \
+    "$examples/check-linux-line-count.c" "$work/line-count.o" -o "$work/check-line-count"
+"$work/check-line-count"
+if "$cli" ir countLines "$line_ops" --callback 'readChunk=->U32' --fold-u8 scan \
+    < "$line_source" > "$work/rejected" 2> "$work/diagnostic"; then
+    echo 'line counter compiled without its repetition handler' >&2
+    exit 1
+fi
+test ! -s "$work/rejected"
+grep -Fq 'exact operation record' "$work/diagnostic"
+echo 'An explicit Linux handler counted newlines across reads without libc.'

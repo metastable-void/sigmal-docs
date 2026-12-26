@@ -4179,6 +4179,8 @@ Look for three callback calls in the IR. After `closeOne` returns, the server ei
 
 Bind at most one field per scalar export with `--repeat KEY`. In a group of exports, put it after the corresponding `--export`. The key is local to that operation record. Its field takes the export’s scalar inputs in order and returns `R`. With zero inputs, use a field of type `R`. The binding adds no external symbol or argument. The caller must keep the callbacks, their state and any memory grants valid for the entire run.
 
+The [Linux line counter](operating-systems.md#counting-newline-bytes-with-a-linux-handler) uses this repetition with a byte fold and a raw syscall handler to read stdin until EOF.
+
 The Rust API uses `Operation::Repeat`. For example, the following binding has the same argument order as the command above.
 
 ```rust,ignore
