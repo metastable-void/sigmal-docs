@@ -58,3 +58,87 @@ fn buffered_nat_export_rejects_other_functions() {
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");
     }
 }
+
+#[test]
+fn buffered_nat_export_lowers_checked_fixed_stride_folds() {
+    for (source, seed, stride) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-double.sigmal").as_slice(),
+            0,
+            2,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-triple5.sigmal").as_slice(),
+            5,
+            3,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-stride257.sigmal").as_slice(),
+            0,
+            257,
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let ir = Export::new("linearNat", 1)
+            .nat_ir(&unit, Target::X86_64)
+            .unwrap();
+        assert!(ir.contains(&format!("%carry = phi i64 [ {seed}, %start ]")));
+        assert!(ir.contains(&format!("%product = mul i64 %digit, {stride}")));
+    }
+    let open_seed = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        add = \ (a : Nat) (b : Nat) -> Nat = ^ b {
+            Zero => a;
+            S k => S (add a k);
+        };
+        \ (n : Nat) -> Nat = add n n";
+    let unit = Compiler::new().check(open_seed.as_bytes()).unwrap();
+    assert!(
+        Export::new("openSeed", 1)
+            .nat_ir(&unit, Target::X86_64)
+            .is_err()
+    );
+
+    let shifted = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        f = \ (n : Nat) -> Nat = ^ n {
+            Zero => 5;
+            S k => S (S (S (f k)));
+        };
+        \ (n : Nat) -> Nat = S (f (S n))";
+    let unit = Compiler::new().check(shifted.as_bytes()).unwrap();
+    let ir = Export::new("shifted", 1)
+        .nat_ir(&unit, Target::X86_64)
+        .unwrap();
+    assert!(ir.contains("%carry = phi i64 [ 9, %start ]"));
+    assert!(ir.contains("%product = mul i64 %digit, 3"));
+
+    let seed = r"Nat = .std.core.Nat;
+        S = Nat.S;
+        f = \ (n : Nat) -> Nat = ^ n {
+            Zero => 18446744073709551615;
+            S k => S (f k);
+        };
+        f";
+    let unit = Compiler::new().check(seed.as_bytes()).unwrap();
+    let export = Export::new("seed", 1);
+    assert!(
+        export
+            .nat_ir(&unit, Target::X86_64)
+            .unwrap()
+            .contains("%carry = phi i64 [ 18446744073709551615, %start ]")
+    );
+    for source in [
+        format!(
+            "{}\\ (n : Nat) -> Nat = S (f n)",
+            seed.strip_suffix('f').unwrap()
+        ),
+        seed.replace("18446744073709551615", "18446744073709551616"),
+    ] {
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert_eq!(
+            export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
+            "buffered Nat seed exceeds U64"
+        );
+    }
+}

@@ -1,0 +1,11 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+advance = \ (n : Nat) (count : Nat) -> Nat = ^ count {
+    Zero => n;
+    S k => S (advance n k);
+};
+linear = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S k => advance (linear k) 257;
+};
+linear

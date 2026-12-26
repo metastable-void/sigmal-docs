@@ -4232,7 +4232,7 @@ The entry validates the length and canonical form before writing. It then scans 
 | 3 | Noncanonical payload; the buffer is unchanged. |
 | 4 | Length exceeds capacity; the buffer is unchanged. |
 
-The [C caller](../examples/check-byte-successor.c) compares the emitted x86-64 and Wasm objects with a separate successor implementation. It checks guard bytes, 32-byte carry, failure before writes, and repeated increments across a length change. Run `sh compiler/check.sh --llvm` to replay it. This demonstrates explicit machine effects on arbitrary-length caller storage. The [buffered pure export](#passing-an-arbitrary-runtime-nat) now lowers a checked `Nat.S` chain over an unknown runtime `Nat`.
+The [C caller](../examples/check-byte-successor.c) compares the emitted x86-64 and Wasm objects with a separate successor implementation. It checks guard bytes, 32-byte carry, failure before writes, and repeated increments across a length change. Run `sh compiler/check.sh --llvm` to replay it. This demonstrates explicit machine effects on arbitrary-length caller storage. The [buffered pure export](#passing-an-arbitrary-runtime-nat) lowers successor chains and fixed-stride folds over an unknown runtime `Nat`.
 
 ### Supplying the operations from memory
 
@@ -4514,11 +4514,13 @@ When the successor arm ignores the recursive answer, the backend checks whether 
 
 A `Bool` match can also choose between whole-result folds. In the [choice example](../examples/word-nat-choice64.sigmal), the compiler emits a separate loop for each arm. Nested `Bool` matches may choose a fold in an inner arm. A match whose arms contain only scalar expressions keeps its `select`.
 
-The fold must be the entire returned value or the entire value of an arm reached through `Bool` matches. The backend currently requires a `U32` or `U64` result and a successor arm that does not use the predecessor. Arithmetic around the fold and a step that inspects the predecessor still need another lowering. A [separate buffered export](#passing-an-arbitrary-runtime-nat) handles a fixed successor chain over an arbitrary runtime `Nat`. For a replayed proof package, emission rebuilds the fixed standard conversion under a separate bounded profile allowance, then checks the subject against it using the caller's remaining budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
+The fold must be the entire returned value or the entire value of an arm reached through `Bool` matches. The backend currently requires a `U32` or `U64` result and a successor arm that does not use the predecessor. Arithmetic around the fold and a step that inspects the predecessor still need another lowering. A [separate buffered export](#passing-an-arbitrary-runtime-nat) handles successor chains and fixed-stride folds over an arbitrary runtime `Nat`. For a replayed proof package, emission rebuilds the fixed standard conversion under a separate bounded profile allowance, then checks the subject against it using the caller's remaining budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
 
 ### Passing an arbitrary runtime Nat
 
-The first pure `Nat -> Nat` export accepts a number of any byte length. It currently lowers a checked result equal to the argument followed by a fixed number of `S` constructors. The [one-step](../examples/runtime-nat-plus1.sigmal), [256-step](../examples/runtime-nat-plus256.sigmal), and [identity](../examples/runtime-nat-identity.sigmal) units exercise carry, a closed recursive definition, and zero successors. This path does not lower recursion over the runtime argument.
+The first pure `Nat -> Nat` export accepts a number of any byte length. It lowers a checked result equal to the argument followed by a fixed number of `S` constructors. The [one-step](../examples/runtime-nat-plus1.sigmal), [256-step](../examples/runtime-nat-plus256.sigmal), and [identity](../examples/runtime-nat-identity.sigmal) units exercise carry, a closed recursive definition, and zero successors.
+
+It also lowers a recursive equation with a closed seed and a fixed positive stride: `F Zero = seed` and `F (S k) = S^stride (F k)`. The [double](../examples/runtime-nat-double.sigmal), [triple plus five](../examples/runtime-nat-triple5.sigmal), and [stride 257](../examples/runtime-nat-stride257.sigmal) units exercise byte carries and a closed seed. The checker verifies the source recursion; the backend multiplies each input byte by the stride and carries the seed. A step that uses the predecessor or an open seed, such as `add n n`, stays unsupported. The current lowering bounds the stride to `U32` and the closed seed plus any outer successors to `U64`. The checker's node budget usually binds before the stride limit. These are backend limits on this export, not limits on `Nat` in the core.
 
 ```sigmal
 {{#include ../examples/runtime-nat-plus1.sigmal}}
@@ -4552,7 +4554,7 @@ The input is the shortest little-endian byte representation: zero has length zer
 | `2` | Scratch exhausted | Leaves output and `*output_len` unchanged. |
 | `3` | Output too small | Leaves output bytes unchanged; writes the required length to `*output_len`. |
 
-The entry checks the input form before writing scratch. It stages each result byte there, so scratch must hold the complete output even when input and output share storage. Scratch exhaustion takes priority over a short output. For this first profile, `max(input_len, 8) + 1` scratch bytes suffice when that sum fits in `size_t`. The [C caller](../examples/check-runtime-nat.c) checks 300-byte carry, invalid encodings, exact and short capacities, and overlapping buffers on native code and Wasm. General runtime `Nat` recursion, other operations, more arguments, and direct linked-output methods remain open.
+The entry checks the input form before writing scratch. It stages each result byte there, so scratch must hold the complete output even when input and output share storage. Scratch exhaustion takes priority over a short output. For this profile, `max(input_len + 4, 8) + 1` scratch bytes suffice when that sum fits in `size_t`. The [C caller](../examples/check-runtime-nat.c) checks a 300-byte value at strides 2, 3, and 257, invalid encodings, exact and short capacities, and overlapping buffers on native code and Wasm. Other runtime `Nat` operations, more arguments, and direct linked-output methods remain open.
 
 ## Extracting the low bits of an integer
 

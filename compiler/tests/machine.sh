@@ -383,12 +383,15 @@ check_runtime_nat() (
     fi
     wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
     for target in x86_64 wasm32; do
-        for kind in identity plus1 plus256 plus257; do
+        for kind in identity plus1 plus256 plus257 double triple5 stride257; do
             case $kind in
                 identity) name=runtimeIdentity ;;
                 plus1) name=runtimePlus1 ;;
                 plus256) name=runtimePlus256 ;;
                 plus257) name=runtimePlus257 ;;
+                double) name=runtimeDouble ;;
+                triple5) name=runtimeTriple5 ;;
+                stride257) name=runtimeStride257 ;;
             esac
             "$cli" "$target-object" "$name" 'Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
@@ -410,18 +413,28 @@ check_runtime_nat() (
         -o "$work/runtime-nat.wasm"
     test "$(wasm-interp "$work/runtime-nat.wasm" -r check_runtime_nat)" = \
         'check_runtime_nat() => i32:0'
-    "$cli" x86_64-ir runtimePlus1 'Nat->Nat' \
-        < book/src/examples/runtime-nat-plus1.sigmal > "$work/runtime-nat.ll"
-    "$tools/opt" -passes='default<O3>' "$work/runtime-nat.ll" \
-        -o "$work/runtime-nat.bc"
-    "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
-        "$work/runtime-nat.bc" -o "$work/runtime-nat-optimized.o"
-    test -z "$("$tools/llvm-nm" -u "$work/runtime-nat-optimized.o")"
+    for kind in plus1 double triple5 stride257; do
+        case $kind in
+            plus1) name=runtimePlus1 ;;
+            double) name=runtimeDouble ;;
+            triple5) name=runtimeTriple5 ;;
+            stride257) name=runtimeStride257 ;;
+        esac
+        "$cli" x86_64-ir "$name" 'Nat->Nat' \
+            < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/runtime-nat-$kind.ll"
+        "$tools/opt" -passes='default<O3>' -verify-each "$work/runtime-nat-$kind.ll" \
+            -o "$work/runtime-nat-$kind.bc"
+        "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
+            "$work/runtime-nat-$kind.bc" -o "$work/runtime-nat-$kind-optimized.o"
+        test -z "$("$tools/llvm-nm" -u "$work/runtime-nat-$kind-optimized.o")"
+    done
     "$cc" -std=c11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat.c \
-        "$work/x86_64-runtime-identity.o" "$work/runtime-nat-optimized.o" \
+        "$work/x86_64-runtime-identity.o" "$work/runtime-nat-plus1-optimized.o" \
         "$work/x86_64-runtime-plus256.o" "$work/x86_64-runtime-plus257.o" \
+        "$work/runtime-nat-double-optimized.o" "$work/runtime-nat-triple5-optimized.o" \
+        "$work/runtime-nat-stride257-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    echo 'Buffered pure Nat successors matched C on x86-64 and Wasm.'
+    echo 'Buffered pure Nat arithmetic matched C on x86-64 and Wasm.'
 )

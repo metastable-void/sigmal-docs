@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! A checked successor chain over a caller-supplied, arbitrary-width Nat.
+//! A checked linear Nat expression over a caller-supplied, arbitrary-width Nat.
 use super::*;
 
 pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
@@ -28,11 +28,20 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
     }
     let value = k.apply(unit.result.value, input, 0)?;
     let (base, successors) = k.open_successors(value);
-    if base != input {
+    let (subject, seed, stride) = match k.fixed_fold(base) {
+        Some((subject, seed, stride)) => (subject, seed.as_u128(), stride),
+        None => (base, Some(0), 1),
+    };
+    if subject != input {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a fixed successor chain over its input",
+            "a buffered Nat export currently supports only a fixed successor chain or linear fold over its input",
         ));
     }
+    // shortcut: a wide closed seed needs a private byte constant in the emitted object.
+    let carry = seed
+        .and_then(|n| u64::try_from(n).ok())
+        .and_then(|n| n.checked_add(u64::try_from(successors).ok()?))
+        .ok_or_else(|| Diagnostic::unsupported("buffered Nat seed exceeds U64"))?;
 
     let size = count_type(target);
     let mut ir = format!(
@@ -54,7 +63,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
     .unwrap();
     writeln!(
         ir,
-        "  %carry = phi i64 [ {successors}, %start ], [ %next_carry, %write ]"
+        "  %carry = phi i64 [ {carry}, %start ], [ %next_carry, %write ]"
     )
     .unwrap();
     writeln!(ir, "  %has_input = icmp ult {size} %index, %input_len").unwrap();
@@ -66,7 +75,11 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
         "  %input_ptr = getelementptr i8, ptr %input, {size} %index"
     )
     .unwrap();
-    ir.push_str("  %input_byte = load i8, ptr %input_ptr, align 1\n  %digit = zext i8 %input_byte to i64\n  br label %add_byte\nmissing:\n  br label %add_byte\nadd_byte:\n  %from_input = phi i64 [ %digit, %read ], [ 0, %missing ]\n  %carry_byte = and i64 %carry, 255\n  %sum = add i64 %from_input, %carry_byte\n  %result_byte = trunc i64 %sum to i8\n  %overflow = lshr i64 %sum, 8\n  %carry_high = lshr i64 %carry, 8\n  %next_carry = add i64 %carry_high, %overflow\n  br label %write\nwrite:\n");
+    ir.push_str(
+        "  %input_byte = load i8, ptr %input_ptr, align 1\n  %digit = zext i8 %input_byte to i64\n",
+    );
+    writeln!(ir, "  %product = mul i64 %digit, {stride}").unwrap();
+    ir.push_str("  br label %add_byte\nmissing:\n  br label %add_byte\nadd_byte:\n  %from_input = phi i64 [ %product, %read ], [ 0, %missing ]\n  %carry_byte = and i64 %carry, 255\n  %sum = add i64 %from_input, %carry_byte\n  %result_byte = trunc i64 %sum to i8\n  %overflow = lshr i64 %sum, 8\n  %carry_high = lshr i64 %carry, 8\n  %next_carry = add i64 %carry_high, %overflow\n  br label %write\nwrite:\n");
     writeln!(
         ir,
         "  %scratch_ptr = getelementptr i8, ptr %scratch, {size} %index"

@@ -783,7 +783,7 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// Emit a buffered C entry for a checked successor chain over runtime Nat.
+    /// Emit a buffered C entry for a successor chain or fixed-stride Nat fold.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
         emit::nat_ir(unit, self.name, target)

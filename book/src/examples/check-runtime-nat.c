@@ -25,6 +25,21 @@ extern uint32_t runtimePlus256(const uint8_t *, size_t, uint8_t *, size_t,
                                size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus257(const uint8_t *, size_t, uint8_t *, size_t,
                                size_t *, uint8_t *, size_t);
+extern uint32_t runtimeDouble(const uint8_t *, size_t, uint8_t *, size_t,
+                              size_t *, uint8_t *, size_t);
+extern uint32_t runtimeTriple5(const uint8_t *, size_t, uint8_t *, size_t,
+                               size_t *, uint8_t *, size_t);
+extern uint32_t runtimeStride257(const uint8_t *, size_t, uint8_t *, size_t,
+                                 size_t *, uint8_t *, size_t);
+
+static size_t encode(uint32_t number, uint8_t *bytes) {
+    size_t length = 0;
+    while (number) {
+        bytes[length++] = (uint8_t)number;
+        number >>= 8;
+    }
+    return length;
+}
 
 static int succeeds(nat_entry entry, const uint8_t *input, size_t input_len,
                     const uint8_t *expected, size_t expected_len) {
@@ -52,6 +67,28 @@ int check_runtime_nat(void) {
     uint8_t plus256_input[] = {0, 255}, plus256_result[] = {0, 0, 1};
     CHECK(succeeds(runtimePlus256, plus256_input, 2,
                    plus256_result, 3) == 0);
+    for (uint32_t n = 0; n <= 1023; ++n) {
+        uint8_t small[4], twice[4], triple[4], stride257[4];
+        size_t length = encode(n, small);
+        CHECK(succeeds(runtimeDouble, small, length,
+                       twice, encode(2 * n, twice)) == 0);
+        CHECK(succeeds(runtimeTriple5, small, length,
+                       triple, encode(3 * n + 5, triple)) == 0);
+        CHECK(succeeds(runtimeStride257, small, length,
+                       stride257, encode(257 * n, stride257)) == 0);
+    }
+    uint8_t wide_double[301], wide_triple[301];
+    fill(wide_double, sizeof wide_double, 0xff);
+    wide_double[0] = 0xfe;
+    wide_double[300] = 1;
+    fill(wide_triple, sizeof wide_triple, 0);
+    wide_triple[0] = 2;
+    wide_triple[300] = 3;
+    uint8_t wide_stride257[302];
+    fill(wide_stride257, sizeof wide_stride257, 0xff);
+    wide_stride257[1] = 0xfe;
+    wide_stride257[300] = 0;
+    wide_stride257[301] = 1;
     size_t empty_length = 999;
     CHECK(runtimeIdentity(NULL, 0, NULL, 0, &empty_length, NULL, 0) == 0);
     CHECK(empty_length == 0);
@@ -61,6 +98,12 @@ int check_runtime_nat(void) {
     fill(expected, sizeof expected, 0);
     expected[300] = 1;
     CHECK(succeeds(runtimePlus1, input, sizeof input, expected, sizeof expected) == 0);
+    CHECK(succeeds(runtimeDouble, input, sizeof input,
+                   wide_double, sizeof wide_double) == 0);
+    CHECK(succeeds(runtimeTriple5, input, sizeof input,
+                   wide_triple, sizeof wide_triple) == 0);
+    CHECK(succeeds(runtimeStride257, input, sizeof input,
+                   wide_stride257, sizeof wide_stride257) == 0);
 
     uint8_t output[302], scratch[302];
     size_t length = 777;

@@ -133,6 +133,21 @@ impl Kernel {
         (base == answer && len > 0).then_some(len)
     }
 
+    // Recognize F(0) = seed; F(S k) = S^stride (F k) without reducing an open input.
+    pub(crate) fn fixed_fold(&self, value: Id) -> Option<(Id, &Nat, u32)> {
+        let Node::Cases { subject, elim } = self.get(value) else {
+            return None;
+        };
+        if elim.family != NAT || !elim.recursive {
+            return None;
+        }
+        let Node::Natural(seed) = self.get(*elim.arms.get(NAT_ZERO)?) else {
+            return None;
+        };
+        let stride = self.fixed_stride(*elim.arms.get(NAT_SUCCESSOR)?, 1)?;
+        Some((*subject, seed, stride.try_into().ok()?))
+    }
+
     // mask (S k) = S (twice (mask k)). The inner fold must double
     // the previous answer, even when the predecessor k has the same type.
     fn mask_step(&self, step: Id) -> bool {
