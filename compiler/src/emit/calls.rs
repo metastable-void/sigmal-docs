@@ -491,7 +491,7 @@ impl Body<'_> {
                     offset: op.args[0],
                     count: op.args[1],
                 };
-                let result = self.fold(k, op.args[2], op.args[3], range)?;
+                let result = self.fold(k, op.args[2], op.args[3], range, false)?;
                 Ok(Reply::Scalar(U32, result))
             }
             Binding::LoadU8(first) | Binding::StoreU8(first) => {
@@ -881,7 +881,8 @@ impl Body<'_> {
                             return Err(Diagnostic::unsupported("expected a complete byte fold"));
                         };
                         if source == input {
-                            let result = self.fold(k, step, seed, ByteRange::Slice(target))?;
+                            let result =
+                                self.fold(k, step, seed, ByteRange::Slice(target), false)?;
                             writeln!(self.ir, "  ret i32 {result}").unwrap();
                             break;
                         }

@@ -1,0 +1,9 @@
+&{ List; } = .std.core;
+&{ U8; U32; widen; wrapAdd; wrapMul; } = .machine;
+
+right = \ (xs : List U8) -> U32 = ^ xs {
+    Nil => 5381;
+    Cons byte tail => wrapAdd (wrapMul (right tail) 33) (widen byte);
+};
+
+right

@@ -387,6 +387,8 @@ check_word_nat() (
             < book/src/examples/list-byte-fold-words.sigmal > "$work/$target-list-byte-fold-words.o"
         "$cli" "$target-object" listRecord bytes \
             < book/src/examples/list-byte-record-fold.sigmal > "$work/$target-list-byte-record-fold.o"
+        "$cli" "$target-object" listRight bytes \
+            < book/src/examples/list-byte-right-fold.sigmal > "$work/$target-list-byte-right-fold.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
         "$cli" "$target-object" fibRecord 'U32->U64' \
@@ -430,7 +432,8 @@ check_word_nat() (
         "$work/x86_64-byte-fold-nat-step.o" \
         "$work/x86_64-byte-fold-selected-step.o" \
         "$work/x86_64-list-byte-fold-words.o" \
-        "$work/x86_64-list-byte-record-fold.o" -o "$work/word-nat"
+        "$work/x86_64-list-byte-record-fold.o" \
+        "$work/x86_64-list-byte-right-fold.o" -o "$work/word-nat"
     "$work/word-nat"
     "$clang" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
         -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/word-nat-caller.o"
@@ -466,6 +469,7 @@ check_word_nat() (
         --object "byte-fold-selected-step=$work/wasm32-byte-fold-selected-step.o" \
         --object "list-byte-fold-words=$work/wasm32-list-byte-fold-words.o" \
         --object "list-byte-record-fold=$work/wasm32-list-byte-record-fold.o" \
+        --object "list-byte-right-fold=$work/wasm32-list-byte-right-fold.o" \
         --object "caller=$work/word-nat-caller.o" \
         < book/src/examples/return-word.sigmal > "$work/word-nat.wasm"
     test "$(wasm-interp "$work/word-nat.wasm" -r checkWordNat)" = \

@@ -4976,13 +4976,21 @@ Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` t
 
 ### Folding a pure list of caller bytes
 
-The `bytes` export mode also accepts a pure `List U8 -> U32` function when the result is one left fold over the whole input. The [example](../examples/list-byte-fold.sigmal) uses the standard nominal `List` and its checked `foldLeft` definition.
+The `bytes` export mode also accepts a pure `List U8 -> U32` function when the result is one supported fold over the whole input. The [left-fold example](../examples/list-byte-fold.sigmal) uses the standard nominal `List` and its checked `foldLeft` definition.
 
 ```sigmal
 {{#include ../examples/list-byte-fold.sigmal}}
 ```
 
-The exporter checks the recursor after elaboration. Its `Nil` arm must return the accumulator. Its `Cons` arm must directly call the recursive hypothesis with a next accumulator computed from the current accumulator and byte, without using the tail or the whole input in that computation. Branches belong inside that next accumulator. A right fold, a copied list family, or work after the fold does not fit this export. The emitted loop reads bytes from first to last. With seed `1` and `acc := 2 × acc + byte`, bytes `17, 42, 255` return `415`, while an empty list returns `1`.
+The exporter checks the recursor after elaboration. For a left fold, its `Nil` arm must return the accumulator. Its `Cons` arm must directly call the recursive hypothesis with a next accumulator computed from the current accumulator and byte, without using the tail or the whole input in that computation. Branches belong inside that next accumulator. The emitted loop reads bytes from first to last. With seed `1` and `acc := 2 × acc + byte`, bytes `17, 42, 255` return `415`, while an empty list returns `1`.
+
+A direct recursive match returning `U32` can instead use the recursive result in the `Cons` arm. The [right-fold example](../examples/list-byte-right-fold.sigmal) starts at `5381` and computes `33 × result + byte`:
+
+```sigmal
+{{#include ../examples/list-byte-right-fold.sigmal}}
+```
+
+This loop reads the bytes from last to first. For `[1, 2]`, it returns `5859976`; empty input returns `5381`. The `Cons` body may use the current byte and recursive result, but cannot inspect the tail or the whole input separately. A trailing argument applied to the recursive match is not yet a supported right-fold shape; capture caller words before the list parameter if needed. A copied list family and work after the scalar fold remain unsupported.
 
 The machine signature is the same as for the borrowed `Bytes` fold above. The adapter interprets the range as a logical `List U8` for this call under the [read and lifetime contract](ffi.md#exporting-a-pure-byte-list). It allocates no list nodes. `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` runs the pure list fixture on native code and Wasm, including an input at the end of Wasm memory.
 
@@ -4992,7 +5000,7 @@ A caller may supply up to 62 `U32` words after the pointer and length. The [two-
 {{#include ../examples/list-byte-fold-words.sigmal}}
 ```
 
-For base `2`, seed `1`, and bytes `1, 2, 3, 4`, the result is `42`. Splitting after byte `2` gives `8` for the first chunk, then `42` for the second chunk with seed `8`. Empty input returns the supplied seed. The `bytes` export mode still requires the list parameter first, exactly the requested number of `U32` arguments, a `U32` result, and a direct whole-input left fold. Branches that choose between whole folds remain outside this lowering; put the choice in the step or seed.
+For base `2`, seed `1`, and bytes `1, 2, 3, 4`, the result is `42`. Splitting after byte `2` gives `8` for the first chunk, then `42` for the second chunk with seed `8`. Empty input returns the supplied seed. The `bytes` export mode still requires the list parameter first, exactly the requested number of `U32` arguments, and a `U32` result. Branches that choose between whole folds remain outside this lowering; put the choice in the step or seed.
 
 The accumulator may instead be a nonempty structural record whose fields are ordinary machine scalar types. The exporter lowers the one checked fold to one byte loop and computes the final `U32` from its fields. The [two-field example](../examples/list-byte-record-fold.sigmal) updates `a` and `b` on each byte, then returns `b × 65536 + a` modulo 2³²:
 

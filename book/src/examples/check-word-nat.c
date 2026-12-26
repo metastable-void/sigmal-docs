@@ -36,6 +36,7 @@ extern uint32_t byteStepSelected(const uint8_t *data, size_t len,
 extern uint32_t listWordFold(const uint8_t *data, size_t len,
                              uint32_t base, uint32_t seed);
 extern uint32_t listRecord(const uint8_t *data, size_t len);
+extern uint32_t listRight(const uint8_t *data, size_t len);
 
 static uint32_t sent;
 uint32_t sendWord(uint32_t value) {
@@ -172,6 +173,10 @@ int check_word_nat(void) {
         listRecord(record_data, 1) != 1179666 ||
         listRecord(record_data + 1, 2) != 22348074 ||
         listRecord(NULL, 0) != 1) return 134;
+    const uint8_t right_data[] = {1, 2};
+    if (listRight(right_data, 2) != 5859976 ||
+        listRight(right_data, 1) != 177574 ||
+        listRight(NULL, 0) != 5381) return 135;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;

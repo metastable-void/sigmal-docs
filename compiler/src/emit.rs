@@ -897,11 +897,15 @@ fn mark_exports(ir: &mut String, callbacks: &[&str], folds: &[&str]) {
     }
 }
 
-fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id, Id, Id)> {
+fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id, Id, Id, bool)> {
     let unsupported =
-        || Diagnostic::unsupported("pure List U8 export needs a left fold over its input");
-    let Node::App(fold, seed) = *k.get(value) else {
-        return Err(unsupported());
+        || Diagnostic::unsupported("pure List U8 export needs a scalar fold over its input");
+    let (fold, seed, reverse) = match *k.get(value) {
+        Node::App(fold, seed) if matches!(k.get(fold), Node::Cases { .. }) => {
+            (fold, Some(seed), false)
+        }
+        Node::Cases { .. } => (value, None, true),
+        _ => return Err(unsupported()),
     };
     let Node::Cases { subject, elim } = k.get(fold).clone() else {
         return Err(unsupported());
@@ -912,40 +916,57 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
     let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
         return Err(unsupported());
     };
-    let Node::Pi {
-        domain: state,
-        result,
-        ..
-    } = *k.get(motive)
-    else {
-        return Err(unsupported());
+    let state = if reverse {
+        motive
+    } else {
+        let Node::Pi { domain, result, .. } = *k.get(motive) else {
+            return Err(unsupported());
+        };
+        if !k.equal(domain, result, 0)? {
+            return Err(unsupported());
+        }
+        domain
     };
-    if !k.equal(state, result, 0)? || k.mentions(seed, input)? {
-        return Err(unsupported());
-    }
     let (head, _) = k.spine(elim.family)?;
     let family = k.family(head)?;
     let nil = elim.arms[family.index(&"Nil".into())?];
     let cons = elim.arms[family.index(&"Cons".into())?];
     let acc = k.put(Node::Var)?;
-    let nil_result = k.apply(nil, acc, 0)?;
-    if !k.equal(nil_result, acc, 0)? {
-        return Err(unsupported());
-    }
+    let seed = if let Some(seed) = seed {
+        let nil_result = k.apply(nil, acc, 0)?;
+        if k.mentions(seed, input)? || !k.equal(nil_result, acc, 0)? {
+            return Err(unsupported());
+        }
+        seed
+    } else {
+        if k.mentions(nil, input)? {
+            return Err(unsupported());
+        }
+        nil
+    };
     let byte = k.put(Node::Var)?;
     let tail = k.put(Node::Var)?;
     let ih = k.put(Node::Var)?;
-    let body = k.specialize(cons, &[byte, tail, ih, acc], 0)?;
-    let Node::App(previous, next) = *k.get(body) else {
-        return Err(unsupported());
+    let next = if reverse {
+        k.specialize(cons, &[byte, tail, ih], 0)?
+    } else {
+        let body = k.specialize(cons, &[byte, tail, ih, acc], 0)?;
+        let Node::App(previous, next) = *k.get(body) else {
+            return Err(unsupported());
+        };
+        if previous != ih || k.mentions(next, ih)? {
+            return Err(unsupported());
+        }
+        next
     };
-    if previous != ih
-        || k.mentions(next, tail)?
-        || k.mentions(next, ih)?
-        || k.mentions(next, input)?
-    {
+    if k.mentions(next, tail)? || k.mentions(next, input)? {
         return Err(unsupported());
     }
+    let next = if reverse {
+        k.replace(next, ih, acc, 0)?
+    } else {
+        next
+    };
     let step = k.put(Node::Lam {
         var: byte,
         body: next,
@@ -954,7 +975,7 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
         var: acc,
         body: step,
     })?;
-    Ok((step, seed, state))
+    Ok((step, seed, state, reverse))
 }
 
 fn list_record_candidate(k: &mut Kernel, action: Id, input: Id) -> Result<Option<Id>> {
@@ -984,6 +1005,7 @@ enum ListByteFold {
     Scalar {
         step: Id,
         seed: Id,
+        reverse: bool,
     },
     Record {
         fold: Id,
@@ -1038,18 +1060,31 @@ fn fold_function(
         if !k.equal(ty, U32, 0)? {
             return Err(Diagnostic::unsupported("pure List U8 fold must return U32"));
         }
-        let fold = list_record_candidate(k, action, input)?.ok_or_else(|| {
-            Diagnostic::unsupported("pure List U8 export needs a left fold over its input")
-        })?;
-        let (step, seed, state) = list_byte_fold(k, fold, input, list)?;
+        let direct = match k.get(action).clone() {
+            Node::Cases { subject, elim } => subject == input && k.equal(elim.family, list, 0)?,
+            _ => false,
+        };
+        let fold = if direct {
+            action
+        } else {
+            list_record_candidate(k, action, input)?.ok_or_else(|| {
+                Diagnostic::unsupported("pure List U8 export needs a scalar fold over its input")
+            })?
+        };
+        let (step, seed, state, reverse) = list_byte_fold(k, fold, input, list)?;
         if k.equal(state, U32, 0)? {
             if fold != action {
                 return Err(Diagnostic::unsupported(
                     "pure List U8 scalar fold must be the whole result",
                 ));
             }
-            Some(ListByteFold::Scalar { step, seed })
+            Some(ListByteFold::Scalar {
+                step,
+                seed,
+                reverse,
+            })
         } else if let Node::Row(fields) = k.get(state).clone()
+            && !reverse
             && !fields.is_empty()
             && fields.iter().all(|field| {
                 matches!(
@@ -1086,9 +1121,11 @@ fn fold_function(
     let mut body = Body::new(&mut ir, names, target);
     if let Some(fold) = list_fold {
         let result = match fold {
-            ListByteFold::Scalar { step, seed } => {
-                body.fold(k, step, seed, ByteRange::Slice(target))?
-            }
+            ListByteFold::Scalar {
+                step,
+                seed,
+                reverse,
+            } => body.fold(k, step, seed, ByteRange::Slice(target), reverse)?,
             ListByteFold::Record {
                 fold,
                 step,
@@ -1216,7 +1253,14 @@ impl<'a> Body<'a> {
         emit_value(k, value, ty, &self.inputs, &mut self.next, self.ir)
     }
 
-    fn fold(&mut self, k: &mut Kernel, step: Id, seed: Id, range: ByteRange) -> Result<String> {
+    fn fold(
+        &mut self,
+        k: &mut Kernel,
+        step: Id,
+        seed: Id,
+        range: ByteRange,
+        reverse: bool,
+    ) -> Result<String> {
         let seed = self.scalar_bits_with_folds(k, seed, U32, 0)?;
         let (tag, size, base, address, index, length) = match range {
             ByteRange::Slice(target) => {
@@ -1263,17 +1307,28 @@ impl<'a> Body<'a> {
         let value = k.specialize(step, &[acc, byte], 0)?;
         let result = format!("%acc{tag}");
         let from = self.block.clone();
+        let first = if reverse { length.as_str() } else { "0" };
+        let condition = if reverse { "ugt" } else { "ult" };
+        let bound = if reverse { "0" } else { length.as_str() };
         writeln!(self.ir, "  br label %test{tag}").unwrap();
         self.label(format!("test{tag}"));
         writeln!(
             self.ir,
-            "  %i{tag} = phi {size} [ 0, %{from} ], [ %next{tag}, %latch{tag} ]
+            "  %i{tag} = phi {size} [ {first}, %{from} ], [ %next{tag}, %latch{tag} ]
   {result} = phi i32 [ {seed}, %{from} ], [ %fold_step{tag}, %latch{tag} ]
-  %more{tag} = icmp ult {size} %i{tag}, {length}
+  %more{tag} = icmp {condition} {size} %i{tag}, {bound}
   br i1 %more{tag}, label %loop{tag}, label %done{tag}"
         )
         .unwrap();
         self.label(format!("loop{tag}"));
+        if reverse {
+            writeln!(self.ir, "  %reverse_i{tag} = sub {size} %i{tag}, 1").unwrap();
+        }
+        let index = if reverse {
+            format!("%reverse_i{tag}")
+        } else {
+            index
+        };
         self.ir.push_str(&address);
         writeln!(
             self.ir,
@@ -1295,8 +1350,9 @@ impl<'a> Body<'a> {
         writeln!(
             self.ir,
             "  %fold_step{tag} = phi i32 [ {stepped}, %{step_exit} ]
-  %next{tag} = add {size} %i{tag}, 1
-  br label %test{tag}"
+  %next{tag} = {} {size} %i{tag}, 1
+  br label %test{tag}",
+            if reverse { "sub" } else { "add" }
         )
         .unwrap();
         self.label(format!("done{tag}"));

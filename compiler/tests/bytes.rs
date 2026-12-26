@@ -63,6 +63,7 @@ const INPUTS: &[u8] = include_bytes!("../../book/src/examples/checksum-inputs.si
 const LIST_FOLD: &str = include_str!("../../book/src/examples/list-byte-fold.sigmal");
 const LIST_WORDS: &str = include_str!("../../book/src/examples/list-byte-fold-words.sigmal");
 const LIST_RECORD: &str = include_str!("../../book/src/examples/list-byte-record-fold.sigmal");
+const LIST_RIGHT: &str = include_str!("../../book/src/examples/list-byte-right-fold.sigmal");
 const LIST_ESCAPE: &str = include_str!("../../book/src/examples/list-byte-escape.sigmal");
 const LIST_TIDY: &str = include_str!("../../book/src/examples/list-byte-tidy.sigmal");
 const LIST_STATE_FOLD: &str = include_str!("../../book/src/examples/list-byte-state-fold.sigmal");
@@ -258,13 +259,6 @@ fn a_pure_standard_list_of_bytes_uses_the_checked_forward_fold() {
         ErrorKind::Unsupported
     );
     for source in [
-        r"&{ List; } = .std.core;
-          &{ U8; U32; wrapAdd; widen; } = .machine;
-          right = \ (xs : List U8) -> U32 = ^ xs {
-              Nil => 1;
-              Cons x tail => wrapAdd (widen x) (right tail);
-          };
-          \ (input : List U8) -> U32 = right input",
         r"&{ U8; U32; wrapAdd; widen; } = .machine;
           Copy = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
               Nil;
@@ -307,6 +301,44 @@ fn a_pure_standard_list_of_bytes_uses_the_checked_forward_fold() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn a_pure_byte_list_right_fold_reads_bytes_from_the_end() {
+    let compiler = Compiler::new();
+    let unit = compiler.check(LIST_RIGHT.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.byte_fold_ir("listRight", target).unwrap();
+        assert!(ir.contains("%reverse_i = sub"));
+        assert!(ir.contains("icmp ugt"));
+        assert!(ir.contains("mul i32 %acc, 33"));
+    }
+    let examines_tail = LIST_RIGHT.replace(
+        "wrapAdd (wrapMul (right tail) 33) (widen byte)",
+        "wrapAdd (right tail) (widen (^ tail { Nil => 0; Cons x rest => x; }))",
+    );
+    assert_eq!(
+        compiler
+            .check(examines_tail.as_bytes())
+            .unwrap()
+            .byte_fold_ir("bad", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let after_fold = LIST_RIGHT.replace(
+        "\nright\n",
+        "\n\\ (xs : List U8) -> U32 = wrapAdd (right xs) 1\n",
+    );
+    assert_eq!(
+        compiler
+            .check(after_fold.as_bytes())
+            .unwrap()
+            .byte_fold_ir("bad", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
 }
 
 #[test]
