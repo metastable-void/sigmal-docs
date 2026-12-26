@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! A checked linear Nat expression over a caller-supplied, arbitrary-width Nat.
+//! A checked linear or constant Nat expression over a caller-supplied Nat.
 use super::*;
 
 pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
@@ -28,15 +28,20 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
     }
     let value = k.apply(unit.result.value, input, 0)?;
     let (base, successors) = k.open_successors(value);
-    let (subject, seed, stride) = match k.fixed_fold(base) {
-        Some((subject, seed, stride)) => (subject, seed.as_u128(), stride),
-        None => (base, Some(0), 1),
-    };
-    if subject != input {
+    let (input_end, seed, stride) = if base == input {
+        ("%input_len", Some(0), 1)
+    } else if let Some((_, seed, stride)) = k
+        .fixed_fold(base)
+        .filter(|(subject, _, _)| *subject == input)
+    {
+        ("%input_len", seed.as_u128(), stride)
+    } else if let Node::Natural(seed) = k.get(base) {
+        ("0", seed.as_u128(), 1)
+    } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a fixed successor chain or linear fold over its input",
+            "a buffered Nat export currently supports only a constant, successor chain, or linear fold over its input",
         ));
-    }
+    };
     // shortcut: a wide closed seed needs a private byte constant in the emitted object.
     let carry = seed
         .and_then(|n| u64::try_from(n).ok())
@@ -66,7 +71,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
         "  %carry = phi i64 [ {carry}, %start ], [ %next_carry, %write ]"
     )
     .unwrap();
-    writeln!(ir, "  %has_input = icmp ult {size} %index, %input_len").unwrap();
+    writeln!(ir, "  %has_input = icmp ult {size} %index, {input_end}").unwrap();
     ir.push_str("  %has_carry = icmp ne i64 %carry, 0\n  %more = or i1 %has_input, %has_carry\n  br i1 %more, label %need_space, label %complete\nneed_space:\n");
     writeln!(ir, "  %space = icmp ult {size} %index, %scratch_cap").unwrap();
     ir.push_str("  br i1 %space, label %select_byte, label %exhausted\nexhausted:\n  ret i32 2\nselect_byte:\n  br i1 %has_input, label %read, label %missing\nread:\n");

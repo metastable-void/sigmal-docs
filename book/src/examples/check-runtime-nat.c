@@ -31,6 +31,12 @@ extern uint32_t runtimeTriple5(const uint8_t *, size_t, uint8_t *, size_t,
                                size_t *, uint8_t *, size_t);
 extern uint32_t runtimeStride257(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
+extern uint32_t runtimeConstant0(const uint8_t *, size_t, uint8_t *, size_t,
+                                 size_t *, uint8_t *, size_t);
+extern uint32_t runtimeConstant5(const uint8_t *, size_t, uint8_t *, size_t,
+                                 size_t *, uint8_t *, size_t);
+extern uint32_t runtimeConstant64(const uint8_t *, size_t, uint8_t *, size_t,
+                                  size_t *, uint8_t *, size_t);
 
 static size_t encode(uint32_t number, uint8_t *bytes) {
     size_t length = 0;
@@ -59,6 +65,9 @@ static int succeeds(nat_entry entry, const uint8_t *input, size_t input_len,
 int check_runtime_nat(void) {
     uint8_t one[] = {1}, two_fifty_six[] = {0, 1};
     CHECK(succeeds(runtimeIdentity, NULL, 0, NULL, 0) == 0);
+    CHECK(succeeds(runtimeConstant0, NULL, 0, NULL, 0) == 0);
+    uint8_t five[] = {5};
+    CHECK(succeeds(runtimeConstant5, NULL, 0, five, 1) == 0);
     CHECK(succeeds(runtimePlus1, NULL, 0, one, 1) == 0);
     CHECK(succeeds(runtimePlus256, NULL, 0, two_fifty_six, 2) == 0);
     CHECK(succeeds(runtimeIdentity, two_fifty_six, 2, two_fifty_six, 2) == 0);
@@ -104,11 +113,48 @@ int check_runtime_nat(void) {
                    wide_triple, sizeof wide_triple) == 0);
     CHECK(succeeds(runtimeStride257, input, sizeof input,
                    wide_stride257, sizeof wide_stride257) == 0);
+    CHECK(succeeds(runtimeConstant0, input, sizeof input, NULL, 0) == 0);
+    CHECK(succeeds(runtimeConstant5, input, sizeof input, five, 1) == 0);
+    uint8_t eight_ff[8];
+    fill(eight_ff, sizeof eight_ff, 0xff);
+    CHECK(succeeds(runtimeConstant64, input, sizeof input,
+                   eight_ff, sizeof eight_ff) == 0);
 
     uint8_t output[302], scratch[302];
     size_t length = 777;
     fill(output, sizeof output, 0xa5);
     uint8_t invalid[] = {1, 0};
+    CHECK(runtimeConstant0(invalid, sizeof invalid, NULL, 0, &length,
+                           NULL, 0) == 1);
+    CHECK(length == 777);
+    CHECK(runtimeConstant5(invalid, sizeof invalid, output, 1, &length,
+                           scratch, 1) == 1);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeConstant5(input, sizeof input, output, 1, &length,
+                           scratch, 0) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeConstant5(input, sizeof input, output, 0, &length,
+                           scratch, 1) == 3);
+    CHECK(length == 1 && output[0] == 0xa5);
+    CHECK(runtimeConstant5(input, sizeof input, output, 1, &length,
+                           scratch, 1) == 0);
+    CHECK(length == 1 && output[0] == 5 && output[1] == 0xa5);
+    CHECK(runtimeConstant0(input, sizeof input, NULL, 0, &length,
+                           NULL, 0) == 0);
+    CHECK(length == 0);
+    length = 777;
+    output[0] = 0xa5;
+    CHECK(runtimeConstant64(input, sizeof input, output, 8, &length,
+                            scratch, 7) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeConstant64(input, sizeof input, output, 7, &length,
+                            scratch, 8) == 3);
+    CHECK(length == 8 && output[0] == 0xa5);
+    CHECK(runtimeConstant64(input, sizeof input, output, 8, &length,
+                            scratch, 8) == 0);
+    CHECK(length == 8 && equal(output, eight_ff, 8) && output[8] == 0xa5);
+    length = 777;
+    output[0] = 0xa5;
     CHECK(runtimePlus1(invalid, sizeof invalid, output, 0, &length,
                        scratch, 0) == 1);
     CHECK(length == 777 && output[0] == 0xa5);

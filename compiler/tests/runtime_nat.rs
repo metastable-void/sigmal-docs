@@ -49,13 +49,65 @@ fn buffered_nat_export_rejects_other_functions() {
         .is_err()
     );
     for source in [
-        "Nat = .std.core.Nat; \\ (n : Nat) -> Nat = 0",
-        "Nat = .std.core.Nat; \\ (n : Nat) -> Nat = Nat.S 0",
         "Nat = .std.core.Nat; \\ (n : Nat) (m : Nat) -> Nat = n",
         "Nat = .std.core.Nat; \\ (n : Nat) -> .machine.U32 = 7",
     ] {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn buffered_nat_export_lowers_closed_constants() {
+    for (source, carry) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-constant0.sigmal").as_slice(),
+            0,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-constant5.sigmal").as_slice(),
+            5,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-constant64.sigmal").as_slice(),
+            u64::MAX,
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let ir = Export::new("constantNat", 1)
+            .nat_ir(&unit, Target::X86_64)
+            .unwrap();
+        assert!(ir.contains("%has_input = icmp ult i64 %index, 0"));
+        assert!(ir.contains(&format!("%carry = phi i64 [ {carry}, %start ]")));
+    }
+    let export = Export::new("constantNat", 1);
+    for (source, carry) in [
+        ("Nat.S 0", 1),
+        ("256", 256),
+        ("18446744073709551615", u64::MAX),
+    ] {
+        let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {source}");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        let ir = export.nat_ir(&unit, Target::X86_64).unwrap();
+        assert!(ir.contains(&format!("%carry = phi i64 [ {carry}, %start ]")));
+    }
+    let source = "Nat = .std.core.Nat; \\ (n : Nat) -> Nat = 18446744073709551616";
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(
+        export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
+        "buffered Nat seed exceeds U64"
+    );
+    for body in [
+        "^ n { Zero => 5; S k => 5; }",
+        "^ n { Zero => 5; S k => f k; }",
+    ] {
+        let source = if body.contains("f k") {
+            format!("Nat = .std.core.Nat; f = \\ (n : Nat) -> Nat = {body}; f")
+        } else {
+            format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}")
+        };
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err());
     }
 }
 
