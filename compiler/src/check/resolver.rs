@@ -22,11 +22,12 @@ pub(super) struct Inputs<'a> {
     path: Vec<Rc<str>>,
     named_entry: bool,
     selected: BTreeMap<Symbol, Rc<str>>,
-    completed: BTreeMap<Rc<str>, (Item, [u8; 32], bool)>,
+    completed: BTreeMap<Rc<str>, (Item, [u8; 32], bool, bool)>,
     snapshots: Vec<Snapshot>,
     pub(super) root_snapshot: Option<[u8; 32]>,
     pub(super) root_dependencies: Option<[u8; 32]>,
     pub(super) root_contracts: Option<bool>,
+    pub(super) root_package_evidence: Option<bool>,
     pub(super) remaining: usize,
 }
 
@@ -36,6 +37,8 @@ struct Snapshot {
     dependencies: [u8; 32],
     // DECISION(2026-12-25): Track contracts per checked unit graph. Why: a caller's registration cannot change a producer's interface class. Rejected: the checker's global contract map (caller order affected verification).
     contracts: bool,
+    // DECISION(2026-12-27): Track package use outside interface digests. Why: a package can omit ownership contracts, so an ABI without grants cannot infer their absence. Rejected: treating package use as a contract (that changes interface classification).
+    package_evidence: bool,
 }
 
 impl Snapshot {
@@ -65,6 +68,7 @@ impl Snapshot {
             digest: replay::digest(&transcript),
             dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
             contracts: false,
+            package_evidence: false,
         }
     }
 
@@ -74,8 +78,9 @@ impl Snapshot {
         replay::digest(&transcript)
     }
 
-    fn dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool) {
+    fn dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool, package_evidence: bool) {
         self.contracts |= contracts;
+        self.package_evidence |= package_evidence;
         for snapshot in [&mut self.digest, &mut self.dependencies] {
             let mut event = snapshot.to_vec();
             event.push(b'D');
@@ -144,11 +149,17 @@ impl Inputs<'_> {
         self.snapshots.pop().expect("checking a unit")
     }
 
-    fn record_dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool) {
+    fn record_dependency(
+        &mut self,
+        id: &str,
+        digest: [u8; 32],
+        contracts: bool,
+        package_evidence: bool,
+    ) {
         self.snapshots
             .last_mut()
             .expect("checking an importing unit")
-            .dependency(id, digest, contracts);
+            .dependency(id, digest, contracts, package_evidence);
     }
 
     fn select(&mut self, key: &Symbol) -> Result<Rc<str>> {
@@ -273,6 +284,7 @@ impl Checker<'_> {
                 self.inputs.root_snapshot = Some(snapshot.digest());
                 self.inputs.root_dependencies = Some(snapshot.dependencies);
                 self.inputs.root_contracts = Some(snapshot.contracts);
+                self.inputs.root_package_evidence = Some(snapshot.package_evidence);
                 result
             }
             Some(id) if id.is_empty() || id.len() > MAX_ID_BYTES => {
@@ -286,6 +298,7 @@ impl Checker<'_> {
                 self.inputs.root_snapshot = Some(snapshot.digest());
                 self.inputs.root_dependencies = Some(snapshot.dependencies);
                 self.inputs.root_contracts = Some(snapshot.contracts);
+                self.inputs.root_package_evidence = Some(snapshot.package_evidence);
                 Ok(item)
             }
         }
@@ -306,11 +319,9 @@ impl Checker<'_> {
                 None => Ok(item),
                 Some(evidence) => {
                     if evidence.kind == EvidenceKind::Claim {
-                        self.inputs
-                            .snapshots
-                            .last_mut()
-                            .expect("checking a unit")
-                            .evidence(&evidence.bytes);
+                        let snapshot = self.inputs.snapshots.last_mut().expect("checking a unit");
+                        snapshot.package_evidence = true;
+                        snapshot.evidence(&evidence.bytes);
                     }
                     let role = if evidence.kind == EvidenceKind::Interface {
                         replay::Role::Interface(&id)
@@ -353,8 +364,10 @@ impl Checker<'_> {
             }
             None => self.inputs.select(key)?,
         };
-        if let Some(&(item, snapshot, contracts)) = self.inputs.completed.get(&id) {
-            self.inputs.record_dependency(&id, snapshot, contracts);
+        if let Some(&(item, snapshot, contracts, package_evidence)) = self.inputs.completed.get(&id)
+        {
+            self.inputs
+                .record_dependency(&id, snapshot, contracts, package_evidence);
             return Ok(item);
         }
         let path = &self.inputs.path;
@@ -389,6 +402,7 @@ impl Checker<'_> {
                     digest: Snapshot::portable(&package.bytes),
                     dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
                     contracts: false,
+                    package_evidence: true,
                 },
             )
         } else {
@@ -402,11 +416,21 @@ impl Checker<'_> {
             };
             self.named_unit(id.clone(), source, depth)?
         };
-        self.inputs
-            .completed
-            .insert(id.clone(), (item, snapshot.digest(), snapshot.contracts));
-        self.inputs
-            .record_dependency(&id, snapshot.digest(), snapshot.contracts);
+        self.inputs.completed.insert(
+            id.clone(),
+            (
+                item,
+                snapshot.digest(),
+                snapshot.contracts,
+                snapshot.package_evidence,
+            ),
+        );
+        self.inputs.record_dependency(
+            &id,
+            snapshot.digest(),
+            snapshot.contracts,
+            snapshot.package_evidence,
+        );
         Ok(item)
     }
 }

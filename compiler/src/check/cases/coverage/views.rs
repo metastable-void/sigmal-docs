@@ -43,19 +43,7 @@ pub(super) fn instantiate_constructor(
     params: &[Id],
     index: usize,
 ) -> Result<Branch> {
-    let mut constructor = k.constructor(head, index, params)?;
-    let mut fields = Vec::new();
-    while let Node::Pi {
-        var,
-        domain,
-        result,
-    } = *k.get(constructor.ty)
-    {
-        let slot = k.put(Node::Var)?;
-        fields.push((slot, domain));
-        constructor.value = k.apply(constructor.value, slot, 0)?;
-        constructor.ty = k.replace(result, var, slot, 0)?;
-    }
+    let (constructor, fields) = k.open_constructor(head, params, index)?;
     Ok(Branch {
         constructor,
         fields,

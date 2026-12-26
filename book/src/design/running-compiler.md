@@ -5010,6 +5010,25 @@ The accumulator may instead be a nonempty structural record whose fields are ord
 
 For bytes `17, 42, 255`, it returns `25755963`; an empty input returns `1`. `sh compiler/check.sh --llvm` runs the linked C caller on x86-64 and Wasm. The record fields must have scalar machine types. The result may project or combine fields of one checked fold term; another use of the input or an independently rebuilt copy of that fold is unsupported. The `Nil` arm must return the accumulator itself, and the `Cons` arm must directly call the recursive hypothesis with a new record state.
 
+### Exporting a checked variant
+
+The `variant/KEY[:TYPE+TYPE][,KEY...]` export accepts one closed, unindexed inductive family argument and a `U32` result. Every constructor must appear exactly once in the supplied tag list, with its exact scalar field types in declaration order. Tag zero names the first key, tag one the second, regardless of the family’s internal key order. The compiler opens each constructor with its checked field types before lowering the result; it does not treat a caller tag as a Sigmal value until the tag and fields pass validation.
+
+```sigmal
+{{#include ../examples/variant-score.sigmal}}
+```
+
+For this example, `sigmalc x86_64-object variantScore variant/Red,Green:U8,Blue:U32+Bool` emits a C entry with the following signature. The same source can be emitted for bare wasm32 with `wasm32-object`.
+
+```c
+uint32_t variantScore(uint32_t tag, const uint64_t *fields,
+                      size_t field_count, uint32_t *out);
+```
+
+The selected constructor’s fields occupy `field_count` consecutive 64-bit slots in declaration order. A slot contains the scalar’s raw bits in its low positions, with all high bits zero. `Bool` accepts only zero and one. Signed words use their fixed-width two’s-complement bit pattern, zero-extended to the slot: `I8` value −1 uses `0xff`. Floating-point fields keep their exact IEEE bits. A valid call writes one `U32` and returns status zero. An unknown tag, the wrong field count, or a slot with nonzero unused bits returns status one without writing `out`. The caller supplies readable slots for a nonempty constructor and a writable four-byte result on success. For a nullary constructor, `fields` may be null when `field_count` is zero.
+
+The Rust API exposes `Export::variant_ir` and `Export::variant_object`; each request supplies the key and scalar field types. The CLI tag list uses text keys without commas or colons. The first lowering accepts one to 64 text-key constructors and rejects indexed families, function or recursive fields, results other than `U32`, and checked units carrying ownership contracts or proof packages. It has no grant description for turning caller bits into owned values, and a proof package can omit those contracts. The caller remains responsible for choosing a valid foreign representation for the family. The adapter does not allocate nodes. Runtime trees and nested constructor fields still need the [general representation](implementation-gaps.md#o4-allocation-and-collections).
+
 ### Writing a pure byte list into a caller buffer
 
 The `list` export mode accepts one checked `List U8 -> List U8` function and emits target-specific IR or an object. The [escape example](../examples/list-byte-escape.sigmal) writes a second zero after each zero in the input:

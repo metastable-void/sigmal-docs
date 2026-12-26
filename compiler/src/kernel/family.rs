@@ -194,6 +194,29 @@ impl Kernel {
         })
     }
 
+    /// Open a constructor with fresh fields in its checked telescope order.
+    pub fn open_constructor(
+        &mut self,
+        head: Id,
+        params: &[Id],
+        index: usize,
+    ) -> Result<(Item, Vec<(Id, Id)>)> {
+        let mut constructor = self.constructor(head, index, params)?;
+        let mut fields = Vec::new();
+        while let Node::Pi {
+            var,
+            domain,
+            result,
+        } = *self.get(constructor.ty)
+        {
+            let slot = self.put(Node::Var)?;
+            fields.push((slot, domain));
+            constructor.value = self.apply(constructor.value, slot, 0)?;
+            constructor.ty = self.replace(result, var, slot, 0)?;
+        }
+        Ok((constructor, fields))
+    }
+
     pub(super) fn rebuild_family(
         &mut self,
         mut def: Box<FamilyDef>,

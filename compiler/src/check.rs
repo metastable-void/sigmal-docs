@@ -182,6 +182,11 @@ pub(crate) fn check(
         .inputs
         .root_contracts
         .expect("checked entry has contract evidence");
+    let package_evidence = proof.is_some()
+        || checker
+            .inputs
+            .root_package_evidence
+            .expect("checked entry has package evidence status");
     Ok(Checked {
         kernel,
         result,
@@ -195,6 +200,7 @@ pub(crate) fn check(
         owner_items,
         root_id: entry_id.map(String::from),
         has_contracts,
+        package_evidence,
     })
 }
 

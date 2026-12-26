@@ -325,6 +325,10 @@ The [pure fold example](../examples/list-byte-fold.sigmal) returns `U32` without
 
 A function returning `List U8` can use the separate [buffered `list` export](running-compiler.md#writing-a-pure-byte-list-into-a-caller-buffer). The caller supplies a disjoint output range and a length slot. The checked producer may emit zero or more bytes per input byte. On a short output, it reports the needed length without modifying output bytes. This adapter does not require a target allocator.
 
+### Exporting a variant argument
+
+An explicit [variant export](running-compiler.md#exporting-a-checked-variant) maps caller tag numbers to the constructor keys of one checked family. Its C boundary uses a tag, a count, 64-bit field slots, and a result pointer. It validates the tag and every supplied field before opening the constructor in the checked term. Invalid input leaves the result untouched. This mapping is local to the export; it does not give the family a global foreign layout.
+
 ## Foreign record layout
 
 A foreign interface that exposes a record directly must select a layout for the target. The layout maps each exposed field by its Sigmal key to a foreign representation and position within the object. The target layout determines the record’s size, alignment, and padding. For a scalar member it gives the byte offset and the placement alignment selected by the C declaration. A bit-field also needs its bit range and the byte order of the group containing it. The interface can name an ABI type that determines these facts, such as a C struct on a specified target. For a by-value parameter or result, the calling convention must also support passing that aggregate. For a borrowed record, the interface still specifies access and lifetime. [Member placement](ffi-layout.md#packing-or-aligning-one-member)

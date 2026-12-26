@@ -1,0 +1,19 @@
+&{ Bool; } = .std.core;
+&{ U8; U32; widen; wrapAdd; } = .machine;
+
+Choice = #@{} {
+    Red;
+    Green(value : U8);
+    Blue(value : U32)(flag : Bool);
+};
+
+score = \ (choice : Choice) -> U32 = ^ choice {
+    Red => 11;
+    Green value => wrapAdd (widen value) 20;
+    Blue value flag => ^ flag {
+        False => value;
+        True => wrapAdd value 1;
+    };
+};
+
+score

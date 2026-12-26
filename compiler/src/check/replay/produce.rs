@@ -38,6 +38,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         owner_items,
         root_id,
         has_contracts,
+        ..
     } = unit;
     encode(
         &mut kernel,

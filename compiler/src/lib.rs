@@ -808,6 +808,46 @@ impl<'a> Export<'a> {
         backend::object(&self.list_ir(unit, target)?, target).map_err(backend_error)
     }
 
+    /// Export one checked variant parameter to a scalar result. Tags are
+    /// assigned in the supplied constructor-key order, starting at zero.
+    /// Each constructor's scalar fields occupy consecutive U64 bit slots.
+    /// The C entry returns zero on success or one for an invalid tag or slot.
+    pub fn variant_ir(
+        self,
+        unit: &Checked,
+        cases: &[(&str, &[Scalar])],
+        target: Target,
+    ) -> Result<String> {
+        self.validate()?;
+        if target == Target::WindowsX86_64 {
+            return Err(Diagnostic::unsupported(
+                "variant exports do not yet support the Windows C ABI",
+            ));
+        }
+        if unit.has_contracts || unit.package_evidence {
+            return Err(Diagnostic::unsupported(
+                "variant export needs explicit ownership grants for contract or package evidence",
+            ));
+        }
+        if self.arity != 0 || self.import_u32.is_some() || cases.len() > 64 {
+            return Err(Diagnostic::unsupported(
+                "variant export needs no scalar arguments or imports and at most 64 tags",
+            ));
+        }
+        emit::variant_ir(unit, self.name, cases, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn variant_object(
+        self,
+        unit: &Checked,
+        cases: &[(&str, &[Scalar])],
+        target: Target,
+    ) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.variant_ir(unit, cases, target)?, target).map_err(backend_error)
+    }
+
     /// Emit a buffered C entry for a checked constant, affine composition, product, subtraction, or predecessor.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
@@ -821,7 +861,7 @@ impl<'a> Export<'a> {
     }
 
     /// Export Bytes or pure List U8 followed by exactly `arity` U32 words.
-    /// The result must describe one U32 left fold over the whole input.
+    /// The result must describe a supported U32 fold over the whole input.
     pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_byte_fold()?;
         emit::byte_fold_ir(unit, self.name, self.arity, target)
@@ -1419,6 +1459,7 @@ pub struct Checked {
     owner_items: BTreeMap<kernel::Id, Vec<Item>>,
     root_id: Option<String>,
     has_contracts: bool,
+    package_evidence: bool,
 }
 
 impl Checked {
