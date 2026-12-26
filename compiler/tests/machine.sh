@@ -395,6 +395,8 @@ check_word_nat() (
             < book/src/examples/word-nat-record-mixed.sigmal > "$work/$target-word-nat-record-mixed.o"
         "$cli" "$target-object" constantRecord 'U64->U64' \
             < book/src/examples/word-nat-record-constant.sigmal > "$work/$target-word-nat-record-constant.o"
+        "$cli" "$target-object" trailingRecord 'U32,U64->U64' \
+            < book/src/examples/word-nat-record-trailing.sigmal > "$work/$target-word-nat-record-trailing.o"
         "$cli" "$target-object" scalarNestedStep 'U32,U32->U64' \
             < book/src/examples/word-nat-scalar-nested-step.sigmal > "$work/$target-word-nat-scalar-nested-step.o"
     done
@@ -416,6 +418,7 @@ check_word_nat() (
         "$work/x86_64-word-nat-record-nested.o" \
         "$work/x86_64-word-nat-record-mixed.o" \
         "$work/x86_64-word-nat-record-constant.o" \
+        "$work/x86_64-word-nat-record-trailing.o" \
         "$work/x86_64-word-nat-scalar-nested-step.o" \
         "$work/x86_64-repeat-word-nat.o" \
         "$work/x86_64-ram-fold-bounds.o" \
@@ -448,6 +451,7 @@ check_word_nat() (
         --object "record-nested=$work/wasm32-word-nat-record-nested.o" \
         --object "record-mixed=$work/wasm32-word-nat-record-mixed.o" \
         --object "record-constant=$work/wasm32-word-nat-record-constant.o" \
+        --object "record-trailing=$work/wasm32-word-nat-record-trailing.o" \
         --object "scalar-nested-step=$work/wasm32-word-nat-scalar-nested-step.o" \
         --object "repeat-word-nat=$work/wasm32-repeat-word-nat.o" \
         --object "ram-fold-bounds=$work/wasm32-ram-fold-bounds.o" \

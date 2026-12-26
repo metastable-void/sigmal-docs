@@ -24,6 +24,7 @@ extern uint64_t swapRecord(uint32_t count);
 extern uint64_t nestedRecord(uint32_t count);
 extern uint64_t mixedRecord(uint32_t count);
 extern uint64_t constantRecord(uint64_t count);
+extern uint64_t trailingRecord(uint32_t count, uint64_t seed);
 extern uint64_t scalarNestedStep(uint32_t count, uint32_t inner);
 extern uint32_t repeatFold(uint32_t current, uint32_t count);
 extern uint32_t ramFoldBounds(const uint8_t *data, uint32_t start,
@@ -57,6 +58,16 @@ int check_word_nat(void) {
         mixedRecord(2) != 2 || mixedRecord(10) != 2) return 130;
     if (constantRecord(0) != 1 || constantRecord(1) != 3 ||
         constantRecord(UINT64_MAX) != 3) return 129;
+    const uint64_t record_seeds[] = {0, 1, 3, UINT64_MAX};
+    for (unsigned i = 0; i < sizeof record_seeds / sizeof record_seeds[0]; ++i) {
+        uint64_t x = record_seeds[i], y = 1;
+        for (uint32_t n = 0; n <= 20; ++n) {
+            if (trailingRecord(n, record_seeds[i]) != x + y) return 132;
+            uint64_t next = x + y;
+            x = y;
+            y = next;
+        }
+    }
     uint64_t fib_a = 0, fib_b = 1;
     for (uint32_t inner = 0; inner <= 8; ++inner) {
         uint64_t expected = 0;

@@ -663,13 +663,29 @@ fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordW
     let Node::Projection(fold, key) = k.get(result).clone() else {
         return Ok(None);
     };
-    let Node::Cases { elim, .. } = k.get(fold) else {
+    let (head, trailing) = match *k.get(fold) {
+        Node::Cases { .. } => (fold, None),
+        Node::App(head, arg) if matches!(k.get(head), Node::Cases { .. }) => (head, Some(arg)),
+        _ => return Ok(None),
+    };
+    let Node::Cases { elim, .. } = k.get(head) else {
         return Ok(None);
     };
-    let Node::Lam { body: row, .. } = k.get(elim.motive) else {
+    if elim.family != NAT {
+        return Ok(None);
+    }
+    let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
         return Ok(None);
     };
-    let Node::Row(fields) = k.get(*row).clone() else {
+    let row = if let Some(arg) = trailing {
+        let Node::Pi { var, result, .. } = *k.get(motive) else {
+            return Ok(None);
+        };
+        k.replace(result, var, arg, 0)?
+    } else {
+        motive
+    };
+    let Node::Row(fields) = k.get(row).clone() else {
         return Ok(None);
     };
     let Some(selected) = fields
@@ -686,7 +702,7 @@ fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordW
     }) {
         return Ok(None);
     }
-    let Some((word, zero, next, acc)) = word_fold(k, fold, *row)? else {
+    let Some((word, zero, next, acc)) = word_fold(k, fold, row)? else {
         return Ok(None);
     };
     Ok(Some(RecordWordFold {

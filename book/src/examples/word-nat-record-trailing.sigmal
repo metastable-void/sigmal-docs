@@ -1,0 +1,16 @@
+Nat = .std.core.Nat;
+&{ U32; U64; wrapAdd64; } = .machine;
+Pair = &{ a : U64; b : U64; };
+
+walk = \ (n : Nat) (m : U64) -> Pair = ^ n {
+    Zero => &{ a = m; b = 1; };
+    S k => {
+        old = walk k m;
+        &{ a = old.b; b = wrapAdd64 old.a old.b; }
+    };
+};
+
+\ (n : U32) (m : U64) -> U64 = {
+    state = walk (.std.low.convert.u32.nat n) m;
+    wrapAdd64 state.a state.b
+}

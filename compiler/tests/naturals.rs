@@ -133,6 +133,35 @@ fn a_word_backed_record_fold_shares_its_state_and_accepts_nested_steps() {
 }
 
 #[test]
+fn a_record_fold_with_a_fixed_trailing_argument_shares_its_applied_state() {
+    let source = include_str!("../../book/src/examples/word-nat-record-trailing.sigmal");
+    let checked = check(source);
+    let bound = Export::new("trailingRecord", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U64], Scalar::U64)
+        .unwrap();
+    let ir = bound.llvm_ir(&checked).unwrap();
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.starts_with("nat_test") && line.ends_with(':'))
+            .count(),
+        1
+    );
+    assert!(ir.contains("%nat_acc0_0 = phi i64 [ %arg1, %entry ]"));
+    assert!(ir.contains("%nat_acc0_1 = phi i64 [ 1, %entry ]"));
+    let package = checked.into_proof_package().unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U32 -> .machine.U64 -> .machine.U64")
+        .unwrap();
+    assert!(bound.llvm_ir(&replayed).unwrap().contains("nat_test0:"));
+
+    let changed = source.replace(
+        "b = wrapAdd64 old.a old.b;",
+        "b = (walk k (wrapAdd64 m 1)).b;",
+    );
+    assert!(bound.llvm_ir(&check(&changed)).is_err());
+}
+
+#[test]
 fn record_fold_lowering_keeps_its_flat_state_and_predecessor_limits() {
     let bound = Export::new("unsupportedRecord", 1)
         .with_scalars(&[Scalar::U32], Scalar::U64)
