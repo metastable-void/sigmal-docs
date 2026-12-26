@@ -27,6 +27,46 @@ const TREE_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn a_variant_result_can_match_a_selected_recursive_answer() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-selected-result.sigmal"
+        ))
+        .unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Wrap", &[V::Child][..]),
+        ("Choose", &[FLAG, V::Child, V::Child][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        Export::new("selectedResult", 0)
+            .variant_result_ir(&checked, cases, target)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_selected_result_subject_cannot_use_raw_or_constructed_children() {
+    let fixture = include_str!("../../book/src/examples/variant-selected-result.sigmal");
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Wrap", &[V::Child][..]),
+        ("Choose", &[FLAG, V::Child, V::Child][..]),
+    ];
+    for replacement in ["False => right;", "False => Tree.Leaf 0;"] {
+        let source = fixture.replace("False => rewrite right;", replacement);
+        let checked = Compiler::new().check(source.as_bytes()).unwrap();
+        assert_eq!(
+            Export::new("invalidSelection", 0)
+                .variant_result_ir(&checked, cases, Target::Wasm32)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+}
+
+#[test]
 fn a_scalar_match_can_inspect_a_selected_recursive_answer() {
     let checked = Compiler::new()
         .check(include_bytes!(

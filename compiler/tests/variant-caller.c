@@ -42,6 +42,10 @@ extern uint32_t VARIANT_ABI selectedAnswer(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI selectedResult(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -160,7 +164,24 @@ int main(void) {
         if (selectedAnswer(selected, 8, tree_scratch, 6, tree_output, 6, &tree_len) != 0 ||
             tree_len != 6 || tree_output[4] != 0 || tree_output[5] != (flag ? 3 : 7))
             return 32;
+        const uint64_t result_input[] = {0, 1, 0, 2, 2, flag, 0, 1};
+        tree_len = 99;
+        if (selectedResult(result_input, 8, tree_scratch, 6, tree_output, 8, &tree_len) != 0 ||
+            tree_len != (flag ? 2 : 4) ||
+            tree_output[tree_len - 2] != 0 || tree_output[tree_len - 1] != (flag ? 1 : 2))
+            return 33;
     }
+    const uint64_t chosen_wrap[] = {0, 5, 1, 0, 0, 7, 2, 1, 1, 2};
+    tree_len = 99;
+    if (selectedResult(chosen_wrap, 10, tree_scratch, 8, tree_output, 10, &tree_len) != 0 ||
+        tree_len != 10 || tree_output[6] != 2 || tree_output[7] != 1 ||
+        tree_output[8] != 1 || tree_output[9] != 0)
+        return 34;
+    const uint64_t chosen_again[] = {0, 5, 1, 0, 0, 7, 2, 1, 1, 2, 2, 1, 3, 0};
+    tree_len = 99;
+    if (selectedResult(chosen_again, 14, tree_scratch, 10, tree_output, 12, &tree_len) != 0 ||
+        tree_len != 12 || tree_output[10] != 1 || tree_output[11] != 3)
+        return 35;
     if (rewriteTree(wrapped, 4, tree_scratch, 4, tree_output, 4, &tree_len) != 0 ||
         tree_len != 4 || tree_output[0] != 0 || tree_output[1] != 5 ||
         tree_output[2] != 1 || tree_output[3] != 0)

@@ -517,7 +517,9 @@ check_variant_win64_abi() (
         < book/src/examples/variant-scalar-child.sigmal > "$work/variant-scalar-win64.ll"
     "$cli" windows-x86_64-ir selectedAnswer variant-result/Leaf:U32,Pick:Bool+Self+Self \
         < book/src/examples/variant-selected-answer.sigmal > "$work/variant-selected-win64.ll"
-    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected; do
+    "$cli" windows-x86_64-ir selectedResult variant-result/Leaf:U32,Wrap:Self,Choose:Bool+Self+Self \
+        < book/src/examples/variant-selected-result.sigmal > "$work/variant-selected-result-win64.ll"
+    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
@@ -533,6 +535,7 @@ check_variant_win64_abi() (
         "$work/variant-inspect-permuted-win64-host.o" \
         "$work/variant-scalar-win64-host.o" \
         "$work/variant-selected-win64-host.o" \
+        "$work/variant-selected-result-win64-host.o" \
         -o "$work/variant-win64-host"
     "$work/variant-win64-host"
     echo 'Win64 variant calls matched C on x86-64.'

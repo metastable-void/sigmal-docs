@@ -47,6 +47,14 @@ struct OutputArm {
 
 enum OutputPlan {
     Answer(Id),
+    // DECISION(2026-12-27): Select a committed output ordinal before one constructor match. Why: two bound answers can share the same result plan. Rejected: splitting the whole result plan (it duplicates constructor branches).
+    SelectAnswer {
+        test: Id,
+        yes: Id,
+        no: Id,
+        bind: Id,
+        plan: Box<Self>,
+    },
     Match {
         answer: Id,
         arms: Vec<OutputArm>,
@@ -138,6 +146,36 @@ fn output_plan(
     k.step(0)?;
     if answers.contains(&value) {
         return Ok(OutputPlan::Answer(value));
+    }
+    if let Node::Cases { subject, .. } = *k.get(value)
+        && matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL)
+    {
+        let choice = Choice::find(k, subject)?;
+        if answers.contains(&choice.yes) && answers.contains(&choice.no) {
+            if choice.yes == choice.no {
+                let selected = k.replace(value, subject, choice.yes, 0)?;
+                return output_plan(k, selected, family, params, cases, answers, depth);
+            }
+            let bind = k.put(Node::Var)?;
+            let selected = k.replace(value, subject, bind, 0)?;
+            let mut inner_answers = answers.clone();
+            inner_answers.insert(bind);
+            return Ok(OutputPlan::SelectAnswer {
+                test: choice.subject,
+                yes: choice.yes,
+                no: choice.no,
+                bind,
+                plan: Box::new(output_plan(
+                    k,
+                    selected,
+                    family,
+                    params,
+                    cases,
+                    &inner_answers,
+                    depth,
+                )?),
+            });
+        }
     }
     if let Node::Cases { subject, elim } = k.get(value).clone()
         && answers.contains(&subject)
@@ -762,6 +800,32 @@ impl Body<'_> {
                     None => self.variant_output_node(k, &ordinal, cases, size)?.1,
                 };
                 Ok((ordinal, end))
+            }
+            OutputPlan::SelectAnswer {
+                test,
+                yes,
+                no,
+                bind,
+                plan,
+            } => {
+                let condition = self.variant_scalar_bits(k, *test, BOOL, answers, cases, 0)?;
+                let yes_source = answers.get(yes).ok_or_else(|| {
+                    Diagnostic::unsupported("variant selection uses an unbound recursive answer")
+                })?;
+                let no_source = answers.get(no).ok_or_else(|| {
+                    Diagnostic::unsupported("variant selection uses an unbound recursive answer")
+                })?;
+                let (yes_ordinal, _) = self.variant_root(yes_source, size);
+                let (no_ordinal, _) = self.variant_root(no_source, size);
+                let selected = format!("%variant_selected_ordinal{n}");
+                writeln!(
+                    self.ir,
+                    "  {selected} = select i1 {condition}, {size} {yes_ordinal}, {size} {no_ordinal}"
+                )
+                .unwrap();
+                let mut selected_answers = answers.clone();
+                selected_answers.insert(*bind, OutputRef::Emitted(selected));
+                self.variant_output(k, plan, &selected_answers, cases, size)
             }
             OutputPlan::Match { answer, arms } => {
                 let source = answers.get(answer).ok_or_else(|| {

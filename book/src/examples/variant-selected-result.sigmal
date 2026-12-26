@@ -1,0 +1,26 @@
+&{ Bool; } = .std.core;
+&{ U32; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Wrap(child : Tree);
+    Choose(flag : Bool)(left : Tree)(right : Tree);
+};
+
+rewrite = \ (tree : Tree) -> Tree = ^ tree {
+    Leaf value => Tree.Leaf value;
+    Wrap child => Tree.Wrap (rewrite child);
+    Choose flag left right => {
+        selected = ^ flag {
+            True => rewrite left;
+            False => rewrite right;
+        };
+        ^ selected {
+            Leaf value => selected;
+            Wrap inner => Tree.Choose flag selected inner;
+            Choose next a b => Tree.Wrap selected;
+        }
+    };
+};
+
+rewrite
