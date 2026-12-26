@@ -147,6 +147,61 @@ fn formatting_and_unrelated_siblings_do_not_change_a_local_resolver_key() {
 }
 
 #[test]
+fn nested_owner_paths_distinguish_own_and_imported_keys() {
+    let path = |which: &str, entry: Option<&str>| {
+        let source = format!(
+            "k = @{{}}; a = .p; b = .q; r = &{{ \
+             @{{ k }} = {{ s = @{{}}; s }}; \
+             @{{ a }} = {{ s = @{{}}; s }}; \
+             @{{ b }} = {{ s = @{{}}; s }}; \
+             }}; .@{{ r.@{{ {which} }} }}"
+        );
+        let mut found = None;
+        let result = Compiler::new()
+            .check_with(source.as_bytes(), entry, |lookup, offer| {
+                let answer: &[u8] = match lookup {
+                    Lookup::Text("p") => b"p",
+                    Lookup::Text("q") => b"q",
+                    Lookup::Read("p" | "q") => b"k = @{}; k",
+                    Lookup::Local { producer, site } if producer == entry => {
+                        assert!(found.replace(site.to_vec()).is_none());
+                        b"selected"
+                    }
+                    Lookup::Read("selected") => b"7",
+                    _ => panic!("{lookup:?}"),
+                };
+                offer(answer)?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result.as_nat(), Some(7));
+        found.unwrap()
+    };
+    assert_eq!(path("k", None), path("k", Some("entry")));
+    assert_ne!(path("k", None), path("a", None));
+    assert_ne!(path("a", None), path("b", None));
+}
+
+#[test]
+fn nested_local_owner_paths_consume_the_checking_budget() {
+    let mut source = String::from("k0 = @{};");
+    for i in 1..=12 {
+        let previous = i - 1;
+        source.push_str(&format!(
+            "r{i} = &{{ @{{ k{previous} }} = &{{ @{{ k{previous} }} = \
+             {{ s = @{{}}; s }}; }}; }}; \
+             k{i} = r{i}.@{{ k{previous} }}.@{{ k{previous} }};"
+        ));
+    }
+    source.push_str("k12");
+    let mut compiler = Compiler::new();
+    compiler.limits.steps = 100_000;
+    let error = compiler.check(source.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(error.message.contains("checking step limit"), "{error:?}");
+}
+
+#[test]
 fn shadowed_sites_in_nested_result_blocks_have_distinct_resolver_paths() {
     let sites = |source: &str, entry: Option<&str>| {
         let mut paths = Vec::new();

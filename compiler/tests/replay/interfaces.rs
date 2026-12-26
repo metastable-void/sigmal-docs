@@ -123,6 +123,22 @@ fn independent_public_fields_keep_their_sites_when_reordered() {
 }
 
 #[test]
+fn a_local_owner_key_keeps_its_path_when_an_entry_becomes_a_unit() {
+    let source = b"key = @{}; r = &{ @{ key } = { s = @{}; s }; }; &{ key = key; r = r; }";
+    let saved = export(source);
+    let mut compiler = Compiler::new();
+    for unit in ["p", "q"] {
+        compiler.add_unit(unit, source).unwrap();
+        compiler.add_interface(unit, saved.as_slice()).unwrap();
+    }
+    compiler.check(b".p.r.@{ .p.key }").unwrap();
+    compiler.check(b".q.r.@{ .q.key }").unwrap();
+    compiler
+        .check(b"&{ @{ .p.r.@{ .p.key } } = 1; @{ .q.r.@{ .q.key } } = 2; }")
+        .unwrap();
+}
+
+#[test]
 fn dependent_record_fields_keep_their_binder_order_in_an_interface() {
     let source = b"R = &{ z : $ { 0 }; a : z; }; p : R = &{ z = .std.core.Nat; a = 7; }; p";
     let saved = export(source);

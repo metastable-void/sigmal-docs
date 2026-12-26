@@ -11,8 +11,25 @@ use alloc::{rc::Rc, vec::Vec};
 
 use SitePart::{BindingKey, ComputedKey, Index, Key as Named, Role};
 
-pub(crate) fn assign(expr: &Expr) {
-    walk(expr, &mut Vec::new());
+// shortcut: store at most 32,768 path parts per source unit; share path prefixes if larger units need them.
+const MAX_SITE_PARTS: usize = 32_768;
+
+pub(crate) fn assign(expr: &Expr) -> Result<()> {
+    let mut paths = Paths::default();
+    walk(expr, &mut paths);
+    match paths.overflow {
+        Some(offset) => {
+            Err(Diagnostic::limit("source site path budget exceeded").at(&(offset..offset)))
+        }
+        None => Ok(()),
+    }
+}
+
+#[derive(Default)]
+struct Paths {
+    parts: Vec<SitePart>,
+    stored: usize,
+    overflow: Option<usize>,
 }
 
 #[derive(Default)]
@@ -21,22 +38,26 @@ struct Chain {
     anonymous: usize,
 }
 
-fn within(
-    path: &mut Vec<SitePart>,
-    parts: impl IntoIterator<Item = SitePart>,
-    f: impl FnOnce(&mut Vec<SitePart>),
-) {
-    let len = path.len();
-    path.extend(parts);
+fn within(path: &mut Paths, parts: impl IntoIterator<Item = SitePart>, f: impl FnOnce(&mut Paths)) {
+    let len = path.parts.len();
+    path.parts.extend(parts);
     f(path);
-    path.truncate(len);
+    path.parts.truncate(len);
 }
 
-fn introduce(site: &Site, path: &[SitePart]) {
-    let _ = site.path.set(path.to_vec());
+fn introduce(site: &Site, path: &mut Paths) {
+    if path.overflow.is_some() || site.path.get().is_some() {
+        return;
+    }
+    if path.parts.len() > MAX_SITE_PARTS - path.stored {
+        path.overflow = Some(site.offset);
+        return;
+    }
+    path.stored += path.parts.len();
+    let _ = site.path.set(path.parts.clone());
 }
 
-fn identity(identity: &Identity, path: &mut Vec<SitePart>) {
+fn identity(identity: &Identity, path: &mut Paths) {
     match identity {
         Identity::Local(site) => introduce(site, path),
         Identity::Computed(expr) => walk(expr, path),
@@ -44,13 +65,13 @@ fn identity(identity: &Identity, path: &mut Vec<SitePart>) {
     }
 }
 
-fn key_expression(key: &Key, path: &mut Vec<SitePart>, index: usize) {
+fn key_expression(key: &Key, path: &mut Paths, index: usize) {
     within(path, [Role(b'k'), Index(index)], |path| {
         identity(&key.name, path)
     });
 }
 
-fn binding(binding: &Binding, path: &mut Vec<SitePart>, chain: &mut Chain) {
+fn binding(binding: &Binding, path: &mut Paths, chain: &mut Chain) {
     let index = chain.anonymous;
     match binding {
         Binding::Define(name, annotation, value) => {
@@ -115,7 +136,7 @@ fn binding(binding: &Binding, path: &mut Vec<SitePart>, chain: &mut Chain) {
     }
 }
 
-fn pattern_binder(binder: &PatternBinder, path: &mut Vec<SitePart>, index: usize) {
+fn pattern_binder(binder: &PatternBinder, path: &mut Paths, index: usize) {
     if let Some(name) = &binder.name {
         key_expression(name, path, index);
     }
@@ -126,7 +147,7 @@ fn pattern_binder(binder: &PatternBinder, path: &mut Vec<SitePart>, index: usize
     }
 }
 
-fn arm(arm: &Arm, path: &mut Vec<SitePart>, index: usize) {
+fn arm(arm: &Arm, path: &mut Paths, index: usize) {
     key_expression(&arm.key, path, index);
     within(
         path,
@@ -140,7 +161,7 @@ fn arm(arm: &Arm, path: &mut Vec<SitePart>, index: usize) {
     );
 }
 
-fn fields(fields: &[(Key, Expr)], path: &mut Vec<SitePart>) {
+fn fields(fields: &[(Key, Expr)], path: &mut Paths) {
     let mut computed = 0;
     for (key, value) in fields {
         let owner = if matches!(key.name, Identity::Text(_)) {
@@ -156,7 +177,7 @@ fn fields(fields: &[(Key, Expr)], path: &mut Vec<SitePart>) {
     }
 }
 
-fn ascribed(value: &Expr, annotation: &Expr, path: &mut Vec<SitePart>, depth: usize, chain: Chain) {
+fn ascribed(value: &Expr, annotation: &Expr, path: &mut Paths, depth: usize, chain: Chain) {
     if let Form::Ascribe(inner, inner_annotation) = &value.kind {
         ascribed(inner, inner_annotation, path, depth + 1, chain);
     } else {
@@ -167,7 +188,7 @@ fn ascribed(value: &Expr, annotation: &Expr, path: &mut Vec<SitePart>, depth: us
     });
 }
 
-fn result(expr: &Expr, path: &mut Vec<SitePart>, chain: Chain, annotation_depth: usize) {
+fn result(expr: &Expr, path: &mut Paths, chain: Chain, annotation_depth: usize) {
     match &expr.kind {
         Form::Block(bindings, tail) => {
             block(bindings, tail.as_deref(), path, chain, annotation_depth)
@@ -183,7 +204,7 @@ fn result(expr: &Expr, path: &mut Vec<SitePart>, chain: Chain, annotation_depth:
 fn block(
     bindings: &[Binding],
     tail: Option<&Expr>,
-    path: &mut Vec<SitePart>,
+    path: &mut Paths,
     mut chain: Chain,
     annotation_depth: usize,
 ) {
@@ -196,7 +217,7 @@ fn block(
 }
 
 // DECISION(2026-12-25): Flatten application heads through result blocks and ascriptions. Why: these wrappers leave argument introductions in place. Rejected: ending the spine at a wrapper (equivalent calls gave different site paths).
-fn application(expr: &Expr, path: &mut Vec<SitePart>, mut chain: Chain, mut depth: usize) {
+fn application(expr: &Expr, path: &mut Paths, mut chain: Chain, mut depth: usize) {
     let mut args = Vec::new();
     let mut annotations = Vec::new();
     let mut head = Some(expr);
@@ -244,7 +265,7 @@ fn application(expr: &Expr, path: &mut Vec<SitePart>, mut chain: Chain, mut dept
     }
 }
 
-fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
+fn walk(expr: &Expr, path: &mut Paths) {
     match &expr.kind {
         Form::Local(site) => introduce(site, path),
         Form::Var(key) => within(path, [Role(b'V')], |path| key_expression(key, path, 0)),
@@ -258,23 +279,23 @@ fn walk(expr: &Expr, path: &mut Vec<SitePart>) {
         }
         // DECISION(2026-12-24): Give each grouped parameter the path of its nested lambda. Why: regrouping parameters must preserve brands. Rejected: one slot per group (grouped and nested forms got different brands).
         Form::Lambda(parameters, result, body) => {
-            let base = path.len();
+            let base = path.parts.len();
             for (name, domain) in parameters {
-                path.push(Role(b'L'));
+                path.parts.push(Role(b'L'));
                 if let Some(name) = name {
                     key_expression(name, path, 0);
                 }
                 within(path, [Role(b'p'), Index(0)], |path| walk(domain, path));
-                path.push(Role(b'b'));
+                path.parts.push(Role(b'b'));
             }
             if parameters.is_empty() {
-                path.push(Role(b'L'));
+                path.parts.push(Role(b'L'));
             } else {
-                path.pop();
+                path.parts.pop();
             }
             within(path, [Role(b'r')], |path| walk(result, path));
             within(path, [Role(b'b')], |path| walk(body, path));
-            path.truncate(base);
+            path.parts.truncate(base);
         }
         Form::Decrease(key, proof, body) => within(path, [Role(b'D')], |path| {
             key_expression(key, path, 0);
@@ -329,7 +350,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v7".to_vec();
+        let mut out = b"sigmal-local-site-v8".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),
@@ -342,14 +363,14 @@ impl Checker<'_> {
                     let symbol = key
                         .get()
                         .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
-                    self.encode_symbol(symbol, &mut out)?;
+                    self.encode_symbol(symbol, &site.origin, &mut out)?;
                 }
                 BindingKey(key, previous) => {
                     out.push(3);
                     let symbol = key
                         .get()
                         .ok_or_else(|| Diagnostic::unsupported("owner key was not resolved"))?;
-                    self.encode_symbol(symbol, &mut out)?;
+                    self.encode_symbol(symbol, &site.origin, &mut out)?;
                     let mut rank = 0u64;
                     let mut previous = previous.as_deref();
                     while let Some(node) = previous {
@@ -370,15 +391,25 @@ impl Checker<'_> {
                         out.extend_from_slice(&(*index as u64).to_be_bytes());
                     } else {
                         out.push(2);
-                        self.encode_symbol(symbol, &mut out)?;
+                        self.encode_symbol(symbol, &site.origin, &mut out)?;
                     }
                 }
+            }
+            // DECISION(2026-12-26): Bound exact site paths by the checking budget. Why: nested local owner keys can double the encoded path at each site. Rejected: hashing a key path (collisions would change exact symbol identity).
+            if out.len() > self.compiler.limits.steps {
+                return Err(Diagnostic::limit("local site path byte limit exceeded")
+                    .at(&(site.offset..site.offset)));
             }
         }
         Ok(out)
     }
 
-    fn encode_symbol(&self, symbol: &Symbol, out: &mut Vec<u8>) -> Result<()> {
+    fn encode_symbol(
+        &self,
+        symbol: &Symbol,
+        owner: &crate::syntax::Origin,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
         match symbol {
             Symbol::Text(text) => {
                 out.push(b't');
@@ -407,10 +438,16 @@ impl Checker<'_> {
                     .sites
                     .get(id)
                     .ok_or_else(|| Diagnostic::unsupported("owner key has no local site"))?;
-                match origin {
-                    crate::syntax::Origin::Profile => out.push(0),
-                    crate::syntax::Origin::Entry => out.push(1),
-                    crate::syntax::Origin::Unit(unit) => {
+                // DECISION(2026-12-26): Encode a same-unit owner key relatively. Why: an anonymous exported entry must keep its path when imported by a unit ID. Rejected: embedding Entry or Unit in that key (the same site got different paths).
+                match (owner, origin) {
+                    (crate::syntax::Origin::Profile, crate::syntax::Origin::Profile)
+                    | (crate::syntax::Origin::Entry, crate::syntax::Origin::Entry) => out.push(3),
+                    (crate::syntax::Origin::Unit(a), crate::syntax::Origin::Unit(b)) if a == b => {
+                        out.push(3)
+                    }
+                    (_, crate::syntax::Origin::Profile) => out.push(0),
+                    (_, crate::syntax::Origin::Entry) => out.push(1),
+                    (_, crate::syntax::Origin::Unit(unit)) => {
                         out.push(2);
                         bytes(out, unit.as_bytes());
                     }
@@ -430,6 +467,26 @@ mod tests {
     use super::*;
     use crate::syntax::Origin;
     use alloc::rc::Rc;
+
+    #[test]
+    fn parser_limits_stored_site_paths_before_checking() {
+        let mut source = alloc::string::String::new();
+        for _ in 0..10 {
+            source.push_str("\\ ");
+            for _ in 0..16 {
+                source.push_str("(_ : .std.core.Nat) ");
+            }
+            source.push_str("-> .std.core.Nat = ");
+        }
+        source.push_str("{ ");
+        for _ in 0..110 {
+            source.push_str("_ = @{}; ");
+        }
+        source.push_str("0 }");
+        let error = crate::parser::parse(&source).unwrap_err();
+        assert_eq!(error.kind, crate::ErrorKind::Limit);
+        assert!(error.message.contains("source site path budget"), "{error}");
+    }
 
     #[test]
     fn nested_ascriptions_keep_value_site_and_separate_annotation_sites() {
@@ -456,7 +513,7 @@ mod tests {
                 Rc::new(term(outer.clone())),
             ),
         };
-        assign(&expr);
+        assign(&expr).unwrap();
         assert!(value.path.get().unwrap().is_empty());
         assert!(matches!(
             inner.path.get().unwrap().as_slice(),
@@ -487,7 +544,8 @@ mod tests {
                 }),
                 Rc::new(term(wrapped_outer.clone())),
             ),
-        });
+        })
+        .unwrap();
         assert_eq!(
             alloc::format!("{:?}", wrapped_inner.path.get()),
             alloc::format!("{:?}", inner.path.get())
@@ -534,7 +592,8 @@ mod tests {
         assign(&Expr {
             span: 0..0,
             kind: Form::Apply(Rc::new(head), Rc::new(term(site()))),
-        });
+        })
+        .unwrap();
         assert!(matches!(
             outer.path.get().unwrap().as_slice(),
             [Role(b'A'), Role(b'h'), Role(b't'), Index(0), Index(0)]
@@ -565,7 +624,8 @@ mod tests {
                 Rc::new(term(&sites[2])),
                 Rc::new(term(&sites[3])),
             ),
-        });
+        })
+        .unwrap();
         let paths = sites.map(|site| alloc::format!("{:?}", site.path.get().unwrap()));
         for (i, left) in paths.iter().enumerate() {
             for right in &paths[i + 1..] {
@@ -577,7 +637,8 @@ mod tests {
         assign(&Expr {
             span: 0..0,
             kind: Form::Lambda(Vec::new(), Rc::new(term(&result)), Rc::new(term(&body))),
-        });
+        })
+        .unwrap();
         assert!(result.path.get().is_some());
         assert!(body.path.get().is_some());
         assert_ne!(

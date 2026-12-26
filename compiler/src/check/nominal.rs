@@ -10,6 +10,7 @@ impl Checker<'_> {
         let (site_type, local) = (keys.site, keys.local);
         let id = self.kernel.put(Node::Parameter(site_type))?;
         let path = self.site_path(site)?;
+        self.kernel.spend(path.len())?;
         self.inputs.sites.insert(id, (site.origin.clone(), path));
         if !matches!(site.origin, Origin::Profile)
             && let Some(

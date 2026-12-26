@@ -43,7 +43,7 @@ fn parse_with_roots(
     };
     let start = parser.token().span.start;
     let expr = parser.body(start, End::Input)?.expr;
-    crate::check::sites::assign(&expr);
+    crate::check::sites::assign(&expr)?;
     // DECISION(2026-12-24): Assign sites in a uniform unit block before removing an empty wrapper. Why: adding the first binding must preserve local paths without adding checker depth.
     let expr = match expr {
         Expr {

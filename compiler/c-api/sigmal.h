@@ -193,9 +193,10 @@ sigmal_status sigmal_build_operations(const sigmal_request *request,
    and supplies source bytes. TEXT uses UTF-8. NAT uses minimal unsigned
    little-endian bytes, empty for zero. BYTES preserves every byte. For
    LOCAL the key is the original producer ID (empty for an anonymous entry)
-   and site is an opaque, stable path to the introduction. Rebuild persisted
-   mappings when its encoding version changes. The site is empty for all other
-   queries. Treat both byte spans as borrowed until return.
+   and site is an opaque, stable path to the introduction. Use both as the
+   mapping key: distinct producers may have identical site bytes. Rebuild
+   persisted mappings when its encoding version changes. The site is empty
+   for all other queries. Treat both byte spans as borrowed until return.
 
    The compiler supplies the text keys std and machine. Keep answers stable
    throughout the build. Call offer(sink, chunk) in order on the calling thread

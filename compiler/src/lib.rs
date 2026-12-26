@@ -314,6 +314,7 @@ pub enum Lookup<'a> {
     /// anonymous entry has no ID. The path alone does not identify the owner's
     /// checked definition: scope persisted mappings to the pinned source and
     /// dependency snapshot unless owner correspondence has been verified.
+    /// Use the producer and path together; two producers may have equal paths.
     /// Rebuild mappings when the path encoding version changes.
     Local {
         producer: Option<&'a str>,
