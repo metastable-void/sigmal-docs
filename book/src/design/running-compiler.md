@@ -4533,6 +4533,8 @@ target/release/sigmalc wasm32-object runtimePlus1 'Nat->Nat' \
 
 `Export::new("runtimePlus1", 1).nat_ir(&checked, target)` provides the same IR from Rust; `nat_object` uses the embedded LLVM backend. This request needs a target-specific IR or relocatable object format. A caller supplies the memory when linking a Wasm object. No allocator, libc function, or implicit runtime state belongs to the generated entry.
 
+C embedders use `SIGMAL_NAT_IR` or `SIGMAL_NAT_OBJECT` with `sigmal_compile` or an in-memory build request. Set `export_name` to the function name, `arity` to 1, and `target` to `SIGMAL_WASM32` or `SIGMAL_X86_64`. Leave operation bindings, imports and supplemental objects empty. IR needs no LLVM backend; object output needs the selected embedded backend. A wrong source type or an unsupported body returns `SIGMAL_REQUEST_FAILED`. `SIGMAL_NAT_BYTES` is the separate operation for a closed value computed while checking. The C request status is separate from the generated entry's return codes below.
+
 The C entry has this signature on x86-64 System V and wasm32. `size_t` has the target pointer width.
 
 ```c
@@ -4550,7 +4552,7 @@ The input is the shortest little-endian byte representation: zero has length zer
 | `2` | Scratch exhausted | Leaves output and `*output_len` unchanged. |
 | `3` | Output too small | Leaves output bytes unchanged; writes the required length to `*output_len`. |
 
-The entry checks the input form before writing scratch. It stages each result byte there, so scratch must hold the complete output even when input and output share storage. Scratch exhaustion takes priority over a short output. For this first profile, `max(input_len, 8) + 1` scratch bytes suffice when that sum fits in `size_t`. The [C caller](../examples/check-runtime-nat.c) checks 300-byte carry, invalid encodings, exact and short capacities, and overlapping buffers on native code and Wasm. General runtime `Nat` recursion, other operations, more arguments, C embedding requests, and linked module convenience methods remain open.
+The entry checks the input form before writing scratch. It stages each result byte there, so scratch must hold the complete output even when input and output share storage. Scratch exhaustion takes priority over a short output. For this first profile, `max(input_len, 8) + 1` scratch bytes suffice when that sum fits in `size_t`. The [C caller](../examples/check-runtime-nat.c) checks 300-byte carry, invalid encodings, exact and short capacities, and overlapping buffers on native code and Wasm. General runtime `Nat` recursion, other operations, more arguments, and direct linked-output methods remain open.
 
 ## Extracting the low bits of an integer
 

@@ -393,8 +393,11 @@ check_runtime_nat() (
             "$cli" "$target-object" "$name" 'Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
                 > "$work/$target-runtime-$kind.o"
+            test -z "$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")"
         done
     done
+    cmp "$work/runtime-nat-c-api-x86.o" "$work/x86_64-runtime-plus1.o"
+    cmp "$work/runtime-nat-c-api-wasm.o" "$work/wasm32-runtime-plus1.o"
     "$cc" -std=c11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat.c "$work"/x86_64-runtime-*.o \
         -o "$work/runtime-nat"

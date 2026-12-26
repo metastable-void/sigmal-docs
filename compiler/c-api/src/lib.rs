@@ -554,8 +554,11 @@ unsafe fn run(
     const INTERFACE: i32 = 10;
     // DECISION(2026-12-25): Export closed Nat as bytes through the C artifact path. Why: C callers can read values beyond machine-word width without a runtime Nat ABI. Rejected: scalar export (width-bounded).
     const NAT_BYTES: i32 = 11;
+    const NAT_IR: i32 = 12;
+    const NAT_OBJECT: i32 = 13;
+    let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
-    let target_required = matches!(operation, 2..=BYTES_LINK);
+    let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
@@ -564,8 +567,9 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=NAT_BYTES)
+    if !matches!(operation, 0..=NAT_OBJECT)
         || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
+        || (nat_export && !matches!(target, 0 | 1))
     {
         return Err(invalid("invalid operation or target"));
     }
@@ -645,7 +649,7 @@ unsafe fn run(
     {
         return Err(invalid("C record calls require wasm32 or x86-64 C ABI"));
     }
-    if target_required && operation != BYTES_IR {
+    if target_required && !matches!(operation, BYTES_IR | NAT_IR) {
         // Another Rust dependency can enable a backend on sigmal without
         // requesting that backend on the C interface.
         match target {
@@ -680,7 +684,9 @@ unsafe fn run(
         if import_u32.len != 0 {
             binding.import_u32 = Some(unsafe { text(import_u32)? });
         }
-        if operation >= BYTES_IR {
+        if nat_export {
+            binding.validate_nat().map_err(diag)?;
+        } else if operation >= BYTES_IR {
             binding.validate_byte_fold().map_err(diag)?;
         }
         match bindings {
@@ -911,6 +917,20 @@ unsafe fn run(
             0,
             0,
         ));
+    }
+    if operation == NAT_IR {
+        return binding
+            .nat_ir(&checked, target)
+            .map(String::into_bytes)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    if operation == NAT_OBJECT {
+        return binding
+            .nat_object(&checked, target)
+            .map(Artifact::from)
+            .map_err(diag);
     }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if let Some(startup) = startup {

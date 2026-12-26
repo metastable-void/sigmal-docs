@@ -135,10 +135,12 @@ int check_missing_target(int32_t target) {
     request.source = (sigmal_bytes){src, sizeof src - 1};
     request.export_name = (sigmal_bytes){(const uint8_t *)"addTwo", 6};
     request.target = target;
-    const int ops[] = {SIGMAL_OBJECT, SIGMAL_LINK, SIGMAL_BYTES_OBJECT, SIGMAL_BYTES_LINK};
+    const int ops[] = {SIGMAL_OBJECT, SIGMAL_LINK, SIGMAL_BYTES_OBJECT,
+                       SIGMAL_BYTES_LINK, SIGMAL_NAT_OBJECT};
     for (size_t i = 0; i < sizeof ops / sizeof ops[0]; ++i) {
         struct comparison test = {0};
         request.operation = ops[i];
+        request.arity = ops[i] == SIGMAL_NAT_OBJECT ? 1 : 0;
         sigmal_status status = sigmal_build_resolved(&request, &resolver, NULL, 0, receive, &test);
         if (status != SIGMAL_REQUEST_FAILED || test.calls != 1 || !test.equal || reads)
             return 0;

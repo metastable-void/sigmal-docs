@@ -58,6 +58,21 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
    A checked result of another type or an open Nat returns SIGMAL_REJECTED.
    This operation needs no LLVM backend. */
 enum { SIGMAL_NAT_BYTES = 11 };
+/* Experimental buffered export for a checked Nat -> Nat successor chain.
+   Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
+   IR needs no LLVM backend; OBJECT needs the selected embedded backend.
+   A source type or body outside this lowering returns REQUEST_FAILED.
+   The generated C entry takes:
+     const uint8_t *input, size_t input_len,
+     uint8_t *output, size_t output_cap, size_t *output_len,
+     uint8_t *scratch, size_t scratch_cap
+   and returns uint32_t. Size widths follow the target, not the compiler host.
+   Input and output use shortest little-endian bytes, with zero empty.
+   Entry return codes 0 success, 1 noncanonical input, 2 scratch exhausted,
+   3 output too small are separate from sigmal_status. On 1 and 2 the entry
+   leaves output and *output_len unchanged; on 3 it writes only the required
+   length to *output_len. See the buffered Nat section of the book for grants. */
+enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation
