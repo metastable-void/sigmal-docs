@@ -358,11 +358,15 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
         )
     } else if k.product_fold(value, a, b) || k.product_fold(value, b, a) {
         nat2_product_middle(size)
+    } else if k.subtraction_fold(value, a, b) {
+        nat2_subtraction_middle(size, false)
+    } else if k.subtraction_fold(value, b, a) {
+        nat2_subtraction_middle(size, true)
     } else if let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? {
         nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, or the checked two-input product",
+            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, the checked two-input product, or checked subtraction",
         ));
     };
     let mut prefix = String::new();
@@ -568,5 +572,66 @@ finish_product:
   br label %complete
 complete:
   %index = phi {size} [ 0, %zero_result ], [ %product_length, %finish_product ]"#
+    )
+}
+
+// shortcut: composed Nat operations need a checked runtime expression plan, when more than one result must be staged.
+fn nat2_subtraction_middle(size: &str, swapped: bool) -> String {
+    let (left, right) = if swapped { ("b", "a") } else { ("a", "b") };
+    format!(
+        r#"start:
+  %left_empty = icmp eq {size} %{left}_len, 0
+  %right_longer = icmp ugt {size} %{right}_len, %{left}_len
+  %zero = or i1 %left_empty, %right_longer
+  br i1 %zero, label %zero_result, label %capacity
+zero_result:
+  br label %complete
+capacity:
+  %scratch_fits = icmp ule {size} %{left}_len, %scratch_cap
+  br i1 %scratch_fits, label %calculate, label %exhausted
+exhausted:
+  ret i32 2
+calculate:
+  br label %loop
+loop:
+  %i = phi {size} [ 0, %calculate ], [ %next_i, %write ]
+  %borrow = phi i32 [ 0, %calculate ], [ %next_borrow, %write ]
+  %used = phi {size} [ 0, %calculate ], [ %next_used, %write ]
+  %more = icmp ult {size} %i, %{left}_len
+  br i1 %more, label %read_left, label %finish_subtraction
+read_left:
+  %left_ptr = getelementptr i8, ptr %{left}, {size} %i
+  %left_byte = load i8, ptr %left_ptr, align 1
+  %left_digit = zext i8 %left_byte to i32
+  %has_right = icmp ult {size} %i, %{right}_len
+  br i1 %has_right, label %read_right, label %missing_right
+read_right:
+  %right_ptr = getelementptr i8, ptr %{right}, {size} %i
+  %right_byte = load i8, ptr %right_ptr, align 1
+  %right_digit = zext i8 %right_byte to i32
+  br label %subtract
+missing_right:
+  br label %subtract
+subtract:
+  %digit = phi i32 [ %right_digit, %read_right ], [ 0, %missing_right ]
+  %difference = sub i32 %left_digit, %digit
+  %with_borrow = sub i32 %difference, %borrow
+  %negative = icmp slt i32 %with_borrow, 0
+  %next_borrow = zext i1 %negative to i32
+  %result_byte = trunc i32 %with_borrow to i8
+  %nonzero = icmp ne i8 %result_byte, 0
+  %next_i = add {size} %i, 1
+  %next_used = select i1 %nonzero, {size} %next_i, {size} %used
+  br label %write
+write:
+  %scratch_ptr = getelementptr i8, ptr %scratch, {size} %i
+  store i8 %result_byte, ptr %scratch_ptr, align 1
+  br label %loop
+finish_subtraction:
+  %underflow = icmp ne i32 %borrow, 0
+  %subtraction_length = select i1 %underflow, {size} 0, {size} %used
+  br label %complete
+complete:
+  %index = phi {size} [ 0, %zero_result ], [ %subtraction_length, %finish_subtraction ]"#
     )
 }

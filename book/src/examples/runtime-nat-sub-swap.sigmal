@@ -1,0 +1,10 @@
+Nat = .std.core.Nat;
+pred = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S k => k;
+};
+sub = \ (a : Nat) (b : Nat) -> Nat = ^ b {
+    Zero => a;
+    S k => pred (sub a k);
+};
+\ (a : Nat) (b : Nat) -> Nat = sub b a

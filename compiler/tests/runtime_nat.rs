@@ -266,6 +266,40 @@ fn buffered_nat_export_lowers_checked_product_only() {
 }
 
 #[test]
+fn buffered_nat_export_lowers_checked_subtraction_only() {
+    let source = include_bytes!("../../book/src/examples/runtime-nat-sub.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    let export = Export::new("runtimeSub", 2);
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = export.nat_ir(&unit, target).unwrap();
+        assert!(ir.contains("%with_borrow = sub i32 %difference, %borrow"));
+        assert!(ir.contains("%subtraction_length = select i1 %underflow"));
+        #[cfg(feature = "llvm")]
+        assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+    }
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/runtime-nat-sub-swap.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = export.nat_ir(&unit, target).unwrap();
+        assert!(ir.contains("%left_ptr = getelementptr i8, ptr %b"));
+        #[cfg(feature = "llvm")]
+        assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+    }
+    for modified in [
+        include_str!("../../book/src/examples/runtime-nat-sub.sigmal")
+            .replace("Zero => a;", "Zero => 0;"),
+        include_str!("../../book/src/examples/runtime-nat-sub.sigmal")
+            .replace("S k => pred (sub a k);", "S k => pred (pred (sub a k));"),
+    ] {
+        let unit = Compiler::new().check(modified.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err());
+    }
+}
+
+#[test]
 fn buffered_nat_export_lowers_closed_constants() {
     for (source, length) in [
         (

@@ -185,6 +185,26 @@ impl Kernel {
                 (subject == answer && seed == a) || (subject == a && seed == answer))
     }
 
+    // DECISION(2026-12-26): Recognize the checked Nat subtraction equation only. Why: a byte loop may replace recursion over a runtime value only when the recursive answer is decremented exactly once per step.
+    pub(crate) fn subtraction_fold(&self, value: Id, a: Id, b: Id) -> bool {
+        let Node::Cases { subject, elim } = self.get(value) else {
+            return false;
+        };
+        if *subject != b || elim.family != NAT || !elim.recursive || elim.arms.len() != 2 {
+            return false;
+        }
+        if elim.arms[NAT_ZERO] != a {
+            return false;
+        }
+        let Some((_, step)) = self.lambda(elim.arms[NAT_SUCCESSOR]) else {
+            return false;
+        };
+        let Some((answer, body)) = self.lambda(step) else {
+            return false;
+        };
+        self.plain_predecessor(body, answer)
+    }
+
     // mask (S k) = S (twice (mask k)). The inner fold must double
     // the previous answer, even when the predecessor k has the same type.
     fn mask_step(&self, step: Id) -> bool {

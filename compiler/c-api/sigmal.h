@@ -61,9 +61,10 @@ enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat function. The one-argument
    form accepts a closed constant, affine composition of fixed-stride folds,
    or the checked standard Nat predecessor.
-   The two-argument form also accepts closed constants, affine compositions
-   and an exact checked product. A field-independent uniform match can
-   surround these results. Set arity to 1 or 2.
+   The two-argument form also accepts closed constants, affine compositions,
+   an exact checked product, and checked saturating subtraction. A
+   field-independent uniform match can surround these results. Set arity to 1
+   or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.
@@ -74,7 +75,8 @@ enum { SIGMAL_NAT_BYTES = 11 };
      uint8_t *scratch, size_t scratch_cap
    and returns uint32_t. Size widths follow the target, not the compiler host.
    Input and output use shortest little-endian bytes, with zero empty.
-   Scratch and output_len must be disjoint from both inputs and the output.
+   Scratch and output_len must be disjoint from both inputs, the output, and
+   each other.
    Writable buffers must not overlap linked object data, including constants.
    Entry return codes 0 success, 1 noncanonical input, 2 scratch exhausted,
    3 output too small are separate from sigmal_status. On 1 and 2 the entry

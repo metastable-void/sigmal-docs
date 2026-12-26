@@ -473,12 +473,14 @@ check_runtime_nat() (
             undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
             test -z "$undefined"
         done
-        for kind in add weighted left mul two-constant two-uniform-match; do
+        for kind in add weighted left mul sub sub-swap two-constant two-uniform-match; do
             case $kind in
                 add) name=runtimeAdd ;;
                 weighted) name=runtimeWeighted ;;
                 left) name=runtimeLeft ;;
                 mul) name=runtimeMul ;;
+                sub) name=runtimeSub ;;
+                sub-swap) name=runtimeSubSwap ;;
                 two-constant) name=runtimeConstantTwo ;;
                 two-uniform-match) name=runtimeUniformTwo ;;
             esac
@@ -570,12 +572,14 @@ check_runtime_nat() (
         "$work/runtime-nat-pred-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add weighted left mul two-constant two-uniform-match; do
+    for kind in add weighted left mul sub sub-swap two-constant two-uniform-match; do
         case $kind in
             add) name=runtimeAdd ;;
             weighted) name=runtimeWeighted ;;
             left) name=runtimeLeft ;;
             mul) name=runtimeMul ;;
+            sub) name=runtimeSub ;;
+            sub-swap) name=runtimeSubSwap ;;
             two-constant) name=runtimeConstantTwo ;;
             two-uniform-match) name=runtimeUniformTwo ;;
         esac
