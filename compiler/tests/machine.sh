@@ -383,7 +383,7 @@ check_runtime_nat() (
     fi
     wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
     for target in x86_64 wasm32; do
-        for kind in identity plus1 plus256 plus257 double triple5 stride257 constant0 constant5 constant64; do
+        for kind in identity plus1 plus256 plus257 double triple5 stride257 constant0 constant5 constant64 constant300; do
             case $kind in
                 identity) name=runtimeIdentity ;;
                 plus1) name=runtimePlus1 ;;
@@ -395,6 +395,7 @@ check_runtime_nat() (
                 constant0) name=runtimeConstant0 ;;
                 constant5) name=runtimeConstant5 ;;
                 constant64) name=runtimeConstant64 ;;
+                constant300) name=runtimeConstant300 ;;
             esac
             "$cli" "$target-object" "$name" 'Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
@@ -404,7 +405,7 @@ check_runtime_nat() (
     done
     cmp "$work/runtime-nat-c-api-x86.o" "$work/x86_64-runtime-plus1.o"
     cmp "$work/runtime-nat-c-api-wasm.o" "$work/wasm32-runtime-plus1.o"
-    "$cc" -std=c11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+    "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat.c "$work"/x86_64-runtime-*.o \
         -o "$work/runtime-nat"
     "$work/runtime-nat"
@@ -416,7 +417,7 @@ check_runtime_nat() (
         -o "$work/runtime-nat.wasm"
     test "$(wasm-interp "$work/runtime-nat.wasm" -r check_runtime_nat)" = \
         'check_runtime_nat() => i32:0'
-    for kind in plus1 double triple5 stride257 constant0 constant5 constant64; do
+    for kind in plus1 double triple5 stride257 constant0 constant5 constant64 constant300; do
         case $kind in
             plus1) name=runtimePlus1 ;;
             double) name=runtimeDouble ;;
@@ -425,6 +426,7 @@ check_runtime_nat() (
             constant0) name=runtimeConstant0 ;;
             constant5) name=runtimeConstant5 ;;
             constant64) name=runtimeConstant64 ;;
+            constant300) name=runtimeConstant300 ;;
         esac
         "$cli" x86_64-ir "$name" 'Nat->Nat' \
             < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/runtime-nat-$kind.ll"
@@ -434,7 +436,7 @@ check_runtime_nat() (
             "$work/runtime-nat-$kind.bc" -o "$work/runtime-nat-$kind-optimized.o"
         test -z "$("$tools/llvm-nm" -u "$work/runtime-nat-$kind-optimized.o")"
     done
-    "$cc" -std=c11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+    "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat.c \
         "$work/x86_64-runtime-identity.o" "$work/runtime-nat-plus1-optimized.o" \
         "$work/x86_64-runtime-plus256.o" "$work/x86_64-runtime-plus257.o" \
@@ -442,6 +444,7 @@ check_runtime_nat() (
         "$work/runtime-nat-stride257-optimized.o" \
         "$work/runtime-nat-constant0-optimized.o" "$work/runtime-nat-constant5-optimized.o" \
         "$work/runtime-nat-constant64-optimized.o" \
+        "$work/runtime-nat-constant300-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
     echo 'Buffered pure Nat arithmetic matched C on x86-64 and Wasm.'

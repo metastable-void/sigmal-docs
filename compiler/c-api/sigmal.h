@@ -58,8 +58,8 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
    A checked result of another type or an open Nat returns SIGMAL_REJECTED.
    This operation needs no LLVM backend. */
 enum { SIGMAL_NAT_BYTES = 11 };
-/* Experimental buffered export for a checked Nat -> Nat constant fitting
-   in U64, successor chain, or fixed-stride fold with a closed seed.
+/* Experimental buffered export for a checked Nat -> Nat closed constant,
+   successor chain, or fixed-stride fold with a closed seed.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.
@@ -69,6 +69,7 @@ enum { SIGMAL_NAT_BYTES = 11 };
      uint8_t *scratch, size_t scratch_cap
    and returns uint32_t. Size widths follow the target, not the compiler host.
    Input and output use shortest little-endian bytes, with zero empty.
+   Writable buffers must not overlap linked object data, including constants.
    Entry return codes 0 success, 1 noncanonical input, 2 scratch exhausted,
    3 output too small are separate from sigmal_status. On 1 and 2 the entry
    leaves output and *output_len unchanged; on 3 it writes only the required

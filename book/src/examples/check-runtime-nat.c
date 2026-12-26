@@ -37,6 +37,8 @@ extern uint32_t runtimeConstant5(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant64(const uint8_t *, size_t, uint8_t *, size_t,
                                   size_t *, uint8_t *, size_t);
+extern uint32_t runtimeConstant300(const uint8_t *, size_t, uint8_t *, size_t,
+                                   size_t *, uint8_t *, size_t);
 
 static size_t encode(uint32_t number, uint8_t *bytes) {
     size_t length = 0;
@@ -119,6 +121,11 @@ int check_runtime_nat(void) {
     fill(eight_ff, sizeof eight_ff, 0xff);
     CHECK(succeeds(runtimeConstant64, input, sizeof input,
                    eight_ff, sizeof eight_ff) == 0);
+    uint8_t constant300[301];
+    fill(constant300, sizeof constant300, 0);
+    constant300[300] = 1;
+    CHECK(succeeds(runtimeConstant300, input, sizeof input,
+                   constant300, sizeof constant300) == 0);
 
     uint8_t output[302], scratch[302];
     size_t length = 777;
@@ -153,6 +160,17 @@ int check_runtime_nat(void) {
     CHECK(runtimeConstant64(input, sizeof input, output, 8, &length,
                             scratch, 8) == 0);
     CHECK(length == 8 && equal(output, eight_ff, 8) && output[8] == 0xa5);
+    fill(output, sizeof output, 0xa5);
+    length = 777;
+    CHECK(runtimeConstant300(input, sizeof input, output, 301, &length,
+                             scratch, 300) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeConstant300(input, sizeof input, output, 300, &length,
+                             scratch, 301) == 3);
+    CHECK(length == 301 && output[0] == 0xa5);
+    CHECK(runtimeConstant300(input, sizeof input, output, 301, &length,
+                             scratch, 301) == 0);
+    CHECK(length == 301 && equal(output, constant300, 301) && output[301] == 0xa5);
     length = 777;
     output[0] = 0xa5;
     CHECK(runtimePlus1(invalid, sizeof invalid, output, 0, &length,

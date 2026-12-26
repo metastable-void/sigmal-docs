@@ -59,44 +59,46 @@ fn buffered_nat_export_rejects_other_functions() {
 
 #[test]
 fn buffered_nat_export_lowers_closed_constants() {
-    for (source, carry) in [
+    for (source, length) in [
         (
             include_bytes!("../../book/src/examples/runtime-nat-constant0.sigmal").as_slice(),
             0,
         ),
         (
             include_bytes!("../../book/src/examples/runtime-nat-constant5.sigmal").as_slice(),
-            5,
+            1,
         ),
         (
             include_bytes!("../../book/src/examples/runtime-nat-constant64.sigmal").as_slice(),
-            u64::MAX,
+            8,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-constant300.sigmal").as_slice(),
+            301,
         ),
     ] {
         let unit = Compiler::new().check(source).unwrap();
-        let ir = Export::new("constantNat", 1)
-            .nat_ir(&unit, Target::X86_64)
-            .unwrap();
-        assert!(ir.contains("%has_input = icmp ult i64 %index, 0"));
-        assert!(ir.contains(&format!("%carry = phi i64 [ {carry}, %start ]")));
+        for (target, width) in [(Target::X86_64, "i64"), (Target::Wasm32, "i32")] {
+            let ir = Export::new("constantNat", 1).nat_ir(&unit, target).unwrap();
+            assert!(ir.contains(&format!("%has_input = icmp ult {width} %index, {length}")));
+            assert!(ir.contains("%carry = phi i64 [ 0, %start ]"));
+        }
     }
     let export = Export::new("constantNat", 1);
-    for (source, carry) in [
+    for (source, length) in [
         ("Nat.S 0", 1),
-        ("256", 256),
-        ("18446744073709551615", u64::MAX),
+        ("256", 2),
+        ("Nat.S 18446744073709551615", 9),
+        ("0x100000000000000000000000000000000", 17),
     ] {
         let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {source}");
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         let ir = export.nat_ir(&unit, Target::X86_64).unwrap();
-        assert!(ir.contains(&format!("%carry = phi i64 [ {carry}, %start ]")));
+        assert!(ir.contains(&format!("%has_input = icmp ult i64 %index, {length}")));
+        if source.ends_with("= 256") {
+            assert!(ir.contains("[2 x i8] c\"\\00\\01\""));
+        }
     }
-    let source = "Nat = .std.core.Nat; \\ (n : Nat) -> Nat = 18446744073709551616";
-    let unit = Compiler::new().check(source.as_bytes()).unwrap();
-    assert_eq!(
-        export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
-        "buffered Nat seed exceeds U64"
-    );
     for body in [
         "^ n { Zero => 5; S k => 5; }",
         "^ n { Zero => 5; S k => f k; }",
