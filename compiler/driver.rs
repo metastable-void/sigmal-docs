@@ -76,6 +76,7 @@ enum Binding<'a> {
     Record(RecordExports<'a>),
     Slice(Export<'a>),
     Nat(Export<'a>),
+    List(Export<'a>),
     Objects(Vec<&'a str>),
 }
 
@@ -190,6 +191,29 @@ impl<'a> Build<'a> {
         has_objects: bool,
         usage: &'static str,
     ) -> Result<Self, Box<dyn Error>> {
+        if name != "--export" && name != "--link-objects" && spec == "list" {
+            let target = match format {
+                Format::SliceIr(target) | Format::Object(target) => target,
+                _ => return Err("a list export needs target-specific IR or an object".into()),
+            };
+            if target == Target::WindowsX86_64 {
+                return Err("buffered List U8 exports do not yet support the Windows C ABI".into());
+            }
+            if has_objects || !options.is_empty() {
+                return Err("a list export takes no options or objects".into());
+            }
+            let export = Export::new(name, 0);
+            export.validate_list()?;
+            if matches!(format, Format::Object(_)) {
+                target.require_backend()?;
+            }
+            return Ok(Self {
+                format,
+                binding: Binding::List(export),
+                startup: None,
+                output_bytes: usize::MAX,
+            });
+        }
         if name != "--export" && (spec == "Nat->Nat" || spec == "Nat,Nat->Nat") {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
@@ -371,7 +395,7 @@ impl<'a> Build<'a> {
         objects: &[(K, T)],
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
-        use Binding::{Function, Nat, Record, Slice};
+        use Binding::{Function, List, Nat, Record, Slice};
         match (self.format, &self.binding, unit) {
             (Format::Ir, Record(fields), Some(unit)) => {
                 return Ok(fields.llvm_ir(unit)?.into_bytes());
@@ -386,6 +410,9 @@ impl<'a> Build<'a> {
             (Format::SliceIr(t), Nat(f), Some(unit)) => {
                 return Ok(f.nat_ir(unit, t)?.into_bytes());
             }
+            (Format::SliceIr(t), List(f), Some(unit)) => {
+                return Ok(f.list_ir(unit, t)?.into_bytes());
+            }
             _ => {}
         }
         #[cfg(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -397,6 +424,7 @@ impl<'a> Build<'a> {
                 (Format::Object(t), Function(f), Some(u)) => return f.object(u, t),
                 (Format::Object(t), Slice(f), Some(u)) => return f.byte_fold_object(u, t),
                 (Format::Object(t), Nat(f), Some(u)) => return f.nat_object(u, t),
+                (Format::Object(t), List(f), Some(u)) => return f.list_object(u, t),
                 _ => {}
             }
             // Repeated keys can supply different objects. Read in link order.
@@ -442,7 +470,9 @@ impl<'a> Build<'a> {
                     let exports = match binding {
                         Record(r) => ExecutableExports::Record(r),
                         Slice(f) => ExecutableExports::ByteFold(*f),
-                        Nat(_) => unreachable!("Nat exports accept object output only"),
+                        Nat(_) | List(_) => {
+                            unreachable!("buffered exports accept object output only")
+                        }
                         Function(f) => {
                             if let Some(startup) = self.startup {
                                 return link

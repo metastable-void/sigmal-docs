@@ -1542,9 +1542,48 @@ static void test_nat_export(void) {
 #endif
 }
 
+static void test_list_export(void) {
+    sigmal_request req = {0};
+    req.source = B("&{ List; } = .std.core; &{ U8; } = .machine; "
+                   "copy = \\ (xs : List U8) -> List U8 = ^ xs { "
+                   "Nil => List.Nil U8; "
+                   "Cons b tail => List.Cons U8 b (copy tail); }; copy");
+    req.operation = SIGMAL_LIST_IR;
+    req.export_name = B("copy");
+    struct observed errors = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery delivery = {&artifact, NULL, report, &errors};
+    for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+        req.target = target;
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *ir = sigmal_artifact_view(artifact, &length);
+        assert(length > 50 && !memcmp(ir, "define i32 @copy", strlen("define i32 @copy")));
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.arity = 1;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.arity = 0;
+    req.target = SIGMAL_WINDOWS_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.target = SIGMAL_WASM32;
+    req.operation = SIGMAL_LIST_OBJECT;
+#ifdef TEST_LLVM
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    size_t length;
+    const uint8_t *object = sigmal_artifact_view(artifact, &length);
+    assert(length >= 4 && !memcmp(object, "\0asm", 4));
+    sigmal_artifact_release(artifact);
+#else
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+#endif
+}
+
 int main(void) {
     test_nat_bytes();
     test_nat_export();
+    test_list_export();
     test_portable_builtin_id();
     test_portable_local_brands();
     test_c_records(SIGMAL_IR);

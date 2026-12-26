@@ -556,9 +556,12 @@ unsafe fn run(
     const NAT_BYTES: i32 = 11;
     const NAT_IR: i32 = 12;
     const NAT_OBJECT: i32 = 13;
+    const LIST_IR: i32 = 14;
+    const LIST_OBJECT: i32 = 15;
     let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
+    let list_export = matches!(operation, LIST_IR | LIST_OBJECT);
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
-    let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export;
+    let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export || list_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
@@ -567,9 +570,9 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=NAT_OBJECT)
+    if !matches!(operation, 0..=LIST_OBJECT)
         || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
-        || (nat_export && !matches!(target, 0 | 1))
+        || ((nat_export || list_export) && !matches!(target, 0 | 1))
     {
         return Err(invalid("invalid operation or target"));
     }
@@ -614,6 +617,12 @@ unsafe fn run(
     {
         return Err(invalid("byte folds take no import or additional objects"));
     }
+    if list_export && (arity != 0 || import_u32.len != 0 || object_count != 0 || bindings.is_some())
+    {
+        return Err(invalid(
+            "byte-list exports take no scalar arguments, imports, objects or bindings",
+        ));
+    }
     if !matches!(operation, 3 | 4) && !executable && object_count != 0 {
         return Err(invalid("objects require a link request"));
     }
@@ -649,7 +658,7 @@ unsafe fn run(
     {
         return Err(invalid("C record calls require wasm32 or x86-64 C ABI"));
     }
-    if target_required && !matches!(operation, BYTES_IR | NAT_IR) {
+    if target_required && !matches!(operation, BYTES_IR | NAT_IR | LIST_IR) {
         // Another Rust dependency can enable a backend on sigmal without
         // requesting that backend on the C interface.
         match target {
@@ -686,6 +695,8 @@ unsafe fn run(
         }
         if nat_export {
             binding.validate_nat().map_err(diag)?;
+        } else if list_export {
+            binding.validate_list().map_err(diag)?;
         } else if operation >= BYTES_IR {
             binding.validate_byte_fold().map_err(diag)?;
         }
@@ -925,10 +936,24 @@ unsafe fn run(
             .map(Artifact::from)
             .map_err(diag);
     }
+    if operation == LIST_IR {
+        return binding
+            .list_ir(&checked, target)
+            .map(String::into_bytes)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if operation == NAT_OBJECT {
         return binding
             .nat_object(&checked, target)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    if operation == LIST_OBJECT {
+        return binding
+            .list_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }

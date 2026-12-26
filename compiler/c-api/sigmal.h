@@ -88,6 +88,20 @@ enum { SIGMAL_NAT_BYTES = 11 };
    length to *output_len. See the buffered Nat section of the book for the
    complete buffer contract. */
 enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
+/* Experimental pure List U8 -> List U8 buffered export.
+   Use WASM32 or X86_64 with arity zero, no bindings, imports or objects.
+   IR needs no LLVM backend; OBJECT needs the selected embedded backend.
+   The entry signature is:
+     uint32_t entry(const uint8_t *input, size_t input_len,
+                    uint8_t *output, size_t output_cap, size_t *output_len);
+   Size widths follow the target. Each nonempty range is valid and initialized;
+   zero lengths allow null pointers. Input and output are disjoint, and input
+   stays unchanged until return. output_len is writable and disjoint from both.
+   Status 0 writes the result and its length. Status 2 means the required
+   length exceeds size_t and leaves output and *output_len unchanged. Status 3
+   writes only the required length to *output_len and leaves output unchanged.
+   A source outside the checked forward-producer shape fails the request. */
+enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation
@@ -129,7 +143,8 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    other operations use target. The compiler validates the operation,
    target and export request before checking source. Object and link requests for a
    backend omitted at build time return SIGMAL_REQUEST_FAILED before any
-   source or object provider runs. Both targets support SIGMAL_BYTES_IR
+   source or object provider runs. Both targets support SIGMAL_BYTES_IR and
+   SIGMAL_LIST_IR
    even without a backend. Duplicate or reserved unit
    keys fail the request and identify the key in unit with range [0, 0).
    A missing receiver causes failure without a callback. */

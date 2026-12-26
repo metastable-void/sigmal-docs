@@ -42,6 +42,8 @@ mod c_abi;
 pub(crate) use c_abi::c_abi_ir;
 mod nat;
 pub(crate) use nat::nat_ir;
+mod list;
+pub(crate) use list::list_ir;
 
 type Inputs = BTreeMap<Id, (Id, String)>;
 

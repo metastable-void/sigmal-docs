@@ -1,0 +1,12 @@
+&{ List; } = .std.core;
+&{ U8; U32; eqWord; widen; } = .machine;
+
+escape = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ eqWord (widen byte) 0 {
+        True => List.Cons U8 0 (List.Cons U8 0 (escape tail));
+        False => List.Cons U8 byte (escape tail);
+    };
+};
+
+escape

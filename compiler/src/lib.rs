@@ -785,6 +785,29 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A pure List U8 producer has one buffered input and no imports.
+    pub fn validate_list(self) -> Result<()> {
+        self.validate()?;
+        if self.arity != 0 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a byte-list export needs no scalar arguments or imports",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Emit a bounded C entry for a checked List U8 -> List U8 producer.
+    pub fn list_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate_list()?;
+        emit::list_ir(unit, self.name, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn list_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.list_ir(unit, target)?, target).map_err(backend_error)
+    }
+
     /// Emit a buffered C entry for a checked constant, affine composition, product, subtraction, or predecessor.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
@@ -1510,6 +1533,16 @@ impl Checked {
     /// Lower a Bytes -> M U32 or pure List U8 -> U32 fold to a pointer and byte count.
     pub fn byte_fold_ir(&self, export: &str, target: Target) -> Result<String> {
         Export::new(export, 0).byte_fold_ir(self, target)
+    }
+
+    /// Lower a checked List U8 producer to a buffered C entry.
+    pub fn list_ir(&self, export: &str, target: Target) -> Result<String> {
+        Export::new(export, 0).list_ir(self, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn list_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
+        Export::new(export, 0).list_object(self, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

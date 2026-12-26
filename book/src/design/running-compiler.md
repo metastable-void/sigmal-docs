@@ -5002,6 +5002,25 @@ The accumulator may instead be a nonempty structural record whose fields are ord
 
 For bytes `17, 42, 255`, it returns `25755963`; an empty input returns `1`. `sh compiler/check.sh --llvm` runs the linked C caller on x86-64 and Wasm. The record fields must have scalar machine types. The result may project or combine fields of one checked fold term; another use of the input or an independently rebuilt copy of that fold is unsupported. The `Nil` arm must return the accumulator itself, and the `Cons` arm must directly call the recursive hypothesis with a new record state.
 
+### Writing a pure byte list into a caller buffer
+
+The `list` export mode accepts one checked `List U8 -> List U8` function and emits target-specific IR or an object. The [escape example](../examples/list-byte-escape.sigmal) writes a second zero after each zero in the input:
+
+```sigmal
+{{#include ../examples/list-byte-escape.sigmal}}
+```
+
+The first exporter recognizes one recursive match on the whole input. The `Nil` arm builds a fixed finite list. The `Cons` arm may choose branches using only the current byte, emit zero or more bytes computed from that byte, then use the recursive result exactly once at the end. It cannot use the tail separately, inspect the recursive result, duplicate it or reorder input. This is a lowering limit, not a change to the meaning of `List`.
+
+```sh
+target/release/sigmalc x86_64-object escape list < book/src/examples/list-byte-escape.sigmal > escape.o
+target/release/sigmalc wasm32-object escape list < book/src/examples/list-byte-escape.sigmal > escape-wasm.o
+```
+
+The entry has the C shape `uint32_t escape(const uint8_t *input, size_t input_len, uint8_t *output, size_t output_cap, size_t *output_len)`. Size widths follow the selected target. Nonempty ranges must be initialized and valid; zero-length input or output may use null. The two buffers must be disjoint. Keep input unchanged throughout the call and make `output_len` writable and disjoint from both buffers. The result is written from the start of `output`; the function retains no pointers.
+
+The entry first counts the required bytes, then writes them. Status `0` writes the result and its length. Status `3` means the output is too small: it writes the required length and leaves the output bytes unchanged. Status `2` means the required length exceeds `size_t`: it leaves both output and `*output_len` unchanged. The [C caller](../examples/check-list-output.c) also exercises a [filter with a nonempty empty-input result](../examples/list-byte-filter-suffix.sigmal) on native and Wasm objects. No target allocator or scratch buffer is needed. Source checking and IR generation need no LLVM backend; object output needs the selected embedded backend. The first emitter limits nested output choices to 64 and charges generated IR against the compiler budget. The C API operations are `SIGMAL_LIST_IR` and `SIGMAL_LIST_OBJECT`.
+
 ## Updating a CRC-32 across buffers
 
 Suppose a driver receives `1234` in one buffer and `56789` in the next. It can release each buffer after reading it. The only state it needs to keep is the 32-bit checksum. Start with zero and pass each result to the next call. An empty buffer leaves the checksum unchanged.

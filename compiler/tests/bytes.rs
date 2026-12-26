@@ -63,6 +63,60 @@ const INPUTS: &[u8] = include_bytes!("../../book/src/examples/checksum-inputs.si
 const LIST_FOLD: &str = include_str!("../../book/src/examples/list-byte-fold.sigmal");
 const LIST_WORDS: &str = include_str!("../../book/src/examples/list-byte-fold-words.sigmal");
 const LIST_RECORD: &str = include_str!("../../book/src/examples/list-byte-record-fold.sigmal");
+const LIST_ESCAPE: &str = include_str!("../../book/src/examples/list-byte-escape.sigmal");
+
+#[test]
+fn a_pure_byte_list_producer_has_a_buffered_export() {
+    let unit = Compiler::new().check(LIST_ESCAPE.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.list_ir("escape", target).unwrap();
+        assert!(ir.contains("%short = icmp ugt"));
+        assert!(ir.contains("store i8"));
+        assert!(ir.contains("ret i32 3"));
+    }
+    for source in [
+        r"&{ List; } = .std.core; &{ U8; } = .machine;
+           \ (xs : List U8) -> List U8 = xs",
+        r"&{ List; } = .std.core; &{ U8; } = .machine;
+           \ (xs : List U8) -> List U8 = ^ xs {
+               Nil => List.Nil U8;
+               Cons byte tail => tail;
+           }",
+    ] {
+        let checked = Compiler::new().check(source.as_bytes()).unwrap();
+        assert_eq!(
+            checked
+                .list_ir("rejected", Target::X86_64)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+}
+
+#[test]
+fn shared_byte_list_choices_obey_the_emission_budget() {
+    let mut source = String::from(
+        r"&{ List; } = .std.core; &{ U8; U32; eqWord; widen; } = .machine;
+        emit = \ (xs : List U8) -> List U8 = ^ xs {
+            Nil => List.Nil U8;
+            Cons byte tail => {
+                a0 = emit tail;",
+    );
+    for i in 1..=14 {
+        source.push_str(&format!(
+            "a{i} = ^ eqWord (widen byte) {i} {{ True => List.Cons U8 byte a{}; False => a{}; }};",
+            i - 1,
+            i - 1
+        ));
+    }
+    source.push_str("a14 }; }; emit");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(
+        unit.list_ir("expanding", Target::Wasm32).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
 
 fn fixture() -> Compiler {
     let mut c = Compiler::new();
