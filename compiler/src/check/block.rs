@@ -108,14 +108,13 @@ impl Checker<'_> {
                         self.inputs.direct_sites.insert(id);
                     }
                     if let Some(name) = name.as_ref()
-                        && let Some(prefix) = self.inputs.current_owner_prefix(expr.span.end)
                         && let Some((_, sites)) = self
                             .inputs
                             .candidate_owners
                             .get(&(Rc::as_ptr(&name.resolved) as usize))
                     {
                         for &id in sites {
-                            self.inputs.owner_prefixes.insert(id, prefix);
+                            self.inputs.owner_items.insert(id, item);
                         }
                     }
                     if let (Some(key), Some(name)) = (symbol, name) {

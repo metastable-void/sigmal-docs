@@ -14,7 +14,7 @@ pub(super) struct Inputs<'a> {
     pub(super) direct_sites: BTreeSet<Id>,
     // DECISION(2026-12-25): Keep each owner's key cell alive while matching sites to bindings. Why: text names and offsets can overlap in nested or profile checks. Rejected: matching by name (a later check could overwrite the owner).
     pub(super) candidate_owners: BTreeMap<usize, (Rc<core::cell::OnceCell<Symbol>>, Vec<Id>)>,
-    pub(super) owner_prefixes: BTreeMap<Id, [u8; 32]>,
+    pub(super) owner_items: BTreeMap<Id, Item>,
     // Only caller-supplied units have logical IDs. Builtins live in the
     // separate root field map, even if the caller has a row named "std".
     path: Vec<Rc<str>>,
@@ -28,12 +28,10 @@ pub(super) struct Inputs<'a> {
     pub(super) remaining: usize,
 }
 
-// DECISION(2026-12-25): Keep a token snapshot for v5's exact fallback. Why: some sites lack a named owner whose source prefix can be pinned. Rejected: raw source bytes (formatting invalidated interfaces).
-// shortcut: edits before a named owner and sites without one still invalidate, add checked owner descriptors for broader reuse.
+// DECISION(2026-12-26): Keep a token snapshot for the exact fallback. Why: some sites lack a named owner whose checked definition can be exported. Rejected: raw source bytes (formatting invalidated interfaces).
 struct Snapshot {
     digest: [u8; 32],
     dependencies: [u8; 32],
-    prefixes: Vec<(usize, [u8; 32])>,
     // DECISION(2026-12-25): Track contracts per checked unit graph. Why: a caller's registration cannot change a producer's interface class. Rejected: the checker's global contract map (caller order affected verification).
     contracts: bool,
 }
@@ -42,52 +40,15 @@ impl Snapshot {
     fn source(source: &[u8]) -> Self {
         let mut tokens = replay::Sha256::new();
         tokens.update(b"sigmal-interface-inputs-v3-tokens");
-        let mut prefixes = Vec::new();
-        let mut prefix = replay::digest(b"sigmal-interface-v5-token-prefix");
-        let mut braces = 0usize;
-        let mut preceding = [None, None];
-        let mut has_site = false;
         if let Ok(source_text) = core::str::from_utf8(source)
             && let Ok(lexed) = crate::lexer::lex(source_text)
         {
-            let may_have_sites = lexed.windows(3).any(|window| {
-                matches!(&source[window[0].span.clone()], b"@" | b"&@" | b"#@")
-                    && &source[window[1].span.clone()] == b"{"
-                    && &source[window[2].span.clone()] == b"}"
-            });
             for token in lexed {
                 if !matches!(&token.kind, crate::lexer::Kind::Eof) {
                     let spelling = &source[token.span.clone()];
                     let length = (spelling.len() as u64).to_be_bytes();
                     tokens.update(&length);
                     tokens.update(spelling);
-                    if may_have_sites {
-                        let mut event = replay::Sha256::new();
-                        event.update(&prefix);
-                        event.update(&length);
-                        event.update(spelling);
-                        prefix = event.finish();
-                        if spelling == b"}"
-                            && preceding[1] == Some(b"{".as_slice())
-                            && matches!(preceding[0], Some(b"@" | b"&@" | b"#@"))
-                        {
-                            has_site = true;
-                        }
-                        if let crate::lexer::Kind::Punct(p) = &token.kind {
-                            match p.as_str() {
-                                "{" => braces += 1,
-                                "}" => braces = braces.saturating_sub(1),
-                                ";" if braces == 0 => {
-                                    if has_site {
-                                        prefixes.push((token.span.start, prefix));
-                                    }
-                                    has_site = false;
-                                }
-                                _ => (),
-                            }
-                        }
-                        preceding = [preceding[1], Some(spelling)];
-                    }
                 }
             }
         } else {
@@ -101,7 +62,6 @@ impl Snapshot {
         Self {
             digest: replay::digest(&transcript),
             dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
-            prefixes,
             contracts: false,
         }
     }
@@ -169,15 +129,6 @@ impl Inputs<'_> {
 
     pub(super) fn current_contracts(&self) -> bool {
         self.snapshots.last().expect("checking a unit").contracts
-    }
-
-    pub(super) fn current_owner_prefix(&self, after: usize) -> Option<[u8; 32]> {
-        self.snapshots.last().and_then(|snapshot| {
-            let index = snapshot
-                .prefixes
-                .partition_point(|(start, _)| *start < after);
-            snapshot.prefixes.get(index).map(|(_, digest)| *digest)
-        })
     }
 
     pub(super) fn mark_contract(&mut self) {
@@ -435,7 +386,6 @@ impl Checker<'_> {
                 Snapshot {
                     digest: Snapshot::portable(&package.bytes),
                     dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
-                    prefixes: Vec::new(),
                     contracts: false,
                 },
             )
@@ -462,7 +412,6 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
 
     #[test]
     fn streamed_source_snapshot_matches_the_original_token_transcript() {
@@ -485,26 +434,6 @@ mod tests {
             let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
             transcript.extend_from_slice(&replay::digest(&tokens));
             assert_eq!(Snapshot::source(source).digest, replay::digest(&transcript));
-        }
-
-        let source = b"s = @{}; s";
-        let mut prefix = replay::digest(b"sigmal-interface-v5-token-prefix");
-        for token in crate::lexer::lex(core::str::from_utf8(source).unwrap()).unwrap() {
-            if matches!(token.kind, crate::lexer::Kind::Eof) {
-                break;
-            }
-            let spelling = &source[token.span.clone()];
-            let mut event = prefix.to_vec();
-            event.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
-            event.extend_from_slice(spelling);
-            prefix = replay::digest(&event);
-            if spelling == b";" {
-                assert_eq!(
-                    Snapshot::source(source).prefixes,
-                    vec![(token.span.start, prefix)]
-                );
-                break;
-            }
         }
     }
 }

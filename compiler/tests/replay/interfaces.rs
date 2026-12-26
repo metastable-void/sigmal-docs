@@ -327,42 +327,135 @@ fn direct_sites_survive_unrelated_siblings_and_binding_order() {
 }
 
 #[test]
-fn named_owner_sites_use_the_tokens_through_the_owner() {
+fn named_owner_sites_use_the_checked_owner() {
     let source = b"a = { s = @{}; s }; &{ x = a; }";
     let sibling = b"a = { s = @{}; s }; n = 0; &{ x = a; }";
     let saved = export(source);
     assert_eq!(saved, export(sibling));
+    assert_eq!(saved, export(b"n = 0; a = { s = @{}; s }; &{ x = a; }"));
+    assert_eq!(
+        saved,
+        export(b"a = { s = @{}; ignored = 0; s }; &{ x = a; }")
+    );
     let mut compiler = Compiler::new();
-    compiler.add_unit("p", sibling).unwrap();
+    compiler
+        .add_unit("p", b"n = 0; a = { s = @{}; s }; &{ x = a; }")
+        .unwrap();
     compiler.add_interface("p", saved.as_slice()).unwrap();
     compiler.check(b".p").unwrap();
 
-    for changed in [
-        b"n = 0; a = { s = @{}; s }; &{ x = a; }".as_slice(),
-        b"a = { s = @{}; ignored = 0; s }; &{ x = a; }",
-    ] {
-        assert_ne!(saved, export(changed));
-        let mut compiler = Compiler::new();
-        compiler.add_unit("p", changed).unwrap();
-        compiler.add_interface("p", saved.as_slice()).unwrap();
-        assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
-    }
-
-    let dependent = b"n = 0; a = { s = @{}; ignored = n; s }; a";
-    let changed = b"n = 1; a = { s = @{}; ignored = n; s }; a";
+    let dependent = b"n = 0; a = { s = @{}; &{ s = s; m = n; } }; a.s";
+    let changed = b"n = 1; a = { s = @{}; &{ s = s; m = n; } }; a.s";
     assert_eq!(judgment(&export(dependent)), judgment(&export(changed)));
     assert_ne!(export(dependent), export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", export(dependent)).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let swapped = b"a = { s = @{}; t = @{}; u = @{}; &{ s = s; y = t; z = u; } }; a.s";
+    let swapped_changed = b"a = { s = @{}; t = @{}; u = @{}; &{ s = s; y = u; z = t; } }; a.s";
+    assert_eq!(
+        judgment(&export(swapped)),
+        judgment(&export(swapped_changed))
+    );
+    assert_ne!(export(swapped), export(swapped_changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", swapped_changed).unwrap();
+    compiler.add_interface("p", export(swapped)).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
 
     let shadowed = b"a = { a = @{}; a }; a";
     assert_eq!(export(shadowed), export(b"a = { a = @{}; a }; n = 0; a"));
-    assert_ne!(
+    assert_eq!(
         export(shadowed),
         export(b"a = { a = @{}; ignored = 0; a }; a")
     );
 
     let profile = b"id = { s = @{}; ignored = 0; s }; &{ ... } = .std.core.prelude; id";
     let changed = b"id = { s = @{}; s }; &{ ... } = .std.core.prelude; id";
-    assert_ne!(export(profile), export(changed));
+    assert_eq!(export(profile), export(changed));
+}
+
+#[test]
+fn named_owner_evidence_follows_sites_from_other_owners() {
+    let original =
+        b"b = { t = @{}; &{ t = t; m = 0; } }; a = { s = @{}; &{ s = s; k = b.t; } }; a.s";
+    let changed =
+        b"b = { t = @{}; &{ t = t; m = 1; } }; a = { s = @{}; &{ s = s; k = b.t; } }; a.s";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let original =
+        b"&{ ... } = &{ t = { u = @{}; u }; m = 0; }; a = { s = @{}; &{ s = s; k = t; } }; a.s";
+    let changed =
+        b"&{ ... } = &{ t = { u = @{}; u }; m = 1; }; a = { s = @{}; &{ s = s; k = t; } }; a.s";
+    assert_eq!(judgment(&export(original)), judgment(&export(changed)));
+    assert_ne!(export(original), export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", export(original)).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn imported_anonymous_site_uses_its_pinned_dependency() {
+    let dependency = b"&{ x = { s = @{}; s }; }";
+    let mut original = Compiler::new();
+    original.add_unit("d", dependency).unwrap();
+    let saved = original.check(b".d.x").unwrap().into_interface().unwrap();
+    let mut edited = Compiler::new();
+    edited.add_unit("d", dependency).unwrap();
+    assert_eq!(
+        saved,
+        edited
+            .check(b"unused = 0; .d.x")
+            .unwrap()
+            .into_interface()
+            .unwrap()
+    );
+    edited.add_unit("p", b"unused = 0; .d.x").unwrap();
+    edited.add_interface("p", saved).unwrap();
+    edited.check(b".p").unwrap();
+
+    let mut original = Compiler::new();
+    original
+        .add_unit("d", b"&{ x = { s = @{}; &{ s = s; m = 0; } }; }")
+        .unwrap();
+    let saved = original.check(b".d.x.s").unwrap().into_interface().unwrap();
+    let mut changed = Compiler::new();
+    changed
+        .add_unit("d", b"&{ x = { s = @{}; &{ s = s; m = 1; } }; }")
+        .unwrap();
+    let fresh = changed.check(b".d.x.s").unwrap().into_interface().unwrap();
+    assert_eq!(judgment(&saved), judgment(&fresh));
+    assert_ne!(saved, fresh);
+    changed.add_unit("p", b".d.x.s").unwrap();
+    changed.add_interface("p", saved).unwrap();
+    assert_eq!(changed.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn many_sites_in_one_owner_share_the_owner_check() {
+    let mut source = String::from("a = { ");
+    for i in 0..210 {
+        source.push_str(&format!("s{i} = @{{}}; "));
+    }
+    source.push_str("&{ ");
+    for i in 0..210 {
+        source.push_str(&format!("s{i} = s{i}; "));
+    }
+    source.push_str("} }; a");
+    let saved = export(source.as_bytes());
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", source.as_bytes()).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
 }
 
 #[test]
@@ -554,6 +647,13 @@ fn saved_interface_checks_attached_claim_evidence() {
 #[test]
 fn old_interface_envelopes_do_not_verify() {
     let source = b"k = @{}; k";
+    let mut old = decode(&export(source)).unwrap();
+    *edit(&mut old, &[1]) = Uint(5);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", source).unwrap();
+    compiler.add_interface("p", bytes(&old)).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
     let mut envelope = decode(&export(source)).unwrap();
     let Array(ref mut fields) = envelope else {
         panic!()

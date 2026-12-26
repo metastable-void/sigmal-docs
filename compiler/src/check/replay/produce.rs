@@ -17,7 +17,7 @@ pub(super) struct InterfaceContext<'a> {
     pub dependencies: [u8; 32],
     pub sites: &'a BTreeMap<Id, (Origin, Vec<u8>)>,
     pub direct: &'a BTreeSet<Id>,
-    pub owner_prefixes: &'a BTreeMap<Id, [u8; 32]>,
+    pub owner_items: &'a BTreeMap<Id, Item>,
     pub root: Option<&'a str>,
     pub has_contracts: bool,
 }
@@ -31,7 +31,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         dependency_snapshot,
         sites,
         direct_sites,
-        owner_prefixes,
+        owner_items,
         root_id,
         has_contracts,
     } = unit;
@@ -45,7 +45,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
             dependencies: dependency_snapshot,
             sites: &sites,
             direct: &direct_sites,
-            owner_prefixes: &owner_prefixes,
+            owner_items: &owner_items,
             root: root_id.as_deref(),
             has_contracts,
         },
@@ -59,6 +59,151 @@ pub(super) fn encode(
     format: Export,
     context: InterfaceContext<'_>,
 ) -> Result<Vec<u8>> {
+    let (bytes, sites) = verified_package(kernel, result, limits, format)?;
+    if format == Export::Interface {
+        // DECISION(2026-12-26): Pin each named owner's replayed definition and site table. Why: unrelated earlier bindings need not invalidate its interface. Rejected: source prefixes (harmless edits invalidated it).
+        let mut evidence = OwnerEvidence {
+            kernel,
+            limits,
+            context: &context,
+            owners: BTreeMap::new(),
+            visiting: BTreeSet::new(),
+        };
+        let mut reusable = !context.has_contracts;
+        let mut descriptors = Vec::new();
+        for &id in &sites {
+            if !reusable {
+                break;
+            }
+            reusable = evidence.site(id, None, &mut descriptors, 0)?;
+        }
+        let mut transcript = if reusable {
+            let mut transcript = b"sigmal-interface-v6-checked-owners".to_vec();
+            transcript.extend_from_slice(&context.dependencies);
+            transcript.extend_from_slice(&(sites.len() as u64).to_be_bytes());
+            transcript.extend_from_slice(&descriptors);
+            transcript
+        } else {
+            let mut transcript = b"sigmal-interface-v6-exact-tokens".to_vec();
+            transcript.extend_from_slice(&context.snapshot);
+            transcript
+        };
+        transcript.extend_from_slice(&digest(&bytes));
+        let snapshot = digest(&transcript);
+        let bytes = wire::serialize(&Array(vec![
+            Text("sigmal-interface".into()),
+            Uint(6),
+            Bytes(snapshot.to_vec()),
+            Uint(sites.len() as u64),
+            Bytes(bytes),
+        ]));
+        if bytes.len() > limits.source_bytes {
+            return Err(Diagnostic::limit("interface byte limit exceeded"));
+        }
+        return Ok(bytes);
+    }
+    Ok(bytes)
+}
+
+struct OwnerEvidence<'a, 'b> {
+    kernel: &'a mut Kernel,
+    limits: crate::Limits,
+    context: &'a InterfaceContext<'b>,
+    owners: BTreeMap<(Id, Id), Option<[u8; 32]>>,
+    visiting: BTreeSet<(Id, Id)>,
+}
+
+impl OwnerEvidence<'_, '_> {
+    fn site(
+        &mut self,
+        site: Id,
+        within: Option<Item>,
+        transcript: &mut Vec<u8>,
+        depth: usize,
+    ) -> Result<bool> {
+        let Some((origin, path)) = self.context.sites.get(&site) else {
+            return Ok(false);
+        };
+        if matches!(origin, Origin::Profile) {
+            return Ok(false);
+        }
+        append_site(transcript, origin, path, self.context.root);
+        if matches!(origin, Origin::Unit(id) if self.context.root != Some(id.as_ref())) {
+            // The dependency transcript pins the imported producer's source.
+            transcript.push(2);
+        } else if self.context.direct.contains(&site) {
+            transcript.push(0);
+        } else if let Some(&owner) = self.context.owner_items.get(&site) {
+            if within.is_some_and(|current| current.value == owner.value && current.ty == owner.ty)
+            {
+                transcript.push(3);
+            } else {
+                let Some(evidence) = self.owner(owner, depth + 1)? else {
+                    return Ok(false);
+                };
+                transcript.push(1);
+                transcript.extend_from_slice(&evidence);
+            }
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn owner(&mut self, owner: Item, depth: usize) -> Result<Option<[u8; 32]>> {
+        self.kernel.step(depth)?;
+        let key = (owner.ty, owner.value);
+        if let Some(cached) = self.owners.get(&key) {
+            return Ok(*cached);
+        }
+        if !self.visiting.insert(key) {
+            return Ok(None);
+        }
+        let evidence = (|| {
+            let (owner_bytes, owner_sites) =
+                match verified_package(self.kernel, owner, self.limits, Export::Interface) {
+                    Ok(package) => package,
+                    Err(e) if e.kind == crate::ErrorKind::Unsupported => return Ok(None),
+                    Err(e) => return Err(e),
+                };
+            let mut transcript = b"sigmal-interface-v6-checked-owner".to_vec();
+            transcript.extend_from_slice(&digest(&owner_bytes));
+            transcript.extend_from_slice(&(owner_sites.len() as u64).to_be_bytes());
+            for site in owner_sites {
+                if !self.site(site, Some(owner), &mut transcript, depth)? {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(digest(&transcript)))
+        })();
+        self.visiting.remove(&key);
+        let evidence = evidence?;
+        self.owners.insert(key, evidence);
+        Ok(evidence)
+    }
+}
+
+fn append_site(transcript: &mut Vec<u8>, origin: &Origin, path: &[u8], root: Option<&str>) {
+    match origin {
+        Origin::Entry => transcript.push(0),
+        Origin::Unit(id) if root == Some(id.as_ref()) => transcript.push(0),
+        Origin::Unit(id) => {
+            transcript.push(1);
+            transcript.extend_from_slice(&(id.len() as u64).to_be_bytes());
+            transcript.extend_from_slice(id.as_bytes());
+        }
+        Origin::Profile => transcript.push(2),
+    }
+    transcript.extend_from_slice(&(path.len() as u64).to_be_bytes());
+    transcript.extend_from_slice(path);
+}
+
+fn verified_package(
+    kernel: &mut Kernel,
+    result: Item,
+    limits: crate::Limits,
+    format: Export,
+) -> Result<(Vec<u8>, Vec<Id>)> {
     let mut sites = Vec::new();
     let bytes = Writer {
         k: kernel,
@@ -93,62 +238,7 @@ pub(super) fn encode(
             "the exported proof changed the checked value",
         ));
     }
-    if format == Export::Interface {
-        // DECISION(2026-12-25): Pin the token prefix of a named owner before reusing its site. Why: earlier local bindings can affect the owner's meaning. Rejected: hashing only the owner text (earlier references could change).
-        let reusable = !context.has_contracts
-            && sites.iter().all(|id| {
-                (context.direct.contains(id) || context.owner_prefixes.contains_key(id))
-                    && context
-                        .sites
-                        .get(id)
-                        .is_some_and(|(origin, _)| !matches!(origin, Origin::Profile))
-            });
-        let mut transcript = if reusable {
-            let mut transcript = b"sigmal-interface-v5-owner-prefix".to_vec();
-            transcript.extend_from_slice(&context.dependencies);
-            transcript.extend_from_slice(&(sites.len() as u64).to_be_bytes());
-            for id in &sites {
-                let (origin, path) = &context.sites[id];
-                match origin {
-                    Origin::Entry => transcript.push(0),
-                    Origin::Unit(id) if context.root == Some(id.as_ref()) => transcript.push(0),
-                    Origin::Unit(id) => {
-                        transcript.push(1);
-                        transcript.extend_from_slice(&(id.len() as u64).to_be_bytes());
-                        transcript.extend_from_slice(id.as_bytes());
-                    }
-                    Origin::Profile => unreachable!("profile sites cannot be direct source sites"),
-                }
-                transcript.extend_from_slice(&(path.len() as u64).to_be_bytes());
-                transcript.extend_from_slice(path);
-                if context.direct.contains(id) {
-                    transcript.push(0);
-                } else {
-                    transcript.push(1);
-                    transcript.extend_from_slice(&context.owner_prefixes[id]);
-                }
-            }
-            transcript
-        } else {
-            let mut transcript = b"sigmal-interface-v5-exact-tokens".to_vec();
-            transcript.extend_from_slice(&context.snapshot);
-            transcript
-        };
-        transcript.extend_from_slice(&digest(&bytes));
-        let snapshot = digest(&transcript);
-        let bytes = wire::serialize(&Array(vec![
-            Text("sigmal-interface".into()),
-            Uint(5),
-            Bytes(snapshot.to_vec()),
-            Uint(sites.len() as u64),
-            Bytes(bytes),
-        ]));
-        if bytes.len() > limits.source_bytes {
-            return Err(Diagnostic::limit("interface byte limit exceeded"));
-        }
-        return Ok(bytes);
-    }
-    Ok(bytes)
+    Ok((bytes, sites))
 }
 
 struct Writer<'a> {

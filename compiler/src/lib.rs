@@ -1389,7 +1389,7 @@ pub struct Checked {
     dependency_snapshot: [u8; 32],
     sites: BTreeMap<kernel::Id, (syntax::Origin, Vec<u8>)>,
     direct_sites: BTreeSet<kernel::Id>,
-    owner_prefixes: BTreeMap<kernel::Id, [u8; 32]>,
+    owner_items: BTreeMap<kernel::Id, Item>,
     root_id: Option<String>,
     has_contracts: bool,
 }
