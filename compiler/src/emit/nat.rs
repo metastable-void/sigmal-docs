@@ -363,6 +363,7 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     let first = k.apply(unit.result.value, a, 0)?;
     let value = k.apply(first, b, 0)?;
     let value = uniform_match(&mut k, value)?;
+    let (base, successors) = k.open_successors(value);
     let size = count_type(target);
     let constant = match k.get(value) {
         Node::Natural(n) => {
@@ -371,6 +372,7 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
         }
         _ => None,
     };
+    let mut successors_after = 0;
     let middle = if let Some(bytes) = &constant {
         if target == Target::Wasm32 && u32::try_from(bytes.len()).is_err() {
             return Err(Diagnostic::unsupported(
@@ -382,18 +384,35 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
         format!(
             "start:\n  %scratch_fits = icmp ule {size} {len}, %scratch_cap\n  br i1 %scratch_fits, label %complete, label %exhausted\nexhausted:\n  ret i32 2\ncomplete:\n  %index = add {size} 0, {len}"
         )
-    } else if k.product_fold(value, a, b) || k.product_fold(value, b, a) {
+    } else if k.product_fold(base, a, b) || k.product_fold(base, b, a) {
+        successors_after = u64::try_from(successors)
+            .map_err(|_| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
         nat2_product_middle(size)
-    } else if k.subtraction_fold(value, a, b) {
+    } else if k.subtraction_fold(base, a, b) {
+        successors_after = u64::try_from(successors)
+            .map_err(|_| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
         nat2_subtraction_middle(size, false)
-    } else if k.subtraction_fold(value, b, a) {
+    } else if k.subtraction_fold(base, b, a) {
+        successors_after = u64::try_from(successors)
+            .map_err(|_| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
         nat2_subtraction_middle(size, true)
     } else if let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? {
         nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, the checked two-input product, or checked subtraction",
+            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, the checked two-input product, or checked subtraction with fixed successors",
         ));
+    };
+    // shortcut: this stage needs %complete, %exhausted and canonical scratch[0..%index]; generalize when another producer is added.
+    let post = if successors_after > 0 {
+        nat2_post_successors_middle(size, successors_after)
+    } else {
+        String::new()
+    };
+    let length = if successors_after > 0 {
+        "%post_i"
+    } else {
+        "%index"
     };
     let mut prefix = String::new();
     let source = if let Some(bytes) = &constant {
@@ -434,16 +453,17 @@ check_b:
 invalid:
   ret i32 1
 {middle}
-  %fits = icmp ule {size} %index, %output_cap
+{post}
+  %fits = icmp ule {size} {length}, %output_cap
   br i1 %fits, label %copy_start, label %short_output
 short_output:
-  store {size} %index, ptr %output_len, align 1
+  store {size} {length}, ptr %output_len, align 1
   ret i32 3
 copy_start:
   br label %copy
 copy:
   %copy_index = phi {size} [ 0, %copy_start ], [ %copy_next, %copy_byte ]
-  %copy_more = icmp ult {size} %copy_index, %index
+  %copy_more = icmp ult {size} %copy_index, {length}
   br i1 %copy_more, label %copy_byte, label %done
 copy_byte:
   %copy_src = getelementptr i8, ptr {source}, {size} %copy_index
@@ -453,7 +473,7 @@ copy_byte:
   %copy_next = add {size} %copy_index, 1
   br label %copy
 done:
-  store {size} %index, ptr %output_len, align 1
+  store {size} {length}, ptr %output_len, align 1
   ret i32 0
 }}
 attributes #0 = {{ "no-builtins" }}
@@ -659,5 +679,46 @@ finish_subtraction:
   br label %complete
 complete:
   %index = phi {size} [ 0, %zero_result ], [ %subtraction_length, %finish_subtraction ]"#
+    )
+}
+
+// DECISION(2026-12-26): Apply fixed successors after a checked producer finishes. Why: subtraction underflow must be settled before adding to its result.
+fn nat2_post_successors_middle(size: &str, carry: u64) -> String {
+    format!(
+        r#"  br label %post_loop
+post_loop:
+  %post_i = phi {size} [ 0, %complete ], [ %post_next_i, %post_write ]
+  %post_carry = phi i64 [ {carry}, %complete ], [ %post_next_carry, %post_write ]
+  %post_has_input = icmp ult {size} %post_i, %index
+  %post_has_carry = icmp ne i64 %post_carry, 0
+  %post_more = or i1 %post_has_input, %post_has_carry
+  br i1 %post_more, label %post_need_space, label %post_complete
+post_need_space:
+  %post_space = icmp ult {size} %post_i, %scratch_cap
+  br i1 %post_space, label %post_select, label %exhausted
+post_select:
+  br i1 %post_has_input, label %post_read, label %post_missing
+post_read:
+  %post_ptr = getelementptr i8, ptr %scratch, {size} %post_i
+  %post_byte = load i8, ptr %post_ptr, align 1
+  %post_digit = zext i8 %post_byte to i64
+  br label %post_add
+post_missing:
+  br label %post_add
+post_add:
+  %post_from_input = phi i64 [ %post_digit, %post_read ], [ 0, %post_missing ]
+  %post_carry_byte = and i64 %post_carry, 255
+  %post_sum = add i64 %post_from_input, %post_carry_byte
+  %post_result = trunc i64 %post_sum to i8
+  %post_overflow = lshr i64 %post_sum, 8
+  %post_high = lshr i64 %post_carry, 8
+  %post_next_carry = add i64 %post_high, %post_overflow
+  br label %post_write
+post_write:
+  %post_dst = getelementptr i8, ptr %scratch, {size} %post_i
+  store i8 %post_result, ptr %post_dst, align 1
+  %post_next_i = add {size} %post_i, 1
+  br label %post_loop
+post_complete:"#
     )
 }

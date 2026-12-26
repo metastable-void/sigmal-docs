@@ -476,14 +476,18 @@ check_runtime_nat() (
             undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
             test -z "$undefined"
         done
-        for kind in add weighted left mul sub sub-swap two-constant two-uniform-match; do
+        for kind in add weighted left mul mul-plus1 mul-plus511 sub sub-swap sub-plus1 sub-swap-plus1 two-constant two-uniform-match; do
             case $kind in
                 add) name=runtimeAdd ;;
                 weighted) name=runtimeWeighted ;;
                 left) name=runtimeLeft ;;
                 mul) name=runtimeMul ;;
+                mul-plus1) name=runtimeMulPlus1 ;;
+                mul-plus511) name=runtimeMulPlus511 ;;
                 sub) name=runtimeSub ;;
                 sub-swap) name=runtimeSubSwap ;;
+                sub-plus1) name=runtimeSubPlus1 ;;
+                sub-swap-plus1) name=runtimeSubSwapPlus1 ;;
                 two-constant) name=runtimeConstantTwo ;;
                 two-uniform-match) name=runtimeUniformTwo ;;
             esac
@@ -581,14 +585,18 @@ check_runtime_nat() (
         "$work/runtime-nat-pred-plus256-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add weighted left mul sub sub-swap two-constant two-uniform-match; do
+    for kind in add weighted left mul mul-plus1 mul-plus511 sub sub-swap sub-plus1 sub-swap-plus1 two-constant two-uniform-match; do
         case $kind in
             add) name=runtimeAdd ;;
             weighted) name=runtimeWeighted ;;
             left) name=runtimeLeft ;;
             mul) name=runtimeMul ;;
+            mul-plus1) name=runtimeMulPlus1 ;;
+            mul-plus511) name=runtimeMulPlus511 ;;
             sub) name=runtimeSub ;;
             sub-swap) name=runtimeSubSwap ;;
+            sub-plus1) name=runtimeSubPlus1 ;;
+            sub-swap-plus1) name=runtimeSubSwapPlus1 ;;
             two-constant) name=runtimeConstantTwo ;;
             two-uniform-match) name=runtimeUniformTwo ;;
         esac

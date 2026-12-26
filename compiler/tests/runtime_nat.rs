@@ -331,6 +331,43 @@ fn buffered_nat_export_lowers_checked_subtraction_only() {
 }
 
 #[test]
+fn buffered_nat_export_adds_after_checked_two_input_results() {
+    for (source, producer, carry) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-sub-plus1.sigmal").as_slice(),
+            "%with_borrow = sub i32",
+            1,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-mul-plus1.sigmal").as_slice(),
+            "%partial = mul i32",
+            1,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-sub-swap-plus1.sigmal").as_slice(),
+            "%left_ptr = getelementptr i8, ptr %b",
+            1,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-mul-plus511.sigmal").as_slice(),
+            "%partial = mul i32",
+            511,
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let export = Export::new("runtimePost", 2);
+        for (target, width) in [(Target::X86_64, "i64"), (Target::Wasm32, "i32")] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains(producer));
+            assert!(ir.contains(&format!("%post_carry = phi i64 [ {carry}, %complete ]")));
+            assert!(ir.contains(&format!("%fits = icmp ule {width} %post_i, %output_cap")));
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
 fn buffered_nat_export_lowers_closed_constants() {
     for (source, length) in [
         (

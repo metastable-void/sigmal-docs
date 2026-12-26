@@ -18,6 +18,14 @@ extern uint32_t runtimeSub(const uint8_t *, size_t, const uint8_t *, size_t,
                            uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeSubSwap(const uint8_t *, size_t, const uint8_t *, size_t,
                                uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeSubPlus1(const uint8_t *, size_t, const uint8_t *, size_t,
+                                uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeMulPlus1(const uint8_t *, size_t, const uint8_t *, size_t,
+                                uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeMulPlus511(const uint8_t *, size_t, const uint8_t *, size_t,
+                                  uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeSubSwapPlus1(const uint8_t *, size_t, const uint8_t *, size_t,
+                                    uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstantTwo(const uint8_t *, size_t, const uint8_t *, size_t,
                                    uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeUniformTwo(const uint8_t *, size_t, const uint8_t *, size_t,
@@ -58,6 +66,10 @@ int check_runtime_nat_two(void) {
                         expected, encode((uint64_t)a * b, expected)) == 0);
             CHECK(check(runtimeSub, a_bytes, alen, b_bytes, blen,
                         expected, encode(a > b ? a - b : 0, expected)) == 0);
+            CHECK(check(runtimeSubPlus1, a_bytes, alen, b_bytes, blen,
+                        expected, encode((a > b ? a - b : 0) + 1, expected)) == 0);
+            CHECK(check(runtimeMulPlus1, a_bytes, alen, b_bytes, blen,
+                        expected, encode((uint64_t)a * b + 1, expected)) == 0);
         }
     }
     uint32_t samples[] = {0, 1, 255, 256, 65535, 65536, 0xffffffffu};
@@ -105,6 +117,27 @@ int check_runtime_nat_two(void) {
     CHECK(check(runtimeSub, a_three, 3, b_three, 3, &three, 1) == 0);
     uint8_t a_under[2] = {0, 1}, b_under[2] = {1, 1};
     CHECK(check(runtimeSub, a_under, 2, b_under, 2, NULL, 0) == 0);
+    uint8_t two = 2, five = 5, two_fifty_six[2] = {0, 1};
+    uint8_t product_plus_one[2] = {2, 254};
+    CHECK(check(runtimeSubPlus1, NULL, 0, NULL, 0, &one, 1) == 0);
+    CHECK(check(runtimeSubPlus1, &five, 1, &five, 1, &one, 1) == 0);
+    CHECK(check(runtimeSubPlus1, &one, 1, &two, 1, &one, 1) == 0);
+    CHECK(check(runtimeSubPlus1, &one, 1, a_under, 2, &one, 1) == 0);
+    CHECK(check(runtimeSubPlus1, wide, 1, NULL, 0,
+                two_fifty_six, 2) == 0);
+    uint8_t five_twelve[2] = {0, 2}, two_fifty_seven[2] = {1, 1};
+    CHECK(check(runtimeSubPlus1, five_twelve, 2, two_fifty_seven, 2,
+                two_fifty_six, 2) == 0);
+    CHECK(check(runtimeSubPlus1, power, sizeof power, &one, 1,
+                power, sizeof power) == 0);
+    CHECK(check(runtimeMulPlus1, NULL, 0, wide, sizeof wide, &one, 1) == 0);
+    CHECK(check(runtimeMulPlus1, wide, 1, wide, 1,
+                product_plus_one, 2) == 0);
+    CHECK(check(runtimeSubSwapPlus1, &one, 1, &five, 1,
+                &five, 1) == 0);
+    uint8_t one_at_65536[3] = {0, 0, 1};
+    CHECK(check(runtimeMulPlus511, wide, 1, wide, 1,
+                one_at_65536, 3) == 0);
     const uint8_t huge_constant[17] = {
         0x11, 0x00, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x00,
         0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11
@@ -185,6 +218,29 @@ int check_runtime_nat_two(void) {
                          scratch, 32) == 2 && length == 777);
     CHECK(runtimeSubSwap(&one, 1, power, sizeof power, out, 0, &length,
                          scratch, 33) == 3 && length == 32);
+    length = 777; out[0] = 0xa5;
+    CHECK(runtimeSubPlus1(invalid, 2, &one, 1, out, 0, &length,
+                          NULL, 0) == 1);
+    CHECK(runtimeSubPlus1(&one, 1, a_under, 2, out, 0, &length,
+                          NULL, 0) == 2);
+    CHECK(runtimeMulPlus1(NULL, 0, wide, sizeof wide, out, 0, &length,
+                          NULL, 0) == 2);
+    CHECK(runtimeSubPlus1(wide, 1, NULL, 0, out, 1, &length,
+                          scratch, 1) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeSubPlus1(wide, 1, NULL, 0, out, 1, &length,
+                          scratch, 2) == 3);
+    CHECK(length == 2 && out[0] == 0xa5);
+    CHECK(runtimeSubPlus1(power, sizeof power, &one, 1, out, 0,
+                          &length, scratch, 33) == 3);
+    CHECK(length == 33 && out[0] == 0xa5);
+    length = 777;
+    CHECK(runtimeMulPlus511(wide, 1, wide, 1, out, 3, &length,
+                            scratch, 2) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeMulPlus511(wide, 1, wide, 1, out, 2, &length,
+                            scratch, 3) == 3);
+    CHECK(length == 3 && out[0] == 0xa5);
     out[0] = 0xa5;
     length = 777;
     CHECK(runtimeAdd(wide, sizeof wide, &one, 1, out, 0, &length,
@@ -235,6 +291,14 @@ int check_runtime_nat_two(void) {
     CHECK(runtimeSub(overlap, 1, overlap + 1, 1, overlap + 1, 2,
                      &length, scratch, sizeof scratch) == 0);
     CHECK(length == 1 && overlap[1] == 1);
+    overlap[0] = 255; overlap[1] = 0xa5;
+    CHECK(runtimeSubPlus1(overlap, 1, NULL, 0, overlap, 2, &length,
+                          scratch, sizeof scratch) == 0);
+    CHECK(length == 2 && overlap[0] == 0 && overlap[1] == 1);
+    overlap[1] = 1;
+    CHECK(runtimeSubPlus1(wide, 1, overlap + 1, 1, overlap + 1, 2,
+                          &length, scratch, sizeof scratch) == 0);
+    CHECK(length == 1 && overlap[1] == 255);
     return 0;
 }
 

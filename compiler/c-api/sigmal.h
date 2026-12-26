@@ -63,7 +63,8 @@ enum { SIGMAL_NAT_BYTES = 11 };
    the checked standard Nat predecessor, or fixed successors after that
    predecessor.
    The two-argument form also accepts closed constants, affine compositions,
-   an exact checked product, and checked saturating subtraction. A
+   an exact checked product, and checked saturating subtraction. Fixed
+   successors may follow either checked result. A
    field-independent uniform match can surround these results. Set arity to 1
    or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
