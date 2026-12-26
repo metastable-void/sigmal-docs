@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 #![cfg(feature = "llvm-coff")]
 
-use sigmal::{Compiler, ErrorKind, Export, LinkInput, LinkOptions, Scalar, Target};
+use sigmal::{Compiler, ErrorKind, Export, LinkInput, LinkOptions, Scalar, Target, VariantField};
 
 #[test]
 fn checked_source_links_a_code_only_windows_dll_from_two_objects() {
@@ -95,4 +95,68 @@ fn floating_point_export_needs_no_external_runtime() {
     let header = &bytes[pe + 24..];
     assert_ne!(&header[112..120], &[0; 8]);
     assert_eq!(&header[120..128], &[0; 8]);
+}
+
+#[test]
+fn checked_variant_folds_link_into_a_code_only_windows_dll() {
+    let target = Target::WindowsX86_64;
+    let score = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-score.sigmal"
+        ))
+        .unwrap();
+    let tree = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-expr.sigmal"
+        ))
+        .unwrap();
+    let scalar = VariantField::Scalar;
+    let score_object = Export::new("variantScore", 0)
+        .variant_object(
+            &score,
+            &[
+                ("Red", &[]),
+                ("Green", &[scalar(Scalar::U8)]),
+                ("Blue", &[scalar(Scalar::U32), scalar(Scalar::Bool)]),
+                ("Float", &[scalar(Scalar::Float32)]),
+            ],
+            target,
+        )
+        .unwrap();
+    let tree_object = Export::new("evalExpr", 0)
+        .variant_object(
+            &tree,
+            &[
+                ("Lit", &[scalar(Scalar::U32)]),
+                ("Sub", &[VariantField::Child, VariantField::Child]),
+                (
+                    "Pick",
+                    &[
+                        scalar(Scalar::Bool),
+                        VariantField::Child,
+                        scalar(Scalar::U32),
+                        VariantField::Child,
+                    ],
+                ),
+            ],
+            target,
+        )
+        .unwrap();
+    assert_eq!(&score_object[..2], &[0x64, 0x86]);
+    assert_eq!(&tree_object[..2], &[0x64, 0x86]);
+    for (name, object) in [("variantScore", &score_object), ("evalExpr", &tree_object)] {
+        let input = [LinkInput {
+            key: "entry",
+            bytes: Some(object),
+        }];
+        let image =
+            unsafe { LinkOptions::default().link_object_exports(target, &[name], &input) }.unwrap();
+        let bytes = image.as_bytes();
+        let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[pe..pe + 6], b"PE\0\0\x64\x86");
+        let header = &bytes[pe + 24..];
+        assert_ne!(&header[112..120], &[0; 8]); // Exports
+        assert_eq!(&header[120..128], &[0; 8]); // No imports
+        assert_ne!(&header[136..144], &[0; 8]); // Win64 unwind table
+    }
 }

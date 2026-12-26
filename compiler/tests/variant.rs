@@ -23,7 +23,7 @@ const EXPR_CASES: &[(&str, &[V])] = &[
 #[test]
 fn a_checked_recursive_family_uses_prior_node_answers() {
     let checked = Compiler::new().check(EXPR.as_bytes()).unwrap();
-    for target in [Target::X86_64, Target::Wasm32] {
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let ir = Export::new("evalExpr", 0)
             .variant_ir(&checked, EXPR_CASES, target)
             .unwrap();
@@ -83,7 +83,7 @@ fn checked_variant_arms_use_explicit_tags_and_scalar_fields() {
     Export::new("fromInterface", 0)
         .variant_ir(&checked_interface, CASES, Target::X86_64)
         .unwrap();
-    for target in [Target::X86_64, Target::Wasm32] {
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let ir = Export::new("variantScore", 0)
             .variant_ir(&checked, CASES, target)
             .unwrap();
@@ -152,18 +152,6 @@ fn checked_variant_arms_use_explicit_tags_and_scalar_fields() {
             Target::X86_64,
         )
         .unwrap();
-    assert_eq!(
-        Export::new("bad", 0)
-            .variant_ir(
-                &compiler.check(SCORE.as_bytes()).unwrap(),
-                CASES,
-                Target::WindowsX86_64
-            )
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
-    );
-
     let option = br"&{ Option; } = .std.core;
         &{ U8; U32; widen; } = .machine;
         \ (x : Option U8) -> U32 = ^ x {

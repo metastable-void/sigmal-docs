@@ -485,6 +485,25 @@ check_word_nat() (
     echo 'Word-backed pure Nat recursion matched C on x86-64 and Wasm.'
 )
 
+check_variant_win64_abi() (
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    "$cli" windows-x86_64-ir variantScore variant/Red,Green:U8,Blue:U32+Bool,Float:Float32 \
+        < book/src/examples/variant-score.sigmal > "$work/variant-score-win64.ll"
+    "$cli" windows-x86_64-ir evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+        < book/src/examples/variant-expr.sigmal > "$work/variant-expr-win64.ll"
+    for name in variant-score variant-expr; do
+        sed 's/^define i32 @/define win64cc i32 @/' \
+            "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
+        "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
+            "$work/$name-win64-host.ll" -o "$work/$name-win64-host.o"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror compiler/tests/variant-win64-abi.c \
+        "$work/variant-score-win64-host.o" "$work/variant-expr-win64-host.o" \
+        -o "$work/variant-win64-host"
+    "$work/variant-win64-host"
+    echo 'Win64 variant calls matched C on x86-64.'
+)
+
 check_runtime_nat() (
     tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
     clang=${CLANG:-clang}

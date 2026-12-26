@@ -826,11 +826,6 @@ impl<'a> Export<'a> {
         target: Target,
     ) -> Result<String> {
         self.validate()?;
-        if target == Target::WindowsX86_64 {
-            return Err(Diagnostic::unsupported(
-                "variant exports do not yet support the Windows C ABI",
-            ));
-        }
         if unit.has_contracts || unit.package_evidence {
             return Err(Diagnostic::unsupported(
                 "variant export needs explicit ownership grants for contract or package evidence",

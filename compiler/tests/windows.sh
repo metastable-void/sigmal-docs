@@ -43,6 +43,15 @@ cmp "$work/source-entry.exe" "$work/source-entry-saved.exe"
 
 PATH=/nonexistent "$cli" windows-x86_64-object answer 0 \
     < book/src/examples/answer.sigmal > "$work/answer.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object evalExpr \
+    variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+    < book/src/examples/variant-expr.sigmal > "$work/eval-expr.obj"
+PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
+    --object "code=$work/eval-expr.obj" > "$work/eval-expr.dll"
+"$llvm_bin/llvm-readobj" --file-headers --coff-imports --coff-exports \
+    "$work/eval-expr.dll" > "$work/eval-expr-info"
+grep -Fq 'Name: evalExpr' "$work/eval-expr-info"
+test "$(grep -c '^Import {' "$work/eval-expr-info")" -eq 0
 PATH=/nonexistent "$cli" windows-x86_64-exe --link-objects answer \
     --object "code=$work/answer.obj" --object "entry=$work/windows-exit.obj" \
     --object "kernel32=$work/kernel32.lib" > "$work/saved.exe"

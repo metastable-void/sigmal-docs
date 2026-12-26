@@ -5028,7 +5028,7 @@ The `variant/KEY[:TYPE+TYPE][,KEY...]` export accepts one closed, unindexed indu
 {{#include ../examples/variant-expr.sigmal}}
 ```
 
-Compile it with `sigmalc x86_64-object evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self`. Bare wasm32 uses `wasm32-object`. Both entries have the following C shape:
+Compile it with `sigmalc x86_64-object evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self`. Bare wasm32 uses `wasm32-object`; Windows x64 uses `windows-x86_64-object`. All three use the following C shape, with the target's `size_t` and calling convention:
 
 ```c
 uint32_t evalExpr(const uint64_t *nodes, size_t word_count,
@@ -5041,7 +5041,7 @@ A scalar slot contains its raw bits in the low positions, with unused high bits 
 
 Status zero writes the root answer to `out`. Status one means an empty or malformed stream, an unknown tag, a truncated node, an invalid scalar slot, or a child that is not earlier. Status two means scratch storage was exhausted. Neither failure writes `out`; scratch may contain answers for nodes already processed. The compiler allocates no nodes or dynamic storage in the entry.
 
-The Rust API exposes `Export::variant_ir` and `Export::variant_object`, with `VariantField::Scalar` and `VariantField::Child` in each constructor description. CLI keys cannot contain commas or colons. The first lowering accepts one to 64 text-key constructors and direct same-family children. It rejects indexed families, nested recursive shapes, function or proof fields, non-`U32` recursive answers, and checked units carrying ownership contracts or proof packages. The boundary has no ownership grant, and a proof package can omit contracts. The caller remains responsible for choosing a valid foreign representation. General runtime collections, construction of variant results, and accumulator recursors still need [representations and lowering](implementation-gaps.md#o4-allocation-and-collections).
+The Rust API exposes `Export::variant_ir` and `Export::variant_object`, with `VariantField::Scalar` and `VariantField::Child` in each constructor description. CLI keys cannot contain commas or colons. The first lowering accepts one to 64 text-key constructors and direct same-family children. It rejects indexed families, nested recursive shapes, function or proof fields, non-`U32` recursive answers, and checked units carrying ownership contracts or proof packages. The boundary has no ownership grant, and a proof package can omit contracts. The caller remains responsible for choosing a valid foreign representation. Windows COFF objects link into DLLs without implicit imports. A C caller tests the same IR rebuilt as Linux ELF with the Win64 calling convention; it does not execute the COFF object. Execution on Windows remains unverified. General runtime collections, construction of variant results, and accumulator recursors still need [representations and lowering](implementation-gaps.md#o4-allocation-and-collections).
 
 ### Writing a pure byte list into a caller buffer
 

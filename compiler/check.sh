@@ -368,6 +368,7 @@ check_machine
 check_machine_order
 check_byte_successor
 check_word_nat
+check_variant_win64_abi
 check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
 . ./compiler/tests/division.sh

@@ -200,9 +200,6 @@ impl<'a> Build<'a> {
                 Format::SliceIr(target) | Format::Object(target) => target,
                 _ => return Err("a variant export needs target-specific IR or an object".into()),
             };
-            if target == Target::WindowsX86_64 {
-                return Err("variant exports do not yet support the Windows C ABI".into());
-            }
             if has_objects || !options.is_empty() {
                 return Err("a variant export takes no options or objects".into());
             }
