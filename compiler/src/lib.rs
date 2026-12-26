@@ -772,12 +772,12 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// A pure `Nat -> Nat` export uses caller-owned byte buffers.
+    /// A pure one- or two-argument Nat export uses caller-owned byte buffers.
     pub fn validate_nat(self) -> Result<()> {
         self.validate()?;
-        if self.arity != 1 || self.import_u32.is_some() {
+        if !(1..=2).contains(&self.arity) || self.import_u32.is_some() {
             return Err(Diagnostic::unsupported(
-                "a Nat export needs one argument and no import",
+                "a Nat export needs one or two arguments and no import",
             ));
         }
         Ok(())
@@ -786,7 +786,7 @@ impl<'a> Export<'a> {
     /// Emit a buffered C entry for a constant or affine composition of fixed-stride Nat folds.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
-        emit::nat_ir(unit, self.name, target)
+        emit::nat_ir(unit, self.name, self.arity, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

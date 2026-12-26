@@ -408,9 +408,22 @@ check_runtime_nat() (
                 > "$work/$target-runtime-$kind.o"
             test -z "$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")"
         done
+        for kind in add weighted left; do
+            case $kind in
+                add) name=runtimeAdd ;;
+                weighted) name=runtimeWeighted ;;
+                left) name=runtimeLeft ;;
+            esac
+            "$cli" "$target-object" "$name" 'Nat,Nat->Nat' \
+                < "book/src/examples/runtime-nat-$kind.sigmal" \
+                > "$work/$target-nat2-$kind.o"
+            test -z "$("$tools/llvm-nm" -u "$work/$target-nat2-$kind.o")"
+        done
     done
     cmp "$work/runtime-nat-c-api-x86.o" "$work/x86_64-runtime-plus1.o"
     cmp "$work/runtime-nat-c-api-wasm.o" "$work/wasm32-runtime-plus1.o"
+    cmp "$work/runtime-nat2-c-api-x86.o" "$work/x86_64-nat2-left.o"
+    cmp "$work/runtime-nat2-c-api-wasm.o" "$work/wasm32-nat2-left.o"
     "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat.c "$work"/x86_64-runtime-*.o \
         -o "$work/runtime-nat"
@@ -423,6 +436,18 @@ check_runtime_nat() (
         -o "$work/runtime-nat.wasm"
     test "$(wasm-interp "$work/runtime-nat.wasm" -r check_runtime_nat)" = \
         'check_runtime_nat() => i32:0'
+    "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+        book/src/examples/check-runtime-nat-two.c "$work"/x86_64-nat2-*.o \
+        -o "$work/runtime-nat-two"
+    "$work/runtime-nat-two"
+    "$clang" --target=wasm32-unknown-unknown -ffreestanding -fno-builtin \
+        -O2 -std=c11 -Wall -Wextra -Werror \
+        -c book/src/examples/check-runtime-nat-two.c -o "$work/runtime-nat-two-caller.o"
+    "$wasm_ld" --no-entry --export=check_runtime_nat_two \
+        "$work/runtime-nat-two-caller.o" "$work"/wasm32-nat2-*.o \
+        -o "$work/runtime-nat-two.wasm"
+    test "$(wasm-interp "$work/runtime-nat-two.wasm" -r check_runtime_nat_two)" = \
+        'check_runtime_nat_two() => i32:0'
     for kind in plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300; do
         case $kind in
             plus1) name=runtimePlus1 ;;
@@ -463,5 +488,22 @@ check_runtime_nat() (
         "$work/runtime-nat-constant300-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
+    for kind in add weighted left; do
+        case $kind in
+            add) name=runtimeAdd ;;
+            weighted) name=runtimeWeighted ;;
+            left) name=runtimeLeft ;;
+        esac
+        "$cli" x86_64-ir "$name" 'Nat,Nat->Nat' \
+            < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat2-$kind.ll"
+        "$tools/opt" -passes='default<O3>' -verify-each "$work/nat2-$kind.ll" \
+            -o "$work/nat2-$kind.bc"
+        "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
+            "$work/nat2-$kind.bc" -o "$work/nat2-$kind-optimized.o"
+    done
+    "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+        book/src/examples/check-runtime-nat-two.c "$work"/nat2-*-optimized.o \
+        -o "$work/runtime-nat-two-optimized"
+    "$work/runtime-nat-two-optimized"
     echo 'Buffered pure Nat arithmetic matched C on x86-64 and Wasm.'
 )

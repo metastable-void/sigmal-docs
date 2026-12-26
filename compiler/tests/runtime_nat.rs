@@ -39,7 +39,8 @@ fn buffered_nat_export_has_target_width_and_checked_successors() {
 #[test]
 fn buffered_nat_export_rejects_other_functions() {
     let export = Export::new("runtimeNat", 1);
-    assert!(Export::new("runtimeNat", 2).validate_nat().is_err());
+    assert!(Export::new("runtimeNat", 0).validate_nat().is_err());
+    assert!(Export::new("runtimeNat", 3).validate_nat().is_err());
     assert!(
         Export {
             import_u32: Some("read"),
@@ -51,6 +52,62 @@ fn buffered_nat_export_rejects_other_functions() {
     for source in [
         "Nat = .std.core.Nat; \\ (n : Nat) (m : Nat) -> Nat = n",
         "Nat = .std.core.Nat; \\ (n : Nat) -> .machine.U32 = 7",
+    ] {
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn buffered_nat_export_lowers_two_inputs() {
+    for (source, a, b, carry) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-add.sigmal").as_slice(),
+            1,
+            1,
+            0,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-weighted.sigmal").as_slice(),
+            2,
+            1,
+            1,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-left.sigmal").as_slice(),
+            1,
+            0,
+            0,
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let export = Export::new("runtimeNat", 2);
+        for (target, width) in [(Target::X86_64, "i64"), (Target::Wasm32, "i32")] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains(&format!("%a_product = mul i64 %a_digit, {a}")));
+            assert!(ir.contains(&format!("%b_product = mul i64 %b_digit, {b}")));
+            assert!(ir.contains(&format!("%carry = phi i64 [ {carry}, %start ]")));
+            assert!(ir.contains(&format!("{width} %b_len")));
+            let end = if b == 0 { "0" } else { "%b_len" };
+            assert!(ir.contains(&format!("%has_b = icmp ult {width} %index, {end}")));
+            assert!(ir.contains("attributes #0 = { \"no-builtins\" }"));
+        }
+        assert!(export.nat_ir(&unit, Target::WindowsX86_64).is_err());
+    }
+    let export = Export::new("runtimeNat", 2);
+    for source in [
+        r"Nat = .std.core.Nat; \ (n : Nat) -> Nat = n",
+        r"Nat = .std.core.Nat; \ (a : Nat) (b : Nat) (c : Nat) -> Nat = a",
+        r"Nat = .std.core.Nat; \ (a : Nat) (b : Nat) -> Nat = 18446744073709551616",
+        r"Nat = .std.core.Nat;
+          S = Nat.S;
+          add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k b); };
+          add",
+        r"Nat = .std.core.Nat;
+          S = Nat.S;
+          add = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => a; S k => S (add a k); };
+          mul = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => 0; S k => add a (mul a k); };
+          mul",
     ] {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");

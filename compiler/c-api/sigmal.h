@@ -59,12 +59,14 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
    This operation needs no LLVM backend. */
 enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat -> Nat closed constant
-   or affine composition of fixed-stride folds.
+   or affine composition of fixed-stride folds, or a two-argument affine Nat
+   function. Set arity to 1 or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.
    The generated C entry takes:
      const uint8_t *input, size_t input_len,
+     [const uint8_t *second, size_t second_len,] (only at arity 2)
      uint8_t *output, size_t output_cap, size_t *output_len,
      uint8_t *scratch, size_t scratch_cap
    and returns uint32_t. Size widths follow the target, not the compiler host.

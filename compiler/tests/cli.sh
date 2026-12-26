@@ -11,6 +11,9 @@ for target in x86_64-ir wasm32-ir; do
     "$cli" "$target" runtimePlus1 'Nat->Nat' \
         < "$src/runtime-nat-plus1.sigmal" > "$tmp/runtime-nat.ll"
     grep -Fq 'define i32 @runtimePlus1(ptr %input' "$tmp/runtime-nat.ll"
+    "$cli" "$target" runtimeAdd 'Nat,Nat->Nat' \
+        < "$src/runtime-nat-add.sigmal" > "$tmp/runtime-nat-two.ll"
+    grep -Fq 'define i32 @runtimeAdd(ptr %a' "$tmp/runtime-nat-two.ll"
 done
 for target in ir x86_64 wasm32 windows-x86_64-ir; do
     if "$cli" "$target" runtimePlus1 'Nat->Nat' \

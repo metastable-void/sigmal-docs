@@ -10,14 +10,14 @@ fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
     Ok(())
 }
 
-fn affine(k: &mut Kernel, value: Id, input: Id) -> Result<Option<(u32, u64)>> {
+fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<(Vec<u32>, u64)>> {
     let mut work = BTreeMap::from([(value, 1)]);
-    let (mut coefficient, mut offset) = (0u64, 0u64);
+    let (mut coefficients, mut offset) = (vec![0u64; inputs.len()], 0u64);
     // DECISION(2026-12-26): Visit affine terms by descending arena ID. Why: parents precede shared children, so each term is expanded once. Rejected: recursive traversal (deep compositions could exhaust the host stack).
     while let Some((id, count)) = work.pop_last() {
         k.spend(1)?;
-        if id == input {
-            coefficient = coefficient
+        if let Some(index) = inputs.iter().position(|input| *input == id) {
+            coefficients[index] = coefficients[index]
                 .checked_add(count)
                 .ok_or_else(|| Diagnostic::unsupported("buffered Nat coefficient exceeds U64"))?;
             continue;
@@ -59,12 +59,20 @@ fn affine(k: &mut Kernel, value: Id, input: Id) -> Result<Option<(u32, u64)>> {
             return Ok(None);
         }
     }
-    let coefficient = u32::try_from(coefficient)
-        .map_err(|_| Diagnostic::unsupported("buffered Nat coefficient exceeds U32"))?;
-    Ok(Some((coefficient, offset)))
+    let coefficients = coefficients
+        .into_iter()
+        .map(|n| {
+            u32::try_from(n)
+                .map_err(|_| Diagnostic::unsupported("buffered Nat coefficient exceeds U32"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some((coefficients, offset)))
 }
 
-pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
+    if arity == 2 {
+        return nat2_ir(unit, name, target);
+    }
     if target == Target::WindowsX86_64 {
         return Err(Diagnostic::unsupported(
             "buffered Nat exports do not yet support the Windows C ABI",
@@ -110,7 +118,8 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
             1,
             (!bytes.is_empty()).then_some(bytes),
         )
-    } else if let Some((stride, carry)) = affine(&mut k, value, input)? {
+    } else if let Some((coefficients, carry)) = affine(&mut k, value, &[input])? {
+        let stride = coefficients[0];
         (
             if stride == 0 { "0" } else { "%input_len" }.into(),
             "%input".into(),
@@ -207,4 +216,154 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, target: Target) -> Result<Strin
     writeln!(ir, "  store {size} %index, ptr %output_len, align 1").unwrap();
     ir.push_str("  ret i32 0\n}\nattributes #0 = { \"no-builtins\" }\n");
     Ok(ir)
+}
+
+// shortcut: two-input IR has its own loop; unify emission before adding a third input.
+fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+    if target == Target::WindowsX86_64 {
+        return Err(Diagnostic::unsupported(
+            "buffered Nat exports do not yet support the Windows C ABI",
+        ));
+    }
+    let mut k = unit.kernel.clone();
+    let Node::Pi {
+        var,
+        domain: NAT,
+        result,
+    } = *k.get(unit.result.ty)
+    else {
+        return Err(Diagnostic::unsupported(
+            "a buffered Nat export needs two Nat arguments",
+        ));
+    };
+    let a = k.put(Node::Var)?;
+    let next = k.replace(result, var, a, 0)?;
+    let Node::Pi {
+        var,
+        domain: NAT,
+        result,
+    } = *k.get(next)
+    else {
+        return Err(Diagnostic::unsupported(
+            "a buffered Nat export needs two Nat arguments",
+        ));
+    };
+    let b = k.put(Node::Var)?;
+    let result = k.replace(result, var, b, 0)?;
+    if !k.equal(result, NAT, 0)? {
+        return Err(Diagnostic::unsupported(
+            "a buffered Nat export must return Nat",
+        ));
+    }
+    let first = k.apply(unit.result.value, a, 0)?;
+    let value = k.apply(first, b, 0)?;
+    let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? else {
+        return Err(Diagnostic::unsupported(
+            "a buffered Nat export currently supports only an affine composition of fixed successor folds over its inputs",
+        ));
+    };
+    let [ca, cb] = [coefficients[0], coefficients[1]];
+    let size = count_type(target);
+    let alen = if ca == 0 { "0" } else { "%a_len" };
+    let blen = if cb == 0 { "0" } else { "%b_len" };
+    Ok(format!(
+        r#"define i32 @{name}(ptr %a, {size} %a_len, ptr %b, {size} %b_len, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_cap) #0 {{
+entry:
+  %a_nonempty = icmp ne {size} %a_len, 0
+  br i1 %a_nonempty, label %check_a, label %next_a
+check_a:
+  %a_last_index = sub {size} %a_len, 1
+  %a_last_ptr = getelementptr i8, ptr %a, {size} %a_last_index
+  %a_last = load i8, ptr %a_last_ptr, align 1
+  %a_bad = icmp eq i8 %a_last, 0
+  br i1 %a_bad, label %invalid, label %next_a
+next_a:
+  %b_nonempty = icmp ne {size} %b_len, 0
+  br i1 %b_nonempty, label %check_b, label %start
+check_b:
+  %b_last_index = sub {size} %b_len, 1
+  %b_last_ptr = getelementptr i8, ptr %b, {size} %b_last_index
+  %b_last = load i8, ptr %b_last_ptr, align 1
+  %b_bad = icmp eq i8 %b_last, 0
+  br i1 %b_bad, label %invalid, label %start
+invalid:
+  ret i32 1
+start:
+  br label %loop
+loop:
+  %index = phi {size} [ 0, %start ], [ %next_index, %write ]
+  %carry = phi i64 [ {carry}, %start ], [ %next_carry, %write ]
+  %has_a = icmp ult {size} %index, {alen}
+  %has_b = icmp ult {size} %index, {blen}
+  %has_input = or i1 %has_a, %has_b
+  %has_carry = icmp ne i64 %carry, 0
+  %more = or i1 %has_input, %has_carry
+  br i1 %more, label %need_space, label %complete
+need_space:
+  %space = icmp ult {size} %index, %scratch_cap
+  br i1 %space, label %select_a, label %exhausted
+exhausted:
+  ret i32 2
+select_a:
+  br i1 %has_a, label %read_a, label %missing_a
+read_a:
+  %a_ptr = getelementptr i8, ptr %a, {size} %index
+  %a_byte = load i8, ptr %a_ptr, align 1
+  %a_digit = zext i8 %a_byte to i64
+  %a_product = mul i64 %a_digit, {ca}
+  br label %add_a
+missing_a:
+  br label %add_a
+add_a:
+  %from_a = phi i64 [ %a_product, %read_a ], [ 0, %missing_a ]
+  br i1 %has_b, label %read_b, label %missing_b
+read_b:
+  %b_ptr = getelementptr i8, ptr %b, {size} %index
+  %b_byte = load i8, ptr %b_ptr, align 1
+  %b_digit = zext i8 %b_byte to i64
+  %b_product = mul i64 %b_digit, {cb}
+  br label %add_b
+missing_b:
+  br label %add_b
+add_b:
+  %from_b = phi i64 [ %b_product, %read_b ], [ 0, %missing_b ]
+  %sum_ab = add i64 %from_a, %from_b
+  %carry_byte = and i64 %carry, 255
+  %sum = add i64 %sum_ab, %carry_byte
+  %result_byte = trunc i64 %sum to i8
+  %overflow = lshr i64 %sum, 8
+  %carry_high = lshr i64 %carry, 8
+  %next_carry = add i64 %carry_high, %overflow
+  br label %write
+write:
+  %scratch_ptr = getelementptr i8, ptr %scratch, {size} %index
+  store i8 %result_byte, ptr %scratch_ptr, align 1
+  %next_index = add {size} %index, 1
+  br label %loop
+complete:
+  %fits = icmp ule {size} %index, %output_cap
+  br i1 %fits, label %copy_start, label %short_output
+short_output:
+  store {size} %index, ptr %output_len, align 1
+  ret i32 3
+copy_start:
+  br label %copy
+copy:
+  %copy_index = phi {size} [ 0, %copy_start ], [ %copy_next, %copy_byte ]
+  %copy_more = icmp ult {size} %copy_index, %index
+  br i1 %copy_more, label %copy_byte, label %done
+copy_byte:
+  %copy_src = getelementptr i8, ptr %scratch, {size} %copy_index
+  %copy_value = load i8, ptr %copy_src, align 1
+  %copy_dst = getelementptr i8, ptr %output, {size} %copy_index
+  store i8 %copy_value, ptr %copy_dst, align 1
+  %copy_next = add {size} %copy_index, 1
+  br label %copy
+done:
+  store {size} %index, ptr %output_len, align 1
+  ret i32 0
+}}
+attributes #0 = {{ "no-builtins" }}
+"#
+    ))
 }

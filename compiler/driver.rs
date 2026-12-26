@@ -190,7 +190,7 @@ impl<'a> Build<'a> {
         has_objects: bool,
         usage: &'static str,
     ) -> Result<Self, Box<dyn Error>> {
-        if name != "--export" && spec == "Nat->Nat" {
+        if name != "--export" && (spec == "Nat->Nat" || spec == "Nat,Nat->Nat") {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
                 _ => return Err("a Nat export needs target-specific IR or an object".into()),
@@ -203,7 +203,7 @@ impl<'a> Build<'a> {
             if target == Target::WindowsX86_64 {
                 return Err("buffered Nat exports do not yet support the Windows C ABI".into());
             }
-            let export = Export::new(name, 1);
+            let export = Export::new(name, if spec == "Nat->Nat" { 1 } else { 2 });
             export.validate_nat()?;
             if matches!(format, Format::Object(_)) {
                 target.require_backend()?;
