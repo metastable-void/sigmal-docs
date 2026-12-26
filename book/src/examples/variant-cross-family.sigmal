@@ -1,0 +1,23 @@
+&{ U32; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Wrap(child : Tree);
+};
+
+Chain = #@{} {
+    Nil;
+    Item(value : U32)(tail : Chain);
+    Spare;
+};
+
+toChain = \ (tree : Tree) -> Chain = ^ tree {
+    Leaf value => Chain.Item value Chain.Nil;
+    Wrap child => ^ (toChain child) {
+        Nil => Chain.Item 9 Chain.Nil;
+        Item value tail => Chain.Item value (Chain.Item 9 tail);
+        Spare => Chain.Item 0 Chain.Nil;
+    };
+};
+
+toChain

@@ -66,6 +66,13 @@ enum OutputPlan {
     If(Id, Box<Self>, Box<Self>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultMode {
+    Word,
+    Same,
+    Other,
+}
+
 #[derive(Clone)]
 enum OutputRef {
     Scratch(String),
@@ -327,8 +334,8 @@ fn arms(
     k: &mut Kernel,
     unit: &Checked,
     cases: &[(&str, &[VariantField])],
-    result_family: bool,
-) -> Result<(Id, Vec<Id>, Vec<Arm>)> {
+    mode: ResultMode,
+) -> Result<(Id, Vec<Id>, Id, Vec<Arm>)> {
     let Node::Pi {
         var,
         domain,
@@ -341,11 +348,15 @@ fn arms(
     };
     let input = k.put(Node::Var)?;
     let result_type = k.replace(result, var, input, 0)?;
-    if !k.equal(result_type, if result_family { domain } else { U32 }, 0)? {
-        return Err(Diagnostic::unsupported(if result_family {
-            "variant result export must return its input family"
-        } else {
-            "variant export must return U32"
+    if match mode {
+        ResultMode::Word => !k.equal(result_type, U32, 0)?,
+        ResultMode::Same => !k.equal(result_type, domain, 0)?,
+        ResultMode::Other => k.mentions(result_type, input)?,
+    } {
+        return Err(Diagnostic::unsupported(match mode {
+            ResultMode::Word => "variant export must return U32",
+            ResultMode::Same => "variant result export must return its input family",
+            ResultMode::Other => "variant map result must not depend on its input value",
         }));
     }
     let action = k.apply(unit.result.value, input, 0)?;
@@ -471,14 +482,98 @@ fn arms(
                 *field_answer = Some(answer);
             }
         }
-        let value = k.apply_arguments(elim.arms[index], &args, 0)?;
+        let arm = k.force_arm(elim.arms[index], 0)?;
+        let value = k.apply_arguments(arm, &args, 0)?;
         let value = k.replace(value, input, constructor.value, 0)?;
         result.push(Arm {
             fields: arm_fields,
             value,
         });
     }
-    Ok((head, params, result))
+    Ok((head, params, result_type, result))
+}
+
+// DECISION(2026-12-27): Check every output constructor before emission. Why: even unused cases determine tag widths during output scans. Rejected: checking only constructed cases (a later scan could decode the wrong shape).
+fn output_family(
+    k: &mut Kernel,
+    ty: Id,
+    cases: &[(&str, &[VariantField])],
+) -> Result<(Id, Vec<Id>)> {
+    let (head, params) = k.spine(ty)?;
+    let Node::Family(def) = k.get(head) else {
+        return Err(Diagnostic::unsupported(
+            "variant map result must be a family",
+        ));
+    };
+    if def.parameters != params.len()
+        || def.constructors.is_empty()
+        || def.constructors.len() != cases.len()
+    {
+        return Err(Diagnostic::unsupported(
+            "variant output tags must cover one closed, unindexed family",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for &(key, shapes) in cases {
+        if shapes.len() > 64 {
+            return Err(Diagnostic::unsupported(
+                "variant output constructor has more than 64 fields",
+            ));
+        }
+        let index = k
+            .family(head)?
+            .index(&Symbol::Text(key.into()))
+            .map_err(|_| {
+                Diagnostic::unsupported(format!("unknown variant output constructor {key}"))
+            })?;
+        if !seen.insert(index) {
+            return Err(Diagnostic::unsupported(
+                "duplicate variant output constructor tag",
+            ));
+        }
+        let (constructor, fields) = k.open_constructor(head, &params, index)?;
+        if !k.equal(constructor.ty, ty, 0)? || fields.len() != shapes.len() {
+            return Err(Diagnostic::unsupported(format!(
+                "variant output constructor {key} differs from export"
+            )));
+        }
+        let field_ids: Vec<_> = fields.iter().map(|&(slot, _)| slot).collect();
+        let children = k.children(ty, index, &field_ids, 0)?;
+        let mut child_ids = Vec::new();
+        for (slot, shape) in children {
+            match shape {
+                Children::Leaf(child) if child.value == slot && k.equal(child.ty, ty, 0)? => {
+                    child_ids.push(slot)
+                }
+                _ => {
+                    return Err(Diagnostic::unsupported(
+                        "variant output needs direct recursive fields",
+                    ));
+                }
+            }
+        }
+        for ((slot, field_ty), &shape) in fields.iter().zip(shapes) {
+            let required = if child_ids.contains(slot) {
+                VariantField::Child
+            } else {
+                VariantField::Scalar(
+                    field_scalar(*field_ty)
+                        .ok_or_else(|| {
+                            Diagnostic::unsupported(format!(
+                                "variant output constructor {key} has a non-scalar field"
+                            ))
+                        })?
+                        .0,
+                )
+            };
+            if shape != required {
+                return Err(Diagnostic::unsupported(format!(
+                    "variant output constructor {key} field type differs from export"
+                )));
+            }
+        }
+    }
+    Ok((head, params))
 }
 
 impl Body<'_> {
@@ -1030,7 +1125,7 @@ pub(crate) fn variant_ir(
     cases: &[(&str, &[VariantField])],
     target: Target,
 ) -> Result<String> {
-    variant_ir_mode(unit, name, cases, target, false)
+    variant_ir_mode(unit, name, cases, None, target, ResultMode::Word)
 }
 
 pub(crate) fn variant_result_ir(
@@ -1039,19 +1134,43 @@ pub(crate) fn variant_result_ir(
     cases: &[(&str, &[VariantField])],
     target: Target,
 ) -> Result<String> {
-    variant_ir_mode(unit, name, cases, target, true)
+    variant_ir_mode(unit, name, cases, Some(cases), target, ResultMode::Same)
+}
+
+pub(crate) fn variant_map_ir(
+    unit: &Checked,
+    name: &str,
+    input_cases: &[(&str, &[VariantField])],
+    output_cases: &[(&str, &[VariantField])],
+    target: Target,
+) -> Result<String> {
+    variant_ir_mode(
+        unit,
+        name,
+        input_cases,
+        Some(output_cases),
+        target,
+        ResultMode::Other,
+    )
 }
 
 fn variant_ir_mode(
     unit: &Checked,
     name: &str,
     cases: &[(&str, &[VariantField])],
+    output_cases: Option<&[(&str, &[VariantField])]>,
     target: Target,
-    result_family: bool,
+    mode: ResultMode,
 ) -> Result<String> {
     // DECISION(2026-12-27): Keep an output ordinal and prefix end for each input node. Why: returning an earlier child must exclude later writes from the returned stream. Rejected: cursor alone (it can leave another node after the root).
     let mut k = unit.kernel.clone();
-    let (family, params, arms) = arms(&mut k, unit, cases, result_family)?;
+    let (input_family, input_params, result_type, arms) = arms(&mut k, unit, cases, mode)?;
+    let result_family = output_cases.is_some();
+    let (family, params) = if let Some(output_cases) = output_cases {
+        output_family(&mut k, result_type, output_cases)?
+    } else {
+        (input_family, input_params)
+    };
     let plans = if result_family {
         let mut plans = Vec::new();
         for arm in &arms {
@@ -1064,7 +1183,13 @@ fn variant_ir_mode(
                 })
                 .collect();
             plans.push(output_plan(
-                &mut k, arm.value, family, &params, cases, &answers, 0,
+                &mut k,
+                arm.value,
+                family,
+                &params,
+                output_cases.expect("output cases"),
+                &answers,
+                0,
             )?);
         }
         Some(plans)
@@ -1285,7 +1410,7 @@ fn variant_ir_mode(
                 &mut k,
                 &plans.as_ref().expect("result plans")[i],
                 &answers,
-                cases,
+                output_cases.expect("output cases"),
                 size,
             )?;
             let ordinal64 = if size == "i32" {

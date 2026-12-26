@@ -106,6 +106,7 @@ enum Bindings {
     Scalars(*const u8),
     CRecords(*const CType),
     Variants(*const VariantCase, bool),
+    VariantMap(*const VariantCase, *const VariantCase, usize),
 }
 
 #[repr(C)]
@@ -162,6 +163,39 @@ fn invalid(s: &'static str) -> Failure {
 unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
     str::from_utf8(unsafe { read(value) }.map_err(invalid)?)
         .map_err(|_| invalid("invalid UTF-8 name"))
+}
+
+unsafe fn parse_variant_cases<'a>(
+    ptr: *const VariantCase,
+    count: usize,
+) -> Result<Vec<(&'a str, Vec<VariantField>)>, Failure> {
+    if count == 0 || count > 64 {
+        return Err(invalid("variant export needs 1 to 64 constructors"));
+    }
+    let mut cases = Vec::new();
+    for case in unsafe { table(ptr, count)? } {
+        let key = unsafe { text(case.key)? };
+        if cases
+            .iter()
+            .any(|(prior, _): &(&str, Vec<VariantField>)| *prior == key)
+        {
+            return Err(invalid("duplicate variant constructor key"));
+        }
+        let tags = unsafe { read(case.fields) }.map_err(invalid)?;
+        if tags.len() > 64 {
+            return Err(invalid("variant constructor has more than 64 fields"));
+        }
+        let mut fields = Vec::new();
+        for &tag in tags {
+            fields.push(match tag {
+                13 => VariantField::Child,
+                11 => return Err(invalid("Unit is not a variant field")),
+                _ => VariantField::Scalar(scalar(tag)?),
+            });
+        }
+        cases.push((key, fields));
+    }
+    Ok(cases)
 }
 
 fn diag(d: sigmal::Diagnostic) -> Failure {
@@ -567,7 +601,10 @@ unsafe fn run(
     const LIST_OBJECT: i32 = 15;
     let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
     let list_export = matches!(operation, LIST_IR | LIST_OBJECT);
-    let variant_export = matches!(&bindings, Some((Bindings::Variants(..), _)));
+    let variant_export = matches!(
+        &bindings,
+        Some((Bindings::Variants(..) | Bindings::VariantMap(..), _))
+    );
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
     let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export || list_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
@@ -705,6 +742,7 @@ unsafe fn run(
     let mut record = None;
     let mut c_signature = None;
     let mut variant_cases = None;
+    let mut variant_output_cases = None;
     let mut variant_result = false;
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut saved_exports = Vec::new();
@@ -784,34 +822,14 @@ unsafe fn run(
             }
             Some((Bindings::Variants(ptr, result_family), n)) => {
                 binding.validate().map_err(diag)?;
-                if n > 64 {
-                    return Err(invalid("variant export has more than 64 constructors"));
-                }
-                let mut cases = Vec::new();
-                for case in unsafe { table(ptr, n)? } {
-                    let key = unsafe { text(case.key)? };
-                    if cases
-                        .iter()
-                        .any(|(prior, _): &(&str, Vec<VariantField>)| *prior == key)
-                    {
-                        return Err(invalid("duplicate variant constructor key"));
-                    }
-                    let tags = unsafe { read(case.fields) }.map_err(invalid)?;
-                    if tags.len() > 64 {
-                        return Err(invalid("variant constructor has more than 64 fields"));
-                    }
-                    let mut fields = Vec::new();
-                    for &tag in tags {
-                        fields.push(match tag {
-                            13 => VariantField::Child,
-                            11 => return Err(invalid("Unit is not a variant field")),
-                            _ => VariantField::Scalar(scalar(tag)?),
-                        });
-                    }
-                    cases.push((key, fields));
-                }
-                variant_cases = Some(cases);
+                variant_cases = Some(unsafe { parse_variant_cases(ptr, n)? });
                 variant_result = result_family;
+                None
+            }
+            Some((Bindings::VariantMap(input, output, output_count), n)) => {
+                binding.validate().map_err(diag)?;
+                variant_cases = Some(unsafe { parse_variant_cases(input, n)? });
+                variant_output_cases = Some(unsafe { parse_variant_cases(output, output_count)? });
                 None
             }
             Some((Bindings::Words(ptr), n)) => {
@@ -1001,8 +1019,16 @@ unsafe fn run(
             .iter()
             .map(|(key, fields)| (*key, fields.as_slice()))
             .collect();
+        let output_cases: Option<Vec<_>> = variant_output_cases.as_ref().map(|output| {
+            output
+                .iter()
+                .map(|(key, fields)| (*key, fields.as_slice()))
+                .collect()
+        });
         return match operation {
-            1 => (if variant_result {
+            1 => (if let Some(output) = output_cases.as_ref() {
+                binding.variant_map_ir(&checked, &cases, output, target)
+            } else if variant_result {
                 binding.variant_result_ir(&checked, &cases, target)
             } else {
                 binding.variant_ir(&checked, &cases, target)
@@ -1011,7 +1037,9 @@ unsafe fn run(
             .map(Artifact::from)
             .map_err(diag),
             #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
-            2 => (if variant_result {
+            2 => (if let Some(output) = output_cases.as_ref() {
+                binding.variant_map_object(&checked, &cases, output, target)
+            } else if variant_result {
                 binding.variant_result_object(&checked, &cases, target)
             } else {
                 binding.variant_object(&checked, &cases, target)

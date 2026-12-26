@@ -1615,6 +1615,16 @@ static void test_variant_export(void) {
         {B("Wrap"), {(const uint8_t *)nat_child, sizeof nat_child}},
         {B("Choose"), {(const uint8_t *)selected_fields, sizeof selected_fields}},
     };
+    const uint8_t item_fields[] = {SIGMAL_U32, SIGMAL_VARIANT_CHILD};
+    sigmal_variant_case cross_input[] = {
+        {B("Leaf"), {(const uint8_t *)lit, sizeof lit}},
+        {B("Wrap"), {(const uint8_t *)nat_child, sizeof nat_child}},
+    };
+    sigmal_variant_case cross_output[] = {
+        {B("Item"), {(const uint8_t *)item_fields, sizeof item_fields}},
+        {B("Nil"), {0}},
+        {B("Spare"), {0}},
+    };
 #ifdef TEST_LLVM
     sigmal_variant_case tree_permuted[] = {tree_cases[2], tree_cases[0], tree_cases[1]};
     const uint8_t green[] = {SIGMAL_U8};
@@ -1780,13 +1790,41 @@ static void test_variant_export(void) {
     assert(sigmal_build_variant_results_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
     req.arity = 0;
     assert(sigmal_build_variant_results_into(&req, NULL, expr_cases, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.source = (sigmal_bytes){variant_cross_family_source, sizeof variant_cross_family_source};
+    req.export_name = B("toChain");
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        req.target = ir_targets[i];
+        assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_OK);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.target = SIGMAL_X86_64_UEFI;
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    req.target = SIGMAL_X86_64;
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 1, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 2, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, NULL, 2, delivery) == SIGMAL_REQUEST_FAILED);
+    cross_output[2].fields = (sigmal_bytes){lit, sizeof lit};
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    cross_output[2].fields = (sigmal_bytes){0};
+    cross_output[1].fields = (sigmal_bytes){lit, sizeof lit};
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    cross_output[1].fields = (sigmal_bytes){0};
+    cross_output[1].key = B("Item");
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    cross_output[1].key = B("Nil");
+    cross_output[0].fields = (sigmal_bytes){nat_child, sizeof nat_child};
+    assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    cross_output[0].fields = (sigmal_bytes){item_fields, sizeof item_fields};
+    assert(sigmal_build_variant_results_into(&req, NULL, cross_input, 2, delivery) == SIGMAL_REQUEST_FAILED);
     req.source = (sigmal_bytes){variant_map_source, sizeof variant_map_source};
 #ifdef TEST_LLVM
-    struct variant_target { int target; const char *score, *expr, *map, *nat, *choice, *tree, *permuted, *scalar, *selected, *selected_result; } targets[] = {
-        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o", "variant-map-c-api-wasm.o", "variant-nat-c-api-wasm.o", "variant-choice-c-api-wasm.o", "variant-inspect-c-api-wasm.o", "variant-inspect-permuted-c-api-wasm.o", "variant-scalar-c-api-wasm.o", "variant-selected-c-api-wasm.o", "variant-selected-result-c-api-wasm.o"},
-        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o", "variant-map-c-api-x86.o", "variant-nat-c-api-x86.o", "variant-choice-c-api-x86.o", "variant-inspect-c-api-x86.o", "variant-inspect-permuted-c-api-x86.o", "variant-scalar-c-api-x86.o", "variant-selected-c-api-x86.o", "variant-selected-result-c-api-x86.o"},
+    struct variant_target { int target; const char *score, *expr, *map, *nat, *choice, *tree, *permuted, *scalar, *selected, *selected_result, *cross; } targets[] = {
+        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o", "variant-map-c-api-wasm.o", "variant-nat-c-api-wasm.o", "variant-choice-c-api-wasm.o", "variant-inspect-c-api-wasm.o", "variant-inspect-permuted-c-api-wasm.o", "variant-scalar-c-api-wasm.o", "variant-selected-c-api-wasm.o", "variant-selected-result-c-api-wasm.o", "variant-cross-c-api-wasm.o"},
+        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o", "variant-map-c-api-x86.o", "variant-nat-c-api-x86.o", "variant-choice-c-api-x86.o", "variant-inspect-c-api-x86.o", "variant-inspect-permuted-c-api-x86.o", "variant-scalar-c-api-x86.o", "variant-selected-c-api-x86.o", "variant-selected-result-c-api-x86.o", "variant-cross-c-api-x86.o"},
 #ifdef TEST_COFF
-        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o", "variant-map-c-api-coff.o", "variant-nat-c-api-coff.o", "variant-choice-c-api-coff.o", "variant-inspect-c-api-coff.o", "variant-inspect-permuted-c-api-coff.o", "variant-scalar-c-api-coff.o", "variant-selected-c-api-coff.o", "variant-selected-result-c-api-coff.o"},
+        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o", "variant-map-c-api-coff.o", "variant-nat-c-api-coff.o", "variant-choice-c-api-coff.o", "variant-inspect-c-api-coff.o", "variant-inspect-permuted-c-api-coff.o", "variant-scalar-c-api-coff.o", "variant-selected-c-api-coff.o", "variant-selected-result-c-api-coff.o", "variant-cross-c-api-coff.o"},
 #endif
     };
     req.operation = SIGMAL_OBJECT;
@@ -1888,6 +1926,15 @@ static void test_variant_export(void) {
         object = sigmal_artifact_view(artifact, &length);
         assert(length >= 4);
         file = fopen(targets[i].selected_result, "wb");
+        assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        req.source = (sigmal_bytes){variant_cross_family_source, sizeof variant_cross_family_source};
+        req.export_name = B("toChain");
+        assert(sigmal_build_variant_maps_into(&req, NULL, cross_input, 2, cross_output, 3, delivery) == SIGMAL_OK);
+        object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4);
+        file = fopen(targets[i].cross, "wb");
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
         sigmal_artifact_release(artifact);
         artifact = NULL;

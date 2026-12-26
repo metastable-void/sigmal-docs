@@ -464,8 +464,9 @@ sigmal_status sigmal_build_variants_into(const sigmal_request *request,
    2 * word_count words always suffice when that product is representable.
    Output nodes use the same tag and field format as input. The successful
    output is the prefix of output_len words, with its root as the final node.
-   Processing can write unused nodes beyond that prefix, so output_cap must
-   cover all writes. A caller can retry with a larger buffer after status 3.
+   The prefix can contain nodes that are not reachable from its root.
+   Processing can also write unused nodes beyond that prefix, so output_cap
+   must cover all writes. A caller can retry with a larger buffer after status 3.
    The entry returns 0 on success, 1 for invalid input, 2 for short scratch,
    or 3 for short output. The first failure encountered wins, so short output
    can precede malformed input later in the stream. On failure output_len is
@@ -473,12 +474,27 @@ sigmal_status sigmal_build_variants_into(const sigmal_request *request,
    output, and output_len must
    occupy pairwise disjoint valid ranges. No allocation occurs in the entry.
    The first lowering accepts constructor results, nested constructors,
-   recursive child answers and Boolean choices among them. It rejects a raw
-   input child returned as an answer and a match on a recursive result. */
+   recursive child answers, Boolean choices, and direct matches on transformed
+   child answers. It rejects a raw input child returned as an answer. */
 sigmal_status sigmal_build_variant_results_into(const sigmal_request *request,
                                                 const sigmal_resolver *resolver,
                                                 const sigmal_variant_case *cases, size_t count,
                                                 sigmal_delivery delivery);
+
+/* Export a checked function from one closed variant family to another.
+   Each table has 1 to 64 cases and describes all constructors of its own
+   family. SIGMAL_VARIANT_CHILD means that table's family. The generated
+   entry uses the same buffers, statuses, and postorder node format as
+   sigmal_build_variant_results_into. Output tags use output_cases order.
+   The root is the final node, located by walking the output prefix from
+   its start; output_len alone is not its offset. */
+sigmal_status sigmal_build_variant_maps_into(const sigmal_request *request,
+                                             const sigmal_resolver *resolver,
+                                             const sigmal_variant_case *input_cases,
+                                             size_t input_count,
+                                             const sigmal_variant_case *output_cases,
+                                             size_t output_count,
+                                             sigmal_delivery delivery);
 
 /* Bind the exact nonempty operation record of a continuation-based entry.
    Use the entry signature, arity, resolver and delivery rules of

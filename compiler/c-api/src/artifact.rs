@@ -248,6 +248,27 @@ pub unsafe extern "C" fn sigmal_build_variant_results_into(
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
+/// Build a checked variant producer with independent input and output tags.
+///
+/// # Safety
+/// Follow [`sigmal_build_variant_results_into`] for both case tables.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_variant_maps_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    input_cases: *const super::VariantCase,
+    input_count: usize,
+    output_cases: *const super::VariantCase,
+    output_count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((
+        Bindings::VariantMap(input_cases, output_cases, output_count),
+        input_count,
+    ));
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
+}
+
 type ReadObject =
     unsafe extern "C" fn(*mut c_void, Bytes, super::resolver::Offer, *mut c_void) -> i32;
 

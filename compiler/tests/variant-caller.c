@@ -46,6 +46,10 @@ extern uint32_t VARIANT_ABI selectedResult(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI toChain(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -80,6 +84,25 @@ int main(void) {
         mapped[5] != 0 || mapped[6] != 1 ||
         evalExpr(mapped, mapped_len, scratch, 3, &out) != 0 || out != 42)
         return 7;
+    const uint64_t wrapped_leaf[] = {0, 7, 1, 0};
+    const uint64_t expected_chain[] = {1, 0, 7, 0, 0, 9, 0, 0, 7, 2};
+    mapped_len = 99;
+    if (toChain(wrapped_leaf, 4, map_scratch, 4, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 10)
+        return 40;
+    for (size_t i = 0; i < mapped_len; ++i)
+        if (mapped[i] != expected_chain[i]) return 41;
+    mapped_len = 99;
+    if (toChain(wrapped_leaf, 4, map_scratch, 4, mapped, 9, &mapped_len) != 3 ||
+        mapped_len != 99)
+        return 42;
+    if (toChain(wrapped_leaf, 4, map_scratch, 2, mapped, 12, &mapped_len) != 2 ||
+        mapped_len != 99)
+        return 43;
+    const uint64_t bad_wrapped_leaf[] = {0, 7, 1, 1};
+    if (toChain(bad_wrapped_leaf, 4, map_scratch, 4, mapped, 12, &mapped_len) != 1 ||
+        mapped_len != 99)
+        return 44;
     const uint64_t earlier[] = {0, 5, 0, 9, 2, 0, 1, 37, 0};
     if (mapExpr(earlier, 9, map_scratch, 6, mapped, 12, &mapped_len) != 0 ||
         mapped_len != 2 || mapped[0] != 0 || mapped[1] != 6 ||

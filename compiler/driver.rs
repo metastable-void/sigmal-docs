@@ -42,6 +42,37 @@ fn scalar(name: &str) -> Result<Scalar, &'static str> {
     }
 }
 
+type VariantCases<'a> = Vec<(&'a str, Vec<sigmal::VariantField>)>;
+
+fn variant_cases(keys: &str) -> Result<VariantCases<'_>, Box<dyn Error>> {
+    let mut tags = Vec::new();
+    for case in keys.split(',') {
+        let (key, fields) = case.split_once(':').unwrap_or((case, ""));
+        if key.is_empty() || (case.contains(':') && fields.is_empty()) {
+            return Err("variant constructor needs a key and complete field types".into());
+        }
+        let fields = if fields.is_empty() {
+            Vec::new()
+        } else {
+            fields
+                .split('+')
+                .map(|field| {
+                    if field == "Self" {
+                        Ok(sigmal::VariantField::Child)
+                    } else {
+                        scalar(field).map(sigmal::VariantField::Scalar)
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        tags.push((key, fields));
+    }
+    if tags.len() > 64 {
+        return Err("variant export needs 1 to 64 constructor keys".into());
+    }
+    Ok(tags)
+}
+
 #[derive(Clone, Copy)]
 pub enum Format {
     Ir,
@@ -77,8 +108,9 @@ enum Binding<'a> {
     Slice(Export<'a>),
     Nat(Export<'a>),
     List(Export<'a>),
-    Variant(Export<'a>, Vec<(&'a str, Vec<sigmal::VariantField>)>),
-    VariantResult(Export<'a>, Vec<(&'a str, Vec<sigmal::VariantField>)>),
+    Variant(Export<'a>, VariantCases<'a>),
+    VariantResult(Export<'a>, VariantCases<'a>),
+    VariantMap(Export<'a>, VariantCases<'a>, VariantCases<'a>),
     Objects(Vec<&'a str>),
 }
 
@@ -195,10 +227,17 @@ impl<'a> Build<'a> {
     ) -> Result<Self, Box<dyn Error>> {
         if name != "--export"
             && name != "--link-objects"
-            && let Some((keys, result_family)) = spec
+            && let Some((keys, result_family, map)) = spec
                 .strip_prefix("variant-result/")
-                .map(|keys| (keys, true))
-                .or_else(|| spec.strip_prefix("variant/").map(|keys| (keys, false)))
+                .map(|keys| (keys, true, false))
+                .or_else(|| {
+                    spec.strip_prefix("variant/")
+                        .map(|keys| (keys, false, false))
+                })
+                .or_else(|| {
+                    spec.strip_prefix("variant-map/")
+                        .map(|keys| (keys, true, true))
+                })
         {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
@@ -207,31 +246,15 @@ impl<'a> Build<'a> {
             if has_objects || !options.is_empty() {
                 return Err("a variant export takes no options or objects".into());
             }
-            let mut tags = Vec::new();
-            for case in keys.split(',') {
-                let (key, fields) = case.split_once(':').unwrap_or((case, ""));
-                if key.is_empty() || (case.contains(':') && fields.is_empty()) {
-                    return Err("variant constructor needs a key and complete field types".into());
-                }
-                let fields = if fields.is_empty() {
-                    Vec::new()
-                } else {
-                    fields
-                        .split('+')
-                        .map(|field| {
-                            if field == "Self" {
-                                Ok(sigmal::VariantField::Child)
-                            } else {
-                                scalar(field).map(sigmal::VariantField::Scalar)
-                            }
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
-                };
-                tags.push((key, fields));
-            }
-            if tags.len() > 64 {
-                return Err("variant export needs 1 to 64 constructor keys".into());
-            }
+            let (keys, output) = if map {
+                let (input, output) = keys
+                    .split_once("::")
+                    .ok_or("variant map needs input and output case tables separated by ::")?;
+                (input, Some(variant_cases(output)?))
+            } else {
+                (keys, None)
+            };
+            let tags = variant_cases(keys)?;
             let export = Export::new(name, 0);
             export.validate()?;
             if matches!(format, Format::Object(_)) {
@@ -239,7 +262,9 @@ impl<'a> Build<'a> {
             }
             return Ok(Self {
                 format,
-                binding: if result_family {
+                binding: if let Some(output) = output {
+                    Binding::VariantMap(export, tags, output)
+                } else if result_family {
                     Binding::VariantResult(export, tags)
                 } else {
                     Binding::Variant(export, tags)
@@ -452,7 +477,7 @@ impl<'a> Build<'a> {
         objects: &[(K, T)],
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
-        use Binding::{Function, List, Nat, Record, Slice, Variant, VariantResult};
+        use Binding::{Function, List, Nat, Record, Slice, Variant, VariantMap, VariantResult};
         match (self.format, &self.binding, unit) {
             (Format::Ir, Record(fields), Some(unit)) => {
                 return Ok(fields.llvm_ir(unit)?.into_bytes());
@@ -484,6 +509,17 @@ impl<'a> Build<'a> {
                     .collect();
                 return Ok(f.variant_result_ir(unit, &cases, t)?.into_bytes());
             }
+            (Format::SliceIr(t), VariantMap(f, input, output), Some(unit)) => {
+                let input: Vec<_> = input
+                    .iter()
+                    .map(|(key, types)| (*key, types.as_slice()))
+                    .collect();
+                let output: Vec<_> = output
+                    .iter()
+                    .map(|(key, types)| (*key, types.as_slice()))
+                    .collect();
+                return Ok(f.variant_map_ir(unit, &input, &output, t)?.into_bytes());
+            }
             _ => {}
         }
         #[cfg(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -509,6 +545,17 @@ impl<'a> Build<'a> {
                         .map(|(key, types)| (*key, types.as_slice()))
                         .collect();
                     return f.variant_result_object(u, &cases, t);
+                }
+                (Format::Object(t), VariantMap(f, input, output), Some(u)) => {
+                    let input: Vec<_> = input
+                        .iter()
+                        .map(|(key, types)| (*key, types.as_slice()))
+                        .collect();
+                    let output: Vec<_> = output
+                        .iter()
+                        .map(|(key, types)| (*key, types.as_slice()))
+                        .collect();
+                    return f.variant_map_object(u, &input, &output, t);
                 }
                 _ => {}
             }
@@ -555,7 +602,7 @@ impl<'a> Build<'a> {
                     let exports = match binding {
                         Record(r) => ExecutableExports::Record(r),
                         Slice(f) => ExecutableExports::ByteFold(*f),
-                        Nat(_) | List(_) | Variant(..) | VariantResult(..) => {
+                        Nat(_) | List(_) | Variant(..) | VariantResult(..) | VariantMap(..) => {
                             unreachable!("buffered exports accept object output only")
                         }
                         Function(f) => {

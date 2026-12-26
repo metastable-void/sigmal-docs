@@ -27,6 +27,78 @@ const TREE_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn a_variant_map_checks_both_families_and_their_tags() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-cross-family.sigmal"
+        ))
+        .unwrap();
+    let input = &[("Leaf", &[WORD][..]), ("Wrap", &[V::Child][..])];
+    let output = &[
+        ("Item", &[WORD, V::Child][..]),
+        ("Nil", &[][..]),
+        ("Spare", &[][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("toChain", 0)
+            .variant_map_ir(&checked, input, output, target)
+            .unwrap();
+        assert!(ir.contains("variant_scan_width"));
+    }
+    for wrong in [
+        vec![("Item", &[WORD, V::Child][..])],
+        vec![
+            ("Item", &[V::Child, WORD][..]),
+            ("Nil", &[][..]),
+            ("Spare", &[][..]),
+        ],
+        vec![
+            ("Item", &[WORD, V::Child][..]),
+            ("Missing", &[][..]),
+            ("Spare", &[][..]),
+        ],
+        vec![
+            ("Item", &[WORD, V::Child][..]),
+            ("Item", &[][..]),
+            ("Spare", &[][..]),
+        ],
+        vec![
+            ("Item", &[WORD, V::Child][..]),
+            ("Nil", &[][..]),
+            ("Spare", &[WORD][..]),
+        ],
+    ] {
+        assert_eq!(
+            Export::new("toChain", 0)
+                .variant_map_ir(&checked, input, &wrong, Target::Wasm32)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+    assert_eq!(
+        Export::new("toChain", 0)
+            .variant_result_ir(&checked, input, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn a_suspended_arm_can_build_another_result_family() {
+    let source = b"&{ Nat; Bool; } = .std.core;
+pick = \\ (n : Nat) (b : Bool) -> Nat = ^ b { True => Nat.S n; False => n; };
+\\ (b : Bool) -> Nat = pick 5 b";
+    let checked = Compiler::new().check(source).unwrap();
+    let input = &[("False", &[][..]), ("True", &[][..])];
+    let output = &[("Zero", &[][..]), ("S", &[V::Child][..])];
+    Export::new("pickFive", 0)
+        .variant_map_ir(&checked, input, output, Target::Wasm32)
+        .unwrap();
+}
+
+#[test]
 fn a_variant_result_can_match_a_selected_recursive_answer() {
     let checked = Compiler::new()
         .check(include_bytes!(

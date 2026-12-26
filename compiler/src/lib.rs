@@ -885,6 +885,49 @@ impl<'a> Export<'a> {
             .map_err(backend_error)
     }
 
+    /// Write a checked variant result in another closed family to caller storage.
+    /// Input and output case tables independently define their node tags.
+    pub fn variant_map_ir(
+        self,
+        unit: &Checked,
+        input_cases: &[(&str, &[VariantField])],
+        output_cases: &[(&str, &[VariantField])],
+        target: Target,
+    ) -> Result<String> {
+        self.validate()?;
+        if unit.has_contracts || unit.package_evidence {
+            return Err(Diagnostic::unsupported(
+                "variant map export needs explicit ownership grants for contract or package evidence",
+            ));
+        }
+        if self.arity != 0
+            || self.import_u32.is_some()
+            || input_cases.len() > 64
+            || output_cases.len() > 64
+        {
+            return Err(Diagnostic::unsupported(
+                "variant map export needs no scalar arguments or imports and at most 64 tags per family",
+            ));
+        }
+        emit::variant_map_ir(unit, self.name, input_cases, output_cases, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn variant_map_object(
+        self,
+        unit: &Checked,
+        input_cases: &[(&str, &[VariantField])],
+        output_cases: &[(&str, &[VariantField])],
+        target: Target,
+    ) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(
+            &self.variant_map_ir(unit, input_cases, output_cases, target)?,
+            target,
+        )
+        .map_err(backend_error)
+    }
+
     /// Emit a buffered C entry for a checked constant, affine composition, product, subtraction, or predecessor.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
