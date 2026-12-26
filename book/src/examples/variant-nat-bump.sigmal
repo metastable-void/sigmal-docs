@@ -1,0 +1,8 @@
+Nat = .std.core.Nat;
+
+bump = \ (n : Nat) -> Nat = ^ n {
+    Zero => Nat.S Nat.Zero;
+    S previous => Nat.S (bump previous);
+};
+
+bump

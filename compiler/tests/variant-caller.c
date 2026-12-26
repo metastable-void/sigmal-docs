@@ -14,9 +14,17 @@ extern uint32_t VARIANT_ABI variantScore(
 extern uint32_t VARIANT_ABI evalExpr(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint32_t *out);
+extern uint32_t VARIANT_ABI mapExpr(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
+extern uint32_t VARIANT_ABI bumpNat(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
-    uint64_t scratch[3] = {0};
+    uint64_t scratch[4] = {0};
     uint32_t out = 99;
     const uint64_t blue[] = {2, 41, 1};
     const uint64_t float_bits[] = {3, UINT64_C(0x7fc01234)};
@@ -39,5 +47,56 @@ int main(void) {
         return 4;
     if (evalExpr(tree, 7, scratch, 2, &out) != 2 || out != 99)
         return 5;
+    uint64_t map_scratch[6] = {0};
+    uint64_t mapped[12] = {0};
+    size_t mapped_len = 99;
+    if (mapExpr(tree, 7, map_scratch, 6, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 7 || mapped[0] != 0 || mapped[1] != 51 ||
+        mapped[2] != 0 || mapped[3] != 9 || mapped[4] != 1 ||
+        mapped[5] != 0 || mapped[6] != 1 ||
+        evalExpr(mapped, mapped_len, scratch, 3, &out) != 0 || out != 42)
+        return 7;
+    const uint64_t earlier[] = {0, 5, 0, 9, 2, 0, 1, 37, 0};
+    if (mapExpr(earlier, 9, map_scratch, 6, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 2 || mapped[0] != 0 || mapped[1] != 6 ||
+        evalExpr(mapped, mapped_len, scratch, 3, &out) != 0 || out != 6)
+        return 8;
+    const uint64_t nested[] = {0, 5, 0, 9, 2, 1, 0, 37, 1};
+    for (size_t cap = 0; cap < 9; ++cap) {
+        mapped[cap] = UINT64_C(0x5a5aa5a55a5aa5a5);
+        mapped_len = 99;
+        if (mapExpr(nested, 9, map_scratch, 6, mapped, cap, &mapped_len) != 3 ||
+            mapped_len != 99 || mapped[cap] != UINT64_C(0x5a5aa5a55a5aa5a5))
+            return 13;
+    }
+    if (mapExpr(nested, 9, map_scratch, 6, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 9 || mapped[4] != 0 || mapped[5] != 37 ||
+        mapped[6] != 1 || mapped[7] != 0 || mapped[8] != 2 ||
+        evalExpr(mapped, mapped_len, scratch, 4, &out) != 0 ||
+        out != UINT32_MAX - 30)
+        return 9;
+    mapped_len = 99;
+    if (mapExpr(bad_child, 5, map_scratch, 6, mapped, 12, &mapped_len) != 1 ||
+        mapped_len != 99)
+        return 10;
+    if (mapExpr(tree, 7, map_scratch, 2, mapped, 12, &mapped_len) != 2 ||
+        mapped_len != 99)
+        return 11;
+    if (mapExpr(tree, 7, map_scratch, 6, mapped, 1, &mapped_len) != 3 ||
+        mapped_len != 99)
+        return 12;
+    const uint64_t late_bad_tag[] = {0, 5, 99};
+    if (mapExpr(late_bad_tag, 3, map_scratch, 6, mapped, 1, &mapped_len) != 3 ||
+        mapped_len != 99)
+        return 16;
+    const uint64_t two[] = {0, 1, 0, 1, 1};
+    const uint64_t three[] = {0, 1, 0, 1, 1, 1, 2};
+    uint64_t nat_output[8] = {0};
+    size_t nat_len = 99;
+    if (bumpNat(two, 5, map_scratch, 6, nat_output, 8, &nat_len) != 0 ||
+        nat_len != 7)
+        return 14;
+    for (size_t i = 0; i < nat_len; ++i)
+        if (nat_output[i] != three[i]) return 15;
     return 0;
 }

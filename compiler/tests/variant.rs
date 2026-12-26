@@ -8,6 +8,7 @@ const FLOAT: V = V::Scalar(Scalar::Float32);
 
 const SCORE: &str = include_str!("../../book/src/examples/variant-score.sigmal");
 const EXPR: &str = include_str!("../../book/src/examples/variant-expr.sigmal");
+const MAP: &str = include_str!("../../book/src/examples/variant-map.sigmal");
 const CASES: &[(&str, &[V])] = &[
     ("Red", &[]),
     ("Green", &[BYTE]),
@@ -19,6 +20,103 @@ const EXPR_CASES: &[(&str, &[V])] = &[
     ("Sub", &[V::Child, V::Child]),
     ("Pick", &[FLAG, V::Child, WORD, V::Child]),
 ];
+
+#[test]
+fn a_variant_result_translates_recursive_answers_and_nested_constructors() {
+    let checked = Compiler::new().check(MAP.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("mapExpr", 0)
+            .variant_result_ir(&checked, EXPR_CASES, target)
+            .unwrap();
+        assert!(ir.contains("%variant_answer_end_ptr_"));
+        assert!(ir.contains("%variant_out_tag_ptr"));
+        assert!(ir.contains("store i64 1, ptr %variant_out_tag_ptr"));
+        assert!(ir.contains("ret i32 3"));
+    }
+    let permuted = [EXPR_CASES[2], EXPR_CASES[1], EXPR_CASES[0]];
+    let ir = Export::new("mapExpr", 0)
+        .variant_result_ir(&checked, &permuted, Target::Wasm32)
+        .unwrap();
+    assert!(ir.contains("store i64 2, ptr %variant_out_tag_ptr"));
+
+    let signed = br"I8 = .machine.I8;
+        T = #@{} { Value(n : I8); };
+        \ (x : T) -> T = ^ x { Value n => T.Value n; }";
+    let signed = Compiler::new().check(signed).unwrap();
+    let ir = Export::new("signed", 0)
+        .variant_result_ir(
+            &signed,
+            &[("Value", &[V::Scalar(Scalar::I8)])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(ir.contains("zext i8"));
+
+    let raw_child = br"&{ Bool; } = .std.core;
+        U32 = .machine.U32;
+        Tree = #@{} { Lit(v : U32); Join(left : Tree)(right : Tree); };
+        \ (e : Tree) -> Tree = ^ e {
+            Lit v => Tree.Lit v;
+            Join left right => left;
+        }";
+    let checked = Compiler::new().check(raw_child).unwrap();
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_result_ir(
+                &checked,
+                &[("Lit", &[WORD]), ("Join", &[V::Child, V::Child])],
+                Target::X86_64,
+            )
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn a_large_wasm_variant_result_has_unique_register_names() {
+    let source = br"T = #@{} {
+        Nine(a : T)(b : T)(c : T)(d : T)(e : T)(f : T)(g : T)(h : T)(i : T);
+        End;
+    };
+    q = \ (x : T) -> T = T.Nine x x x x x x x x x;
+    map = \ (t : T) -> T = ^ t {
+        Nine a b c d e f g h i => q (q (q (map a)));
+        End => T.End;
+    };
+    map";
+    let checked = Compiler::new().check(source).unwrap();
+    let cases: &[(&str, &[V])] = &[("Nine", &[V::Child; 9]), ("End", &[])];
+    let ir = Export::new("wideMap", 0)
+        .variant_result_ir(&checked, cases, Target::Wasm32)
+        .unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    for line in ir.lines() {
+        if let Some((name, _)) = line.trim().split_once(" = ")
+            && name.starts_with('%')
+        {
+            assert!(names.insert(name), "duplicate LLVM register {name}");
+        }
+    }
+    assert!(names.len() > 643);
+}
+
+#[test]
+fn a_nat_result_uses_the_same_constructor_stream() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-nat-bump.sigmal"
+        ))
+        .unwrap();
+    let ir = Export::new("bump", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Zero", &[]), ("S", &[V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(ir.contains("store i64 1, ptr %variant_out_tag_ptr"));
+}
 
 #[test]
 fn a_checked_recursive_family_uses_prior_node_answers() {
@@ -127,6 +225,23 @@ fn checked_variant_arms_use_explicit_tags_and_scalar_fields() {
             ErrorKind::Unsupported
         );
     }
+    let too_many = [BYTE; 65];
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_ir(
+                &checked,
+                &[
+                    ("Red", &[]),
+                    ("Green", &too_many),
+                    ("Blue", &[WORD, FLAG]),
+                    ("Float", &[FLOAT]),
+                ],
+                Target::X86_64,
+            )
+            .unwrap_err()
+            .message,
+        "variant constructor has more than 64 fields"
+    );
     let nested = br"&{ U32; } = .machine;
         Choice = #@{} { Red; Green(value : Choice); };
         \ (choice : Choice) -> U32 = ^ choice {
@@ -197,6 +312,13 @@ fn checked_variant_arms_use_explicit_tags_and_scalar_fields() {
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_result_ir(&owned, &[("Open", &[WORD])], Target::X86_64)
+            .unwrap_err()
+            .message,
+        "variant result export needs explicit ownership grants for contract or package evidence"
     );
     let package = owned.into_proof_package().unwrap();
     let mut imported = Compiler::new();

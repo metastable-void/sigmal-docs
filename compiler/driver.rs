@@ -78,6 +78,7 @@ enum Binding<'a> {
     Nat(Export<'a>),
     List(Export<'a>),
     Variant(Export<'a>, Vec<(&'a str, Vec<sigmal::VariantField>)>),
+    VariantResult(Export<'a>, Vec<(&'a str, Vec<sigmal::VariantField>)>),
     Objects(Vec<&'a str>),
 }
 
@@ -194,7 +195,10 @@ impl<'a> Build<'a> {
     ) -> Result<Self, Box<dyn Error>> {
         if name != "--export"
             && name != "--link-objects"
-            && let Some(keys) = spec.strip_prefix("variant/")
+            && let Some((keys, result_family)) = spec
+                .strip_prefix("variant-result/")
+                .map(|keys| (keys, true))
+                .or_else(|| spec.strip_prefix("variant/").map(|keys| (keys, false)))
         {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
@@ -235,7 +239,11 @@ impl<'a> Build<'a> {
             }
             return Ok(Self {
                 format,
-                binding: Binding::Variant(export, tags),
+                binding: if result_family {
+                    Binding::VariantResult(export, tags)
+                } else {
+                    Binding::Variant(export, tags)
+                },
                 startup: None,
                 output_bytes: usize::MAX,
             });
@@ -444,7 +452,7 @@ impl<'a> Build<'a> {
         objects: &[(K, T)],
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
-        use Binding::{Function, List, Nat, Record, Slice, Variant};
+        use Binding::{Function, List, Nat, Record, Slice, Variant, VariantResult};
         match (self.format, &self.binding, unit) {
             (Format::Ir, Record(fields), Some(unit)) => {
                 return Ok(fields.llvm_ir(unit)?.into_bytes());
@@ -469,6 +477,13 @@ impl<'a> Build<'a> {
                     .collect();
                 return Ok(f.variant_ir(unit, &cases, t)?.into_bytes());
             }
+            (Format::SliceIr(t), VariantResult(f, tags), Some(unit)) => {
+                let cases: Vec<_> = tags
+                    .iter()
+                    .map(|(key, types)| (*key, types.as_slice()))
+                    .collect();
+                return Ok(f.variant_result_ir(unit, &cases, t)?.into_bytes());
+            }
             _ => {}
         }
         #[cfg(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -487,6 +502,13 @@ impl<'a> Build<'a> {
                         .map(|(key, types)| (*key, types.as_slice()))
                         .collect();
                     return f.variant_object(u, &cases, t);
+                }
+                (Format::Object(t), VariantResult(f, tags), Some(u)) => {
+                    let cases: Vec<_> = tags
+                        .iter()
+                        .map(|(key, types)| (*key, types.as_slice()))
+                        .collect();
+                    return f.variant_result_object(u, &cases, t);
                 }
                 _ => {}
             }
@@ -533,7 +555,7 @@ impl<'a> Build<'a> {
                     let exports = match binding {
                         Record(r) => ExecutableExports::Record(r),
                         Slice(f) => ExecutableExports::ByteFold(*f),
-                        Nat(_) | List(_) | Variant(..) => {
+                        Nat(_) | List(_) | Variant(..) | VariantResult(..) => {
                             unreachable!("buffered exports accept object output only")
                         }
                         Function(f) => {

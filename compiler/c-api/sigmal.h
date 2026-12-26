@@ -453,6 +453,33 @@ sigmal_status sigmal_build_variants_into(const sigmal_request *request,
                                         const sigmal_variant_case *cases, size_t count,
                                         sigmal_delivery delivery);
 
+/* Export a checked function from the described family back to that family.
+   Use the same case table and request rules as sigmal_build_variants_into.
+   The entry has this C signature, with the target's size_t and calling
+   convention:
+     uint32_t entry(const uint64_t *nodes, size_t word_count,
+                    uint64_t *scratch, size_t scratch_cap,
+                    uint64_t *output, size_t output_cap, size_t *output_len);
+   Capacities count uint64_t words. Scratch needs two words per input node;
+   2 * word_count words always suffice when that product is representable.
+   Output nodes use the same tag and field format as input. The successful
+   output is the prefix of output_len words, with its root as the final node.
+   Processing can write unused nodes beyond that prefix, so output_cap must
+   cover all writes. A caller can retry with a larger buffer after status 3.
+   The entry returns 0 on success, 1 for invalid input, 2 for short scratch,
+   or 3 for short output. The first failure encountered wins, so short output
+   can precede malformed input later in the stream. On failure output_len is
+   unchanged, but output and scratch may be partly written. Nodes, scratch,
+   output, and output_len must
+   occupy pairwise disjoint valid ranges. No allocation occurs in the entry.
+   The first lowering accepts constructor results, nested constructors,
+   recursive child answers and Boolean choices among them. It rejects a raw
+   input child returned as an answer and a match on a recursive result. */
+sigmal_status sigmal_build_variant_results_into(const sigmal_request *request,
+                                                const sigmal_resolver *resolver,
+                                                const sigmal_variant_case *cases, size_t count,
+                                                sigmal_delivery delivery);
+
 /* Bind the exact nonempty operation record of a continuation-based entry.
    Use the entry signature, arity, resolver and delivery rules of
    sigmal_build_scalars_into. Each SIGMAL_CALL or SIGMAL_CALLBACK field

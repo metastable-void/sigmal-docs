@@ -393,6 +393,10 @@ check_word_nat() (
             < book/src/examples/variant-score.sigmal > "$work/$target-variant-score.o"
         "$cli" "$target-object" evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
             < book/src/examples/variant-expr.sigmal > "$work/$target-variant-expr.o"
+        "$cli" "$target-object" mapExpr variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+            < book/src/examples/variant-map.sigmal > "$work/$target-variant-map.o"
+        "$cli" "$target-object" bumpNat variant-result/Zero,S:Self \
+            < book/src/examples/variant-nat-bump.sigmal > "$work/$target-variant-nat-bump.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
         "$cli" "$target-object" fibRecord 'U32->U64' \
@@ -414,6 +418,10 @@ check_word_nat() (
         < book/src/examples/variant-expr.sigmal > "$work/variant-expr-cli-x86.ll"
     diff -u "$work/variant-expr-c-api-x86.ll" "$work/variant-expr-cli-x86.ll"
     cmp "$work/variant-expr-c-api-x86.o" "$work/x86_64-variant-expr.o"
+    "$cli" x86_64-ir mapExpr variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+        < book/src/examples/variant-map.sigmal > "$work/variant-map-cli-x86.ll"
+    diff -u "$work/variant-map-c-api-x86.ll" "$work/variant-map-cli-x86.ll"
+    cmp "$work/variant-map-c-api-x86.o" "$work/x86_64-variant-map.o"
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
         "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-after.o" \
         "$work/x86_64-word-nat-nested.o" "$work/x86_64-word-nat-test.o" \
@@ -495,7 +503,11 @@ check_variant_win64_abi() (
         < book/src/examples/variant-score.sigmal > "$work/variant-score-win64.ll"
     "$cli" windows-x86_64-ir evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
         < book/src/examples/variant-expr.sigmal > "$work/variant-expr-win64.ll"
-    for name in variant-score variant-expr; do
+    "$cli" windows-x86_64-ir mapExpr variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+        < book/src/examples/variant-map.sigmal > "$work/variant-map-win64.ll"
+    "$cli" windows-x86_64-ir bumpNat variant-result/Zero,S:Self \
+        < book/src/examples/variant-nat-bump.sigmal > "$work/variant-nat-bump-win64.ll"
+    for name in variant-score variant-expr variant-map variant-nat-bump; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
@@ -504,6 +516,8 @@ check_variant_win64_abi() (
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror -DTEST_WIN64_ABI \
         compiler/tests/variant-caller.c \
         "$work/variant-score-win64-host.o" "$work/variant-expr-win64-host.o" \
+        "$work/variant-map-win64-host.o" \
+        "$work/variant-nat-bump-win64-host.o" \
         -o "$work/variant-win64-host"
     "$work/variant-win64-host"
     echo 'Win64 variant calls matched C on x86-64.'

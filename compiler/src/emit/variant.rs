@@ -6,6 +6,7 @@ use crate::{
     VariantField,
     kernel::{Children, Symbol},
 };
+use alloc::boxed::Box;
 
 fn field_scalar(ty: Id) -> Option<(Scalar, u32)> {
     Some(match ty {
@@ -34,7 +35,127 @@ struct Arm {
     value: Id,
 }
 
-fn arms(k: &mut Kernel, unit: &Checked, cases: &[(&str, &[VariantField])]) -> Result<Vec<Arm>> {
+enum OutputField {
+    Scalar { value: Id, ty: Id },
+    Child(Box<OutputPlan>),
+}
+
+enum OutputPlan {
+    Answer(Id),
+    Constructor {
+        tag: usize,
+        fields: Vec<OutputField>,
+    },
+    If(Id, Box<Self>, Box<Self>),
+}
+
+fn output_plan(
+    k: &mut Kernel,
+    value: Id,
+    family: Id,
+    params: &[Id],
+    cases: &[(&str, &[VariantField])],
+    answers: &BTreeSet<Id>,
+    depth: usize,
+) -> Result<OutputPlan> {
+    if depth > 64 {
+        return Err(Diagnostic::limit("variant result tree is too deep"));
+    }
+    k.step(0)?;
+    if answers.contains(&value) {
+        return Ok(OutputPlan::Answer(value));
+    }
+    if matches!(k.get(value), Node::Cases { elim, .. } if elim.family == BOOL) {
+        let choice = Choice::find(k, value)?;
+        let yes = choice.reduce(k, value, true)?;
+        let no = choice.reduce(k, value, false)?;
+        return Ok(OutputPlan::If(
+            choice.subject,
+            Box::new(output_plan(
+                k,
+                yes,
+                family,
+                params,
+                cases,
+                answers,
+                depth + 1,
+            )?),
+            Box::new(output_plan(
+                k,
+                no,
+                family,
+                params,
+                cases,
+                answers,
+                depth + 1,
+            )?),
+        ));
+    }
+    let (index, args) = if family == NAT {
+        k.select_arm(value, 0)?.ok_or_else(|| {
+            Diagnostic::unsupported(
+                "variant result must construct its family or return a recursive answer",
+            )
+        })?
+    } else {
+        let (head, args) = k.spine(value)?;
+        let Node::Constructor(owner, index) = *k.get(head) else {
+            return Err(Diagnostic::unsupported(
+                "variant result must construct its family or return a recursive answer",
+            ));
+        };
+        if !k.equal(owner, family, 0)? || args.len() < params.len() {
+            return Err(Diagnostic::unsupported(
+                "variant result uses another family",
+            ));
+        }
+        for (&actual, &required) in args[..params.len()].iter().zip(params) {
+            if !k.equal(actual, required, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "variant result changes a family parameter",
+                ));
+            }
+        }
+        (index, args[params.len()..].to_vec())
+    };
+    let constructor_key = &k.family(family)?.constructors[index].0;
+    let tag = cases
+        .iter()
+        .position(|(key, _)| *constructor_key == Symbol::Text((*key).into()))
+        .ok_or_else(|| Diagnostic::unsupported("variant result constructor has no tag"))?;
+    let shapes = cases[tag].1;
+    if args.len() != shapes.len() {
+        return Err(Diagnostic::unsupported(
+            "variant result constructor field count differs from export",
+        ));
+    }
+    let mut fields = Vec::new();
+    for (&arg, &shape) in args.iter().zip(shapes) {
+        fields.push(match shape {
+            VariantField::Scalar(scalar) => OutputField::Scalar {
+                value: arg,
+                ty: scalar.ty(),
+            },
+            VariantField::Child => OutputField::Child(Box::new(output_plan(
+                k,
+                arg,
+                family,
+                params,
+                cases,
+                answers,
+                depth + 1,
+            )?)),
+        });
+    }
+    Ok(OutputPlan::Constructor { tag, fields })
+}
+
+fn arms(
+    k: &mut Kernel,
+    unit: &Checked,
+    cases: &[(&str, &[VariantField])],
+    result_family: bool,
+) -> Result<(Id, Vec<Id>, Vec<Arm>)> {
     let Node::Pi {
         var,
         domain,
@@ -46,9 +167,13 @@ fn arms(k: &mut Kernel, unit: &Checked, cases: &[(&str, &[VariantField])]) -> Re
         ));
     };
     let input = k.put(Node::Var)?;
-    let result = k.replace(result, var, input, 0)?;
-    if !k.equal(result, U32, 0)? {
-        return Err(Diagnostic::unsupported("variant export must return U32"));
+    let result_type = k.replace(result, var, input, 0)?;
+    if !k.equal(result_type, if result_family { domain } else { U32 }, 0)? {
+        return Err(Diagnostic::unsupported(if result_family {
+            "variant result export must return its input family"
+        } else {
+            "variant export must return U32"
+        }));
     }
     let action = k.apply(unit.result.value, input, 0)?;
     let (subject, elim) = match k.get(action) {
@@ -82,6 +207,11 @@ fn arms(k: &mut Kernel, unit: &Checked, cases: &[(&str, &[VariantField])]) -> Re
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
     for &(tag, expected) in cases {
+        if expected.len() > 64 {
+            return Err(Diagnostic::unsupported(
+                "variant constructor has more than 64 fields",
+            ));
+        }
         let index = k
             .family(head)?
             .index(&Symbol::Text(tag.into()))
@@ -148,9 +278,9 @@ fn arms(k: &mut Kernel, unit: &Checked, cases: &[(&str, &[VariantField])]) -> Re
                     },
                     0,
                 )?;
-                if !k.equal(child_ty, U32, 0)? {
+                if !k.equal(child_ty, result_type, 0)? {
                     return Err(Diagnostic::unsupported(
-                        "variant recursive answer must be U32",
+                        "variant recursive answer has a different result type",
                     ));
                 }
                 let answer = k.put(Node::Var)?;
@@ -175,7 +305,144 @@ fn arms(k: &mut Kernel, unit: &Checked, cases: &[(&str, &[VariantField])]) -> Re
             value,
         });
     }
-    Ok(result)
+    Ok((head, params, result))
+}
+
+impl Body<'_> {
+    fn variant_output(
+        &mut self,
+        k: &mut Kernel,
+        plan: &OutputPlan,
+        answers: &BTreeMap<Id, String>,
+        size: &str,
+    ) -> Result<(String, String)> {
+        self.charge_output(k)?;
+        let n = self.calls;
+        self.calls += 1;
+        match plan {
+            OutputPlan::Answer(answer) => {
+                let index = answers.get(answer).ok_or_else(|| {
+                    Diagnostic::unsupported("variant result uses an unbound recursive answer")
+                })?;
+                writeln!(
+                    self.ir,
+                    "  %variant_pair_index_{n} = shl {size} {index}, 1\n  %variant_answer_ptr_{n} = getelementptr i64, ptr %scratch, {size} %variant_pair_index_{n}\n  %variant_answer_ordinal64_{n} = load i64, ptr %variant_answer_ptr_{n}, align 1\n  %variant_answer_end_ptr_{n} = getelementptr i64, ptr %variant_answer_ptr_{n}, i32 1\n  %variant_answer_end64_{n} = load i64, ptr %variant_answer_end_ptr_{n}, align 1"
+                )
+                .unwrap();
+                if size == "i32" {
+                    writeln!(
+                        self.ir,
+                        "  %variant_answer_ordinal_{n} = trunc i64 %variant_answer_ordinal64_{n} to i32\n  %variant_answer_end_{n} = trunc i64 %variant_answer_end64_{n} to i32"
+                    )
+                    .unwrap();
+                    Ok((
+                        format!("%variant_answer_ordinal_{n}"),
+                        format!("%variant_answer_end_{n}"),
+                    ))
+                } else {
+                    Ok((
+                        format!("%variant_answer_ordinal64_{n}"),
+                        format!("%variant_answer_end64_{n}"),
+                    ))
+                }
+            }
+            OutputPlan::If(test, yes, no) => {
+                let condition = self.scalar_bits_with_folds(k, *test, BOOL, 0)?;
+                writeln!(
+                    self.ir,
+                    "  br i1 {condition}, label %variant_yes{n}, label %variant_no{n}"
+                )
+                .unwrap();
+                self.label(format!("variant_yes{n}"));
+                let (yes_ordinal, yes_end) = self.variant_output(k, yes, answers, size)?;
+                let yes_exit = self.block.clone();
+                writeln!(self.ir, "  br label %variant_join{n}").unwrap();
+                self.label(format!("variant_no{n}"));
+                let (no_ordinal, no_end) = self.variant_output(k, no, answers, size)?;
+                let no_exit = self.block.clone();
+                writeln!(self.ir, "  br label %variant_join{n}").unwrap();
+                self.label(format!("variant_join{n}"));
+                writeln!(
+                    self.ir,
+                    "  %variant_join_ordinal{n} = phi {size} [ {yes_ordinal}, %{yes_exit} ], [ {no_ordinal}, %{no_exit} ]\n  %variant_join_end{n} = phi {size} [ {yes_end}, %{yes_exit} ], [ {no_end}, %{no_exit} ]"
+                )
+                .unwrap();
+                Ok((
+                    format!("%variant_join_ordinal{n}"),
+                    format!("%variant_join_end{n}"),
+                ))
+            }
+            OutputPlan::Constructor { tag, fields } => {
+                let mut children = Vec::new();
+                for field in fields {
+                    children.push(match field {
+                        OutputField::Child(child) => {
+                            Some(self.variant_output(k, child, answers, size)?.0)
+                        }
+                        OutputField::Scalar { .. } => None,
+                    });
+                }
+                writeln!(
+                    self.ir,
+                    "  %variant_out_cursor{n} = load {size}, ptr %variant_out_cursor_slot\n  %variant_out_ordinal{n} = load {size}, ptr %variant_out_ordinal_slot\n  %variant_out_remaining{n} = sub {size} %output_cap, %variant_out_cursor{n}\n  %variant_out_room{n} = icmp uge {size} %variant_out_remaining{n}, {}\n  br i1 %variant_out_room{n}, label %variant_out_write{n}, label %variant_output_exhausted",
+                    fields.len() + 1
+                )
+                .unwrap();
+                self.label(format!("variant_out_write{n}"));
+                writeln!(
+                    self.ir,
+                    "  %variant_out_tag_ptr{n} = getelementptr i64, ptr %output, {size} %variant_out_cursor{n}\n  store i64 {tag}, ptr %variant_out_tag_ptr{n}, align 1"
+                )
+                .unwrap();
+                for (j, field) in fields.iter().enumerate() {
+                    let word = match field {
+                        OutputField::Child(_) => {
+                            let ordinal = children[j].as_ref().expect("planned child");
+                            if size == "i32" {
+                                let widened = format!("%variant_out_child{n}_{j}");
+                                writeln!(self.ir, "  {widened} = zext i32 {ordinal} to i64")
+                                    .unwrap();
+                                widened
+                            } else {
+                                ordinal.clone()
+                            }
+                        }
+                        OutputField::Scalar { value, ty } => {
+                            let bits = self.scalar_bits_with_folds(k, *value, *ty, 0)?;
+                            if scalar_width(*ty) == "i64" {
+                                bits
+                            } else {
+                                let widened = format!("%variant_out_scalar{n}_{j}");
+                                writeln!(
+                                    self.ir,
+                                    "  {widened} = zext {} {bits} to i64",
+                                    scalar_width(*ty)
+                                )
+                                .unwrap();
+                                widened
+                            }
+                        }
+                    };
+                    writeln!(
+                        self.ir,
+                        "  %variant_out_field_ptr{n}_{j} = getelementptr i64, ptr %variant_out_tag_ptr{n}, i32 {}\n  store i64 {word}, ptr %variant_out_field_ptr{n}_{j}, align 1",
+                        j + 1
+                    )
+                    .unwrap();
+                }
+                writeln!(
+                    self.ir,
+                    "  %variant_out_cursor_next{n} = add {size} %variant_out_cursor{n}, {}\n  %variant_out_ordinal_next{n} = add {size} %variant_out_ordinal{n}, 1\n  store {size} %variant_out_cursor_next{n}, ptr %variant_out_cursor_slot\n  store {size} %variant_out_ordinal_next{n}, ptr %variant_out_ordinal_slot",
+                    fields.len() + 1
+                )
+                .unwrap();
+                Ok((
+                    format!("%variant_out_ordinal{n}"),
+                    format!("%variant_out_cursor_next{n}"),
+                ))
+            }
+        }
+    }
 }
 
 pub(crate) fn variant_ir(
@@ -184,22 +451,74 @@ pub(crate) fn variant_ir(
     cases: &[(&str, &[VariantField])],
     target: Target,
 ) -> Result<String> {
+    variant_ir_mode(unit, name, cases, target, false)
+}
+
+pub(crate) fn variant_result_ir(
+    unit: &Checked,
+    name: &str,
+    cases: &[(&str, &[VariantField])],
+    target: Target,
+) -> Result<String> {
+    variant_ir_mode(unit, name, cases, target, true)
+}
+
+fn variant_ir_mode(
+    unit: &Checked,
+    name: &str,
+    cases: &[(&str, &[VariantField])],
+    target: Target,
+    result_family: bool,
+) -> Result<String> {
+    // DECISION(2026-12-27): Keep an output ordinal and prefix end for each input node. Why: returning an earlier child must exclude later writes from the returned stream. Rejected: cursor alone (it can leave another node after the root).
     let mut k = unit.kernel.clone();
-    let arms = arms(&mut k, unit, cases)?;
+    let (family, params, arms) = arms(&mut k, unit, cases, result_family)?;
+    let plans = if result_family {
+        let mut plans = Vec::new();
+        for arm in &arms {
+            let answers: BTreeSet<_> = arm
+                .fields
+                .iter()
+                .filter_map(|field| match field {
+                    ArmField::Child { answer } => *answer,
+                    ArmField::Scalar { .. } => None,
+                })
+                .collect();
+            plans.push(output_plan(
+                &mut k, arm.value, family, &params, cases, &answers, 0,
+            )?);
+        }
+        Some(plans)
+    } else {
+        None
+    };
     let size = count_type(target);
-    let mut ir = format!(
-        "define i32 @{name}(ptr %nodes, {size} %word_count, ptr %scratch, {size} %scratch_cap, ptr %out) {{\n"
-    );
+    let mut ir = if result_family {
+        format!(
+            "define i32 @{name}(ptr %nodes, {size} %word_count, ptr %scratch, {size} %scratch_cap, ptr %output, {size} %output_cap, ptr %output_len) {{\n"
+        )
+    } else {
+        format!(
+            "define i32 @{name}(ptr %nodes, {size} %word_count, ptr %scratch, {size} %scratch_cap, ptr %out) {{\n"
+        )
+    };
     let mut body = Body::new(&mut ir, BTreeMap::new(), target);
     writeln!(
         body.ir,
         "  %variant_cursor_slot = alloca {size}
   %variant_ordinal_slot = alloca {size}
   store {size} 0, ptr %variant_cursor_slot
-  store {size} 0, ptr %variant_ordinal_slot
-  br label %variant_loop"
+  store {size} 0, ptr %variant_ordinal_slot"
     )
     .unwrap();
+    if result_family {
+        writeln!(
+            body.ir,
+            "  %variant_out_cursor_slot = alloca {size}\n  %variant_out_ordinal_slot = alloca {size}\n  store {size} 0, ptr %variant_out_cursor_slot\n  store {size} 0, ptr %variant_out_ordinal_slot"
+        )
+        .unwrap();
+    }
+    body.ir.push_str("  br label %variant_loop\n");
     body.label("variant_loop".into());
     writeln!(
         body.ir,
@@ -217,16 +536,42 @@ pub(crate) fn variant_ir(
     )
     .unwrap();
     body.label("variant_result".into());
-    writeln!(
-        body.ir,
-        "  %variant_last = sub {size} %variant_ordinal, 1
+    if result_family {
+        writeln!(
+            body.ir,
+            "  %variant_last = sub {size} %variant_ordinal, 1
+  %variant_last_pair = shl {size} %variant_last, 1
+  %variant_last_end_index = add {size} %variant_last_pair, 1
+  %variant_last_end_ptr = getelementptr i64, ptr %scratch, {size} %variant_last_end_index
+  %variant_last_end64 = load i64, ptr %variant_last_end_ptr, align 1"
+        )
+        .unwrap();
+        if size == "i32" {
+            body.ir
+                .push_str("  %variant_last_end = trunc i64 %variant_last_end64 to i32\n");
+        }
+        writeln!(
+            body.ir,
+            "  store {size} {}, ptr %output_len, align 1\n  ret i32 0",
+            if size == "i32" {
+                "%variant_last_end"
+            } else {
+                "%variant_last_end64"
+            }
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            body.ir,
+            "  %variant_last = sub {size} %variant_ordinal, 1
   %variant_last_ptr = getelementptr i64, ptr %scratch, {size} %variant_last
   %variant_last_word = load i64, ptr %variant_last_ptr, align 1
   %variant_last_value = trunc i64 %variant_last_word to i32
   store i32 %variant_last_value, ptr %out, align 1
   ret i32 0"
-    )
-    .unwrap();
+        )
+        .unwrap();
+    }
     body.label("variant_read".into());
     writeln!(
         body.ir,
@@ -243,6 +588,10 @@ pub(crate) fn variant_ir(
     body.ir.push_str("  ret i32 1\n");
     body.label("variant_exhausted".into());
     body.ir.push_str("  ret i32 2\n");
+    if result_family {
+        body.label("variant_output_exhausted".into());
+        body.ir.push_str("  ret i32 3\n");
+    }
 
     for (i, arm) in arms.into_iter().enumerate() {
         body.label(format!("variant_arm{i}"));
@@ -255,6 +604,7 @@ pub(crate) fn variant_ir(
         )
         .unwrap();
         body.label(format!("variant_fields{i}"));
+        let mut answers = BTreeMap::new();
         for (j, field) in arm.fields.iter().enumerate() {
             writeln!(
                 body.ir,
@@ -317,34 +667,90 @@ pub(crate) fn variant_ir(
                         } else {
                             format!("%variant_raw{i}_{j}")
                         };
-                        writeln!(
-                            body.ir,
-                            "  %variant_child_ptr{i}_{j} = getelementptr i64, ptr %scratch, {size} {index}
+                        if result_family {
+                            answers.insert(*answer, index);
+                        } else {
+                            writeln!(
+                                body.ir,
+                                "  %variant_child_ptr{i}_{j} = getelementptr i64, ptr %scratch, {size} {index}
   %variant_child_word{i}_{j} = load i64, ptr %variant_child_ptr{i}_{j}, align 1
   %variant_child_value{i}_{j} = trunc i64 %variant_child_word{i}_{j} to i32"
-                        )
-                        .unwrap();
-                        body.inputs
-                            .insert(*answer, (U32, format!("%variant_child_value{i}_{j}")));
+                            )
+                            .unwrap();
+                            body.inputs
+                                .insert(*answer, (U32, format!("%variant_child_value{i}_{j}")));
+                        }
                     }
                 }
             }
         }
-        writeln!(
-            body.ir,
-            "  %variant_room{i} = icmp ult {size} %variant_ordinal, %scratch_cap
+        if result_family {
+            writeln!(
+                body.ir,
+                "  %variant_pair_cap{i} = lshr {size} %scratch_cap, 1
+  %variant_room{i} = icmp ult {size} %variant_ordinal, %variant_pair_cap{i}
   br i1 %variant_room{i}, label %variant_compute{i}, label %variant_exhausted"
-        )
-        .unwrap();
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                body.ir,
+                "  %variant_room{i} = icmp ult {size} %variant_ordinal, %scratch_cap
+  br i1 %variant_room{i}, label %variant_compute{i}, label %variant_exhausted"
+            )
+            .unwrap();
+        }
         body.label(format!("variant_compute{i}"));
-        let value = body.scalar_bits_with_folds(&mut k, arm.value, U32, 0)?;
+        if result_family {
+            let (ordinal, end) = body.variant_output(
+                &mut k,
+                &plans.as_ref().expect("result plans")[i],
+                &answers,
+                size,
+            )?;
+            let ordinal64 = if size == "i32" {
+                writeln!(
+                    body.ir,
+                    "  %variant_result_ordinal64{i} = zext i32 {ordinal} to i64"
+                )
+                .unwrap();
+                format!("%variant_result_ordinal64{i}")
+            } else {
+                ordinal
+            };
+            let end64 = if size == "i32" {
+                writeln!(
+                    body.ir,
+                    "  %variant_result_end64{i} = zext i32 {end} to i64"
+                )
+                .unwrap();
+                format!("%variant_result_end64{i}")
+            } else {
+                end
+            };
+            writeln!(
+                body.ir,
+                "  %variant_scratch_index{i} = shl {size} %variant_ordinal, 1
+  %variant_scratch_ptr{i} = getelementptr i64, ptr %scratch, {size} %variant_scratch_index{i}
+  store i64 {ordinal64}, ptr %variant_scratch_ptr{i}, align 1
+  %variant_scratch_end_ptr{i} = getelementptr i64, ptr %variant_scratch_ptr{i}, i32 1
+  store i64 {end64}, ptr %variant_scratch_end_ptr{i}, align 1"
+            )
+            .unwrap();
+        } else {
+            let value = body.scalar_bits_with_folds(&mut k, arm.value, U32, 0)?;
+            writeln!(
+                body.ir,
+                "  %variant_answer{i} = zext i32 {value} to i64
+  %variant_answer_ptr{i} = getelementptr i64, ptr %scratch, {size} %variant_ordinal
+  store i64 %variant_answer{i}, ptr %variant_answer_ptr{i}, align 1"
+            )
+            .unwrap();
+        }
         body.inputs.clear();
         writeln!(
             body.ir,
-            "  %variant_answer{i} = zext i32 {value} to i64
-  %variant_answer_ptr{i} = getelementptr i64, ptr %scratch, {size} %variant_ordinal
-  store i64 %variant_answer{i}, ptr %variant_answer_ptr{i}, align 1
-  %variant_cursor_next{i} = add {size} %variant_cursor, {}
+            "  %variant_cursor_next{i} = add {size} %variant_cursor, {}
   %variant_ordinal_next{i} = add {size} %variant_ordinal, 1
   store {size} %variant_cursor_next{i}, ptr %variant_cursor_slot
   store {size} %variant_ordinal_next{i}, ptr %variant_ordinal_slot

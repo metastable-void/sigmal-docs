@@ -105,7 +105,7 @@ enum Bindings {
     Operations(*const Binding),
     Scalars(*const u8),
     CRecords(*const CType),
-    Variants(*const VariantCase),
+    Variants(*const VariantCase, bool),
 }
 
 #[repr(C)]
@@ -567,7 +567,7 @@ unsafe fn run(
     const LIST_OBJECT: i32 = 15;
     let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
     let list_export = matches!(operation, LIST_IR | LIST_OBJECT);
-    let variant_export = matches!(&bindings, Some((Bindings::Variants(_), _)));
+    let variant_export = matches!(&bindings, Some((Bindings::Variants(..), _)));
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
     let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export || list_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
@@ -705,6 +705,7 @@ unsafe fn run(
     let mut record = None;
     let mut c_signature = None;
     let mut variant_cases = None;
+    let mut variant_result = false;
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut saved_exports = Vec::new();
     let mut binding = sigmal::Export::new("", arity);
@@ -781,7 +782,7 @@ unsafe fn run(
                 c_signature = Some(unsafe { c_types(ptr, n)? });
                 None
             }
-            Some((Bindings::Variants(ptr), n)) => {
+            Some((Bindings::Variants(ptr, result_family), n)) => {
                 binding.validate().map_err(diag)?;
                 if n > 64 {
                     return Err(invalid("variant export has more than 64 constructors"));
@@ -810,6 +811,7 @@ unsafe fn run(
                     cases.push((key, fields));
                 }
                 variant_cases = Some(cases);
+                variant_result = result_family;
                 None
             }
             Some((Bindings::Words(ptr), n)) => {
@@ -1000,16 +1002,22 @@ unsafe fn run(
             .map(|(key, fields)| (*key, fields.as_slice()))
             .collect();
         return match operation {
-            1 => binding
-                .variant_ir(&checked, &cases, target)
-                .map(String::into_bytes)
-                .map(Artifact::from)
-                .map_err(diag),
+            1 => (if variant_result {
+                binding.variant_result_ir(&checked, &cases, target)
+            } else {
+                binding.variant_ir(&checked, &cases, target)
+            })
+            .map(String::into_bytes)
+            .map(Artifact::from)
+            .map_err(diag),
             #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
-            2 => binding
-                .variant_object(&checked, &cases, target)
-                .map(Artifact::from)
-                .map_err(diag),
+            2 => (if variant_result {
+                binding.variant_result_object(&checked, &cases, target)
+            } else {
+                binding.variant_object(&checked, &cases, target)
+            })
+            .map(Artifact::from)
+            .map_err(diag),
             _ => Err(invalid("variant object backend unavailable")),
         };
     }

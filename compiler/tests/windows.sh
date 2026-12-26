@@ -47,10 +47,18 @@ PATH=/nonexistent "$cli" windows-x86_64-object evalExpr \
     variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
     < book/src/examples/variant-expr.sigmal > "$work/eval-expr.obj"
 cmp "$work/variant-expr-c-api-coff.o" "$work/eval-expr.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object mapExpr \
+    variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+    < book/src/examples/variant-map.sigmal > "$work/map-expr.obj"
+cmp "$work/variant-map-c-api-coff.o" "$work/map-expr.obj"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
     --object "code=$work/eval-expr.obj" > "$work/eval-expr.dll"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
     --object "code=$work/variant-expr-c-api-coff.o" > "$work/eval-expr-c-api.dll"
+PATH=/nonexistent "$cli" windows-x86_64 --link-objects mapExpr \
+    --object "code=$work/variant-map-c-api-coff.o" > "$work/map-expr-c-api.dll"
+PATH=/nonexistent "$cli" windows-x86_64 --link-objects bumpNat \
+    --object "code=$work/variant-nat-c-api-coff.o" > "$work/bump-nat-c-api.dll"
 "$llvm_bin/llvm-readobj" --file-headers --coff-imports --coff-exports \
     "$work/eval-expr.dll" > "$work/eval-expr-info"
 grep -Fq 'Name: evalExpr' "$work/eval-expr-info"

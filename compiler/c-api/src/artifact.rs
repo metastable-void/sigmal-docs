@@ -228,7 +228,23 @@ pub unsafe extern "C" fn sigmal_build_variants_into(
     count: usize,
     delivery: Delivery,
 ) -> i32 {
-    let table = Some((Bindings::Variants(cases), count));
+    let table = Some((Bindings::Variants(cases, false), count));
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
+}
+
+/// Build a checked variant producer using the same constructor table.
+///
+/// # Safety
+/// Follow [`sigmal_build_variants_into`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_variant_results_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    cases: *const super::VariantCase,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::Variants(cases, true), count));
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 

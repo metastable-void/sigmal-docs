@@ -850,6 +850,41 @@ impl<'a> Export<'a> {
         backend::object(&self.variant_ir(unit, cases, target)?, target).map_err(backend_error)
     }
 
+    /// Write a checked same-family variant result to caller-owned node storage.
+    /// Scratch holds two words per input node. The entry returns zero, one for
+    /// malformed input, two for short scratch, or three for short output.
+    pub fn variant_result_ir(
+        self,
+        unit: &Checked,
+        cases: &[(&str, &[VariantField])],
+        target: Target,
+    ) -> Result<String> {
+        self.validate()?;
+        if unit.has_contracts || unit.package_evidence {
+            return Err(Diagnostic::unsupported(
+                "variant result export needs explicit ownership grants for contract or package evidence",
+            ));
+        }
+        if self.arity != 0 || self.import_u32.is_some() || cases.len() > 64 {
+            return Err(Diagnostic::unsupported(
+                "variant result export needs no scalar arguments or imports and at most 64 tags",
+            ));
+        }
+        emit::variant_result_ir(unit, self.name, cases, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn variant_result_object(
+        self,
+        unit: &Checked,
+        cases: &[(&str, &[VariantField])],
+        target: Target,
+    ) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.variant_result_ir(unit, cases, target)?, target)
+            .map_err(backend_error)
+    }
+
     /// Emit a buffered C entry for a checked constant, affine composition, product, subtraction, or predecessor.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;

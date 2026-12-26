@@ -45,7 +45,7 @@ pub(crate) use nat::nat_ir;
 mod list;
 pub(crate) use list::list_ir;
 mod variant;
-pub(crate) use variant::variant_ir;
+pub(crate) use variant::{variant_ir, variant_result_ir};
 
 type Inputs = BTreeMap<Id, (Id, String)>;
 
