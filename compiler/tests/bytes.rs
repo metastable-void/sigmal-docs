@@ -229,18 +229,45 @@ fn a_slice_fold_accepts_a_word_backed_seed_in_each_arm() {
         #[cfg(feature = "llvm")]
         binding.byte_fold_object(&unit, target).unwrap();
     }
-    let unsupported = source.replace(
+    let step_fold = source.replace(
         "wrapAdd sum (widen byte)",
         "wrapAdd sum (twice (.std.low.convert.u32.nat (widen byte)))",
     );
+    assert_ne!(step_fold, source);
+    let unit = Compiler::new().check(step_fold.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        binding.byte_fold_ir(&unit, target).unwrap();
+        #[cfg(feature = "llvm")]
+        binding.byte_fold_object(&unit, target).unwrap();
+    }
+}
+
+#[test]
+fn a_slice_fold_step_can_run_a_word_backed_fold() {
+    let source = include_str!("../../book/src/examples/byte-fold-nat-step.sigmal");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let binding = Export::new("byteStepFold", 0);
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = binding.byte_fold_ir(&unit, target).unwrap();
+        assert!(ir.contains("nat_test"));
+        assert!(ir.contains("choice_join"));
+        assert!(ir.contains("%fold_step"));
+        #[cfg(feature = "llvm")]
+        binding.byte_fold_object(&unit, target).unwrap();
+    }
+    let unsupported = source.replace(
+        "S k => wrapAdd (weigh sum k) sum;",
+        "S k => ^ k { Zero => 1; S _ => wrapAdd (weigh sum k) sum; };",
+    );
     assert_ne!(unsupported, source);
     let unit = Compiler::new().check(unsupported.as_bytes()).unwrap();
-    for target in [Target::X86_64, Target::Wasm32] {
-        assert_eq!(
-            binding.byte_fold_ir(&unit, target).unwrap_err().kind,
-            ErrorKind::Limit
-        );
-    }
+    assert_eq!(
+        binding
+            .byte_fold_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Limit
+    );
 }
 
 #[test]

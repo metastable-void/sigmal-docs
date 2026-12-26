@@ -55,13 +55,6 @@ fn a_ram_fold_accepts_word_backed_bounds_and_seed() {
     for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
         binding.object(&unit, target).unwrap();
     }
-    let step_fold = RAM_FOLD_BOUNDS.replace(
-        "wrapAdd sum (widen byte)",
-        "wrapAdd sum (twice (.std.low.convert.u32.nat (widen byte)))",
-    );
-    assert_ne!(step_fold, RAM_FOLD_BOUNDS);
-    let unit = Compiler::new().check(step_fold.as_bytes()).unwrap();
-    assert_eq!(binding.llvm_ir(&unit).unwrap_err().kind, ErrorKind::Limit);
 }
 
 #[test]

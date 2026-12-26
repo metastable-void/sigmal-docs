@@ -948,27 +948,40 @@ impl<'a> Body<'a> {
         let byte = k.put(Node::Var)?;
         let value = k.specialize(step, &[acc, byte], 0)?;
         let result = format!("%acc{tag}");
-        // Only the step can see these two inputs. A scalar expression
-        // stays in one basic block and shares the function's SSA counter.
-        self.inputs.insert(acc, (U32, result.clone()));
-        self.inputs.insert(byte, (U8, format!("%byte{tag}")));
-        let mut body = String::new();
-        let next = emit_value(k, value, U32, &self.inputs, &mut self.next, &mut body)?;
-        self.inputs.remove(&acc);
-        self.inputs.remove(&byte);
-        let from = &self.block;
+        let from = self.block.clone();
+        writeln!(self.ir, "  br label %test{tag}").unwrap();
+        self.label(format!("test{tag}"));
         writeln!(
             self.ir,
-            "  br label %test{tag}
-test{tag}:
-  %i{tag} = phi {size} [ 0, %{from} ], [ %next{tag}, %loop{tag} ]
-  {result} = phi i32 [ {seed}, %{from} ], [ {next}, %loop{tag} ]
+            "  %i{tag} = phi {size} [ 0, %{from} ], [ %next{tag}, %latch{tag} ]
+  {result} = phi i32 [ {seed}, %{from} ], [ %fold_step{tag}, %latch{tag} ]
   %more{tag} = icmp ult {size} %i{tag}, {length}
-  br i1 %more{tag}, label %loop{tag}, label %done{tag}
-loop{tag}:
-{address}  %p{tag} = getelementptr i8, ptr {base}, {size} {index}
-  %byte{tag} = load i8, ptr %p{tag}, align 1
-{body}  %next{tag} = add {size} %i{tag}, 1
+  br i1 %more{tag}, label %loop{tag}, label %done{tag}"
+        )
+        .unwrap();
+        self.label(format!("loop{tag}"));
+        self.ir.push_str(&address);
+        writeln!(
+            self.ir,
+            "  %p{tag} = getelementptr i8, ptr {base}, {size} {index}
+  %byte{tag} = load i8, ptr %p{tag}, align 1"
+        )
+        .unwrap();
+        // Only the step can see the accumulator and loaded byte.
+        self.inputs.insert(acc, (U32, result.clone()));
+        self.inputs.insert(byte, (U8, format!("%byte{tag}")));
+        let stepped = self.scalar_bits_with_folds(k, value, U32, 0);
+        self.inputs.remove(&acc);
+        self.inputs.remove(&byte);
+        let stepped = stepped?;
+        let step_exit = self.block.clone();
+        writeln!(self.ir, "  br label %latch{tag}").unwrap();
+        // DECISION(2026-12-26): Give every byte step one latch. Why: nested folds can end in different blocks, while the header needs one back edge.
+        self.label(format!("latch{tag}"));
+        writeln!(
+            self.ir,
+            "  %fold_step{tag} = phi i32 [ {stepped}, %{step_exit} ]
+  %next{tag} = add {size} %i{tag}, 1
   br label %test{tag}"
         )
         .unwrap();
