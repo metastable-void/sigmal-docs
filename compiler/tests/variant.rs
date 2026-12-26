@@ -20,6 +20,43 @@ const EXPR_CASES: &[(&str, &[V])] = &[
     ("Sub", &[V::Child, V::Child]),
     ("Pick", &[FLAG, V::Child, WORD, V::Child]),
 ];
+const TREE_CASES: &[(&str, &[V])] = &[
+    ("Leaf", &[WORD]),
+    ("Wrap", &[V::Child]),
+    ("Pair", &[V::Child, V::Child]),
+];
+
+#[test]
+fn a_variant_result_matches_transformed_children() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-inspect-child.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        Export::new("rewriteTree", 0)
+            .variant_result_ir(&checked, TREE_CASES, target)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_matched_output_child_cannot_become_a_recursive_input() {
+    let source = br"T = #@{} { Leaf; Wrap(child : T); };
+        rewrite = \ (t : T) -> T = ^ t {
+            Leaf => T.Leaf;
+            Wrap child => ^ (rewrite child) {
+                Leaf => T.Leaf;
+                Wrap inner => rewrite inner;
+            };
+        };
+        rewrite";
+    let err = Compiler::new().check(source).unwrap_err();
+    assert!(
+        err.message
+            .contains("recursive argument must select a child")
+    );
+}
 
 #[test]
 fn a_variant_result_selects_a_constructor_function() {

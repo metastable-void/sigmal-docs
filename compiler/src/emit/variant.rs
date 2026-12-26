@@ -40,13 +40,28 @@ enum OutputField {
     Child(Box<OutputPlan>),
 }
 
+struct OutputArm {
+    fields: Vec<(Id, VariantField)>,
+    plan: Box<OutputPlan>,
+}
+
 enum OutputPlan {
     Answer(Id),
+    Match {
+        answer: Id,
+        arms: Vec<OutputArm>,
+    },
     Constructor {
         tag: usize,
         fields: Vec<OutputField>,
     },
     If(Id, Box<Self>, Box<Self>),
+}
+
+#[derive(Clone)]
+enum OutputRef {
+    Scratch(String),
+    Emitted(String),
 }
 
 fn output_plan(
@@ -64,6 +79,63 @@ fn output_plan(
     k.step(0)?;
     if answers.contains(&value) {
         return Ok(OutputPlan::Answer(value));
+    }
+    if let Node::Cases { subject, elim } = k.get(value).clone()
+        && answers.contains(&subject)
+    {
+        if elim.recursive {
+            return Err(Diagnostic::unsupported(
+                "variant result cannot recursively match a transformed child",
+            ));
+        }
+        let (head, actual_params) = k.spine(elim.family)?;
+        if !k.equal(head, family, 0)? || actual_params.len() != params.len() {
+            return Err(Diagnostic::unsupported(
+                "variant result match uses another family",
+            ));
+        }
+        for (&actual, &required) in actual_params.iter().zip(params) {
+            if !k.equal(actual, required, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "variant result match changes a family parameter",
+                ));
+            }
+        }
+        let mut arms = Vec::new();
+        for &(key, shapes) in cases {
+            let index = k.family(family)?.index(&Symbol::Text(key.into()))?;
+            let (_, fields) = k.open_constructor(family, params, index)?;
+            if fields.len() != shapes.len() {
+                return Err(Diagnostic::unsupported(
+                    "variant result match field count differs from export",
+                ));
+            }
+            let slots: Vec<_> = fields.iter().map(|&(slot, _)| slot).collect();
+            let mut inner_answers = answers.clone();
+            for (&slot, &shape) in slots.iter().zip(shapes) {
+                if shape == VariantField::Child {
+                    inner_answers.insert(slot);
+                }
+            }
+            let arm = k.force_arm(elim.arms[index], 0)?;
+            let branch = k.apply_arguments(arm, &slots, 0)?;
+            arms.push(OutputArm {
+                fields: slots.into_iter().zip(shapes.iter().copied()).collect(),
+                plan: Box::new(output_plan(
+                    k,
+                    branch,
+                    family,
+                    params,
+                    cases,
+                    &inner_answers,
+                    depth + 1,
+                )?),
+            });
+        }
+        return Ok(OutputPlan::Match {
+            answer: subject,
+            arms,
+        });
     }
     let mut head = value;
     while let Node::App(function, _) | Node::Projection(function, _) = *k.get(head) {
@@ -313,11 +385,117 @@ fn arms(
 }
 
 impl Body<'_> {
+    fn variant_root(&mut self, source: &OutputRef, size: &str) -> (String, Option<String>) {
+        let index = match source {
+            OutputRef::Scratch(index) => index,
+            OutputRef::Emitted(ordinal) => return (ordinal.clone(), None),
+        };
+        let n = self.calls;
+        self.calls += 1;
+        writeln!(
+            self.ir,
+            "  %variant_pair_index_{n} = shl {size} {index}, 1\n  %variant_answer_ptr_{n} = getelementptr i64, ptr %scratch, {size} %variant_pair_index_{n}\n  %variant_answer_ordinal64_{n} = load i64, ptr %variant_answer_ptr_{n}, align 1\n  %variant_answer_end_ptr_{n} = getelementptr i64, ptr %variant_answer_ptr_{n}, i32 1\n  %variant_answer_end64_{n} = load i64, ptr %variant_answer_end_ptr_{n}, align 1"
+        )
+        .unwrap();
+        if size == "i32" {
+            writeln!(
+                self.ir,
+                "  %variant_answer_ordinal_{n} = trunc i64 %variant_answer_ordinal64_{n} to i32\n  %variant_answer_end_{n} = trunc i64 %variant_answer_end64_{n} to i32"
+            )
+            .unwrap();
+            (
+                format!("%variant_answer_ordinal_{n}"),
+                Some(format!("%variant_answer_end_{n}")),
+            )
+        } else {
+            (
+                format!("%variant_answer_ordinal64_{n}"),
+                Some(format!("%variant_answer_end64_{n}")),
+            )
+        }
+    }
+
+    // DECISION(2026-12-27): Scan committed output nodes for a matched ordinal. Why: direct matches can keep the two-word caller scratch ABI. Rejected: packed transient headers (they require output finalization).
+    // shortcut: scan from the first output node for each match, add a caller scratch index if large trees need faster lookup.
+    fn variant_output_node(
+        &mut self,
+        k: &mut Kernel,
+        ordinal: &str,
+        cases: &[(&str, &[VariantField])],
+        size: &str,
+    ) -> Result<(String, String)> {
+        self.charge_output(k)?;
+        let n = self.calls;
+        self.calls += 1;
+        let entry = self.block.clone();
+        writeln!(
+            self.ir,
+            "  %variant_scan_limit{n} = load {size}, ptr %variant_out_cursor_slot\n  %variant_scan_count{n} = load {size}, ptr %variant_out_ordinal_slot\n  %variant_scan_target_ok{n} = icmp ult {size} {ordinal}, %variant_scan_count{n}\n  br i1 %variant_scan_target_ok{n}, label %variant_scan_loop{n}, label %variant_invalid"
+        )
+        .unwrap();
+        self.label(format!("variant_scan_loop{n}"));
+        writeln!(
+            self.ir,
+            "  %variant_scan_offset{n} = phi {size} [ 0, %{entry} ], [ %variant_scan_next{n}, %variant_scan_advance{n} ]\n  %variant_scan_ordinal{n} = phi {size} [ 0, %{entry} ], [ %variant_scan_ordinal_next{n}, %variant_scan_advance{n} ]\n  %variant_scan_in_bounds{n} = icmp ult {size} %variant_scan_offset{n}, %variant_scan_limit{n}\n  br i1 %variant_scan_in_bounds{n}, label %variant_scan_read{n}, label %variant_invalid"
+        )
+        .unwrap();
+        self.label(format!("variant_scan_read{n}"));
+        writeln!(
+            self.ir,
+            "  %variant_scan_ptr{n} = getelementptr i64, ptr %output, {size} %variant_scan_offset{n}\n  %variant_scan_tag{n} = load i64, ptr %variant_scan_ptr{n}, align 1\n  switch i64 %variant_scan_tag{n}, label %variant_invalid ["
+        )
+        .unwrap();
+        for i in 0..cases.len() {
+            writeln!(self.ir, "    i64 {i}, label %variant_scan_tag{n}_{i}").unwrap();
+        }
+        self.ir.push_str("  ]\n");
+        for i in 0..cases.len() {
+            self.label(format!("variant_scan_tag{n}_{i}"));
+            writeln!(self.ir, "  br label %variant_scan_size{n}").unwrap();
+        }
+        self.label(format!("variant_scan_size{n}"));
+        write!(self.ir, "  %variant_scan_width{n} = phi {size} ").unwrap();
+        for (i, (_, fields)) in cases.iter().enumerate() {
+            if i != 0 {
+                self.ir.push_str(", ");
+            }
+            write!(
+                self.ir,
+                "[ {}, %variant_scan_tag{n}_{i} ]",
+                fields.len() + 1
+            )
+            .unwrap();
+        }
+        writeln!(
+            self.ir,
+            "\n  %variant_scan_remaining{n} = sub {size} %variant_scan_limit{n}, %variant_scan_offset{n}\n  %variant_scan_complete{n} = icmp uge {size} %variant_scan_remaining{n}, %variant_scan_width{n}\n  br i1 %variant_scan_complete{n}, label %variant_scan_valid{n}, label %variant_invalid"
+        )
+        .unwrap();
+        self.label(format!("variant_scan_valid{n}"));
+        writeln!(
+            self.ir,
+            "  %variant_scan_next{n} = add {size} %variant_scan_offset{n}, %variant_scan_width{n}\n  %variant_scan_is_target{n} = icmp eq {size} %variant_scan_ordinal{n}, {ordinal}\n  br i1 %variant_scan_is_target{n}, label %variant_scan_found{n}, label %variant_scan_advance{n}"
+        )
+        .unwrap();
+        self.label(format!("variant_scan_advance{n}"));
+        writeln!(
+            self.ir,
+            "  %variant_scan_ordinal_next{n} = add {size} %variant_scan_ordinal{n}, 1\n  br label %variant_scan_loop{n}"
+        )
+        .unwrap();
+        self.label(format!("variant_scan_found{n}"));
+        Ok((
+            format!("%variant_scan_offset{n}"),
+            format!("%variant_scan_next{n}"),
+        ))
+    }
+
     fn variant_output(
         &mut self,
         k: &mut Kernel,
         plan: &OutputPlan,
-        answers: &BTreeMap<Id, String>,
+        answers: &BTreeMap<Id, OutputRef>,
+        cases: &[(&str, &[VariantField])],
         size: &str,
     ) -> Result<(String, String)> {
         self.charge_output(k)?;
@@ -325,30 +503,103 @@ impl Body<'_> {
         self.calls += 1;
         match plan {
             OutputPlan::Answer(answer) => {
-                let index = answers.get(answer).ok_or_else(|| {
+                let source = answers.get(answer).ok_or_else(|| {
                     Diagnostic::unsupported("variant result uses an unbound recursive answer")
                 })?;
+                let (ordinal, end) = self.variant_root(source, size);
+                let end = match end {
+                    Some(end) => end,
+                    None => self.variant_output_node(k, &ordinal, cases, size)?.1,
+                };
+                Ok((ordinal, end))
+            }
+            OutputPlan::Match { answer, arms } => {
+                let source = answers.get(answer).ok_or_else(|| {
+                    Diagnostic::unsupported("variant result matches an unbound answer")
+                })?;
+                let (ordinal, _) = self.variant_root(source, size);
+                let (offset, _) = self.variant_output_node(k, &ordinal, cases, size)?;
                 writeln!(
                     self.ir,
-                    "  %variant_pair_index_{n} = shl {size} {index}, 1\n  %variant_answer_ptr_{n} = getelementptr i64, ptr %scratch, {size} %variant_pair_index_{n}\n  %variant_answer_ordinal64_{n} = load i64, ptr %variant_answer_ptr_{n}, align 1\n  %variant_answer_end_ptr_{n} = getelementptr i64, ptr %variant_answer_ptr_{n}, i32 1\n  %variant_answer_end64_{n} = load i64, ptr %variant_answer_end_ptr_{n}, align 1"
+                    "  %variant_match_tag_ptr{n} = getelementptr i64, ptr %output, {size} {offset}\n  %variant_match_tag{n} = load i64, ptr %variant_match_tag_ptr{n}, align 1\n  switch i64 %variant_match_tag{n}, label %variant_invalid ["
                 )
                 .unwrap();
-                if size == "i32" {
-                    writeln!(
-                        self.ir,
-                        "  %variant_answer_ordinal_{n} = trunc i64 %variant_answer_ordinal64_{n} to i32\n  %variant_answer_end_{n} = trunc i64 %variant_answer_end64_{n} to i32"
-                    )
-                    .unwrap();
-                    Ok((
-                        format!("%variant_answer_ordinal_{n}"),
-                        format!("%variant_answer_end_{n}"),
-                    ))
-                } else {
-                    Ok((
-                        format!("%variant_answer_ordinal64_{n}"),
-                        format!("%variant_answer_end64_{n}"),
-                    ))
+                for i in 0..arms.len() {
+                    writeln!(self.ir, "    i64 {i}, label %variant_match_arm{n}_{i}").unwrap();
                 }
+                self.ir.push_str("  ]\n");
+                let saved_inputs = self.inputs.clone();
+                let mut exits = Vec::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    self.label(format!("variant_match_arm{n}_{i}"));
+                    self.inputs = saved_inputs.clone();
+                    let mut branch_answers = answers.clone();
+                    for (j, &(slot, shape)) in arm.fields.iter().enumerate() {
+                        writeln!(
+                            self.ir,
+                            "  %variant_match_field_ptr{n}_{i}_{j} = getelementptr i64, ptr %variant_match_tag_ptr{n}, i32 {}\n  %variant_match_raw{n}_{i}_{j} = load i64, ptr %variant_match_field_ptr{n}_{i}_{j}, align 1",
+                            j + 1
+                        )
+                        .unwrap();
+                        match shape {
+                            VariantField::Scalar(scalar) => {
+                                let ty = scalar.ty();
+                                let raw = format!("%variant_match_raw{n}_{i}_{j}");
+                                let value = if scalar_width(ty) == "i64" {
+                                    raw
+                                } else {
+                                    let narrowed = format!("%variant_match_value{n}_{i}_{j}");
+                                    writeln!(
+                                        self.ir,
+                                        "  {narrowed} = trunc i64 {raw} to {}",
+                                        scalar_width(ty)
+                                    )
+                                    .unwrap();
+                                    narrowed
+                                };
+                                self.inputs.insert(slot, (ty, value));
+                            }
+                            VariantField::Child => {
+                                let raw = format!("%variant_match_raw{n}_{i}_{j}");
+                                let ordinal = if size == "i32" {
+                                    let narrowed = format!("%variant_match_child{n}_{i}_{j}");
+                                    writeln!(self.ir, "  {narrowed} = trunc i64 {raw} to i32")
+                                        .unwrap();
+                                    narrowed
+                                } else {
+                                    raw
+                                };
+                                branch_answers.insert(slot, OutputRef::Emitted(ordinal));
+                            }
+                        }
+                    }
+                    let (result, end) =
+                        self.variant_output(k, &arm.plan, &branch_answers, cases, size)?;
+                    let exit = self.block.clone();
+                    writeln!(self.ir, "  br label %variant_match_join{n}").unwrap();
+                    exits.push((result, end, exit));
+                }
+                self.inputs = saved_inputs;
+                self.label(format!("variant_match_join{n}"));
+                write!(self.ir, "  %variant_match_ordinal{n} = phi {size} ").unwrap();
+                for (i, (ordinal, _, exit)) in exits.iter().enumerate() {
+                    if i != 0 {
+                        self.ir.push_str(", ");
+                    }
+                    write!(self.ir, "[ {ordinal}, %{exit} ]").unwrap();
+                }
+                write!(self.ir, "\n  %variant_match_end{n} = phi {size} ").unwrap();
+                for (i, (_, end, exit)) in exits.iter().enumerate() {
+                    if i != 0 {
+                        self.ir.push_str(", ");
+                    }
+                    write!(self.ir, "[ {end}, %{exit} ]").unwrap();
+                }
+                self.ir.push('\n');
+                Ok((
+                    format!("%variant_match_ordinal{n}"),
+                    format!("%variant_match_end{n}"),
+                ))
             }
             OutputPlan::If(test, yes, no) => {
                 let condition = self.scalar_bits_with_folds(k, *test, BOOL, 0)?;
@@ -358,11 +609,11 @@ impl Body<'_> {
                 )
                 .unwrap();
                 self.label(format!("variant_yes{n}"));
-                let (yes_ordinal, yes_end) = self.variant_output(k, yes, answers, size)?;
+                let (yes_ordinal, yes_end) = self.variant_output(k, yes, answers, cases, size)?;
                 let yes_exit = self.block.clone();
                 writeln!(self.ir, "  br label %variant_join{n}").unwrap();
                 self.label(format!("variant_no{n}"));
-                let (no_ordinal, no_end) = self.variant_output(k, no, answers, size)?;
+                let (no_ordinal, no_end) = self.variant_output(k, no, answers, cases, size)?;
                 let no_exit = self.block.clone();
                 writeln!(self.ir, "  br label %variant_join{n}").unwrap();
                 self.label(format!("variant_join{n}"));
@@ -381,7 +632,16 @@ impl Body<'_> {
                 for field in fields {
                     children.push(match field {
                         OutputField::Child(child) => {
-                            Some(self.variant_output(k, child, answers, size)?.0)
+                            Some(if let OutputPlan::Answer(answer) = child.as_ref() {
+                                let source = answers.get(answer).ok_or_else(|| {
+                                    Diagnostic::unsupported(
+                                        "variant result uses an unbound recursive answer",
+                                    )
+                                })?;
+                                self.variant_root(source, size).0
+                            } else {
+                                self.variant_output(k, child, answers, cases, size)?.0
+                            })
                         }
                         OutputField::Scalar { .. } => None,
                     });
@@ -672,7 +932,7 @@ fn variant_ir_mode(
                             format!("%variant_raw{i}_{j}")
                         };
                         if result_family {
-                            answers.insert(*answer, index);
+                            answers.insert(*answer, OutputRef::Scratch(index));
                         } else {
                             writeln!(
                                 body.ir,
@@ -710,6 +970,7 @@ fn variant_ir_mode(
                 &mut k,
                 &plans.as_ref().expect("result plans")[i],
                 &answers,
+                cases,
                 size,
             )?;
             let ordinal64 = if size == "i32" {

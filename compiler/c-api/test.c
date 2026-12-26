@@ -1600,7 +1600,13 @@ static void test_variant_export(void) {
         {B("A"), {(const uint8_t *)lit, sizeof lit}},
         {B("B"), {(const uint8_t *)nat_child, sizeof nat_child}},
     };
+    sigmal_variant_case tree_cases[] = {
+        {B("Leaf"), {(const uint8_t *)lit, sizeof lit}},
+        {B("Wrap"), {(const uint8_t *)nat_child, sizeof nat_child}},
+        {B("Pair"), {(const uint8_t *)sub, sizeof sub}},
+    };
 #ifdef TEST_LLVM
+    sigmal_variant_case tree_permuted[] = {tree_cases[2], tree_cases[0], tree_cases[1]};
     const uint8_t green[] = {SIGMAL_U8};
     const uint8_t blue[] = {SIGMAL_U32, SIGMAL_BOOL};
     const uint8_t float_field[] = {SIGMAL_FLOAT32};
@@ -1726,6 +1732,14 @@ static void test_variant_export(void) {
         sigmal_artifact_release(artifact);
         artifact = NULL;
     }
+    req.source = (sigmal_bytes){variant_inspect_source, sizeof variant_inspect_source};
+    req.export_name = B("rewriteTree");
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        req.target = ir_targets[i];
+        assert(sigmal_build_variant_results_into(&req, NULL, tree_cases, 3, delivery) == SIGMAL_OK);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
     req.source = B("missing");
     req.target = SIGMAL_X86_64;
     req.arity = 1;
@@ -1734,11 +1748,11 @@ static void test_variant_export(void) {
     assert(sigmal_build_variant_results_into(&req, NULL, expr_cases, 0, delivery) == SIGMAL_REQUEST_FAILED);
     req.source = (sigmal_bytes){variant_map_source, sizeof variant_map_source};
 #ifdef TEST_LLVM
-    struct variant_target { int target; const char *score, *expr, *map, *nat, *choice; } targets[] = {
-        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o", "variant-map-c-api-wasm.o", "variant-nat-c-api-wasm.o", "variant-choice-c-api-wasm.o"},
-        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o", "variant-map-c-api-x86.o", "variant-nat-c-api-x86.o", "variant-choice-c-api-x86.o"},
+    struct variant_target { int target; const char *score, *expr, *map, *nat, *choice, *tree, *permuted; } targets[] = {
+        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o", "variant-map-c-api-wasm.o", "variant-nat-c-api-wasm.o", "variant-choice-c-api-wasm.o", "variant-inspect-c-api-wasm.o", "variant-inspect-permuted-c-api-wasm.o"},
+        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o", "variant-map-c-api-x86.o", "variant-nat-c-api-x86.o", "variant-choice-c-api-x86.o", "variant-inspect-c-api-x86.o", "variant-inspect-permuted-c-api-x86.o"},
 #ifdef TEST_COFF
-        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o", "variant-map-c-api-coff.o", "variant-nat-c-api-coff.o", "variant-choice-c-api-coff.o"},
+        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o", "variant-map-c-api-coff.o", "variant-nat-c-api-coff.o", "variant-choice-c-api-coff.o", "variant-inspect-c-api-coff.o", "variant-inspect-permuted-c-api-coff.o"},
 #endif
     };
     req.operation = SIGMAL_OBJECT;
@@ -1796,6 +1810,23 @@ static void test_variant_export(void) {
         object = sigmal_artifact_view(artifact, &length);
         assert(length >= 4);
         file = fopen(targets[i].choice, "wb");
+        assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        req.source = (sigmal_bytes){variant_inspect_source, sizeof variant_inspect_source};
+        req.export_name = B("rewriteTree");
+        assert(sigmal_build_variant_results_into(&req, NULL, tree_cases, 3, delivery) == SIGMAL_OK);
+        object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4);
+        file = fopen(targets[i].tree, "wb");
+        assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        req.export_name = B("rewriteTreePermuted");
+        assert(sigmal_build_variant_results_into(&req, NULL, tree_permuted, 3, delivery) == SIGMAL_OK);
+        object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4);
+        file = fopen(targets[i].permuted, "wb");
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
         sigmal_artifact_release(artifact);
         artifact = NULL;

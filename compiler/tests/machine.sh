@@ -509,7 +509,11 @@ check_variant_win64_abi() (
         < book/src/examples/variant-nat-bump.sigmal > "$work/variant-nat-bump-win64.ll"
     "$cli" windows-x86_64-ir chooseResult variant-result/Lit:Bool+U32,A:U32,B:Self \
         < book/src/examples/variant-choice-head.sigmal > "$work/variant-choice-win64.ll"
-    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice; do
+    "$cli" windows-x86_64-ir rewriteTree variant-result/Leaf:U32,Wrap:Self,Pair:Self+Self \
+        < book/src/examples/variant-inspect-child.sigmal > "$work/variant-inspect-win64.ll"
+    "$cli" windows-x86_64-ir rewriteTreePermuted variant-result/Pair:Self+Self,Leaf:U32,Wrap:Self \
+        < book/src/examples/variant-inspect-child.sigmal > "$work/variant-inspect-permuted-win64.ll"
+    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
@@ -521,6 +525,8 @@ check_variant_win64_abi() (
         "$work/variant-map-win64-host.o" \
         "$work/variant-nat-bump-win64-host.o" \
         "$work/variant-choice-win64-host.o" \
+        "$work/variant-inspect-win64-host.o" \
+        "$work/variant-inspect-permuted-win64-host.o" \
         -o "$work/variant-win64-host"
     "$work/variant-win64-host"
     echo 'Win64 variant calls matched C on x86-64.'

@@ -26,6 +26,14 @@ extern uint32_t VARIANT_ABI chooseResult(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI rewriteTree(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
+extern uint32_t VARIANT_ABI rewriteTreePermuted(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -123,5 +131,57 @@ int main(void) {
             mapped[expected_len + 1] != (flag ? 0 : 1))
             return 19;
     }
+    uint64_t tree_scratch[130] = {0};
+    uint64_t tree_output[260] = {0};
+    size_t tree_len = 99;
+    const uint64_t wrapped[] = {0, 5, 1, 0};
+    if (rewriteTree(wrapped, 4, tree_scratch, 4, tree_output, 4, &tree_len) != 0 ||
+        tree_len != 4 || tree_output[0] != 0 || tree_output[1] != 5 ||
+        tree_output[2] != 1 || tree_output[3] != 0)
+        return 20;
+    const uint64_t grandchild[] = {0, 5, 1, 0, 1, 1};
+    if (rewriteTree(grandchild, 6, tree_scratch, 6, tree_output, 4, &tree_len) != 0 ||
+        tree_len != 2 || tree_output[0] != 0 || tree_output[1] != 5)
+        return 21;
+    tree_len = 99;
+    if (rewriteTree(grandchild, 6, tree_scratch, 6, tree_output, 3, &tree_len) != 3 ||
+        tree_len != 99)
+        return 22;
+    const uint64_t duplicate[] = {0, 1, 0, 2, 2, 0, 1, 1, 2};
+    const uint64_t expected_duplicate[] = {0, 1, 0, 2, 0, 1, 2, 2, 1, 2, 2, 2};
+    tree_len = 99;
+    if (rewriteTree(duplicate, 9, tree_scratch, 8, tree_output, 12, &tree_len) != 0 ||
+        tree_len != 12)
+        return 23;
+    for (size_t i = 0; i < tree_len; ++i)
+        if (tree_output[i] != expected_duplicate[i]) return 24;
+    uint64_t replay_input[12];
+    for (size_t i = 0; i < 12; ++i) replay_input[i] = tree_output[i];
+    tree_len = 99;
+    if (rewriteTree(replay_input, 12, tree_scratch, 10,
+                    tree_output, 260, &tree_len) != 0 ||
+        tree_len < 3 || tree_output[tree_len - 3] != 2)
+        return 29;
+    tree_len = 99;
+    if (rewriteTree(duplicate, 9, tree_scratch, 8, tree_output, 11, &tree_len) != 3 ||
+        tree_len != 99)
+        return 25;
+    const uint64_t permuted_duplicate[] = {1, 1, 1, 2, 0, 0, 1, 2, 2};
+    const uint64_t expected_permuted[] = {1, 1, 1, 2, 1, 1, 0, 2, 1, 0, 2, 2};
+    tree_len = 99;
+    if (rewriteTreePermuted(permuted_duplicate, 9, tree_scratch, 8,
+                            tree_output, 12, &tree_len) != 0 || tree_len != 12)
+        return 27;
+    for (size_t i = 0; i < tree_len; ++i)
+        if (tree_output[i] != expected_permuted[i]) return 28;
+    uint64_t chain[130] = {0, 5};
+    for (size_t i = 0; i < 64; ++i) {
+        chain[2 + 2 * i] = 1;
+        chain[3 + 2 * i] = i;
+    }
+    tree_len = 99;
+    if (rewriteTree(chain, 130, tree_scratch, 130, tree_output, 66, &tree_len) != 0 ||
+        tree_len != 2 || tree_output[0] != 0 || tree_output[1] != 5)
+        return 26;
     return 0;
 }

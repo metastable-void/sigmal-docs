@@ -1,0 +1,27 @@
+U32 = .machine.U32;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Wrap(child : Tree);
+    Pair(left : Tree)(right : Tree);
+};
+
+rewrite = \ (tree : Tree) -> Tree = ^ tree {
+    Leaf value => Tree.Leaf value;
+    Wrap child => ^ (rewrite child) {
+        Leaf value => Tree.Wrap (rewrite child);
+        Wrap inner => ^ inner {
+            Leaf value => inner;
+            Wrap next => next;
+            Pair left right => left;
+        };
+        Pair left right => Tree.Pair left left;
+    };
+    Pair left right => ^ (rewrite left) {
+        Leaf value => Tree.Pair (Tree.Leaf value) (rewrite right);
+        Wrap inner => Tree.Pair inner (rewrite right);
+        Pair first second => Tree.Pair first (rewrite right);
+    };
+};
+
+rewrite
