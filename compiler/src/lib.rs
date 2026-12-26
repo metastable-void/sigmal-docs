@@ -1390,7 +1390,8 @@ pub struct Checked {
     sites: BTreeMap<kernel::Id, (syntax::Origin, Vec<u8>)>,
     direct_sites: BTreeSet<kernel::Id>,
     path_dependent_sites: BTreeSet<kernel::Id>,
-    owner_items: BTreeMap<kernel::Id, Item>,
+    named_chains: BTreeMap<kernel::Id, usize>,
+    owner_items: BTreeMap<kernel::Id, Vec<Item>>,
     root_id: Option<String>,
     has_contracts: bool,
 }

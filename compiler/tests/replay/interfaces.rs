@@ -456,8 +456,10 @@ fn many_sites_in_one_owner_share_the_owner_check() {
     }
     source.push_str("} }; a");
     let saved = export(source.as_bytes());
+    let sibling = format!("u = 0; {source}");
+    assert_eq!(saved, export(sibling.as_bytes()));
     let mut compiler = Compiler::new();
-    compiler.add_unit("p", source.as_bytes()).unwrap();
+    compiler.add_unit("p", sibling.as_bytes()).unwrap();
     compiler.add_interface("p", saved).unwrap();
     compiler.check(b".p").unwrap();
 }
@@ -561,6 +563,32 @@ fn erased_intermediate_owners_use_exact_tokens() {
         compiler.add_interface("p", saved).unwrap();
         assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
     }
+}
+
+#[test]
+fn nested_named_owners_survive_a_sibling_but_pin_captured_values() {
+    let source = b"a = { r = { s = @{}; &{ s = s; m = 0; } }; r.s }; a";
+    let sibling = b"u = 0; a = { r = { s = @{}; &{ s = s; m = 0; } }; r.s }; a";
+    let saved = export(source);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+
+    let original = b"n = 0; a = { r = { s = @{}; &{ s = s; m = n; } }; r.s }; a";
+    let changed = b"n = 1; a = { r = { s = @{}; &{ s = s; m = n; } }; r.s }; a";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let discarded = b"n = 0; a = { r = { s = @{}; m = n; s }; r }; a";
+    let changed_discarded = b"n = 1; a = { r = { s = @{}; m = n; s }; r }; a";
+    assert_eq!(export(discarded), export(changed_discarded));
 }
 
 #[test]

@@ -154,6 +154,7 @@ impl Checker<'_> {
                         sites: &self.inputs.sites,
                         direct: &self.inputs.direct_sites,
                         path_dependent: &self.inputs.path_dependent_sites,
+                        named_chains: &self.inputs.named_chains,
                         owner_items: &self.inputs.owner_items,
                         root: match role {
                             Role::Interface(id) => Some(id),

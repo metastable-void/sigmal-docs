@@ -18,7 +18,8 @@ pub(super) struct InterfaceContext<'a> {
     pub sites: &'a BTreeMap<Id, (Origin, Vec<u8>)>,
     pub direct: &'a BTreeSet<Id>,
     pub path_dependent: &'a BTreeSet<Id>,
-    pub owner_items: &'a BTreeMap<Id, Item>,
+    pub named_chains: &'a BTreeMap<Id, usize>,
+    pub owner_items: &'a BTreeMap<Id, Vec<Item>>,
     pub root: Option<&'a str>,
     pub has_contracts: bool,
 }
@@ -33,6 +34,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         sites,
         direct_sites,
         path_dependent_sites,
+        named_chains,
         owner_items,
         root_id,
         has_contracts,
@@ -48,6 +50,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
             sites: &sites,
             direct: &direct_sites,
             path_dependent: &path_dependent_sites,
+            named_chains: &named_chains,
             owner_items: &owner_items,
             root: root_id.as_deref(),
             has_contracts,
@@ -130,6 +133,33 @@ impl OwnerEvidence<'_, '_> {
         if matches!(origin, Origin::Profile) {
             return Ok(false);
         }
+        // DECISION(2026-12-26): Replay each nested named owner before reusing a site. Why: an outer projection can erase a changed captured value.
+        if let Some(&count) = self.context.named_chains.get(&site) {
+            let Some(owners) = self.context.owner_items.get(&site) else {
+                return Ok(false);
+            };
+            if within.is_some() || owners.len() != count {
+                return Ok(false);
+            }
+            append_site(transcript, origin, path, self.context.root);
+            transcript.push(4);
+            transcript.extend_from_slice(&(count as u64).to_be_bytes());
+            for &owner in owners {
+                let (bytes, sites) =
+                    match verified_package(self.kernel, owner, self.limits, Export::Interface) {
+                        Ok(package) => package,
+                        Err(e) if e.kind == crate::ErrorKind::Unsupported => {
+                            return Ok(false);
+                        }
+                        Err(e) => return Err(e),
+                    };
+                if sites.as_slice() != [site] {
+                    return Ok(false);
+                }
+                transcript.extend_from_slice(&digest(&bytes));
+            }
+            return Ok(true);
+        }
         if self.context.path_dependent.contains(&site) {
             return Ok(false);
         }
@@ -142,7 +172,12 @@ impl OwnerEvidence<'_, '_> {
         } else if within.is_none() && path.starts_with(b"sigmal-local-site-v8\0R\0f") {
             // DECISION(2026-12-26): The exported judgment already pins a final record field's checked value. Why: replaying that field as a second owner adds no evidence. Rejected: exact tokens (unrelated siblings invalidated the interface).
             transcript.push(3);
-        } else if let Some(&owner) = self.context.owner_items.get(&site) {
+        } else if let Some(&owner) = self
+            .context
+            .owner_items
+            .get(&site)
+            .and_then(|items| items.last())
+        {
             if within.is_some_and(|current| current.value == owner.value && current.ty == owner.ty)
             {
                 transcript.push(3);

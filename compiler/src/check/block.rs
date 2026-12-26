@@ -114,7 +114,7 @@ impl Checker<'_> {
                             .get(&(Rc::as_ptr(&name.resolved) as usize))
                     {
                         for &id in sites {
-                            self.inputs.owner_items.insert(id, item);
+                            self.inputs.owner_items.entry(id).or_default().push(item);
                         }
                     }
                     if let (Some(key), Some(name)) = (symbol, name) {

@@ -13,9 +13,10 @@ pub(super) struct Inputs<'a> {
     pub(super) sites: BTreeMap<Id, (Origin, Vec<u8>)>,
     pub(super) direct_sites: BTreeSet<Id>,
     pub(super) path_dependent_sites: BTreeSet<Id>,
+    pub(super) named_chains: BTreeMap<Id, usize>,
     // DECISION(2026-12-25): Keep each owner's key cell alive while matching sites to bindings. Why: text names and offsets can overlap in nested or profile checks. Rejected: matching by name (a later check could overwrite the owner).
     pub(super) candidate_owners: BTreeMap<usize, (Rc<core::cell::OnceCell<Symbol>>, Vec<Id>)>,
-    pub(super) owner_items: BTreeMap<Id, Item>,
+    pub(super) owner_items: BTreeMap<Id, Vec<Item>>,
     // Only caller-supplied units have logical IDs. Builtins live in the
     // separate root field map, even if the caller has a row named "std".
     path: Vec<Rc<str>>,

@@ -176,6 +176,7 @@ pub(crate) fn check(
     let sites = core::mem::take(&mut checker.inputs.sites);
     let direct_sites = core::mem::take(&mut checker.inputs.direct_sites);
     let path_dependent_sites = core::mem::take(&mut checker.inputs.path_dependent_sites);
+    let named_chains = core::mem::take(&mut checker.inputs.named_chains);
     let owner_items = core::mem::take(&mut checker.inputs.owner_items);
     let has_contracts = checker
         .inputs
@@ -190,6 +191,7 @@ pub(crate) fn check(
         sites,
         direct_sites,
         path_dependent_sites,
+        named_chains,
         owner_items,
         root_id: entry_id.map(String::from),
         has_contracts,

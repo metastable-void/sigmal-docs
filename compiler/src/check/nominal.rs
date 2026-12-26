@@ -41,7 +41,34 @@ impl Checker<'_> {
         }) {
             self.inputs.path_dependent_sites.insert(id);
         }
-        if !matches!(site.origin, Origin::Profile)
+        let named_chain = site.path.get().and_then(|parts| {
+            (parts.len() >= 9 && parts.len() % 3 == 0)
+                .then_some(parts)?
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|chunk| match chunk {
+                    [
+                        SitePart::Role(b'd'),
+                        SitePart::BindingKey(key, _),
+                        SitePart::Role(b'v'),
+                    ] if matches!(key.get(), Some(Symbol::Text(_))) => Some(key.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        if let Some(chain) = named_chain {
+            self.inputs.named_chains.insert(id, chain.len());
+            for key in chain {
+                let owner = Rc::as_ptr(&key) as usize;
+                self.inputs
+                    .candidate_owners
+                    .entry(owner)
+                    .or_insert_with(|| (key.clone(), Vec::new()))
+                    .1
+                    .push(id);
+            }
+        } else if !matches!(site.origin, Origin::Profile)
             && let Some(
                 [
                     SitePart::Role(b'd'),
