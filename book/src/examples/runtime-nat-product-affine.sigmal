@@ -1,0 +1,16 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+add = \ (a : Nat) (b : Nat) -> Nat = ^ b {
+    Zero => a;
+    S k => S (add a k);
+};
+mul = \ (a : Nat) (b : Nat) -> Nat = ^ b {
+    Zero => 0;
+    S k => add a (mul a k);
+};
+advance = \ (n : Nat) (count : Nat) -> Nat = ^ count {
+    Zero => n;
+    S k => S (advance n k);
+};
+\ (a : Nat) (b : Nat) -> Nat =
+    advance (add (add (mul a b) (mul b a)) (add a (add a (add a b)))) 511

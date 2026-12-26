@@ -59,13 +59,12 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
    This operation needs no LLVM backend. */
 enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat function. The one-argument
-   form accepts a closed constant, affine composition of fixed-stride folds,
-   the checked standard Nat predecessor, or fixed successors after that
-   predecessor, or a checked square of its input with optional fixed successors.
-   The two-argument form also accepts closed constants, affine compositions,
-   an exact checked product, and checked saturating subtraction. Fixed
-   successors may follow either checked result. A
-   field-independent uniform match can surround these results. Set arity to 1
+   form accepts a closed constant, affine fixed-stride folds, the standard
+   predecessor, or a checked square. The two-argument form also accepts a
+   checked product of its two parameters or saturating subtraction. An affine
+   expression may combine one checked product, square, or subtraction with
+   uses of the original inputs. Fixed successors may follow these results.
+   A field-independent uniform match can surround these results. Set arity to 1
    or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.

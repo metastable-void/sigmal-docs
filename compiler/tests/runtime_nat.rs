@@ -591,3 +591,64 @@ fn buffered_nat_export_lowers_checked_affine_folds() {
     let unit = Compiler::new().check(predecessor.as_bytes()).unwrap();
     assert!(export.nat_ir(&unit, Target::X86_64).is_err());
 }
+
+#[test]
+fn buffered_nat_export_combines_one_checked_result_with_inputs() {
+    for (source, arity, expected) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-product-affine.sigmal").as_slice(),
+            2,
+            [
+                "%post_from_input, 2",
+                "%post_a_digit, 3",
+                "%post_b_digit, 1",
+            ],
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-sub-affine.sigmal").as_slice(),
+            2,
+            [
+                "%post_from_input, 1",
+                "%post_a_digit, 0",
+                "%post_b_digit, 1",
+            ],
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-sub-swap-affine.sigmal").as_slice(),
+            2,
+            [
+                "%post_from_input, 1",
+                "%post_a_digit, 1",
+                "%post_b_digit, 0",
+            ],
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-square-affine.sigmal").as_slice(),
+            1,
+            [
+                "%post_from_input, 1",
+                "%post_a_digit, 1",
+                "%post_b_digit, 0",
+            ],
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let export = Export::new("composedNat", arity);
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            for piece in expected {
+                assert!(ir.contains(piece), "missing {piece}");
+            }
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
+    }
+    let source = include_str!("../../book/src/examples/runtime-nat-sub-affine.sigmal")
+        .replace("add (sub a b) b", "add (sub a b) (sub b a)");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert!(
+        Export::new("twoResults", 2)
+            .nat_ir(&unit, Target::X86_64)
+            .is_err()
+    );
+}

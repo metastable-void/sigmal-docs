@@ -31,6 +31,8 @@ extern uint32_t runtimeSquare(const uint8_t *, size_t, uint8_t *, size_t,
                              size_t *, uint8_t *, size_t);
 extern uint32_t runtimeSquarePlus511(const uint8_t *, size_t, uint8_t *, size_t,
                                     size_t *, uint8_t *, size_t);
+extern uint32_t runtimeSquareAffine(const uint8_t *, size_t, uint8_t *, size_t,
+                                    size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus1(const uint8_t *, size_t, uint8_t *, size_t,
                              size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus256(const uint8_t *, size_t, uint8_t *, size_t,
@@ -183,6 +185,8 @@ int check_runtime_nat(void) {
                               square, encode(n * n, square)) == 0);
         CHECK(square_succeeds(runtimeSquarePlus511, small, length,
                               square_plus511, encode(n * n + 511, square_plus511)) == 0);
+        CHECK(square_succeeds(runtimeSquareAffine, small, length,
+                              square, encode(n * n + n, square)) == 0);
     }
     uint8_t wide_double[301], wide_triple[301];
     fill(wide_double, sizeof wide_double, 0xff);
@@ -280,6 +284,10 @@ int check_runtime_nat(void) {
     wide_square[1] = 2;
     CHECK(square_succeeds(runtimeSquarePlus511, input, sizeof input,
                           wide_square, sizeof wide_square) == 0);
+    for (size_t i = 0; i < 300; ++i) wide_square[i] = 0;
+    for (size_t i = 300; i < 600; ++i) wide_square[i] = 255;
+    CHECK(square_succeeds(runtimeSquareAffine, input, sizeof input,
+                          wide_square, sizeof wide_square) == 0);
 
     uint8_t output[302], scratch[302];
     size_t length = 777;
@@ -323,6 +331,22 @@ int check_runtime_nat(void) {
     CHECK(length == 3 && square_overlap[0] == 0 &&
           square_overlap[1] == 0 && square_overlap[2] == 1 &&
           square_overlap[3] == 0xa5);
+    length = 777;
+    fill(output, sizeof output, 0xa5);
+    CHECK(runtimeSquareAffine(invalid, sizeof invalid, output, 2,
+                              &length, scratch, 2) == 1);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeSquareAffine(ff_pred, 1, output, 2,
+                              &length, scratch, 1) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeSquareAffine(ff_pred, 1, output, 1,
+                              &length, scratch, 2) == 3);
+    CHECK(length == 2 && output[0] == 0xa5);
+    uint8_t affine_overlap[] = {255, 0xa5, 0xa5};
+    CHECK(runtimeSquareAffine(affine_overlap, 1, affine_overlap, 2,
+                              &length, scratch, 2) == 0);
+    CHECK(length == 2 && affine_overlap[0] == 0 &&
+          affine_overlap[1] == 255 && affine_overlap[2] == 0xa5);
     length = 777;
     fill(output, sizeof output, 0xa5);
     CHECK(runtimePred(two_fifty_six, 2, output, 1, &length,

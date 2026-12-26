@@ -2,6 +2,29 @@
 //! Checked affine, constant, predecessor, and product Nat expressions over caller-supplied bytes.
 use super::*;
 
+// DECISION(2026-12-26): Identify one checked arithmetic producer by its operation and arguments. Why: equivalent folds can have different arena IDs but the same value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NatProducer {
+    Product,
+    Subtract(bool),
+}
+
+type AffineShape = (Vec<u32>, u64, Option<(NatProducer, u32)>);
+
+fn producer(k: &Kernel, id: Id, inputs: &[Id]) -> Option<NatProducer> {
+    let a = inputs[0];
+    let b = *inputs.get(1).unwrap_or(&a);
+    if k.product_fold(id, a, b) || k.product_fold(id, b, a) {
+        Some(NatProducer::Product)
+    } else if inputs.len() == 2 && k.subtraction_fold(id, a, b) {
+        Some(NatProducer::Subtract(false))
+    } else if inputs.len() == 2 && k.subtraction_fold(id, b, a) {
+        Some(NatProducer::Subtract(true))
+    } else {
+        None
+    }
+}
+
 fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
     let entry = work.entry(id).or_default();
     *entry = entry
@@ -67,9 +90,10 @@ fn uniform_match(k: &mut Kernel, mut value: Id) -> Result<Id> {
     }
 }
 
-fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<(Vec<u32>, u64)>> {
+fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<AffineShape>> {
     let mut work = BTreeMap::from([(value, 1)]);
     let (mut coefficients, mut offset) = (vec![0u64; inputs.len()], 0u64);
+    let mut leaf = None::<(NatProducer, u64)>;
     // DECISION(2026-12-26): Visit affine terms by descending arena ID. Why: parents precede shared children unless a match exposes a new body. Rejected: recursive traversal (deep compositions could exhaust the host stack).
     while let Some((id, count)) = work.pop_last() {
         k.spend(1)?;
@@ -114,7 +138,16 @@ fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<(Vec<u32>, 
                 })?,
             )?;
         } else {
-            return Ok(None);
+            let Some(kind) = producer(k, id, inputs) else {
+                return Ok(None);
+            };
+            let entry = leaf.get_or_insert((kind, 0));
+            if entry.0 != kind {
+                return Ok(None);
+            }
+            entry.1 = entry.1.checked_add(count).ok_or_else(|| {
+                Diagnostic::unsupported("buffered Nat producer coefficient exceeds U64")
+            })?;
         }
     }
     let coefficients = coefficients
@@ -124,7 +157,16 @@ fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<(Vec<u32>, 
                 .map_err(|_| Diagnostic::unsupported("buffered Nat coefficient exceeds U32"))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some((coefficients, offset)))
+    let leaf = leaf
+        .map(|(kind, count)| {
+            u32::try_from(count)
+                .map(|coefficient| (kind, coefficient))
+                .map_err(|_| {
+                    Diagnostic::unsupported("buffered Nat producer coefficient exceeds U32")
+                })
+        })
+        .transpose()?;
+    Ok(Some((coefficients, offset, leaf)))
 }
 
 pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
@@ -200,7 +242,10 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
             1,
             (!bytes.is_empty()).then_some(bytes),
         )
-    } else if let Some((coefficients, carry)) = affine(&mut k, value, &[input])? {
+    } else if let Some((coefficients, carry, leaf)) = affine(&mut k, value, &[input])? {
+        if leaf.is_some() {
+            return nat2_ir(unit, name, 1, target);
+        }
         let stride = coefficients[0];
         (
             if stride == 0 { "0" } else { "%input_len" }.into(),
@@ -211,7 +256,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
         )
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, a checked square, or checked predecessor with fixed successors over its input",
+            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, a checked square with affine input terms, or checked predecessor with fixed successors over its input",
         ));
     };
     let size = count_type(target);
@@ -386,6 +431,7 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
         _ => None,
     };
     let mut successors_after = 0;
+    let mut post_affine = None;
     let middle = if let Some(bytes) = &constant {
         if target == Target::Wasm32 && u32::try_from(bytes.len()).is_err() {
             return Err(Diagnostic::unsupported(
@@ -409,20 +455,30 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
         successors_after = u64::try_from(successors)
             .map_err(|_| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
         nat2_subtraction_middle(size, true)
-    } else if let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? {
-        nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
+    } else if let Some((coefficients, carry, leaf)) = affine(&mut k, value, &[a, b])? {
+        if let Some((kind, coefficient)) = leaf {
+            post_affine = Some((coefficient, coefficients[0], coefficients[1], carry));
+            match kind {
+                NatProducer::Product => nat2_product_middle(size),
+                NatProducer::Subtract(swapped) => nat2_subtraction_middle(size, swapped),
+            }
+        } else {
+            nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
+        }
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, the checked two-input product, or checked subtraction with fixed successors",
+            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, or one checked product of the two inputs or subtraction combined with affine input terms",
         ));
     };
     // shortcut: this stage needs %complete, %exhausted and canonical scratch[0..%index]; generalize when another producer is added.
-    let post = if successors_after > 0 {
-        nat2_post_successors_middle(size, successors_after)
+    let post = if let Some((cp, ca, cb, offset)) = post_affine {
+        nat2_post_successors_middle(size, offset, cp, ca, cb)
+    } else if successors_after > 0 {
+        nat2_post_successors_middle(size, successors_after, 1, 0, 0)
     } else {
         String::new()
     };
-    let length = if successors_after > 0 {
+    let length = if !post.is_empty() {
         "%post_i"
     } else {
         "%index"
@@ -706,15 +762,22 @@ complete:
 }
 
 // DECISION(2026-12-26): Apply fixed successors after a checked producer finishes. Why: subtraction underflow must be settled before adding to its result.
-fn nat2_post_successors_middle(size: &str, carry: u64) -> String {
+fn nat2_post_successors_middle(size: &str, carry: u64, cp: u32, ca: u32, cb: u32) -> String {
+    // The producer byte is read before this pass replaces it in scratch.
+    let alen = if ca == 0 { "0" } else { "%a_len" };
+    let blen = if cb == 0 { "0" } else { "%b_len" };
     format!(
         r#"  br label %post_loop
 post_loop:
   %post_i = phi {size} [ 0, %complete ], [ %post_next_i, %post_write ]
   %post_carry = phi i64 [ {carry}, %complete ], [ %post_next_carry, %post_write ]
   %post_has_input = icmp ult {size} %post_i, %index
+  %post_has_a = icmp ult {size} %post_i, {alen}
+  %post_has_b = icmp ult {size} %post_i, {blen}
   %post_has_carry = icmp ne i64 %post_carry, 0
-  %post_more = or i1 %post_has_input, %post_has_carry
+  %post_more_input = or i1 %post_has_input, %post_has_a
+  %post_more_b = or i1 %post_more_input, %post_has_b
+  %post_more = or i1 %post_more_b, %post_has_carry
   br i1 %post_more, label %post_need_space, label %post_complete
 post_need_space:
   %post_space = icmp ult {size} %post_i, %scratch_cap
@@ -730,8 +793,33 @@ post_missing:
   br label %post_add
 post_add:
   %post_from_input = phi i64 [ %post_digit, %post_read ], [ 0, %post_missing ]
+  %post_product = mul i64 %post_from_input, {cp}
+  br i1 %post_has_a, label %post_read_a, label %post_missing_a
+post_read_a:
+  %post_a_ptr = getelementptr i8, ptr %a, {size} %post_i
+  %post_a_byte = load i8, ptr %post_a_ptr, align 1
+  %post_a_digit = zext i8 %post_a_byte to i64
+  %post_a_product = mul i64 %post_a_digit, {ca}
+  br label %post_add_a
+post_missing_a:
+  br label %post_add_a
+post_add_a:
+  %post_from_a = phi i64 [ %post_a_product, %post_read_a ], [ 0, %post_missing_a ]
+  %post_sum_a = add i64 %post_product, %post_from_a
+  br i1 %post_has_b, label %post_read_b, label %post_missing_b
+post_read_b:
+  %post_b_ptr = getelementptr i8, ptr %b, {size} %post_i
+  %post_b_byte = load i8, ptr %post_b_ptr, align 1
+  %post_b_digit = zext i8 %post_b_byte to i64
+  %post_b_product = mul i64 %post_b_digit, {cb}
+  br label %post_add_b
+post_missing_b:
+  br label %post_add_b
+post_add_b:
+  %post_from_b = phi i64 [ %post_b_product, %post_read_b ], [ 0, %post_missing_b ]
+  %post_sum_ab = add i64 %post_sum_a, %post_from_b
   %post_carry_byte = and i64 %post_carry, 255
-  %post_sum = add i64 %post_from_input, %post_carry_byte
+  %post_sum = add i64 %post_sum_ab, %post_carry_byte
   %post_result = trunc i64 %post_sum to i8
   %post_overflow = lshr i64 %post_sum, 8
   %post_high = lshr i64 %post_carry, 8
