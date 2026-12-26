@@ -79,17 +79,49 @@ int main(void) {
     if (wideSum(wide_tree, 7, scratch, 2, &wide_out) != 2 || wide_out != 99)
         return 81;
     struct { unsigned char before; _Bool value; unsigned char after; } flag = {0xa5, 0, 0x5a};
-    const uint64_t off[] = {0};
-    const uint64_t on[] = {1};
-    const uint64_t invalid[] = {2};
-    if (boolFold(on, 1, scratch, 1, &flag.value) != 0 || !flag.value ||
-        flag.before != 0xa5 || flag.after != 0x5a)
-        return 82;
-    if (boolFold(off, 1, scratch, 1, &flag.value) != 0 || flag.value ||
-        flag.before != 0xa5 || flag.after != 0x5a)
-        return 83;
+    const uint64_t scalar_zero[] = {0, 0};
+    const uint64_t scalar_nonzero[] = {0, 7};
+    const uint64_t scalar_true[] = {1, 1};
+    const uint64_t scalar_false[] = {1, 0};
+    const uint64_t scalar_wrap_zero[] = {0, 0, 2, 0};
+    const uint64_t scalar_wrap_nonzero[] = {0, 7, 2, 0};
+    const uint64_t scalar_wrap_twice[] = {0, 0, 2, 0, 2, 1};
+    const uint64_t scalar_nonadjacent[] = {0, 0, 0, 7, 2, 0};
+    _Static_assert(sizeof(_Bool) == 1, "the variant Bool ABI uses one byte");
+    const uint64_t *scalar_cases[] = {
+        scalar_zero, scalar_nonzero, scalar_true, scalar_false,
+        scalar_wrap_zero, scalar_wrap_nonzero, scalar_wrap_twice, scalar_nonadjacent,
+    };
+    const size_t scalar_lengths[] = {2, 2, 2, 2, 4, 4, 6, 6};
+    const size_t scalar_roots[] = {0, 0, 0, 0, 1, 1, 2, 2};
+    const int scalar_expected[] = {1, 0, 1, 0, 0, 1, 1, 0};
+    for (size_t i = 0; i < sizeof scalar_cases / sizeof scalar_cases[0]; ++i) {
+        for (size_t j = 0; j < 4; ++j) scratch[j] = UINT64_MAX;
+        flag.value = !scalar_expected[i];
+        if (boolFold(scalar_cases[i], scalar_lengths[i], scratch, 4, &flag.value) != 0 ||
+            *(const unsigned char *)&flag.value != scalar_expected[i] ||
+            scratch[scalar_roots[i]] != (uint64_t)scalar_expected[i] ||
+            flag.before != 0xa5 || flag.after != 0x5a)
+            return 82;
+    }
+    const uint64_t scalar_bad_tag[] = {3, 0};
+    const uint64_t scalar_bad_flag[] = {1, 2};
+    const uint64_t scalar_bad_word[] = {0, UINT64_C(0x100000000)};
+    const uint64_t scalar_bad_child[] = {0, 0, 2, 1};
+    const uint64_t scalar_bad_wide_child[] = {0, 0, 2, UINT64_C(0x100000000)};
+    const uint64_t scalar_truncated[] = {0, 0, 2};
+    const uint64_t *scalar_invalid[] = {
+        scalar_bad_flag, scalar_bad_word, scalar_bad_child,
+        scalar_bad_wide_child, scalar_truncated, scalar_bad_tag, NULL,
+    };
+    const size_t scalar_invalid_lengths[] = {2, 2, 4, 4, 3, 2, 0};
     flag.value = 1;
-    if (boolFold(invalid, 1, scratch, 1, &flag.value) != 1 || !flag.value ||
+    for (size_t i = 0; i < sizeof scalar_invalid / sizeof scalar_invalid[0]; ++i)
+        if (boolFold(scalar_invalid[i], scalar_invalid_lengths[i], scratch, 4, &flag.value) != 1 ||
+            *(const unsigned char *)&flag.value != 1 || flag.before != 0xa5 || flag.after != 0x5a)
+            return 83;
+    if (boolFold(scalar_wrap_zero, 4, scratch, 1, &flag.value) != 2 ||
+        *(const unsigned char *)&flag.value != 1 ||
         flag.before != 0xa5 || flag.after != 0x5a)
         return 84;
 

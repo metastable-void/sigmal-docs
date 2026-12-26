@@ -532,8 +532,8 @@ check_variant_win64_abi() (
         < book/src/examples/variant-computed-bool.sigmal > "$work/variant-bool-win64.ll"
     "$cli" windows-x86_64-ir wideSum variant/Leaf:U64,Pair:Self+Self::U64 \
         < book/src/examples/variant-wide-sum.sigmal > "$work/variant-wide-win64.ll"
-    "$cli" windows-x86_64-ir boolFold variant/Off,On::Bool \
-        < book/src/examples/variant-bool-fold.sigmal > "$work/variant-bool-fold-win64.ll"
+    "$cli" windows-x86_64-ir boolFold variant/Leaf:U32,Flag:Bool,Wrap:Self::Bool \
+        < book/src/examples/variant-computed-bool.sigmal > "$work/variant-bool-fold-win64.ll"
     for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross variant-bool variant-wide variant-bool-fold; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"

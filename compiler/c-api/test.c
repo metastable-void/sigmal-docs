@@ -1638,7 +1638,6 @@ static void test_variant_export(void) {
         {B("Leaf"), {(const uint8_t *)wide_field, sizeof wide_field}},
         {B("Pair"), {(const uint8_t *)two_children, sizeof two_children}},
     };
-    sigmal_variant_case bool_fold_cases[] = {{B("Off"), {0}}, {B("On"), {0}}};
 #ifdef TEST_LLVM
     sigmal_variant_case tree_permuted[] = {tree_cases[2], tree_cases[0], tree_cases[1]};
     const uint8_t green[] = {SIGMAL_U8};
@@ -1705,20 +1704,20 @@ static void test_variant_export(void) {
     assert(sigmal_build_variant_scalars_into(&req, NULL, wide_cases, 2, SIGMAL_U32, delivery) == SIGMAL_REQUEST_FAILED);
     assert(sigmal_build_variant_scalars_into(&req, NULL, wide_cases, 2, SIGMAL_I64, delivery) == SIGMAL_REQUEST_FAILED);
     assert(sigmal_build_variant_scalars_into(&req, NULL, wide_cases, 2, SIGMAL_FLOAT64, delivery) == SIGMAL_REQUEST_FAILED);
-    req.source = (sigmal_bytes){variant_bool_fold_source, sizeof variant_bool_fold_source};
+    req.source = (sigmal_bytes){variant_computed_bool_source, sizeof variant_computed_bool_source};
     req.export_name = B("boolFold");
     for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
         req.target = ir_targets[i];
-        assert(sigmal_build_variant_scalars_into(&req, NULL, bool_fold_cases, 2, SIGMAL_BOOL, delivery) == SIGMAL_OK);
+        assert(sigmal_build_variant_scalars_into(&req, NULL, bool_input, 3, SIGMAL_BOOL, delivery) == SIGMAL_OK);
         sigmal_artifact_release(artifact);
         artifact = NULL;
     }
     req.target = SIGMAL_X86_64;
-    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_fold_cases, 2, SIGMAL_U8, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_input, 3, SIGMAL_U8, delivery) == SIGMAL_REQUEST_FAILED);
     req.source = B("missing");
-    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_fold_cases, 2, SIGMAL_UNIT, delivery) == SIGMAL_REQUEST_FAILED);
-    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_fold_cases, 2, 12, delivery) == SIGMAL_REQUEST_FAILED);
-    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_fold_cases, 2, 255, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_input, 3, SIGMAL_UNIT, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_input, 3, 12, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variant_scalars_into(&req, NULL, bool_input, 3, 255, delivery) == SIGMAL_REQUEST_FAILED);
     req.target = SIGMAL_X86_64;
     assert(sigmal_build_variants_into(&req, NULL, NULL, 3, delivery) == SIGMAL_REQUEST_FAILED);
     assert(sigmal_build_variants_into(&req, NULL, expr_cases, 0, delivery) == SIGMAL_REQUEST_FAILED);
@@ -2016,9 +2015,9 @@ static void test_variant_export(void) {
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
         sigmal_artifact_release(artifact);
         artifact = NULL;
-        req.source = (sigmal_bytes){variant_bool_fold_source, sizeof variant_bool_fold_source};
+        req.source = (sigmal_bytes){variant_computed_bool_source, sizeof variant_computed_bool_source};
         req.export_name = B("boolFold");
-        assert(sigmal_build_variant_scalars_into(&req, NULL, bool_fold_cases, 2, SIGMAL_BOOL, delivery) == SIGMAL_OK);
+        assert(sigmal_build_variant_scalars_into(&req, NULL, bool_input, 3, SIGMAL_BOOL, delivery) == SIGMAL_OK);
         object = sigmal_artifact_view(artifact, &length);
         file = fopen(targets[i].bool_fold, "wb");
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);

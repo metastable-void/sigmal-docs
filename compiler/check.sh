@@ -58,7 +58,6 @@ write_fixture() {
     write_fixture variant_cross_family_source book/src/examples/variant-cross-family.sigmal
     write_fixture variant_computed_bool_source book/src/examples/variant-computed-bool.sigmal
     write_fixture variant_wide_sum_source book/src/examples/variant-wide-sum.sigmal
-    write_fixture variant_bool_fold_source book/src/examples/variant-bool-fold.sigmal
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture identity_source "$fixture"

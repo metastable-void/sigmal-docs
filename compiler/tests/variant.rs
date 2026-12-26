@@ -39,20 +39,27 @@ fn variant_folds_keep_the_described_scalar_width_and_bits() {
     ];
     let boolean = Compiler::new()
         .check(include_bytes!(
-            "../../book/src/examples/variant-bool-fold.sigmal"
+            "../../book/src/examples/variant-computed-bool.sigmal"
         ))
         .unwrap();
-    let bool_cases = &[("Off", &[][..]), ("On", &[][..])];
+    let bool_cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Flag", &[FLAG][..]),
+        ("Wrap", &[V::Child][..]),
+    ];
     for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let wide_ir = Export::new("sum", 0)
             .variant_scalar_ir(&wide, wide_cases, Scalar::U64, target)
             .unwrap();
         assert!(wide_ir.contains("store i64 %variant_last_word, ptr %out"));
         assert!(wide_ir.contains("load i64, ptr %variant_child_ptr1_0"));
-        let bool_ir = Export::new("isOn", 0)
+        let bool_ir = Export::new("isZero", 0)
             .variant_scalar_ir(&boolean, bool_cases, Scalar::Bool, target)
             .unwrap();
         assert!(bool_ir.contains("store i8 %variant_last_value, ptr %out"));
+        assert!(
+            bool_ir.contains("%variant_child_value2_0 = trunc i64 %variant_child_word2_0 to i1")
+        );
     }
     assert_eq!(
         Export::new("bad", 0)
