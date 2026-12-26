@@ -495,7 +495,7 @@ impl Body<'_> {
                 Ok(Reply::Scalar(U32, result))
             }
             Binding::LoadU8(first) | Binding::StoreU8(first) => {
-                let index = self.scalar(k, op.args[0], U32)?;
+                let index = self.scalar_with_folds(k, op.args[0], Scalar::U32)?;
                 // GEP sign-extends narrower indices. Widen the unsigned
                 // offset first. Wasm32 takes the low 32 bits of the i64.
                 writeln!(self.ir, "  %offset{n} = zext i32 {index} to i64").unwrap();
@@ -505,7 +505,7 @@ impl Body<'_> {
                 )
                 .unwrap();
                 if matches!(op.binding, Binding::StoreU8(_)) {
-                    let byte = self.scalar(k, op.args[1], U8)?;
+                    let byte = self.scalar_with_folds(k, op.args[1], Scalar::U8)?;
                     writeln!(self.ir, "  store i8 {byte}, ptr %addr{n}, align 1").unwrap();
                     Ok(Reply::Unit)
                 } else {
@@ -526,7 +526,7 @@ impl Body<'_> {
                     format!("@{}", op.name)
                 };
                 for (arg, &ty) in op.args.into_iter().zip(parameters) {
-                    let value = self.abi_value(k, arg, ty)?;
+                    let value = self.scalar_with_folds(k, arg, ty)?;
                     if !operands.is_empty() {
                         operands.push_str(", ");
                     }
@@ -579,14 +579,14 @@ impl Body<'_> {
                     }
                     match (ty, mode) {
                         (CAbiType::Scalar(scalar), _) => {
-                            let value = self.abi_value(k, arg, scalar)?;
+                            let value = self.scalar_with_folds(k, arg, scalar)?;
                             abi_parameter(&mut operands, scalar);
                             write!(operands, " {value}").unwrap();
                         }
                         (CAbiType::Record(fields), Passing::Direct) => {
                             for (j, &(name, scalar)) in fields.iter().enumerate() {
                                 let field = k.project(arg, &name.into())?;
-                                let value = self.abi_value(k, field, scalar)?;
+                                let value = self.scalar_with_folds(k, field, scalar)?;
                                 if j != 0 {
                                     operands.push_str(", ");
                                 }
@@ -599,7 +599,7 @@ impl Body<'_> {
                             let slot = self.record_slot(k, &ty, n, Some(i))?;
                             for (j, &(name, scalar)) in fields.iter().enumerate() {
                                 let field = k.project(arg, &name.into())?;
-                                let value = self.abi_value(k, field, scalar)?;
+                                let value = self.scalar_with_folds(k, field, scalar)?;
                                 let ptr = format!("%record_argptr{n}_{i}_{j}");
                                 writeln!(
                                     self.ir,

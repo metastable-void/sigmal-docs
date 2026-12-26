@@ -1,0 +1,12 @@
+Nat = .std.core.Nat;
+&{ U32; wrapMul; } = .machine;
+
+power = \ (n : Nat) -> U32 = ^ n {
+    Zero => 1;
+    S k => wrapMul 3 (power k);
+};
+
+\ (R : $ { 0 }) (done : U32 -> R)
+  (ops : &{ sendWord : U32 -> (U32 -> R) -> R; })
+  (n : U32) -> R =
+    ops.sendWord (power (.std.low.convert.u32.nat n)) done

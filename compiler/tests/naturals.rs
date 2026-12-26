@@ -339,6 +339,69 @@ fn a_match_operand_runs_only_the_selected_fold() {
 }
 
 #[test]
+fn a_foreign_call_receives_a_completed_word_backed_fold() {
+    let source = include_str!("../../book/src/examples/word-nat-call-argument.sigmal");
+    let ir = Export::new("foldArg", 1)
+        .with_operations(&[("sendWord", Operation::CallU32(1))])
+        .unwrap()
+        .llvm_ir(&check(source))
+        .unwrap();
+    assert!(ir.find("nat_done1:").unwrap() < ir.find("= call i32 @sendWord").unwrap());
+    assert!(ir.contains("@sendWord(i32 %nat_acc1)"));
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+
+    let load = r"Nat = .std.core.Nat;
+        &{ U8; U32; wrapAdd; } = .machine;
+        count = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0; S k => wrapAdd (count k) 1;
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{ load : U32 -> (U8 -> R) -> R; })
+          (n : U32) -> R =
+            ops.load (count (.std.low.convert.u32.nat n))
+                (\ (_ : U8) -> R = done 42)";
+    let ir = Export::new("foldLoad", 1)
+        .with_operations(&[("load", Operation::LoadU8)])
+        .unwrap()
+        .llvm_ir(&check(load))
+        .unwrap();
+    assert!(ir.find("nat_done1:").unwrap() < ir.find("load i8").unwrap());
+    assert!(ir.contains("getelementptr i8, ptr %ptr0"));
+
+    let branch = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1; S k => wrapMul 3 (power k);
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{ sendWord : U32 -> (U32 -> R) -> R; })
+          (n : U32) -> R = ^ eqWord n 0 {
+            True => ops.sendWord 7 done;
+            False => ops.sendWord (power (.std.low.convert.u32.nat n)) done;
+        }";
+    let binding = Export::new("branchFoldArg", 1)
+        .with_operations(&[("sendWord", Operation::CallU32(1))])
+        .unwrap();
+    let checked = check(branch);
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert!(ir.contains("%result0 = phi i32 [ %import, %yes0 ], [ %import1, %nat_done2 ]"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+
+    let hidden = branch.replace(
+        "^ eqWord n 0 {\n            True => ops.sendWord 7 done;\n            False => ops.sendWord (power (.std.low.convert.u32.nat n)) done;\n        }",
+        "ops.sendWord (^ eqWord n 0 { True => 7; False => power (.std.low.convert.u32.nat n); }) done",
+    );
+    assert_ne!(hidden, branch);
+    assert_eq!(
+        binding.llvm_ir(&check(&hidden)).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+}
+
+#[test]
 fn a_pure_choice_can_return_either_word_backed_fold() {
     let source = include_str!("../../book/src/examples/word-nat-choice64.sigmal");
     let choice = check(source);

@@ -13,6 +13,13 @@ extern uint64_t choicePower64(uint64_t base, uint64_t count);
 extern uint64_t choiceAfter64(uint64_t base, uint64_t count);
 extern uint64_t matchOperand(uint64_t outer, uint64_t inner, uint64_t count);
 extern uint32_t wordConstant(uint64_t count);
+extern uint32_t foldArg(uint32_t count);
+
+static uint32_t sent;
+uint32_t sendWord(uint32_t value) {
+    ++sent;
+    return value + 5;
+}
 
 int check_word_nat(void) {
     const uint32_t bases[] = {0, 1, 2, 257, UINT32_MAX};
@@ -64,6 +71,7 @@ int check_word_nat(void) {
         matchOperand(1, 1, UINT64_MAX) != 8 ||
         matchOperand(1, 0, 0) != 2 ||
         matchOperand(1, 0, 5) != 244) return 43;
+    if (foldArg(0) != 6 || foldArg(3) != 32 || sent != 2) return 44;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;
