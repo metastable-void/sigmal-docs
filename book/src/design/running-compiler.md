@@ -2465,6 +2465,8 @@ The `.machine` record also provides `toBits64 : Float64 -> U64` and `fromBits64 
 
 The Rust API can now export a pure Sigmal function with flat C records on x86-64 System V. This first record profile accepts `U64`, `I64`, and `Float64` members, each occupying eight bytes with eight-byte alignment. Scalar parameters and results outside a record accept the ordinary scalar export types; `Unit` is valid only as a result. Narrow scalars use the same sign or zero extension as ordinary scalar exports. The caller gives the C field order explicitly; Sigmal checks the exact field keys and types without depending on their source order. It accepts one or two fields in registers when all required registers remain. Otherwise it passes the complete record on the stack. Results larger than two fields use caller-provided storage. A nominal struct can supply a record parameter or result when its public payload matches the C record exactly. Other layouts, Wasm, and Windows still need their own adapters.
 
+A record export is rejected when the checked unit graph carries ownership contracts or proof packages. This boundary has no ownership grant for constructing a record from caller data or returning one to the caller, and a proof package can omit a contract. A saved interface checked against source remains usable. This restriction can also reject a record unrelated to the contract; the caller still chooses a valid foreign representation for any accepted record.
+
 The [source function](../examples/c-abi-bump.sigmal) takes a record and returns one. Its value field comes from `bias`, and its count increases by one.
 
 ```sigmal
@@ -2526,6 +2528,8 @@ An explicit adapter can turn a nominal `Result` into a record for a C boundary. 
 Bind the result as `[ ("status", U64), ("value", U64) ]` with one `I64` argument. On x86-64 System V, the two members return in integer registers. The [C caller](../examples/checked-byte-c-record.c) checks every byte and both signed endpoints. The Rust test also checks that the source selects the expected result for success and both errors, and rejects a C descriptor with the wrong field key. The encoding is explicit in Sigmal; no new enum layout or trusted conversion rule is needed.
 
 ### Calling a C function that returns a record
+
+A checked function that calls C with a record parameter or receives a record result is rejected when its unit graph carries ownership contracts or proof packages. The call binding has no ownership grant for a record crossing that boundary. Scalar-only calls remain available, and a saved interface checked against source does not count as proof-package evidence.
 
 An operation binding can receive a flat C record on x86-64 System V or wasm32. The Sigmal source describes the request and gives the complete record to its continuation. This [example](../examples/c-record-call.sigmal) reads both fields of a result with one integer and one floating-point member.
 

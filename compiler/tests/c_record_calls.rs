@@ -32,6 +32,54 @@ fn checked(source: &str) -> sigmal::Checked {
 }
 
 #[test]
+fn record_calls_need_ownership_grants_with_contracts_or_packages() {
+    const SOURCE: &str = r"&{ Contract; inspect; } = .std.ownership;
+        U64 = .machine.U64;
+        H = &{ number : U64; };
+        tag = \ (h : H) -> U64 = h.number;
+        _ (Contract 0 (H -> U64) tag) = inspect H U64 tag;
+        Calls = \ (R : $ { 0 }) -> $ { 0 } = &{ make : U64 -> (H -> R) -> R; };
+        \ (R : $ { 0 }) (done : U64 -> R) (io : Calls R) (x : U64) -> R =
+            io.make x \ (h : H) -> R = done (tag h)";
+    let bind = || {
+        Export::new("run", 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .with_record_call(
+                "make",
+                &[CAbiType::Scalar(Scalar::U64)],
+                &[("number", Scalar::U64)],
+            )
+            .unwrap()
+    };
+    let unit = checked(SOURCE);
+    let error = bind().llvm_ir(&unit).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("ownership grants"));
+
+    let record = checked(&format!("&{{ run = {{ {SOURCE} }}; }}"));
+    let error = RecordExports::new(vec![bind()])
+        .unwrap()
+        .llvm_ir_for(&record, Target::Wasm32)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("ownership grants"));
+
+    let mut imported = Compiler::new();
+    imported
+        .add_portable_package("h", unit.into_proof_package().unwrap())
+        .unwrap();
+    let replayed = imported.check(b".h").unwrap();
+    assert!(
+        bind()
+            .llvm_ir(&replayed)
+            .unwrap_err()
+            .message
+            .contains("ownership grants")
+    );
+}
+
+#[test]
 fn a_record_reply_has_one_call_and_an_exact_checked_shape() {
     for (symbol, source, fields) in [
         ("makePair", PAIR_SOURCE, PAIR),

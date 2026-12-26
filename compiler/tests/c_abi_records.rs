@@ -31,6 +31,68 @@ fn checked(source: &str) -> sigmal::Checked {
 }
 
 #[test]
+fn record_exports_need_ownership_grants_when_contracts_or_packages_are_present() {
+    let source = br"&{ Contract; inspect; } = .std.ownership;
+        U64 = .machine.U64;
+        H = &@{} { number : U64; };
+        tag = \ (h : H) -> U64 = h.number;
+        _ (Contract 0 (H -> U64) tag) = inspect H U64 tag;
+        tag";
+    let owned = Compiler::new().check(source).unwrap();
+    let export = Export::new("tag", 1)
+        .with_c_abi(
+            &[C::Record(&[("number", Scalar::U64)])],
+            C::Scalar(Scalar::U64),
+        )
+        .unwrap();
+    let error = export.llvm_ir(&owned).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("ownership grants"));
+    let mut imported = Compiler::new();
+    imported
+        .add_portable_package("h", owned.into_proof_package().unwrap())
+        .unwrap();
+    let replayed = imported.check(b".h").unwrap();
+    let error = export.llvm_ir(&replayed).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("ownership grants"));
+
+    let result = br"&{ Contract; inspect; } = .std.ownership;
+        U64 = .machine.U64;
+        H = &@{} { number : U64; };
+        tag = \ (h : H) -> U64 = h.number;
+        _ (Contract 0 (H -> U64) tag) = inspect H U64 tag;
+        R = &{ number : U64; };
+        \ (n : U64) -> R = &{ number = n; }";
+    let result = Compiler::new().check(result).unwrap();
+    let output = Export::new("out", 1)
+        .with_c_abi(
+            &[C::Scalar(Scalar::U64)],
+            C::Record(&[("number", Scalar::U64)]),
+        )
+        .unwrap();
+    assert!(
+        output
+            .llvm_ir(&result)
+            .unwrap_err()
+            .message
+            .contains("ownership grants")
+    );
+    let scalar = Export::new("tag", 1)
+        .with_c_abi(&[C::Scalar(Scalar::U64)], C::Scalar(Scalar::U64))
+        .unwrap();
+    let scalar_source = br"&{ Contract; inspect; } = .std.ownership;
+        U64 = .machine.U64;
+        H = &@{} { number : U64; };
+        tag = \ (h : H) -> U64 = h.number;
+        _ (Contract 0 (H -> U64) tag) = inspect H U64 tag;
+        \ (n : U64) -> U64 = n";
+    scalar
+        .llvm_ir(&Compiler::new().check(scalar_source).unwrap())
+        .unwrap();
+}
+
+#[test]
 fn a_result_can_cross_the_c_boundary_as_an_explicit_record() {
     let unit = checked(CHECKED_BYTE_RECORD);
     let export = Export::new("checked_byte", 1)

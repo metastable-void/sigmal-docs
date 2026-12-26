@@ -164,6 +164,17 @@ pub(super) fn passing(
 }
 
 pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target) -> Result<String> {
+    if (unit.has_contracts || unit.package_evidence)
+        && (bound
+            .parameters
+            .iter()
+            .any(|ty| matches!(ty, CAbiType::Record(_)))
+            || matches!(bound.result, CAbiType::Record(_)))
+    {
+        return Err(Diagnostic::unsupported(
+            "C record export needs explicit ownership grants for contract or package evidence",
+        ));
+    }
     let mut k = unit.kernel.clone();
     let mut item = unit.result;
     let mut flat = Vec::new();

@@ -26,6 +26,15 @@ pub(super) fn abi_parameter(ir: &mut String, ty: Scalar) {
     }
 }
 
+fn check_record_grants(unit: &Checked, bound: &BoundExport<'_>) -> Result<()> {
+    if (unit.has_contracts || unit.package_evidence) && bound.record_calls().next().is_some() {
+        return Err(Diagnostic::unsupported(
+            "C record call needs explicit ownership grants for contract or package evidence",
+        ));
+    }
+    Ok(())
+}
+
 pub fn llvm_ir(unit: &Checked, bound: &BoundExport<'_>) -> Result<String> {
     llvm_ir_for(unit, bound, None)
 }
@@ -35,6 +44,7 @@ pub(crate) fn llvm_ir_for(
     bound: &BoundExport<'_>,
     target: Option<Target>,
 ) -> Result<String> {
+    check_record_grants(unit, bound)?;
     let mut ir = function(
         &mut unit.kernel.clone(),
         unit.result,
@@ -68,6 +78,7 @@ pub(crate) fn record_ir(
             let item = Item { value, ty };
             match entry {
                 FieldExport::Scalar(bound) => {
+                    check_record_grants(unit, bound)?;
                     if bound.has_callbacks() {
                         callbacks.push(name);
                     }
