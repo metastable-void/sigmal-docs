@@ -2255,7 +2255,7 @@ The checker stores small naturals inline and shares the bytes of larger values. 
 
 For a closed natural, Rust’s `Checked::nat_le_bytes()` returns its shortest unsigned little-endian encoding. Zero gives `Some(vec![])`. A result of another type gives `None`. The convenience method `as_nat()` returns `Some(n)` only for naturals that fit in a `u128`.
 
-C callers can request the same bytes with `SIGMAL_NAT_BYTES` through `sigmal_compile`, `sigmal_build`, or `sigmal_build_into`. The request checks the compile unit's final expression, even when the unit binds names before it. It ignores the export name, arity, and target, and needs no LLVM backend. The success callback runs once even for zero, whose output is a null pointer with length zero; an owned artifact has the same empty view. A checked result that is not a closed `Nat` returns `SIGMAL_REJECTED` with a diagnostic. Ordinary source errors retain their usual diagnostics. These bytes describe a value computed during checking; they are not a runtime representation for an exported `Nat` function.
+C callers can request the same bytes with `SIGMAL_NAT_BYTES` through `sigmal_compile`, `sigmal_build`, or `sigmal_build_into`. The request checks the compile unit's final expression, even when the unit binds names before it. It ignores the export name, arity, and target, and needs no LLVM backend. The success callback runs once even for zero, whose output is a null pointer with length zero; an owned artifact has the same empty view. A checked result that is not a closed `Nat` returns `SIGMAL_REJECTED` with a diagnostic. Ordinary source errors retain their usual diagnostics. The separate [buffered export](#passing-an-arbitrary-runtime-nat) also uses this byte encoding for a runtime argument and result.
 
 ### Checking a wide offset by recursion
 
@@ -4232,7 +4232,7 @@ The entry validates the length and canonical form before writing. It then scans 
 | 3 | Noncanonical payload; the buffer is unchanged. |
 | 4 | Length exceeds capacity; the buffer is unchanged. |
 
-The [C caller](../examples/check-byte-successor.c) compares the emitted x86-64 and Wasm objects with a separate successor implementation. It checks guard bytes, 32-byte carry, failure before writes, and repeated increments across a length change. Run `sh compiler/check.sh --llvm` to replay it. This demonstrates explicit machine effects on arbitrary-length caller storage. Lowering the pure `Nat.S` operation for an unknown runtime `Nat` is still separate work.
+The [C caller](../examples/check-byte-successor.c) compares the emitted x86-64 and Wasm objects with a separate successor implementation. It checks guard bytes, 32-byte carry, failure before writes, and repeated increments across a length change. Run `sh compiler/check.sh --llvm` to replay it. This demonstrates explicit machine effects on arbitrary-length caller storage. The [buffered pure export](#passing-an-arbitrary-runtime-nat) now lowers a checked `Nat.S` chain over an unknown runtime `Nat`.
 
 ### Supplying the operations from memory
 
@@ -4514,7 +4514,43 @@ When the successor arm ignores the recursive answer, the backend checks whether 
 
 A `Bool` match can also choose between whole-result folds. In the [choice example](../examples/word-nat-choice64.sigmal), the compiler emits a separate loop for each arm. Nested `Bool` matches may choose a fold in an inner arm. A match whose arms contain only scalar expressions keeps its `select`.
 
-The fold must be the entire returned value or the entire value of an arm reached through `Bool` matches. The backend currently requires a `U32` or `U64` result and a successor arm that does not use the predecessor. Arithmetic around the fold, a step that inspects the predecessor, an arbitrary runtime `Nat`, or a runtime `Nat` result still needs another lowering. For a replayed proof package, emission rebuilds the fixed standard conversion under a separate bounded profile allowance, then checks the subject against it using the caller's remaining budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
+The fold must be the entire returned value or the entire value of an arm reached through `Bool` matches. The backend currently requires a `U32` or `U64` result and a successor arm that does not use the predecessor. Arithmetic around the fold and a step that inspects the predecessor still need another lowering. A [separate buffered export](#passing-an-arbitrary-runtime-nat) handles a fixed successor chain over an arbitrary runtime `Nat`. For a replayed proof package, emission rebuilds the fixed standard conversion under a separate bounded profile allowance, then checks the subject against it using the caller's remaining budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
+
+### Passing an arbitrary runtime Nat
+
+The first pure `Nat -> Nat` export accepts a number of any byte length. It currently lowers a checked result equal to the argument followed by a fixed number of `S` constructors. The [one-step](../examples/runtime-nat-plus1.sigmal), [256-step](../examples/runtime-nat-plus256.sigmal), and [identity](../examples/runtime-nat-identity.sigmal) units exercise carry, a closed recursive definition, and zero successors. This path does not lower recursion over the runtime argument.
+
+```sigmal
+{{#include ../examples/runtime-nat-plus1.sigmal}}
+```
+
+```sh
+target/release/sigmalc x86_64-ir runtimePlus1 'Nat->Nat' \
+    < book/src/examples/runtime-nat-plus1.sigmal
+target/release/sigmalc wasm32-object runtimePlus1 'Nat->Nat' \
+    < book/src/examples/runtime-nat-plus1.sigmal > runtime-plus1.o
+```
+
+`Export::new("runtimePlus1", 1).nat_ir(&checked, target)` provides the same IR from Rust; `nat_object` uses the embedded LLVM backend. This request needs a target-specific IR or relocatable object format. A caller supplies the memory when linking a Wasm object. No allocator, libc function, or implicit runtime state belongs to the generated entry.
+
+The C entry has this signature on x86-64 System V and wasm32. `size_t` has the target pointer width.
+
+```c
+uint32_t runtimePlus1(const uint8_t *input, size_t input_len,
+                      uint8_t *output, size_t output_cap, size_t *output_len,
+                      uint8_t *scratch, size_t scratch_cap);
+```
+
+The input is the shortest little-endian byte representation: zero has length zero; every nonzero value ends in a nonzero byte. The output uses the same form. Each nonzero-length buffer must cover its stated length or capacity. A zero-length buffer may have a null pointer. `output_len` must point to a writable `size_t`. Input and output may overlap. Scratch and `output_len` must be disjoint from the input, output, and each other. Scratch content after a call is unspecified.
+
+| Return | Meaning | Changes visible to the caller |
+| --- | --- | --- |
+| `0` | Success | Writes the exact output bytes and their length. |
+| `1` | Noncanonical input | Leaves output and `*output_len` unchanged. |
+| `2` | Scratch exhausted | Leaves output and `*output_len` unchanged. |
+| `3` | Output too small | Leaves output bytes unchanged; writes the required length to `*output_len`. |
+
+The entry checks the input form before writing scratch. It stages each result byte there, so scratch must hold the complete output even when input and output share storage. Scratch exhaustion takes priority over a short output. For this first profile, `max(input_len, 8) + 1` scratch bytes suffice when that sum fits in `size_t`. The [C caller](../examples/check-runtime-nat.c) checks 300-byte carry, invalid encodings, exact and short capacities, and overlapping buffers on native code and Wasm. General runtime `Nat` recursion, other operations, more arguments, C embedding requests, and linked module convenience methods remain open.
 
 ## Extracting the low bits of an integer
 
@@ -5693,7 +5729,7 @@ These limits describe this implementation. The [language specification](index.md
 | Machine operations | The `.machine` record supplies [wrapping arithmetic, bit operations, shifts and comparisons](#saturating-a-64-bit-counter) on [signed](#adding-signed-bytes) and unsigned integers of 8, 16, 32 and 64 bits. It also supplies [bit conversions](#passing-a-floating-point-value-across-a-call) for `Float32` and `Float64`. `widen` converts a `U8` to `U32` and `lowByte` [extracts the low eight bits](core/numbers.md#extracting-a-chosen-number-of-bits) of a `U32`. [`widen16` and `low16`](#adding-a-network-byte-pair-to-a-checksum) convert between `U16` and `U32`. `widenWord` and `lowWord` convert between `U32` and `U64`. Runtime matches on standard `Bool` can return any supported scalar, including [`Bool`](#passing-a-boolean-or-checking-a-word), even through a [selected function, record or constructor](#choosing-a-function-while-reading-bytes). The [slice adapter](#folding-a-borrowed-byte-slice) uses `Bytes`, `M` and `foldBytes` from the same record. |
 | Foreign calls | A [single binding](#linking-a-separately-compiled-function) calls a nullary function once. A [record of operations](#calling-foreign-functions-in-sequence) supports ordered and conditional calls with [scalar arguments and replies](#calling-c-with-different-scalar-types), including [calls that return `void`](#calling-a-writer-that-returns-void). [RAM and callback bindings](#passing-ram-and-callbacks-to-a-function) accept byte views and stateful function pointers. A [byte fold](#folding-a-range-before-and-after-a-store) can read a range between calls or stores. A [repeat binding](#repeating-a-server-step) starts another step with new scalar inputs. Both backends support ordered input objects. |
 | Linked outputs | A bare Wasm module, an x86-64 ELF shared library, a [static x86-64 executable](#linking-a-static-executable) with built-in or caller-supplied startup code, an [x86-64 EFI application](#building-an-x86-64-uefi-application) with a signature reader and [optional console output](#writing-to-the-firmware-console), a [Windows x86-64 DLL](#building-a-windows-x86-64-dll), or a [Windows console executable](#building-a-windows-x86-64-console-executable) with a supplied entry and import library. |
-| Exports | One function or [several selected record fields](#exporting-several-functions-together). A function with a scalar or `Unit` result can take up to 64 arguments, counting both [scalar parameters](#passing-a-floating-point-value-across-a-call) and pointers from its own [operation bindings](#binding-operations-to-each-export). A pure function can also [cross the x86-64 System V C ABI with flat, full-width records](#passing-full-width-c-records-by-value). A [byte fold](#exporting-checksums-together) takes a slice and up to 62 `U32` arguments and returns `M U32`. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
+| Exports | One function or [several selected record fields](#exporting-several-functions-together). A function with a scalar or `Unit` result can take up to 64 arguments, counting both [scalar parameters](#passing-a-floating-point-value-across-a-call) and pointers from its own [operation bindings](#binding-operations-to-each-export). A pure function can also [cross the x86-64 System V C ABI with flat, full-width records](#passing-full-width-c-records-by-value). A [byte fold](#exporting-checksums-together) takes a slice and up to 62 `U32` arguments and returns `M U32`. A [buffered `Nat` export](#passing-an-arbitrary-runtime-nat) takes one arbitrary-width `Nat` and returns another. Use an ASCII identifier beginning with a letter, at most 255 bytes long. The adapter reserves `main` and `memory`. |
 
 The compiler checks its fixed [symbol definitions](core/symbols.md#how-the-rust-compiler-builds-symbols) and [three standard families](core/kernel.md#checking-the-compact-families) before reading the entry unit. This step has a separate allowance of 4,096 additional nodes and 32,768 checking steps. It reads only embedded sources. Loading the rest of the prelude counts against the caller’s budget.
 

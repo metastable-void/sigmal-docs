@@ -374,3 +374,51 @@ check_word_nat() (
         'checkWordNat() => i32:0'
     echo 'Word-backed pure Nat recursion matched C on x86-64 and Wasm.'
 )
+
+check_runtime_nat() (
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    clang=${CLANG:-clang}
+    if [ -z "${CLANG:-}" ] && ! command -v clang >/dev/null; then
+        clang=$tools/clang
+    fi
+    wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
+    for target in x86_64 wasm32; do
+        for kind in identity plus1 plus256 plus257; do
+            case $kind in
+                identity) name=runtimeIdentity ;;
+                plus1) name=runtimePlus1 ;;
+                plus256) name=runtimePlus256 ;;
+                plus257) name=runtimePlus257 ;;
+            esac
+            "$cli" "$target-object" "$name" 'Nat->Nat' \
+                < "book/src/examples/runtime-nat-$kind.sigmal" \
+                > "$work/$target-runtime-$kind.o"
+        done
+    done
+    "$cc" -std=c11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+        book/src/examples/check-runtime-nat.c "$work"/x86_64-runtime-*.o \
+        -o "$work/runtime-nat"
+    "$work/runtime-nat"
+    "$clang" --target=wasm32-unknown-unknown -ffreestanding -fno-builtin \
+        -O2 -std=c11 -Wall -Wextra -Werror \
+        -c book/src/examples/check-runtime-nat.c -o "$work/runtime-nat-caller.o"
+    "$wasm_ld" --no-entry --export=check_runtime_nat \
+        "$work/runtime-nat-caller.o" "$work"/wasm32-runtime-*.o \
+        -o "$work/runtime-nat.wasm"
+    test "$(wasm-interp "$work/runtime-nat.wasm" -r check_runtime_nat)" = \
+        'check_runtime_nat() => i32:0'
+    "$cli" x86_64-ir runtimePlus1 'Nat->Nat' \
+        < book/src/examples/runtime-nat-plus1.sigmal > "$work/runtime-nat.ll"
+    "$tools/opt" -passes='default<O3>' "$work/runtime-nat.ll" \
+        -o "$work/runtime-nat.bc"
+    "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
+        "$work/runtime-nat.bc" -o "$work/runtime-nat-optimized.o"
+    test -z "$("$tools/llvm-nm" -u "$work/runtime-nat-optimized.o")"
+    "$cc" -std=c11 -O2 -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+        book/src/examples/check-runtime-nat.c \
+        "$work/x86_64-runtime-identity.o" "$work/runtime-nat-optimized.o" \
+        "$work/x86_64-runtime-plus256.o" "$work/x86_64-runtime-plus257.o" \
+        -o "$work/runtime-nat-optimized"
+    "$work/runtime-nat-optimized"
+    echo 'Buffered pure Nat successors matched C on x86-64 and Wasm.'
+)

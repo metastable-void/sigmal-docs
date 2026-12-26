@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+
+#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+
+static void fill(uint8_t *bytes, size_t length, uint8_t value) {
+    for (size_t i = 0; i < length; ++i) bytes[i] = value;
+}
+
+static int equal(const uint8_t *left, const uint8_t *right, size_t length) {
+    for (size_t i = 0; i < length; ++i) {
+        if (left[i] != right[i]) return 0;
+    }
+    return 1;
+}
+
+typedef uint32_t (*nat_entry)(const uint8_t *, size_t, uint8_t *, size_t,
+                              size_t *, uint8_t *, size_t);
+extern uint32_t runtimeIdentity(const uint8_t *, size_t, uint8_t *, size_t,
+                                size_t *, uint8_t *, size_t);
+extern uint32_t runtimePlus1(const uint8_t *, size_t, uint8_t *, size_t,
+                             size_t *, uint8_t *, size_t);
+extern uint32_t runtimePlus256(const uint8_t *, size_t, uint8_t *, size_t,
+                               size_t *, uint8_t *, size_t);
+extern uint32_t runtimePlus257(const uint8_t *, size_t, uint8_t *, size_t,
+                               size_t *, uint8_t *, size_t);
+
+static int succeeds(nat_entry entry, const uint8_t *input, size_t input_len,
+                    const uint8_t *expected, size_t expected_len) {
+    uint8_t output[320], scratch[320];
+    size_t length = 999;
+    fill(output, sizeof output, 0xa5);
+    fill(scratch, sizeof scratch, 0x5a);
+    CHECK(entry(input, input_len, output, sizeof output, &length,
+                scratch, sizeof scratch) == 0);
+    CHECK(length == expected_len);
+    CHECK(equal(output, expected, expected_len));
+    CHECK(output[expected_len] == 0xa5);
+    CHECK(scratch[expected_len] == 0x5a);
+    return 0;
+}
+
+int check_runtime_nat(void) {
+    uint8_t one[] = {1}, two_fifty_six[] = {0, 1};
+    CHECK(succeeds(runtimeIdentity, NULL, 0, NULL, 0) == 0);
+    CHECK(succeeds(runtimePlus1, NULL, 0, one, 1) == 0);
+    CHECK(succeeds(runtimePlus256, NULL, 0, two_fifty_six, 2) == 0);
+    CHECK(succeeds(runtimeIdentity, two_fifty_six, 2, two_fifty_six, 2) == 0);
+    uint8_t ff[] = {255}, five_twelve[] = {0, 2};
+    CHECK(succeeds(runtimePlus257, ff, 1, five_twelve, 2) == 0);
+    uint8_t plus256_input[] = {0, 255}, plus256_result[] = {0, 0, 1};
+    CHECK(succeeds(runtimePlus256, plus256_input, 2,
+                   plus256_result, 3) == 0);
+    size_t empty_length = 999;
+    CHECK(runtimeIdentity(NULL, 0, NULL, 0, &empty_length, NULL, 0) == 0);
+    CHECK(empty_length == 0);
+
+    uint8_t input[300], expected[301];
+    fill(input, sizeof input, 0xff);
+    fill(expected, sizeof expected, 0);
+    expected[300] = 1;
+    CHECK(succeeds(runtimePlus1, input, sizeof input, expected, sizeof expected) == 0);
+
+    uint8_t output[302], scratch[302];
+    size_t length = 777;
+    fill(output, sizeof output, 0xa5);
+    uint8_t invalid[] = {1, 0};
+    CHECK(runtimePlus1(invalid, sizeof invalid, output, 0, &length,
+                       scratch, 0) == 1);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePlus1(input, sizeof input, output, sizeof output, &length,
+                       scratch, 300) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePlus1(input, sizeof input, output, 0, &length,
+                       scratch, 300) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePlus1(input, sizeof input, output, 300, &length,
+                       scratch, sizeof scratch) == 3);
+    CHECK(length == 301 && output[0] == 0xa5);
+    CHECK(runtimePlus1(input, sizeof input, output, sizeof output, &length,
+                       scratch, 301) == 0);
+    CHECK(length == 301 && equal(output, expected, 301));
+    fill(output, sizeof output, 0xa5);
+
+    uint8_t overlap[8] = {255, 255, 5, 7};
+    length = 777;
+    CHECK(runtimePlus1(overlap, 4, overlap + 1, 4, &length,
+                       scratch, sizeof scratch) == 0);
+    CHECK(length == 4);
+    CHECK(overlap[0] == 255 && overlap[1] == 0 && overlap[2] == 0 &&
+          overlap[3] == 6 && overlap[4] == 7);
+
+    uint8_t zero[] = {0};
+    length = 777;
+    CHECK(runtimeIdentity(zero, 1, output, sizeof output, &length,
+                          scratch, sizeof scratch) == 1);
+    CHECK(length == 777);
+    return 0;
+}
+
+int main(void) { return check_runtime_nat(); }

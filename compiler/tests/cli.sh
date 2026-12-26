@@ -7,6 +7,20 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
+for target in x86_64-ir wasm32-ir; do
+    "$cli" "$target" runtimePlus1 'Nat->Nat' \
+        < "$src/runtime-nat-plus1.sigmal" > "$tmp/runtime-nat.ll"
+    grep -Fq 'define i32 @runtimePlus1(ptr %input' "$tmp/runtime-nat.ll"
+done
+for target in ir x86_64 wasm32 windows-x86_64-ir; do
+    if "$cli" "$target" runtimePlus1 'Nat->Nat' \
+        < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    test -s "$tmp/err"
+done
+if "$cli" x86_64-ir runtimePlus1 'Nat->Nat' --import-u32 read \
+    < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
 "$cli" ir forward 1 --unit "handles=$src/handles.sigmal" < "$src/forward-handle.sigmal" > "$tmp/forward"
 grep -Fq 'ret i32 %arg0' "$tmp/forward"
 sed 's/pass moved/pass h/' "$src/forward-handle.sigmal" > "$tmp/moved"

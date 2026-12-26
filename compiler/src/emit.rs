@@ -40,6 +40,8 @@ pub(crate) use calls::llvm_ir_for;
 pub(crate) use calls::record_ir;
 mod c_abi;
 pub(crate) use c_abi::c_abi_ir;
+mod nat;
+pub(crate) use nat::nat_ir;
 
 type Inputs = BTreeMap<Id, (Id, String)>;
 

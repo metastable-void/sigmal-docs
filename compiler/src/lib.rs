@@ -772,6 +772,29 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A pure `Nat -> Nat` export uses caller-owned byte buffers.
+    pub fn validate_nat(self) -> Result<()> {
+        self.validate()?;
+        if self.arity != 1 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a Nat export needs one argument and no import",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Emit a buffered C entry for a checked successor chain over runtime Nat.
+    pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate_nat()?;
+        emit::nat_ir(unit, self.name, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn nat_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.nat_ir(unit, target)?, target).map_err(backend_error)
+    }
+
     /// Export Bytes followed by exactly `arity` words. The result must describe
     /// one fold on the supplied slice with a U32 accumulator on every path.
     pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
