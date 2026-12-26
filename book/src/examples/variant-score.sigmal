@@ -1,10 +1,11 @@
 &{ Bool; } = .std.core;
-&{ U8; U32; widen; wrapAdd; } = .machine;
+&{ U8; U32; Float32; widen; wrapAdd; toBits; } = .machine;
 
 Choice = #@{} {
     Red;
     Green(value : U8);
     Blue(value : U32)(flag : Bool);
+    Float(value : Float32);
 };
 
 score = \ (choice : Choice) -> U32 = ^ choice {
@@ -14,6 +15,7 @@ score = \ (choice : Choice) -> U32 = ^ choice {
         False => value;
         True => wrapAdd value 1;
     };
+    Float value => toBits value;
 };
 
 score

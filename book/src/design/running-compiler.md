@@ -5016,22 +5016,32 @@ For bytes `17, 42, 255`, it returns `25755963`; an empty input returns `1`. `sh 
 
 ### Exporting a checked variant
 
-The `variant/KEY[:TYPE+TYPE][,KEY...]` export accepts one closed, unindexed inductive family argument and a `U32` result. Every constructor must appear exactly once in the supplied tag list, with its exact scalar field types in declaration order. Tag zero names the first key, tag one the second, regardless of the family’s internal key order. The compiler opens each constructor with its checked field types before lowering the result; it does not treat a caller tag as a Sigmal value until the tag and fields pass validation.
+The `variant/KEY[:TYPE+TYPE][,KEY...]` export accepts one closed, unindexed inductive family argument and a `U32` result. Every constructor must appear once in the tag list. A field type is a machine scalar or `Self`, meaning a direct child of the same family. The order of keys assigns tags starting at zero, independently of the family’s internal key order. The compiler checks every field against its constructor and lowers a direct match on the input, including a structural recursive match with `U32` answers.
 
 ```sigmal
 {{#include ../examples/variant-score.sigmal}}
 ```
 
-For this example, `sigmalc x86_64-object variantScore variant/Red,Green:U8,Blue:U32+Bool` emits a C entry with the following signature. The same source can be emitted for bare wasm32 with `wasm32-object`.
+`sigmalc x86_64-object variantScore variant/Red,Green:U8,Blue:U32+Bool,Float:Float32` exports the single-node example. The `Float` arm returns the exact binary32 bit pattern, including a NaN payload. The same ABI also accepts a tree. This source subtracts two child results or chooses one and adds a bias:
 
-```c
-uint32_t variantScore(uint32_t tag, const uint64_t *fields,
-                      size_t field_count, uint32_t *out);
+```sigmal
+{{#include ../examples/variant-expr.sigmal}}
 ```
 
-The selected constructor’s fields occupy `field_count` consecutive 64-bit slots in declaration order. A slot contains the scalar’s raw bits in its low positions, with all high bits zero. `Bool` accepts only zero and one. Signed words use their fixed-width two’s-complement bit pattern, zero-extended to the slot: `I8` value −1 uses `0xff`. Floating-point fields keep their exact IEEE bits. A valid call writes one `U32` and returns status zero. An unknown tag, the wrong field count, or a slot with nonzero unused bits returns status one without writing `out`. The caller supplies readable slots for a nonempty constructor and a writable four-byte result on success. For a nullary constructor, `fields` may be null when `field_count` is zero.
+Compile it with `sigmalc x86_64-object evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self`. Bare wasm32 uses `wasm32-object`. Both entries have the following C shape:
 
-The Rust API exposes `Export::variant_ir` and `Export::variant_object`; each request supplies the key and scalar field types. The CLI tag list uses text keys without commas or colons. The first lowering accepts one to 64 text-key constructors and rejects indexed families, function or recursive fields, results other than `U32`, and checked units carrying ownership contracts or proof packages. It has no grant description for turning caller bits into owned values, and a proof package can omit those contracts. The caller remains responsible for choosing a valid foreign representation for the family. The adapter does not allocate nodes. Runtime trees and nested constructor fields still need the [general representation](implementation-gaps.md#o4-allocation-and-collections).
+```c
+uint32_t evalExpr(const uint64_t *nodes, size_t word_count,
+                  uint64_t *scratch, size_t scratch_cap, uint32_t *out);
+```
+
+`nodes` is a sequence of 64-bit words. Each node begins with its tag and then its constructor fields in declaration order. A `Self` field holds the zero-based ordinal of an earlier node. The final node is the root; earlier nodes may be shared or unused. For example, `{0, 50, 0, 8, 1, 0, 1}` represents `Sub (Lit 50) (Lit 8)`, and `evalExpr` returns 42. A one-node flat variant is simply its tag followed by its scalar fields.
+
+A scalar slot contains its raw bits in the low positions, with unused high bits zero. `Bool` accepts zero or one. A signed `I8` value of −1 uses `0xff`, zero-extended to the slot. Floating-point fields keep their exact IEEE bits. Child ordinals are validated as full 64-bit values before any target-size conversion. The compiler processes nodes from first to last and stores one zero-extended `U32` answer per node in caller-owned `scratch`. A capacity of at least `word_count` words suffices. `nodes`, `scratch`, and `out` must have valid, disjoint ranges for the supplied lengths; a zero-length `nodes` range may be null.
+
+Status zero writes the root answer to `out`. Status one means an empty or malformed stream, an unknown tag, a truncated node, an invalid scalar slot, or a child that is not earlier. Status two means scratch storage was exhausted. Neither failure writes `out`; scratch may contain answers for nodes already processed. The compiler allocates no nodes or dynamic storage in the entry.
+
+The Rust API exposes `Export::variant_ir` and `Export::variant_object`, with `VariantField::Scalar` and `VariantField::Child` in each constructor description. CLI keys cannot contain commas or colons. The first lowering accepts one to 64 text-key constructors and direct same-family children. It rejects indexed families, nested recursive shapes, function or proof fields, non-`U32` recursive answers, and checked units carrying ownership contracts or proof packages. The boundary has no ownership grant, and a proof package can omit contracts. The caller remains responsible for choosing a valid foreign representation. General runtime collections, construction of variant results, and accumulator recursors still need [representations and lowering](implementation-gaps.md#o4-allocation-and-collections).
 
 ### Writing a pure byte list into a caller buffer
 

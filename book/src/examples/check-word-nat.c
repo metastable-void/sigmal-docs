@@ -37,8 +37,10 @@ extern uint32_t listWordFold(const uint8_t *data, size_t len,
                              uint32_t base, uint32_t seed);
 extern uint32_t listRecord(const uint8_t *data, size_t len);
 extern uint32_t listRight(const uint8_t *data, size_t len);
-extern uint32_t variantScore(uint32_t tag, const uint64_t *fields,
-                             size_t field_count, uint32_t *out);
+extern uint32_t variantScore(const uint64_t *nodes, size_t word_count,
+                             uint64_t *scratch, size_t scratch_cap, uint32_t *out);
+extern uint32_t evalExpr(const uint64_t *nodes, size_t word_count,
+                         uint64_t *scratch, size_t scratch_cap, uint32_t *out);
 
 static uint32_t sent;
 uint32_t sendWord(uint32_t value) {
@@ -180,22 +182,54 @@ int check_word_nat(void) {
         listRight(right_data, 1) != 177574 ||
         listRight(NULL, 0) != 5381) return 135;
     uint32_t variant_out = 999;
-    const uint64_t green[] = {7};
-    const uint64_t blue[] = {41, 1};
-    const uint64_t bad_green[] = {256};
-    const uint64_t bad_blue_flag[] = {41, 2};
-    const uint64_t bad_blue_word[] = {UINT64_C(0x100000000), 1};
-    if (variantScore(0, NULL, 0, &variant_out) != 0 || variant_out != 11 ||
-        variantScore(1, green, 1, &variant_out) != 0 || variant_out != 27 ||
-        variantScore(2, blue, 2, &variant_out) != 0 || variant_out != 42)
+    uint64_t variant_scratch[8];
+    const uint64_t red[] = {0};
+    const uint64_t green[] = {1, 7};
+    const uint64_t blue[] = {2, 41, 1};
+    const uint64_t float_bits[] = {3, UINT64_C(0x7fc01234)};
+    const uint64_t bad_tag[] = {3};
+    const uint64_t bad_green[] = {1, 256};
+    const uint64_t bad_blue_flag[] = {2, 41, 2};
+    const uint64_t bad_blue_word[] = {2, UINT64_C(0x100000000), 1};
+    const uint64_t bad_float[] = {3, UINT64_C(0x100000000)};
+    if (variantScore(red, 1, variant_scratch, 8, &variant_out) != 0 || variant_out != 11 ||
+        variantScore(green, 2, variant_scratch, 8, &variant_out) != 0 || variant_out != 27 ||
+        variantScore(blue, 3, variant_scratch, 8, &variant_out) != 0 || variant_out != 42 ||
+        variantScore(float_bits, 2, variant_scratch, 8, &variant_out) != 0 || variant_out != UINT32_C(0x7fc01234))
         return 136;
     variant_out = 999;
-    if (variantScore(3, NULL, 0, &variant_out) != 1 || variant_out != 999 ||
-        variantScore(1, bad_green, 1, &variant_out) != 1 || variant_out != 999 ||
-        variantScore(2, bad_blue_flag, 2, &variant_out) != 1 || variant_out != 999 ||
-        variantScore(2, bad_blue_word, 2, &variant_out) != 1 || variant_out != 999 ||
-        variantScore(1, green, 0, &variant_out) != 1 || variant_out != 999)
+    if (variantScore(bad_tag, 1, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(bad_green, 2, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(bad_blue_flag, 3, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(bad_blue_word, 3, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(bad_float, 2, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(green, 1, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(NULL, 0, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        variantScore(green, 2, variant_scratch, 0, &variant_out) != 2 || variant_out != 999)
         return 137;
+    const uint64_t subtraction[] = {0, 50, 0, 8, 1, 0, 1};
+    const uint64_t reversed[] = {0, 50, 0, 8, 1, 1, 0};
+    const uint64_t selected[] = {0, 5, 0, 9, 2, 1, 0, 37, 1};
+    const uint64_t other[] = {0, 5, 0, 9, 2, 0, 0, 37, 1};
+    const uint64_t shared[] = {0, 5, 1, 0, 0};
+    if (evalExpr(subtraction, 7, variant_scratch, 8, &variant_out) != 0 || variant_out != 42 ||
+        evalExpr(reversed, 7, variant_scratch, 8, &variant_out) != 0 || variant_out != UINT32_C(4294967254) ||
+        evalExpr(selected, 9, variant_scratch, 8, &variant_out) != 0 || variant_out != 42 ||
+        evalExpr(other, 9, variant_scratch, 8, &variant_out) != 0 || variant_out != 9 ||
+        evalExpr(shared, 5, variant_scratch, 8, &variant_out) != 0 || variant_out != 0)
+        return 138;
+    const uint64_t forward[] = {0, 50, 0, 8, 1, 0, 2};
+    const uint64_t bad_child[] = {0, 50, 1, UINT64_C(0x100000000), 0};
+    const uint64_t bad_bool[] = {0, 5, 0, 9, 2, 2, 0, 37, 1};
+    const uint64_t large_tag[] = {UINT64_C(0x100000000)};
+    variant_out = 999;
+    if (evalExpr(forward, 7, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        evalExpr(bad_child, 5, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        evalExpr(bad_bool, 9, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        evalExpr(large_tag, 1, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        evalExpr(subtraction, 6, variant_scratch, 8, &variant_out) != 1 || variant_out != 999 ||
+        evalExpr(subtraction, 7, variant_scratch, 2, &variant_out) != 2 || variant_out != 999)
+        return 139;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;

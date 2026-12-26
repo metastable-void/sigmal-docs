@@ -77,7 +77,7 @@ enum Binding<'a> {
     Slice(Export<'a>),
     Nat(Export<'a>),
     List(Export<'a>),
-    Variant(Export<'a>, Vec<(&'a str, Vec<Scalar>)>),
+    Variant(Export<'a>, Vec<(&'a str, Vec<sigmal::VariantField>)>),
     Objects(Vec<&'a str>),
 }
 
@@ -217,7 +217,13 @@ impl<'a> Build<'a> {
                 } else {
                     fields
                         .split('+')
-                        .map(scalar)
+                        .map(|field| {
+                            if field == "Self" {
+                                Ok(sigmal::VariantField::Child)
+                            } else {
+                                scalar(field).map(sigmal::VariantField::Scalar)
+                            }
+                        })
                         .collect::<Result<Vec<_>, _>>()?
                 };
                 tags.push((key, fields));

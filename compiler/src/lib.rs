@@ -702,6 +702,14 @@ pub enum Scalar {
     Unit,
 }
 
+/// A field in a caller-supplied node of one checked inductive family.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VariantField {
+    Scalar(Scalar),
+    /// An ordinal of an earlier node of the same family.
+    Child,
+}
+
 /// An x86-64 System V or wasm32 C argument or result. Fields are in C declaration
 /// order; their text keys identify fields in the Sigmal record. The first
 /// record profile admits `U64`, `I64`, and `Float64` fields only.
@@ -808,14 +816,13 @@ impl<'a> Export<'a> {
         backend::object(&self.list_ir(unit, target)?, target).map_err(backend_error)
     }
 
-    /// Export one checked variant parameter to a scalar result. Tags are
-    /// assigned in the supplied constructor-key order, starting at zero.
-    /// Each constructor's scalar fields occupy consecutive U64 bit slots.
-    /// The C entry returns zero on success or one for an invalid tag or slot.
+    /// Fold caller-supplied child-before-parent nodes to a checked U32 result.
+    /// Tags follow the requested constructor-key order, starting at zero.
+    /// The C entry returns zero, one for invalid input, or two for short scratch.
     pub fn variant_ir(
         self,
         unit: &Checked,
-        cases: &[(&str, &[Scalar])],
+        cases: &[(&str, &[VariantField])],
         target: Target,
     ) -> Result<String> {
         self.validate()?;
@@ -841,7 +848,7 @@ impl<'a> Export<'a> {
     pub fn variant_object(
         self,
         unit: &Checked,
-        cases: &[(&str, &[Scalar])],
+        cases: &[(&str, &[VariantField])],
         target: Target,
     ) -> Result<Vec<u8>> {
         target.require_backend()?;

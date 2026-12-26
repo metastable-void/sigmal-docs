@@ -1,0 +1,19 @@
+&{ Bool; } = .std.core;
+&{ U32; wrapAdd; wrapSub; } = .machine;
+
+Expr = #@{} {
+    Lit(value : U32);
+    Sub(left : Expr)(right : Expr);
+    Pick(first : Bool)(yes : Expr)(bias : U32)(no : Expr);
+};
+
+eval = \ (e : Expr) -> U32 = ^ e {
+    Lit value => value;
+    Sub left right => wrapSub (eval left) (eval right);
+    Pick first yes bias no => ^ first {
+        True => wrapAdd (eval yes) bias;
+        False => eval no;
+    };
+};
+
+eval

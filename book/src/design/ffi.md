@@ -327,7 +327,7 @@ A function returning `List U8` can use the separate [buffered `list` export](run
 
 ### Exporting a variant argument
 
-An explicit [variant export](running-compiler.md#exporting-a-checked-variant) maps caller tag numbers to the constructor keys of one checked family. Its C boundary uses a tag, a count, 64-bit field slots, and a result pointer. It validates the tag and every supplied field before opening the constructor in the checked term. Invalid input leaves the result untouched. This mapping is local to the export; it does not give the family a global foreign layout.
+An explicit [variant export](running-compiler.md#exporting-a-checked-variant) maps caller tag numbers to the constructor keys of one checked family. Its C boundary reads caller-owned nodes in child-before-parent order and writes each checked `U32` answer to caller-owned scratch storage. Each node holds a tag and 64-bit field slots; a direct child slot names an earlier node. The entry validates tags, fields, and child references, and leaves the result untouched on invalid input or short scratch storage. This mapping is local to the export; it does not give the family a global foreign layout.
 
 ## Foreign record layout
 
