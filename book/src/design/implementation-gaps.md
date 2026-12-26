@@ -528,6 +528,8 @@ The [compiler’s scalar export adapter](running-compiler.md#passing-a-floating-
 
 ### F3. Linking and failure
 
+The first Wasm backend emits static relocatable objects for bare modules. Position-independent objects for shared Wasm modules remain open.
+
 [Binding failures](ffi.md#when-a-foreign-binding-fails) distinguish adapter checking, unresolved native symbols, Wasm instantiation, and foreign promises that a linker cannot check. [Published contracts](ffi.md#published-abi-versions) now require compatibility with existing calling and lifetime guarantees, including when scalar widths stay the same. Try a version-1 caller with only version 2 available, a Wasm host with a mismatched function type, and the [abort outcome at an ordinary C boundary](errors.md#executing-an-abort-at-a-boundary). [Published ABI versions](ffi.md#published-abi-versions) · [Abort](errors.md#abort)
 
 ### B1. Erasure and executable representations

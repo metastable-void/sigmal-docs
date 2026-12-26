@@ -406,7 +406,8 @@ check_runtime_nat() (
             "$cli" "$target-object" "$name" 'Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
                 > "$work/$target-runtime-$kind.o"
-            test -z "$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")"
+            undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
+            test -z "$undefined"
         done
         for kind in add weighted left mul; do
             case $kind in
@@ -418,7 +419,8 @@ check_runtime_nat() (
             "$cli" "$target-object" "$name" 'Nat,Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
                 > "$work/$target-nat2-$kind.o"
-            test -z "$("$tools/llvm-nm" -u "$work/$target-nat2-$kind.o")"
+            undefined=$("$tools/llvm-nm" -u "$work/$target-nat2-$kind.o")
+            test -z "$undefined"
         done
     done
     cmp "$work/runtime-nat-c-api-x86.o" "$work/x86_64-runtime-plus1.o"
@@ -472,7 +474,8 @@ check_runtime_nat() (
             -o "$work/runtime-nat-$kind.bc"
         "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
             "$work/runtime-nat-$kind.bc" -o "$work/runtime-nat-$kind-optimized.o"
-        test -z "$("$tools/llvm-nm" -u "$work/runtime-nat-$kind-optimized.o")"
+        undefined=$("$tools/llvm-nm" -u "$work/runtime-nat-$kind-optimized.o")
+        test -z "$undefined"
     done
     "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat.c \
@@ -502,7 +505,8 @@ check_runtime_nat() (
             -o "$work/nat2-$kind.bc"
         "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
             "$work/nat2-$kind.bc" -o "$work/nat2-$kind-optimized.o"
-        test -z "$("$tools/llvm-nm" -u "$work/nat2-$kind-optimized.o")"
+        undefined=$("$tools/llvm-nm" -u "$work/nat2-$kind-optimized.o")
+        test -z "$undefined"
     done
     "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat-two.c "$work"/nat2-*-optimized.o \

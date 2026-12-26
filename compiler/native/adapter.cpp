@@ -31,6 +31,7 @@
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Target/TargetMachine.h>
+#include <llvm/TargetParser/Triple.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -113,8 +114,11 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
   auto *target = llvm::TargetRegistry::lookupTarget(triple, diagnostic);
   if (!target)
     return dest.error(diagnostic);
+  // DECISION(2026-12-26): Emit static Wasm objects. Why: these links make bare modules, and PIC makes private data refer to __memory_base. Rejected: allowing that symbol in tests (it would keep an unneeded linker contract).
+  auto relocation = llvm::Triple(triple).isWasm() ? llvm::Reloc::Static
+                                                   : llvm::Reloc::PIC_;
   std::unique_ptr<llvm::TargetMachine> machine(
-      target->createTargetMachine(triple, "generic", "", {}, llvm::Reloc::PIC_));
+      target->createTargetMachine(triple, "generic", "", {}, relocation));
   if (!machine)
     return dest.error("LLVM could not create a target machine");
   module->setTargetTriple(triple);
