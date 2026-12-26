@@ -896,8 +896,11 @@ impl Body<'_> {
                         if args.len() != state.len() {
                             return Err(Diagnostic::unsupported("wrong repeat arity"));
                         }
-                        for ((ty, phi), arg) in state.iter_mut().zip(args) {
-                            let next = self.scalar(k, arg, *ty)?;
+                        let mut values = Vec::with_capacity(state.len());
+                        for ((ty, _), arg) in state.iter().zip(args) {
+                            values.push(self.scalar_bits_with_folds(k, arg, *ty, 0)?);
+                        }
+                        for ((_, phi), next) in state.iter_mut().zip(values) {
                             let before = phi.len();
                             write!(phi, ", [ {next}, %{} ]", self.block).unwrap();
                             k.spend(phi.len() - before)?;

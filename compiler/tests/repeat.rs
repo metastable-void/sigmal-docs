@@ -3,6 +3,32 @@ use sigmal::{Compiler, ErrorKind, Export, Operation, Scalar::*, Startup};
 
 const SERVER: &str = include_str!("../../book/src/examples/serve.sigmal");
 const ZERO_SCAN: &str = include_str!("../../book/src/examples/bounded-zero-scan.sigmal");
+const WORD_NAT: &str = include_str!("../../book/src/examples/repeat-word-nat.sigmal");
+
+#[test]
+fn two_word_backed_folds_supply_ordered_repeat_state() {
+    let entry = Compiler::new().check(WORD_NAT.as_bytes()).unwrap();
+    let binding = Export::new("repeatFold", 2)
+        .with_operations(&[("again", Operation::Repeat)])
+        .unwrap();
+    let ir = binding.llvm_ir(&entry).unwrap();
+    assert!(ir.contains("nat_test"));
+    assert!(ir.contains("choice_join"));
+    assert!(ir.contains("%state0 = phi i32 [ %arg0, %entry ], [ %choice_value0, %nat_done2 ]"));
+    assert!(ir.contains("%state1 = phi i32 [ %arg1, %entry ], [ %nat_acc2, %nat_done2 ]"));
+    assert!(ir.contains("nat_done2:\n  br label %repeat"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&entry, target).unwrap();
+    }
+    let unsupported = WORD_NAT.replace(
+        "S k => wrapAdd (twice k) 2;",
+        "S k => ^ k { Zero => 1; S _ => wrapAdd (twice k) 2; };",
+    );
+    assert_ne!(unsupported, WORD_NAT);
+    let entry = Compiler::new().check(unsupported.as_bytes()).unwrap();
+    assert_eq!(binding.llvm_ir(&entry).unwrap_err().kind, ErrorKind::Limit);
+}
 
 #[test]
 fn a_bounded_scan_loops_only_after_a_nonzero_byte() {

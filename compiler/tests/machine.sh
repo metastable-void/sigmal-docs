@@ -369,6 +369,8 @@ check_word_nat() (
             < book/src/examples/word-nat-choice-call-argument.sigmal > "$work/$target-word-nat-choice-call-argument.o"
         "$cli" "$target-object" inactiveZeroFold 'U64,U64->U32' \
             < book/src/examples/word-nat-zero-arm-fold.sigmal > "$work/$target-word-nat-zero-arm-fold.o"
+        "$cli" "$target-object" repeatFold 2 --repeat again \
+            < book/src/examples/repeat-word-nat.sigmal > "$work/$target-repeat-word-nat.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
     done
@@ -382,7 +384,8 @@ check_word_nat() (
         "$work/x86_64-word-nat-match-operand.o" \
         "$work/x86_64-word-nat-call-argument.o" \
         "$work/x86_64-word-nat-choice-call-argument.o" \
-        "$work/x86_64-word-nat-zero-arm-fold.o" -o "$work/word-nat"
+        "$work/x86_64-word-nat-zero-arm-fold.o" \
+        "$work/x86_64-repeat-word-nat.o" -o "$work/word-nat"
     "$work/word-nat"
     "$clang" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
         -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/word-nat-caller.o"
@@ -402,6 +405,7 @@ check_word_nat() (
         --object "call-argument=$work/wasm32-word-nat-call-argument.o" \
         --object "choice-call-argument=$work/wasm32-word-nat-choice-call-argument.o" \
         --object "zero-arm-fold=$work/wasm32-word-nat-zero-arm-fold.o" \
+        --object "repeat-word-nat=$work/wasm32-repeat-word-nat.o" \
         --object "caller=$work/word-nat-caller.o" \
         < book/src/examples/return-word.sigmal > "$work/word-nat.wasm"
     test "$(wasm-interp "$work/word-nat.wasm" -r checkWordNat)" = \
