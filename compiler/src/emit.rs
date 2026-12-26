@@ -297,7 +297,9 @@ fn emit_value(
                     "false".into()
                 }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(true) => "true".into(),
-                Node::Cases { .. } | Node::App(..) if inputs.contains_key(&id) => {
+                Node::Cases { .. } | Node::App(..) | Node::Projection(..)
+                    if inputs.contains_key(&id) =>
+                {
                     let (input_ty, name) = &inputs[&id];
                     if *input_ty != ty {
                         return Err(Diagnostic::unsupported(
@@ -663,10 +665,11 @@ fn strict_operands(
                         work.push(Pending::Choice(id, ty));
                         work.push(Pending::Visit(subject, BOOL));
                     }
-                    Node::App(..) => {
+                    // DECISION(2026-12-26): Follow mixed application and projection spines. Why: either can enclose a selected function or record.
+                    Node::App(..) | Node::Projection(..) => {
                         let mut head = id;
-                        while let Node::App(f, _) = k.get(head) {
-                            head = *f;
+                        while let Node::App(next, _) | Node::Projection(next, _) = k.get(head) {
+                            head = *next;
                         }
                         if let Node::Cases { subject, elim } = k.get(head)
                             && elim.family == BOOL

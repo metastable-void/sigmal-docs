@@ -339,6 +339,98 @@ fn a_match_operand_runs_only_the_selected_fold() {
 }
 
 #[test]
+fn a_projected_choice_runs_only_the_selected_fold() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapAdd; } = .machine;
+        twice = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0; S k => wrapAdd (twice k) 2;
+        };
+        \ (flag : U32) (n : U32) -> U32 =
+            (^ eqWord flag 0 {
+                True => &{ value = twice (.std.low.convert.u32.nat n); };
+                False => &{ value = (7 : U32); };
+            }).value";
+    let unit = check(source);
+    let binding = Export::new("projectedFold", 2);
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("nat_test"));
+    assert!(ir.find("br i1").unwrap() < ir.find("nat_test").unwrap());
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&unit, target).unwrap();
+    }
+}
+
+#[test]
+fn a_projected_choice_joins_before_one_foreign_call() {
+    let source = include_str!("../../book/src/examples/word-nat-projected-call.sigmal");
+    let unit = check(source);
+    let binding = Export::new("projectedCall", 2)
+        .with_operations(&[("sendWord", Operation::CallU32(1))])
+        .unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("nat_test"));
+    assert!(ir.contains("choice_value"));
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&unit, target).unwrap();
+    }
+    let mixed = source
+        .replace(
+            "True => &{ value = twice (.std.low.convert.u32.nat n); };",
+            "True => &{ value = \\ (x : U32) -> U32 = twice (.std.low.convert.u32.nat x); };",
+        )
+        .replace(
+            "False => &{ value = (7 : U32); };",
+            "False => &{ value = \\ (_ : U32) -> U32 = 7; };",
+        )
+        .replace("}).value) done", "}).value n) done");
+    assert_ne!(mixed, source);
+    let unit = check(&mixed);
+    assert_eq!(
+        binding
+            .llvm_ir(&unit)
+            .unwrap()
+            .matches("= call i32 @sendWord")
+            .count(),
+        1
+    );
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&unit, target).unwrap();
+    }
+}
+
+#[test]
+fn a_shared_fold_across_projected_selectors_has_a_bounded_diagnostic() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapAdd; } = .machine;
+        twice = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0; S k => wrapAdd (twice k) 2;
+        };
+        \ (flag : U32) (n : U32) -> U32 = {
+            s = (^ eqWord flag 0 {
+                True => &{ key = (1 : U32); };
+                False => &{ key = (0 : U32); };
+            }).key;
+            x = (^ eqWord s 0 {
+                True => &{ value = twice (.std.low.convert.u32.nat n); };
+                False => &{ value = (7 : U32); };
+            }).value;
+            g = (^ eqWord s 1 {
+                True => &{ f = \ (y : U32) -> U32 = wrapAdd y 1; };
+                False => &{ f = \ (y : U32) -> U32 = y; };
+            }).f;
+            wrapAdd x (g x)
+        }";
+    let err = Export::new("sharedProjected", 2)
+        .llvm_ir(&check(source))
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Limit);
+}
+
+#[test]
 fn a_foreign_call_receives_a_completed_word_backed_fold() {
     let source = include_str!("../../book/src/examples/word-nat-call-argument.sigmal");
     let ir = Export::new("foldArg", 1)
