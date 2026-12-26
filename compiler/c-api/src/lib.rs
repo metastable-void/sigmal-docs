@@ -105,7 +105,7 @@ enum Bindings {
     Operations(*const Binding),
     Scalars(*const u8),
     CRecords(*const CType),
-    Variants(*const VariantCase, bool),
+    Variants(*const VariantCase, Option<u8>),
     VariantMap(*const VariantCase, *const VariantCase, usize),
 }
 
@@ -744,6 +744,7 @@ unsafe fn run(
     let mut variant_cases = None;
     let mut variant_output_cases = None;
     let mut variant_result = false;
+    let mut variant_scalar = Scalar::U32;
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut saved_exports = Vec::new();
     let mut binding = sigmal::Export::new("", arity);
@@ -820,10 +821,16 @@ unsafe fn run(
                 c_signature = Some(unsafe { c_types(ptr, n)? });
                 None
             }
-            Some((Bindings::Variants(ptr, result_family), n)) => {
+            Some((Bindings::Variants(ptr, result_tag), n)) => {
                 binding.validate().map_err(diag)?;
                 variant_cases = Some(unsafe { parse_variant_cases(ptr, n)? });
-                variant_result = result_family;
+                variant_result = result_tag.is_none();
+                if let Some(tag) = result_tag {
+                    variant_scalar = scalar(tag)?;
+                    if variant_scalar == Scalar::Unit {
+                        return Err(invalid("variant scalar result cannot be Unit"));
+                    }
+                }
                 None
             }
             Some((Bindings::VariantMap(input, output, output_count), n)) => {
@@ -1031,7 +1038,7 @@ unsafe fn run(
             } else if variant_result {
                 binding.variant_result_ir(&checked, &cases, target)
             } else {
-                binding.variant_ir(&checked, &cases, target)
+                binding.variant_scalar_ir(&checked, &cases, variant_scalar, target)
             })
             .map(String::into_bytes)
             .map(Artifact::from)
@@ -1042,7 +1049,7 @@ unsafe fn run(
             } else if variant_result {
                 binding.variant_result_object(&checked, &cases, target)
             } else {
-                binding.variant_object(&checked, &cases, target)
+                binding.variant_scalar_object(&checked, &cases, variant_scalar, target)
             })
             .map(Artifact::from)
             .map_err(diag),

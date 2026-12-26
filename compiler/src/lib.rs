@@ -825,6 +825,18 @@ impl<'a> Export<'a> {
         cases: &[(&str, &[VariantField])],
         target: Target,
     ) -> Result<String> {
+        self.variant_scalar_ir(unit, cases, Scalar::U32, target)
+    }
+
+    /// Fold caller-supplied nodes to a checked machine scalar. The result
+    /// pointer holds that scalar's C representation; Unit is not supported.
+    pub fn variant_scalar_ir(
+        self,
+        unit: &Checked,
+        cases: &[(&str, &[VariantField])],
+        result: Scalar,
+        target: Target,
+    ) -> Result<String> {
         self.validate()?;
         if unit.has_contracts || unit.package_evidence {
             return Err(Diagnostic::unsupported(
@@ -836,7 +848,7 @@ impl<'a> Export<'a> {
                 "variant export needs no scalar arguments or imports and at most 64 tags",
             ));
         }
-        emit::variant_ir(unit, self.name, cases, target)
+        emit::variant_scalar_ir(unit, self.name, cases, result, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -846,8 +858,23 @@ impl<'a> Export<'a> {
         cases: &[(&str, &[VariantField])],
         target: Target,
     ) -> Result<Vec<u8>> {
+        self.variant_scalar_object(unit, cases, Scalar::U32, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn variant_scalar_object(
+        self,
+        unit: &Checked,
+        cases: &[(&str, &[VariantField])],
+        result: Scalar,
+        target: Target,
+    ) -> Result<Vec<u8>> {
         target.require_backend()?;
-        backend::object(&self.variant_ir(unit, cases, target)?, target).map_err(backend_error)
+        backend::object(
+            &self.variant_scalar_ir(unit, cases, result, target)?,
+            target,
+        )
+        .map_err(backend_error)
     }
 
     /// Write a checked same-family variant result to caller-owned node storage.

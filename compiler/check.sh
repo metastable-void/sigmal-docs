@@ -57,6 +57,8 @@ write_fixture() {
     write_fixture variant_selected_result_source book/src/examples/variant-selected-result.sigmal
     write_fixture variant_cross_family_source book/src/examples/variant-cross-family.sigmal
     write_fixture variant_computed_bool_source book/src/examples/variant-computed-bool.sigmal
+    write_fixture variant_wide_sum_source book/src/examples/variant-wide-sum.sigmal
+    write_fixture variant_bool_fold_source book/src/examples/variant-bool-fold.sigmal
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture identity_source "$fixture"
@@ -174,6 +176,10 @@ check_c() {
             test -f variant-bool-c-api-wasm.o
             test -f variant-nat-c-api-x86.o
             test -f variant-nat-c-api-wasm.o
+            test -f variant-wide-c-api-x86.o
+            test -f variant-wide-c-api-wasm.o
+            test -f variant-bool-fold-c-api-x86.o
+            test -f variant-bool-fold-c-api-wasm.o
         fi
         if [ -f record.o ]; then
             case $(uname -s):$(uname -m) in
@@ -199,6 +205,7 @@ check_c() {
                         variant-cross-c-api-x86.o \
                         variant-bool-c-api-x86.o \
                         variant-nat-c-api-x86.o \
+                        variant-wide-c-api-x86.o variant-bool-fold-c-api-x86.o \
                         -o variant-client
                     ./variant-client
                     if [ "$expect_llvm" = yes ]; then
@@ -245,6 +252,7 @@ check_c() {
                 variant-selected-result-c-api-wasm.o \
                 variant-cross-c-api-wasm.o \
                 variant-bool-c-api-wasm.o \
+                variant-wide-c-api-wasm.o variant-bool-fold-c-api-wasm.o \
                 -o variant-client.wasm
             test "$(wasm-interp variant-client.wasm -r check_variant_export)" = \
                 'check_variant_export() => i32:0'

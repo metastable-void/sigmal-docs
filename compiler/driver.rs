@@ -108,7 +108,7 @@ enum Binding<'a> {
     Slice(Export<'a>),
     Nat(Export<'a>),
     List(Export<'a>),
-    Variant(Export<'a>, VariantCases<'a>),
+    Variant(Export<'a>, VariantCases<'a>, Scalar),
     VariantResult(Export<'a>, VariantCases<'a>),
     VariantMap(Export<'a>, VariantCases<'a>, VariantCases<'a>),
     Objects(Vec<&'a str>),
@@ -246,13 +246,20 @@ impl<'a> Build<'a> {
             if has_objects || !options.is_empty() {
                 return Err("a variant export takes no options or objects".into());
             }
-            let (keys, output) = if map {
+            let (keys, output, scalar_result) = if map {
                 let (input, output) = keys
                     .split_once("::")
                     .ok_or("variant map needs input and output case tables separated by ::")?;
-                (input, Some(variant_cases(output)?))
+                (input, Some(variant_cases(output)?), Scalar::U32)
+            } else if result_family {
+                (keys, None, Scalar::U32)
             } else {
-                (keys, None)
+                let (keys, result) = keys.split_once("::").unwrap_or((keys, "U32"));
+                let result = scalar(result)?;
+                if result == Scalar::Unit {
+                    return Err("variant scalar result cannot be Unit".into());
+                }
+                (keys, None, result)
             };
             let tags = variant_cases(keys)?;
             let export = Export::new(name, 0);
@@ -267,7 +274,7 @@ impl<'a> Build<'a> {
                 } else if result_family {
                     Binding::VariantResult(export, tags)
                 } else {
-                    Binding::Variant(export, tags)
+                    Binding::Variant(export, tags, scalar_result)
                 },
                 startup: None,
                 output_bytes: usize::MAX,
@@ -495,12 +502,12 @@ impl<'a> Build<'a> {
             (Format::SliceIr(t), List(f), Some(unit)) => {
                 return Ok(f.list_ir(unit, t)?.into_bytes());
             }
-            (Format::SliceIr(t), Variant(f, tags), Some(unit)) => {
+            (Format::SliceIr(t), Variant(f, tags, result), Some(unit)) => {
                 let cases: Vec<_> = tags
                     .iter()
                     .map(|(key, types)| (*key, types.as_slice()))
                     .collect();
-                return Ok(f.variant_ir(unit, &cases, t)?.into_bytes());
+                return Ok(f.variant_scalar_ir(unit, &cases, *result, t)?.into_bytes());
             }
             (Format::SliceIr(t), VariantResult(f, tags), Some(unit)) => {
                 let cases: Vec<_> = tags
@@ -532,12 +539,12 @@ impl<'a> Build<'a> {
                 (Format::Object(t), Slice(f), Some(u)) => return f.byte_fold_object(u, t),
                 (Format::Object(t), Nat(f), Some(u)) => return f.nat_object(u, t),
                 (Format::Object(t), List(f), Some(u)) => return f.list_object(u, t),
-                (Format::Object(t), Variant(f, tags), Some(u)) => {
+                (Format::Object(t), Variant(f, tags, result), Some(u)) => {
                     let cases: Vec<_> = tags
                         .iter()
                         .map(|(key, types)| (*key, types.as_slice()))
                         .collect();
-                    return f.variant_object(u, &cases, t);
+                    return f.variant_scalar_object(u, &cases, *result, t);
                 }
                 (Format::Object(t), VariantResult(f, tags), Some(u)) => {
                     let cases: Vec<_> = tags

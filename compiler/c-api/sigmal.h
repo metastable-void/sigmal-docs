@@ -453,6 +453,18 @@ sigmal_status sigmal_build_variants_into(const sigmal_request *request,
                                         const sigmal_variant_case *cases, size_t count,
                                         sigmal_delivery delivery);
 
+/* Export the same checked fold with an explicit machine-scalar result.
+   result is one SIGMAL_* scalar tag except SIGMAL_UNIT. The generated entry
+   has the same arguments and statuses as above; out points to the selected
+   scalar's C type (_Bool for SIGMAL_BOOL, float/double for floating types).
+   The scalar's exact bits occupy one scratch word per input node. The caller
+   must describe the actual checked result type and supply a writable out
+   object of that type. Invalid tags are rejected before source checking. */
+sigmal_status sigmal_build_variant_scalars_into(const sigmal_request *request,
+                                               const sigmal_resolver *resolver,
+                                               const sigmal_variant_case *cases, size_t count,
+                                               uint8_t result, sigmal_delivery delivery);
+
 /* Export a checked function from the described family back to that family.
    Use the same case table and request rules as sigmal_build_variants_into.
    The entry has this C signature, with the target's size_t and calling

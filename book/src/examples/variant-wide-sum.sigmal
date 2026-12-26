@@ -1,0 +1,13 @@
+&{ U64; wrapAdd64; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U64);
+    Pair(left : Tree)(right : Tree);
+};
+
+sum = \ (tree : Tree) -> U64 = ^ tree {
+    Leaf value => value;
+    Pair left right => wrapAdd64 (sum left) (sum right);
+};
+
+sum

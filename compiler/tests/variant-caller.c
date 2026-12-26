@@ -54,6 +54,12 @@ extern uint32_t VARIANT_ABI isZero(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI wideSum(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *out);
+extern uint32_t VARIANT_ABI boolFold(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, _Bool *out);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -63,6 +69,29 @@ int main(void) {
     const uint64_t tree[] = {0, 50, 0, 8, 1, 0, 1};
     const uint64_t picked[] = {0, 5, 0, 9, 2, 1, 0, 37, 1};
     const uint64_t bad_child[] = {0, 50, 1, 1, 0};
+    const uint64_t wide_tree[] = {0, UINT64_C(0x100000000), 0, 7, 1, 0, 1};
+    uint64_t wide_out = 99;
+    if (wideSum(wide_tree, 7, scratch, 3, &wide_out) != 0 ||
+        wide_out != UINT64_C(0x100000007) ||
+        scratch[2] != UINT64_C(0x100000007))
+        return 80;
+    wide_out = 99;
+    if (wideSum(wide_tree, 7, scratch, 2, &wide_out) != 2 || wide_out != 99)
+        return 81;
+    struct { unsigned char before; _Bool value; unsigned char after; } flag = {0xa5, 0, 0x5a};
+    const uint64_t off[] = {0};
+    const uint64_t on[] = {1};
+    const uint64_t invalid[] = {2};
+    if (boolFold(on, 1, scratch, 1, &flag.value) != 0 || !flag.value ||
+        flag.before != 0xa5 || flag.after != 0x5a)
+        return 82;
+    if (boolFold(off, 1, scratch, 1, &flag.value) != 0 || flag.value ||
+        flag.before != 0xa5 || flag.after != 0x5a)
+        return 83;
+    flag.value = 1;
+    if (boolFold(invalid, 1, scratch, 1, &flag.value) != 1 || !flag.value ||
+        flag.before != 0xa5 || flag.after != 0x5a)
+        return 84;
 
     if (variantScore(blue, 3, scratch, 3, &out) != 0 || out != 42)
         return 1;

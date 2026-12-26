@@ -27,6 +27,81 @@ const TREE_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn variant_folds_keep_the_described_scalar_width_and_bits() {
+    let wide = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-wide-sum.sigmal"
+        ))
+        .unwrap();
+    let wide_cases = &[
+        ("Leaf", &[V::Scalar(Scalar::U64)][..]),
+        ("Pair", &[V::Child, V::Child][..]),
+    ];
+    let boolean = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-bool-fold.sigmal"
+        ))
+        .unwrap();
+    let bool_cases = &[("Off", &[][..]), ("On", &[][..])];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let wide_ir = Export::new("sum", 0)
+            .variant_scalar_ir(&wide, wide_cases, Scalar::U64, target)
+            .unwrap();
+        assert!(wide_ir.contains("store i64 %variant_last_word, ptr %out"));
+        assert!(wide_ir.contains("load i64, ptr %variant_child_ptr1_0"));
+        let bool_ir = Export::new("isOn", 0)
+            .variant_scalar_ir(&boolean, bool_cases, Scalar::Bool, target)
+            .unwrap();
+        assert!(bool_ir.contains("store i8 %variant_last_value, ptr %out"));
+    }
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_scalar_ir(&wide, wide_cases, Scalar::Unit, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_ir(&wide, wide_cases, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    for (source, scalar, width) in [
+        (br"I8 = .machine.I8; Choice = #@{} { One(value : I8); }; \ (x : Choice) -> I8 = ^ x { One value => value; }".as_slice(), Scalar::I8, "i8"),
+        (br"Float32 = .machine.Float32; Choice = #@{} { One(value : Float32); }; \ (x : Choice) -> Float32 = ^ x { One value => value; }".as_slice(), Scalar::Float32, "i32"),
+    ] {
+        let checked = Compiler::new().check(source).unwrap();
+        let cases = &[("One", &[V::Scalar(scalar)][..])];
+        let ir = Export::new("fold", 0)
+            .variant_scalar_ir(&checked, cases, scalar, Target::Wasm32)
+            .unwrap();
+        assert!(ir.contains(&format!("store {width} %variant_last_value, ptr %out")));
+    }
+    let signed = Compiler::new()
+        .check(
+            br"&{ I8; wrapAddI8; } = .machine;
+            Tree = #@{} { Leaf(value : I8); Double(child : Tree); };
+            f = \ (tree : Tree) -> I8 = ^ tree {
+                Leaf value => value;
+                Double child => wrapAddI8 (f child) (f child);
+            }; f",
+        )
+        .unwrap();
+    let signed_ir = Export::new("signed", 0)
+        .variant_scalar_ir(
+            &signed,
+            &[("Leaf", &[V::Scalar(Scalar::I8)]), ("Double", &[V::Child])],
+            Scalar::I8,
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(signed_ir.contains("%variant_child_value1_0 = trunc i64 %variant_child_word1_0 to i8"));
+    assert!(signed_ir.contains("zext i8 %"));
+}
+
+#[test]
 fn a_machine_boolean_becomes_a_checked_variant_result() {
     let checked = Compiler::new()
         .check(include_bytes!(

@@ -68,7 +68,7 @@ enum OutputPlan {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ResultMode {
-    Word,
+    Scalar(Scalar),
     Same,
     Other,
 }
@@ -377,12 +377,12 @@ fn arms(
     let input = k.put(Node::Var)?;
     let result_type = k.replace(result, var, input, 0)?;
     if match mode {
-        ResultMode::Word => !k.equal(result_type, U32, 0)?,
+        ResultMode::Scalar(scalar) => !k.equal(result_type, scalar.ty(), 0)?,
         ResultMode::Same => !k.equal(result_type, domain, 0)?,
         ResultMode::Other => k.mentions(result_type, input)?,
     } {
         return Err(Diagnostic::unsupported(match mode {
-            ResultMode::Word => "variant export must return U32",
+            ResultMode::Scalar(_) => "variant export result differs from its scalar descriptor",
             ResultMode::Same => "variant result export must return its input family",
             ResultMode::Other => "variant map result must not depend on its input value",
         }));
@@ -1147,13 +1147,19 @@ impl Body<'_> {
     }
 }
 
-pub(crate) fn variant_ir(
+pub(crate) fn variant_scalar_ir(
     unit: &Checked,
     name: &str,
     cases: &[(&str, &[VariantField])],
+    result: Scalar,
     target: Target,
 ) -> Result<String> {
-    variant_ir_mode(unit, name, cases, None, target, ResultMode::Word)
+    if result == Scalar::Unit {
+        return Err(Diagnostic::unsupported(
+            "variant scalar result cannot be Unit",
+        ));
+    }
+    variant_ir_mode(unit, name, cases, None, target, ResultMode::Scalar(result))
 }
 
 pub(crate) fn variant_result_ir(
@@ -1194,6 +1200,10 @@ fn variant_ir_mode(
     let mut k = unit.kernel.clone();
     let (input_family, input_params, result_type, arms) = arms(&mut k, unit, cases, mode)?;
     let result_family = output_cases.is_some();
+    let scalar_result = match mode {
+        ResultMode::Scalar(scalar) => Some(scalar),
+        _ => None,
+    };
     let (family, params) = if let Some(output_cases) = output_cases {
         output_family(&mut k, result_type, output_cases)?
     } else {
@@ -1293,16 +1303,31 @@ fn variant_ir_mode(
         )
         .unwrap();
     } else {
+        let scalar = scalar_result.expect("scalar variant result");
+        // DECISION(2026-12-27): Store Bool as a full byte. Why: a C _Bool output needs a defined zero or one byte, not an i1 store with unspecified padding.
+        let width = if scalar == Scalar::Bool {
+            "i8"
+        } else {
+            scalar_width(scalar.ty())
+        };
         writeln!(
             body.ir,
             "  %variant_last = sub {size} %variant_ordinal, 1
   %variant_last_ptr = getelementptr i64, ptr %scratch, {size} %variant_last
-  %variant_last_word = load i64, ptr %variant_last_ptr, align 1
-  %variant_last_value = trunc i64 %variant_last_word to i32
-  store i32 %variant_last_value, ptr %out, align 1
-  ret i32 0"
+  %variant_last_word = load i64, ptr %variant_last_ptr, align 1"
         )
         .unwrap();
+        if width == "i64" {
+            body.ir
+                .push_str("  store i64 %variant_last_word, ptr %out, align 1\n");
+        } else {
+            writeln!(
+                body.ir,
+                "  %variant_last_value = trunc i64 %variant_last_word to {width}\n  store {width} %variant_last_value, ptr %out, align 1"
+            )
+            .unwrap();
+        }
+        body.ir.push_str("  ret i32 0\n");
     }
     body.label("variant_read".into());
     writeln!(
@@ -1402,15 +1427,24 @@ fn variant_ir_mode(
                         if result_family {
                             answers.insert(*answer, OutputRef::Scratch(index));
                         } else {
+                            let scalar = scalar_result.expect("scalar variant result");
+                            let width = scalar_width(scalar.ty());
                             writeln!(
                                 body.ir,
-                                "  %variant_child_ptr{i}_{j} = getelementptr i64, ptr %scratch, {size} {index}
-  %variant_child_word{i}_{j} = load i64, ptr %variant_child_ptr{i}_{j}, align 1
-  %variant_child_value{i}_{j} = trunc i64 %variant_child_word{i}_{j} to i32"
+                                "  %variant_child_ptr{i}_{j} = getelementptr i64, ptr %scratch, {size} {index}\n  %variant_child_word{i}_{j} = load i64, ptr %variant_child_ptr{i}_{j}, align 1"
                             )
                             .unwrap();
-                            body.inputs
-                                .insert(*answer, (U32, format!("%variant_child_value{i}_{j}")));
+                            let value = if width == "i64" {
+                                format!("%variant_child_word{i}_{j}")
+                            } else {
+                                writeln!(
+                                    body.ir,
+                                    "  %variant_child_value{i}_{j} = trunc i64 %variant_child_word{i}_{j} to {width}"
+                                )
+                                .unwrap();
+                                format!("%variant_child_value{i}_{j}")
+                            };
+                            body.inputs.insert(*answer, (scalar.ty(), value));
                         }
                     }
                 }
@@ -1471,12 +1505,22 @@ fn variant_ir_mode(
             )
             .unwrap();
         } else {
-            let value = body.scalar_bits_with_folds(&mut k, arm.value, U32, 0)?;
+            let scalar = scalar_result.expect("scalar variant result");
+            let value = body.scalar_bits_with_folds(&mut k, arm.value, scalar.ty(), 0)?;
+            let width = scalar_width(scalar.ty());
+            let answer = if width == "i64" {
+                value
+            } else {
+                writeln!(
+                    body.ir,
+                    "  %variant_answer{i} = zext {width} {value} to i64"
+                )
+                .unwrap();
+                format!("%variant_answer{i}")
+            };
             writeln!(
                 body.ir,
-                "  %variant_answer{i} = zext i32 {value} to i64
-  %variant_answer_ptr{i} = getelementptr i64, ptr %scratch, {size} %variant_ordinal
-  store i64 %variant_answer{i}, ptr %variant_answer_ptr{i}, align 1"
+                "  %variant_answer_ptr{i} = getelementptr i64, ptr %scratch, {size} %variant_ordinal\n  store i64 {answer}, ptr %variant_answer_ptr{i}, align 1"
             )
             .unwrap();
         }

@@ -228,7 +228,25 @@ pub unsafe extern "C" fn sigmal_build_variants_into(
     count: usize,
     delivery: Delivery,
 ) -> i32 {
-    let table = Some((Bindings::Variants(cases, false), count));
+    let table = Some((Bindings::Variants(cases, Some(0)), count));
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
+}
+
+/// Build a checked variant fold to a described machine scalar result.
+///
+/// # Safety
+/// Follow [`sigmal_build_variants_into`]. The result tag must name a scalar
+/// other than Unit, and the generated entry writes through that C type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_variant_scalars_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    cases: *const super::VariantCase,
+    count: usize,
+    result: u8,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::Variants(cases, Some(result)), count));
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
@@ -244,7 +262,7 @@ pub unsafe extern "C" fn sigmal_build_variant_results_into(
     count: usize,
     delivery: Delivery,
 ) -> i32 {
-    let table = Some((Bindings::Variants(cases, true), count));
+    let table = Some((Bindings::Variants(cases, None), count));
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
