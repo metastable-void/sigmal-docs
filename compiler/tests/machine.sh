@@ -397,6 +397,8 @@ check_word_nat() (
             < book/src/examples/variant-map.sigmal > "$work/$target-variant-map.o"
         "$cli" "$target-object" toChain variant-map/Leaf:U32,Wrap:Self::Item:U32+Self,Nil,Spare \
             < book/src/examples/variant-cross-family.sigmal > "$work/$target-variant-cross.o"
+        "$cli" "$target-object" isZero variant-map/Leaf:U32,Flag:Bool,Wrap:Self::True,False \
+            < book/src/examples/variant-computed-bool.sigmal > "$work/$target-variant-bool.o"
         "$cli" "$target-object" bumpNat variant-result/Zero,S:Self \
             < book/src/examples/variant-nat-bump.sigmal > "$work/$target-variant-nat-bump.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
@@ -425,6 +427,8 @@ check_word_nat() (
     diff -u "$work/variant-map-c-api-x86.ll" "$work/variant-map-cli-x86.ll"
     cmp "$work/variant-map-c-api-x86.o" "$work/x86_64-variant-map.o"
     cmp "$work/variant-cross-c-api-x86.o" "$work/x86_64-variant-cross.o"
+    cmp "$work/variant-bool-c-api-x86.o" "$work/x86_64-variant-bool.o"
+    cmp "$work/variant-bool-c-api-wasm.o" "$work/wasm32-variant-bool.o"
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
         "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-after.o" \
         "$work/x86_64-word-nat-nested.o" "$work/x86_64-word-nat-test.o" \
@@ -524,7 +528,9 @@ check_variant_win64_abi() (
         < book/src/examples/variant-selected-result.sigmal > "$work/variant-selected-result-win64.ll"
     "$cli" windows-x86_64-ir toChain variant-map/Leaf:U32,Wrap:Self::Item:U32+Self,Nil,Spare \
         < book/src/examples/variant-cross-family.sigmal > "$work/variant-cross-win64.ll"
-    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross; do
+    "$cli" windows-x86_64-ir isZero variant-map/Leaf:U32,Flag:Bool,Wrap:Self::True,False \
+        < book/src/examples/variant-computed-bool.sigmal > "$work/variant-bool-win64.ll"
+    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross variant-bool; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
@@ -542,6 +548,7 @@ check_variant_win64_abi() (
         "$work/variant-selected-win64-host.o" \
         "$work/variant-selected-result-win64-host.o" \
         "$work/variant-cross-win64-host.o" \
+        "$work/variant-bool-win64-host.o" \
         -o "$work/variant-win64-host"
     "$work/variant-win64-host"
     echo 'Win64 variant calls matched C on x86-64.'

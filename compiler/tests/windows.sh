@@ -55,6 +55,10 @@ PATH=/nonexistent "$cli" windows-x86_64-object toChain \
     'variant-map/Leaf:U32,Wrap:Self::Item:U32+Self,Nil,Spare' \
     < book/src/examples/variant-cross-family.sigmal > "$work/to-chain.obj"
 cmp "$work/variant-cross-c-api-coff.o" "$work/to-chain.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object isZero \
+    'variant-map/Leaf:U32,Flag:Bool,Wrap:Self::True,False' \
+    < book/src/examples/variant-computed-bool.sigmal > "$work/is-zero.obj"
+cmp "$work/variant-bool-c-api-coff.o" "$work/is-zero.obj"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
     --object "code=$work/eval-expr.obj" > "$work/eval-expr.dll"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
@@ -63,6 +67,8 @@ PATH=/nonexistent "$cli" windows-x86_64 --link-objects mapExpr \
     --object "code=$work/variant-map-c-api-coff.o" > "$work/map-expr-c-api.dll"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects toChain \
     --object "code=$work/variant-cross-c-api-coff.o" > "$work/to-chain-c-api.dll"
+PATH=/nonexistent "$cli" windows-x86_64 --link-objects isZero \
+    --object "code=$work/variant-bool-c-api-coff.o" > "$work/is-zero-c-api.dll"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects bumpNat \
     --object "code=$work/variant-nat-c-api-coff.o" > "$work/bump-nat-c-api.dll"
 "$llvm_bin/llvm-readobj" --file-headers --coff-imports --coff-exports \

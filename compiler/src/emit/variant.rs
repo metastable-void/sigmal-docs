@@ -271,6 +271,34 @@ fn output_plan(
             )?),
         ));
     }
+    // DECISION(2026-12-27): Reify only a bound scalar or a machine Boolean test. Why: these immediate forms have scalar lowering, which still checks their operands. Rejected: a fallback for every non-constructor Bool (it admits unrelated unsupported forms).
+    if family == BOOL
+        && match *k.get(value) {
+            Node::Var => true,
+            Node::Binary(op, ..) => op.result() == BOOL,
+            _ => false,
+        }
+    {
+        let tag = |key| {
+            cases
+                .iter()
+                .position(|(name, _)| *name == key)
+                .ok_or_else(|| {
+                    Diagnostic::unsupported("standard Bool constructor has no output tag")
+                })
+        };
+        return Ok(OutputPlan::If(
+            value,
+            Box::new(OutputPlan::Constructor {
+                tag: tag("True")?,
+                fields: Vec::new(),
+            }),
+            Box::new(OutputPlan::Constructor {
+                tag: tag("False")?,
+                fields: Vec::new(),
+            }),
+        ));
+    }
     let (index, args) = if family == NAT {
         k.select_arm(value, 0)?.ok_or_else(|| {
             Diagnostic::unsupported(

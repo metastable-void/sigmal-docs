@@ -27,6 +27,39 @@ const TREE_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn a_machine_boolean_becomes_a_checked_variant_result() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-computed-bool.sigmal"
+        ))
+        .unwrap();
+    let input = &[
+        ("Leaf", &[WORD][..]),
+        ("Flag", &[FLAG][..]),
+        ("Wrap", &[V::Child][..]),
+    ];
+    let output = &[("True", &[][..]), ("False", &[][..])];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("isZero", 0)
+            .variant_map_ir(&checked, input, output, target)
+            .unwrap();
+        assert!(ir.contains("variant_yes"));
+    }
+    let source = include_str!("../../book/src/examples/variant-computed-bool.sigmal").replace(
+        "Wrap child => ^ (isZero child) {\n        True => Bool.False;\n        False => Bool.True;\n    };",
+        "Wrap child => ^ child { Leaf value => Bool.True; Flag bit => Bool.False; Wrap inner => Bool.True; };",
+    );
+    let unsupported = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(
+        Export::new("isZero", 0)
+            .variant_map_ir(&unsupported, input, output, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn a_variant_map_checks_both_families_and_their_tags() {
     let checked = Compiler::new()
         .check(include_bytes!(

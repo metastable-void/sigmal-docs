@@ -50,6 +50,10 @@ extern uint32_t VARIANT_ABI toChain(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI isZero(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -103,6 +107,46 @@ int main(void) {
     if (toChain(bad_wrapped_leaf, 4, map_scratch, 4, mapped, 12, &mapped_len) != 1 ||
         mapped_len != 99)
         return 44;
+    const uint64_t zero_leaf[] = {0, 0};
+    const uint64_t nonzero_leaf[] = {0, 7};
+    const uint64_t true_flag[] = {1, 1};
+    const uint64_t false_flag[] = {1, 0};
+    const uint64_t bad_flag[] = {1, 2};
+    const uint64_t wrapped_zero[] = {0, 0, 2, 0};
+    const uint64_t wrapped_nonzero[] = {0, 7, 2, 0};
+    const uint64_t wide_leaf[] = {0, UINT64_C(0x100000000)};
+    mapped_len = 99;
+    if (isZero(zero_leaf, 2, map_scratch, 2, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 1 || mapped[0] != 0)
+        return 45;
+    if (isZero(nonzero_leaf, 2, map_scratch, 2, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 1 || mapped[0] != 1)
+        return 46;
+    if (isZero(true_flag, 2, map_scratch, 2, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 1 || mapped[0] != 0)
+        return 47;
+    if (isZero(false_flag, 2, map_scratch, 2, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 1 || mapped[0] != 1)
+        return 52;
+    if (isZero(wrapped_zero, 4, map_scratch, 4, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 2 || mapped[0] != 0 || mapped[1] != 1)
+        return 48;
+    if (isZero(wrapped_nonzero, 4, map_scratch, 4, mapped, 12, &mapped_len) != 0 ||
+        mapped_len != 2 || mapped[0] != 1 || mapped[1] != 0)
+        return 53;
+    mapped_len = 99;
+    if (isZero(bad_flag, 2, map_scratch, 2, mapped, 12, &mapped_len) != 1 ||
+        mapped_len != 99)
+        return 49;
+    if (isZero(wide_leaf, 2, map_scratch, 2, mapped, 12, &mapped_len) != 1 ||
+        mapped_len != 99)
+        return 54;
+    if (isZero(zero_leaf, 2, map_scratch, 2, mapped, 0, &mapped_len) != 3 ||
+        mapped_len != 99)
+        return 50;
+    if (isZero(zero_leaf, 2, map_scratch, 1, mapped, 12, &mapped_len) != 2 ||
+        mapped_len != 99)
+        return 51;
     const uint64_t earlier[] = {0, 5, 0, 9, 2, 0, 1, 37, 0};
     if (mapExpr(earlier, 9, map_scratch, 6, mapped, 12, &mapped_len) != 0 ||
         mapped_len != 2 || mapped[0] != 0 || mapped[1] != 6 ||

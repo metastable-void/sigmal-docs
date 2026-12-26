@@ -487,7 +487,8 @@ sigmal_status sigmal_build_variant_results_into(const sigmal_request *request,
    entry uses the same buffers, statuses, and postorder node format as
    sigmal_build_variant_results_into. Output tags use output_cases order.
    The root is the final node, located by walking the output prefix from
-   its start; output_len alone is not its offset. */
+   its start; output_len alone is not its offset. A bound Bool field or
+   direct machine Bool test can select a standard Bool output constructor. */
 sigmal_status sigmal_build_variant_maps_into(const sigmal_request *request,
                                              const sigmal_resolver *resolver,
                                              const sigmal_variant_case *input_cases,

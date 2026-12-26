@@ -1,0 +1,19 @@
+&{ Bool; } = .std.core;
+&{ U32; eqWord; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Flag(bit : Bool);
+    Wrap(child : Tree);
+};
+
+isZero = \ (tree : Tree) -> Bool = ^ tree {
+    Leaf value => eqWord value 0;
+    Flag bit => bit;
+    Wrap child => ^ (isZero child) {
+        True => Bool.False;
+        False => Bool.True;
+    };
+};
+
+isZero
