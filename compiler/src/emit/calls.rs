@@ -677,7 +677,7 @@ impl Body<'_> {
         }
     }
 
-    fn abi_value(&mut self, k: &mut Kernel, arg: Id, ty: Scalar) -> Result<String> {
+    pub(super) fn abi_value(&mut self, k: &mut Kernel, arg: Id, ty: Scalar) -> Result<String> {
         let value = self.scalar(k, arg, ty.ty())?;
         let Some(width) = ty.bit_width() else {
             return Ok(value);
@@ -769,7 +769,7 @@ impl Body<'_> {
         Ok(Reply::Scalar(ty, name))
     }
 
-    fn charge_output(&mut self, k: &mut Kernel) -> Result<()> {
+    pub(super) fn charge_output(&mut self, k: &mut Kernel) -> Result<()> {
         k.spend(self.ir.len() - self.charged)?;
         self.charged = self.ir.len();
         Ok(())
@@ -930,7 +930,7 @@ impl Body<'_> {
                             return Err(Diagnostic::unsupported("expected one scalar result"));
                         };
                         // DECISION(2026-12-26): Split terminal Bool arms only for a checked word fold. Why: a scalar select cannot carry a loop. Rejected: splitting every Bool result (changes scalar lowering and its budget).
-                        let split = matches!(result_type, Scalar::U32 | Scalar::U64)
+                        let split = result_type != Scalar::Unit
                             && branches_to_fold(k, result, result_type.ty())?;
                         if split {
                             result
@@ -938,17 +938,7 @@ impl Body<'_> {
                             if result_type == Scalar::Unit {
                                 self.ir.push_str("  ret void\n");
                             } else {
-                                let value = if matches!(result_type, Scalar::U32 | Scalar::U64) {
-                                    match self.nat_fold(k, result, result_type)? {
-                                        Some(value) => {
-                                            self.charge_output(k)?;
-                                            value
-                                        }
-                                        None => self.abi_value(k, result, result_type)?,
-                                    }
-                                } else {
-                                    self.abi_value(k, result, result_type)?
-                                };
+                                let value = self.scalar_with_folds(k, result, result_type)?;
                                 writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
                             }
                             break;
@@ -990,7 +980,7 @@ impl Body<'_> {
                     action = choice.reduce(k, action, arm)?;
                     continue;
                 }
-                let condition = self.scalar(k, test, BOOL)?;
+                let condition = self.scalar_with_folds(k, test, Scalar::Bool)?;
                 let yes = choice.reduce(k, action, true)?;
                 let no = choice.reduce(k, action, false)?;
                 // A local join must not consume a continuation another

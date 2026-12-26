@@ -297,6 +297,15 @@ fn emit_value(
                     "false".into()
                 }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(true) => "true".into(),
+                Node::Cases { .. } if inputs.contains_key(&id) => {
+                    let (input_ty, name) = &inputs[&id];
+                    if *input_ty != ty {
+                        return Err(Diagnostic::unsupported(
+                            "inconsistent runtime operand width",
+                        ));
+                    }
+                    name.clone()
+                }
                 Node::Binary(op, a, b) if ty == op.result() => {
                     stack.extend([
                         (slot, ty, Binary(op, a, b)),
@@ -597,8 +606,61 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
     Ok(Some((word, zero, next, acc)))
 }
 
+// DECISION(2026-12-26): Hoist only strict fold operands. Why: a scalar select evaluates both arms, so hoisting an arm could run an unselected long loop. Rejected: hoisting every fold (it changes branch work).
+fn strict_folds(
+    k: &mut Kernel,
+    value: Id,
+    output_ty: Id,
+    seen: &mut BTreeSet<(Id, Id)>,
+) -> Result<Vec<(Id, Scalar)>> {
+    enum Pending {
+        Visit(Id, Id),
+        Fold(Id, Scalar),
+    }
+    let mut work = vec![Pending::Visit(value, output_ty)];
+    let mut folds = Vec::new();
+    while let Some(task) = work.pop() {
+        k.step(0)?;
+        match task {
+            Pending::Fold(id, scalar) => folds.push((id, scalar)),
+            Pending::Visit(id, ty) if seen.insert((id, ty)) => {
+                if matches!(ty, U32 | U64)
+                    && let Some((count, zero, next, acc)) = word_fold(k, id, ty)?
+                {
+                    let scalar = if ty == U32 { Scalar::U32 } else { Scalar::U64 };
+                    work.push(Pending::Fold(id, scalar));
+                    work.push(Pending::Visit(zero, ty));
+                    if next != acc {
+                        work.push(Pending::Visit(count, U64));
+                    }
+                    continue;
+                }
+                match *k.get(id) {
+                    Node::Binary(op, a, b) if ty == op.result() => {
+                        work.push(Pending::Visit(b, op.input));
+                        work.push(Pending::Visit(a, op.input));
+                    }
+                    Node::App(f, x) if matches!(k.get(f), Node::Cast(_, dest) if *dest == ty) => {
+                        let Node::Cast(source, _) = *k.get(f) else {
+                            unreachable!()
+                        };
+                        work.push(Pending::Visit(x, source));
+                    }
+                    Node::Cases { subject, ref elim } if elim.family == BOOL => {
+                        work.push(Pending::Visit(subject, BOOL));
+                    }
+                    _ => {}
+                }
+            }
+            Pending::Visit(..) => {}
+        }
+    }
+    Ok(folds)
+}
+
 fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<bool> {
     let mut seen = BTreeSet::new();
+    let mut strict_seen = BTreeSet::new();
     let mut work = vec![result];
     while let Some(id) = work.pop() {
         k.step(0)?;
@@ -613,7 +675,7 @@ fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<bool> {
         }
         for arm in elim.arms {
             let arm = k.force_arm(arm, 0)?;
-            if word_fold(k, arm, output_ty)?.is_some() {
+            if !strict_folds(k, arm, output_ty, &mut strict_seen)?.is_empty() {
                 return Ok(true);
             }
             work.push(arm);
@@ -942,6 +1004,23 @@ loop{tag}:
         .unwrap();
         self.label(format!("nat_done{n}"));
         Ok(Some(answer))
+    }
+
+    fn scalar_with_folds(&mut self, k: &mut Kernel, value: Id, output: Scalar) -> Result<String> {
+        let mut installed = Vec::new();
+        for (id, scalar) in strict_folds(k, value, output.ty(), &mut BTreeSet::new())? {
+            let result = self.nat_fold(k, id, scalar)?.ok_or_else(|| {
+                Diagnostic::unsupported("word-backed natural fold changed during lowering")
+            })?;
+            self.charge_output(k)?;
+            self.inputs.insert(id, (scalar.ty(), result));
+            installed.push(id);
+        }
+        let result = self.abi_value(k, value, output);
+        for id in installed {
+            self.inputs.remove(&id);
+        }
+        result
     }
 }
 

@@ -234,6 +234,58 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
 }
 
 #[test]
+fn a_word_backed_fold_can_feed_strict_scalar_arithmetic() {
+    let source = include_str!("../../book/src/examples/word-nat-after.sigmal");
+    let ir = check(source).llvm_ir("wordAfter", 2).unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i32"));
+    assert!(ir.contains("mul i32 %nat_acc0, 3"));
+    assert!(ir.contains("add i32"));
+    assert_eq!(ir.matches("%nat_acc0 = phi").count(), 1);
+
+    let source = include_str!("../../book/src/examples/word-nat-after-choice64.sigmal");
+    let ir = Export::new("choiceAfter64", 2)
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(source))
+        .unwrap();
+    assert_eq!(ir.matches(" = phi i64").count(), 4);
+    assert_eq!(ir.matches("ret i64").count(), 2);
+
+    let nested = include_str!("../../book/src/examples/word-nat-nested.sigmal");
+    let ir = check(nested).llvm_ir("wordNested", 1).unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i64"));
+    assert!(ir.contains("%nat_acc1 = phi i32"));
+
+    let ignored = r"Nat = .std.core.Nat;
+        &{ U32; U64; wrapMul64; } = .machine;
+        count = \ (n : Nat) -> U64 = ^ n {
+            Zero => 1; S k => wrapMul64 2 (count k);
+        };
+        keep = \ (n : Nat) -> U32 = ^ n {
+            Zero => 7; S k => keep k;
+        };
+        \ (n : U32) -> U32 = keep (.std.low.convert.u64.nat
+            (count (.std.low.convert.u32.nat n)))";
+    let ir = check(ignored).llvm_ir("ignoredWordCount", 1).unwrap();
+    assert!(!ir.contains("nat_test"));
+    assert!(ir.contains("ret i32 7"));
+
+    let tested = include_str!("../../book/src/examples/word-nat-test.sigmal");
+    let ir = check(tested).llvm_ir("testWordFold", 2).unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i32"));
+    assert!(ir.contains("%nat_acc1 = phi i32"));
+
+    let bool_arm = include_str!("../../book/src/examples/word-nat-bool.sigmal");
+    let ir = Export::new("boolWordFold", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U32], Scalar::Bool)
+        .unwrap()
+        .llvm_ir(&check(bool_arm))
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i32"));
+    assert_eq!(ir.matches("ret i1").count(), 2);
+}
+
+#[test]
 fn a_pure_choice_can_return_either_word_backed_fold() {
     let source = include_str!("../../book/src/examples/word-nat-choice64.sigmal");
     let choice = check(source);

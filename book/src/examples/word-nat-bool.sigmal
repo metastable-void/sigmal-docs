@@ -1,0 +1,13 @@
+Nat = .std.core.Nat;
+Bool = .std.core.Bool;
+&{ U32; eqWord; wrapMul; } = .machine;
+
+power = \ (base : U32) (n : Nat) -> U32 = ^ n {
+    Zero => 1;
+    S k => wrapMul base (power base k);
+};
+
+\ (base : U32) (n : U32) -> Bool = ^ eqWord base 0 {
+    True => eqWord (power 3 (.std.low.convert.u32.nat n)) 1;
+    False => Bool.True;
+}

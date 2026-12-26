@@ -2,10 +2,15 @@
 #include <stdint.h>
 
 extern uint32_t wordPower(uint32_t base, uint32_t count);
+extern uint32_t wordAfter(uint32_t base, uint32_t count);
+extern uint32_t wordNested(uint32_t count);
+extern uint32_t wordTest(uint32_t base, uint32_t count);
+extern _Bool wordBool(uint32_t base, uint32_t count);
 extern uint64_t wordPower64(uint64_t base, uint64_t count);
 extern uint64_t wordConstant64(uint64_t count);
 extern uint64_t wordWalk64(uint64_t base, uint64_t count);
 extern uint64_t choicePower64(uint64_t base, uint64_t count);
+extern uint64_t choiceAfter64(uint64_t base, uint64_t count);
 extern uint32_t wordConstant(uint64_t count);
 
 int check_word_nat(void) {
@@ -16,6 +21,14 @@ int check_word_nat(void) {
             uint32_t expected = 1;
             for (uint32_t k = 0; k < counts[j]; ++k) expected *= bases[i];
             if (wordPower(bases[i], counts[j]) != expected) return 1 + i * 8 + j;
+            if (wordAfter(bases[i], counts[j]) != expected * 3u + 1u)
+                return 200 + i * 8 + j;
+            uint32_t power3 = 1;
+            for (uint32_t k = 0; k < counts[j]; ++k) power3 *= 3;
+            if (wordTest(bases[i], counts[j]) != (expected == 0 ? power3 : 1))
+                return 300 + i * 8 + j;
+            if (wordBool(bases[i], counts[j]) !=
+                (bases[i] == 0 ? power3 == 1 : 1)) return 350 + i * 8 + j;
         }
     }
     const uint64_t wide_bases[] = {0, 1, 2, 257, UINT64_MAX};
@@ -29,6 +42,8 @@ int check_word_nat(void) {
             const uint64_t chosen = wide_bases[i] == 0 ? 3 : wide_bases[i];
             for (uint64_t k = 0; k < wide_counts[j]; ++k) expected *= chosen;
             if (choicePower64(wide_bases[i], wide_counts[j]) != expected) return 150 + i * 9 + j;
+            if (choiceAfter64(wide_bases[i], wide_counts[j]) != expected + 1u)
+                return 250 + i * 9 + j;
         }
     }
     if (wordConstant64(0) != 1 || wordConstant64(1) != 2 ||
@@ -44,9 +59,14 @@ int check_word_nat(void) {
     }
     if (wordConstant(0) != 1 || wordConstant(1) != 2 ||
         wordConstant(UINT64_MAX) != 2) return 41;
+    for (uint32_t n = 0; n <= 5; ++n) {
+        uint32_t expected = 1;
+        for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;
+        if (wordNested(n) != expected) return 90 + n;
+    }
     return 0;
 }
 
 #ifndef TEST_WASM
-int main(void) { return check_word_nat(); }
+int main(void) { return check_word_nat() != 0; }
 #endif
