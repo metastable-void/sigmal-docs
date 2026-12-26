@@ -55,7 +55,7 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
         .unwrap()
         .llvm_ir(&constant)
         .unwrap();
-    assert!(ir.contains("%nat_acc0 = phi i64 [ 1, %entry ], [ 2, %nat_step0 ]"));
+    assert!(ir.contains("%nat_acc0 = phi i64 [ 1, %nat_zero0 ], [ 2, %nat_step0 ]"));
 
     let walk = check(include_str!(
         "../../book/src/examples/word-nat-walk64.sigmal"
@@ -395,10 +395,249 @@ fn a_foreign_call_receives_a_completed_word_backed_fold() {
         "ops.sendWord (^ eqWord n 0 { True => 7; False => power (.std.low.convert.u32.nat n); }) done",
     );
     assert_ne!(hidden, branch);
+    let ir = binding.llvm_ir(&check(&hidden)).unwrap();
+    assert!(ir.contains("%choice_value1 = phi i32 [ 7, %choice_yes1 ], [ %nat_acc2, %nat_done2 ]"));
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+}
+
+#[test]
+fn a_foreign_argument_joins_the_selected_word_fold_before_one_call() {
+    let source = include_str!("../../book/src/examples/word-nat-choice-call-argument.sigmal");
+    let checked = check(source);
+    let binding = Export::new("foldChoiceArg", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U64], Scalar::U32)
+        .unwrap()
+        .with_operation("sendWord", Operation::CallU32(1))
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+    assert!(ir.contains(" = phi i32 [ 7, %choice_yes1 ], [ %nat_acc2, %nat_done2 ]"));
+    assert!(ir.find("choice_join1:").unwrap() < ir.find("= call i32 @sendWord").unwrap());
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+
+    let after_read = r"Nat = .std.core.Nat;
+        &{ U8; U32; eqWord; widen; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1; S k => wrapMul 3 (power k);
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{
+              load : U32 -> (U8 -> R) -> R;
+              sendWord : U32 -> (U32 -> R) -> R;
+          }) (n : U32) -> R =
+            ops.load 0 (\ (flag : U8) -> R =
+                ops.sendWord (^ eqWord (widen flag) 0 {
+                    True => 7;
+                    False => power (.std.low.convert.u32.nat n);
+                }) done)";
+    let checked = check(after_read);
+    let binding = Export::new("readThenChoice", 1)
+        .with_operations(&[
+            ("load", Operation::LoadU8),
+            ("sendWord", Operation::CallU32(1)),
+        ])
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert!(ir.find("load i8").unwrap() < ir.find("choice_yes").unwrap());
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+
+    let nested = r"Nat = .std.core.Nat;
+        &{ U32; U64; eqWord; wrapAdd; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1; S k => wrapMul 3 (power k);
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{ sendWord : U32 -> (U32 -> R) -> R; })
+          (a : U32) (b : U32) (c : U32) (n : U64) -> R =
+            ops.sendWord (wrapAdd
+                (^ eqWord a 0 {
+                    True => 7;
+                    False => ^ eqWord b 0 {
+                        True => 9;
+                        False => power (.std.low.convert.u64.nat n);
+                    };
+                })
+                (^ eqWord c 0 {
+                    True => 11;
+                    False => power (.std.low.convert.u64.nat n);
+                })) done";
+    let checked = check(nested);
+    let binding = Export::new("nestedFoldChoices", 4)
+        .with_scalars(
+            &[Scalar::U32, Scalar::U32, Scalar::U32, Scalar::U64],
+            Scalar::U32,
+        )
+        .unwrap()
+        .with_operation("sendWord", Operation::CallU32(1))
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
     assert_eq!(
-        binding.llvm_ir(&check(&hidden)).unwrap_err().kind,
-        ErrorKind::Limit
+        ir.lines()
+            .filter(|line| line.contains("%choice_value") && line.contains(" = phi "))
+            .count(),
+        3
     );
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+
+    let projected = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapAdd; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1; S k => wrapMul 3 (power k);
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{ sendWord : U32 -> (U32 -> R) -> R; })
+          (flag : U32) (n : U32) -> R = {
+            x = ^ eqWord flag 0 {
+                True => 0;
+                False => power (.std.low.convert.u32.nat n);
+            };
+            row : &{ v : U32; } = ^ eqWord x 0 {
+                True => &{ v = 1; };
+                False => &{ v = 2; };
+            };
+            y = ^ eqWord flag 1 {
+                True => power (.std.low.convert.u32.nat n);
+                False => row.v;
+            };
+            ops.sendWord (wrapAdd x y) done
+        }";
+    let checked = check(projected);
+    let binding = Export::new("projectedAfterChoice", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U32], Scalar::U32)
+        .unwrap()
+        .with_operation("sendWord", Operation::CallU32(1))
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+
+    let store = r"Nat = .std.core.Nat;
+        Unit = .std.core.Unit;
+        &{ U8; U32; eqWord; wrapAdd; } = .machine;
+        count = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0; S k => wrapAdd (count k) 1;
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{ store : U32 -> U8 -> (Unit -> R) -> R; })
+          (flag : U32) (n : U32) -> R =
+            ops.store (^ eqWord flag 0 {
+                True => 0;
+                False => count (.std.low.convert.u32.nat n);
+            }) 42 (\ (_ : Unit) -> R = done 0)";
+    let checked = check(store);
+    let binding = Export::new("storeChoice", 2)
+        .with_operations(&[("store", Operation::StoreU8)])
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert!(ir.contains("store i8 42, ptr %addr0"));
+    assert!(ir.contains("%choice_value1 = phi i32"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+}
+
+#[test]
+fn a_fold_count_can_choose_a_later_shared_fold() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U64; eqWord64; wrapAdd64; wrapMul64; } = .machine;
+        power = \ (n : Nat) -> U64 = ^ n {
+            Zero => 1; S k => wrapMul64 3 (power k);
+        };
+        \ (flag : U64) (n : U64) -> U64 = {
+            q = power (.std.low.convert.u64.nat n);
+            wrapAdd64
+                (power (.std.low.convert.u64.nat (^ eqWord64 flag 0 {
+                    True => 7; False => q;
+                }))) q
+        }";
+    let checked = check(source);
+    let ir = Export::new("foldCountChoice", 2)
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&checked)
+        .unwrap();
+    assert!(ir.contains("choice_join"));
+}
+
+#[test]
+fn an_installed_choice_remains_available_inside_later_arms() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapAdd; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1; S k => wrapMul 3 (power k);
+        };
+        \ (R : $ { 0 }) (done : U32 -> R)
+          (ops : &{ sendWord : U32 -> (U32 -> R) -> R; })
+          (flag : U32) (n : U32) -> R = {
+            x = ^ eqWord flag 0 {
+                True => power (.std.low.convert.u32.nat n);
+                False => 0;
+            };
+            ops.sendWord (wrapAdd x (^ eqWord flag 0 {
+                True => wrapAdd x 1;
+                False => x;
+            })) done
+        }";
+    let checked = check(source);
+    let binding = Export::new("sharedChoice", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U32], Scalar::U32)
+        .unwrap()
+        .with_operation("sendWord", Operation::CallU32(1))
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert_eq!(ir.matches("= call i32 @sendWord").count(), 1);
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
+}
+
+#[test]
+fn a_nonrecursive_nat_arm_can_run_another_fold() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; wrapMul; } = .machine;
+        power = \ (n : Nat) -> U32 = ^ n {
+            Zero => 1; S k => wrapMul 3 (power k);
+        };
+        choose = \ (n : Nat) (m : Nat) -> U32 = ^ n {
+            Zero => 1; S _ => power m;
+        };
+        \ (n : U32) (m : U32) -> U32 = choose
+            (.std.low.convert.u32.nat n) (.std.low.convert.u32.nat m)";
+    let checked = check(source);
+    let ir = checked.llvm_ir("nestedWordFoldStep", 2).unwrap();
+    assert!(ir.contains("nat_nonzero"));
+    assert!(ir.contains("nat_test"));
+}
+
+#[test]
+fn a_nonrecursive_nat_match_skips_the_inactive_zero_fold() {
+    let source = include_str!("../../book/src/examples/word-nat-zero-arm-fold.sigmal");
+    let checked = check(source);
+    let binding = Export::new("inactiveZeroFold", 2)
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U32)
+        .unwrap();
+    let ir = binding.llvm_ir(&checked).unwrap();
+    assert!(ir.find("nat_nonzero").unwrap() < ir.find("nat_test").unwrap());
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&checked, target).unwrap();
+    }
 }
 
 #[test]

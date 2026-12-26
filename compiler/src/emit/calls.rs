@@ -677,22 +677,6 @@ impl Body<'_> {
         }
     }
 
-    pub(super) fn abi_value(&mut self, k: &mut Kernel, arg: Id, ty: Scalar) -> Result<String> {
-        let value = self.scalar(k, arg, ty.ty())?;
-        let Some(width) = ty.bit_width() else {
-            return Ok(value);
-        };
-        let cast = format!("%v{}", self.next);
-        self.next += 1;
-        writeln!(
-            self.ir,
-            "  {cast} = bitcast {width} {value} to {}",
-            ty.abi()
-        )
-        .unwrap();
-        Ok(cast)
-    }
-
     fn resume(&mut self, k: &mut Kernel, continuation: Id, reply: Reply) -> Result<Id> {
         let value = match reply {
             Reply::Unit => UNIT,

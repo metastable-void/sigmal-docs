@@ -1,0 +1,12 @@
+Nat = .std.core.Nat;
+&{ U32; U64; wrapMul; } = .machine;
+power = \ (n : Nat) -> U32 = ^ n {
+    Zero => 1;
+    S k => wrapMul 3 (power k);
+};
+choose = \ (n : Nat) (m : Nat) -> U32 = ^ n {
+    Zero => power m;
+    S _ => 7;
+};
+\ (n : U64) (m : U64) -> U32 =
+    choose (.std.low.convert.u64.nat n) (.std.low.convert.u64.nat m)

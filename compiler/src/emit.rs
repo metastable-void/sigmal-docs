@@ -317,12 +317,12 @@ fn emit_value(
                 _ => {
                     let mut choice = Choice::find(k, id)?;
                     if scope.is_none()
-                        && let Some(direct) = choice.projected(k, id)?
+                        && let Some(direct) = choice.projected(k, id, inputs)?
                     {
                         choice = direct;
                     }
                     if choice.yes != choice.no && (choice.id != id || scope.is_some()) {
-                        choice = choice.innermost(k)?;
+                        choice = choice.innermost(k, inputs)?;
                     }
                     let test = choice.subject;
                     // Identical arms need no assumption. Splitting here
@@ -431,7 +431,7 @@ impl Choice {
     // A projection can share the operands of a comparison directly
     // when both fields only compute with those words, inputs and literals.
     // A further choice may depend on the branch. Keep its assumption.
-    fn projected(&self, k: &mut Kernel, id: Id) -> Result<Option<Self>> {
+    fn projected(&self, k: &mut Kernel, id: Id, inputs: &Inputs) -> Result<Option<Self>> {
         let Node::Projection(obj, key) = k.get(id) else {
             return Ok(None);
         };
@@ -452,13 +452,13 @@ impl Choice {
         // still split here so its arms retain the decision that chose them.
         let mut seen = BTreeSet::new();
         let mut work = vec![self.subject];
-        while let Some(leaf) = Self::first_choice(k, &mut seen, &mut work)? {
+        while let Some(leaf) = Self::first_choice(k, inputs, &mut seen, &mut work)? {
             if matches!(k.get(leaf), Node::Cases { .. }) {
                 return Ok(None);
             }
         }
         work.extend([no, yes]);
-        if Self::first_choice(k, &mut seen, &mut work)?.is_some() {
+        if Self::first_choice(k, inputs, &mut seen, &mut work)?.is_some() {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -503,6 +503,7 @@ impl Choice {
     // Follow scalar operands, never an unapplied function body.
     fn first_choice(
         k: &mut Kernel,
+        inputs: &Inputs,
         seen: &mut BTreeSet<Id>,
         work: &mut Vec<Id>,
     ) -> Result<Option<Id>> {
@@ -511,6 +512,9 @@ impl Choice {
                 continue;
             }
             k.step(0)?;
+            if inputs.contains_key(&id) {
+                continue;
+            }
             match *k.get(id) {
                 Node::Var | Node::Word(..) | Node::Float32(_) | Node::Float64(_) => {}
                 Node::Binary(_, a, b) => work.extend([b, a]),
@@ -523,10 +527,10 @@ impl Choice {
 
     // Keep every assumption free of choices. A comparison on a selected
     // word may equal a previous test only after selecting that word.
-    fn innermost(mut self, k: &mut Kernel) -> Result<Self> {
+    fn innermost(mut self, k: &mut Kernel, inputs: &Inputs) -> Result<Self> {
         let mut seen = BTreeSet::new();
         let mut work = vec![self.subject];
-        while let Some(id) = Self::first_choice(k, &mut seen, &mut work)? {
+        while let Some(id) = Self::first_choice(k, inputs, &mut seen, &mut work)? {
             self = Self::find(k, id)?;
             work.clear();
             work.push(self.subject);
@@ -607,9 +611,9 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
 }
 
 // DECISION(2026-12-26): Hoist only strict fold operands. Why: a scalar select evaluates both arms, so hoisting an arm could run an unselected long loop. Rejected: hoisting every fold (it changes branch work).
-struct StrictOperands {
-    folds: Vec<(Id, Scalar)>,
-    choices: Vec<(Id, Id)>,
+enum StrictOperand {
+    Fold(Id, Scalar),
+    Choice(Id, Id),
 }
 
 fn strict_operands(
@@ -617,27 +621,28 @@ fn strict_operands(
     value: Id,
     output_ty: Id,
     seen: &mut BTreeSet<(Id, Id)>,
-) -> Result<StrictOperands> {
+) -> Result<Vec<StrictOperand>> {
     enum Pending {
         Visit(Id, Id),
         Fold(Id, Scalar),
         Choice(Id, Id),
     }
     let mut work = vec![Pending::Visit(value, output_ty)];
-    let mut folds = Vec::new();
-    let mut choices = Vec::new();
+    let mut operands = Vec::new();
     while let Some(task) = work.pop() {
         k.step(0)?;
         match task {
-            Pending::Fold(id, scalar) => folds.push((id, scalar)),
-            Pending::Choice(id, ty) => choices.push((id, ty)),
+            Pending::Fold(id, scalar) => operands.push(StrictOperand::Fold(id, scalar)),
+            Pending::Choice(id, ty) => operands.push(StrictOperand::Choice(id, ty)),
             Pending::Visit(id, ty) if seen.insert((id, ty)) => {
                 if matches!(ty, U32 | U64)
                     && let Some((count, zero, next, acc)) = word_fold(k, id, ty)?
                 {
                     let scalar = if ty == U32 { Scalar::U32 } else { Scalar::U64 };
                     work.push(Pending::Fold(id, scalar));
-                    work.push(Pending::Visit(zero, ty));
+                    if next == acc || k.mentions(next, acc)? {
+                        work.push(Pending::Visit(zero, ty));
+                    }
                     if next != acc {
                         work.push(Pending::Visit(count, U64));
                     }
@@ -664,32 +669,48 @@ fn strict_operands(
             Pending::Visit(..) => {}
         }
     }
-    Ok(StrictOperands { folds, choices })
+    Ok(operands)
+}
+
+fn choice_arms_need_fold(
+    k: &mut Kernel,
+    candidate: Id,
+    ty: Id,
+    strict_seen: &BTreeSet<(Id, Id)>,
+) -> Result<bool> {
+    k.spend(strict_seen.len())?;
+    let mut seen = strict_seen.clone();
+    let mut visited = BTreeSet::new();
+    let mut work = vec![(candidate, ty)];
+    while let Some((id, ty)) = work.pop() {
+        k.step(0)?;
+        if !visited.insert((id, ty)) {
+            continue;
+        }
+        let Node::Cases { elim, .. } = k.get(id).clone() else {
+            unreachable!()
+        };
+        for arm in elim.arms {
+            let arm = k.force_arm(arm, 0)?;
+            for operand in strict_operands(k, arm, ty, &mut seen)? {
+                match operand {
+                    StrictOperand::Fold(..) => return Ok(true),
+                    StrictOperand::Choice(id, ty) => work.push((id, ty)),
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<Id>> {
     let mut strict_seen = BTreeSet::new();
-    let choices = strict_operands(k, result, output_ty, &mut strict_seen)?.choices;
-    for (candidate, ty) in choices {
-        let mut seen = strict_seen.clone();
-        let mut visited = BTreeSet::new();
-        let mut work = vec![(candidate, ty)];
-        while let Some((id, ty)) = work.pop() {
-            k.step(0)?;
-            if !visited.insert((id, ty)) {
-                continue;
-            }
-            let Node::Cases { elim, .. } = k.get(id).clone() else {
-                unreachable!()
-            };
-            for arm in elim.arms {
-                let arm = k.force_arm(arm, 0)?;
-                let StrictOperands { folds, choices } = strict_operands(k, arm, ty, &mut seen)?;
-                if !folds.is_empty() {
-                    return Ok(Some(candidate));
-                }
-                work.extend(choices);
-            }
+    let operands = strict_operands(k, result, output_ty, &mut strict_seen)?;
+    for operand in operands {
+        if let StrictOperand::Choice(id, ty) = operand
+            && choice_arms_need_fold(k, id, ty, &strict_seen)?
+        {
+            return Ok(Some(id));
         }
     }
     Ok(None)
@@ -955,38 +976,50 @@ loop{tag}:
         Ok(result)
     }
 
-    fn nat_fold(&mut self, k: &mut Kernel, result: Id, output: Scalar) -> Result<Option<String>> {
+    fn nat_fold(
+        &mut self,
+        k: &mut Kernel,
+        result: Id,
+        output: Scalar,
+        depth: usize,
+    ) -> Result<Option<String>> {
         let output_ty = output.ty();
         let width = scalar_width(output_ty);
         let Some((word, zero, next, acc)) = word_fold(k, result, output_ty)? else {
             return Ok(None);
         };
         if next == acc {
-            return self.scalar(k, zero, output_ty).map(Some);
+            return self
+                .scalar_bits_with_folds(k, zero, output_ty, depth + 1)
+                .map(Some);
         }
-        let count = self.scalar(k, word, U64)?;
-        let seed = self.scalar(k, zero, output_ty)?;
+        let count = self.scalar_bits_with_folds(k, word, U64, depth + 1)?;
         let n = self.calls;
         self.calls += 1;
         let answer = format!("%nat_acc{n}");
         if !k.mentions(next, acc)? {
-            let from = self.block.clone();
             writeln!(
                 self.ir,
-                "  %nat_nonzero{n} = icmp ne i64 {count}, 0\n  br i1 %nat_nonzero{n}, label %nat_step{n}, label %nat_done{n}"
+                "  %nat_nonzero{n} = icmp ne i64 {count}, 0\n  br i1 %nat_nonzero{n}, label %nat_step{n}, label %nat_zero{n}"
             )
             .unwrap();
+            self.label(format!("nat_zero{n}"));
+            let seed = self.scalar_bits_with_folds(k, zero, output_ty, depth + 1)?;
+            let zero_exit = self.block.clone();
+            writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_step{n}"));
-            let stepped = self.scalar(k, next, output_ty)?;
+            let stepped = self.scalar_bits_with_folds(k, next, output_ty, depth + 1)?;
+            let step_exit = self.block.clone();
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_done{n}"));
             writeln!(
                 self.ir,
-                "  {answer} = phi {width} [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]"
+                "  {answer} = phi {width} [ {seed}, %{zero_exit} ], [ {stepped}, %{step_exit} ]"
             )
             .unwrap();
             return Ok(Some(answer));
         }
+        let seed = self.scalar_bits_with_folds(k, zero, output_ty, depth + 1)?;
         self.inputs.insert(acc, (output_ty, answer.clone()));
         let mut step_body = String::new();
         let stepped = emit_value(
@@ -1017,21 +1050,102 @@ loop{tag}:
         Ok(Some(answer))
     }
 
-    fn scalar_with_folds(&mut self, k: &mut Kernel, value: Id, output: Scalar) -> Result<String> {
-        let mut installed = Vec::new();
-        for (id, scalar) in strict_operands(k, value, output.ty(), &mut BTreeSet::new())?.folds {
-            let result = self.nat_fold(k, id, scalar)?.ok_or_else(|| {
-                Diagnostic::unsupported("word-backed natural fold changed during lowering")
-            })?;
-            self.charge_output(k)?;
-            self.inputs.insert(id, (scalar.ty(), result));
-            installed.push(id);
+    // DECISION(2026-12-26): Join a fold-bearing scalar choice before its consumer. Why: one foreign request must retain one call site and run only the selected arm's loop. Rejected: splitting the whole request (nested choices can bypass its issue path and duplicate calls).
+    fn choice_value(&mut self, k: &mut Kernel, id: Id, ty: Id, depth: usize) -> Result<String> {
+        let choice = Choice::find(k, id)?;
+        if choice.yes == choice.no {
+            return self.scalar_bits_with_folds(k, choice.yes, ty, depth);
         }
-        let result = self.abi_value(k, value, output);
+        let condition = self.scalar_bits_with_folds(k, choice.subject, BOOL, depth)?;
+        let n = self.calls;
+        self.calls += 1;
+        writeln!(
+            self.ir,
+            "  br i1 {condition}, label %choice_yes{n}, label %choice_no{n}"
+        )
+        .unwrap();
+        // shortcut: shared arm work may be emitted twice; hoist it if code size blocks ordinary programs.
+        self.label(format!("choice_yes{n}"));
+        let yes = self.scalar_bits_with_folds(k, choice.yes, ty, depth)?;
+        let yes_exit = self.block.clone();
+        writeln!(self.ir, "  br label %choice_join{n}").unwrap();
+        self.label(format!("choice_no{n}"));
+        let no = self.scalar_bits_with_folds(k, choice.no, ty, depth)?;
+        let no_exit = self.block.clone();
+        writeln!(self.ir, "  br label %choice_join{n}").unwrap();
+        self.label(format!("choice_join{n}"));
+        let result = format!("%choice_value{n}");
+        writeln!(
+            self.ir,
+            "  {result} = phi {} [ {yes}, %{yes_exit} ], [ {no}, %{no_exit} ]",
+            scalar_width(ty)
+        )
+        .unwrap();
+        self.charge_output(k)?;
+        Ok(result)
+    }
+
+    fn scalar_bits_with_folds(
+        &mut self,
+        k: &mut Kernel,
+        value: Id,
+        ty: Id,
+        depth: usize,
+    ) -> Result<String> {
+        k.step(depth)?;
+        k.spend(self.inputs.len())?;
+        let mut active: BTreeSet<_> = self.inputs.iter().map(|(&id, (ty, _))| (id, *ty)).collect();
+        k.spend(active.len())?;
+        let mut seen = active.clone();
+        let operands = strict_operands(k, value, ty, &mut seen)?;
+        let mut installed = Vec::new();
+        let result = (|| -> Result<String> {
+            for operand in operands {
+                match operand {
+                    StrictOperand::Fold(id, scalar) => {
+                        let result = self.nat_fold(k, id, scalar, depth + 1)?.ok_or_else(|| {
+                            Diagnostic::unsupported(
+                                "word-backed natural fold changed during lowering",
+                            )
+                        })?;
+                        self.charge_output(k)?;
+                        self.inputs.insert(id, (scalar.ty(), result));
+                        active.insert((id, scalar.ty()));
+                        installed.push(id);
+                    }
+                    StrictOperand::Choice(id, choice_ty)
+                        if choice_arms_need_fold(k, id, choice_ty, &active)? =>
+                    {
+                        let result = self.choice_value(k, id, choice_ty, depth + 1)?;
+                        self.inputs.insert(id, (choice_ty, result));
+                        active.insert((id, choice_ty));
+                        installed.push(id);
+                    }
+                    StrictOperand::Choice(..) => {}
+                }
+            }
+            self.scalar(k, value, ty)
+        })();
         for id in installed {
             self.inputs.remove(&id);
         }
         result
+    }
+
+    fn scalar_with_folds(&mut self, k: &mut Kernel, value: Id, output: Scalar) -> Result<String> {
+        let value = self.scalar_bits_with_folds(k, value, output.ty(), 0)?;
+        let Some(width) = output.bit_width() else {
+            return Ok(value);
+        };
+        let cast = format!("%v{}", self.next);
+        self.next += 1;
+        writeln!(
+            self.ir,
+            "  {cast} = bitcast {width} {value} to {}",
+            output.abi()
+        )
+        .unwrap();
+        Ok(cast)
     }
 }
 
