@@ -286,6 +286,59 @@ fn a_word_backed_fold_can_feed_strict_scalar_arithmetic() {
 }
 
 #[test]
+fn a_match_operand_runs_only_the_selected_fold() {
+    let source = include_str!("../../book/src/examples/word-nat-match-operand.sigmal");
+    let ir = Export::new("matchOperand", 3)
+        .with_scalars(&[Scalar::U64, Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(source))
+        .unwrap();
+    assert!(ir.find("br i1 %v0").unwrap() < ir.find("br i1 %v1").unwrap());
+    assert!(ir.find("ret i64 9").unwrap() < ir.find("br i1 %v1").unwrap());
+    assert!(ir.find("br i1 %v1").unwrap() < ir.find("nat_test0:").unwrap());
+    assert!(ir.contains("ret i64 8"));
+    assert_eq!(ir.matches("%nat_acc0 = phi").count(), 1);
+
+    let shared = r"Nat = .std.core.Nat;
+        &{ U64; eqWord64; wrapAdd64; wrapMul64; } = .machine;
+        power = \ (n : Nat) -> U64 = ^ n {
+            Zero => 1; S k => wrapMul64 3 (power k);
+        };
+        \ (n : U64) -> U64 = {
+            p = power (.std.low.convert.u64.nat n);
+            wrapAdd64 p (^ eqWord64 p 1 { True => p; False => 7; })
+        }";
+    let ir = Export::new("sharedFold", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(shared))
+        .unwrap();
+    assert_eq!(ir.matches("%nat_acc0 = phi").count(), 1);
+    assert!(ir.contains("select i1"));
+
+    let conditional_test = r"Nat = .std.core.Nat;
+        &{ U64; eqWord64; wrapMul64; } = .machine;
+        power = \ (n : Nat) -> U64 = ^ n {
+            Zero => 1; S k => wrapMul64 3 (power k);
+        };
+        \ (flag : U64) (n : U64) -> U64 =
+            ^ (^ eqWord64 flag 0 {
+                True => eqWord64 (power (.std.low.convert.u64.nat n)) 1;
+                False => eqWord64 flag 0;
+            }) {
+                True => power (.std.low.convert.u64.nat n);
+                False => 7;
+            }";
+    let ir = Export::new("conditionalTest", 2)
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(conditional_test))
+        .unwrap();
+    assert!(ir.contains("ret i64 7"));
+    assert!(ir.contains("nat_test"));
+}
+
+#[test]
 fn a_pure_choice_can_return_either_word_backed_fold() {
     let source = include_str!("../../book/src/examples/word-nat-choice64.sigmal");
     let choice = check(source);

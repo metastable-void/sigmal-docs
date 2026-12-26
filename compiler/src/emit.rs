@@ -607,22 +607,30 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
 }
 
 // DECISION(2026-12-26): Hoist only strict fold operands. Why: a scalar select evaluates both arms, so hoisting an arm could run an unselected long loop. Rejected: hoisting every fold (it changes branch work).
-fn strict_folds(
+struct StrictOperands {
+    folds: Vec<(Id, Scalar)>,
+    choices: Vec<(Id, Id)>,
+}
+
+fn strict_operands(
     k: &mut Kernel,
     value: Id,
     output_ty: Id,
     seen: &mut BTreeSet<(Id, Id)>,
-) -> Result<Vec<(Id, Scalar)>> {
+) -> Result<StrictOperands> {
     enum Pending {
         Visit(Id, Id),
         Fold(Id, Scalar),
+        Choice(Id, Id),
     }
     let mut work = vec![Pending::Visit(value, output_ty)];
     let mut folds = Vec::new();
+    let mut choices = Vec::new();
     while let Some(task) = work.pop() {
         k.step(0)?;
         match task {
             Pending::Fold(id, scalar) => folds.push((id, scalar)),
+            Pending::Choice(id, ty) => choices.push((id, ty)),
             Pending::Visit(id, ty) if seen.insert((id, ty)) => {
                 if matches!(ty, U32 | U64)
                     && let Some((count, zero, next, acc)) = word_fold(k, id, ty)?
@@ -647,6 +655,7 @@ fn strict_folds(
                         work.push(Pending::Visit(x, source));
                     }
                     Node::Cases { subject, ref elim } if elim.family == BOOL => {
+                        work.push(Pending::Choice(id, ty));
                         work.push(Pending::Visit(subject, BOOL));
                     }
                     _ => {}
@@ -655,33 +664,35 @@ fn strict_folds(
             Pending::Visit(..) => {}
         }
     }
-    Ok(folds)
+    Ok(StrictOperands { folds, choices })
 }
 
-fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<bool> {
-    let mut seen = BTreeSet::new();
+fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<Id>> {
     let mut strict_seen = BTreeSet::new();
-    let mut work = vec![result];
-    while let Some(id) = work.pop() {
-        k.step(0)?;
-        if !seen.insert(id) {
-            continue;
-        }
-        let Node::Cases { elim, .. } = k.get(id).clone() else {
-            continue;
-        };
-        if elim.family != BOOL {
-            continue;
-        }
-        for arm in elim.arms {
-            let arm = k.force_arm(arm, 0)?;
-            if !strict_folds(k, arm, output_ty, &mut strict_seen)?.is_empty() {
-                return Ok(true);
+    let choices = strict_operands(k, result, output_ty, &mut strict_seen)?.choices;
+    for (candidate, ty) in choices {
+        let mut seen = strict_seen.clone();
+        let mut visited = BTreeSet::new();
+        let mut work = vec![(candidate, ty)];
+        while let Some((id, ty)) = work.pop() {
+            k.step(0)?;
+            if !visited.insert((id, ty)) {
+                continue;
             }
-            work.push(arm);
+            let Node::Cases { elim, .. } = k.get(id).clone() else {
+                unreachable!()
+            };
+            for arm in elim.arms {
+                let arm = k.force_arm(arm, 0)?;
+                let StrictOperands { folds, choices } = strict_operands(k, arm, ty, &mut seen)?;
+                if !folds.is_empty() {
+                    return Ok(Some(candidate));
+                }
+                work.extend(choices);
+            }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn instruction(op: WordOp) -> &'static str {
@@ -1008,7 +1019,7 @@ loop{tag}:
 
     fn scalar_with_folds(&mut self, k: &mut Kernel, value: Id, output: Scalar) -> Result<String> {
         let mut installed = Vec::new();
-        for (id, scalar) in strict_folds(k, value, output.ty(), &mut BTreeSet::new())? {
+        for (id, scalar) in strict_operands(k, value, output.ty(), &mut BTreeSet::new())?.folds {
             let result = self.nat_fold(k, id, scalar)?.ok_or_else(|| {
                 Diagnostic::unsupported("word-backed natural fold changed during lowering")
             })?;

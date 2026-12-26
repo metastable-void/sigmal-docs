@@ -11,6 +11,7 @@ extern uint64_t wordConstant64(uint64_t count);
 extern uint64_t wordWalk64(uint64_t base, uint64_t count);
 extern uint64_t choicePower64(uint64_t base, uint64_t count);
 extern uint64_t choiceAfter64(uint64_t base, uint64_t count);
+extern uint64_t matchOperand(uint64_t outer, uint64_t inner, uint64_t count);
 extern uint32_t wordConstant(uint64_t count);
 
 int check_word_nat(void) {
@@ -59,6 +60,10 @@ int check_word_nat(void) {
     }
     if (wordConstant(0) != 1 || wordConstant(1) != 2 ||
         wordConstant(UINT64_MAX) != 2) return 41;
+    if (matchOperand(0, 0, UINT64_MAX) != 9 ||
+        matchOperand(1, 1, UINT64_MAX) != 8 ||
+        matchOperand(1, 0, 0) != 2 ||
+        matchOperand(1, 0, 5) != 244) return 43;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;

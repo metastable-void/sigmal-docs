@@ -929,11 +929,14 @@ impl Body<'_> {
                         let [result] = args[..] else {
                             return Err(Diagnostic::unsupported("expected one scalar result"));
                         };
-                        // DECISION(2026-12-26): Split terminal Bool arms only for a checked word fold. Why: a scalar select cannot carry a loop. Rejected: splitting every Bool result (changes scalar lowering and its budget).
-                        let split = result_type != Scalar::Unit
-                            && branches_to_fold(k, result, result_type.ty())?;
-                        if split {
-                            result
+                        // DECISION(2026-12-26): Split the first strict Bool choice whose arms can run a checked word fold. Why: a scalar select cannot carry a loop, and an unselected arm must not run one. Rejected: splitting every Bool result (changes scalar lowering and its budget).
+                        let split = if result_type == Scalar::Unit {
+                            None
+                        } else {
+                            branches_to_fold(k, result, result_type.ty())?
+                        };
+                        if let Some(choice) = split {
+                            choice
                         } else {
                             if result_type == Scalar::Unit {
                                 self.ir.push_str("  ret void\n");
