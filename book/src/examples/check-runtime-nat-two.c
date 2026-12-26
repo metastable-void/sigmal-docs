@@ -14,6 +14,8 @@ extern uint32_t runtimeLeft(const uint8_t *, size_t, const uint8_t *, size_t,
                             uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeMul(const uint8_t *, size_t, const uint8_t *, size_t,
                            uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeConstantTwo(const uint8_t *, size_t, const uint8_t *, size_t,
+                                   uint8_t *, size_t, size_t *, uint8_t *, size_t);
 
 static size_t encode(uint64_t n, uint8_t *out) {
     size_t length = 0;
@@ -72,6 +74,12 @@ int check_runtime_nat_two(void) {
                 wide, sizeof wide) == 0);
     CHECK(check(runtimeMul, &one, 1, wide, sizeof wide,
                 wide, sizeof wide) == 0);
+    const uint8_t huge_constant[17] = {
+        0x11, 0x00, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x00,
+        0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11
+    };
+    CHECK(check(runtimeConstantTwo, NULL, 0, NULL, 0,
+                huge_constant, sizeof huge_constant) == 0);
     size_t zero_length = 777;
     CHECK(runtimeMul(NULL, 0, wide, sizeof wide, NULL, 0,
                      &zero_length, NULL, 0) == 0 && zero_length == 0);
@@ -94,6 +102,24 @@ int check_runtime_nat_two(void) {
     CHECK(runtimeMul(&one, 1, invalid, 2, out, 1, &length,
                      scratch, sizeof scratch) == 1);
     CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeConstantTwo(invalid, 2, NULL, 0, out, 0, &length,
+                             scratch, 0) == 1);
+    CHECK(runtimeConstantTwo(NULL, 0, invalid, 2, out, 0, &length,
+                             scratch, 0) == 1);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeConstantTwo(NULL, 0, NULL, 0, out, 0, &length,
+                             scratch, 16) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeConstantTwo(NULL, 0, NULL, 0, out, 16, &length,
+                             scratch, 17) == 3);
+    CHECK(length == 17 && out[0] == 0xa5);
+    out[17] = 0xa5;
+    CHECK(runtimeConstantTwo(NULL, 0, NULL, 0, out, 17, &length,
+                             scratch, 17) == 0);
+    CHECK(length == 17 && out[17] == 0xa5);
+    for (size_t i = 0; i < 17; ++i) CHECK(out[i] == huge_constant[i]);
+    length = 777;
+    out[0] = 0xa5;
     CHECK(runtimeMul(NULL, 0, invalid, 2, NULL, 0, &length,
                      NULL, 0) == 1);
     CHECK(length == 777);

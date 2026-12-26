@@ -1,0 +1,2 @@
+Nat = .std.core.Nat;
+\ (a : Nat) (b : Nat) -> Nat = 0x112233445566778800aabbccddeeff0011

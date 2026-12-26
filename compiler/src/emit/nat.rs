@@ -258,17 +258,51 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     let first = k.apply(unit.result.value, a, 0)?;
     let value = k.apply(first, b, 0)?;
     let size = count_type(target);
-    let middle = if k.product_fold(value, a, b) || k.product_fold(value, b, a) {
+    let constant = match k.get(value) {
+        Node::Natural(n) => {
+            let bytes = n.to_bytes();
+            (bytes.len() > 8).then_some(bytes)
+        }
+        _ => None,
+    };
+    let middle = if let Some(bytes) = &constant {
+        if target == Target::Wasm32 && u32::try_from(bytes.len()).is_err() {
+            return Err(Diagnostic::unsupported(
+                "buffered Nat constant exceeds target size_t",
+            ));
+        }
+        // DECISION(2026-12-26): Require full scratch capacity for a closed constant. Why: every buffered Nat result uses the same exhaustion status contract.
+        let len = bytes.len();
+        format!(
+            "start:\n  %scratch_fits = icmp ule {size} {len}, %scratch_cap\n  br i1 %scratch_fits, label %complete, label %exhausted\nexhausted:\n  ret i32 2\ncomplete:\n  %index = add {size} 0, {len}"
+        )
+    } else if k.product_fold(value, a, b) || k.product_fold(value, b, a) {
         nat2_product_middle(size)
     } else if let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? {
         nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only an affine composition of fixed successor folds or the checked two-input product",
+            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, or the checked two-input product",
         ));
     };
+    let mut prefix = String::new();
+    let source = if let Some(bytes) = &constant {
+        write!(
+            prefix,
+            "@{name}.nat = private unnamed_addr constant [{} x i8] c\"",
+            bytes.len()
+        )
+        .unwrap();
+        for byte in bytes {
+            write!(prefix, "\\{byte:02X}").unwrap();
+        }
+        prefix.push_str("\"\n");
+        format!("@{name}.nat")
+    } else {
+        "%scratch".into()
+    };
     Ok(format!(
-        r#"define i32 @{name}(ptr %a, {size} %a_len, ptr %b, {size} %b_len, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_cap) #0 {{
+        r#"{prefix}define i32 @{name}(ptr %a, {size} %a_len, ptr %b, {size} %b_len, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_cap) #0 {{
 entry:
   %a_nonempty = icmp ne {size} %a_len, 0
   br i1 %a_nonempty, label %check_a, label %next_a
@@ -302,7 +336,7 @@ copy:
   %copy_more = icmp ult {size} %copy_index, %index
   br i1 %copy_more, label %copy_byte, label %done
 copy_byte:
-  %copy_src = getelementptr i8, ptr %scratch, {size} %copy_index
+  %copy_src = getelementptr i8, ptr {source}, {size} %copy_index
   %copy_value = load i8, ptr %copy_src, align 1
   %copy_dst = getelementptr i8, ptr %output, {size} %copy_index
   store i8 %copy_value, ptr %copy_dst, align 1

@@ -98,7 +98,6 @@ fn buffered_nat_export_lowers_two_inputs() {
     for source in [
         r"Nat = .std.core.Nat; \ (n : Nat) -> Nat = n",
         r"Nat = .std.core.Nat; \ (a : Nat) (b : Nat) (c : Nat) -> Nat = a",
-        r"Nat = .std.core.Nat; \ (a : Nat) (b : Nat) -> Nat = 18446744073709551616",
         r"Nat = .std.core.Nat;
           S = Nat.S;
           add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k b); };
@@ -107,6 +106,35 @@ fn buffered_nat_export_lowers_two_inputs() {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");
     }
+}
+
+#[test]
+fn buffered_two_input_nat_export_lowers_wide_closed_constants() {
+    let export = Export::new("runtimeConstantTwo", 2);
+    for (body, length) in [
+        ("18446744073709551616", 9),
+        ("0x100000000000000000000000000000000", 17),
+        ("0x112233445566778800aabbccddeeff0011", 17),
+        ("Nat.S 0xffffffffffffffffffffffffffffffff", 17),
+    ] {
+        let source = format!("Nat = .std.core.Nat; \\ (a : Nat) (b : Nat) -> Nat = {body}");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        for (target, width) in [(Target::X86_64, "i64"), (Target::Wasm32, "i32")] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains(&format!("[{length} x i8] c\"")));
+            assert!(ir.contains(&format!("icmp ule {width} {length}, %scratch_cap")));
+            assert!(ir.contains("%copy_src = getelementptr i8, ptr @runtimeConstantTwo.nat"));
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
+    }
+    let source = include_str!("../../book/src/examples/runtime-nat-add.sigmal")
+        .trim_end()
+        .strip_suffix("add")
+        .unwrap();
+    let source = format!("{source}\\ (a : Nat) (b : Nat) -> Nat = add 0x10000000000000000 b");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
 }
 
 #[test]

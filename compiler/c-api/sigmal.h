@@ -60,8 +60,8 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
 enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat function. The one-argument
    form accepts a closed constant or affine composition of fixed-stride folds.
-   The two-argument form accepts affine compositions and an exact checked
-   product. Set arity to 1 or 2.
+   The two-argument form also accepts closed constants, affine compositions
+   and an exact checked product. Set arity to 1 or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.

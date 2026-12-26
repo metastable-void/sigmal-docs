@@ -471,12 +471,13 @@ check_runtime_nat() (
             undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
             test -z "$undefined"
         done
-        for kind in add weighted left mul; do
+        for kind in add weighted left mul two-constant; do
             case $kind in
                 add) name=runtimeAdd ;;
                 weighted) name=runtimeWeighted ;;
                 left) name=runtimeLeft ;;
                 mul) name=runtimeMul ;;
+                two-constant) name=runtimeConstantTwo ;;
             esac
             "$cli" "$target-object" "$name" 'Nat,Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
@@ -562,12 +563,13 @@ check_runtime_nat() (
         "$work/runtime-nat-constant300-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add weighted left mul; do
+    for kind in add weighted left mul two-constant; do
         case $kind in
             add) name=runtimeAdd ;;
             weighted) name=runtimeWeighted ;;
             left) name=runtimeLeft ;;
             mul) name=runtimeMul ;;
+            two-constant) name=runtimeConstantTwo ;;
         esac
         "$cli" x86_64-ir "$name" 'Nat,Nat->Nat' \
             < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat2-$kind.ll"
