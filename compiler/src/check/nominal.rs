@@ -12,6 +12,35 @@ impl Checker<'_> {
         let path = self.site_path(site)?;
         self.kernel.spend(path.len())?;
         self.inputs.sites.insert(id, (site.origin.clone(), path));
+        // DECISION(2026-12-26): Use exact tokens when a site's key owner or eliminated container is absent from its exported judgment. Why: a projection can erase a changed owner. Rejected: trusting the structural path alone (it falsely accepted a stale interface).
+        if site.path.get().is_some_and(|parts| {
+            let local_key = parts.iter().any(|part| match part {
+                SitePart::Key(key) | SitePart::ComputedKey(key, _) | SitePart::BindingKey(key, _) => {
+                    matches!(key.get(), Some(Symbol::Local(_)))
+                }
+                _ => false,
+            });
+            let root_field = matches!(parts.as_slice(), [SitePart::Role(b'R'), SitePart::Role(b'f'), ..]);
+            let simple_root_field = matches!(parts.get(2), Some(SitePart::Key(key)) if matches!(key.get(), Some(Symbol::Text(_))))
+                && parts.iter().all(|part| {
+                    !matches!(part, SitePart::Role(role) if !matches!(role, b'R' | b'f' | b'd' | b'v' | b'W' | b'E' | b'i'))
+                });
+            let erased_owner = parts.iter().enumerate().any(|(i, part)| match part {
+                SitePart::Role(b'd') => {
+                    i != 0
+                        && !matches!(
+                            parts.get(i..),
+                            Some([SitePart::Role(b'd'), SitePart::BindingKey(..), SitePart::Role(b'v')])
+                        )
+                }
+                SitePart::Role(b'R' | b'f' | b'v' | b'W' | b'E' | b'i' | b'L' | b'b' | b'r' | b'p' | b'I' | b's') => false,
+                SitePart::Role(_) => true,
+                _ => false,
+            });
+            local_key || erased_owner || (root_field && !simple_root_field)
+        }) {
+            self.inputs.path_dependent_sites.insert(id);
+        }
         if !matches!(site.origin, Origin::Profile)
             && let Some(
                 [

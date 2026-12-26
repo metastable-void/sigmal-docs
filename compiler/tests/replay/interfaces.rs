@@ -88,7 +88,7 @@ fn independent_public_fields_keep_their_sites_when_reordered() {
     let reordered = b"&{ right = &@{} {}; left = &@{} {}; }";
     let saved = export(original);
     let fresh = export(reordered);
-    assert_ne!(saved, fresh);
+    assert_eq!(saved, fresh);
     assert_eq!(judgment(&saved), judgment(&fresh));
     assert_ne!(
         judgment(&saved),
@@ -97,7 +97,7 @@ fn independent_public_fields_keep_their_sites_when_reordered() {
 
     let mut compiler = Compiler::new();
     compiler.add_unit("p", reordered).unwrap();
-    compiler.add_interface("p", fresh).unwrap();
+    compiler.add_interface("p", saved).unwrap();
     compiler.check(b".p").unwrap();
     compiler
         .check(b"x : .p.left = &{}; y : .p.left = x; y")
@@ -375,6 +375,10 @@ fn named_owner_sites_use_the_checked_owner() {
     let profile = b"id = { s = @{}; ignored = 0; s }; &{ ... } = .std.core.prelude; id";
     let changed = b"id = { s = @{}; s }; &{ ... } = .std.core.prelude; id";
     assert_eq!(export(profile), export(changed));
+
+    let original = b"n = 0; a = { s = @{}; r = &{ s = s; m = n; }; r.s }; a";
+    let changed = b"n = 1; a = { s = @{}; r = &{ s = s; m = n; }; r.s }; a";
+    assert_eq!(export(original), export(changed));
 }
 
 #[test]
@@ -474,10 +478,89 @@ fn an_import_after_an_owner_changes_the_dependency_transcript() {
 }
 
 #[test]
-fn anonymous_result_owners_still_use_the_exact_token_snapshot() {
+fn text_named_fields_in_anonymous_results_keep_their_sites() {
     let source = b"&{ x = { s = @{}; s }; }";
     let sibling = b"n = 0; &{ x = { s = @{}; s }; }";
-    assert_ne!(export(source), export(sibling));
+    let saved = export(source);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved.clone()).unwrap();
+    compiler.check(b".p").unwrap();
+
+    let changed = b"&{ x = { t = @{}; t }; }";
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let original =
+        b"b = { t = @{}; &{ t = t; m = 0; } }; &{ x = { s = @{}; &{ s = s; k = b.t; } }; }";
+    let changed =
+        b"b = { t = @{}; &{ t = t; m = 1; } }; &{ x = { s = @{}; &{ s = s; k = b.t; } }; }";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let projected = b"n = 0; (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s";
+    let changed = b"n = 1; (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s";
+    assert_eq!(judgment(&export(projected)), judgment(&export(changed)));
+    assert_ne!(export(projected), export(changed));
+
+    let projected = b"n = 0; &{ z = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }";
+    let changed = b"n = 1; &{ z = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }";
+    assert_eq!(judgment(&export(projected)), judgment(&export(changed)));
+    assert_ne!(export(projected), export(changed));
+}
+
+#[test]
+fn a_local_key_inside_a_site_path_pins_its_owner() {
+    let original = b"k = { s = @{}; &{ s = s; m = 0; } }; &{ x = (&{ @{ k.s } = { t = @{}; t }; }).@{ k.s }; }";
+    let changed = b"k = { s = @{}; &{ s = s; m = 1; } }; &{ x = (&{ @{ k.s } = { t = @{}; t }; }).@{ k.s }; }";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let original = b"n = 0; a = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; a";
+    let changed = b"n = 1; a = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; a";
+    assert_eq!(judgment(&export(original)), judgment(&export(changed)));
+    assert_ne!(export(original), export(changed));
+}
+
+#[test]
+fn erased_intermediate_owners_use_exact_tokens() {
+    for (original, changed) in [
+        (
+            b"n = 0; &{ z = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; }".as_slice(),
+            b"n = 1; &{ z = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; }".as_slice(),
+        ),
+        (
+            b"n = 0; a = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; a".as_slice(),
+            b"n = 1; a = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; a".as_slice(),
+        ),
+        (
+            b"n = 0; a = { &{ s; } = { t = @{}; &{ s = t; m = n; } }; s }; a".as_slice(),
+            b"n = 1; a = { &{ s; } = { t = @{}; &{ s = t; m = n; } }; s }; a".as_slice(),
+        ),
+    ] {
+        let saved = export(original);
+        assert_eq!(judgment(&saved), judgment(&export(changed)));
+        assert_ne!(saved, export(changed));
+        let mut compiler = Compiler::new();
+        compiler.add_unit("p", changed).unwrap();
+        compiler.add_interface("p", saved).unwrap();
+        assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    }
 }
 
 #[test]

@@ -17,6 +17,7 @@ pub(super) struct InterfaceContext<'a> {
     pub dependencies: [u8; 32],
     pub sites: &'a BTreeMap<Id, (Origin, Vec<u8>)>,
     pub direct: &'a BTreeSet<Id>,
+    pub path_dependent: &'a BTreeSet<Id>,
     pub owner_items: &'a BTreeMap<Id, Item>,
     pub root: Option<&'a str>,
     pub has_contracts: bool,
@@ -31,6 +32,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         dependency_snapshot,
         sites,
         direct_sites,
+        path_dependent_sites,
         owner_items,
         root_id,
         has_contracts,
@@ -45,6 +47,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
             dependencies: dependency_snapshot,
             sites: &sites,
             direct: &direct_sites,
+            path_dependent: &path_dependent_sites,
             owner_items: &owner_items,
             root: root_id.as_deref(),
             has_contracts,
@@ -127,12 +130,18 @@ impl OwnerEvidence<'_, '_> {
         if matches!(origin, Origin::Profile) {
             return Ok(false);
         }
+        if self.context.path_dependent.contains(&site) {
+            return Ok(false);
+        }
         append_site(transcript, origin, path, self.context.root);
         if matches!(origin, Origin::Unit(id) if self.context.root != Some(id.as_ref())) {
             // The dependency transcript pins the imported producer's source.
             transcript.push(2);
         } else if self.context.direct.contains(&site) {
             transcript.push(0);
+        } else if within.is_none() && path.starts_with(b"sigmal-local-site-v8\0R\0f") {
+            // DECISION(2026-12-26): The exported judgment already pins a final record field's checked value. Why: replaying that field as a second owner adds no evidence. Rejected: exact tokens (unrelated siblings invalidated the interface).
+            transcript.push(3);
         } else if let Some(&owner) = self.context.owner_items.get(&site) {
             if within.is_some_and(|current| current.value == owner.value && current.ty == owner.ty)
             {

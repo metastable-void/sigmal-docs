@@ -175,6 +175,7 @@ pub(crate) fn check(
     limits.resolver_bytes = checker.inputs.remaining;
     let sites = core::mem::take(&mut checker.inputs.sites);
     let direct_sites = core::mem::take(&mut checker.inputs.direct_sites);
+    let path_dependent_sites = core::mem::take(&mut checker.inputs.path_dependent_sites);
     let owner_items = core::mem::take(&mut checker.inputs.owner_items);
     let has_contracts = checker
         .inputs
@@ -188,6 +189,7 @@ pub(crate) fn check(
         dependency_snapshot,
         sites,
         direct_sites,
+        path_dependent_sites,
         owner_items,
         root_id: entry_id.map(String::from),
         has_contracts,
