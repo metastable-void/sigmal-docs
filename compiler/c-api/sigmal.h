@@ -64,8 +64,9 @@ enum { SIGMAL_NAT_BYTES = 11 };
    checked product of its two parameters or saturating subtraction. An affine
    expression may combine one checked product, square, or subtraction with
    uses of the original inputs. A checked operation plan also combines several
-   products, saturating subtractions, and fixed-stride folds, using separate
-   regions of caller-owned scratch. Fixed successors may follow these results.
+   products, saturating subtractions, predecessors, and fixed-stride folds,
+   using separate regions of caller-owned scratch. Fixed successors may follow
+   these results.
    A field-independent uniform match can surround these results. Set arity to 1
    or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.

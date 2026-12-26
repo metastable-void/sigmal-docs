@@ -474,7 +474,7 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
             return plan.ir(name, arity, target);
         }
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, or saturating subtraction",
+            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, saturating subtraction, or predecessor",
         ));
     };
     // shortcut: this stage needs %complete, %exhausted and canonical scratch[0..%index]; generalize when another producer is added.

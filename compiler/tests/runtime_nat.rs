@@ -228,7 +228,7 @@ fn buffered_nat_export_lowers_only_checked_predecessor() {
     for body in ["pred (pred n)", "pred (pred (pred n))"] {
         let source = format!("{prefix}\\ (n : Nat) -> Nat = {body}");
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
-        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+        assert!(export.nat_ir(&unit, Target::X86_64).is_ok(), "{body}");
     }
 }
 
@@ -650,6 +650,7 @@ fn buffered_nat_export_plans_nested_checked_operations() {
     for source in [
         include_bytes!("../../book/src/examples/runtime-nat-abs-difference.sigmal").as_slice(),
         include_bytes!("../../book/src/examples/runtime-nat-nested-product.sigmal").as_slice(),
+        include_bytes!("../../book/src/examples/runtime-nat-nested-pred.sigmal").as_slice(),
         include_bytes!("../../book/src/examples/runtime-nat-products-sub.sigmal").as_slice(),
     ] {
         let unit = Compiler::new().check(source).unwrap();

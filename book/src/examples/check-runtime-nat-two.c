@@ -34,6 +34,8 @@ extern uint32_t runtimeAbsDifference(const uint8_t *, size_t, const uint8_t *, s
                                      uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeNestedProduct(const uint8_t *, size_t, const uint8_t *, size_t,
                                      uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeNestedPred(const uint8_t *, size_t, const uint8_t *, size_t,
+                                  uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeProductsSub(const uint8_t *, size_t, const uint8_t *, size_t,
                                    uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeSubSwapPlus1(const uint8_t *, size_t, const uint8_t *, size_t,
@@ -93,6 +95,8 @@ int check_runtime_nat_two(void) {
                         expected, encode(a > b ? a - b : b - a, expected)) == 0);
             CHECK(check(runtimeNestedProduct, a_bytes, alen, b_bytes, blen,
                         expected, encode((uint64_t)(a + b) * b, expected)) == 0);
+            CHECK(check(runtimeNestedPred, a_bytes, alen, b_bytes, blen,
+                        expected, encode((uint64_t)(a ? a - 1 : 0) * b, expected)) == 0);
             CHECK(check(runtimeProductsSub, a_bytes, alen, b_bytes, blen,
                         expected, encode(a > b ? (uint64_t)a * a - (uint64_t)b * b : 0,
                                          expected)) == 0);
@@ -104,6 +108,12 @@ int check_runtime_nat_two(void) {
             CHECK(check(runtimeMul, a_bytes, encode(samples[i], a_bytes),
                         b_bytes, encode(samples[j], b_bytes), expected,
                         encode((uint64_t)samples[i] * samples[j], expected)) == 0);
+    for (size_t i = 0; i < sizeof samples / sizeof samples[0]; ++i)
+        for (size_t j = 0; j < sizeof samples / sizeof samples[0]; ++j)
+            CHECK(check(runtimeNestedPred, a_bytes, encode(samples[i], a_bytes),
+                        b_bytes, encode(samples[j], b_bytes), expected,
+                        encode((uint64_t)(samples[i] ? samples[i] - 1 : 0) * samples[j],
+                               expected)) == 0);
     uint8_t wide[300], one = 1;
     for (size_t i = 0; i < sizeof wide; ++i) wide[i] = 255;
     for (size_t i = 0; i < sizeof wide; ++i) expected[i] = 0;
@@ -405,6 +415,13 @@ int check_runtime_nat_two(void) {
     CHECK(runtimeNestedProduct(wide, 1, &one, 1, out, 2,
                                &length, scratch, 5) == 0);
     CHECK(length == 2 && out[0] == 0 && out[1] == 1);
+    length = 777; out[0] = 0xa5;
+    CHECK(runtimeNestedPred(two_fifty_six, 2, &two, 1, out, 2,
+                            &length, scratch, 2) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeNestedPred(two_fifty_six, 2, &two, 1, out, 2,
+                            &length, scratch, 3) == 0);
+    CHECK(length == 2 && out[0] == 254 && out[1] == 1);
     length = 777; out[0] = 0xa5;
     CHECK(runtimeProductsSub(&five, 1, &three, 1, out, 1,
                              &length, scratch, 2) == 2);

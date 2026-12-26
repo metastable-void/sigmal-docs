@@ -101,6 +101,14 @@ fn shape(k: &mut Kernel, id: Id) -> Result<Option<Shape>> {
             uniform_match(k, b)?,
         )));
     }
+    let predecessor_subject = match k.get(id) {
+        Node::Cases { subject, .. } if k.plain_predecessor(id, *subject) => Some(*subject),
+        _ => None,
+    };
+    if let Some(subject) = predecessor_subject {
+        let one = k.natural(crate::kernel::Nat::Small(1))?;
+        return Ok(Some(Shape::Subtract(uniform_match(k, subject)?, one)));
+    }
     Ok(None)
 }
 

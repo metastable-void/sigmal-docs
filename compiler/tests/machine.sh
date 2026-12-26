@@ -479,7 +479,7 @@ check_runtime_nat() (
             undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
             test -z "$undefined"
         done
-        for kind in add weighted left mul mul-plus1 mul-plus511 product-affine nested-product products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match; do
+        for kind in add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match; do
             case $kind in
                 add) name=runtimeAdd ;;
                 weighted) name=runtimeWeighted ;;
@@ -489,6 +489,7 @@ check_runtime_nat() (
                 mul-plus511) name=runtimeMulPlus511 ;;
                 product-affine) name=runtimeProductAffine ;;
                 nested-product) name=runtimeNestedProduct ;;
+                nested-pred) name=runtimeNestedPred ;;
                 products-sub) name=runtimeProductsSub ;;
                 abs-difference) name=runtimeAbsDifference ;;
                 sub) name=runtimeSub ;;
@@ -600,7 +601,7 @@ check_runtime_nat() (
         "$work/runtime-nat-square-affine-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add weighted left mul mul-plus1 mul-plus511 product-affine nested-product products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match; do
+    for kind in add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match; do
         case $kind in
             add) name=runtimeAdd ;;
             weighted) name=runtimeWeighted ;;
@@ -610,6 +611,7 @@ check_runtime_nat() (
             mul-plus511) name=runtimeMulPlus511 ;;
             product-affine) name=runtimeProductAffine ;;
             nested-product) name=runtimeNestedProduct ;;
+            nested-pred) name=runtimeNestedPred ;;
             products-sub) name=runtimeProductsSub ;;
             abs-difference) name=runtimeAbsDifference ;;
             sub) name=runtimeSub ;;
