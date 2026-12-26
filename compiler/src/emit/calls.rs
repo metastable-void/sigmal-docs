@@ -929,23 +929,30 @@ impl Body<'_> {
                         let [result] = args[..] else {
                             return Err(Diagnostic::unsupported("expected one scalar result"));
                         };
-                        if result_type == Scalar::Unit {
-                            self.ir.push_str("  ret void\n");
+                        // DECISION(2026-12-26): Split terminal Bool arms only for a checked word fold. Why: a scalar select cannot carry a loop. Rejected: splitting every Bool result (changes scalar lowering and its budget).
+                        let split = matches!(result_type, Scalar::U32 | Scalar::U64)
+                            && branches_to_fold(k, result, result_type.ty())?;
+                        if split {
+                            result
                         } else {
-                            let value = if matches!(result_type, Scalar::U32 | Scalar::U64) {
-                                match self.nat_fold(k, result, result_type)? {
-                                    Some(value) => {
-                                        self.charge_output(k)?;
-                                        value
-                                    }
-                                    None => self.abi_value(k, result, result_type)?,
-                                }
+                            if result_type == Scalar::Unit {
+                                self.ir.push_str("  ret void\n");
                             } else {
-                                self.abi_value(k, result, result_type)?
-                            };
-                            writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
+                                let value = if matches!(result_type, Scalar::U32 | Scalar::U64) {
+                                    match self.nat_fold(k, result, result_type)? {
+                                        Some(value) => {
+                                            self.charge_output(k)?;
+                                            value
+                                        }
+                                        None => self.abi_value(k, result, result_type)?,
+                                    }
+                                } else {
+                                    self.abi_value(k, result, result_type)?
+                                };
+                                writeln!(self.ir, "  ret {} {value}", result_type.abi()).unwrap();
+                            }
+                            break;
                         }
-                        break;
                     }
                     _ => {
                         if let Some(op) = request(imports, head, args)? {

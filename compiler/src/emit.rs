@@ -561,6 +561,65 @@ fn word_nat_candidate(k: &Kernel, mut id: Id) -> Option<Id> {
     None
 }
 
+fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id, Id, Id)>> {
+    let Node::Cases { subject, elim } = k.get(result).clone() else {
+        return Ok(None);
+    };
+    if elim.family != NAT {
+        return Ok(None);
+    }
+    let Some(word) = word_nat_candidate(k, subject) else {
+        return Ok(None);
+    };
+    if !matches!(k.get(elim.motive), Node::Lam { body, .. } if *body == output_ty) {
+        return Ok(None);
+    }
+    let from_word = crate::check::word_nat_u64(k)?;
+    let expected = k.apply(from_word, word, 0)?;
+    if !k.equal(subject, expected, 0)? {
+        return Ok(None);
+    }
+    let family = k.family(NAT)?;
+    let zero = elim.arms[family.index(&"Zero".into())?];
+    let step = elim.arms[family.index(&"S".into())?];
+    let pred = k.put(Node::Var)?;
+    let acc = k.put(Node::Var)?;
+    let next = if elim.recursive {
+        k.specialize(step, &[pred, acc], 0)?
+    } else {
+        k.specialize(step, &[pred], 0)?
+    };
+    if k.mentions(next, pred)? {
+        return Ok(None);
+    }
+    Ok(Some((word, zero, next, acc)))
+}
+
+fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<bool> {
+    let mut seen = BTreeSet::new();
+    let mut work = vec![result];
+    while let Some(id) = work.pop() {
+        k.step(0)?;
+        if !seen.insert(id) {
+            continue;
+        }
+        let Node::Cases { elim, .. } = k.get(id).clone() else {
+            continue;
+        };
+        if elim.family != BOOL {
+            continue;
+        }
+        for arm in elim.arms {
+            let arm = k.force_arm(arm, 0)?;
+            if word_fold(k, arm, output_ty)?.is_some() {
+                return Ok(true);
+            }
+            work.push(arm);
+        }
+    }
+    Ok(false)
+}
+
 fn instruction(op: WordOp) -> &'static str {
     match op.kind {
         Op::Add => "add",
@@ -824,36 +883,9 @@ loop{tag}:
     fn nat_fold(&mut self, k: &mut Kernel, result: Id, output: Scalar) -> Result<Option<String>> {
         let output_ty = output.ty();
         let width = scalar_width(output_ty);
-        let Node::Cases { subject, elim } = k.get(result).clone() else {
+        let Some((word, zero, next, acc)) = word_fold(k, result, output_ty)? else {
             return Ok(None);
         };
-        if elim.family != NAT {
-            return Ok(None);
-        }
-        let Some(word) = word_nat_candidate(k, subject) else {
-            return Ok(None);
-        };
-        if !matches!(k.get(elim.motive), Node::Lam { body, .. } if *body == output_ty) {
-            return Ok(None);
-        }
-        let from_word = crate::check::word_nat_u64(k)?;
-        let expected = k.apply(from_word, word, 0)?;
-        if !k.equal(subject, expected, 0)? {
-            return Ok(None);
-        }
-        let family = k.family(NAT)?;
-        let zero = elim.arms[family.index(&"Zero".into())?];
-        let step = elim.arms[family.index(&"S".into())?];
-        let pred = k.put(Node::Var)?;
-        let acc = k.put(Node::Var)?;
-        let next = if elim.recursive {
-            k.specialize(step, &[pred, acc], 0)?
-        } else {
-            k.specialize(step, &[pred], 0)?
-        };
-        if k.mentions(next, pred)? {
-            return Ok(None);
-        }
         if next == acc {
             return self.scalar(k, zero, output_ty).map(Some);
         }
@@ -862,7 +894,7 @@ loop{tag}:
         let n = self.calls;
         self.calls += 1;
         let answer = format!("%nat_acc{n}");
-        if !elim.recursive || !k.mentions(next, acc)? {
+        if !k.mentions(next, acc)? {
             let from = self.block.clone();
             writeln!(
                 self.ir,

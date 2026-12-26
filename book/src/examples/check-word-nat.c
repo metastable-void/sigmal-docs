@@ -5,6 +5,7 @@ extern uint32_t wordPower(uint32_t base, uint32_t count);
 extern uint64_t wordPower64(uint64_t base, uint64_t count);
 extern uint64_t wordConstant64(uint64_t count);
 extern uint64_t wordWalk64(uint64_t base, uint64_t count);
+extern uint64_t choicePower64(uint64_t base, uint64_t count);
 extern uint32_t wordConstant(uint64_t count);
 
 int check_word_nat(void) {
@@ -24,6 +25,10 @@ int check_word_nat(void) {
             uint64_t expected = 1;
             for (uint64_t k = 0; k < wide_counts[j]; ++k) expected *= wide_bases[i];
             if (wordPower64(wide_bases[i], wide_counts[j]) != expected) return 50 + i * 9 + j;
+            expected = 1;
+            const uint64_t chosen = wide_bases[i] == 0 ? 3 : wide_bases[i];
+            for (uint64_t k = 0; k < wide_counts[j]; ++k) expected *= chosen;
+            if (choicePower64(wide_bases[i], wide_counts[j]) != expected) return 150 + i * 9 + j;
         }
     }
     if (wordConstant64(0) != 1 || wordConstant64(1) != 2 ||

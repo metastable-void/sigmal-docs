@@ -234,6 +234,102 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
 }
 
 #[test]
+fn a_pure_choice_can_return_either_word_backed_fold() {
+    let source = include_str!("../../book/src/examples/word-nat-choice64.sigmal");
+    let choice = check(source);
+    let bound = Export::new("choicePower64", 2)
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap();
+    let ir = bound.llvm_ir(&choice).unwrap();
+    assert!(ir.contains("br i1"));
+    assert!(ir.contains("%nat_acc0 = phi i64"));
+    assert!(ir.contains("%nat_acc1 = phi i64"));
+    assert_eq!(ir.matches("ret i64").count(), 2);
+    let package = choice.into_proof_package().unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U64 -> .machine.U64 -> .machine.U64")
+        .unwrap();
+    assert!(
+        bound
+            .llvm_ir(&replayed)
+            .unwrap()
+            .contains("%nat_acc1 = phi i64")
+    );
+
+    for (before, after) in [
+        (
+            "True => power 3 (.std.low.convert.u64.nat n);",
+            "True => 0;",
+        ),
+        (
+            "False => power base (.std.low.convert.u64.nat n);",
+            "False => 0;",
+        ),
+    ] {
+        let ir = bound
+            .llvm_ir(&check(&source.replace(before, after)))
+            .unwrap();
+        assert_eq!(ir.matches(" = phi i64").count(), 2);
+        assert_eq!(ir.matches("ret i64").count(), 2);
+    }
+    let nested = source
+        .replace("True => power 3 (.std.low.convert.u64.nat n);", "True => 0;")
+        .replace(
+            "False => power base (.std.low.convert.u64.nat n);",
+            "False => ^ eqWord64 base 1 { True => 2; False => power base (.std.low.convert.u64.nat n); };",
+        );
+    let ir = bound.llvm_ir(&check(&nested)).unwrap();
+    assert_eq!(ir.matches(" = phi i64").count(), 2);
+    assert_eq!(ir.matches("ret i64").count(), 3);
+
+    let scalar = check(
+        r"\ (n : .machine.U64) -> .machine.U64 =
+        ^ .machine.eqWord64 n 0 { True => 1; False => 2; }",
+    );
+    let ir = Export::new("scalarChoice", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&scalar)
+        .unwrap();
+    assert!(ir.contains("select i1"));
+    assert!(!ir.contains("label %b"));
+
+    let compound = check(
+        r"\ (a : .machine.U64) (b : .machine.U64) -> .machine.U64 =
+        ^ (^ .machine.eqWord64 a 0 {
+            True => .machine.eqWord64 b 0;
+            False => .std.core.Bool.False;
+        }) { True => 1; False => 2; }",
+    );
+    let ir = Export::new("compoundChoice", 2)
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&compound)
+        .unwrap();
+    assert!(ir.contains("select i1"));
+    assert!(!ir.contains("label %b"));
+
+    let fake = check(
+        r"Nat = .std.core.Nat;
+        &{ U64; eqWord64; } = .machine;
+        fake = \ (w : U64) -> Nat = ^ eqWord64 w 0 {
+            True => 0; False => 1;
+        };
+        value = \ (w : U64) -> U64 = ^ fake w { Zero => 0; S _ => 1; };
+        \ (w : U64) -> U64 = ^ eqWord64 w 1 {
+            True => value w; False => 2;
+        }",
+    );
+    let ir = Export::new("fakeChoice", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&fake)
+        .unwrap();
+    assert!(ir.contains("select i1"));
+    assert!(!ir.contains("label %b"));
+}
+
+#[test]
 fn standard_constructors_and_literals_are_interchangeable() {
     let src = format!(
         r"{NAT}
