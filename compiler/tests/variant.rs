@@ -27,6 +27,156 @@ const TREE_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn a_variant_result_matches_a_transformed_child_for_a_scalar_field() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-scalar-child.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        Export::new("rewriteScalar", 0)
+            .variant_result_ir(
+                &checked,
+                &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+                target,
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn independent_scalar_matches_do_not_duplicate_the_enclosing_expression() {
+    let mut sum = String::from("0");
+    for _ in 0..10 {
+        sum = format!(
+            "wrapAdd ({sum}) (^ (rewrite child) {{ Leaf value => value; Wrap inner => 10; }})"
+        );
+    }
+    let source = format!(
+        "&{{ U32; wrapAdd; }} = .machine;\n\
+         Tree = #@{{}} {{ Leaf(value : U32); Wrap(child : Tree); }};\n\
+         rewrite = \\ (tree : Tree) -> Tree = ^ tree {{\n\
+           Leaf value => Tree.Leaf value;\n\
+           Wrap child => Tree.Leaf ({sum});\n\
+         }};\nrewrite"
+    );
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let ir = Export::new("manyScalarMatches", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(
+        ir.len() < 150_000,
+        "scalar matches duplicated their consumer"
+    );
+}
+
+#[test]
+fn a_boolean_only_scalar_field_keeps_the_existing_linear_lowering() {
+    let mut sum = String::from("0");
+    for _ in 0..16 {
+        sum = format!("wrapAdd ({sum}) (^ flag {{ True => 1; False => 0; }})");
+    }
+    let source = format!(
+        "&{{ Bool; }} = .std.core; &{{ U32; wrapAdd; }} = .machine;\n\
+         Tree = #@{{}} {{ Leaf(value : U32); Flags(flag : Bool)(child : Tree); }};\n\
+         rewrite = \\ (tree : Tree) -> Tree = ^ tree {{\n\
+           Leaf value => Tree.Leaf value;\n\
+           Flags flag child => Tree.Leaf ({sum});\n\
+         }};\nrewrite"
+    );
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let ir = Export::new("manyBooleanChoices", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Flags", &[FLAG, V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(ir.len() < 100_000, "Boolean choices expanded exponentially");
+}
+
+#[test]
+fn a_match_on_a_transformed_child_can_select_a_scalar_function() {
+    let source = br"&{ U32; wrapAdd; } = .machine;
+        Tree = #@{} { Leaf(value : U32); Wrap(child : Tree); };
+        pick = \ (t : Tree) -> U32 -> U32 = ^ t {
+            Leaf v => \ (x : U32) -> U32 = wrapAdd v x;
+            Wrap inner => \ (x : U32) -> U32 = x;
+        };
+        rewrite = \ (tree : Tree) -> Tree = ^ tree {
+            Leaf value => Tree.Leaf value;
+            Wrap child => Tree.Leaf (pick (rewrite child) 1);
+        };
+        rewrite";
+    let checked = Compiler::new().check(source).unwrap();
+    let ir = Export::new("pickScalar", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(ir.contains("variant_scalar_arm"));
+    #[cfg(feature = "llvm-wasm")]
+    assert!(
+        Export::new("pickScalar", 0)
+            .variant_result_object(
+                &checked,
+                &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+                Target::Wasm32,
+            )
+            .unwrap()
+            .starts_with(b"\0asm")
+    );
+}
+
+#[test]
+fn a_boolean_test_uses_one_precomputed_child_match() {
+    let mut value = String::from("(^ (rewrite child) { Leaf value => value; Wrap inner => 10; })");
+    for _ in 0..8 {
+        value = format!("step ({value})");
+    }
+    let source = format!(
+        "&{{ U32; eqWord; wrapAdd; }} = .machine;\n\
+         Tree = #@{{}} {{ Leaf(value : U32); Wrap(child : Tree); }};\n\
+         step = \\ (x : U32) -> U32 = ^ eqWord x 0 {{\n\
+           True => 1; False => wrapAdd x 1;\n\
+         }};\n\
+         rewrite = \\ (tree : Tree) -> Tree = ^ tree {{\n\
+           Leaf value => Tree.Leaf value;\n\
+           Wrap child => Tree.Leaf ({value});\n\
+         }};\nrewrite"
+    );
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let ir = Export::new("nestedScalarChoice", 0)
+        .variant_result_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+            Target::Wasm32,
+        )
+        .unwrap();
+    assert!(
+        ir.len() < 150_000,
+        "Boolean tests duplicated the child match"
+    );
+    #[cfg(feature = "llvm-wasm")]
+    assert!(
+        Export::new("nestedScalarChoice", 0)
+            .variant_result_object(
+                &checked,
+                &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+                Target::Wasm32,
+            )
+            .unwrap()
+            .starts_with(b"\0asm")
+    );
+}
+
+#[test]
 fn a_variant_result_matches_transformed_children() {
     let checked = Compiler::new()
         .check(include_bytes!(

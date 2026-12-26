@@ -1,0 +1,19 @@
+&{ U32; wrapAdd; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Wrap(child : Tree);
+};
+
+rewrite = \ (tree : Tree) -> Tree = ^ tree {
+    Leaf value => Tree.Leaf value;
+    Wrap child => Tree.Wrap (Tree.Leaf (wrapAdd (^ (rewrite child) {
+        Leaf value => value;
+        Wrap inner => ^ inner {
+            Leaf value => wrapAdd value 4;
+            Wrap next => 10;
+        };
+    }) 1));
+};
+
+rewrite

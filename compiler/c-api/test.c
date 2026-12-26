@@ -1740,6 +1740,14 @@ static void test_variant_export(void) {
         sigmal_artifact_release(artifact);
         artifact = NULL;
     }
+    req.source = (sigmal_bytes){variant_scalar_source, sizeof variant_scalar_source};
+    req.export_name = B("rewriteScalar");
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        req.target = ir_targets[i];
+        assert(sigmal_build_variant_results_into(&req, NULL, tree_cases, 2, delivery) == SIGMAL_OK);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
     req.source = B("missing");
     req.target = SIGMAL_X86_64;
     req.arity = 1;
@@ -1748,11 +1756,11 @@ static void test_variant_export(void) {
     assert(sigmal_build_variant_results_into(&req, NULL, expr_cases, 0, delivery) == SIGMAL_REQUEST_FAILED);
     req.source = (sigmal_bytes){variant_map_source, sizeof variant_map_source};
 #ifdef TEST_LLVM
-    struct variant_target { int target; const char *score, *expr, *map, *nat, *choice, *tree, *permuted; } targets[] = {
-        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o", "variant-map-c-api-wasm.o", "variant-nat-c-api-wasm.o", "variant-choice-c-api-wasm.o", "variant-inspect-c-api-wasm.o", "variant-inspect-permuted-c-api-wasm.o"},
-        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o", "variant-map-c-api-x86.o", "variant-nat-c-api-x86.o", "variant-choice-c-api-x86.o", "variant-inspect-c-api-x86.o", "variant-inspect-permuted-c-api-x86.o"},
+    struct variant_target { int target; const char *score, *expr, *map, *nat, *choice, *tree, *permuted, *scalar; } targets[] = {
+        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o", "variant-map-c-api-wasm.o", "variant-nat-c-api-wasm.o", "variant-choice-c-api-wasm.o", "variant-inspect-c-api-wasm.o", "variant-inspect-permuted-c-api-wasm.o", "variant-scalar-c-api-wasm.o"},
+        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o", "variant-map-c-api-x86.o", "variant-nat-c-api-x86.o", "variant-choice-c-api-x86.o", "variant-inspect-c-api-x86.o", "variant-inspect-permuted-c-api-x86.o", "variant-scalar-c-api-x86.o"},
 #ifdef TEST_COFF
-        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o", "variant-map-c-api-coff.o", "variant-nat-c-api-coff.o", "variant-choice-c-api-coff.o", "variant-inspect-c-api-coff.o", "variant-inspect-permuted-c-api-coff.o"},
+        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o", "variant-map-c-api-coff.o", "variant-nat-c-api-coff.o", "variant-choice-c-api-coff.o", "variant-inspect-c-api-coff.o", "variant-inspect-permuted-c-api-coff.o", "variant-scalar-c-api-coff.o"},
 #endif
     };
     req.operation = SIGMAL_OBJECT;
@@ -1827,6 +1835,15 @@ static void test_variant_export(void) {
         object = sigmal_artifact_view(artifact, &length);
         assert(length >= 4);
         file = fopen(targets[i].permuted, "wb");
+        assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        req.source = (sigmal_bytes){variant_scalar_source, sizeof variant_scalar_source};
+        req.export_name = B("rewriteScalar");
+        assert(sigmal_build_variant_results_into(&req, NULL, tree_cases, 2, delivery) == SIGMAL_OK);
+        object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4);
+        file = fopen(targets[i].scalar, "wb");
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
         sigmal_artifact_release(artifact);
         artifact = NULL;

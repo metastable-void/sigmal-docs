@@ -64,6 +64,53 @@ enum OutputRef {
     Emitted(String),
 }
 
+// DECISION(2026-12-27): Join each strict scalar match before its consumer. Why: independent matches then share their surrounding expression. Rejected: splitting the whole constructor or scalar field (it expands exponentially).
+fn scalar_branch(
+    k: &mut Kernel,
+    value: Id,
+    ty: Id,
+    inputs: &Inputs,
+    answers: &BTreeMap<Id, OutputRef>,
+) -> Result<Option<(Id, Option<Id>, bool)>> {
+    let mut seen = BTreeSet::new();
+    let mut work = vec![(value, Some(ty), false)];
+    while let Some((id, scalar_ty, ready)) = work.pop() {
+        k.step(0)?;
+        if ready {
+            return Ok(Some((id, scalar_ty, false)));
+        }
+        if !seen.insert(id) || inputs.contains_key(&id) {
+            continue;
+        }
+        match *k.get(id) {
+            Node::Binary(op, left, right) => {
+                work.extend([
+                    (right, Some(op.input), false),
+                    (left, Some(op.input), false),
+                ]);
+            }
+            Node::App(function, arg) if matches!(k.get(function), Node::Cast(..)) => {
+                let Node::Cast(source, _) = *k.get(function) else {
+                    unreachable!()
+                };
+                work.push((arg, Some(source), false));
+            }
+            Node::App(function, _) | Node::Projection(function, _) => {
+                work.push((function, None, false));
+            }
+            Node::Cases { subject, .. } if answers.contains_key(&subject) => {
+                return Ok(Some((id, scalar_ty, true)));
+            }
+            Node::Cases { subject, ref elim } if elim.family == BOOL => {
+                work.push((id, scalar_ty, true));
+                work.push((subject, Some(BOOL), false));
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
 fn output_plan(
     k: &mut Kernel,
     value: Id,
@@ -385,6 +432,199 @@ fn arms(
 }
 
 impl Body<'_> {
+    fn variant_scalar_bits(
+        &mut self,
+        k: &mut Kernel,
+        value: Id,
+        ty: Id,
+        answers: &BTreeMap<Id, OutputRef>,
+        cases: &[(&str, &[VariantField])],
+        depth: usize,
+    ) -> Result<String> {
+        let size = count_type(self.target);
+        if depth > 64 {
+            return Err(Diagnostic::limit("variant scalar branch is too deep"));
+        }
+        let mut mentioned = false;
+        for &answer in answers.keys() {
+            if k.mentions(value, answer)? {
+                mentioned = true;
+                break;
+            }
+        }
+        if !mentioned {
+            return self.scalar_bits_with_folds(k, value, ty, depth);
+        }
+        let Some((branch, scalar_ty, is_answer)) =
+            scalar_branch(k, value, ty, &self.inputs, answers)?
+        else {
+            return self.scalar_bits_with_folds(k, value, ty, depth);
+        };
+        // shortcut: a function or record head still splits its scalar consumer; lower such heads as values if they exhaust the output budget.
+        let operand = if scalar_ty.is_some() { branch } else { value };
+        let operand_ty = scalar_ty.unwrap_or(ty);
+        if !is_answer {
+            let choice = Choice::find(k, branch)?;
+            if choice.yes == choice.no {
+                let selected = choice.reduce(k, value, true)?;
+                return self.variant_scalar_bits(k, selected, ty, answers, cases, depth + 1);
+            }
+            let condition =
+                self.variant_scalar_bits(k, choice.subject, BOOL, answers, cases, depth + 1)?;
+            let n = self.calls;
+            self.calls += 1;
+            writeln!(
+                self.ir,
+                "  br i1 {condition}, label %variant_scalar_yes{n}, label %variant_scalar_no{n}"
+            )
+            .unwrap();
+            self.label(format!("variant_scalar_yes{n}"));
+            let yes = choice.reduce(k, operand, true)?;
+            let yes = self.variant_scalar_bits(k, yes, operand_ty, answers, cases, depth + 1)?;
+            let yes_exit = self.block.clone();
+            writeln!(self.ir, "  br label %variant_scalar_join{n}").unwrap();
+            self.label(format!("variant_scalar_no{n}"));
+            let no = choice.reduce(k, operand, false)?;
+            let no = self.variant_scalar_bits(k, no, operand_ty, answers, cases, depth + 1)?;
+            let no_exit = self.block.clone();
+            writeln!(self.ir, "  br label %variant_scalar_join{n}").unwrap();
+            self.label(format!("variant_scalar_join{n}"));
+            let result = format!("%variant_scalar_value{n}");
+            writeln!(
+                self.ir,
+                "  {result} = phi {} [ {yes}, %{yes_exit} ], [ {no}, %{no_exit} ]",
+                scalar_width(operand_ty)
+            )
+            .unwrap();
+            self.charge_output(k)?;
+            if operand == value {
+                return Ok(result);
+            }
+            let var = k.put(Node::Var)?;
+            self.inputs.insert(var, (operand_ty, result));
+            let rest = k.replace(value, branch, var, 0)?;
+            let result = self.variant_scalar_bits(k, rest, ty, answers, cases, depth + 1);
+            self.inputs.remove(&var);
+            return result;
+        }
+
+        let Node::Cases { subject, elim } = k.get(branch).clone() else {
+            unreachable!()
+        };
+        if elim.recursive || elim.arms.len() != cases.len() {
+            return Err(Diagnostic::unsupported(
+                "variant scalar field needs a direct match on a transformed child",
+            ));
+        }
+        let source = answers.get(&subject).expect("found recursive answer");
+        let (ordinal, _) = self.variant_root(source, size);
+        let (offset, _) = self.variant_output_node(k, &ordinal, cases, size)?;
+        let n = self.calls;
+        self.calls += 1;
+        writeln!(
+            self.ir,
+            "  %variant_scalar_tag_ptr{n} = getelementptr i64, ptr %output, {size} {offset}\n  %variant_scalar_tag{n} = load i64, ptr %variant_scalar_tag_ptr{n}, align 1\n  switch i64 %variant_scalar_tag{n}, label %variant_invalid ["
+        )
+        .unwrap();
+        for i in 0..cases.len() {
+            writeln!(self.ir, "    i64 {i}, label %variant_scalar_arm{n}_{i}").unwrap();
+        }
+        self.ir.push_str("  ]\n");
+        let saved_inputs = self.inputs.clone();
+        let mut exits = Vec::new();
+        for (i, &(key, shapes)) in cases.iter().enumerate() {
+            self.label(format!("variant_scalar_arm{n}_{i}"));
+            self.inputs = saved_inputs.clone();
+            let mut branch_answers = answers.clone();
+            let (head, params) = k.spine(elim.family)?;
+            let index = k.family(head)?.index(&Symbol::Text(key.into()))?;
+            let (_, fields) = k.open_constructor(head, &params, index)?;
+            if fields.len() != shapes.len() {
+                return Err(Diagnostic::unsupported(
+                    "variant scalar match field count differs from export",
+                ));
+            }
+            let slots: Vec<_> = fields.iter().map(|&(slot, _)| slot).collect();
+            for (j, (&slot, &shape)) in slots.iter().zip(shapes).enumerate() {
+                writeln!(
+                    self.ir,
+                    "  %variant_scalar_field_ptr{n}_{i}_{j} = getelementptr i64, ptr %variant_scalar_tag_ptr{n}, i32 {}\n  %variant_scalar_raw{n}_{i}_{j} = load i64, ptr %variant_scalar_field_ptr{n}_{i}_{j}, align 1",
+                    j + 1
+                )
+                .unwrap();
+                let raw = format!("%variant_scalar_raw{n}_{i}_{j}");
+                match shape {
+                    VariantField::Scalar(scalar) => {
+                        let field_ty = scalar.ty();
+                        let bits = if scalar_width(field_ty) == "i64" {
+                            raw
+                        } else {
+                            let narrowed = format!("%variant_scalar_field{n}_{i}_{j}");
+                            writeln!(
+                                self.ir,
+                                "  {narrowed} = trunc i64 {raw} to {}",
+                                scalar_width(field_ty)
+                            )
+                            .unwrap();
+                            narrowed
+                        };
+                        self.inputs.insert(slot, (field_ty, bits));
+                    }
+                    VariantField::Child => {
+                        let child = if size == "i32" {
+                            let narrowed = format!("%variant_scalar_child{n}_{i}_{j}");
+                            writeln!(self.ir, "  {narrowed} = trunc i64 {raw} to i32").unwrap();
+                            narrowed
+                        } else {
+                            raw
+                        };
+                        branch_answers.insert(slot, OutputRef::Emitted(child));
+                    }
+                }
+            }
+            let arm = k.force_arm(elim.arms[index], 0)?;
+            let selected = k.apply_arguments(arm, &slots, 0)?;
+            let selected = k.replace(operand, branch, selected, 0)?;
+            let bits = self.variant_scalar_bits(
+                k,
+                selected,
+                operand_ty,
+                &branch_answers,
+                cases,
+                depth + 1,
+            )?;
+            let exit = self.block.clone();
+            writeln!(self.ir, "  br label %variant_scalar_join{n}").unwrap();
+            exits.push((bits, exit));
+        }
+        self.inputs = saved_inputs;
+        self.label(format!("variant_scalar_join{n}"));
+        write!(
+            self.ir,
+            "  %variant_scalar_value{n} = phi {} ",
+            scalar_width(operand_ty)
+        )
+        .unwrap();
+        for (i, (bits, exit)) in exits.iter().enumerate() {
+            if i != 0 {
+                self.ir.push_str(", ");
+            }
+            write!(self.ir, "[ {bits}, %{exit} ]").unwrap();
+        }
+        self.ir.push('\n');
+        self.charge_output(k)?;
+        let result = format!("%variant_scalar_value{n}");
+        if operand == value {
+            return Ok(result);
+        }
+        let var = k.put(Node::Var)?;
+        self.inputs.insert(var, (operand_ty, result));
+        let rest = k.replace(value, branch, var, 0)?;
+        let result = self.variant_scalar_bits(k, rest, ty, answers, cases, depth + 1);
+        self.inputs.remove(&var);
+        result
+    }
+
     fn variant_root(&mut self, source: &OutputRef, size: &str) -> (String, Option<String>) {
         let index = match source {
             OutputRef::Scratch(index) => index,
@@ -602,7 +842,7 @@ impl Body<'_> {
                 ))
             }
             OutputPlan::If(test, yes, no) => {
-                let condition = self.scalar_bits_with_folds(k, *test, BOOL, 0)?;
+                let condition = self.variant_scalar_bits(k, *test, BOOL, answers, cases, 0)?;
                 writeln!(
                     self.ir,
                     "  br i1 {condition}, label %variant_yes{n}, label %variant_no{n}"
@@ -672,7 +912,8 @@ impl Body<'_> {
                             }
                         }
                         OutputField::Scalar { value, ty } => {
-                            let bits = self.scalar_bits_with_folds(k, *value, *ty, 0)?;
+                            let bits =
+                                self.variant_scalar_bits(k, *value, *ty, answers, cases, 0)?;
                             if scalar_width(*ty) == "i64" {
                                 bits
                             } else {
