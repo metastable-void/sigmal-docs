@@ -10,7 +10,7 @@ use resolver::Resolver;
 
 use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::{ffi::c_void, mem, slice, str};
-use sigmal::{Artifact, CAbiType, Operation, Scalar};
+use sigmal::{Artifact, CAbiType, Operation, Scalar, VariantField};
 #[cfg(not(any(target_os = "none", target_os = "uefi")))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -86,6 +86,12 @@ pub struct CType {
     field_count: usize,
 }
 
+#[repr(C)]
+pub struct VariantCase {
+    key: Bytes,
+    fields: Bytes,
+}
+
 enum CValue<'a> {
     Scalar(Scalar),
     Record(Vec<(&'a str, Scalar)>),
@@ -99,6 +105,7 @@ enum Bindings {
     Operations(*const Binding),
     Scalars(*const u8),
     CRecords(*const CType),
+    Variants(*const VariantCase),
 }
 
 #[repr(C)]
@@ -560,6 +567,7 @@ unsafe fn run(
     const LIST_OBJECT: i32 = 15;
     let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
     let list_export = matches!(operation, LIST_IR | LIST_OBJECT);
+    let variant_export = matches!(&bindings, Some((Bindings::Variants(_), _)));
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
     let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export || list_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
@@ -621,6 +629,17 @@ unsafe fn run(
     {
         return Err(invalid(
             "byte-list exports take no scalar arguments, imports, objects or bindings",
+        ));
+    }
+    if variant_export
+        && (arity != 0
+            || import_u32.len != 0
+            || object_count != 0
+            || !matches!(operation, 1 | 2)
+            || !matches!(target, 0 | 1 | 6))
+    {
+        return Err(invalid(
+            "variant exports need IR or object, a C ABI target, and no arguments, imports or objects",
         ));
     }
     if !matches!(operation, 3 | 4) && !executable && object_count != 0 {
@@ -685,6 +704,7 @@ unsafe fn run(
     };
     let mut record = None;
     let mut c_signature = None;
+    let mut variant_cases = None;
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     let mut saved_exports = Vec::new();
     let mut binding = sigmal::Export::new("", arity);
@@ -759,6 +779,37 @@ unsafe fn run(
                     return Err(invalid("expected one C ABI type per argument and a result"));
                 }
                 c_signature = Some(unsafe { c_types(ptr, n)? });
+                None
+            }
+            Some((Bindings::Variants(ptr), n)) => {
+                binding.validate().map_err(diag)?;
+                if n > 64 {
+                    return Err(invalid("variant export has more than 64 constructors"));
+                }
+                let mut cases = Vec::new();
+                for case in unsafe { table(ptr, n)? } {
+                    let key = unsafe { text(case.key)? };
+                    if cases
+                        .iter()
+                        .any(|(prior, _): &(&str, Vec<VariantField>)| *prior == key)
+                    {
+                        return Err(invalid("duplicate variant constructor key"));
+                    }
+                    let tags = unsafe { read(case.fields) }.map_err(invalid)?;
+                    if tags.len() > 64 {
+                        return Err(invalid("variant constructor has more than 64 fields"));
+                    }
+                    let mut fields = Vec::new();
+                    for &tag in tags {
+                        fields.push(match tag {
+                            13 => VariantField::Child,
+                            11 => return Err(invalid("Unit is not a variant field")),
+                            _ => VariantField::Scalar(scalar(tag)?),
+                        });
+                    }
+                    cases.push((key, fields));
+                }
+                variant_cases = Some(cases);
                 None
             }
             Some((Bindings::Words(ptr), n)) => {
@@ -942,6 +993,25 @@ unsafe fn run(
             .map(String::into_bytes)
             .map(Artifact::from)
             .map_err(diag);
+    }
+    if let Some(cases) = variant_cases {
+        let cases: Vec<_> = cases
+            .iter()
+            .map(|(key, fields)| (*key, fields.as_slice()))
+            .collect();
+        return match operation {
+            1 => binding
+                .variant_ir(&checked, &cases, target)
+                .map(String::into_bytes)
+                .map(Artifact::from)
+                .map_err(diag),
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            2 => binding
+                .variant_object(&checked, &cases, target)
+                .map(Artifact::from)
+                .map_err(diag),
+            _ => Err(invalid("variant object backend unavailable")),
+        };
     }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if operation == NAT_OBJECT {

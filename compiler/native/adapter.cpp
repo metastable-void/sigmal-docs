@@ -30,6 +30,7 @@
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/Casting.h>
+#include <llvm/Support/CommandLine.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/TargetParser/Triple.h>
 
@@ -96,6 +97,8 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
 #endif
     initialized = true;
   }
+  // DECISION(2026-12-27): Reset LLVM codegen options for each object. Why: Wasm changes the process-global jump-table threshold and otherwise changes a later x86 object. Rejected: client call-order restrictions (they break reproducibility).
+  llvm::cl::ResetAllOptionOccurrences();
 
   llvm::LLVMContext llvmContext;
   llvm::SMDiagnostic parseError;

@@ -139,8 +139,9 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    SIGMAL_CHECK, SIGMAL_PROVE, SIGMAL_PROVE_LIBRARY, SIGMAL_INTERFACE and
    SIGMAL_NAT_BYTES
    ignore export_name, arity and target.
-   SIGMAL_IR uses target only for records containing a byte fold. All
-   other operations use target. The compiler validates the operation,
+   SIGMAL_IR uses target for target-dependent adapters, including record
+   byte folds and variant exports. Other operations use target as specified
+   below. The compiler validates the operation,
    target and export request before checking source. Object and link requests for a
    backend omitted at build time return SIGMAL_REQUEST_FAILED before any
    source or object provider runs. Both targets support SIGMAL_BYTES_IR and
@@ -413,6 +414,44 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
                                           const sigmal_resolver *resolver,
                                           const sigmal_c_type *types, size_t count,
                                           sigmal_delivery delivery);
+
+/* Export a checked U32 fold over one closed, unindexed variant family.
+   Use SIGMAL_IR or SIGMAL_OBJECT with WASM32, X86_64 or WINDOWS_X86_64.
+   Set arity to zero and leave import_u32 and objects empty. Supply 1 to 64
+   constructor cases in tag order, covering every constructor exactly once.
+   A tag word is the zero-based index of its case. Each UTF-8 key names one
+   constructor. Field bytes follow the constructor's declaration order;
+   each is a scalar tag above except UNIT, or VARIANT_CHILD for a direct
+   child of the same family. A constructor has at most 64 fields;
+   an empty fields range denotes a nullary constructor.
+   The checked function must directly match its input and return U32. A
+   structural recursive match may use U32 child answers. Checked units with
+   ownership contracts or proof-package evidence need an explicit grant
+   boundary and are rejected here.
+
+   The generated entry has this C signature, with the target's size_t and
+   calling convention:
+     uint32_t entry(const uint64_t *nodes, size_t word_count,
+                    uint64_t *scratch, size_t scratch_cap, uint32_t *out);
+   Nodes are consecutive words: a tag, then one word per constructor field.
+   A child word is the zero-based ordinal of an earlier node. The last node
+   is the root; earlier nodes may be shared. Narrow scalars occupy the low
+   bits with all high bits zero, including signed two's-complement values.
+   Bool accepts zero or one; floats carry their exact IEEE bits.
+   The caller supplies valid disjoint ranges for nodes, scratch and out.
+   Empty nodes may use a null pointer. Scratch needs one word per node;
+   word_count words always suffice. The entry returns 0 and writes *out on
+   success, 1 for invalid input, or 2 for short scratch. On failure *out is
+   unchanged; scratch may contain answers for earlier nodes. These entry
+   codes are separate from sigmal_status. The compiler allocates no nodes.
+   Keep the case table, keys and field byte ranges readable and unchanged
+   until return. Resolver and delivery follow sigmal_build_into. */
+enum { SIGMAL_VARIANT_CHILD = 13 };
+typedef struct { sigmal_bytes key, fields; } sigmal_variant_case;
+sigmal_status sigmal_build_variants_into(const sigmal_request *request,
+                                        const sigmal_resolver *resolver,
+                                        const sigmal_variant_case *cases, size_t count,
+                                        sigmal_delivery delivery);
 
 /* Bind the exact nonempty operation record of a continuation-based entry.
    Use the entry signature, arity, resolver and delivery rules of

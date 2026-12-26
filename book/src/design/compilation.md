@@ -158,6 +158,8 @@ Reproducible mode is opt-in. For each supported target and artifact, two builds 
 
 The inputs include the logical identities and values of the entry unit and its resolved dependencies, target and feature set, ABI and foreign binding descriptions, trusted reduction rules, build options, and any linked objects or libraries. Pin the compiler, its LLVM backend, and the linker. Changing a toolchain component changes the inputs to the comparison.
 
+Earlier requests in one compiler process are not build inputs. The embedded backend resets LLVM code-generation options for each object because a Wasm emission otherwise changes the jump-table threshold used by a later x86 emission. The C embedding test emits Wasm first, then checks that its x86 object matches a fresh CLI build of the same source and export description.
+
 The resolver may obtain the same units from files, object storage, or database rows. Changing the storage backend or working directory must preserve the output bytes when those logical inputs agree. If the build embeds a timestamp or source location, it must take that value as an explicit input. Debug information can use a declared logical source location. Reading the wall clock or capturing the build directory would make the artifact depend on undeclared input.
 
 This byte comparison includes linker metadata such as the ELF `.comment` section. A host that wants its own version label embedded must supply it as part of the build. The same request must work in a process with environment variables and in a kernel with no process environment. The [hosted backend test](embedded-backend-tests.md#changing-the-host-process-environment) varies the linker's version label and archive destination in the surrounding process.

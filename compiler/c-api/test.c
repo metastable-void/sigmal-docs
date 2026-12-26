@@ -1580,10 +1580,154 @@ static void test_list_export(void) {
 #endif
 }
 
+static void test_variant_export(void) {
+    const uint8_t lit[] = {SIGMAL_U32};
+    const uint8_t sub[] = {SIGMAL_VARIANT_CHILD, SIGMAL_VARIANT_CHILD};
+    const uint8_t pick[] = {SIGMAL_BOOL, SIGMAL_VARIANT_CHILD, SIGMAL_U32, SIGMAL_VARIANT_CHILD};
+    sigmal_variant_case expr_cases[] = {
+        {B("Lit"), {(const uint8_t *)lit, sizeof lit}},
+        {B("Sub"), {(const uint8_t *)sub, sizeof sub}},
+        {B("Pick"), {(const uint8_t *)pick, sizeof pick}},
+    };
+#ifdef TEST_LLVM
+    const uint8_t green[] = {SIGMAL_U8};
+    const uint8_t blue[] = {SIGMAL_U32, SIGMAL_BOOL};
+    const uint8_t float_field[] = {SIGMAL_FLOAT32};
+    sigmal_variant_case score_cases[] = {
+        {B("Red"), {0}},
+        {B("Green"), {(const uint8_t *)green, sizeof green}},
+        {B("Blue"), {(const uint8_t *)blue, sizeof blue}},
+        {B("Float"), {(const uint8_t *)float_field, sizeof float_field}},
+    };
+#endif
+    sigmal_request req = {0};
+    req.source = (sigmal_bytes){variant_expr_source, sizeof variant_expr_source};
+    req.operation = SIGMAL_IR;
+    req.export_name = B("evalExpr");
+    struct observed errors = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery delivery = {&artifact, NULL, report, &errors};
+    const int ir_targets[] = {SIGMAL_WASM32, SIGMAL_X86_64, SIGMAL_WINDOWS_X86_64};
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        req.target = ir_targets[i];
+        assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *ir = sigmal_artifact_view(artifact, &length);
+        assert(length > 50 && !memcmp(ir, "define i32 @evalExpr", strlen("define i32 @evalExpr")));
+        const char *width = req.target == SIGMAL_WASM32 ? "i32 %word_count" : "i64 %word_count";
+        int found_width = 0;
+        for (size_t j = 0; j + strlen(width) <= length; ++j)
+            if (!memcmp(ir + j, width, strlen(width))) found_width = 1;
+        assert(found_width);
+#ifdef TEST_LLVM
+        if (req.target == SIGMAL_X86_64) {
+            FILE *file = fopen("variant-expr-c-api-x86.ll", "wb");
+            assert(file && fwrite(ir, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.source = B("missing");
+    req.target = SIGMAL_X86_64;
+    assert(sigmal_build_variants_into(&req, NULL, NULL, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 65, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].fields = (sigmal_bytes){NULL, 1};
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].fields = (sigmal_bytes){sub, sizeof sub};
+    const uint8_t many_fields[65] = {0};
+    expr_cases[1].fields = (sigmal_bytes){many_fields, sizeof many_fields};
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].fields = (sigmal_bytes){sub, sizeof sub};
+    req.arity = 1;
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    req.arity = 0;
+    req.import_u32 = B("other");
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    req.import_u32 = (sigmal_bytes){0};
+    req.object_count = 1;
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    req.object_count = 0;
+    req.operation = SIGMAL_LINK;
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    req.operation = SIGMAL_IR;
+    const int bad_targets[] = {SIGMAL_X86_64_EXE, SIGMAL_WINDOWS_X86_64_EXE, 99};
+    for (size_t i = 0; i < sizeof bad_targets / sizeof bad_targets[0]; ++i) {
+        req.target = bad_targets[i];
+        assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    }
+    req.target = SIGMAL_X86_64;
+    expr_cases[1].key = B("Lit");
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].key = B("Sub");
+    const uint8_t bad_utf8[] = {255};
+    expr_cases[1].key = (sigmal_bytes){bad_utf8, sizeof bad_utf8};
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].key = B("Sub");
+    const uint8_t bad_fields[] = {SIGMAL_UNIT, SIGMAL_BYTES, 255};
+    for (size_t i = 0; i < sizeof bad_fields; ++i) {
+        expr_cases[1].fields = (sigmal_bytes){bad_fields + i, 1};
+        assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    }
+    expr_cases[1].fields = (sigmal_bytes){sub, sizeof sub};
+    assert(artifact == NULL);
+    req.source = (sigmal_bytes){variant_expr_source, sizeof variant_expr_source};
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 2, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].key = B("Missing");
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].key = B("Sub");
+    const uint8_t wrong[] = {SIGMAL_U32, SIGMAL_VARIANT_CHILD};
+    expr_cases[1].fields = (sigmal_bytes){wrong, sizeof wrong};
+    assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    expr_cases[1].fields = (sigmal_bytes){sub, sizeof sub};
+#ifdef TEST_LLVM
+    struct variant_target { int target; const char *score, *expr; } targets[] = {
+        {SIGMAL_WASM32, "variant-score-c-api-wasm.o", "variant-expr-c-api-wasm.o"},
+        {SIGMAL_X86_64, "variant-score-c-api-x86.o", "variant-expr-c-api-x86.o"},
+#ifdef TEST_COFF
+        {SIGMAL_WINDOWS_X86_64, "variant-score-c-api-coff.o", "variant-expr-c-api-coff.o"},
+#endif
+    };
+    req.operation = SIGMAL_OBJECT;
+    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; ++i) {
+        req.target = targets[i].target;
+        for (int which = 0; which < 2; ++which) {
+            req.source = which ? (sigmal_bytes){variant_expr_source, sizeof variant_expr_source}
+                               : (sigmal_bytes){variant_score_source, sizeof variant_score_source};
+            req.export_name = which ? B("evalExpr") : B("variantScore");
+            const sigmal_variant_case *cases = which ? expr_cases : score_cases;
+            size_t count = which ? 3 : 4;
+            assert(sigmal_build_variants_into(&req, NULL, cases, count, delivery) == SIGMAL_OK);
+            size_t length;
+            const uint8_t *object = sigmal_artifact_view(artifact, &length);
+            assert(length >= 4);
+            if (req.target == SIGMAL_WASM32) assert(!memcmp(object, "\0asm", 4));
+            else if (req.target == SIGMAL_X86_64) assert(!memcmp(object, "\177ELF", 4));
+            else assert(object[0] == 0x64 && object[1] == 0x86);
+            if (which && req.target == SIGMAL_X86_64) {
+                sigmal_artifact *again = NULL;
+                sigmal_delivery second = {&again, NULL, report, &errors};
+                assert(sigmal_build_variants_into(&req, NULL, cases, count, second) == SIGMAL_OK);
+                size_t again_length;
+                const uint8_t *again_bytes = sigmal_artifact_view(again, &again_length);
+                assert(again_length == length && !memcmp(object, again_bytes, length));
+                sigmal_artifact_release(again);
+            }
+            FILE *file = fopen(which ? targets[i].expr : targets[i].score, "wb");
+            assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+            sigmal_artifact_release(artifact);
+            artifact = NULL;
+        }
+    }
+#endif
+}
+
 int main(void) {
     test_nat_bytes();
     test_nat_export();
     test_list_export();
+    test_variant_export();
     test_portable_builtin_id();
     test_portable_local_brands();
     test_c_records(SIGMAL_IR);

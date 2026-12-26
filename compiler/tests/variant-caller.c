@@ -2,10 +2,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-extern uint32_t __attribute__((ms_abi)) variantScore(
+#ifdef TEST_WIN64_ABI
+#define VARIANT_ABI __attribute__((ms_abi))
+#else
+#define VARIANT_ABI
+#endif
+
+extern uint32_t VARIANT_ABI variantScore(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint32_t *out);
-extern uint32_t __attribute__((ms_abi)) evalExpr(
+extern uint32_t VARIANT_ABI evalExpr(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint32_t *out);
 

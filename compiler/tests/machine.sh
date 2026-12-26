@@ -410,6 +410,10 @@ check_word_nat() (
         "$cli" "$target-object" scalarNestedStep 'U32,U32->U64' \
             < book/src/examples/word-nat-scalar-nested-step.sigmal > "$work/$target-word-nat-scalar-nested-step.o"
     done
+    "$cli" x86_64-ir evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
+        < book/src/examples/variant-expr.sigmal > "$work/variant-expr-cli-x86.ll"
+    diff -u "$work/variant-expr-c-api-x86.ll" "$work/variant-expr-cli-x86.ll"
+    cmp "$work/variant-expr-c-api-x86.o" "$work/x86_64-variant-expr.o"
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
         "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-after.o" \
         "$work/x86_64-word-nat-nested.o" "$work/x86_64-word-nat-test.o" \
@@ -497,7 +501,8 @@ check_variant_win64_abi() (
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
             "$work/$name-win64-host.ll" -o "$work/$name-win64-host.o"
     done
-    "$cc" -std=c11 -O2 -Wall -Wextra -Werror compiler/tests/variant-win64-abi.c \
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -DTEST_WIN64_ABI \
+        compiler/tests/variant-caller.c \
         "$work/variant-score-win64-host.o" "$work/variant-expr-win64-host.o" \
         -o "$work/variant-win64-host"
     "$work/variant-win64-host"

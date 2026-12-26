@@ -215,6 +215,23 @@ pub unsafe extern "C" fn sigmal_build_c_records_into(
     unsafe { build_into(request, resolver, table, None, None, delivery) }
 }
 
+/// Build a checked variant fold with caller-owned node and scratch buffers.
+///
+/// # Safety
+/// Follow [`sigmal_build_into`]. Keep the constructor table and every key and
+/// field byte range readable and unchanged until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_variants_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    cases: *const super::VariantCase,
+    count: usize,
+    delivery: Delivery,
+) -> i32 {
+    let table = Some((Bindings::Variants(cases), count));
+    unsafe { build_into(request, resolver, table, None, None, delivery) }
+}
+
 type ReadObject =
     unsafe extern "C" fn(*mut c_void, Bytes, super::resolver::Offer, *mut c_void) -> i32;
 

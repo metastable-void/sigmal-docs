@@ -48,6 +48,8 @@ write_fixture() {
     write_fixture c_abi_bump_source book/src/examples/c-abi-bump.sigmal
     write_fixture checked_byte_c_record_source book/src/examples/checked-byte-c-record.sigmal
     write_fixture c_record_argument_source book/src/examples/c-record-argument.sigmal
+    write_fixture variant_expr_source book/src/examples/variant-expr.sigmal
+    write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
     write_fixture invalid_identity_source "$work/invalid.sigmal"
@@ -127,6 +129,8 @@ check_c() {
     rm -f "$work/record-call-wasm.o"
     rm -f "$work/record-call-exe"
     rm -f "$work/checked-byte.o"
+    rm -f "$work/variant-score-c-api-x86.o" "$work/variant-expr-c-api-x86.o"
+    rm -f "$work/variant-score-c-api-wasm.o" "$work/variant-expr-c-api-wasm.o"
     (
         cd "$work"
         printf '%s\n' 'unrelated host file' > sentinel
@@ -137,6 +141,12 @@ check_c() {
         cmp sentinel sigmal-output
         test ! -e unwanted.tar
         if [ "$expect_llvm" = yes ]; then test -f record.o; fi
+        if [ "$expect_llvm" = yes ]; then
+            test -f variant-score-c-api-x86.o
+            test -f variant-expr-c-api-x86.o
+            test -f variant-score-c-api-wasm.o
+            test -f variant-expr-c-api-wasm.o
+        fi
         if [ -f record.o ]; then
             case $(uname -s):$(uname -m) in
                 Linux:x86_64)
@@ -148,6 +158,11 @@ check_c() {
                         "$repo/book/src/examples/checked-byte-c-record.c" checked-byte.o \
                         -o checked-byte-client
                     ./checked-byte-client
+                    "$cc" -std=c11 -Wall -Wextra -Werror \
+                        "$repo/compiler/tests/variant-caller.c" \
+                        variant-score-c-api-x86.o variant-expr-c-api-x86.o \
+                        -o variant-client
+                    ./variant-client
                     if [ "$expect_llvm" = yes ]; then
                         test -f record-call-exe
                         chmod +x record-call-exe
@@ -177,6 +192,14 @@ check_c() {
                 record-call-caller-wasm.o record-call-wasm.o -o record-call-client.wasm
             test "$(wasm-interp record-call-client.wasm -r check_record_call)" = \
                 'check_record_call() => i32:0'
+
+            "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
+                -std=c11 -O2 -Dmain=check_variant_export \
+                -c "$repo/compiler/tests/variant-caller.c" -o variant-caller-wasm.o
+            "$wasm_ld" --no-entry --export=check_variant_export variant-caller-wasm.o \
+                variant-score-c-api-wasm.o variant-expr-c-api-wasm.o -o variant-client.wasm
+            test "$(wasm-interp variant-client.wasm -r check_variant_export)" = \
+                'check_variant_export() => i32:0'
         fi
     )
 }
