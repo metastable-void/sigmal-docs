@@ -60,11 +60,150 @@ fn widen_after_a_runtime_choice() {
 
 const CHECKSUM: &str = include_str!("../../book/src/examples/checksum.sigmal");
 const INPUTS: &[u8] = include_bytes!("../../book/src/examples/checksum-inputs.sigmal");
+const LIST_FOLD: &str = include_str!("../../book/src/examples/list-byte-fold.sigmal");
 
 fn fixture() -> Compiler {
     let mut c = Compiler::new();
     c.add_unit("checksumInputs", INPUTS).unwrap();
     c
+}
+
+#[test]
+fn a_pure_standard_list_of_bytes_uses_the_checked_forward_fold() {
+    let compiler = Compiler::new();
+    let list = compiler.check(LIST_FOLD.as_bytes()).unwrap();
+    let bytes = compiler
+        .check(
+            br"&{ Bytes; M; U8; U32; foldBytes; wrapAdd; widen; } = .machine;
+            step = \ (acc : U32) (byte : U8) -> U32 =
+                wrapAdd (wrapAdd acc acc) (widen byte);
+            \ (input : Bytes) -> M U32 = foldBytes step 1 input",
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = list.byte_fold_ir("checksum", target).unwrap();
+        assert_eq!(ir, bytes.byte_fold_ir("checksum", target).unwrap());
+        assert_eq!(ir.matches("load i8").count(), 1);
+        assert!(ir.contains("%acc = phi i32 [ 1, %entry ]"));
+    }
+    assert_eq!(
+        Export::new("checksum", 1)
+            .byte_fold_ir(&list, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let wrong_element = compiler
+        .check(
+            br"&{ List; } = .std.core; &{ I8; U32; } = .machine;
+            \ (input : List I8) -> U32 = 1",
+        )
+        .unwrap();
+    assert_eq!(
+        wrong_element
+            .byte_fold_ir("checksum", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+
+    let unrelated = LIST_FOLD.replace(
+        "list.foldLeft U8 U32 step 1 input",
+        "list.foldLeft U8 U32 step 1 (List.Nil U8)",
+    );
+    assert_eq!(
+        compiler
+            .check(unrelated.as_bytes())
+            .unwrap()
+            .byte_fold_ir("checksum", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let other_subject = r"&{ List; list; } = .std.core;
+        &{ U8; U32; wrapAdd; widen; } = .machine;
+        step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+        rest = \ (xs : List U8) -> List U8 = ^ xs {
+            Nil => List.Nil U8;
+            Cons x tail => tail;
+        };
+        \ (input : List U8) -> U32 = list.foldLeft U8 U32 step 1 (rest input)";
+    assert_eq!(
+        compiler
+            .check(other_subject.as_bytes())
+            .unwrap()
+            .byte_fold_ir("checksum", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let changed_nil = r"&{ List; } = .std.core;
+        &{ U8; U32; wrapAdd; widen; } = .machine;
+        step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+        from = \ (xs : List U8) -> U32 -> U32 = ^ xs {
+            Nil => \ (acc : U32) -> U32 = wrapAdd acc 1;
+            Cons x tail => \ (acc : U32) -> U32 = from tail (step acc x);
+        };
+        \ (xs : List U8) -> U32 = from xs 1";
+    assert_eq!(
+        compiler
+            .check(changed_nil.as_bytes())
+            .unwrap()
+            .byte_fold_ir("checksum", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    for source in [
+        r"&{ List; } = .std.core;
+          &{ U8; U32; wrapAdd; widen; } = .machine;
+          right = \ (xs : List U8) -> U32 = ^ xs {
+              Nil => 1;
+              Cons x tail => wrapAdd (widen x) (right tail);
+          };
+          \ (input : List U8) -> U32 = right input",
+        r"&{ U8; U32; wrapAdd; widen; } = .machine;
+          Copy = \ (A : $ { 0 }) -> $ { 0 } = #@{} {
+              Nil;
+              Cons(x : A)(tail : Copy A);
+          };
+          step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+          from = \ (xs : Copy U8) -> U32 -> U32 = ^ xs {
+              Nil => \ (acc : U32) -> U32 = acc;
+              Cons x tail => \ (acc : U32) -> U32 = from tail (step acc x);
+          };
+          \ (input : Copy U8) -> U32 = from input 1",
+        r"&{ List; } = .std.core;
+          &{ U8; U32; eqWord; wrapAdd; widen; } = .machine;
+          step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+          from = \ (xs : List U8) -> U32 -> U32 = ^ xs {
+              Nil => \ (acc : U32) -> U32 = acc;
+              Cons x tail => \ (acc : U32) -> U32 = ^ eqWord (widen x) 0 {
+                  True => acc;
+                  False => from tail (step acc x);
+              };
+          };
+          \ (input : List U8) -> U32 = from input 1",
+        r"&{ List; } = .std.core;
+          &{ U8; U32; wrapAdd; widen; } = .machine;
+          step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+          from = \ (xs : List U8) -> U32 -> U32 = ^ xs {
+              Nil => \ (acc : U32) -> U32 = acc;
+              Cons x tail => \ (acc : U32) -> U32 =
+                  from tail (from tail (step acc x));
+          };
+          \ (input : List U8) -> U32 = from input 1",
+    ] {
+        let checked = compiler.check(source.as_bytes()).unwrap();
+        assert_eq!(
+            checked
+                .byte_fold_ir("checksum", Target::X86_64)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported,
+            "{source}"
+        );
+    }
 }
 
 #[test]

@@ -895,6 +895,66 @@ fn mark_exports(ir: &mut String, callbacks: &[&str], folds: &[&str]) {
     }
 }
 
+fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id, Id)> {
+    let unsupported =
+        || Diagnostic::unsupported("pure List U8 export needs a left fold over its input");
+    let Node::App(fold, seed) = *k.get(value) else {
+        return Err(unsupported());
+    };
+    let Node::Cases { subject, elim } = k.get(fold).clone() else {
+        return Err(unsupported());
+    };
+    if subject != input || !elim.recursive || !k.equal(elim.family, list, 0)? {
+        return Err(unsupported());
+    }
+    let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
+        return Err(unsupported());
+    };
+    if !matches!(
+        k.get(motive),
+        Node::Pi {
+            domain: U32,
+            result: U32,
+            ..
+        }
+    ) || k.mentions(seed, input)?
+    {
+        return Err(unsupported());
+    }
+    let (head, _) = k.spine(elim.family)?;
+    let family = k.family(head)?;
+    let nil = elim.arms[family.index(&"Nil".into())?];
+    let cons = elim.arms[family.index(&"Cons".into())?];
+    let acc = k.put(Node::Var)?;
+    let nil_result = k.apply(nil, acc, 0)?;
+    if !k.equal(nil_result, acc, 0)? {
+        return Err(unsupported());
+    }
+    let byte = k.put(Node::Var)?;
+    let tail = k.put(Node::Var)?;
+    let ih = k.put(Node::Var)?;
+    let body = k.specialize(cons, &[byte, tail, ih, acc], 0)?;
+    let Node::App(previous, next) = *k.get(body) else {
+        return Err(unsupported());
+    };
+    if previous != ih
+        || k.mentions(next, tail)?
+        || k.mentions(next, ih)?
+        || k.mentions(next, input)?
+    {
+        return Err(unsupported());
+    }
+    let step = k.put(Node::Lam {
+        var: byte,
+        body: next,
+    })?;
+    let step = k.put(Node::Lam {
+        var: acc,
+        body: step,
+    })?;
+    Ok((step, seed))
+}
+
 fn fold_function(
     k: &mut Kernel,
     item: Item,
@@ -903,15 +963,36 @@ fn fold_function(
     target: Target,
 ) -> Result<String> {
     let Node::Pi {
-        domain: BYTES,
+        domain,
         var,
         result,
     } = *k.get(item.ty)
     else {
         return Err(Diagnostic::unsupported(
-            "the first byte fold parameter must be Bytes",
+            "the first byte fold parameter must be Bytes or List U8",
         ));
     };
+    let list_input = if domain == BYTES {
+        None
+    } else {
+        let Some(list) = k.sequences.as_ref().map(|profile| profile.list.value) else {
+            return Err(Diagnostic::unsupported(
+                "the first byte fold parameter must be Bytes or List U8",
+            ));
+        };
+        let bytes = k.apply(list, U8, 0)?;
+        if !k.equal(domain, bytes, 0)? {
+            return Err(Diagnostic::unsupported(
+                "the first byte fold parameter must be Bytes or List U8",
+            ));
+        }
+        Some(bytes)
+    };
+    if list_input.is_some() && arity != 0 {
+        return Err(Diagnostic::unsupported(
+            "a pure List U8 byte fold does not take word arguments",
+        ));
+    }
     let input = k.put(Node::Var)?;
     let applied = Item {
         ty: k.replace(result, var, input, 0)?,
@@ -920,7 +1001,15 @@ fn fold_function(
     let parameters = core::iter::repeat_n(Scalar::U32, arity);
     let (names, words) = scalar_inputs(k, parameters.clone())?;
     let Item { ty, value: action } = apply_scalars(k, applied, words.into_iter().zip(parameters))?;
-    if !matches!(k.get(ty), Node::App(MEMORY, U32)) {
+    let list_fold = if let Some(list) = list_input {
+        if !k.equal(ty, U32, 0)? {
+            return Err(Diagnostic::unsupported("pure List U8 fold must return U32"));
+        }
+        Some(list_byte_fold(k, action, input, list)?)
+    } else {
+        None
+    };
+    if list_fold.is_none() && !matches!(k.get(ty), Node::App(MEMORY, U32)) {
         return Err(Diagnostic::unsupported(
             "expected M U32 after the slice and requested words",
         ));
@@ -932,13 +1021,18 @@ fn fold_function(
     }
     let mut ir = format!("define i32 @{name}(ptr %data, {size} %len{params}) {{\n");
     let mut body = Body::new(&mut ir, names, target);
-    body.emit(
-        k,
-        action,
-        Exit::Slice { input, target },
-        &BTreeMap::new(),
-        false,
-    )?;
+    if let Some((step, seed)) = list_fold {
+        let result = body.fold(k, step, seed, ByteRange::Slice(target))?;
+        writeln!(body.ir, "  ret i32 {result}").unwrap();
+    } else {
+        body.emit(
+            k,
+            action,
+            Exit::Slice { input, target },
+            &BTreeMap::new(),
+            false,
+        )?;
+    }
     body.finish();
     ir.push_str("}\n");
     Ok(ir)

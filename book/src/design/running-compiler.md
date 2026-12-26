@@ -4974,6 +4974,18 @@ Use the same compiler build to emit and relink Wasm byte folds. Older linkers ca
 
 Run `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` to execute both outputs. The [callers](compilation.md#running-the-checksum-from-sigmal-source) check an empty range, a subslice, overflow and a second step that detects reversed input.
 
+### Folding a pure list of caller bytes
+
+The `bytes` export mode also accepts a pure `List U8 -> U32` function when the result is one left fold over the whole input. The [example](../examples/list-byte-fold.sigmal) uses the standard nominal `List` and its checked `foldLeft` definition.
+
+```sigmal
+{{#include ../examples/list-byte-fold.sigmal}}
+```
+
+The exporter checks the recursor after elaboration. Its `Nil` arm must return the accumulator. Its `Cons` arm must directly call the recursive hypothesis with a next accumulator computed from the current accumulator and byte, without using the tail or the whole input in that computation. Branches belong inside that next accumulator. A right fold, a copied list family, or work after the fold does not fit this export. The emitted loop reads bytes from first to last. With seed `1` and `acc := 2 × acc + byte`, bytes `17, 42, 255` return `415`, while an empty list returns `1`.
+
+The machine signature is the same as for the borrowed `Bytes` fold above. The adapter interprets the range as a logical `List U8` for this call under the [read and lifetime contract](ffi.md#exporting-a-pure-byte-list). It allocates no list nodes. `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` runs the pure list fixture on native code and Wasm, including an input at the end of Wasm memory.
+
 ## Updating a CRC-32 across buffers
 
 Suppose a driver receives `1234` in one buffer and `56789` in the next. It can release each buffer after reading it. The only state it needs to keep is the 32-bit checksum. Start with zero and pass each result to the next call. An empty buffer leaves the checksum unchanged.

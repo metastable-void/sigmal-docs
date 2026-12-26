@@ -317,6 +317,12 @@ For either export the caller keeps the bytes readable and unmodified until retur
 
 A Rust adapter for this native signature can return the seed as soon as `len` is zero, including when `data` is null. It can also pass an ordinary empty Rust slice to a shared implementation. Creating a Rust slice with `from_raw_parts` requires a non-null aligned pointer even at length zero. For a nonempty input, an adapter that uses that operation must meet its allocation and size preconditions as well as the C binding’s read grant. [Rust slice construction](https://doc.rust-lang.org/std/slice/fn.from_raw_parts.html)
 
+### Exporting a pure byte list
+
+An export can use the same pointer-and-length ABI for a parameter of the standard nominal type `List U8`. For this binding, the logical list contains the caller's bytes in increasing address order. The caller keeps that region initialized, readable, and unchanged until the call returns. The callee retains no access to it. Length zero supplies `List.Nil U8` without reading memory and permits a null native pointer. The Wasm range and grant rules above apply to the same bytes.
+
+The [pure fold example](../examples/list-byte-fold.sigmal) returns `U32` without an effect handler. Its adapter walks the borrowed region while evaluating the checked list fold, so it need not allocate list nodes. This representation belongs to the selected export; ordinary `List U8` values keep their inductive meaning. The first compiler accepts a whole-input left fold with one scalar accumulator. [Compiler support and limits](running-compiler.md#folding-a-pure-list-of-caller-bytes)
+
 ## Foreign record layout
 
 A foreign interface that exposes a record directly must select a layout for the target. The layout maps each exposed field by its Sigmal key to a foreign representation and position within the object. The target layout determines the record’s size, alignment, and padding. For a scalar member it gives the byte offset and the placement alignment selected by the C declaration. A bit-field also needs its bit range and the byte order of the group containing it. The interface can name an ABI type that determines these facts, such as a C struct on a specified target. For a by-value parameter or result, the calling convention must also support passing that aggregate. For a borrowed record, the interface still specifies access and lifetime. [Member placement](ffi-layout.md#packing-or-aligning-one-member)

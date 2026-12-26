@@ -797,8 +797,8 @@ impl<'a> Export<'a> {
         backend::object(&self.nat_ir(unit, target)?, target).map_err(backend_error)
     }
 
-    /// Export Bytes followed by exactly `arity` words. The result must describe
-    /// one fold on the supplied slice with a U32 accumulator on every path.
+    /// Export Bytes followed by exactly `arity` words, or a pure List U8 with no words.
+    /// The result must describe one U32 left fold over the whole input.
     pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_byte_fold()?;
         emit::byte_fold_ir(unit, self.name, self.arity, target)
@@ -1507,7 +1507,7 @@ impl Checked {
         }
     }
 
-    /// Lower a Bytes -> M U32 fold to a pointer and target-sized byte count.
+    /// Lower a Bytes -> M U32 or pure List U8 -> U32 fold to a pointer and byte count.
     pub fn byte_fold_ir(&self, export: &str, target: Target) -> Result<String> {
         Export::new(export, 0).byte_fold_ir(self, target)
     }

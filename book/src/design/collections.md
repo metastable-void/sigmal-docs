@@ -135,6 +135,8 @@ A caller can traverse any of these sequences by supplying a dictionary with a `f
 
 For a pure list of bytes, `ops = &{ foldLeft = .std.core.list.foldLeft U8 B; };` supplies that operation when `M B` reduces to `B`. The [Sigmal proof](../examples/list-proof.sigmal) checks that folding the list gives the same result as folding its vector for every step and seed. Each induction step uses the seed after processing the current head.
 
+The reference compiler can [export one pure `List U8` left fold](running-compiler.md#folding-a-pure-list-of-caller-bytes) over caller-owned bytes. The export contract fixes how the borrowed range supplies the logical list during that call.
+
 The caller writes `ops.foldLeft step seed xs`. A pure list or length-indexed vector dictionary folds over the constructors with the identity result constructor, so `M B` reduces to `B`. For the [vector implementation](core/type-system.md#a-recursive-call-with-a-changing-accumulator), the dictionary applies the function computed from the vector to the caller's seed. For a slice of live memory, it produces a computation of type `M B` that reads elements in increasing index order when executed. A buffer can use that dictionary by lending a slice. The byte example passes each byte by value. A borrowed traversal of noncopyable elements must respect their ownership and supply borrowed access to the step. [Explicit dictionaries](typeclasses.md) · [Effect interpretation](effects.md#interpretation)
 
 

@@ -25,6 +25,7 @@ rustc --edition=2021 -Dwarnings --test "$examples/binding-description.rs" -o che
 rustc --edition=2021 -Dwarnings "$examples/binding-description.rs" -o binding-description
 cp "$examples/checksum.sigmal" sum.sigmal
 sed 's/wrapAdd acc (widen byte)/wrapAdd (wrapAdd acc acc) (widen byte)/; s/step 0 input/step 1 input/' sum.sigmal > twice.sigmal
+cp "$examples/list-byte-fold.sigmal" list.sigmal
 if cmp -s sum.sigmal twice.sigmal; then exit 1; fi
 
 if [ -z "$cli" ]; then
@@ -180,6 +181,13 @@ build() (
 (assert_return (invoke $caller "call" (i32.const 32768) (i32.const 32768)) (i32.const 442))
 WAST
         fi
+        if [ "$unit" = list ]; then
+            cat <<'WAST'
+(module (import "subject" "memory" (memory 1 1))
+  (data (i32.const 65535) "\80"))
+(assert_return (invoke $caller "call" (i32.const 65535) (i32.const 1)) (i32.const 130))
+WAST
+        fi
     } > call.wast
     wast2json call.wast -o call.json
     cmp subject.wasm call.0.wasm
@@ -192,4 +200,7 @@ done
 cmp first/libsubject.so second/libsubject.so
 cmp first/subject.wasm second/subject.wasm
 build changed twice "$work/twice.c" "$work/twice.wast"
+if [ -n "$cli" ]; then
+    build list list "$work/twice.c" "$work/twice.wast"
+fi
 printf '%s\n' 'Source, both linked targets, and the order and overflow controls passed.'
