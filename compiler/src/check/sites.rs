@@ -467,6 +467,22 @@ mod tests {
     use super::*;
     use crate::syntax::Origin;
     use alloc::rc::Rc;
+    extern crate std;
+
+    #[test]
+    fn long_definition_chain_drops_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                for (binding, count) in [("x=0;", 8_191), ("x= @{};", 5_400)] {
+                    let source = alloc::format!("{}0", binding.repeat(count));
+                    crate::parser::parse(&source).unwrap();
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn parser_limits_stored_site_paths_before_checking() {

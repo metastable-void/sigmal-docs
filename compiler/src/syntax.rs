@@ -35,6 +35,19 @@ pub(crate) struct PriorName {
     pub previous: Option<Rc<PriorName>>,
 }
 
+// DECISION(2026-12-26): Drop prior-name chains iteratively. Why: a source within the token limit can exhaust a small stack when recursive Rc drops follow thousands of bindings.
+impl Drop for PriorName {
+    fn drop(&mut self) {
+        let mut previous = self.previous.take();
+        while let Some(node) = previous {
+            match Rc::try_unwrap(node) {
+                Ok(mut name) => previous = name.previous.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Identity {
     Local(Site),
