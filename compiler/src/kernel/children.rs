@@ -159,50 +159,59 @@ impl Kernel {
             && matches!(self.lambda(elim.arms[NAT_SUCCESSOR]), Some((var, body)) if var == body)
     }
 
-    // DECISION(2026-12-26): Recognize only a zero-seeded Nat fold whose step adds the other input once. Why: its checked induction equation is exactly the product of the two runtime inputs. Rejected: iterating the numeric value at runtime (arbitrary-width inputs could require infeasible work).
-    pub(crate) fn product_fold(&self, value: Id, a: Id, b: Id) -> bool {
+    // DECISION(2026-12-26): Extract a checked product only when its addend is independent of both step binders. Why: an addend using the predecessor can make a triangular number instead of a product.
+    pub(crate) fn product_parts(&self, value: Id) -> Option<(Id, Id)> {
         let Node::Cases { subject, elim } = self.get(value) else {
-            return false;
+            return None;
         };
-        if *subject != b || elim.family != NAT || !elim.recursive {
-            return false;
+        if elim.family != NAT || !elim.recursive {
+            return None;
         }
         if elim.arms.get(NAT_ZERO) != Some(&ZERO) {
-            return false;
+            return None;
         }
-        let Some((_, step)) = elim
+        let (predecessor, step) = elim
             .arms
             .get(NAT_SUCCESSOR)
-            .and_then(|&arm| self.lambda(arm))
-        else {
-            return false;
+            .and_then(|&arm| self.lambda(arm))?;
+        let (answer, body) = self.lambda(step)?;
+        let Some((fold_subject, seed, 1)) = self.fixed_fold(body) else {
+            return None;
         };
-        let Some((answer, body)) = self.lambda(step) else {
-            return false;
+        let addend = if fold_subject == answer {
+            seed
+        } else if seed == answer {
+            fold_subject
+        } else {
+            return None;
         };
-        matches!(self.fixed_fold(body),
-            Some((subject, seed, 1)) if
-                (subject == answer && seed == a) || (subject == a && seed == answer))
+        (self.unaffected(addend, predecessor) && self.unaffected(addend, answer))
+            .then_some((addend, *subject))
     }
 
-    // DECISION(2026-12-26): Recognize the checked Nat subtraction equation only. Why: a byte loop may replace recursion over a runtime value only when the recursive answer is decremented exactly once per step.
-    pub(crate) fn subtraction_fold(&self, value: Id, a: Id, b: Id) -> bool {
+    pub(crate) fn product_fold(&self, value: Id, a: Id, b: Id) -> bool {
+        self.product_parts(value) == Some((a, b))
+    }
+
+    // DECISION(2026-12-26): Extract only the checked saturating subtraction equation. Why: its byte loop must preserve zero and decrement the recursive answer exactly once per step.
+    pub(crate) fn subtraction_parts(&self, value: Id) -> Option<(Id, Id)> {
         let Node::Cases { subject, elim } = self.get(value) else {
-            return false;
+            return None;
         };
-        if *subject != b || elim.family != NAT || !elim.recursive || elim.arms.len() != 2 {
-            return false;
+        if elim.family != NAT || !elim.recursive || elim.arms.len() != 2 {
+            return None;
         }
-        if elim.arms[NAT_ZERO] != a {
-            return false;
-        }
-        let Some((_, step)) = self.lambda(elim.arms[NAT_SUCCESSOR]) else {
-            return false;
-        };
-        let Some((answer, body)) = self.lambda(step) else {
-            return false;
-        };
-        self.plain_predecessor(body, answer)
+        let (predecessor, step) = self.lambda(elim.arms[NAT_SUCCESSOR])?;
+        let (answer, body) = self.lambda(step)?;
+        let initial = elim.arms[NAT_ZERO];
+        (self.plain_predecessor(body, answer)
+            && self.unaffected(initial, predecessor)
+            && self.unaffected(initial, answer))
+        .then_some((initial, *subject))
+    }
+
+    pub(crate) fn subtraction_fold(&self, value: Id, a: Id, b: Id) -> bool {
+        self.subtraction_parts(value) == Some((a, b))
     }
 
     // mask (S k) = S (twice (mask k)). The inner fold must double

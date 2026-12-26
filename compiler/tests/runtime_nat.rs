@@ -289,6 +289,7 @@ fn buffered_nat_export_lowers_checked_product_only() {
         source.replace("Zero => 0;", "Zero => 1;"),
         source.replace("add a (mul a k)", "add a (add a (mul a k))"),
         source.replace("add a (mul a k)", "add b (mul a k)"),
+        source.replace("add a (mul a k)", "add k (mul a k)"),
         source.replace("S (add a k)", "S (S (add a k))"),
     ] {
         let unit = Compiler::new().check(modified.as_bytes()).unwrap();
@@ -319,15 +320,14 @@ fn buffered_nat_export_lowers_checked_subtraction_only() {
         #[cfg(feature = "llvm")]
         assert!(!export.nat_object(&unit, target).unwrap().is_empty());
     }
-    for modified in [
-        include_str!("../../book/src/examples/runtime-nat-sub.sigmal")
-            .replace("Zero => a;", "Zero => 0;"),
-        include_str!("../../book/src/examples/runtime-nat-sub.sigmal")
-            .replace("S k => pred (sub a k);", "S k => pred (pred (sub a k));"),
-    ] {
-        let unit = Compiler::new().check(modified.as_bytes()).unwrap();
-        assert!(export.nat_ir(&unit, Target::X86_64).is_err());
-    }
+    let zero_seed = include_str!("../../book/src/examples/runtime-nat-sub.sigmal")
+        .replace("Zero => a;", "Zero => 0;");
+    let unit = Compiler::new().check(zero_seed.as_bytes()).unwrap();
+    assert!(export.nat_ir(&unit, Target::X86_64).is_ok());
+    let double_step = include_str!("../../book/src/examples/runtime-nat-sub.sigmal")
+        .replace("S k => pred (sub a k);", "S k => pred (pred (sub a k));");
+    let unit = Compiler::new().check(double_step.as_bytes()).unwrap();
+    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
 }
 
 #[test]
@@ -643,12 +643,28 @@ fn buffered_nat_export_combines_one_checked_result_with_inputs() {
             assert!(!export.nat_object(&unit, target).unwrap().is_empty());
         }
     }
-    let source = include_str!("../../book/src/examples/runtime-nat-sub-affine.sigmal")
-        .replace("add (sub a b) b", "add (sub a b) (sub b a)");
-    let unit = Compiler::new().check(source.as_bytes()).unwrap();
-    assert!(
-        Export::new("twoResults", 2)
-            .nat_ir(&unit, Target::X86_64)
-            .is_err()
-    );
+}
+
+#[test]
+fn buffered_nat_export_plans_nested_checked_operations() {
+    for source in [
+        include_bytes!("../../book/src/examples/runtime-nat-abs-difference.sigmal").as_slice(),
+        include_bytes!("../../book/src/examples/runtime-nat-nested-product.sigmal").as_slice(),
+        include_bytes!("../../book/src/examples/runtime-nat-products-sub.sigmal").as_slice(),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let export = Export::new("plannedNat", 2);
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(
+                ir.lines()
+                    .filter(|line| line.starts_with("define internal i"))
+                    .count()
+                    >= 2
+            );
+            assert!(ir.contains("%slot"));
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
+    }
 }

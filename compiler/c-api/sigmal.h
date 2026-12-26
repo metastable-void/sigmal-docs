@@ -63,7 +63,9 @@ enum { SIGMAL_NAT_BYTES = 11 };
    predecessor, or a checked square. The two-argument form also accepts a
    checked product of its two parameters or saturating subtraction. An affine
    expression may combine one checked product, square, or subtraction with
-   uses of the original inputs. Fixed successors may follow these results.
+   uses of the original inputs. A checked operation plan also combines several
+   products, saturating subtractions, and fixed-stride folds, using separate
+   regions of caller-owned scratch. Fixed successors may follow these results.
    A field-independent uniform match can surround these results. Set arity to 1
    or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
@@ -82,7 +84,8 @@ enum { SIGMAL_NAT_BYTES = 11 };
    Entry return codes 0 success, 1 noncanonical input, 2 scratch exhausted,
    3 output too small are separate from sigmal_status. On 1 and 2 the entry
    leaves output and *output_len unchanged; on 3 it writes only the required
-   length to *output_len. See the buffered Nat section of the book for grants. */
+   length to *output_len. See the buffered Nat section of the book for the
+   complete buffer contract. */
 enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,

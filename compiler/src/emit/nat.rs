@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Checked affine, constant, predecessor, and product Nat expressions over caller-supplied bytes.
+//! Checked Nat arithmetic over caller-supplied byte buffers.
 use super::*;
+mod plan;
 
 // DECISION(2026-12-26): Identify one checked arithmetic producer by its operation and arguments. Why: equivalent folds can have different arena IDs but the same value.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -255,8 +256,11 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
             None,
         )
     } else {
+        if let Some(plan) = plan::build(&mut k, value, &[input])? {
+            return plan.ir(name, 1, target);
+        }
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, a checked square with affine input terms, or checked predecessor with fixed successors over its input",
+            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, saturating subtraction, or predecessor",
         ));
     };
     let size = count_type(target);
@@ -466,8 +470,11 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
             nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
         }
     } else {
+        if let Some(plan) = plan::build(&mut k, value, &[a, b])? {
+            return plan.ir(name, arity, target);
+        }
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, an affine composition of fixed successor folds, or one checked product of the two inputs or subtraction combined with affine input terms",
+            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, or saturating subtraction",
         ));
     };
     // shortcut: this stage needs %complete, %exhausted and canonical scratch[0..%index]; generalize when another producer is added.

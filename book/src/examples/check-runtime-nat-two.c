@@ -30,6 +30,12 @@ extern uint32_t runtimeSubAffine(const uint8_t *, size_t, const uint8_t *, size_
                                  uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeSubSwapAffine(const uint8_t *, size_t, const uint8_t *, size_t,
                                      uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeAbsDifference(const uint8_t *, size_t, const uint8_t *, size_t,
+                                     uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeNestedProduct(const uint8_t *, size_t, const uint8_t *, size_t,
+                                     uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeProductsSub(const uint8_t *, size_t, const uint8_t *, size_t,
+                                   uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeSubSwapPlus1(const uint8_t *, size_t, const uint8_t *, size_t,
                                     uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstantTwo(const uint8_t *, size_t, const uint8_t *, size_t,
@@ -49,7 +55,7 @@ static size_t encode(uint64_t n, uint8_t *out) {
 static int check(entry f, const uint8_t *a, size_t a_len,
                  const uint8_t *b, size_t b_len,
                  const uint8_t *expected, size_t expected_len) {
-    uint8_t out[604], scratch[604];
+    uint8_t out[604], scratch[1904];
     size_t length = 999;
     for (size_t i = 0; i < sizeof out; ++i) out[i] = 0xa5;
     CHECK(f(a, a_len, b, b_len, out, sizeof out, &length,
@@ -83,6 +89,13 @@ int check_runtime_nat_two(void) {
                         expected, encode(a > b ? a : b, expected)) == 0);
             CHECK(check(runtimeSubSwapAffine, a_bytes, alen, b_bytes, blen,
                         expected, encode(a > b ? a : b, expected)) == 0);
+            CHECK(check(runtimeAbsDifference, a_bytes, alen, b_bytes, blen,
+                        expected, encode(a > b ? a - b : b - a, expected)) == 0);
+            CHECK(check(runtimeNestedProduct, a_bytes, alen, b_bytes, blen,
+                        expected, encode((uint64_t)(a + b) * b, expected)) == 0);
+            CHECK(check(runtimeProductsSub, a_bytes, alen, b_bytes, blen,
+                        expected, encode(a > b ? (uint64_t)a * a - (uint64_t)b * b : 0,
+                                         expected)) == 0);
         }
     }
     uint32_t samples[] = {0, 1, 255, 256, 65535, 65536, 0xffffffffu};
@@ -184,8 +197,20 @@ int check_runtime_nat_two(void) {
     expected[300] = 3;
     CHECK(check(runtimeProductAffine, wide, sizeof wide, NULL, 0,
                 expected, 301) == 0);
+    expected[0] = 254;
+    for (size_t i = 1; i < 300; ++i) expected[i] = 255;
+    CHECK(check(runtimeAbsDifference, wide, sizeof wide, &one, 1,
+                expected, 300) == 0);
+    for (size_t i = 0; i < 300; ++i) expected[i] = 0;
+    expected[300] = 1;
+    CHECK(check(runtimeNestedProduct, wide, sizeof wide, &one, 1,
+                expected, 301) == 0);
+    expected[300] = 254;
+    for (size_t i = 301; i < 600; ++i) expected[i] = 255;
+    CHECK(check(runtimeProductsSub, wide, sizeof wide, &one, 1,
+                expected, 600) == 0);
 
-    uint8_t out[604], scratch[604], invalid[2] = {1, 0};
+    uint8_t out[604], scratch[1904], invalid[2] = {1, 0};
     size_t length = 777;
     out[0] = 0xa5;
     CHECK(runtimeLeft(&one, 1, invalid, 2, out, 1, &length,
@@ -360,6 +385,37 @@ int check_runtime_nat_two(void) {
     CHECK(runtimeSubPlus1(wide, 1, overlap + 1, 1, overlap + 1, 2,
                           &length, scratch, sizeof scratch) == 0);
     CHECK(length == 1 && overlap[1] == 255);
+    length = 777; out[0] = 0xa5;
+    CHECK(runtimeAbsDifference(invalid, 2, &one, 1, out, 1,
+                               &length, scratch, sizeof scratch) == 1);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeAbsDifference(&five, 1, &three, 1, out, 1,
+                               &length, scratch, 1) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeAbsDifference(&five, 1, &three, 1, out, 0,
+                               &length, scratch, 2) == 3);
+    CHECK(length == 1 && out[0] == 0xa5);
+    length = 777;
+    CHECK(runtimeNestedProduct(wide, 1, &one, 1, out, 2,
+                               &length, scratch, 4) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeNestedProduct(wide, 1, &one, 1, out, 1,
+                               &length, scratch, 5) == 3);
+    CHECK(length == 2 && out[0] == 0xa5);
+    CHECK(runtimeNestedProduct(wide, 1, &one, 1, out, 2,
+                               &length, scratch, 5) == 0);
+    CHECK(length == 2 && out[0] == 0 && out[1] == 1);
+    length = 777; out[0] = 0xa5;
+    CHECK(runtimeProductsSub(&five, 1, &three, 1, out, 1,
+                             &length, scratch, 2) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeProductsSub(&five, 1, &three, 1, out, 1,
+                             &length, scratch, 3) == 0);
+    CHECK(length == 1 && out[0] == 16);
+    overlap[0] = 5; overlap[1] = 3;
+    CHECK(runtimeProductsSub(overlap, 1, overlap + 1, 1, overlap, 1,
+                             &length, scratch, sizeof scratch) == 0);
+    CHECK(length == 1 && overlap[0] == 16);
     return 0;
 }
 
