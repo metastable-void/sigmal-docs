@@ -445,9 +445,10 @@ check_runtime_nat() (
     fi
     wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
     for target in x86_64 wasm32; do
-        for kind in identity plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match; do
+        for kind in identity pred plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match; do
             case $kind in
                 identity) name=runtimeIdentity ;;
+                pred) name=runtimePred ;;
                 plus1) name=runtimePlus1 ;;
                 plus256) name=runtimePlus256 ;;
                 plus257) name=runtimePlus257 ;;
@@ -524,8 +525,9 @@ check_runtime_nat() (
         -o "$work/runtime-nat-two.wasm"
     test "$(wasm-interp "$work/runtime-nat-two.wasm" -r check_runtime_nat_two)" = \
         'check_runtime_nat_two() => i32:0'
-    for kind in plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match; do
+    for kind in pred plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match; do
         case $kind in
+            pred) name=runtimePred ;;
             plus1) name=runtimePlus1 ;;
             double) name=runtimeDouble ;;
             triple5) name=runtimeTriple5 ;;
@@ -565,6 +567,7 @@ check_runtime_nat() (
         "$work/runtime-nat-constant64-optimized.o" \
         "$work/runtime-nat-constant300-optimized.o" \
         "$work/runtime-nat-uniform-match-optimized.o" \
+        "$work/runtime-nat-pred-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
     for kind in add weighted left mul two-constant two-uniform-match; do

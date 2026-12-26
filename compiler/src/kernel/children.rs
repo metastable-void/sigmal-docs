@@ -146,6 +146,19 @@ impl Kernel {
         Some((*subject, seed, stride.try_into().ok()?))
     }
 
+    // DECISION(2026-12-26): Recognize only the checked standard Nat predecessor equation. Why: arbitrary-width byte subtraction must preserve zero and the constructor field exactly.
+    pub(crate) fn plain_predecessor(&self, value: Id, input: Id) -> bool {
+        let Node::Cases { subject, elim } = self.get(value) else {
+            return false;
+        };
+        *subject == input
+            && elim.family == NAT
+            && !elim.recursive
+            && elim.arms.len() == 2
+            && elim.arms[NAT_ZERO] == ZERO
+            && matches!(self.lambda(elim.arms[NAT_SUCCESSOR]), Some((var, body)) if var == body)
+    }
+
     // DECISION(2026-12-26): Recognize only a zero-seeded Nat fold whose step adds the other input once. Why: its checked induction equation is exactly the product of the two runtime inputs. Rejected: iterating the numeric value at runtime (arbitrary-width inputs could require infeasible work).
     pub(crate) fn product_fold(&self, value: Id, a: Id, b: Id) -> bool {
         let Node::Cases { subject, elim } = self.get(value) else {

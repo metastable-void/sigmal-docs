@@ -19,6 +19,8 @@ typedef uint32_t (*nat_entry)(const uint8_t *, size_t, uint8_t *, size_t,
                               size_t *, uint8_t *, size_t);
 extern uint32_t runtimeIdentity(const uint8_t *, size_t, uint8_t *, size_t,
                                 size_t *, uint8_t *, size_t);
+extern uint32_t runtimePred(const uint8_t *, size_t, uint8_t *, size_t,
+                           size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus1(const uint8_t *, size_t, uint8_t *, size_t,
                              size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus256(const uint8_t *, size_t, uint8_t *, size_t,
@@ -78,9 +80,30 @@ static int succeeds(nat_entry entry, const uint8_t *input, size_t input_len,
     return 0;
 }
 
+static int pred_succeeds(const uint8_t *input, size_t input_len,
+                         const uint8_t *expected, size_t expected_len) {
+    uint8_t output[320], scratch[320];
+    size_t length = 999;
+    fill(output, sizeof output, 0xa5);
+    fill(scratch, sizeof scratch, 0x5a);
+    CHECK(runtimePred(input, input_len, output, sizeof output, &length,
+                      scratch, sizeof scratch) == 0);
+    CHECK(length == expected_len);
+    CHECK(equal(output, expected, expected_len));
+    CHECK(output[expected_len] == 0xa5);
+    CHECK(scratch[input_len] == 0x5a);
+    return 0;
+}
+
 int check_runtime_nat(void) {
     uint8_t one[] = {1}, two_fifty_six[] = {0, 1};
     CHECK(succeeds(runtimeIdentity, NULL, 0, NULL, 0) == 0);
+    CHECK(pred_succeeds(NULL, 0, NULL, 0) == 0);
+    CHECK(pred_succeeds(one, 1, NULL, 0) == 0);
+    uint8_t two[] = {2}, ff_pred[] = {255}, two_fifty_seven[] = {1, 1};
+    CHECK(pred_succeeds(two, 1, one, 1) == 0);
+    CHECK(pred_succeeds(two_fifty_six, 2, ff_pred, 1) == 0);
+    CHECK(pred_succeeds(two_fifty_seven, 2, two_fifty_six, 2) == 0);
     CHECK(succeeds(runtimeConstant0, NULL, 0, NULL, 0) == 0);
     uint8_t five[] = {5};
     CHECK(succeeds(runtimeConstant5, NULL, 0, five, 1) == 0);
@@ -175,6 +198,15 @@ int check_runtime_nat(void) {
     CHECK(succeeds(runtimeConstant0, input, sizeof input, NULL, 0) == 0);
     CHECK(succeeds(runtimeConstant5, input, sizeof input, five, 1) == 0);
     CHECK(succeeds(runtimeUniform, input, sizeof input, seven, 1) == 0);
+    uint8_t wide_pred[300];
+    fill(wide_pred, sizeof wide_pred, 0xff);
+    wide_pred[0] = 0xfe;
+    CHECK(pred_succeeds(input, sizeof input, wide_pred, sizeof wide_pred) == 0);
+    uint8_t power[17], power_pred[16];
+    fill(power, sizeof power, 0);
+    power[16] = 1;
+    fill(power_pred, sizeof power_pred, 0xff);
+    CHECK(pred_succeeds(power, sizeof power, power_pred, sizeof power_pred) == 0);
     uint8_t eight_ff[8];
     fill(eight_ff, sizeof eight_ff, 0xff);
     CHECK(succeeds(runtimePlusMax, NULL, 0, eight_ff, sizeof eight_ff) == 0);
@@ -197,7 +229,26 @@ int check_runtime_nat(void) {
                            scratch, 1) == 1);
     CHECK(runtimeUniform(invalid, sizeof invalid, output, 1, &length,
                          scratch, 1) == 1);
+    CHECK(runtimePred(invalid, sizeof invalid, output, 1, &length,
+                      scratch, 1) == 1);
     CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePred(two_fifty_six, 2, output, 1, &length,
+                      scratch, 1) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePred(two_fifty_six, 2, output, 0, &length,
+                      scratch, 2) == 3);
+    CHECK(length == 1 && output[0] == 0xa5);
+    CHECK(runtimePred(two_fifty_six, 2, output, 1, &length,
+                      scratch, 2) == 0);
+    CHECK(length == 1 && output[0] == 255 && output[1] == 0xa5);
+    output[0] = 0xa5;
+    length = 777;
+    CHECK(runtimePred(one, 1, output, 0, &length, scratch, 0) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    uint8_t inplace[] = {0, 1};
+    CHECK(runtimePred(inplace, 2, inplace, 2, &length, scratch, 2) == 0);
+    CHECK(length == 1 && inplace[0] == 255);
+    length = 777;
     CHECK(runtimeConstant5(input, sizeof input, output, 1, &length,
                            scratch, 0) == 2);
     CHECK(length == 777 && output[0] == 0xa5);

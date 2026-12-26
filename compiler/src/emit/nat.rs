@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! Checked affine, constant, and product Nat expressions over caller-supplied bytes.
+//! Checked affine, constant, predecessor, and product Nat expressions over caller-supplied bytes.
 use super::*;
 
 fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
@@ -156,8 +156,11 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     }
     let value = k.apply(unit.result.value, input, 0)?;
     let value = uniform_match(&mut k, value)?;
+    let predecessor = k.plain_predecessor(value, input);
     let (base, successors) = k.open_successors(value);
-    let (input_end, source, carry, stride, constant) = if let Node::Natural(seed) = k.get(base) {
+    let (input_end, source, carry, stride, constant) = if predecessor {
+        ("%input_len".into(), "%input".into(), 1, 1, None)
+    } else if let Node::Natural(seed) = k.get(base) {
         let bytes = seed.to_bytes();
         if target == Target::Wasm32 && u32::try_from(bytes.len()).is_err() {
             return Err(Diagnostic::unsupported(
@@ -188,7 +191,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
         )
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant or affine composition of fixed successor folds over its input",
+            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, or checked predecessor over its input",
         ));
     };
     let size = count_type(target);
@@ -226,9 +229,18 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     )
     .unwrap();
     writeln!(ir, "  %has_input = icmp ult {size} %index, {input_end}").unwrap();
-    ir.push_str("  %has_carry = icmp ne i64 %carry, 0\n  %more = or i1 %has_input, %has_carry\n  br i1 %more, label %need_space, label %complete\nneed_space:\n");
+    if predecessor {
+        ir.push_str("  br i1 %has_input, label %need_space, label %complete\nneed_space:\n");
+    } else {
+        ir.push_str("  %has_carry = icmp ne i64 %carry, 0\n  %more = or i1 %has_input, %has_carry\n  br i1 %more, label %need_space, label %complete\nneed_space:\n");
+    }
     writeln!(ir, "  %space = icmp ult {size} %index, %scratch_cap").unwrap();
-    ir.push_str("  br i1 %space, label %select_byte, label %exhausted\nexhausted:\n  ret i32 2\nselect_byte:\n  br i1 %has_input, label %read, label %missing\nread:\n");
+    ir.push_str("  br i1 %space, label %select_byte, label %exhausted\nexhausted:\n  ret i32 2\nselect_byte:\n");
+    if predecessor {
+        ir.push_str("  br label %read\nread:\n");
+    } else {
+        ir.push_str("  br i1 %has_input, label %read, label %missing\nread:\n");
+    }
     writeln!(
         ir,
         "  %input_ptr = getelementptr i8, ptr {source}, {size} %index"
@@ -237,8 +249,12 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     ir.push_str(
         "  %input_byte = load i8, ptr %input_ptr, align 1\n  %digit = zext i8 %input_byte to i64\n",
     );
-    writeln!(ir, "  %product = mul i64 %digit, {stride}").unwrap();
-    ir.push_str("  br label %add_byte\nmissing:\n  br label %add_byte\nadd_byte:\n  %from_input = phi i64 [ %product, %read ], [ 0, %missing ]\n  %carry_byte = and i64 %carry, 255\n  %sum = add i64 %from_input, %carry_byte\n  %result_byte = trunc i64 %sum to i8\n  %overflow = lshr i64 %sum, 8\n  %carry_high = lshr i64 %carry, 8\n  %next_carry = add i64 %carry_high, %overflow\n  br label %write\nwrite:\n");
+    if predecessor {
+        ir.push_str("  %sum = sub i64 %digit, %carry\n  %result_byte = trunc i64 %sum to i8\n  %next_carry = lshr i64 %sum, 63\n  br label %write\nwrite:\n");
+    } else {
+        writeln!(ir, "  %product = mul i64 %digit, {stride}").unwrap();
+        ir.push_str("  br label %add_byte\nmissing:\n  br label %add_byte\nadd_byte:\n  %from_input = phi i64 [ %product, %read ], [ 0, %missing ]\n  %carry_byte = and i64 %carry, 255\n  %sum = add i64 %from_input, %carry_byte\n  %result_byte = trunc i64 %sum to i8\n  %overflow = lshr i64 %sum, 8\n  %carry_high = lshr i64 %carry, 8\n  %next_carry = add i64 %carry_high, %overflow\n  br label %write\nwrite:\n");
+    }
     writeln!(
         ir,
         "  %scratch_ptr = getelementptr i8, ptr %scratch, {size} %index"
@@ -247,16 +263,20 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     ir.push_str("  store i8 %result_byte, ptr %scratch_ptr, align 1\n");
     writeln!(ir, "  %next_index = add {size} %index, 1").unwrap();
     ir.push_str("  br label %loop\ncomplete:\n");
-    writeln!(ir, "  %fits = icmp ule {size} %index, %output_cap").unwrap();
+    if predecessor {
+        writeln!(ir, "  br i1 %nonempty, label %trim, label %empty_result\ntrim:\n  %last_result_index = sub {size} %index, 1\n  %last_result_ptr = getelementptr i8, ptr %scratch, {size} %last_result_index\n  %last_result = load i8, ptr %last_result_ptr, align 1\n  %last_zero = icmp eq i8 %last_result, 0\n  %trimmed_len = sub {size} %index, 1\n  %length = select i1 %last_zero, {size} %trimmed_len, {size} %index\n  br label %finish\nempty_result:\n  br label %finish\nfinish:\n  %result_len = phi {size} [ %length, %trim ], [ 0, %empty_result ]").unwrap();
+    }
+    let length = if predecessor { "%result_len" } else { "%index" };
+    writeln!(ir, "  %fits = icmp ule {size} {length}, %output_cap").unwrap();
     ir.push_str("  br i1 %fits, label %copy_start, label %short_output\nshort_output:\n");
-    writeln!(ir, "  store {size} %index, ptr %output_len, align 1").unwrap();
+    writeln!(ir, "  store {size} {length}, ptr %output_len, align 1").unwrap();
     ir.push_str("  ret i32 3\ncopy_start:\n  br label %copy\ncopy:\n");
     writeln!(
         ir,
         "  %copy_index = phi {size} [ 0, %copy_start ], [ %copy_next, %copy_byte ]"
     )
     .unwrap();
-    writeln!(ir, "  %copy_more = icmp ult {size} %copy_index, %index").unwrap();
+    writeln!(ir, "  %copy_more = icmp ult {size} %copy_index, {length}").unwrap();
     ir.push_str("  br i1 %copy_more, label %copy_byte, label %done\ncopy_byte:\n");
     writeln!(
         ir,
@@ -272,7 +292,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     ir.push_str("  store i8 %copy_value, ptr %copy_dst, align 1\n");
     writeln!(ir, "  %copy_next = add {size} %copy_index, 1").unwrap();
     ir.push_str("  br label %copy\ndone:\n");
-    writeln!(ir, "  store {size} %index, ptr %output_len, align 1").unwrap();
+    writeln!(ir, "  store {size} {length}, ptr %output_len, align 1").unwrap();
     ir.push_str("  ret i32 0\n}\nattributes #0 = { \"no-builtins\" }\n");
     Ok(ir)
 }

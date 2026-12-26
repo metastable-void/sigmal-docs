@@ -188,10 +188,45 @@ fn buffered_nat_export_removes_only_uniform_matches() {
     let export = Export::new("uniformNat", 1);
     for body in [
         "^ n { Zero => 5; S k => 6; }",
-        "^ n { Zero => 0; S k => k; }",
         "^ n { Zero => n; S k => Nat.S k; }",
     ] {
         let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn buffered_nat_export_lowers_only_checked_predecessor() {
+    let source = include_bytes!("../../book/src/examples/runtime-nat-pred.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    let export = Export::new("runtimePred", 1);
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = export.nat_ir(&unit, target).unwrap();
+        assert!(ir.contains("%sum = sub i64 %digit, %carry"));
+        assert!(ir.contains("%next_carry = lshr i64 %sum, 63"));
+        assert!(ir.contains("%last_result = load i8"));
+        assert!(ir.contains("%result_len = phi"));
+        #[cfg(feature = "llvm")]
+        assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+    }
+    let prefix = r"Nat = .std.core.Nat; pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => k; }; ";
+    for body in ["pred n", "^ n { Zero => pred n; S k => pred n; }"] {
+        let source = format!("{prefix}\\ (n : Nat) -> Nat = {body}");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_ok(), "{body}");
+    }
+    for body in [
+        "^ n { Zero => 1; S k => k; }",
+        "^ n { Zero => 0; S k => n; }",
+        "^ n { Zero => 0; S k => Nat.S k; }",
+    ] {
+        let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+    }
+    for body in ["Nat.S (pred n)", "pred (pred n)"] {
+        let source = format!("{prefix}\\ (n : Nat) -> Nat = {body}");
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
     }
