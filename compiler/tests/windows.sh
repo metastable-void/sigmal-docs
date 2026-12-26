@@ -59,6 +59,28 @@ PATH=/nonexistent "$cli" windows-x86_64-object isZero \
     'variant-map/Leaf:U32,Flag:Bool,Wrap:Self::True,False' \
     < book/src/examples/variant-computed-bool.sigmal > "$work/is-zero.obj"
 cmp "$work/variant-bool-c-api-coff.o" "$work/is-zero.obj"
+for entry in 'plus1:runtimePlus1:Nat->Nat' \
+             'nested-product:runtimeNestedProduct:Nat,Nat->Nat' \
+             'constant300:runtimeConstant300:Nat->Nat' \
+             'two-constant:runtimeConstantTwo:Nat,Nat->Nat'; do
+    kind=${entry%%:*}
+    rest=${entry#*:}
+    name=${rest%%:*}
+    signature=${rest#*:}
+    PATH=/nonexistent "$cli" windows-x86_64-object "$name" "$signature" \
+        < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat-$kind.obj"
+    test -z "$("$llvm_bin/llvm-nm" -u "$work/nat-$kind.obj")"
+    PATH=/nonexistent "$cli" windows-x86_64 --link-objects "$name" \
+        --object "code=$work/nat-$kind.obj" > "$work/nat-$kind.dll"
+    "$llvm_bin/llvm-readobj" --coff-imports --coff-exports \
+        "$work/nat-$kind.dll" > "$work/nat-$kind-info"
+    grep -Fq "Name: $name" "$work/nat-$kind-info"
+    test "$(grep -c '^Import {' "$work/nat-$kind-info")" -eq 0
+done
+cmp "$work/runtime-nat-c-api-coff.o" "$work/nat-plus1.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object runtimeLeft 'Nat,Nat->Nat' \
+    < book/src/examples/runtime-nat-left.sigmal > "$work/nat-left.obj"
+cmp "$work/runtime-nat2-c-api-coff.o" "$work/nat-left.obj"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
     --object "code=$work/eval-expr.obj" > "$work/eval-expr.dll"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \

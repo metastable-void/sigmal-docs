@@ -174,11 +174,6 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     if arity == 2 {
         return nat2_ir(unit, name, 2, target);
     }
-    if target == Target::WindowsX86_64 {
-        return Err(Diagnostic::unsupported(
-            "buffered Nat exports do not yet support the Windows C ABI",
-        ));
-    }
     let mut k = unit.kernel.clone();
     let Node::Pi {
         var,
@@ -378,11 +373,6 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
 
 // shortcut: two-operand IR has its own loop; unify emission before adding a third input.
 fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
-    if target == Target::WindowsX86_64 {
-        return Err(Diagnostic::unsupported(
-            "buffered Nat exports do not yet support the Windows C ABI",
-        ));
-    }
     let mut k = unit.kernel.clone();
     let Node::Pi {
         var,

@@ -4,6 +4,30 @@
 use sigmal::{Compiler, ErrorKind, Export, LinkInput, LinkOptions, Scalar, Target, VariantField};
 
 #[test]
+fn buffered_nat_plan_at_windows_limit_links_without_imports() {
+    let mut source = String::from(
+        r"Nat = .std.core.Nat; pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => k; }; \ (n : Nat) -> Nat = { p0 = n; ",
+    );
+    for i in 1..=64 {
+        source.push_str(&format!("p{i} = pred p{}; ", i - 1));
+    }
+    source.push_str("p64 }");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let object = Export::new("manyPred", 1)
+        .nat_object(&unit, Target::WindowsX86_64)
+        .unwrap();
+    let inputs = [LinkInput {
+        key: "entry",
+        bytes: Some(&object),
+    }];
+    let image = unsafe {
+        LinkOptions::default().link_object_exports(Target::WindowsX86_64, &["manyPred"], &inputs)
+    }
+    .unwrap();
+    assert!(image.as_bytes().starts_with(b"MZ"));
+}
+
+#[test]
 fn checked_source_links_a_code_only_windows_dll_from_two_objects() {
     let target = Target::WindowsX86_64;
     let entry = Compiler::new()

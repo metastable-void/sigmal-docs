@@ -1435,6 +1435,7 @@ static void test_nat_bytes(void) {
 }
 
 static void test_nat_export(void) {
+    const int ir_targets[] = {SIGMAL_WASM32, SIGMAL_X86_64, SIGMAL_WINDOWS_X86_64};
     sigmal_request req = {0};
     req.source = B("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = Nat.S n");
     req.operation = SIGMAL_NAT_IR;
@@ -1443,7 +1444,8 @@ static void test_nat_export(void) {
     struct observed errors = {0};
     sigmal_artifact *artifact = NULL;
     sigmal_delivery delivery = {&artifact, NULL, report, &errors};
-    for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        int target = ir_targets[i];
         req.target = target;
         assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
         size_t length;
@@ -1459,7 +1461,8 @@ static void test_nat_export(void) {
 
     req.source = B("Nat = .std.core.Nat; \\ (a : Nat) (b : Nat) -> Nat = a");
     req.arity = 2;
-    for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        int target = ir_targets[i];
         req.target = target;
         assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
         size_t two_length;
@@ -1485,6 +1488,7 @@ static void test_nat_export(void) {
         }
         req.arity = 1;
         for (int target = SIGMAL_X86_64_EXE; target <= SIGMAL_WINDOWS_X86_64_EXE; ++target) {
+            if (target == SIGMAL_WINDOWS_X86_64) continue;
             req.target = target;
             assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
         }
@@ -1511,7 +1515,17 @@ static void test_nat_export(void) {
 #else
     req.source = B("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = Nat.S n");
     req.operation = SIGMAL_NAT_OBJECT;
-    for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+#ifndef TEST_COFF
+    req.target = SIGMAL_WINDOWS_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+#endif
+    const int object_targets[] = {SIGMAL_WASM32, SIGMAL_X86_64,
+#ifdef TEST_COFF
+                                  SIGMAL_WINDOWS_X86_64,
+#endif
+    };
+    for (size_t i = 0; i < sizeof object_targets / sizeof object_targets[0]; ++i) {
+        int target = object_targets[i];
         req.target = target;
         req.source = B("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = Nat.S n");
         req.arity = 1;
@@ -1520,8 +1534,12 @@ static void test_nat_export(void) {
         size_t length;
         const uint8_t *object = sigmal_artifact_view(artifact, &length);
         assert(length >= 4);
-        assert(!memcmp(object, target == SIGMAL_WASM32 ? "\0asm" : "\177ELF", 4));
-        const char *path = target == SIGMAL_WASM32 ? "runtime-nat-c-api-wasm.o" : "runtime-nat-c-api-x86.o";
+        assert(!memcmp(object, target == SIGMAL_WASM32 ? "\0asm" :
+                       target == SIGMAL_X86_64 ? "\177ELF" : "\x64\x86",
+                       target == SIGMAL_WINDOWS_X86_64 ? 2 : 4));
+        const char *path = target == SIGMAL_WASM32 ? "runtime-nat-c-api-wasm.o" :
+                           target == SIGMAL_X86_64 ? "runtime-nat-c-api-x86.o" :
+                           "runtime-nat-c-api-coff.o";
         FILE *file = fopen(path, "wb");
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
         sigmal_artifact_release(artifact);
@@ -1532,8 +1550,12 @@ static void test_nat_export(void) {
         assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
         object = sigmal_artifact_view(artifact, &length);
         assert(length >= 4);
-        assert(!memcmp(object, target == SIGMAL_WASM32 ? "\0asm" : "\177ELF", 4));
-        path = target == SIGMAL_WASM32 ? "runtime-nat2-c-api-wasm.o" : "runtime-nat2-c-api-x86.o";
+        assert(!memcmp(object, target == SIGMAL_WASM32 ? "\0asm" :
+                       target == SIGMAL_X86_64 ? "\177ELF" : "\x64\x86",
+                       target == SIGMAL_WINDOWS_X86_64 ? 2 : 4));
+        path = target == SIGMAL_WASM32 ? "runtime-nat2-c-api-wasm.o" :
+               target == SIGMAL_X86_64 ? "runtime-nat2-c-api-x86.o" :
+               "runtime-nat2-c-api-coff.o";
         file = fopen(path, "wb");
         assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
         sigmal_artifact_release(artifact);

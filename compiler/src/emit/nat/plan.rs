@@ -208,6 +208,25 @@ impl NatPlan {
 
     // shortcut: retain every computed slot until return; add liveness reuse when large plans need less scratch.
     pub(super) fn ir(&self, name: &str, arity: usize, target: Target) -> Result<String> {
+        // DECISION(2026-12-27): Cap Windows Nat plans at 64 computed operations. Why: larger generated frames can call unresolved __chkstk.
+        // shortcut: keep a 64-operation Windows limit; lift it when the backend emits a self-contained stack probe.
+        if target == Target::WindowsX86_64
+            && self
+                .ops
+                .iter()
+                .filter(|op| {
+                    matches!(
+                        op,
+                        NatOp::Linear { .. } | NatOp::Product(..) | NatOp::Subtract(..)
+                    )
+                })
+                .count()
+                > 64
+        {
+            return Err(Diagnostic::unsupported(
+                "buffered Nat Windows plan exceeds 64 computed operations",
+            ));
+        }
         let size = count_type(target);
         // DECISION(2026-12-26): Pack helper status and full length into one integer. Why: a struct return makes bare Wasm objects require an external stack pointer.
         let (wide, shift) = if target == Target::Wasm32 {

@@ -617,7 +617,8 @@ unsafe fn run(
     };
     if !matches!(operation, 0..=LIST_OBJECT)
         || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
-        || ((nat_export || list_export) && !matches!(target, 0 | 1))
+        || (nat_export && !matches!(target, 0 | 1 | 6))
+        || (list_export && !matches!(target, 0 | 1))
     {
         return Err(invalid("invalid operation or target"));
     }

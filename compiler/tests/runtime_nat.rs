@@ -2,6 +2,26 @@
 use sigmal::{Compiler, Export, Target};
 
 #[test]
+fn windows_nat_plan_stays_below_the_external_stack_probe_threshold() {
+    for (steps, accepted) in [(64, true), (65, false)] {
+        let mut source = String::from(
+            r"Nat = .std.core.Nat; pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => k; }; \ (n : Nat) -> Nat = { p0 = n; ",
+        );
+        for i in 1..=steps {
+            source.push_str(&format!("p{i} = pred p{}; ", i - 1));
+        }
+        source.push_str(&format!("p{steps} }}"));
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        let export = Export::new("manyPred", 1);
+        assert!(export.nat_ir(&unit, Target::X86_64).is_ok());
+        assert_eq!(
+            export.nat_ir(&unit, Target::WindowsX86_64).is_ok(),
+            accepted
+        );
+    }
+}
+
+#[test]
 fn buffered_nat_export_has_target_width_and_checked_successors() {
     let fixtures = [
         (
@@ -32,7 +52,7 @@ fn buffered_nat_export_has_target_width_and_checked_successors() {
             assert!(ir.contains("attributes #0 = { \"no-builtins\" }"));
             assert!(!ir.contains("call "));
         }
-        assert!(export.nat_ir(&unit, Target::WindowsX86_64).is_err());
+        assert!(export.nat_ir(&unit, Target::WindowsX86_64).is_ok());
     }
 }
 
@@ -92,7 +112,7 @@ fn buffered_nat_export_lowers_two_inputs() {
             assert!(ir.contains(&format!("%has_b = icmp ult {width} %index, {end}")));
             assert!(ir.contains("attributes #0 = { \"no-builtins\" }"));
         }
-        assert!(export.nat_ir(&unit, Target::WindowsX86_64).is_err());
+        assert!(export.nat_ir(&unit, Target::WindowsX86_64).is_ok());
     }
     let export = Export::new("runtimeNat", 2);
     for source in [

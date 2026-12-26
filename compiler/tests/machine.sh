@@ -560,6 +560,37 @@ check_variant_win64_abi() (
     echo 'Win64 variant calls matched C on x86-64.'
 )
 
+check_runtime_nat_win64_abi() (
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    for entry in 'plus1:runtimePlus1:Nat->Nat' \
+                 'nested-product:runtimeNestedProduct:Nat,Nat->Nat'; do
+        kind=${entry%%:*}
+        rest=${entry#*:}
+        name=${rest%%:*}
+        signature=${rest#*:}
+        "$cli" windows-x86_64-ir "$name" "$signature" \
+            < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat-$kind-win64.ll"
+        "$cli" x86_64-ir "$name" "$signature" \
+            < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat-$kind-sysv.ll"
+        cmp "$work/nat-$kind-win64.ll" "$work/nat-$kind-sysv.ll"
+        sed -e 's/^define i32 @/define win64cc i32 @/' \
+            -e 's/^define internal i128 @/define internal win64cc i128 @/' \
+            -e 's/= call i128 @/= call win64cc i128 @/' \
+            "$work/nat-$kind-win64.ll" > "$work/nat-$kind-win64-host.ll"
+        if grep -Eq '^define internal i128 @|= call i128 @' \
+            "$work/nat-$kind-win64-host.ll"; then exit 1; fi
+        "$tools/llc" -filetype=obj -relocation-model=pic \
+            -mtriple=x86_64-unknown-linux-gnu \
+            "$work/nat-$kind-win64-host.ll" -o "$work/nat-$kind-win64-host.o"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror \
+        compiler/tests/nat-win64-caller.c \
+        "$work/nat-plus1-win64-host.o" "$work/nat-nested-product-win64-host.o" \
+        -o "$work/nat-win64-host"
+    "$work/nat-win64-host"
+    echo 'Win64 buffered Nat calls matched C on x86-64.'
+)
+
 check_runtime_nat() (
     tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
     clang=${CLANG:-clang}

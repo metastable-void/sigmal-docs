@@ -69,7 +69,9 @@ enum { SIGMAL_NAT_BYTES = 11 };
    these results.
    A field-independent uniform match can surround these results. Set arity to 1
    or 2.
-   Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
+   Choose WASM32, X86_64 or WINDOWS_X86_64; leave import_u32, objects and
+   binding tables empty.
+   A Windows plan with more than 64 computed operations is unsupported.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.
    The generated C entry takes:

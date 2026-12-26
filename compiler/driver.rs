@@ -313,9 +313,6 @@ impl<'a> Build<'a> {
                     "a Nat export needs target-specific IR or an object and no options".into(),
                 );
             }
-            if target == Target::WindowsX86_64 {
-                return Err("buffered Nat exports do not yet support the Windows C ABI".into());
-            }
             let export = Export::new(name, if spec == "Nat->Nat" { 1 } else { 2 });
             export.validate_nat()?;
             if matches!(format, Format::Object(_)) {

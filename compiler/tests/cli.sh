@@ -7,7 +7,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
-for target in x86_64-ir wasm32-ir; do
+for target in x86_64-ir wasm32-ir windows-x86_64-ir; do
     "$cli" "$target" runtimePlus1 'Nat->Nat' \
         < "$src/runtime-nat-plus1.sigmal" > "$tmp/runtime-nat.ll"
     grep -Fq 'define i32 @runtimePlus1(ptr %input' "$tmp/runtime-nat.ll"
@@ -15,7 +15,7 @@ for target in x86_64-ir wasm32-ir; do
         < "$src/runtime-nat-add.sigmal" > "$tmp/runtime-nat-two.ll"
     grep -Fq 'define i32 @runtimeAdd(ptr %a' "$tmp/runtime-nat-two.ll"
 done
-for target in ir x86_64 wasm32 windows-x86_64-ir; do
+for target in ir x86_64 wasm32 windows-x86_64; do
     if "$cli" "$target" runtimePlus1 'Nat->Nat' \
         < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
     test ! -s "$tmp/out"
