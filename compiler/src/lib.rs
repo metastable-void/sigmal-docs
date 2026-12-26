@@ -797,7 +797,7 @@ impl<'a> Export<'a> {
         backend::object(&self.nat_ir(unit, target)?, target).map_err(backend_error)
     }
 
-    /// Export Bytes followed by exactly `arity` words, or a pure List U8 with no words.
+    /// Export Bytes or pure List U8 followed by exactly `arity` U32 words.
     /// The result must describe one U32 left fold over the whole input.
     pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_byte_fold()?;

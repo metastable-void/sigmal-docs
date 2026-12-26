@@ -82,6 +82,32 @@ fn a_single_fold_field_keeps_the_standalone_abi_and_marker() {
     }
 }
 
+#[test]
+fn a_pure_list_fold_field_keeps_its_word_arguments() {
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "fold",
+            include_bytes!("../../book/src/examples/list-byte-fold-words.sigmal"),
+        )
+        .unwrap();
+    let plain = compiler.check(b".fold").unwrap();
+    let record = compiler.check(b"&{ listWordFold = .fold; }").unwrap();
+    let field = RecordExports::from_fields(vec![FieldExport::ByteFold {
+        name: "listWordFold",
+        words: 2,
+    }])
+    .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert_eq!(
+            field.llvm_ir_for(&record, target).unwrap(),
+            Export::new("listWordFold", 2)
+                .byte_fold_ir(&plain, target)
+                .unwrap()
+        );
+    }
+}
+
 #[cfg(feature = "llvm-wasm")]
 #[test]
 fn only_selected_byte_folds_require_the_exchange_buffer() {

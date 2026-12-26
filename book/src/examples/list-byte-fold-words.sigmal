@@ -1,0 +1,8 @@
+&{ List; list; } = .std.core;
+&{ U8; U32; wrapAdd; wrapMul; widen; } = .machine;
+
+step = \ (base : U32) (acc : U32) (byte : U8) -> U32 =
+    wrapAdd (wrapMul acc base) (widen byte);
+
+\ (input : List U8) (base : U32) (seed : U32) -> U32 =
+    list.foldLeft U8 U32 (step base) seed input

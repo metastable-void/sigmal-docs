@@ -321,7 +321,7 @@ A Rust adapter for this native signature can return the seed as soon as `len` is
 
 An export can use the same pointer-and-length ABI for a parameter of the standard nominal type `List U8`. For this binding, the logical list contains the caller's bytes in increasing address order. The caller keeps that region initialized, readable, and unchanged until the call returns. The callee retains no access to it. Length zero supplies `List.Nil U8` without reading memory and permits a null native pointer. The Wasm range and grant rules above apply to the same bytes.
 
-The [pure fold example](../examples/list-byte-fold.sigmal) returns `U32` without an effect handler. Its adapter walks the borrowed region while evaluating the checked list fold, so it need not allocate list nodes. This representation belongs to the selected export; ordinary `List U8` values keep their inductive meaning. The first compiler accepts a whole-input left fold with one scalar accumulator. [Compiler support and limits](running-compiler.md#folding-a-pure-list-of-caller-bytes)
+The [pure fold example](../examples/list-byte-fold.sigmal) returns `U32` without an effect handler. Its adapter walks the borrowed region while evaluating the checked list fold, so it need not allocate list nodes. This representation belongs to the selected export; ordinary `List U8` values keep their inductive meaning. The first compiler accepts a whole-input left fold with one `U32` accumulator. Additional caller-supplied `U32` words follow the pointer and length, as in the [chunked example](../examples/list-byte-fold-words.sigmal); they may select the seed or affect the step. [Compiler support and limits](running-compiler.md#folding-a-pure-list-of-caller-bytes)
 
 ## Foreign record layout
 

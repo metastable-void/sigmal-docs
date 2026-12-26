@@ -4986,6 +4986,14 @@ The exporter checks the recursor after elaboration. Its `Nil` arm must return th
 
 The machine signature is the same as for the borrowed `Bytes` fold above. The adapter interprets the range as a logical `List U8` for this call under the [read and lifetime contract](ffi.md#exporting-a-pure-byte-list). It allocates no list nodes. `sh book/src/examples/check-checksum.sh --compiler target/release/sigmalc` runs the pure list fixture on native code and Wasm, including an input at the end of Wasm memory.
 
+A caller may supply up to 62 `U32` words after the pointer and length. The [two-word example](../examples/list-byte-fold-words.sigmal) takes a base for its step and a seed, so a caller can continue the fold over another chunk by passing the first chunk's result as the next seed. Select it with `bytes/2`:
+
+```sigmal
+{{#include ../examples/list-byte-fold-words.sigmal}}
+```
+
+For base `2`, seed `1`, and bytes `1, 2, 3, 4`, the result is `42`. Splitting after byte `2` gives `8` for the first chunk, then `42` for the second chunk with seed `8`. Empty input returns the supplied seed. The `bytes` export mode still requires the list parameter first, exactly the requested number of `U32` arguments, a `U32` result, and a direct whole-input left fold. Branches that choose between whole folds remain outside this lowering; put the choice in the step or seed.
+
 ## Updating a CRC-32 across buffers
 
 Suppose a driver receives `1234` in one buffer and `56789` in the next. It can release each buffer after reading it. The only state it needs to keep is the 32-bit checksum. Start with zero and pass each result to the next call. An empty buffer leaves the checksum unchanged.

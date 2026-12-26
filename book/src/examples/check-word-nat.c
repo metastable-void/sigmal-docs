@@ -33,6 +33,8 @@ extern uint32_t byteSeedFold(const uint8_t *data, size_t len, uint32_t seed);
 extern uint32_t byteStepFold(const uint8_t *data, size_t len);
 extern uint32_t byteStepSelected(const uint8_t *data, size_t len,
                                  uint32_t flag, uint32_t count);
+extern uint32_t listWordFold(const uint8_t *data, size_t len,
+                             uint32_t base, uint32_t seed);
 
 static uint32_t sent;
 uint32_t sendWord(uint32_t value) {
@@ -158,6 +160,12 @@ int check_word_nat(void) {
         byteStepSelected(fold_data + 2, 4, 1, UINT32_MAX) != 10 ||
         byteStepSelected(fold_data, 0, 0, UINT32_MAX) != 0 ||
         byteStepSelected(fold_data + 2, 4, 0, 0) != 10) return 123;
+    if (listWordFold(fold_data + 2, 4, 2, 1) != 42 ||
+        listWordFold(fold_data + 4, 2, 2,
+                     listWordFold(fold_data + 2, 2, 2, 1)) != 42 ||
+        listWordFold(NULL, 0, 2, UINT32_MAX) != UINT32_MAX ||
+        listWordFold(fold_data + 2, 4, 2, UINT32_C(0x80000000)) != 26)
+        return 133;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;

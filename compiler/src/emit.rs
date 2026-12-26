@@ -988,11 +988,6 @@ fn fold_function(
         }
         Some(bytes)
     };
-    if list_input.is_some() && arity != 0 {
-        return Err(Diagnostic::unsupported(
-            "a pure List U8 byte fold does not take word arguments",
-        ));
-    }
     let input = k.put(Node::Var)?;
     let applied = Item {
         ty: k.replace(result, var, input, 0)?,

@@ -35,8 +35,9 @@ enum {
     SIGMAL_REQUEST_FAILED = 5
 };
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
-/* Export a function taking Bytes followed by arity U32 arguments (0 to 62)
-   and returning M U32. Each path folds the supplied slice once.
+/* Export a function taking Bytes or standard List U8, followed by arity U32
+   arguments (0 to 62). Bytes returns M U32; List U8 returns U32 through a
+   checked whole-input left fold. Each path folds the supplied bytes once.
    Leave import_u32 empty. Only an executable takes extra objects. Native callers
    pass a const uint8_t *, size_t and then arity uint32_t values. Wasm takes
    an i32 offset and count followed by arity i32 values. The result is a
@@ -433,7 +434,8 @@ sigmal_status sigmal_build_typed_into(const sigmal_request *request,
                                      sigmal_delivery delivery);
 
 /* Only in a record field signature, SIGMAL_BYTES as the first tag
-   denotes the borrowed slice described under SIGMAL_BYTES_IR. Follow it
+   denotes the byte-range ABI described under SIGMAL_BYTES_IR. The source
+   parameter may be Bytes or standard List U8. Follow it
    with 0 to 62 SIGMAL_U32 parameters and one SIGMAL_U32 result. Select
    SIGMAL_WASM32 or SIGMAL_X86_64 even for IR when any field is a fold. */
 enum { SIGMAL_BYTES = 12 };

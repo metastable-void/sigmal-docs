@@ -61,6 +61,7 @@ fn widen_after_a_runtime_choice() {
 const CHECKSUM: &str = include_str!("../../book/src/examples/checksum.sigmal");
 const INPUTS: &[u8] = include_bytes!("../../book/src/examples/checksum-inputs.sigmal");
 const LIST_FOLD: &str = include_str!("../../book/src/examples/list-byte-fold.sigmal");
+const LIST_WORDS: &str = include_str!("../../book/src/examples/list-byte-fold-words.sigmal");
 
 fn fixture() -> Compiler {
     let mut c = Compiler::new();
@@ -202,6 +203,92 @@ fn a_pure_standard_list_of_bytes_uses_the_checked_forward_fold() {
                 .kind,
             ErrorKind::Unsupported,
             "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_pure_byte_list_fold_accepts_caller_words_for_step_and_seed() {
+    let compiler = Compiler::new();
+    let unit = compiler.check(LIST_WORDS.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("listWordFold", 2)
+            .byte_fold_ir(&unit, target)
+            .unwrap();
+        assert!(ir.contains("i32 %arg0, i32 %arg1"));
+        assert!(ir.contains("%acc = phi i32 [ %arg1, %entry ]"));
+        assert!(ir.contains("mul i32 %acc, %arg0"));
+    }
+    for arity in [0, 1, 3] {
+        assert_eq!(
+            Export::new("listWordFold", arity)
+                .byte_fold_ir(&unit, Target::X86_64)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+    let wrong_word = compiler
+        .check(
+            br"&{ List; list; } = .std.core;
+            &{ U8; U32; U64; wrapAdd; widen; } = .machine;
+            step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+            \ (input : List U8) (seed : U64) -> U32 =
+                list.foldLeft U8 U32 step 1 input",
+        )
+        .unwrap();
+    assert_eq!(
+        Export::new("wrongWord", 1)
+            .byte_fold_ir(&wrong_word, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let chosen_fold = LIST_WORDS
+        .replace("wrapMul; widen;", "wrapMul; widen; eqWord;")
+        .replace(
+            "list.foldLeft U8 U32 (step base) seed input",
+            "^ eqWord base 0 {\n\
+                True => list.foldLeft U8 U32 (step base) seed input;\n\
+                False => list.foldLeft U8 U32 (step base) (wrapAdd seed 1) input;\n\
+            }",
+        );
+    assert_eq!(
+        Export::new("chosen", 2)
+            .byte_fold_ir(
+                &compiler.check(chosen_fold.as_bytes()).unwrap(),
+                Target::X86_64
+            )
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let branching_seed = LIST_WORDS
+        .replace(
+            "&{ U8; U32; wrapAdd; wrapMul; widen; } = .machine;",
+            r"&{ U8; U32; wrapAdd; wrapMul; widen; } = .machine;
+              Nat = .std.core.Nat;
+              twice = \ (n : Nat) -> U32 = ^ n {
+                  Zero => 0;
+                  S k => wrapAdd (twice k) 2;
+              };",
+        )
+        .replace(
+            "(step base) seed input",
+            "(step base) (twice (.std.low.convert.u32.nat seed)) input",
+        );
+    let branched = compiler.check(branching_seed.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("branched", 2)
+            .byte_fold_ir(&branched, target)
+            .unwrap();
+        assert!(ir.contains("test.nat_done"));
+        #[cfg(any(feature = "llvm-x86", feature = "llvm-wasm"))]
+        assert!(
+            !Export::new("branched", 2)
+                .byte_fold_object(&branched, target)
+                .unwrap()
+                .is_empty()
         );
     }
 }
