@@ -439,6 +439,14 @@ check_runtime_nat() (
         -o "$work/runtime-nat.wasm"
     test "$(wasm-interp "$work/runtime-nat.wasm" -r check_runtime_nat)" = \
         'check_runtime_nat() => i32:0'
+    set -- --object "caller=$work/runtime-nat-caller.o"
+    for object in "$work"/wasm32-runtime-*.o; do
+        set -- "$@" --object "nat=$object"
+    done
+    PATH=/nonexistent "$cli" wasm32 --link-objects check_runtime_nat "$@" \
+        > "$work/runtime-nat-embedded.wasm"
+    test "$(wasm-interp "$work/runtime-nat-embedded.wasm" -r check_runtime_nat)" = \
+        'check_runtime_nat() => i32:0'
     "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat-two.c "$work"/x86_64-nat2-*.o \
         -o "$work/runtime-nat-two"
