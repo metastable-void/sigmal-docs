@@ -1116,30 +1116,26 @@ impl<'a> Body<'a> {
             return Ok(Some(answer));
         }
         let seed = self.scalar_bits_with_folds(k, zero, output_ty, depth + 1)?;
-        self.inputs.insert(acc, (output_ty, answer.clone()));
-        let mut step_body = String::new();
-        let stepped = emit_value(
-            k,
-            next,
-            output_ty,
-            &self.inputs,
-            &mut self.next,
-            &mut step_body,
-        )?;
-        self.inputs.remove(&acc);
         let from = self.block.clone();
         writeln!(self.ir, "  br label %nat_test{n}").unwrap();
         self.label(format!("nat_test{n}"));
         writeln!(
             self.ir,
-            "  %nat_i{n} = phi i64 [ 0, %{from} ], [ %nat_next{n}, %nat_step{n} ]\n  {answer} = phi {width} [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]\n  %nat_more{n} = icmp ult i64 %nat_i{n}, {count}\n  br i1 %nat_more{n}, label %nat_step{n}, label %nat_done{n}"
+            "  %nat_i{n} = phi i64 [ 0, %{from} ], [ %nat_next{n}, %nat_latch{n} ]\n  {answer} = phi {width} [ {seed}, %{from} ], [ %nat_fold_step{n}, %nat_latch{n} ]\n  %nat_more{n} = icmp ult i64 %nat_i{n}, {count}\n  br i1 %nat_more{n}, label %nat_step{n}, label %nat_done{n}"
         )
         .unwrap();
         self.label(format!("nat_step{n}"));
-        self.ir.push_str(&step_body);
+        self.inputs.insert(acc, (output_ty, answer.clone()));
+        // shortcut: invariant inner folds rerun here; hoist them only with their execution condition.
+        let stepped = self.scalar_bits_with_folds(k, next, output_ty, depth + 1);
+        self.inputs.remove(&acc);
+        let stepped = stepped?;
+        let step_exit = self.block.clone();
+        writeln!(self.ir, "  br label %nat_latch{n}").unwrap();
+        self.label(format!("nat_latch{n}"));
         writeln!(
             self.ir,
-            "  %nat_next{n} = add i64 %nat_i{n}, 1\n  br label %nat_test{n}"
+            "  %nat_fold_step{n} = phi {width} [ {stepped}, %{step_exit} ]\n  %nat_next{n} = add i64 %nat_i{n}, 1\n  br label %nat_test{n}"
         )
         .unwrap();
         self.label(format!("nat_done{n}"));

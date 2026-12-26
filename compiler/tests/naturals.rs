@@ -15,6 +15,25 @@ fn error(source: &str, kind: ErrorKind) {
 const NAT: &str = "&{ Nat; Bool; } = .std.core.prelude;";
 
 #[test]
+fn a_scalar_nat_step_can_run_nested_scalar_and_record_folds() {
+    let checked = check(include_str!(
+        "../../book/src/examples/word-nat-scalar-nested-step.sigmal"
+    ));
+    let ir = Export::new("scalarNestedStep", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U32], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&checked)
+        .unwrap();
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.starts_with("nat_test") && line.ends_with(':'))
+            .count(),
+        4
+    );
+    assert!(ir.contains("nat_latch0:\n  %nat_fold_step0 = phi i64"));
+}
+
+#[test]
 fn a_word_backed_record_fold_shares_its_state_and_accepts_nested_steps() {
     let bound = Export::new("recordFold", 1)
         .with_scalars(&[Scalar::U32], Scalar::U64)
@@ -341,7 +360,7 @@ fn a_word_backed_fold_can_feed_strict_scalar_arithmetic() {
         .unwrap()
         .llvm_ir(&check(source))
         .unwrap();
-    assert_eq!(ir.matches(" = phi i64").count(), 4);
+    assert_eq!(ir.matches(" = phi i64").count(), 6);
     assert_eq!(ir.matches("ret i64").count(), 2);
 
     let nested = include_str!("../../book/src/examples/word-nat-nested.sigmal");
@@ -851,7 +870,7 @@ fn a_pure_choice_can_return_either_word_backed_fold() {
         let ir = bound
             .llvm_ir(&check(&source.replace(before, after)))
             .unwrap();
-        assert_eq!(ir.matches(" = phi i64").count(), 2);
+        assert_eq!(ir.matches(" = phi i64").count(), 3);
         assert_eq!(ir.matches("ret i64").count(), 2);
     }
     let nested = source
@@ -861,7 +880,7 @@ fn a_pure_choice_can_return_either_word_backed_fold() {
             "False => ^ eqWord64 base 1 { True => 2; False => power base (.std.low.convert.u64.nat n); };",
         );
     let ir = bound.llvm_ir(&check(&nested)).unwrap();
-    assert_eq!(ir.matches(" = phi i64").count(), 2);
+    assert_eq!(ir.matches(" = phi i64").count(), 3);
     assert_eq!(ir.matches("ret i64").count(), 3);
 
     let scalar = check(

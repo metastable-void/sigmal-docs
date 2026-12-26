@@ -1,0 +1,28 @@
+Nat = .std.core.Nat;
+&{ U32; U64; eqWord64; wrapAdd64; } = .machine;
+Pair = &{ a : U64; b : U64; };
+
+pair = \ (n : Nat) -> Pair = ^ n {
+    Zero => &{ a = 0; b = 1; };
+    S k => {
+        old = pair k;
+        &{ a = old.b; b = wrapAdd64 old.a old.b; }
+    };
+};
+count = \ (n : Nat) -> U64 = ^ n {
+    Zero => 0;
+    S k => wrapAdd64 (count k) 1;
+};
+outer = \ (m : U32) (n : Nat) -> U64 = ^ n {
+    Zero => 0;
+    S k => {
+        old = outer m k;
+        ^ eqWord64 old 0 {
+            True => wrapAdd64 (pair (.std.low.convert.u32.nat m)).a
+                (count (.std.low.convert.u32.nat m));
+            False => wrapAdd64 old (count (.std.low.convert.u64.nat old));
+        }
+    };
+};
+
+\ (n : U32) (m : U32) -> U64 = outer m (.std.low.convert.u32.nat n)
