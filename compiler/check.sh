@@ -50,6 +50,7 @@ write_fixture() {
     write_fixture c_record_argument_source book/src/examples/c-record-argument.sigmal
     write_fixture variant_expr_source book/src/examples/variant-expr.sigmal
     write_fixture variant_map_source book/src/examples/variant-map.sigmal
+    write_fixture variant_choice_source book/src/examples/variant-choice-head.sigmal
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture identity_source "$fixture"
@@ -133,6 +134,7 @@ check_c() {
     rm -f "$work/checked-byte.o"
     rm -f "$work/variant-score-c-api-x86.o" "$work/variant-expr-c-api-x86.o"
     rm -f "$work/variant-map-c-api-x86.o" "$work/variant-map-c-api-wasm.o"
+    rm -f "$work/variant-choice-c-api-x86.o" "$work/variant-choice-c-api-wasm.o"
     rm -f "$work/variant-nat-c-api-x86.o" "$work/variant-nat-c-api-wasm.o"
     rm -f "$work/variant-score-c-api-wasm.o" "$work/variant-expr-c-api-wasm.o"
     (
@@ -152,6 +154,8 @@ check_c() {
             test -f variant-expr-c-api-wasm.o
             test -f variant-map-c-api-x86.o
             test -f variant-map-c-api-wasm.o
+            test -f variant-choice-c-api-x86.o
+            test -f variant-choice-c-api-wasm.o
             test -f variant-nat-c-api-x86.o
             test -f variant-nat-c-api-wasm.o
         fi
@@ -170,6 +174,7 @@ check_c() {
                         "$repo/compiler/tests/variant-caller.c" \
                         variant-score-c-api-x86.o variant-expr-c-api-x86.o \
                         variant-map-c-api-x86.o \
+                        variant-choice-c-api-x86.o \
                         variant-nat-c-api-x86.o \
                         -o variant-client
                     ./variant-client
@@ -209,6 +214,7 @@ check_c() {
             "$wasm_ld" --no-entry --export=check_variant_export variant-caller-wasm.o \
                 variant-score-c-api-wasm.o variant-expr-c-api-wasm.o \
                 variant-map-c-api-wasm.o variant-nat-c-api-wasm.o \
+                variant-choice-c-api-wasm.o \
                 -o variant-client.wasm
             test "$(wasm-interp variant-client.wasm -r check_variant_export)" = \
                 'check_variant_export() => i32:0'

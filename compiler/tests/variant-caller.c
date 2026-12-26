@@ -22,6 +22,10 @@ extern uint32_t VARIANT_ABI bumpNat(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
     size_t *output_len);
+extern uint32_t VARIANT_ABI chooseResult(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint64_t *output, size_t output_cap,
+    size_t *output_len);
 
 int main(void) {
     uint64_t scratch[4] = {0};
@@ -98,5 +102,26 @@ int main(void) {
         return 14;
     for (size_t i = 0; i < nat_len; ++i)
         if (nat_output[i] != three[i]) return 15;
+    const uint64_t choose_true[] = {0, 1, 42};
+    const uint64_t choose_false[] = {0, 0, 42};
+    for (uint64_t flag = 0; flag < 2; ++flag) {
+        const uint64_t *input = flag ? choose_true : choose_false;
+        const size_t expected_len = flag ? 2 : 4;
+        mapped_len = 99;
+        if (chooseResult(input, 3, map_scratch, 2, mapped, expected_len, &mapped_len) != 0 ||
+            mapped_len != expected_len || mapped[0] != 1 || mapped[1] != (flag ? 42 : 7) ||
+            (!flag && (mapped[2] != 2 || mapped[3] != 0)))
+            return 17;
+        mapped_len = 99;
+        if (chooseResult(input, 3, map_scratch, 2, mapped, expected_len - 1, &mapped_len) != 3 ||
+            mapped_len != 99)
+            return 18;
+        const uint64_t nested_choice[] = {0, flag, 42, 2, 0};
+        mapped_len = 99;
+        if (chooseResult(nested_choice, 5, map_scratch, 4, mapped, expected_len + 2, &mapped_len) != 0 ||
+            mapped_len != expected_len + 2 || mapped[expected_len] != 2 ||
+            mapped[expected_len + 1] != (flag ? 0 : 1))
+            return 19;
+    }
     return 0;
 }

@@ -1,0 +1,21 @@
+&{ Bool; } = .std.core;
+U32 = .machine.U32;
+
+T = #@{} {
+    Lit(flag : Bool)(value : U32);
+    A(value : U32);
+    B(child : T);
+};
+
+choose = \ (flag : Bool) -> U32 -> U32 -> T = ^ flag {
+    True => \ (x : U32) (_ : U32) -> T = T.A x;
+    False => \ (_ : U32) (y : U32) -> T = T.B (T.A y);
+};
+
+map = \ (t : T) -> T = ^ t {
+    Lit flag value => (choose flag) value 7;
+    A value => T.A value;
+    B child => T.B (map child);
+};
+
+map

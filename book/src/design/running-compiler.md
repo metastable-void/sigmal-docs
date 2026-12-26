@@ -5065,6 +5065,8 @@ Status zero writes `*output_len`. Status one reports malformed input, two report
 
 This lowering accepts same-family constructor results, including nested constructors, recursive child answers, and Boolean choices among them. The [standard `Nat` bump](../examples/variant-nat-bump.sigmal) uses `variant-result/Zero,S:Self` and the same node ABI. A planned output tree has a depth limit of 64; repeated constructor subexpressions can produce repeated output nodes. It rejects a raw input child returned in place of its transformed answer, a match that inspects a recursive result, indexed or nested recursive families, and checked units carrying ownership contracts or proof packages. The [C caller](../../../compiler/tests/variant-caller.c) passes the output to the `U32` evaluator on x86-64 and Wasm, checks a `Nat` result, and checks root truncation and each status. Windows COFF links and the Win64 ABI is exercised through Linux ELF; native Windows execution remains unverified.
 
+A Boolean choice can also select a function before its arguments are supplied. [The `chooseResult` example](../examples/variant-choice-head.sigmal) applies two arguments to the selected function; one arm constructs a single node and the other a nested tree. The exporter splits that application into the checked Boolean arms; it does not add a new core reduction rule. The C caller checks both results and their exact buffer lengths on x86-64 and Wasm, and through the Win64 calling convention on Linux.
+
 ### Writing a pure byte list into a caller buffer
 
 The `list` export mode accepts one checked `List U8 -> List U8` function and emits target-specific IR or an object. The [escape example](../examples/list-byte-escape.sigmal) writes a second zero after each zero in the input:

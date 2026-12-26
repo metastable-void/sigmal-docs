@@ -22,6 +22,47 @@ const EXPR_CASES: &[(&str, &[V])] = &[
 ];
 
 #[test]
+fn a_variant_result_selects_a_constructor_function() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-choice-head.sigmal"
+        ))
+        .unwrap();
+    let cases: &[(&str, &[V])] = &[("Lit", &[FLAG, WORD]), ("A", &[WORD]), ("B", &[V::Child])];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("chooseResult", 0)
+            .variant_result_ir(&checked, cases, target)
+            .unwrap();
+        assert!(ir.contains("variant_yes"));
+        assert!(ir.contains("variant_no"));
+    }
+}
+
+#[test]
+fn a_variant_result_projects_a_selected_constructor_function() {
+    let source = br"&{ Bool; } = .std.core;
+        U32 = .machine.U32;
+        T = #@{} { Lit(flag : Bool)(value : U32); A(value : U32); B(value : U32); };
+        choose = \ (flag : Bool) -> &{ make : U32 -> T; } = ^ flag {
+            True => &{ make = T.A; };
+            False => &{ make = T.B; };
+        };
+        map = \ (t : T) -> T = ^ t {
+            Lit flag value => (choose flag).make value;
+            A value => T.A value;
+            B value => T.B value;
+        };
+        map";
+    let checked = Compiler::new().check(source).unwrap();
+    let cases: &[(&str, &[V])] = &[("Lit", &[FLAG, WORD]), ("A", &[WORD]), ("B", &[WORD])];
+    let ir = Export::new("projectedResult", 0)
+        .variant_result_ir(&checked, cases, Target::Wasm32)
+        .unwrap();
+    assert!(ir.contains("variant_yes"));
+    assert!(ir.contains("variant_no"));
+}
+
+#[test]
 fn a_variant_result_translates_recursive_answers_and_nested_constructors() {
     let checked = Compiler::new().check(MAP.as_bytes()).unwrap();
     for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {

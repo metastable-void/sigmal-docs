@@ -65,7 +65,11 @@ fn output_plan(
     if answers.contains(&value) {
         return Ok(OutputPlan::Answer(value));
     }
-    if matches!(k.get(value), Node::Cases { elim, .. } if elim.family == BOOL) {
+    let mut head = value;
+    while let Node::App(function, _) | Node::Projection(function, _) = *k.get(head) {
+        head = function;
+    }
+    if matches!(k.get(head), Node::Cases { elim, .. } if elim.family == BOOL) {
         let choice = Choice::find(k, value)?;
         let yes = choice.reduce(k, value, true)?;
         let no = choice.reduce(k, value, false)?;
