@@ -343,17 +343,28 @@ check_word_nat() (
     fi
     for target in x86_64 wasm32; do
         "$cli" "$target-object" wordPower 2 < "$src" > "$work/$target-word-nat.o"
+        "$cli" "$target-object" wordPower64 'U64,U64->U64' \
+            < book/src/examples/word-nat-power64.sigmal > "$work/$target-word-nat64.o"
+        "$cli" "$target-object" wordConstant64 'U64->U64' \
+            < book/src/examples/word-nat-constant64.sigmal > "$work/$target-word-nat-constant64.o"
+        "$cli" "$target-object" wordWalk64 'U64,U64->U64' \
+            < book/src/examples/word-nat-walk64.sigmal > "$work/$target-word-nat-walk64.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
     done
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
-        "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-constant.o" -o "$work/word-nat"
+        "$work/x86_64-word-nat.o" "$work/x86_64-word-nat64.o" \
+        "$work/x86_64-word-nat-constant.o" "$work/x86_64-word-nat-constant64.o" \
+        "$work/x86_64-word-nat-walk64.o" -o "$work/word-nat"
     "$work/word-nat"
     "$clang" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
         -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/word-nat-caller.o"
     "$cli" wasm32 checkWordNat 0 --import-u32 check_word_nat \
         --object "power=$work/wasm32-word-nat.o" \
+        --object "power64=$work/wasm32-word-nat64.o" \
         --object "constant=$work/wasm32-word-nat-constant.o" \
+        --object "constant64=$work/wasm32-word-nat-constant64.o" \
+        --object "walk64=$work/wasm32-word-nat-walk64.o" \
         --object "caller=$work/word-nat-caller.o" \
         < book/src/examples/return-word.sigmal > "$work/word-nat.wasm"
     test "$(wasm-interp "$work/word-nat.wasm" -r checkWordNat)" = \

@@ -932,8 +932,8 @@ impl Body<'_> {
                         if result_type == Scalar::Unit {
                             self.ir.push_str("  ret void\n");
                         } else {
-                            let value = if result_type == Scalar::U32 {
-                                match self.nat_fold(k, result)? {
+                            let value = if matches!(result_type, Scalar::U32 | Scalar::U64) {
+                                match self.nat_fold(k, result, result_type)? {
                                     Some(value) => {
                                         self.charge_output(k)?;
                                         value

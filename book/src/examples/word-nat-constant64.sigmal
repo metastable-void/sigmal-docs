@@ -1,0 +1,7 @@
+Nat = .std.core.Nat;
+&{ U64; } = .machine;
+
+\ (n : U64) -> U64 = ^ (.std.low.convert.u64.nat n) {
+    Zero => 1;
+    S _ => 2;
+}

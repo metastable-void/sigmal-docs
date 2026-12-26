@@ -821,7 +821,9 @@ loop{tag}:
         Ok(result)
     }
 
-    fn nat_fold(&mut self, k: &mut Kernel, result: Id) -> Result<Option<String>> {
+    fn nat_fold(&mut self, k: &mut Kernel, result: Id, output: Scalar) -> Result<Option<String>> {
+        let output_ty = output.ty();
+        let width = scalar_width(output_ty);
         let Node::Cases { subject, elim } = k.get(result).clone() else {
             return Ok(None);
         };
@@ -831,7 +833,7 @@ loop{tag}:
         let Some(word) = word_nat_candidate(k, subject) else {
             return Ok(None);
         };
-        if !matches!(k.get(elim.motive), Node::Lam { body: U32, .. }) {
+        if !matches!(k.get(elim.motive), Node::Lam { body, .. } if *body == output_ty) {
             return Ok(None);
         }
         let from_word = crate::check::word_nat_u64(k)?;
@@ -853,10 +855,10 @@ loop{tag}:
             return Ok(None);
         }
         if next == acc {
-            return self.scalar(k, zero, U32).map(Some);
+            return self.scalar(k, zero, output_ty).map(Some);
         }
         let count = self.scalar(k, word, U64)?;
-        let seed = self.scalar(k, zero, U32)?;
+        let seed = self.scalar(k, zero, output_ty)?;
         let n = self.calls;
         self.calls += 1;
         let answer = format!("%nat_acc{n}");
@@ -868,26 +870,33 @@ loop{tag}:
             )
             .unwrap();
             self.label(format!("nat_step{n}"));
-            let stepped = self.scalar(k, next, U32)?;
+            let stepped = self.scalar(k, next, output_ty)?;
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_done{n}"));
             writeln!(
                 self.ir,
-                "  {answer} = phi i32 [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]"
+                "  {answer} = phi {width} [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]"
             )
             .unwrap();
             return Ok(Some(answer));
         }
-        self.inputs.insert(acc, (U32, answer.clone()));
+        self.inputs.insert(acc, (output_ty, answer.clone()));
         let mut step_body = String::new();
-        let stepped = emit_value(k, next, U32, &self.inputs, &mut self.next, &mut step_body)?;
+        let stepped = emit_value(
+            k,
+            next,
+            output_ty,
+            &self.inputs,
+            &mut self.next,
+            &mut step_body,
+        )?;
         self.inputs.remove(&acc);
         let from = self.block.clone();
         writeln!(self.ir, "  br label %nat_test{n}").unwrap();
         self.label(format!("nat_test{n}"));
         writeln!(
             self.ir,
-            "  %nat_i{n} = phi i64 [ 0, %{from} ], [ %nat_next{n}, %nat_step{n} ]\n  {answer} = phi i32 [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]\n  %nat_more{n} = icmp ult i64 %nat_i{n}, {count}\n  br i1 %nat_more{n}, label %nat_step{n}, label %nat_done{n}"
+            "  %nat_i{n} = phi i64 [ 0, %{from} ], [ %nat_next{n}, %nat_step{n} ]\n  {answer} = phi {width} [ {seed}, %{from} ], [ {stepped}, %nat_step{n} ]\n  %nat_more{n} = icmp ult i64 %nat_i{n}, {count}\n  br i1 %nat_more{n}, label %nat_step{n}, label %nat_done{n}"
         )
         .unwrap();
         self.label(format!("nat_step{n}"));

@@ -25,6 +25,66 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
     assert!(ir.contains("phi i64"));
     assert!(ir.contains("mul i32 %arg0"));
 
+    let wide = check(include_str!(
+        "../../book/src/examples/word-nat-power64.sigmal"
+    ));
+    let bound = Export::new("wordPower64", 2);
+    let ir = bound
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&wide)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i64"));
+    assert!(ir.contains("mul i64 %arg0"));
+    let package = wide.into_proof_package().unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U64 -> .machine.U64 -> .machine.U64")
+        .unwrap();
+    let ir = bound
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&replayed)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i64"));
+
+    let constant = check(include_str!(
+        "../../book/src/examples/word-nat-constant64.sigmal"
+    ));
+    let ir = Export::new("wordConstant64", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&constant)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i64 [ 1, %entry ], [ 2, %nat_step0 ]"));
+
+    let walk = check(include_str!(
+        "../../book/src/examples/word-nat-walk64.sigmal"
+    ));
+    let ir = bound
+        .with_scalars(&[Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&walk)
+        .unwrap();
+    assert!(ir.contains("phi i64 [ %v0, %entry ]"));
+    assert!(ir.contains("select i1"));
+
+    let predecessor = r"Nat = .std.core.Nat;
+        &{ U64; wrapAdd64; } = .machine;
+        inspect = \ (n : Nat) -> U64 = ^ n {
+            Zero => 0;
+            S k => ^ k { Zero => 1; S _ => wrapAdd64 (inspect k) 1; };
+        };
+        \ (n : U64) -> U64 = inspect (.std.low.convert.u64.nat n)";
+    assert_eq!(
+        Export::new("inspectWord64", 1)
+            .with_scalars(&[Scalar::U64], Scalar::U64)
+            .unwrap()
+            .llvm_ir(&check(predecessor))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Limit
+    );
+
     let direct = r"Nat = .std.core.Nat;
         &{ U64; U32; wrapMul; } = .machine;
         power = \ (n : Nat) -> U32 = ^ n {

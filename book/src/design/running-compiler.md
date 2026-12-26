@@ -4496,11 +4496,23 @@ A pure `Nat` recursor can consume a runtime machine word in a narrow case. This 
 {{#include ../examples/word-nat-power.sigmal}}
 ```
 
-```sh
-target/release/sigmalc ir wordPower 2 < book/src/examples/word-nat-power.sigmal
+The same lowering accepts a `U64` result. The [64-bit power function](../examples/word-nat-power64.sigmal) converts a `U64` count and multiplies a `U64` accumulator.
+
+```sigmal
+{{#include ../examples/word-nat-power64.sigmal}}
 ```
 
-The loop starts at zero, compares its `U64` index below the converted word, and increments only after a successful comparison. The generated code therefore performs exactly the input count of multiplications, including when the count is zero. The [C caller](../examples/check-word-nat.c) checks linked native and Wasm results against wrapping multiplication. This is still a total pure computation: a machine word bounds every run, although a large count can take a long time. When the successor arm ignores the recursive answer, the backend checks whether the count is zero and evaluates the arm at most once. The [constant example](../examples/word-nat-constant.sigmal) calls this path with the largest `U64` count on both targets. A step that just returns the prior answer returns the seed directly. The backend also handles a plain match with the same result shape. It currently requires a `U32` result and a successor arm that does not use the predecessor. A step that inspects the predecessor, an arbitrary runtime `Nat`, or a runtime `Nat` result still needs another lowering. For a replayed proof package, emission rebuilds the fixed standard conversion under a separate bounded profile allowance, then checks the subject against it using the caller's remaining budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
+```sh
+target/release/sigmalc ir wordPower 2 < book/src/examples/word-nat-power.sigmal
+target/release/sigmalc ir wordPower64 'U64,U64->U64' \
+    < book/src/examples/word-nat-power64.sigmal
+```
+
+The loop starts at zero, compares its `U64` index below the converted word, and increments only after a successful comparison. The generated code therefore performs exactly the input count of multiplications, including when the count is zero. The [C caller](../examples/check-word-nat.c) checks linked native and Wasm results against wrapping multiplication at both result widths. It also checks a [computed seed and an accumulator-dependent branch](../examples/word-nat-walk64.sigmal). This is still a total pure computation: a machine word bounds every run, although a large count can take a long time.
+
+When the successor arm ignores the recursive answer, the backend checks whether the count is zero and evaluates the arm at most once. The [U32](../examples/word-nat-constant.sigmal) and [U64](../examples/word-nat-constant64.sigmal) constant examples exercise this path with the largest `U64` count. A step that just returns the prior answer returns the seed directly. The backend also handles a plain match with the same result shape.
+
+The fold must be the entire returned value. The backend currently requires a `U32` or `U64` result and a successor arm that does not use the predecessor. Arithmetic around the fold, a fold inside a pure branch, a step that inspects the predecessor, an arbitrary runtime `Nat`, or a runtime `Nat` result still needs another lowering. For a replayed proof package, emission rebuilds the fixed standard conversion under a separate bounded profile allowance, then checks the subject against it using the caller's remaining budget. The correctness of the checked word-to-`Nat` converter for all word values remains a compiler proof obligation; boundary tests alone do not establish it.
 
 ## Extracting the low bits of an integer
 
