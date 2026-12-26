@@ -1,0 +1,11 @@
+Nat = .std.core.Nat;
+UserId = &@{} { value : Nat; };
+OrderId = &@{} { value : Nat; };
+&{
+    UserId = UserId;
+    OrderId = OrderId;
+    makeUser = \ (n : Nat) -> UserId = &{ value = n; };
+    makeOrder = \ (n : Nat) -> OrderId = &{ value = n; };
+    readUser = \ (u : UserId) -> Nat = u.value;
+    note = 1;
+}

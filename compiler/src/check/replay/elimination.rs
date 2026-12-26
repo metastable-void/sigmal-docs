@@ -83,7 +83,7 @@ impl Replay<'_, '_> {
                 return Err(invalid());
             };
             let k = &mut *self.checker.kernel;
-            let name = key(name, self.sites, &self.locals, k)?;
+            let name = key(name, &self.sites, &self.locals, k)?;
             let index = k.family(head)?.index(&name)?;
             let ctor = k.constructor(head, index, &values[..fixed])?;
             let (ty, uses_children) = branch_type(k, ctor, index, motive.value)?;

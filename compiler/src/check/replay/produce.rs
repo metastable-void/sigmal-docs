@@ -65,7 +65,7 @@ pub(super) fn encode(
     format: Export,
     context: InterfaceContext<'_>,
 ) -> Result<Vec<u8>> {
-    let (bytes, sites) = verified_package(kernel, result, limits, format)?;
+    let (bytes, sites) = verified_package(kernel, result, limits, format, Some(&context))?;
     if format == Export::Interface {
         // DECISION(2026-12-26): Pin each named owner's replayed definition and site table. Why: unrelated earlier bindings need not invalidate its interface. Rejected: source prefixes (harmless edits invalidated it).
         let mut evidence = OwnerEvidence {
@@ -145,14 +145,19 @@ impl OwnerEvidence<'_, '_> {
             transcript.push(4);
             transcript.extend_from_slice(&(count as u64).to_be_bytes());
             for &owner in owners {
-                let (bytes, sites) =
-                    match verified_package(self.kernel, owner, self.limits, Export::Interface) {
-                        Ok(package) => package,
-                        Err(e) if e.kind == crate::ErrorKind::Unsupported => {
-                            return Ok(false);
-                        }
-                        Err(e) => return Err(e),
-                    };
+                let (bytes, sites) = match verified_package(
+                    self.kernel,
+                    owner,
+                    self.limits,
+                    Export::Interface,
+                    None,
+                ) {
+                    Ok(package) => package,
+                    Err(e) if e.kind == crate::ErrorKind::Unsupported => {
+                        return Ok(false);
+                    }
+                    Err(e) => return Err(e),
+                };
                 if sites.as_slice() != [site] {
                     return Ok(false);
                 }
@@ -205,7 +210,7 @@ impl OwnerEvidence<'_, '_> {
         }
         let evidence = (|| {
             let (owner_bytes, owner_sites) =
-                match verified_package(self.kernel, owner, self.limits, Export::Interface) {
+                match verified_package(self.kernel, owner, self.limits, Export::Interface, None) {
                     Ok(package) => package,
                     Err(e) if e.kind == crate::ErrorKind::Unsupported => return Ok(None),
                     Err(e) => return Err(e),
@@ -247,11 +252,12 @@ fn verified_package(
     result: Item,
     limits: crate::Limits,
     format: Export,
+    context: Option<&InterfaceContext<'_>>,
 ) -> Result<(Vec<u8>, Vec<Id>)> {
     let mut sites = Vec::new();
     let bytes = Writer {
         k: kernel,
-        sites: (format == Export::Interface).then_some(&mut sites),
+        sites: (format != Export::Library).then_some(&mut sites),
         site_slots: BTreeMap::new(),
         locals: Vec::new(),
         families: Vec::new(),
@@ -259,7 +265,11 @@ fn verified_package(
         slots: BTreeMap::new(),
         self_var: None,
     }
-    .package(result, format == Export::Library)?;
+    .package(
+        result,
+        format == Export::Library,
+        (format == Export::Proof).then_some(context).flatten(),
+    )?;
     if bytes.len() > limits.source_bytes {
         return Err(Diagnostic::limit("package byte limit exceeded"));
     }
@@ -269,8 +279,8 @@ fn verified_package(
     };
     let mut checker = Checker::new(&compiler, kernel);
     let mut reader = Replay::new(&mut checker);
-    reader.sites = &sites;
-    let proof = reader.package(&bytes, Some(result.ty)).map_err(|e| {
+    reader.sites = sites.clone();
+    let proof = reader.package(&bytes, Some(result.ty), None).map_err(|e| {
         if e.kind == crate::ErrorKind::Invalid {
             Diagnostic::unsupported(format!("cannot replay the exported proof: {}", e.message))
         } else {
@@ -398,7 +408,12 @@ impl Writer<'_> {
         })
     }
 
-    fn package(mut self, result: Item, library: bool) -> Result<Vec<u8>> {
+    fn package(
+        mut self,
+        result: Item,
+        library: bool,
+        context: Option<&InterfaceContext<'_>>,
+    ) -> Result<Vec<u8>> {
         let claim = self.term(result.ty, None, 0)?;
         let mut proof = self.term(result.value, Some(result.ty), 0)?;
         let mut definitions = Vec::new();
@@ -406,7 +421,36 @@ impl Writer<'_> {
             definitions.push(Array(vec![claim.clone(), proof]));
             proof = Array(vec![Uint(1), Uint(0)]);
         }
-        Ok(wire::serialize(&Array(vec![
+        let mut site_paths = Vec::new();
+        if let Some(context) = context.filter(|_| !library)
+            && let Some(sites) = self.sites.as_deref()
+            && !sites.is_empty()
+        {
+            let mut unique = BTreeSet::new();
+            for &site in sites {
+                let (origin, path) = context.sites.get(&site).ok_or_else(|| {
+                    Diagnostic::unsupported("local site is absent from the checked source")
+                })?;
+                let own = match (origin, context.root) {
+                    (Origin::Entry, None) => true,
+                    (Origin::Unit(unit), Some(root)) => unit.as_ref() == root,
+                    _ => false,
+                };
+                if !own {
+                    return Err(Diagnostic::unsupported(
+                        "portable package cannot claim a foreign local site",
+                    ));
+                }
+                if !unique.insert(path) {
+                    return Err(Diagnostic::unsupported("duplicate local site path"));
+                }
+                site_paths.push(Bytes(path.clone()));
+            }
+            if self.version < 8 {
+                self.version = 8;
+            }
+        }
+        let mut fields = vec![
             Text("sigmal-proof".into()),
             Uint(self.version),
             Text("first".into()),
@@ -415,7 +459,11 @@ impl Writer<'_> {
             Array(definitions),
             claim,
             proof,
-        ])))
+        ];
+        if self.version == 8 {
+            fields.insert(4, Array(site_paths));
+        }
+        Ok(wire::serialize(&Array(fields)))
     }
 
     fn profile_function(&mut self, name: impl Into<String>) -> Term {

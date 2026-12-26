@@ -1,0 +1,2 @@
+&{ makeUser; readUser; } = .ids;
+readUser (makeUser 7)

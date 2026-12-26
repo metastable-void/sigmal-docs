@@ -256,6 +256,7 @@ pub(crate) struct Contents<'a> {
     pub(crate) version: u64,
     pub(crate) profile: &'a str,
     pub(crate) imports: &'a [Item],
+    pub(crate) sites: &'a [Item],
     pub(crate) families: &'a [Item],
     pub(crate) definitions: &'a [Item],
     pub(crate) claim: &'a Item,
@@ -364,23 +365,48 @@ impl Contents<'_> {
 }
 
 fn contents(package: &Item) -> Checked<Contents<'_>> {
-    let [Text(magic), Uint(version @ 1..=7), Text(profile), imports, families, definitions, claim, evidence] = list(package)? else {
-        return Err("package header expected".into());
-    };
+    let fields = list(package)?;
+    let (magic, version, profile, imports, sites, families, definitions, claim, evidence) =
+        match fields {
+            [Text(magic), Uint(version @ 1..=7), Text(profile), imports, families, definitions, claim, evidence] =>
+                (magic, version, profile, imports, &[][..], families, definitions, claim, evidence),
+            [Text(magic), Uint(8), Text(profile), imports, sites, families, definitions, claim, evidence] =>
+                (magic, &8, profile, imports, list(sites)?, families, definitions, claim, evidence),
+            _ => return Err("package header expected".into()),
+        };
     if magic != "sigmal-proof" {
         return Err("package header expected".into());
     }
+    let imports = list(imports)?;
+    if *version == 8 && !imports.is_empty() {
+        return Err("local-site package cannot import by digest".into());
+    }
     Ok(Contents {
-        version: *version, profile, imports: list(imports)?, families: list(families)?,
-        definitions: list(definitions)?, claim, evidence,
+        version: *version, profile, imports, families: list(families)?,
+        sites, definitions: list(definitions)?, claim, evidence,
     })
 }
 
 fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a>> {
     let input = contents(package)?;
-    let Contents { imports, families, definitions, claim, evidence, .. } = input;
+    let Contents { imports, sites, families, definitions, claim, evidence, .. } = input;
     if !imports.is_empty() {
         return Err("link the imports first".into());
+    }
+    if input.version == 8 {
+        let mut paths = BTreeSet::new();
+        if sites.is_empty() {
+            return Err("version 8 needs local sites".into());
+        }
+        for site in sites {
+            let Bytes(path) = site else { return Err("local site path expected".into()) };
+            if path.len() <= b"sigmal-local-site-v8".len()
+                || !path.starts_with(b"sigmal-local-site-v8")
+                || !paths.insert(path)
+            {
+                return Err("invalid or duplicate local site path".into());
+            }
+        }
     }
     let first_version = if input.profile == "first" { input.version } else { 0 };
     let mut seen = Vec::new();

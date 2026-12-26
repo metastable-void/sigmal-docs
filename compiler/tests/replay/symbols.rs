@@ -220,8 +220,5 @@ fn the_profile_exposes_no_private_symbol_constructor_or_site() {
     *edit(&mut p, &[1]) = Uint(3);
     reject(&p, SYM.as_bytes(), ErrorKind::Invalid, "unknown term form");
     let private = Compiler::new().check(b"site = @{}; site").unwrap();
-    assert_eq!(
-        private.into_proof_package().unwrap_err().kind,
-        ErrorKind::Unsupported
-    );
+    assert!(private.into_proof_package().is_ok());
 }

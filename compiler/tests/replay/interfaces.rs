@@ -220,10 +220,10 @@ fn sites_in_labels_binders_and_arms_are_checked_against_source() {
         let src = source.as_bytes();
         let mut c = Compiler::new();
         let result = c.check(src).unwrap_or_else(|e| panic!("{e}: {source}"));
-        assert_eq!(
-            result.into_proof_package().unwrap_err().kind,
-            ErrorKind::Unsupported
-        );
+        let proof = result.into_proof_package().unwrap();
+        let mut portable = Compiler::new();
+        portable.add_portable_package("p", proof).unwrap();
+        portable.check(b".p").unwrap();
         let saved = c
             .check(src)
             .unwrap()

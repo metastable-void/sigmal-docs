@@ -348,12 +348,12 @@ mod tests {
         let mut k = Kernel::new(c.limits)?;
         let mut checker = Checker::new(&c, &mut k);
         let wanted = checker.kernel.arrows(&[U32, U32], U32)?;
-        Replay::new(&mut checker).package(&bytes, Some(wanted))?;
+        Replay::new(&mut checker).package(&bytes, Some(wanted), None)?;
 
         // A cached implementation of the right name with a different type.
         checker.scalars.words = Some(checker.entry(b"&{ U32Ops = &{ wrapAdd = 0; }; }", None)?);
         let error = Replay::new(&mut checker)
-            .package(&bytes, Some(wanted))
+            .package(&bytes, Some(wanted), None)
             .unwrap_err();
         assert_eq!(error.message, "invalid standard wrapAdd operation");
         Ok(())

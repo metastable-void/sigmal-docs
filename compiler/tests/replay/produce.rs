@@ -724,19 +724,19 @@ Law = &{ rec : Eq Pack p p; fun : Eq (Nat -> Nat) f f; };";
 #[test]
 fn missing_evidence_and_resource_exhaustion_cannot_yield_bytes() {
     let mut c = Compiler::new();
-    for source in [
-        "k = @{}; k",
-        ".machine.foldBytes",
-        "k = @{}; &{ @{ k } = &{}; }",
-        r"\ (A : $ { 0 }) -> $ { 0 } = { Box = #@{} { Mk(x : A); }; Box }",
-    ] {
-        let e = c
-            .check(source.as_bytes())
-            .unwrap()
-            .into_proof_package()
-            .unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Unsupported, "{source}: {e}");
-    }
+    let e = c
+        .check(b".machine.foldBytes")
+        .unwrap()
+        .into_proof_package()
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    c.add_unit("owner", b"k = @{}; k").unwrap();
+    let e = c
+        .check(b".owner")
+        .unwrap()
+        .into_proof_package()
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
     let ty = b"$ { 0 }";
     let len = c.check(ty).unwrap().into_proof_package().unwrap().len();
     c.limits.source_bytes = len;

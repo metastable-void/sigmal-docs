@@ -142,14 +142,12 @@ fn slots_preserve_the_brand_through_constructors_and_elimination() {
     let other = format!(
         "{PRE} Copy = #@{{}} {{ Nonnegative(n : Nat); NegativeStep(n : Nat); }}; Copy.Nonnegative 3"
     );
-    assert_eq!(
+    assert!(
         Compiler::new()
             .check(other.as_bytes())
             .unwrap()
             .into_proof_package()
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
+            .is_ok()
     );
 }
 

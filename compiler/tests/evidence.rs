@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use sigmal::{Compiler, ErrorKind, Export, Lookup, ProviderError};
 
+include!("../../book/src/examples/cbor-items.rs");
+
 const TWICE: &[u8] = include_bytes!("../../book/src/examples/twice.sigmal");
 const CLAIM: &[u8] = include_bytes!("../../book/src/examples/twice-claim.sigmal");
 const CLIENT: &[u8] = include_bytes!("../../book/src/examples/twice-client.sigmal");
@@ -117,6 +119,201 @@ fn portable_package_supplies_its_own_checked_claim() {
 }
 
 #[test]
+fn portable_package_keeps_its_own_nominal_brands_distinct() {
+    let source = include_bytes!("../../book/src/examples/portable-local-brands.sigmal");
+    let bytes = package(source);
+    let decoded = decode(&bytes).unwrap();
+    let fields = list(&decoded).unwrap();
+    assert_eq!(fields[1], Uint(8));
+    assert!(matches!(&fields[4], Array(sites) if sites.len() == 2));
+    let edited = String::from_utf8(source.to_vec())
+        .unwrap()
+        .replace("note = 1", "note = 2");
+    let edited = decode(&package(edited.as_bytes())).unwrap();
+    assert_eq!(fields[4], list(&edited).unwrap()[4]);
+    let mut compiler = Compiler::new();
+    compiler.add_portable_package("ids", bytes.clone()).unwrap();
+    assert_eq!(
+        compiler
+            .check(include_bytes!(
+                "../../book/src/examples/portable-local-brand-client.sigmal"
+            ))
+            .unwrap()
+            .as_nat(),
+        Some(7)
+    );
+    assert_eq!(
+        compiler
+            .check(b"&{ makeOrder; readUser; } = .ids; readUser (makeOrder 7)")
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+    let mut separate = Compiler::new();
+    separate.add_portable_package("a", bytes.clone()).unwrap();
+    separate
+        .add_portable_package("b", bytes.as_slice())
+        .unwrap();
+    assert_eq!(
+        separate
+            .check(b"x : .a.UserId = &{ value = 7; }; y : .b.UserId = x; y")
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+    let mut duplicate = decode(&bytes).unwrap();
+    let Array(fields) = &mut duplicate else {
+        panic!("package array")
+    };
+    let Array(sites) = &mut fields[4] else {
+        panic!("site table")
+    };
+    sites[1] = sites[0].clone();
+    let mut corrupted = Vec::new();
+    encode(&duplicate, &mut corrupted);
+    let mut compiler = Compiler::new();
+    compiler.add_portable_package("bad", corrupted).unwrap();
+    assert_eq!(
+        compiler.check(b".bad").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+
+    let mut named = Compiler::new();
+    let named_package = named
+        .check_with(source, Some("producer"), |_, _| unreachable!())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    named.add_portable_package("named", named_package).unwrap();
+    assert_eq!(
+        named
+            .check(b".named.readUser (.named.makeUser 7)")
+            .unwrap()
+            .as_nat(),
+        Some(7)
+    );
+    assert_eq!(
+        named
+            .check(b".named.UserId")
+            .unwrap()
+            .into_proof_package()
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn portable_local_sites_reject_untrusted_identity_claims() {
+    let bytes = package(b"T = &@{} { value : .std.core.Nat; }; T");
+    let make = |edit: &mut dyn FnMut(&mut Vec<Item>)| {
+        let mut decoded = decode(&bytes).unwrap();
+        let Array(fields) = &mut decoded else {
+            panic!("package array")
+        };
+        edit(fields);
+        let mut output = Vec::new();
+        encode(&decoded, &mut output);
+        output
+    };
+    for corrupted in [
+        make(&mut |fields| {
+            let Array(sites) = &mut fields[4] else {
+                panic!("site table")
+            };
+            sites[0] = Bytes(b"unknown-site-path".to_vec());
+        }),
+        make(&mut |fields| {
+            fields[3] = Array(vec![Bytes(vec![0; 32])]);
+        }),
+        make(&mut |fields| {
+            fn poison(term: &mut Item) -> bool {
+                let Array(items) = term else { return false };
+                if let [Uint(13), slot @ Uint(_)] = items.as_mut_slice() {
+                    *slot = Uint(99);
+                    return true;
+                }
+                items.iter_mut().any(poison)
+            }
+            assert!(poison(&mut fields[8]));
+        }),
+    ] {
+        let mut compiler = Compiler::new();
+        compiler.add_portable_package("bad", corrupted).unwrap();
+        assert_eq!(
+            compiler.check(b".bad").unwrap_err().kind,
+            ErrorKind::Invalid
+        );
+    }
+    assert_eq!(
+        Compiler::new().replay(&bytes, b"$ { 0 }").unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let mut claim = Compiler::new();
+    claim.add_unit("claim", b"$ { 0 }").unwrap();
+    claim.add_evidence("claim", bytes.as_slice()).unwrap();
+    assert_eq!(
+        claim.check(b".claim").unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let mut foreign = Compiler::new();
+    foreign
+        .add_unit("source", b"T = &@{} { value : .std.core.Nat; }; T")
+        .unwrap();
+    assert_eq!(
+        foreign
+            .check(b".source")
+            .unwrap()
+            .into_proof_package()
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+
+    let word = package(b"T = &@{} { value : .machine.U32; }; T");
+    let mut scalar = Compiler::new();
+    scalar.add_portable_package("word", word).unwrap();
+    scalar.check(b".word").unwrap();
+
+    let local_key = package(b"k = @{}; &{ key = k; @{ k } = 42; }");
+    let mut corrupt = decode(&local_key).unwrap();
+    let Array(fields) = &mut corrupt else {
+        panic!("package array")
+    };
+    fn poison_key(term: &mut Item) -> bool {
+        let Array(items) = term else { return false };
+        if let [Uint(3), slot @ Uint(_)] = items.as_mut_slice() {
+            *slot = Uint(99);
+            return true;
+        }
+        items.iter_mut().any(poison_key)
+    }
+    assert!(poison_key(&mut fields[8]));
+    let mut corrupted = Vec::new();
+    encode(&corrupt, &mut corrupted);
+    let mut invalid = Compiler::new();
+    invalid.add_portable_package("key", corrupted).unwrap();
+    assert_eq!(invalid.check(b".key").unwrap_err().kind, ErrorKind::Invalid);
+
+    let mut lookup = Compiler::new();
+    lookup.add_portable_package("key", local_key).unwrap();
+    assert_eq!(
+        lookup
+            .check_with(b".@{ .key.key }", None, |query, offer| match query {
+                Lookup::Local {
+                    producer: Some("key"),
+                    site,
+                } if site.starts_with(b"sigmal-local-site-v8") => offer(b"target"),
+                Lookup::Read("target") => offer(b"42"),
+                _ => panic!("unexpected lookup: {query:?}"),
+            })
+            .unwrap()
+            .as_nat(),
+        Some(42)
+    );
+}
+
+#[test]
 fn built_in_root_names_can_be_resolver_unit_ids() {
     let mut claim = Compiler::new();
     claim.add_evidence("std", package(b"42")).unwrap();
@@ -201,6 +398,26 @@ fn portable_package_obeys_budgets_and_grants_no_ownership_contract() {
     compiler.add_portable_package("p", package(source)).unwrap();
     let wrapper = br"&{ ... } = .std.ownership; H = .machine.U32;
         f = \ (h : H) -> H = .p h;
+        _ (Contract 0 (H -> H) f) = transfer H f;
+        f";
+    assert!(
+        compiler
+            .check(wrapper)
+            .unwrap_err()
+            .message
+            .contains("no checked ownership contract")
+    );
+
+    let source = br"&{ ... } = .std.ownership;
+        H = &@{} { value : .machine.U32; };
+        pass = \ (h : H) -> H = h;
+        _ (Contract 0 (H -> H) pass) = transfer H pass;
+        &{ H = H; pass = pass; }";
+    let mut compiler = Compiler::new();
+    compiler.add_portable_package("p", package(source)).unwrap();
+    let wrapper = br"&{ ... } = .std.ownership;
+        H = .p.H;
+        f = \ (h : H) -> H = .p.pass h;
         _ (Contract 0 (H -> H) f) = transfer H f;
         f";
     assert!(

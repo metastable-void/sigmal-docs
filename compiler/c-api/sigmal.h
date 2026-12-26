@@ -45,9 +45,8 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
    Empty input permits a null native pointer or the Wasm end offset. */
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 /* Check the source and return a closed proof. The writer uses version 1
-   unless it needs a standard family slot (version 2), a profile function
-   (version 3) or an inline nominal record (version 4). Versions 2 through
-   4 are experimental.
+   unless its terms need a later format, up to version 8 for the unit's own
+   local nominal sites. Versions 2 through 8 are experimental.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 /* PROVE_LIBRARY also exports the result as transparent definition zero. */
 /* INTERFACE saves a judgment up to renaming of local sites. The original
@@ -315,7 +314,8 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
    it cannot also have a source-table entry. The built-in text roots std and
    machine cannot be table keys. Evidence and interfaces with either ID are
    rejected in table mode; in resolver mode another text or nontext key may
-   select those IDs. A PORTABLE package supplies no local-site identity or
+   select those IDs. A version 8 PORTABLE package can introduce its own local
+   sites under the selected ID. It supplies no foreign local-site identity or
    ownership contract. Leave the entry ID out.
    Keep the table and byte ranges readable and unchanged through return.
    Use 1 to 4096 UTF-8 bytes per ID. Package diagnostics append " (evidence)"

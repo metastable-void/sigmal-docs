@@ -310,10 +310,11 @@ pub enum Lookup<'a> {
     /// encoding has at least 17 bytes and ends in a nonzero byte.
     WideNat(&'a [u8]),
     Bytes(&'a [u8]),
-    /// An opaque structural path to an introduction in the producer. An
-    /// anonymous entry has no ID. The path alone does not identify the owner's
-    /// checked definition: scope persisted mappings to the pinned source and
-    /// dependency snapshot unless owner correspondence has been verified.
+    /// An opaque structural path to a local introduction. An anonymous entry
+    /// has no ID. A portable package asserts its path without producer source;
+    /// scope persisted mappings to its pinned package bytes. For source units,
+    /// scope them to the pinned source and dependency snapshot unless owner
+    /// correspondence has been verified. A path alone proves no owner identity.
     /// Use the producer and path together; two producers may have equal paths.
     /// Rebuild mappings when the path encoding version changes.
     Local {
@@ -414,8 +415,9 @@ impl Compiler {
     /// its ID takes precedence over source lookup for the whole request.
     /// The built-in `.std` and `.machine` roots still take precedence over
     /// matching text keys; another key may select either ID.
-    /// Its checked claim supplies the type. Local sites and ownership contracts
-    /// cannot be recovered from this package, so imports grant neither.
+    /// Its checked claim supplies the type. Version 8 packages can introduce
+    /// their own local sites under this ID. Imported sites and ownership
+    /// contracts still need producer evidence; this package grants neither.
     pub fn add_portable_package<'a>(
         &mut self,
         id: &str,
@@ -1401,8 +1403,9 @@ impl Checked {
     /// uses version 1 unless it needs a standard family slot (experimental
     /// version 2), a profile function (version 3) or an inline nominal record
     /// (version 4), an inferred match level (version 5), or an inferred
-    /// universe in the judgment (version 6).
-    /// Versions 2 through 6 are experimental.
+    /// universe in the judgment (version 6), an open record key (version 7),
+    /// or its own local nominal sites (version 8).
+    /// Versions 2 through 8 are experimental.
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

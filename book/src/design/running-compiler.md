@@ -1168,7 +1168,13 @@ The explicit portable ID is reserved for that request. It wins over a resolver's
 
 The freestanding guest accepts the same `--portable twice=twice.cbor` option through `compiler/run-guest.sh`. Its next boot reads only the package and the client source.
 
-Portable packages provide no verified origin for a private local symbol and no checked ownership contract. The reader rejects a local site it cannot verify, and a safe caller cannot treat an imported function as transferring or lending an owner without a contract checked from source. A [saved interface](#checking-an-interface-against-source) still needs its producer source.
+Version 8 packages can carry a table of sites introduced by their own unit. The reader binds each site to the logical ID selected for the package, so [two nominal record types](../examples/portable-local-brands.sigmal) stay distinct when a [client](../examples/portable-local-brand-client.sigmal) imports them without producer source. The table asserts each path; replay checks the package's types and values but cannot prove that the path came from particular source text. The host pins the selected package bytes as part of its build input. The writer rejects a foreign site, and version 8 packages cannot import by digest. A package still grants no checked ownership contract, so a safe caller cannot treat an imported function as transferring or lending an owner without a contract checked from source. A [saved interface](#checking-an-interface-against-source) still needs its producer source.
+
+```sh
+target/release/sigmalc prove < book/src/examples/portable-local-brands.sigmal > ids.cbor
+target/release/sigmalc check --portable ids=ids.cbor \
+    < book/src/examples/portable-local-brand-client.sigmal
+```
 
 #### Reusing a public nominal identity
 
