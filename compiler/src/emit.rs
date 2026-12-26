@@ -903,6 +903,7 @@ impl<'a> Body<'a> {
     }
 
     fn fold(&mut self, k: &mut Kernel, step: Id, seed: Id, range: ByteRange) -> Result<String> {
+        let seed = self.scalar_bits_with_folds(k, seed, U32, 0)?;
         let (tag, size, base, address, index, length) = match range {
             ByteRange::Slice(target) => {
                 // Each branch owns a loop, but all use the same ABI inputs.
@@ -927,8 +928,8 @@ impl<'a> Body<'a> {
                 offset,
                 count,
             } => {
-                let start = self.scalar(k, offset, U32)?;
-                let len = self.scalar(k, count, U32)?;
+                let start = self.scalar_bits_with_folds(k, offset, U32, 0)?;
+                let len = self.scalar_bits_with_folds(k, count, U32, 0)?;
                 // Add only after widening. Wasm takes the low 32 bits of
                 // a valid address and native offsets keep their high bit.
                 writeln!(self.ir, "  %start{n} = zext i32 {start} to i64").unwrap();
@@ -943,7 +944,6 @@ impl<'a> Body<'a> {
                 )
             }
         };
-        let seed = self.scalar(k, seed, U32)?;
         let acc = k.put(Node::Var)?;
         let byte = k.put(Node::Var)?;
         let value = k.specialize(step, &[acc, byte], 0)?;

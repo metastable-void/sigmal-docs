@@ -1,0 +1,13 @@
+Nat = .std.core.Nat;
+&{ Bytes; M; U8; U32; eqWord; foldBytes; wrapAdd; widen; } = .machine;
+twice = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (twice k) 2;
+};
+add = \ (sum : U32) (byte : U8) -> U32 = wrapAdd sum (widen byte);
+\ (input : Bytes) (n : U32) -> M U32 = ^ eqWord n 0 {
+    True => foldBytes add
+        (twice (.std.low.convert.u32.nat (wrapAdd n 3))) input;
+    False => foldBytes add
+        (twice (.std.low.convert.u32.nat (wrapAdd n 1))) input;
+}

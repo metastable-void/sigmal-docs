@@ -213,6 +213,37 @@ fn qualified_operations_can_fill_an_inferred_parameter() {
 }
 
 #[test]
+fn a_slice_fold_accepts_a_word_backed_seed_in_each_arm() {
+    let source = include_str!("../../book/src/examples/byte-fold-nat-seed.sigmal");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let binding = Export::new("byteSeedFold", 1);
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = binding.byte_fold_ir(&unit, target).unwrap();
+        assert!(ir.contains("nat_test"));
+        assert_eq!(
+            ir.lines()
+                .filter(|line| line.starts_with("test.nat_done") && line.ends_with(':'))
+                .count(),
+            2
+        );
+        #[cfg(feature = "llvm")]
+        binding.byte_fold_object(&unit, target).unwrap();
+    }
+    let unsupported = source.replace(
+        "wrapAdd sum (widen byte)",
+        "wrapAdd sum (twice (.std.low.convert.u32.nat (widen byte)))",
+    );
+    assert_ne!(unsupported, source);
+    let unit = Compiler::new().check(unsupported.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert_eq!(
+            binding.byte_fold_ir(&unit, target).unwrap_err().kind,
+            ErrorKind::Limit
+        );
+    }
+}
+
+#[test]
 fn byte_folds_check_every_word_parameter_and_the_result() {
     let c = Compiler::new();
     let source = include_str!("../../book/src/examples/crc32-update.sigmal");

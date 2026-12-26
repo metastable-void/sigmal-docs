@@ -1,0 +1,16 @@
+Nat = .std.core.Nat;
+&{ U8; U32; wrapAdd; widen; } = .machine;
+twice = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (twice k) 2;
+};
+add = \ (sum : U32) (byte : U8) -> U32 = wrapAdd sum (widen byte);
+\ (R : $ { 0 }) (done : U32 -> R)
+  (ops : &{ scan : U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R; })
+  (start : U32) (len : U32) (seed : U32) -> R =
+    ops.scan
+        (twice (.std.low.convert.u32.nat start))
+        (twice (.std.low.convert.u32.nat len))
+        add
+        (twice (.std.low.convert.u32.nat seed))
+        done

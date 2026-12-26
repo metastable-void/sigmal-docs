@@ -39,6 +39,30 @@ fn both_read_results_and_state_changes_matter() {
 
 const PATCH: &str = include_str!("../../book/src/examples/fold-patch.sigmal");
 const CHOICE: &str = include_str!("../../book/src/examples/fold-choice.sigmal");
+const RAM_FOLD_BOUNDS: &str = include_str!("../../book/src/examples/ram-fold-bounds.sigmal");
+
+#[test]
+fn a_ram_fold_accepts_word_backed_bounds_and_seed() {
+    let unit = Compiler::new().check(RAM_FOLD_BOUNDS.as_bytes()).unwrap();
+    let binding = Export::new("ramFoldBounds", 3)
+        .with_operations(&[("scan", FoldU8)])
+        .unwrap();
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("%start0 = zext i32 %nat_acc"));
+    assert!(ir.contains("%len0 = zext i32 %nat_acc"));
+    assert!(ir.contains("phi i32 [ %nat_acc"));
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&unit, target).unwrap();
+    }
+    let step_fold = RAM_FOLD_BOUNDS.replace(
+        "wrapAdd sum (widen byte)",
+        "wrapAdd sum (twice (.std.low.convert.u32.nat (widen byte)))",
+    );
+    assert_ne!(step_fold, RAM_FOLD_BOUNDS);
+    let unit = Compiler::new().check(step_fold.as_bytes()).unwrap();
+    assert_eq!(binding.llvm_ir(&unit).unwrap_err().kind, ErrorKind::Limit);
+}
 
 #[test]
 fn the_pure_patch_model_observes_both_folds_and_the_store() {

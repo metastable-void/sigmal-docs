@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: CC0-1.0 */
 #include <stdint.h>
+#include <stddef.h>
 
 extern uint32_t wordPower(uint32_t base, uint32_t count);
 extern uint32_t wordAfter(uint32_t base, uint32_t count);
@@ -17,6 +18,9 @@ extern uint32_t foldArg(uint32_t count);
 extern uint32_t foldChoiceArg(uint32_t flag, uint64_t count);
 extern uint32_t inactiveZeroFold(uint64_t count, uint64_t other);
 extern uint32_t repeatFold(uint32_t current, uint32_t count);
+extern uint32_t ramFoldBounds(const uint8_t *data, uint32_t start,
+                              uint32_t len, uint32_t seed);
+extern uint32_t byteSeedFold(const uint8_t *data, size_t len, uint32_t seed);
 
 static uint32_t sent;
 uint32_t sendWord(uint32_t value) {
@@ -81,6 +85,12 @@ int check_word_nat(void) {
         inactiveZeroFold(0, 5) != 243) return 46;
     if (repeatFold(0, 5) != 10 || repeatFold(0, 0) != 8 ||
         repeatFold(8, UINT32_MAX) != 8) return 47;
+    const uint8_t fold_data[] = {9, 9, 1, 2, 3, 4, 9};
+    if (ramFoldBounds(fold_data, 1, 2, 3) != 16 ||
+        ramFoldBounds(fold_data, 1, 0, 3) != 6) return 48;
+    if (byteSeedFold(fold_data + 2, 4, 0) != 16 ||
+        byteSeedFold(fold_data + 2, 4, 5) != 22 ||
+        byteSeedFold(fold_data, 0, 5) != 12) return 49;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;

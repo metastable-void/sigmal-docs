@@ -371,6 +371,10 @@ check_word_nat() (
             < book/src/examples/word-nat-zero-arm-fold.sigmal > "$work/$target-word-nat-zero-arm-fold.o"
         "$cli" "$target-object" repeatFold 2 --repeat again \
             < book/src/examples/repeat-word-nat.sigmal > "$work/$target-repeat-word-nat.o"
+        "$cli" "$target-object" ramFoldBounds 3 --fold-u8 scan \
+            < book/src/examples/ram-fold-bounds.sigmal > "$work/$target-ram-fold-bounds.o"
+        "$cli" "$target-object" byteSeedFold bytes/1 \
+            < book/src/examples/byte-fold-nat-seed.sigmal > "$work/$target-byte-fold-nat-seed.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
     done
@@ -385,7 +389,9 @@ check_word_nat() (
         "$work/x86_64-word-nat-call-argument.o" \
         "$work/x86_64-word-nat-choice-call-argument.o" \
         "$work/x86_64-word-nat-zero-arm-fold.o" \
-        "$work/x86_64-repeat-word-nat.o" -o "$work/word-nat"
+        "$work/x86_64-repeat-word-nat.o" \
+        "$work/x86_64-ram-fold-bounds.o" \
+        "$work/x86_64-byte-fold-nat-seed.o" -o "$work/word-nat"
     "$work/word-nat"
     "$clang" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
         -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/word-nat-caller.o"
@@ -406,6 +412,8 @@ check_word_nat() (
         --object "choice-call-argument=$work/wasm32-word-nat-choice-call-argument.o" \
         --object "zero-arm-fold=$work/wasm32-word-nat-zero-arm-fold.o" \
         --object "repeat-word-nat=$work/wasm32-repeat-word-nat.o" \
+        --object "ram-fold-bounds=$work/wasm32-ram-fold-bounds.o" \
+        --object "byte-fold-nat-seed=$work/wasm32-byte-fold-nat-seed.o" \
         --object "caller=$work/word-nat-caller.o" \
         < book/src/examples/return-word.sigmal > "$work/word-nat.wasm"
     test "$(wasm-interp "$work/word-nat.wasm" -r checkWordNat)" = \
