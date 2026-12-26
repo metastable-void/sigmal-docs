@@ -217,6 +217,41 @@ pub(crate) fn import_record(kernel: &mut Kernel, ty: Id, payload: Item) -> Resul
     Ok(Some(kernel.apply(wrap.value, payload.value, 0)?))
 }
 
+// DECISION(2026-12-26): Recheck the fixed converter lazily for replayed code. Why: a proof package cannot supply its own trusted conversion reference.
+pub(crate) fn word_nat_u64(kernel: &mut Kernel) -> Result<Id> {
+    if let Some(conversion) = kernel.word_nat_u64 {
+        return Ok(conversion);
+    }
+    let previous_distance = kernel.distance_step;
+    let result = kernel.with_word_nat_profile(|kernel| {
+        let compiler = Compiler::new();
+        let mut checker = Checker::new(&compiler, kernel);
+        let core = if let Some(indices) = checker.kernel.indices {
+            let int = checker.ensure_numbers()?.0;
+            let ty = |value| Item { value, ty: TYPE };
+            checker.record(alloc::vec![
+                ("Bool".into(), ty(BOOL)),
+                ("Result".into(), indices.result),
+                ("Nat".into(), ty(NAT)),
+                ("Int".into(), ty(int)),
+            ])?
+        } else {
+            checker.standard_core()?
+        };
+        let mut env = Env::default();
+        env.names.insert("core".into(), core);
+        checker.standard_converter(&mut env)?;
+        checker
+            .kernel
+            .word_nat_u64
+            .ok_or_else(|| Diagnostic::unsupported("standard U64-to-Nat conversion is unavailable"))
+    });
+    if previous_distance.is_some() {
+        kernel.distance_step = previous_distance;
+    }
+    result
+}
+
 impl<'a> Checker<'a> {
     fn new(compiler: &'a Compiler, kernel: &'a mut Kernel) -> Self {
         Self {
@@ -330,18 +365,7 @@ impl<'a> Checker<'a> {
                 env.names.insert("core".into(), core);
                 let bits = self.bit_operations(core).map_err(numeral::profile_error)?;
                 env.names.insert("bits".into(), bits);
-                let lib = self.coverage_library()?;
-                env.names
-                    .insert("distance".into(), self.field(lib, &"distance".into())?);
-                let convert = parser::parse(include_str!(
-                    "../../book/src/examples/integer-conversions.sigmal"
-                ))
-                .and_then(|source| self.term(&source, &mut env, None, 0))
-                .map_err(numeral::profile_error)?;
-                let u64_conversions = self.field(convert, &"u64".into())?;
-                let from_word = self.field(u64_conversions, &"nat".into())?;
-                self.kernel.word_nat_u64 = Some(from_word.value);
-                env.names.insert("convert".into(), convert);
+                self.standard_converter(&mut env)?;
                 let low = parser::parse(include_str!(
                     "../../book/src/examples/fixed-arithmetic.sigmal"
                 ))
@@ -358,6 +382,22 @@ impl<'a> Checker<'a> {
         };
         self.profile.insert(key, value);
         Ok(value)
+    }
+
+    fn standard_converter(&mut self, env: &mut Env) -> Result<()> {
+        let lib = self.coverage_library()?;
+        env.names
+            .insert("distance".into(), self.field(lib, &"distance".into())?);
+        let convert = parser::parse(include_str!(
+            "../../book/src/examples/integer-conversions.sigmal"
+        ))
+        .and_then(|source| self.term(&source, env, None, 0))
+        .map_err(numeral::profile_error)?;
+        let u64_conversions = self.field(convert, &"u64".into())?;
+        let from_word = self.field(u64_conversions, &"nat".into())?;
+        self.kernel.word_nat_u64 = Some(from_word.value);
+        env.names.insert("convert".into(), convert);
+        Ok(())
     }
 
     fn machine(&mut self) -> Result<Item> {
@@ -879,4 +919,35 @@ fn define(
     }
     env.names.insert(key.clone(), item);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_converter_reuses_an_existing_index_profile() -> Result<()> {
+        let compiler = Compiler::new();
+        let mut kernel = Kernel::new(compiler.limits)?;
+        {
+            let mut checker = Checker::new(&compiler, &mut kernel);
+            checker.standard_core()?;
+            checker.coverage_library()?;
+        }
+        assert!(kernel.word_nat_u64.is_none());
+        let distance = kernel.distance_step;
+        assert!(distance.is_some());
+        let conversion = word_nat_u64(&mut kernel)?;
+        assert_eq!(kernel.word_nat_u64, Some(conversion));
+        assert_eq!(kernel.distance_step, distance);
+        let mut limits = compiler.limits;
+        limits.steps = 1_000;
+        let mut baseline = Kernel::new(limits)?;
+        let mut limited = Kernel::new(limits)?;
+        word_nat_u64(&mut limited)?;
+        for _ in 0..=1_000 {
+            assert_eq!(limited.spend(1).is_ok(), baseline.spend(1).is_ok());
+        }
+        Ok(())
+    }
 }

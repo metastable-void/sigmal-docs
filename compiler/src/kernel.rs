@@ -393,6 +393,22 @@ impl Kernel {
         Ok(k)
     }
 
+    pub(crate) fn with_word_nat_profile<T>(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let before = self.terms.len();
+        let max_nodes = self.max_nodes;
+        let remaining = self.remaining;
+        // shortcut: the fixed converter gets 16,384 nodes and 65,536 steps; raise these if its checked source grows.
+        self.max_nodes = before.saturating_add(16_384);
+        self.remaining = 65_536;
+        let result = build(self);
+        self.max_nodes = max_nodes.saturating_add(self.terms.len() - before);
+        self.remaining = remaining;
+        result
+    }
+
     // Only the successor arm of the profile's checked distance function
     // may use the shortcut. Its two lambda parameters are the limit and n.
     pub fn checked_distance_step(&self, distance: Id) -> Result<Id> {

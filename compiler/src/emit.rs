@@ -831,14 +831,12 @@ loop{tag}:
         let Some(word) = word_nat_candidate(k, subject) else {
             return Ok(None);
         };
-        let Some(from_word) = k.word_nat_u64 else {
-            return Ok(None);
-        };
-        let expected = k.apply(from_word, word, 0)?;
-        if !k.equal(subject, expected, 0)? {
+        if !matches!(k.get(elim.motive), Node::Lam { body: U32, .. }) {
             return Ok(None);
         }
-        if !matches!(k.get(elim.motive), Node::Lam { body: U32, .. }) {
+        let from_word = crate::check::word_nat_u64(k)?;
+        let expected = k.apply(from_word, word, 0)?;
+        if !k.equal(subject, expected, 0)? {
             return Ok(None);
         }
         let family = k.family(NAT)?;

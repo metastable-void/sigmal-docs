@@ -131,6 +131,19 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
         .unwrap();
     assert!(ir.contains("select i1"));
     assert!(!ir.contains("nat_test"));
+    let package = check(fake).into_proof_package().unwrap();
+    let mut tight = Compiler::new();
+    tight.limits.steps = 100_000;
+    let replayed = tight
+        .replay(&package, b".machine.U64 -> .machine.U32")
+        .unwrap();
+    let ir = Export::new("replayedFakeWordNat", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&replayed)
+        .unwrap();
+    assert!(ir.contains("select i1"));
+    assert!(!ir.contains("nat_test"));
 
     let predecessor = r"Nat = .std.core.Nat;
         &{ U32; wrapAdd; } = .machine;
@@ -155,10 +168,9 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
     let replayed = Compiler::new()
         .replay(&package, b".machine.U32 -> .machine.U32 -> .machine.U32")
         .unwrap();
-    assert_eq!(
-        replayed.llvm_ir("replayedWordPower", 2).unwrap_err().kind,
-        ErrorKind::Limit
-    );
+    let ir = replayed.llvm_ir("replayedWordPower", 2).unwrap();
+    assert!(ir.contains("icmp ult i64"));
+    assert!(ir.contains("mul i32 %arg0"));
 }
 
 #[test]
