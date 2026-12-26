@@ -15,6 +15,99 @@ fn error(source: &str, kind: ErrorKind) {
 const NAT: &str = "&{ Nat; Bool; } = .std.core.prelude;";
 
 #[test]
+fn a_word_backed_record_fold_shares_its_state_and_accepts_nested_steps() {
+    let bound = Export::new("recordFold", 1)
+        .with_scalars(&[Scalar::U32], Scalar::U64)
+        .unwrap();
+    for source in [
+        include_str!("../../book/src/examples/word-nat-record-fib.sigmal"),
+        include_str!("../../book/src/examples/word-nat-record-swap.sigmal"),
+    ] {
+        let checked = check(source);
+        let ir = bound.llvm_ir(&checked).unwrap();
+        assert_eq!(
+            ir.lines()
+                .filter(|line| line.starts_with("nat_test") && line.ends_with(':'))
+                .count(),
+            1
+        );
+        assert!(ir.contains("%nat_acc0_0 = phi i64"));
+        assert!(ir.contains("%nat_acc0_1 = phi i64"));
+        let package = checked.into_proof_package().unwrap();
+        let replayed = Compiler::new()
+            .replay(&package, b".machine.U32 -> .machine.U64")
+            .unwrap();
+        assert!(bound.llvm_ir(&replayed).unwrap().contains("nat_test0:"));
+    }
+    let nested = bound
+        .llvm_ir(&check(include_str!(
+            "../../book/src/examples/word-nat-record-nested.sigmal"
+        )))
+        .unwrap();
+    assert_eq!(
+        nested
+            .lines()
+            .filter(|line| line.starts_with("nat_test") && line.ends_with(':'))
+            .count(),
+        2
+    );
+    assert!(nested.contains("%nat_fold_step0_1 = phi i64 [ %v3, %nat_done1 ]"));
+
+    let mixed = bound
+        .llvm_ir(&check(include_str!(
+            "../../book/src/examples/word-nat-record-mixed.sigmal"
+        )))
+        .unwrap();
+    assert!(mixed.contains("%nat_acc0_0 = phi i32"));
+    assert!(mixed.contains("%nat_acc0_2 = phi i1"));
+
+    let constant = Export::new("recordConstant", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(include_str!(
+            "../../book/src/examples/word-nat-record-constant.sigmal"
+        )))
+        .unwrap();
+    assert!(!constant.contains("nat_test"));
+    assert!(constant.contains("icmp ne i64 %arg0, 0"));
+}
+
+#[test]
+fn record_fold_lowering_keeps_its_flat_state_and_predecessor_limits() {
+    let bound = Export::new("unsupportedRecord", 1)
+        .with_scalars(&[Scalar::U32], Scalar::U64)
+        .unwrap();
+    for source in [
+        r"Nat = .std.core.Nat; &{ U32; U64; wrapAdd64; } = .machine;
+          State = &{ a : U64; b : Nat; };
+          walk = \ (n : Nat) -> State = ^ n {
+              Zero => &{ a = 0; b = 0; };
+              S k => { s = walk k; &{ a = wrapAdd64 s.a 1; b = Nat.S s.b; } };
+          };
+          \ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).a",
+        r"Nat = .std.core.Nat; &{ U32; U64; wrapAdd64; } = .machine;
+          State = &@{} { a : U64; b : U64; };
+          walk = \ (n : Nat) -> State = ^ n {
+              Zero => &{ a = 0; b = 1; };
+              S k => { s = walk k; &{ a = s.b; b = wrapAdd64 s.a s.b; } };
+          };
+          \ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).a",
+        r"Nat = .std.core.Nat; &{ U32; U64; wrapAdd64; } = .machine;
+          State = &{ a : U64; b : U64; };
+          walk = \ (n : Nat) -> State = ^ n {
+              Zero => &{ a = 0; b = 1; };
+              S k => ^ k {
+                  Zero => &{ a = 1; b = 1; };
+                  S j => { s = walk k; &{ a = s.b; b = wrapAdd64 s.a s.b; } };
+              };
+          };
+          \ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).a",
+    ] {
+        assert!(bound.llvm_ir(&check(source)).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn a_word_backed_natural_recursor_uses_a_finite_loop() {
     let ir = check(include_str!(
         "../../book/src/examples/word-nat-power.sigmal"

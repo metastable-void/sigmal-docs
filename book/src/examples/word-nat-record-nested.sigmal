@@ -1,0 +1,21 @@
+Nat = .std.core.Nat;
+&{ U32; U64; wrapAdd64; } = .machine;
+State = &{ a : U64; b : U64; };
+
+count = \ (n : Nat) -> U64 = ^ n {
+    Zero => 0;
+    S k => wrapAdd64 (count k) 1;
+};
+outer = \ (n : Nat) -> State = ^ n {
+    Zero => &{ a = 1; b = 0; };
+    S k => {
+        previous = outer k;
+        &{
+            a = wrapAdd64 previous.a 1;
+            b = wrapAdd64 previous.b
+                (count (.std.low.convert.u64.nat previous.a));
+        }
+    };
+};
+
+\ (n : U32) -> U64 = (outer (.std.low.convert.u32.nat n)).b

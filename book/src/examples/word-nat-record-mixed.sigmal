@@ -1,0 +1,21 @@
+Nat = .std.core.Nat;
+Bool = .std.core.Bool;
+&{ U32; U64; wrapAdd; wrapAdd64; } = .machine;
+State = &{ count : U32; sum : U64; flip : Bool; };
+
+walk = \ (n : Nat) -> State = ^ n {
+    Zero => &{ count = 0; sum = 0; flip = Bool.True; };
+    S k => {
+        old = walk k;
+        ^ old.flip {
+            False => old;
+            True => &{
+                count = wrapAdd old.count 1;
+                sum = wrapAdd64 old.sum 2;
+                flip = Bool.False;
+            };
+        }
+    };
+};
+
+\ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).sum

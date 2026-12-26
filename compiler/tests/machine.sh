@@ -385,6 +385,16 @@ check_word_nat() (
             < book/src/examples/byte-fold-selected-step.sigmal > "$work/$target-byte-fold-selected-step.o"
         "$cli" "$target-object" wordConstant 'U64->U32' \
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
+        "$cli" "$target-object" fibRecord 'U32->U64' \
+            < book/src/examples/word-nat-record-fib.sigmal > "$work/$target-word-nat-record-fib.o"
+        "$cli" "$target-object" swapRecord 'U32->U64' \
+            < book/src/examples/word-nat-record-swap.sigmal > "$work/$target-word-nat-record-swap.o"
+        "$cli" "$target-object" nestedRecord 'U32->U64' \
+            < book/src/examples/word-nat-record-nested.sigmal > "$work/$target-word-nat-record-nested.o"
+        "$cli" "$target-object" mixedRecord 'U32->U64' \
+            < book/src/examples/word-nat-record-mixed.sigmal > "$work/$target-word-nat-record-mixed.o"
+        "$cli" "$target-object" constantRecord 'U64->U64' \
+            < book/src/examples/word-nat-record-constant.sigmal > "$work/$target-word-nat-record-constant.o"
     done
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
         "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-after.o" \
@@ -399,6 +409,11 @@ check_word_nat() (
         "$work/x86_64-word-nat-projected-call.o" \
         "$work/x86_64-word-nat-shared-projected.o" \
         "$work/x86_64-word-nat-zero-arm-fold.o" \
+        "$work/x86_64-word-nat-record-fib.o" \
+        "$work/x86_64-word-nat-record-swap.o" \
+        "$work/x86_64-word-nat-record-nested.o" \
+        "$work/x86_64-word-nat-record-mixed.o" \
+        "$work/x86_64-word-nat-record-constant.o" \
         "$work/x86_64-repeat-word-nat.o" \
         "$work/x86_64-ram-fold-bounds.o" \
         "$work/x86_64-byte-fold-nat-seed.o" \
@@ -425,6 +440,11 @@ check_word_nat() (
         --object "projected-call=$work/wasm32-word-nat-projected-call.o" \
         --object "shared-projected=$work/wasm32-word-nat-shared-projected.o" \
         --object "zero-arm-fold=$work/wasm32-word-nat-zero-arm-fold.o" \
+        --object "record-fib=$work/wasm32-word-nat-record-fib.o" \
+        --object "record-swap=$work/wasm32-word-nat-record-swap.o" \
+        --object "record-nested=$work/wasm32-word-nat-record-nested.o" \
+        --object "record-mixed=$work/wasm32-word-nat-record-mixed.o" \
+        --object "record-constant=$work/wasm32-word-nat-record-constant.o" \
         --object "repeat-word-nat=$work/wasm32-repeat-word-nat.o" \
         --object "ram-fold-bounds=$work/wasm32-ram-fold-bounds.o" \
         --object "byte-fold-nat-seed=$work/wasm32-byte-fold-nat-seed.o" \

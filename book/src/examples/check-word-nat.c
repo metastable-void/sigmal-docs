@@ -19,6 +19,11 @@ extern uint32_t foldChoiceArg(uint32_t flag, uint64_t count);
 extern uint32_t projectedCall(uint32_t flag, uint32_t count);
 extern uint32_t sharedProjected(uint32_t flag, uint32_t count);
 extern uint32_t inactiveZeroFold(uint64_t count, uint64_t other);
+extern uint64_t fibRecord(uint32_t count);
+extern uint64_t swapRecord(uint32_t count);
+extern uint64_t nestedRecord(uint32_t count);
+extern uint64_t mixedRecord(uint32_t count);
+extern uint64_t constantRecord(uint64_t count);
 extern uint32_t repeatFold(uint32_t current, uint32_t count);
 extern uint32_t ramFoldBounds(const uint8_t *data, uint32_t start,
                               uint32_t len, uint32_t seed);
@@ -34,6 +39,23 @@ uint32_t sendWord(uint32_t value) {
 }
 
 int check_word_nat(void) {
+    uint64_t a = 0, b = 1;
+    for (uint32_t n = 0; n <= 94; ++n) {
+        if (fibRecord(n) != a) return 126;
+        uint64_t next = a + b;
+        a = b;
+        b = next;
+    }
+    for (uint32_t n = 0; n <= 257; ++n) {
+        if (swapRecord(n) != (n & 1 ? 40u : 32u)) return 127;
+    }
+    for (uint32_t n = 0; n <= 16; ++n) {
+        if (nestedRecord(n) != ((uint64_t)n * (n + 1) / 2)) return 128;
+    }
+    if (mixedRecord(0) != 0 || mixedRecord(1) != 2 ||
+        mixedRecord(2) != 2 || mixedRecord(10) != 2) return 130;
+    if (constantRecord(0) != 1 || constantRecord(1) != 3 ||
+        constantRecord(UINT64_MAX) != 3) return 129;
     const uint32_t bases[] = {0, 1, 2, 257, UINT32_MAX};
     const uint32_t counts[] = {0, 1, 2, 10, 255, 256, 257, 65536};
     for (unsigned i = 0; i < sizeof bases / sizeof bases[0]; ++i) {

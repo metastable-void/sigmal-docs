@@ -612,9 +612,66 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
     Ok(Some((word, zero, next, acc)))
 }
 
+struct RecordWordFold {
+    fold: Id,
+    word: Id,
+    zero: Id,
+    next: Id,
+    acc: Id,
+    fields: Vec<Field>,
+    selected: usize,
+}
+
+fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordWordFold>> {
+    let Node::Projection(fold, key) = k.get(result).clone() else {
+        return Ok(None);
+    };
+    let Node::Cases { elim, .. } = k.get(fold) else {
+        return Ok(None);
+    };
+    let Node::Lam { body: row, .. } = k.get(elim.motive) else {
+        return Ok(None);
+    };
+    let Node::Row(fields) = k.get(*row).clone() else {
+        return Ok(None);
+    };
+    let Some(selected) = fields
+        .iter()
+        .position(|field| field.name == key && field.ty == ty)
+    else {
+        return Ok(None);
+    };
+    if fields.iter().any(|field| {
+        !matches!(
+            field.ty,
+            BOOL | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | FLOAT32 | FLOAT64
+        )
+    }) {
+        return Ok(None);
+    }
+    let Some((word, zero, next, acc)) = word_fold(k, fold, *row)? else {
+        return Ok(None);
+    };
+    Ok(Some(RecordWordFold {
+        fold,
+        word,
+        zero,
+        next,
+        acc,
+        fields,
+        selected,
+    }))
+}
+
+enum RecordFoldValue {
+    Field(String),
+    Record(Id, Vec<(crate::kernel::Symbol, Id, String)>),
+}
+
 // DECISION(2026-12-26): Hoist only strict fold operands. Why: a scalar select evaluates both arms, so hoisting an arm could run an unselected long loop. Rejected: hoisting every fold (it changes branch work).
 enum StrictOperand {
     Fold(Id, Scalar),
+    RecordFold(Id, Id),
     Choice(Id, Id),
 }
 
@@ -627,6 +684,7 @@ fn strict_operands(
     enum Pending {
         Visit(Id, Id),
         Fold(Id, Scalar),
+        RecordFold(Id, Id),
         Choice(Id, Id),
     }
     let mut work = vec![Pending::Visit(value, output_ty)];
@@ -635,6 +693,7 @@ fn strict_operands(
         k.step(0)?;
         match task {
             Pending::Fold(id, scalar) => operands.push(StrictOperand::Fold(id, scalar)),
+            Pending::RecordFold(id, ty) => operands.push(StrictOperand::RecordFold(id, ty)),
             Pending::Choice(id, ty) => operands.push(StrictOperand::Choice(id, ty)),
             Pending::Visit(id, ty) if seen.insert((id, ty)) => {
                 if matches!(ty, U32 | U64)
@@ -648,6 +707,10 @@ fn strict_operands(
                     if next != acc {
                         work.push(Pending::Visit(count, U64));
                     }
+                    continue;
+                }
+                if record_word_fold(k, id, ty)?.is_some() {
+                    work.push(Pending::RecordFold(id, ty));
                     continue;
                 }
                 match *k.get(id) {
@@ -714,7 +777,7 @@ fn choice_arms_need_fold(
             let arm = choice.reduce(k, id, arm)?;
             for operand in strict_operands(k, arm, ty, &mut seen)? {
                 match operand {
-                    StrictOperand::Fold(..) => return Ok(true),
+                    StrictOperand::Fold(..) | StrictOperand::RecordFold(..) => return Ok(true),
                     StrictOperand::Choice(id, ty) => work.push((id, ty)),
                 }
             }
@@ -1083,6 +1146,133 @@ impl<'a> Body<'a> {
         Ok(Some(answer))
     }
 
+    fn nat_fold_record(
+        &mut self,
+        k: &mut Kernel,
+        result: Id,
+        ty: Id,
+        depth: usize,
+    ) -> Result<Option<RecordFoldValue>> {
+        let Some(fold) = record_word_fold(k, result, ty)? else {
+            return Ok(None);
+        };
+        let selected = &fold.fields[fold.selected];
+        if fold.next == fold.acc {
+            let seed = k.project(fold.zero, &selected.name)?;
+            return self
+                .scalar_bits_with_folds(k, seed, ty, depth + 1)
+                .map(|value| Some(RecordFoldValue::Field(value)));
+        }
+        let count = self.scalar_bits_with_folds(k, fold.word, U64, depth + 1)?;
+        let n = self.calls;
+        self.calls += 1;
+        if !k.mentions(fold.next, fold.acc)? {
+            writeln!(
+                self.ir,
+                "  %nat_nonzero{n} = icmp ne i64 {count}, 0\n  br i1 %nat_nonzero{n}, label %nat_step{n}, label %nat_zero{n}"
+            )
+            .unwrap();
+            self.label(format!("nat_zero{n}"));
+            let seed = k.project(fold.zero, &selected.name)?;
+            let seed = self.scalar_bits_with_folds(k, seed, ty, depth + 1)?;
+            let zero_exit = self.block.clone();
+            writeln!(self.ir, "  br label %nat_done{n}").unwrap();
+            self.label(format!("nat_step{n}"));
+            let step = k.project(fold.next, &selected.name)?;
+            let step = self.scalar_bits_with_folds(k, step, ty, depth + 1)?;
+            let step_exit = self.block.clone();
+            writeln!(self.ir, "  br label %nat_done{n}").unwrap();
+            self.label(format!("nat_done{n}"));
+            let answer = format!("%nat_acc{n}");
+            writeln!(
+                self.ir,
+                "  {answer} = phi {} [ {seed}, %{zero_exit} ], [ {step}, %{step_exit} ]",
+                scalar_width(ty)
+            )
+            .unwrap();
+            return Ok(Some(RecordFoldValue::Field(answer)));
+        }
+
+        let mut seeds = Vec::new();
+        for field in &fold.fields {
+            let seed = k.project(fold.zero, &field.name)?;
+            seeds.push(self.scalar_bits_with_folds(k, seed, field.ty, depth + 1)?);
+        }
+        let from = self.block.clone();
+        writeln!(self.ir, "  br label %nat_test{n}").unwrap();
+        self.label(format!("nat_test{n}"));
+        writeln!(
+            self.ir,
+            "  %nat_i{n} = phi i64 [ 0, %{from} ], [ %nat_next{n}, %nat_latch{n} ]"
+        )
+        .unwrap();
+        let mut vars = Vec::new();
+        for (i, field) in fold.fields.iter().enumerate() {
+            let answer = format!("%nat_acc{n}_{i}");
+            writeln!(
+                self.ir,
+                "  {answer} = phi {} [ {}, %{from} ], [ %nat_fold_step{n}_{i}, %nat_latch{n} ]",
+                scalar_width(field.ty),
+                seeds[i]
+            )
+            .unwrap();
+            vars.push((field.name.clone(), k.put(Node::Var)?, field.ty, answer));
+        }
+        writeln!(
+            self.ir,
+            "  %nat_more{n} = icmp ult i64 %nat_i{n}, {count}\n  br i1 %nat_more{n}, label %nat_step{n}, label %nat_done{n}"
+        )
+        .unwrap();
+        self.label(format!("nat_step{n}"));
+        let previous = k.put(Node::Record(
+            vars.iter()
+                .map(|(name, var, _, _)| (name.clone(), *var))
+                .collect(),
+        ))?;
+        let step = k.replace(fold.next, fold.acc, previous, depth)?;
+        for (_, var, field_ty, answer) in &vars {
+            self.inputs.insert(*var, (*field_ty, answer.clone()));
+        }
+        let stepped = (|| -> Result<Vec<String>> {
+            let mut values = Vec::new();
+            // shortcut: fields can repeat a shared inner fold; share it when that cost matters.
+            for field in &fold.fields {
+                let value = k.project(step, &field.name)?;
+                values.push(self.scalar_bits_with_folds(k, value, field.ty, depth + 1)?);
+            }
+            Ok(values)
+        })();
+        for (_, var, _, _) in &vars {
+            self.inputs.remove(var);
+        }
+        let stepped = stepped?;
+        let step_exit = self.block.clone();
+        writeln!(self.ir, "  br label %nat_latch{n}").unwrap();
+        self.label(format!("nat_latch{n}"));
+        for (i, (field, value)) in fold.fields.iter().zip(stepped).enumerate() {
+            writeln!(
+                self.ir,
+                "  %nat_fold_step{n}_{i} = phi {} [ {value}, %{step_exit} ]",
+                scalar_width(field.ty)
+            )
+            .unwrap();
+        }
+        writeln!(
+            self.ir,
+            "  %nat_next{n} = add i64 %nat_i{n}, 1\n  br label %nat_test{n}"
+        )
+        .unwrap();
+        self.label(format!("nat_done{n}"));
+        Ok(Some(RecordFoldValue::Record(
+            fold.fold,
+            fold.fields
+                .iter()
+                .enumerate()
+                .map(|(i, field)| (field.name.clone(), field.ty, format!("%nat_acc{n}_{i}")))
+                .collect(),
+        )))
+    }
+
     // DECISION(2026-12-26): Join a fold-bearing scalar choice before its consumer. Why: one foreign request must retain one call site and run only the selected arm's loop. Rejected: splitting the whole request (nested choices can bypass its issue path and duplicate calls).
     fn choice_value(&mut self, k: &mut Kernel, id: Id, ty: Id, depth: usize) -> Result<String> {
         let choice = Choice::find(k, id)?;
@@ -1132,7 +1322,7 @@ impl<'a> Body<'a> {
         let mut installed = Vec::new();
         let result = (|| -> Result<String> {
             // shortcut: rescanning costs more for many independent folds; upgrade if large sums exhaust the budget.
-            loop {
+            'scan: loop {
                 k.step(depth)?;
                 k.spend(self.inputs.len())?;
                 let active: BTreeSet<_> =
@@ -1152,6 +1342,32 @@ impl<'a> Body<'a> {
                                 })?;
                             self.charge_output(k)?;
                             Some((id, scalar.ty(), result))
+                        }
+                        StrictOperand::RecordFold(id, field_ty) => {
+                            let result = self
+                                .nat_fold_record(k, id, field_ty, depth + 1)?
+                                .ok_or_else(|| {
+                                    Diagnostic::unsupported(
+                                        "word-backed record fold changed during lowering",
+                                    )
+                                })?;
+                            self.charge_output(k)?;
+                            match result {
+                                RecordFoldValue::Field(value) => Some((id, field_ty, value)),
+                                RecordFoldValue::Record(fold, fields) => {
+                                    // DECISION(2026-12-26): Replace the record fold rather than one projection. Why: later projections must read the same loop state.
+                                    let mut values = Vec::new();
+                                    for (name, ty, value) in fields {
+                                        let var = k.put(Node::Var)?;
+                                        self.inputs.insert(var, (ty, value));
+                                        installed.push(var);
+                                        values.push((name, var));
+                                    }
+                                    let record = k.put(Node::Record(values))?;
+                                    value = k.replace(value, fold, record, depth)?;
+                                    continue 'scan;
+                                }
+                            }
                         }
                         StrictOperand::Choice(id, choice_ty)
                             if choice_arms_need_fold(k, id, choice_ty, &active)? =>
