@@ -297,7 +297,7 @@ fn emit_value(
                     "false".into()
                 }
                 Node::Constructor(BOOL, i) if ty == BOOL && i == bool_index(true) => "true".into(),
-                Node::Cases { .. } if inputs.contains_key(&id) => {
+                Node::Cases { .. } | Node::App(..) if inputs.contains_key(&id) => {
                     let (input_ty, name) = &inputs[&id];
                     if *input_ty != ty {
                         return Err(Diagnostic::unsupported(
@@ -663,6 +663,18 @@ fn strict_operands(
                         work.push(Pending::Choice(id, ty));
                         work.push(Pending::Visit(subject, BOOL));
                     }
+                    Node::App(..) => {
+                        let mut head = id;
+                        while let Node::App(f, _) = k.get(head) {
+                            head = *f;
+                        }
+                        if let Node::Cases { subject, elim } = k.get(head)
+                            && elim.family == BOOL
+                        {
+                            work.push(Pending::Choice(id, ty));
+                            work.push(Pending::Visit(*subject, BOOL));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -687,11 +699,16 @@ fn choice_arms_need_fold(
         if !visited.insert((id, ty)) {
             continue;
         }
-        let Node::Cases { elim, .. } = k.get(id).clone() else {
-            unreachable!()
-        };
-        for arm in elim.arms {
-            let arm = k.force_arm(arm, 0)?;
+        // DECISION(2026-12-26): Skip choices without a reachable Nat family. Why: reducing applied arms can duplicate their argument DAGs.
+        if !k.mentions(id, NAT)? {
+            continue;
+        }
+        let choice = Choice::find(k, id)?;
+        for arm in [true, false] {
+            if !arm && choice.yes == choice.no {
+                continue;
+            }
+            let arm = choice.reduce(k, id, arm)?;
             for operand in strict_operands(k, arm, ty, &mut seen)? {
                 match operand {
                     StrictOperand::Fold(..) => return Ok(true),
@@ -1067,7 +1084,8 @@ impl<'a> Body<'a> {
     fn choice_value(&mut self, k: &mut Kernel, id: Id, ty: Id, depth: usize) -> Result<String> {
         let choice = Choice::find(k, id)?;
         if choice.yes == choice.no {
-            return self.scalar_bits_with_folds(k, choice.yes, ty, depth);
+            let selected = choice.reduce(k, id, true)?;
+            return self.scalar_bits_with_folds(k, selected, ty, depth);
         }
         let condition = self.scalar_bits_with_folds(k, choice.subject, BOOL, depth)?;
         let n = self.calls;
@@ -1077,13 +1095,15 @@ impl<'a> Body<'a> {
             "  br i1 {condition}, label %choice_yes{n}, label %choice_no{n}"
         )
         .unwrap();
-        // shortcut: shared arm work may be emitted twice; hoist it if code size blocks ordinary programs.
+        // shortcut: nested choices can double emitted work at each level; hoist shared work if ordinary programs exhaust the output budget.
         self.label(format!("choice_yes{n}"));
-        let yes = self.scalar_bits_with_folds(k, choice.yes, ty, depth)?;
+        let yes_arm = choice.reduce(k, id, true)?;
+        let yes = self.scalar_bits_with_folds(k, yes_arm, ty, depth)?;
         let yes_exit = self.block.clone();
         writeln!(self.ir, "  br label %choice_join{n}").unwrap();
         self.label(format!("choice_no{n}"));
-        let no = self.scalar_bits_with_folds(k, choice.no, ty, depth)?;
+        let no_arm = choice.reduce(k, id, false)?;
+        let no = self.scalar_bits_with_folds(k, no_arm, ty, depth)?;
         let no_exit = self.block.clone();
         writeln!(self.ir, "  br label %choice_join{n}").unwrap();
         self.label(format!("choice_join{n}"));

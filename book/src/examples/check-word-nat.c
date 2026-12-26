@@ -22,6 +22,8 @@ extern uint32_t ramFoldBounds(const uint8_t *data, uint32_t start,
                               uint32_t len, uint32_t seed);
 extern uint32_t byteSeedFold(const uint8_t *data, size_t len, uint32_t seed);
 extern uint32_t byteStepFold(const uint8_t *data, size_t len);
+extern uint32_t byteStepSelected(const uint8_t *data, size_t len,
+                                 uint32_t flag, uint32_t count);
 
 static uint32_t sent;
 uint32_t sendWord(uint32_t value) {
@@ -100,6 +102,10 @@ int check_word_nat(void) {
     if (byteStepFold(reverse_bytes, 2) != 3) return 121;
     const uint8_t edge_bytes[] = {0, 1, 255};
     if (byteStepFold(edge_bytes, 3) != 257) return 122;
+    if (byteStepSelected(fold_data + 2, 4, 0, 2) != 58 ||
+        byteStepSelected(fold_data + 2, 4, 1, UINT32_MAX) != 10 ||
+        byteStepSelected(fold_data, 0, 0, UINT32_MAX) != 0 ||
+        byteStepSelected(fold_data + 2, 4, 0, 0) != 10) return 123;
     for (uint32_t n = 0; n <= 5; ++n) {
         uint32_t expected = 1;
         for (uint32_t k = 0; k < (1u << n); ++k) expected *= 3;

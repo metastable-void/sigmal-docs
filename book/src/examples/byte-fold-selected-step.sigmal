@@ -1,0 +1,13 @@
+Nat = .std.core.Nat;
+&{ Bytes; M; U8; U32; eqWord; foldBytes; wrapAdd; widen; } = .machine;
+weigh = \ (sum : U32) (n : Nat) -> U32 = ^ n {
+    Zero => sum;
+    S k => wrapAdd (weigh sum k) sum;
+};
+\ (input : Bytes) (flag : U32) (count : U32) -> M U32 = {
+    heavy = \ (sum : U32) (byte : U8) -> U32 =
+        wrapAdd (weigh sum (.std.low.convert.u32.nat count)) (widen byte);
+    plain = \ (sum : U32) (byte : U8) -> U32 =
+        wrapAdd sum (widen byte);
+    foldBytes (^ eqWord flag 0 { True => heavy; False => plain; }) 0 input
+}

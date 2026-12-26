@@ -271,6 +271,51 @@ fn a_slice_fold_step_can_run_a_word_backed_fold() {
 }
 
 #[test]
+fn a_selected_step_can_run_a_word_backed_fold() {
+    let source = include_str!("../../book/src/examples/byte-fold-selected-step.sigmal");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let binding = Export::new("byteStepSelected", 2);
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = binding.byte_fold_ir(&unit, target).unwrap();
+        assert!(ir.contains("nat_test"));
+        #[cfg(feature = "llvm")]
+        binding.byte_fold_object(&unit, target).unwrap();
+    }
+    let nested = source.replace(
+        "foldBytes (^ eqWord flag 0 { True => heavy; False => plain; }) 0 input",
+        "foldBytes (\\ (sum : U32) (byte : U8) -> U32 =\n        wrapAdd sum ((^ eqWord flag 0 { True => heavy; False => plain; }) sum byte)) 0 input",
+    );
+    assert_ne!(nested, source);
+    let unit = Compiler::new().check(nested.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        binding.byte_fold_ir(&unit, target).unwrap();
+        #[cfg(feature = "llvm")]
+        binding.byte_fold_object(&unit, target).unwrap();
+    }
+    let folded_selector = source
+        .replace(
+            "wrapAdd (weigh sum (.std.low.convert.u32.nat count)) (widen byte)",
+            "wrapAdd (wrapAdd sum sum) (widen byte)",
+        )
+        .replace(
+            "eqWord flag 0",
+            "eqWord (weigh 1 (.std.low.convert.u32.nat flag)) 1",
+        );
+    assert_ne!(folded_selector, source);
+    let unit = Compiler::new().check(folded_selector.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(
+            binding
+                .byte_fold_ir(&unit, target)
+                .unwrap()
+                .contains("nat_test")
+        );
+        #[cfg(feature = "llvm")]
+        binding.byte_fold_object(&unit, target).unwrap();
+    }
+}
+
+#[test]
 fn byte_folds_check_every_word_parameter_and_the_result() {
     let c = Compiler::new();
     let source = include_str!("../../book/src/examples/crc32-update.sigmal");
