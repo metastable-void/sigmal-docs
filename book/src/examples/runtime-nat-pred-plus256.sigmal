@@ -1,0 +1,11 @@
+Nat = .std.core.Nat;
+S = Nat.S;
+pred = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S k => k;
+};
+advance = \ (n : Nat) (count : Nat) -> Nat = ^ count {
+    Zero => n;
+    S k => S (advance n k);
+};
+\ (n : Nat) -> Nat = advance (pred n) 256

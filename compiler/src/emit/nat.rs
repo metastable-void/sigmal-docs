@@ -156,10 +156,25 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     }
     let value = k.apply(unit.result.value, input, 0)?;
     let value = uniform_match(&mut k, value)?;
-    let predecessor = k.plain_predecessor(value, input);
     let (base, successors) = k.open_successors(value);
+    let predecessor_base = k.plain_predecessor(base, input);
+    let predecessor = predecessor_base && successors == 0;
+    let after_predecessor = if predecessor_base && successors > 0 {
+        u64::try_from(successors)
+            .map_err(|_| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?
+    } else {
+        0
+    };
     let (input_end, source, carry, stride, constant) = if predecessor {
-        ("%input_len".into(), "%input".into(), 1, 1, None)
+        ("%input_len".into(), "%input".into(), "1".into(), 1, None)
+    } else if after_predecessor > 0 {
+        (
+            "%input_len".into(),
+            "%input".into(),
+            "%initial_carry".into(),
+            1,
+            None,
+        )
     } else if let Node::Natural(seed) = k.get(base) {
         let bytes = seed.to_bytes();
         if target == Target::Wasm32 && u32::try_from(bytes.len()).is_err() {
@@ -176,7 +191,8 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
             bytes.len().to_string(),
             source,
             u64::try_from(successors)
-                .map_err(|_| Diagnostic::unsupported("buffered Nat seed exceeds U64"))?,
+                .map_err(|_| Diagnostic::unsupported("buffered Nat seed exceeds U64"))?
+                .to_string(),
             1,
             (!bytes.is_empty()).then_some(bytes),
         )
@@ -185,13 +201,13 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
         (
             if stride == 0 { "0" } else { "%input_len" }.into(),
             "%input".into(),
-            carry,
+            carry.to_string(),
             stride,
             None,
         )
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, or checked predecessor over its input",
+            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, or checked predecessor with fixed successors over its input",
         ));
     };
     let size = count_type(target);
@@ -217,7 +233,17 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
         "  %last_ptr = getelementptr i8, ptr %input, {size} %last_index"
     )
     .unwrap();
-    ir.push_str("  %last = load i8, ptr %last_ptr, align 1\n  %bad = icmp eq i8 %last, 0\n  br i1 %bad, label %invalid, label %start\ninvalid:\n  ret i32 1\nstart:\n  br label %loop\nloop:\n");
+    ir.push_str("  %last = load i8, ptr %last_ptr, align 1\n  %bad = icmp eq i8 %last, 0\n  br i1 %bad, label %invalid, label %start\ninvalid:\n  ret i32 1\nstart:\n");
+    if after_predecessor > 0 {
+        // DECISION(2026-12-26): Lower positive successors after predecessor in one pass. Why: zero maps to c and nonzero n maps to n + (c - 1).
+        writeln!(
+            ir,
+            "  %initial_carry = select i1 %nonempty, i64 {}, i64 {after_predecessor}",
+            after_predecessor - 1
+        )
+        .unwrap();
+    }
+    ir.push_str("  br label %loop\nloop:\n");
     writeln!(
         ir,
         "  %index = phi {size} [ 0, %start ], [ %next_index, %write ]"

@@ -60,7 +60,8 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
 enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat function. The one-argument
    form accepts a closed constant, affine composition of fixed-stride folds,
-   or the checked standard Nat predecessor.
+   the checked standard Nat predecessor, or fixed successors after that
+   predecessor.
    The two-argument form also accepts closed constants, affine compositions,
    an exact checked product, and checked saturating subtraction. A
    field-independent uniform match can surround these results. Set arity to 1

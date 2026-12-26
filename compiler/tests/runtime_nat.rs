@@ -225,10 +225,41 @@ fn buffered_nat_export_lowers_only_checked_predecessor() {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
     }
-    for body in ["Nat.S (pred n)", "pred (pred n)"] {
+    for body in ["pred (pred n)", "pred (pred (pred n))"] {
         let source = format!("{prefix}\\ (n : Nat) -> Nat = {body}");
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn buffered_nat_export_adds_after_checked_predecessor() {
+    for (source, carry) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-pred-plus1.sigmal").as_slice(),
+            1,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-pred-plus2.sigmal").as_slice(),
+            2,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-pred-plus256.sigmal").as_slice(),
+            256,
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        let export = Export::new("runtimePredPlus", 1);
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains(&format!(
+                "%initial_carry = select i1 %nonempty, i64 {}, i64 {carry}",
+                carry - 1
+            )));
+            assert!(ir.contains("%copy_more = icmp ult"));
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
     }
 }
 

@@ -21,6 +21,12 @@ extern uint32_t runtimeIdentity(const uint8_t *, size_t, uint8_t *, size_t,
                                 size_t *, uint8_t *, size_t);
 extern uint32_t runtimePred(const uint8_t *, size_t, uint8_t *, size_t,
                            size_t *, uint8_t *, size_t);
+extern uint32_t runtimePredPlus1(const uint8_t *, size_t, uint8_t *, size_t,
+                                size_t *, uint8_t *, size_t);
+extern uint32_t runtimePredPlus2(const uint8_t *, size_t, uint8_t *, size_t,
+                                size_t *, uint8_t *, size_t);
+extern uint32_t runtimePredPlus256(const uint8_t *, size_t, uint8_t *, size_t,
+                                  size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus1(const uint8_t *, size_t, uint8_t *, size_t,
                              size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus256(const uint8_t *, size_t, uint8_t *, size_t,
@@ -104,6 +110,20 @@ int check_runtime_nat(void) {
     CHECK(pred_succeeds(two, 1, one, 1) == 0);
     CHECK(pred_succeeds(two_fifty_six, 2, ff_pred, 1) == 0);
     CHECK(pred_succeeds(two_fifty_seven, 2, two_fifty_six, 2) == 0);
+    CHECK(succeeds(runtimePredPlus1, NULL, 0, one, 1) == 0);
+    CHECK(succeeds(runtimePredPlus1, one, 1, one, 1) == 0);
+    CHECK(succeeds(runtimePredPlus1, two_fifty_six, 2,
+                   two_fifty_six, 2) == 0);
+    CHECK(succeeds(runtimePredPlus2, NULL, 0, two, 1) == 0);
+    CHECK(succeeds(runtimePredPlus2, ff_pred, 1,
+                   two_fifty_six, 2) == 0);
+    CHECK(succeeds(runtimePredPlus256, NULL, 0,
+                   two_fifty_six, 2) == 0);
+    CHECK(succeeds(runtimePredPlus256, one, 1,
+                   two_fifty_six, 2) == 0);
+    uint8_t five_ten[] = {254, 1};
+    CHECK(succeeds(runtimePredPlus256, ff_pred, 1,
+                   five_ten, 2) == 0);
     CHECK(succeeds(runtimeConstant0, NULL, 0, NULL, 0) == 0);
     uint8_t five[] = {5};
     CHECK(succeeds(runtimeConstant5, NULL, 0, five, 1) == 0);
@@ -202,11 +222,17 @@ int check_runtime_nat(void) {
     fill(wide_pred, sizeof wide_pred, 0xff);
     wide_pred[0] = 0xfe;
     CHECK(pred_succeeds(input, sizeof input, wide_pred, sizeof wide_pred) == 0);
+    CHECK(succeeds(runtimePredPlus1, input, sizeof input,
+                   input, sizeof input) == 0);
+    CHECK(succeeds(runtimePredPlus2, input, sizeof input,
+                   expected, sizeof expected) == 0);
     uint8_t power[17], power_pred[16];
     fill(power, sizeof power, 0);
     power[16] = 1;
     fill(power_pred, sizeof power_pred, 0xff);
     CHECK(pred_succeeds(power, sizeof power, power_pred, sizeof power_pred) == 0);
+    CHECK(succeeds(runtimePredPlus1, power, sizeof power,
+                   power, sizeof power) == 0);
     uint8_t eight_ff[8];
     fill(eight_ff, sizeof eight_ff, 0xff);
     CHECK(succeeds(runtimePlusMax, NULL, 0, eight_ff, sizeof eight_ff) == 0);
@@ -231,6 +257,8 @@ int check_runtime_nat(void) {
                          scratch, 1) == 1);
     CHECK(runtimePred(invalid, sizeof invalid, output, 1, &length,
                       scratch, 1) == 1);
+    CHECK(runtimePredPlus1(invalid, sizeof invalid, output, 1, &length,
+                           scratch, 1) == 1);
     CHECK(length == 777 && output[0] == 0xa5);
     CHECK(runtimePred(two_fifty_six, 2, output, 1, &length,
                       scratch, 1) == 2);
@@ -248,6 +276,34 @@ int check_runtime_nat(void) {
     uint8_t inplace[] = {0, 1};
     CHECK(runtimePred(inplace, 2, inplace, 2, &length, scratch, 2) == 0);
     CHECK(length == 1 && inplace[0] == 255);
+    length = 777; output[0] = 0xa5;
+    CHECK(runtimePredPlus1(NULL, 0, output, 1, &length,
+                           NULL, 0) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePredPlus1(NULL, 0, output, 0, &length,
+                           scratch, 1) == 3);
+    CHECK(length == 1 && output[0] == 0xa5);
+    length = 777;
+    CHECK(runtimePredPlus2(ff_pred, 1, output, 2, &length,
+                           scratch, 1) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimePredPlus2(ff_pred, 1, output, 1, &length,
+                           scratch, 2) == 3);
+    CHECK(length == 2 && output[0] == 0xa5);
+    CHECK(runtimePredPlus2(ff_pred, 1, output, 2, &length,
+                           scratch, 2) == 0);
+    CHECK(length == 2 && equal(output, two_fifty_six, 2));
+    uint8_t shared_power[17];
+    for (size_t i = 0; i < sizeof shared_power; ++i) shared_power[i] = power[i];
+    CHECK(runtimePredPlus1(shared_power, sizeof shared_power, shared_power,
+                           sizeof shared_power, &length, scratch, sizeof scratch) == 0);
+    CHECK(length == sizeof shared_power && equal(shared_power, power, sizeof power));
+    uint8_t inplace_growth[3] = {255, 0xa5, 0xa5};
+    CHECK(runtimePredPlus2(inplace_growth, 1, inplace_growth, 2, &length,
+                           scratch, 2) == 0);
+    CHECK(length == 2 && equal(inplace_growth, two_fifty_six, 2));
+    CHECK(inplace_growth[2] == 0xa5);
+    fill(output, sizeof output, 0xa5);
     length = 777;
     CHECK(runtimeConstant5(input, sizeof input, output, 1, &length,
                            scratch, 0) == 2);
