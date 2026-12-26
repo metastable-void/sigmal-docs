@@ -146,6 +146,32 @@ impl Kernel {
         Some((*subject, seed, stride.try_into().ok()?))
     }
 
+    // DECISION(2026-12-26): Recognize only a zero-seeded Nat fold whose step adds the other input once. Why: its checked induction equation is exactly the product of the two runtime inputs. Rejected: iterating the numeric value at runtime (arbitrary-width inputs could require infeasible work).
+    pub(crate) fn product_fold(&self, value: Id, a: Id, b: Id) -> bool {
+        let Node::Cases { subject, elim } = self.get(value) else {
+            return false;
+        };
+        if *subject != b || elim.family != NAT || !elim.recursive {
+            return false;
+        }
+        if elim.arms.get(NAT_ZERO) != Some(&ZERO) {
+            return false;
+        }
+        let Some((_, step)) = elim
+            .arms
+            .get(NAT_SUCCESSOR)
+            .and_then(|&arm| self.lambda(arm))
+        else {
+            return false;
+        };
+        let Some((answer, body)) = self.lambda(step) else {
+            return false;
+        };
+        matches!(self.fixed_fold(body),
+            Some((subject, seed, 1)) if
+                (subject == answer && seed == a) || (subject == a && seed == answer))
+    }
+
     // mask (S k) = S (twice (mask k)). The inner fold must double
     // the previous answer, even when the predecessor k has the same type.
     fn mask_step(&self, step: Id) -> bool {

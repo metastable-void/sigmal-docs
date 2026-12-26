@@ -103,14 +103,42 @@ fn buffered_nat_export_lowers_two_inputs() {
           S = Nat.S;
           add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k b); };
           add",
-        r"Nat = .std.core.Nat;
-          S = Nat.S;
-          add = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => a; S k => S (add a k); };
-          mul = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => 0; S k => add a (mul a k); };
-          mul",
     ] {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn buffered_nat_export_lowers_checked_product_only() {
+    let source = include_str!("../../book/src/examples/runtime-nat-mul.sigmal");
+    let export = Export::new("runtimeMul", 2);
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    for (target, width) in [(Target::X86_64, "i64"), (Target::Wasm32, "i32")] {
+        let ir = export.nat_ir(&unit, target).unwrap();
+        assert!(ir.contains(&format!("%scratch_needed = add {width} %a_len, %b_len")));
+        assert!(ir.contains("%partial = mul i32 %a_digit, %b_digit"));
+        assert!(!ir.contains("call "));
+    }
+    let swapped = format!(
+        "{}\\ (a : Nat) (b : Nat) -> Nat = mul b a",
+        source.trim_end().strip_suffix("mul").unwrap()
+    );
+    for variant in [
+        source.replace("add a (mul a k)", "add (mul a k) a"),
+        swapped,
+    ] {
+        let unit = Compiler::new().check(variant.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_ok());
+    }
+    for modified in [
+        source.replace("Zero => 0;", "Zero => 1;"),
+        source.replace("add a (mul a k)", "add a (add a (mul a k))"),
+        source.replace("add a (mul a k)", "add b (mul a k)"),
+        source.replace("S (add a k)", "S (S (add a k))"),
+    ] {
+        let unit = Compiler::new().check(modified.as_bytes()).unwrap();
+        assert!(export.nat_ir(&unit, Target::X86_64).is_err());
     }
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-//! A checked affine or constant Nat expression over a caller-supplied Nat.
+//! Checked affine, constant, and product Nat expressions over caller-supplied bytes.
 use super::*;
 
 fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
@@ -257,15 +257,16 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     }
     let first = k.apply(unit.result.value, a, 0)?;
     let value = k.apply(first, b, 0)?;
-    let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? else {
+    let size = count_type(target);
+    let middle = if k.product_fold(value, a, b) || k.product_fold(value, b, a) {
+        nat2_product_middle(size)
+    } else if let Some((coefficients, carry)) = affine(&mut k, value, &[a, b])? {
+        nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
+    } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only an affine composition of fixed successor folds over its inputs",
+            "a buffered Nat export currently supports only an affine composition of fixed successor folds or the checked two-input product",
         ));
     };
-    let [ca, cb] = [coefficients[0], coefficients[1]];
-    let size = count_type(target);
-    let alen = if ca == 0 { "0" } else { "%a_len" };
-    let blen = if cb == 0 { "0" } else { "%b_len" };
     Ok(format!(
         r#"define i32 @{name}(ptr %a, {size} %a_len, ptr %b, {size} %b_len, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_cap) #0 {{
 entry:
@@ -288,7 +289,39 @@ check_b:
   br i1 %b_bad, label %invalid, label %start
 invalid:
   ret i32 1
-start:
+{middle}
+  %fits = icmp ule {size} %index, %output_cap
+  br i1 %fits, label %copy_start, label %short_output
+short_output:
+  store {size} %index, ptr %output_len, align 1
+  ret i32 3
+copy_start:
+  br label %copy
+copy:
+  %copy_index = phi {size} [ 0, %copy_start ], [ %copy_next, %copy_byte ]
+  %copy_more = icmp ult {size} %copy_index, %index
+  br i1 %copy_more, label %copy_byte, label %done
+copy_byte:
+  %copy_src = getelementptr i8, ptr %scratch, {size} %copy_index
+  %copy_value = load i8, ptr %copy_src, align 1
+  %copy_dst = getelementptr i8, ptr %output, {size} %copy_index
+  store i8 %copy_value, ptr %copy_dst, align 1
+  %copy_next = add {size} %copy_index, 1
+  br label %copy
+done:
+  store {size} %index, ptr %output_len, align 1
+  ret i32 0
+}}
+attributes #0 = {{ "no-builtins" }}
+"#
+    ))
+}
+
+fn nat2_affine_middle(size: &str, ca: u32, cb: u32, carry: u64) -> String {
+    let alen = if ca == 0 { "0" } else { "%a_len" };
+    let blen = if cb == 0 { "0" } else { "%b_len" };
+    format!(
+        r#"start:
   br label %loop
 loop:
   %index = phi {size} [ 0, %start ], [ %next_index, %write ]
@@ -340,30 +373,86 @@ write:
   store i8 %result_byte, ptr %scratch_ptr, align 1
   %next_index = add {size} %index, 1
   br label %loop
+complete:"#
+    )
+}
+
+fn nat2_product_middle(size: &str) -> String {
+    // Each row writes its new high byte; later rows read only bytes already written.
+    format!(
+        r#"start:
+  %a_empty = icmp eq {size} %a_len, 0
+  %b_empty = icmp eq {size} %b_len, 0
+  %zero = or i1 %a_empty, %b_empty
+  br i1 %zero, label %zero_result, label %capacity
+zero_result:
+  br label %complete
+capacity:
+  %scratch_needed = add {size} %a_len, %b_len
+  %wrapped = icmp ult {size} %scratch_needed, %a_len
+  br i1 %wrapped, label %exhausted, label %check_capacity
+check_capacity:
+  %scratch_fits = icmp ule {size} %scratch_needed, %scratch_cap
+  br i1 %scratch_fits, label %calculate, label %exhausted
+exhausted:
+  ret i32 2
+calculate:
+  br label %row
+row:
+  %i = phi {size} [ 0, %calculate ], [ %i_next, %row_next ]
+  %row_more = icmp ult {size} %i, %a_len
+  br i1 %row_more, label %column_start, label %finish_product
+column_start:
+  %a_ptr = getelementptr i8, ptr %a, {size} %i
+  %a_byte = load i8, ptr %a_ptr, align 1
+  %a_digit = zext i8 %a_byte to i32
+  br label %column
+column:
+  %j = phi {size} [ 0, %column_start ], [ %j_next, %column_write ]
+  %carry = phi i32 [ 0, %column_start ], [ %carry_next, %column_write ]
+  %column_more = icmp ult {size} %j, %b_len
+  br i1 %column_more, label %column_body, label %row_next
+column_body:
+  %at = add {size} %i, %j
+  %scratch_ptr = getelementptr i8, ptr %scratch, {size} %at
+  %b_ptr = getelementptr i8, ptr %b, {size} %j
+  %b_byte = load i8, ptr %b_ptr, align 1
+  %b_digit = zext i8 %b_byte to i32
+  %first_row = icmp eq {size} %i, 0
+  br i1 %first_row, label %old_zero, label %old_load
+old_zero:
+  br label %old_merge
+old_load:
+  %old_value = load i8, ptr %scratch_ptr, align 1
+  br label %old_merge
+old_merge:
+  %old_byte = phi i8 [ 0, %old_zero ], [ %old_value, %old_load ]
+  %old_digit = zext i8 %old_byte to i32
+  %partial = mul i32 %a_digit, %b_digit
+  %with_old = add i32 %partial, %old_digit
+  %total = add i32 %with_old, %carry
+  %low = trunc i32 %total to i8
+  %carry_next = lshr i32 %total, 8
+  br label %column_write
+column_write:
+  store i8 %low, ptr %scratch_ptr, align 1
+  %j_next = add {size} %j, 1
+  br label %column
+row_next:
+  %tail_at = add {size} %i, %b_len
+  %tail_ptr = getelementptr i8, ptr %scratch, {size} %tail_at
+  %tail_byte = trunc i32 %carry to i8
+  store i8 %tail_byte, ptr %tail_ptr, align 1
+  %i_next = add {size} %i, 1
+  br label %row
+finish_product:
+  %last_at = sub {size} %scratch_needed, 1
+  %last_ptr = getelementptr i8, ptr %scratch, {size} %last_at
+  %last_byte = load i8, ptr %last_ptr, align 1
+  %top_zero = icmp eq i8 %last_byte, 0
+  %product_length = select i1 %top_zero, {size} %last_at, {size} %scratch_needed
+  br label %complete
 complete:
-  %fits = icmp ule {size} %index, %output_cap
-  br i1 %fits, label %copy_start, label %short_output
-short_output:
-  store {size} %index, ptr %output_len, align 1
-  ret i32 3
-copy_start:
-  br label %copy
-copy:
-  %copy_index = phi {size} [ 0, %copy_start ], [ %copy_next, %copy_byte ]
-  %copy_more = icmp ult {size} %copy_index, %index
-  br i1 %copy_more, label %copy_byte, label %done
-copy_byte:
-  %copy_src = getelementptr i8, ptr %scratch, {size} %copy_index
-  %copy_value = load i8, ptr %copy_src, align 1
-  %copy_dst = getelementptr i8, ptr %output, {size} %copy_index
-  store i8 %copy_value, ptr %copy_dst, align 1
-  %copy_next = add {size} %copy_index, 1
-  br label %copy
-done:
-  store {size} %index, ptr %output_len, align 1
-  ret i32 0
-}}
-attributes #0 = {{ "no-builtins" }}
-"#
-    ))
+  %index = phi {size} [ 0, %zero_result ], [ %product_length, %finish_product ]"#
+    )
 }

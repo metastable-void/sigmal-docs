@@ -12,8 +12,10 @@ extern uint32_t runtimeWeighted(const uint8_t *, size_t, const uint8_t *, size_t
                                 uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeLeft(const uint8_t *, size_t, const uint8_t *, size_t,
                             uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeMul(const uint8_t *, size_t, const uint8_t *, size_t,
+                           uint8_t *, size_t, size_t *, uint8_t *, size_t);
 
-static size_t encode(uint32_t n, uint8_t *out) {
+static size_t encode(uint64_t n, uint8_t *out) {
     size_t length = 0;
     while (n) {
         out[length++] = (uint8_t)n;
@@ -25,7 +27,7 @@ static size_t encode(uint32_t n, uint8_t *out) {
 static int check(entry f, const uint8_t *a, size_t a_len,
                  const uint8_t *b, size_t b_len,
                  const uint8_t *expected, size_t expected_len) {
-    uint8_t out[304], scratch[304];
+    uint8_t out[604], scratch[604];
     size_t length = 999;
     for (size_t i = 0; i < sizeof out; ++i) out[i] = 0xa5;
     CHECK(f(a, a_len, b, b_len, out, sizeof out, &length,
@@ -36,7 +38,7 @@ static int check(entry f, const uint8_t *a, size_t a_len,
 }
 
 int check_runtime_nat_two(void) {
-    uint8_t a_bytes[4], b_bytes[4], expected[304];
+    uint8_t a_bytes[8], b_bytes[8], expected[604];
     for (uint32_t a = 0; a <= 255; ++a) {
         for (uint32_t b = 0; b <= 255; ++b) {
             size_t alen = encode(a, a_bytes), blen = encode(b, b_bytes);
@@ -44,8 +46,16 @@ int check_runtime_nat_two(void) {
                         expected, encode(a + b, expected)) == 0);
             CHECK(check(runtimeWeighted, a_bytes, alen, b_bytes, blen,
                         expected, encode(2 * a + b + 1, expected)) == 0);
+            CHECK(check(runtimeMul, a_bytes, alen, b_bytes, blen,
+                        expected, encode((uint64_t)a * b, expected)) == 0);
         }
     }
+    uint32_t samples[] = {0, 1, 255, 256, 65535, 65536, 0xffffffffu};
+    for (size_t i = 0; i < sizeof samples / sizeof samples[0]; ++i)
+        for (size_t j = 0; j < sizeof samples / sizeof samples[0]; ++j)
+            CHECK(check(runtimeMul, a_bytes, encode(samples[i], a_bytes),
+                        b_bytes, encode(samples[j], b_bytes), expected,
+                        encode((uint64_t)samples[i] * samples[j], expected)) == 0);
     uint8_t wide[300], one = 1;
     for (size_t i = 0; i < sizeof wide; ++i) wide[i] = 255;
     for (size_t i = 0; i < sizeof wide; ++i) expected[i] = 0;
@@ -58,8 +68,21 @@ int check_runtime_nat_two(void) {
     CHECK(check(runtimeWeighted, wide, sizeof wide, NULL, 0,
                 expected, 301) == 0);
     CHECK(check(runtimeLeft, &one, 1, wide, sizeof wide, &one, 1) == 0);
+    CHECK(check(runtimeMul, wide, sizeof wide, &one, 1,
+                wide, sizeof wide) == 0);
+    CHECK(check(runtimeMul, &one, 1, wide, sizeof wide,
+                wide, sizeof wide) == 0);
+    size_t zero_length = 777;
+    CHECK(runtimeMul(NULL, 0, wide, sizeof wide, NULL, 0,
+                     &zero_length, NULL, 0) == 0 && zero_length == 0);
+    expected[0] = 1;
+    for (size_t i = 1; i < 300; ++i) expected[i] = 0;
+    expected[300] = 254;
+    for (size_t i = 301; i < 600; ++i) expected[i] = 255;
+    CHECK(check(runtimeMul, wide, sizeof wide, wide, sizeof wide,
+                expected, 600) == 0);
 
-    uint8_t out[304], scratch[304], invalid[2] = {1, 0};
+    uint8_t out[604], scratch[604], invalid[2] = {1, 0};
     size_t length = 777;
     out[0] = 0xa5;
     CHECK(runtimeLeft(&one, 1, invalid, 2, out, 1, &length,
@@ -68,6 +91,20 @@ int check_runtime_nat_two(void) {
     CHECK(runtimeAdd(invalid, 2, &one, 1, out, 1, &length,
                      scratch, sizeof scratch) == 1);
     CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeMul(&one, 1, invalid, 2, out, 1, &length,
+                     scratch, sizeof scratch) == 1);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeMul(NULL, 0, invalid, 2, NULL, 0, &length,
+                     NULL, 0) == 1);
+    CHECK(length == 777);
+    CHECK(runtimeMul(&one, 1, &one, 1, out, 1, &length,
+                     scratch, 1) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeMul(&one, 1, &one, 1, out, 1, &length,
+                     scratch, 2) == 0);
+    CHECK(length == 1 && out[0] == 1);
+    out[0] = 0xa5;
+    length = 777;
     CHECK(runtimeAdd(wide, sizeof wide, &one, 1, out, 0, &length,
                      scratch, 300) == 2);
     CHECK(length == 777 && out[0] == 0xa5);
@@ -76,6 +113,21 @@ int check_runtime_nat_two(void) {
     CHECK(length == 301 && out[0] == 0xa5);
     CHECK(runtimeAdd(NULL, 0, NULL, 0, NULL, 0, &length,
                      NULL, 0) == 0 && length == 0);
+    length = 777;
+    CHECK(runtimeMul(wide, sizeof wide, wide, sizeof wide, out, sizeof out,
+                     &length, scratch, 599) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeMul(wide, sizeof wide, wide, sizeof wide, out, 599,
+                     &length, scratch, 600) == 3);
+    CHECK(length == 600 && out[0] == 0xa5);
+    length = 777;
+    CHECK(runtimeMul(wide, sizeof wide, &one, 1, out, 299,
+                     &length, scratch, 301) == 3);
+    CHECK(length == 300 && out[0] == 0xa5);
+    scratch[600] = 0xa5;
+    CHECK(runtimeMul(wide, sizeof wide, wide, sizeof wide, out, 600,
+                     &length, scratch, 600) == 0);
+    CHECK(length == 600 && scratch[600] == 0xa5);
 
     uint8_t overlap[4] = {1, 2, 0xa5, 0xa5};
     CHECK(runtimeAdd(overlap, 1, overlap, 1, overlap, 2, &length,
@@ -85,6 +137,18 @@ int check_runtime_nat_two(void) {
     CHECK(runtimeAdd(overlap, 1, overlap + 1, 1, overlap + 1, 2,
                      &length, scratch, sizeof scratch) == 0);
     CHECK(length == 1 && overlap[1] == 3);
+    overlap[0] = 2; overlap[1] = 3;
+    CHECK(runtimeMul(overlap, 1, overlap + 1, 1, overlap, 2,
+                     &length, scratch, sizeof scratch) == 0);
+    CHECK(length == 1 && overlap[0] == 6);
+    overlap[0] = 2; overlap[1] = 3;
+    CHECK(runtimeMul(overlap, 1, overlap + 1, 1, overlap + 1, 2,
+                     &length, scratch, sizeof scratch) == 0);
+    CHECK(length == 1 && overlap[1] == 6);
+    overlap[0] = 3;
+    CHECK(runtimeMul(overlap, 1, overlap, 1, overlap, 2,
+                     &length, scratch, sizeof scratch) == 0);
+    CHECK(length == 1 && overlap[0] == 9);
     return 0;
 }
 

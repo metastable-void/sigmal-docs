@@ -408,11 +408,12 @@ check_runtime_nat() (
                 > "$work/$target-runtime-$kind.o"
             test -z "$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")"
         done
-        for kind in add weighted left; do
+        for kind in add weighted left mul; do
             case $kind in
                 add) name=runtimeAdd ;;
                 weighted) name=runtimeWeighted ;;
                 left) name=runtimeLeft ;;
+                mul) name=runtimeMul ;;
             esac
             "$cli" "$target-object" "$name" 'Nat,Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
@@ -488,11 +489,12 @@ check_runtime_nat() (
         "$work/runtime-nat-constant300-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add weighted left; do
+    for kind in add weighted left mul; do
         case $kind in
             add) name=runtimeAdd ;;
             weighted) name=runtimeWeighted ;;
             left) name=runtimeLeft ;;
+            mul) name=runtimeMul ;;
         esac
         "$cli" x86_64-ir "$name" 'Nat,Nat->Nat' \
             < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat2-$kind.ll"
@@ -500,6 +502,7 @@ check_runtime_nat() (
             -o "$work/nat2-$kind.bc"
         "$tools/llc" -O=3 -filetype=obj -relocation-model=pic \
             "$work/nat2-$kind.bc" -o "$work/nat2-$kind-optimized.o"
+        test -z "$("$tools/llvm-nm" -u "$work/nat2-$kind-optimized.o")"
     done
     "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
         book/src/examples/check-runtime-nat-two.c "$work"/nat2-*-optimized.o \

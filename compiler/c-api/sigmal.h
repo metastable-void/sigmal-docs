@@ -58,9 +58,10 @@ enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
    A checked result of another type or an open Nat returns SIGMAL_REJECTED.
    This operation needs no LLVM backend. */
 enum { SIGMAL_NAT_BYTES = 11 };
-/* Experimental buffered export for a checked Nat -> Nat closed constant
-   or affine composition of fixed-stride folds, or a two-argument affine Nat
-   function. Set arity to 1 or 2.
+/* Experimental buffered export for a checked Nat function. The one-argument
+   form accepts a closed constant or affine composition of fixed-stride folds.
+   The two-argument form accepts affine compositions and an exact checked
+   product. Set arity to 1 or 2.
    Choose WASM32 or X86_64; leave import_u32, objects and binding tables empty.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    A source type or body outside this lowering returns REQUEST_FAILED.
@@ -71,6 +72,7 @@ enum { SIGMAL_NAT_BYTES = 11 };
      uint8_t *scratch, size_t scratch_cap
    and returns uint32_t. Size widths follow the target, not the compiler host.
    Input and output use shortest little-endian bytes, with zero empty.
+   Scratch and output_len must be disjoint from both inputs and the output.
    Writable buffers must not overlap linked object data, including constants.
    Entry return codes 0 success, 1 noncanonical input, 2 scratch exhausted,
    3 output too small are separate from sigmal_status. On 1 and 2 the entry

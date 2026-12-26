@@ -783,7 +783,7 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// Emit a buffered C entry for a constant or affine composition of fixed-stride Nat folds.
+    /// Emit a buffered C entry for a constant, affine composition, or two-input product.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
         emit::nat_ir(unit, self.name, self.arity, target)
