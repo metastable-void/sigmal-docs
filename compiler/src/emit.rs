@@ -895,7 +895,7 @@ fn mark_exports(ir: &mut String, callbacks: &[&str], folds: &[&str]) {
     }
 }
 
-fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id, Id)> {
+fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id, Id, Id)> {
     let unsupported =
         || Diagnostic::unsupported("pure List U8 export needs a left fold over its input");
     let Node::App(fold, seed) = *k.get(value) else {
@@ -910,15 +910,15 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
     let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
         return Err(unsupported());
     };
-    if !matches!(
-        k.get(motive),
-        Node::Pi {
-            domain: U32,
-            result: U32,
-            ..
-        }
-    ) || k.mentions(seed, input)?
-    {
+    let Node::Pi {
+        domain: state,
+        result,
+        ..
+    } = *k.get(motive)
+    else {
+        return Err(unsupported());
+    };
+    if !k.equal(state, result, 0)? || k.mentions(seed, input)? {
         return Err(unsupported());
     }
     let (head, _) = k.spine(elim.family)?;
@@ -952,7 +952,43 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
         var: acc,
         body: step,
     })?;
-    Ok((step, seed))
+    Ok((step, seed, state))
+}
+
+fn list_record_candidate(k: &mut Kernel, action: Id, input: Id) -> Result<Option<Id>> {
+    let mut seen = BTreeSet::new();
+    let mut work = vec![action];
+    while let Some(id) = work.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        k.step(0)?;
+        match *k.get(id) {
+            Node::App(fold, _) if matches!(k.get(fold), Node::Cases { subject, .. } if *subject == input) =>
+            {
+                return Ok(Some(id));
+            }
+            Node::Projection(base, _) => work.push(base),
+            Node::Binary(_, left, right) => work.extend([right, left]),
+            Node::App(f, x) if matches!(k.get(f), Node::Cast(..)) => work.push(x),
+            Node::Cases { subject, ref elim } if elim.family == BOOL => work.push(subject),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+enum ListByteFold {
+    Scalar {
+        step: Id,
+        seed: Id,
+    },
+    Record {
+        fold: Id,
+        step: Id,
+        seed: Id,
+        fields: Vec<Field>,
+    },
 }
 
 fn fold_function(
@@ -1000,7 +1036,37 @@ fn fold_function(
         if !k.equal(ty, U32, 0)? {
             return Err(Diagnostic::unsupported("pure List U8 fold must return U32"));
         }
-        Some(list_byte_fold(k, action, input, list)?)
+        let fold = list_record_candidate(k, action, input)?.ok_or_else(|| {
+            Diagnostic::unsupported("pure List U8 export needs a left fold over its input")
+        })?;
+        let (step, seed, state) = list_byte_fold(k, fold, input, list)?;
+        if k.equal(state, U32, 0)? {
+            if fold != action {
+                return Err(Diagnostic::unsupported(
+                    "pure List U8 scalar fold must be the whole result",
+                ));
+            }
+            Some(ListByteFold::Scalar { step, seed })
+        } else if let Node::Row(fields) = k.get(state).clone()
+            && !fields.is_empty()
+            && fields.iter().all(|field| {
+                matches!(
+                    field.ty,
+                    BOOL | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | FLOAT32 | FLOAT64
+                )
+            })
+        {
+            Some(ListByteFold::Record {
+                fold,
+                step,
+                seed,
+                fields,
+            })
+        } else {
+            return Err(Diagnostic::unsupported(
+                "pure List U8 fold needs U32 or a flat scalar record state",
+            ));
+        }
     } else {
         None
     };
@@ -1016,8 +1082,29 @@ fn fold_function(
     }
     let mut ir = format!("define i32 @{name}(ptr %data, {size} %len{params}) {{\n");
     let mut body = Body::new(&mut ir, names, target);
-    if let Some((step, seed)) = list_fold {
-        let result = body.fold(k, step, seed, ByteRange::Slice(target))?;
+    if let Some(fold) = list_fold {
+        let result = match fold {
+            ListByteFold::Scalar { step, seed } => {
+                body.fold(k, step, seed, ByteRange::Slice(target))?
+            }
+            ListByteFold::Record {
+                fold,
+                step,
+                seed,
+                fields,
+            } => {
+                let values = body.fold_record(k, step, seed, &fields)?;
+                let record = k.put(Node::Record(values))?;
+                // shortcut: equivalent folds rebuilt at separate sites are rejected; match them if real clients need that sharing.
+                let result = k.replace(action, fold, record, 0)?;
+                if k.mentions(result, input)? {
+                    return Err(Diagnostic::unsupported(
+                        "pure List U8 export must use one whole-input fold",
+                    ));
+                }
+                body.scalar_bits_with_folds(k, result, U32, 0)?
+            }
+        };
         writeln!(body.ir, "  ret i32 {result}").unwrap();
     } else {
         body.emit(
@@ -1212,6 +1299,89 @@ impl<'a> Body<'a> {
         .unwrap();
         self.label(format!("done{tag}"));
         Ok(result)
+    }
+
+    fn fold_record(
+        &mut self,
+        k: &mut Kernel,
+        step: Id,
+        seed: Id,
+        fields: &[Field],
+    ) -> Result<Vec<(crate::kernel::Symbol, Id)>> {
+        let mut seeds = Vec::new();
+        for field in fields {
+            let value = k.project(seed, &field.name)?;
+            seeds.push(self.scalar_bits_with_folds(k, value, field.ty, 0)?);
+        }
+        let n = self.calls;
+        self.calls += 1;
+        let size = count_type(self.target);
+        let from = self.block.clone();
+        let mut values = Vec::new();
+        writeln!(self.ir, "  br label %record_test{n}").unwrap();
+        self.label(format!("record_test{n}"));
+        writeln!(
+            self.ir,
+            "  %record_i{n} = phi {size} [ 0, %{from} ], [ %record_next{n}, %record_latch{n} ]"
+        )
+        .unwrap();
+        for (i, field) in fields.iter().enumerate() {
+            let register = format!("%record_acc{n}_{i}");
+            writeln!(
+                self.ir,
+                "  {register} = phi {} [ {}, %{from} ], [ %record_step{n}_{i}, %record_latch{n} ]",
+                scalar_width(field.ty),
+                seeds[i]
+            )
+            .unwrap();
+            let var = k.put(Node::Var)?;
+            self.inputs.insert(var, (field.ty, register));
+            values.push((field.name.clone(), var));
+        }
+        writeln!(
+            self.ir,
+            "  %record_more{n} = icmp ult {size} %record_i{n}, %len\n  br i1 %record_more{n}, label %record_loop{n}, label %record_done{n}"
+        )
+        .unwrap();
+        self.label(format!("record_loop{n}"));
+        writeln!(
+            self.ir,
+            "  %record_ptr{n} = getelementptr i8, ptr %data, {size} %record_i{n}\n  %record_byte{n} = load i8, ptr %record_ptr{n}, align 1"
+        )
+        .unwrap();
+        let old = k.put(Node::Record(values.clone()))?;
+        let byte = k.put(Node::Var)?;
+        let next = k.specialize(step, &[old, byte], 0)?;
+        self.inputs.insert(byte, (U8, format!("%record_byte{n}")));
+        let stepped = (|| -> Result<Vec<String>> {
+            let mut result = Vec::new();
+            // shortcut: a shared nested fold can run once per field; share it if that work matters to clients.
+            for field in fields {
+                let value = k.project(next, &field.name)?;
+                result.push(self.scalar_bits_with_folds(k, value, field.ty, 0)?);
+            }
+            Ok(result)
+        })();
+        self.inputs.remove(&byte);
+        let stepped = stepped?;
+        let step_exit = self.block.clone();
+        writeln!(self.ir, "  br label %record_latch{n}").unwrap();
+        self.label(format!("record_latch{n}"));
+        for (i, (field, value)) in fields.iter().zip(stepped).enumerate() {
+            writeln!(
+                self.ir,
+                "  %record_step{n}_{i} = phi {} [ {value}, %{step_exit} ]",
+                scalar_width(field.ty)
+            )
+            .unwrap();
+        }
+        writeln!(
+            self.ir,
+            "  %record_next{n} = add {size} %record_i{n}, 1\n  br label %record_test{n}"
+        )
+        .unwrap();
+        self.label(format!("record_done{n}"));
+        Ok(values)
     }
 
     fn nat_fold(

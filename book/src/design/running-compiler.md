@@ -4994,6 +4994,14 @@ A caller may supply up to 62 `U32` words after the pointer and length. The [two-
 
 For base `2`, seed `1`, and bytes `1, 2, 3, 4`, the result is `42`. Splitting after byte `2` gives `8` for the first chunk, then `42` for the second chunk with seed `8`. Empty input returns the supplied seed. The `bytes` export mode still requires the list parameter first, exactly the requested number of `U32` arguments, a `U32` result, and a direct whole-input left fold. Branches that choose between whole folds remain outside this lowering; put the choice in the step or seed.
 
+The accumulator may instead be a nonempty structural record whose fields are ordinary machine scalar types. The exporter lowers the one checked fold to one byte loop and computes the final `U32` from its fields. The [two-field example](../examples/list-byte-record-fold.sigmal) updates `a` and `b` on each byte, then returns `b × 65536 + a` modulo 2³²:
+
+```sigmal
+{{#include ../examples/list-byte-record-fold.sigmal}}
+```
+
+For bytes `17, 42, 255`, it returns `25755963`; an empty input returns `1`. `sh compiler/check.sh --llvm` runs the linked C caller on x86-64 and Wasm. The record fields must have scalar machine types. The result may project or combine fields of one checked fold term; another use of the input or an independently rebuilt copy of that fold is unsupported. The `Nil` arm must return the accumulator itself, and the `Cons` arm must directly call the recursive hypothesis with a new record state.
+
 ## Updating a CRC-32 across buffers
 
 Suppose a driver receives `1234` in one buffer and `56789` in the next. It can release each buffer after reading it. The only state it needs to keep is the 32-bit checksum. Start with zero and pass each result to the next call. An empty buffer leaves the checksum unchanged.

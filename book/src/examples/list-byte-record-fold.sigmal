@@ -1,0 +1,13 @@
+&{ List; list; } = .std.core;
+&{ U8; U32; wrapAdd; wrapMul; widen; } = .machine;
+
+State = &{ a : U32; b : U32; };
+step = \ (old : State) (byte : U8) -> State = {
+    next = wrapAdd old.a (widen byte);
+    &{ a = next; b = wrapAdd old.b next; }
+};
+
+\ (input : List U8) -> U32 = {
+    state = list.foldLeft U8 State step (&{ a = 1; b = 0; }) input;
+    wrapAdd (wrapMul state.b 65536) state.a
+}

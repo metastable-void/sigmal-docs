@@ -62,6 +62,7 @@ const CHECKSUM: &str = include_str!("../../book/src/examples/checksum.sigmal");
 const INPUTS: &[u8] = include_bytes!("../../book/src/examples/checksum-inputs.sigmal");
 const LIST_FOLD: &str = include_str!("../../book/src/examples/list-byte-fold.sigmal");
 const LIST_WORDS: &str = include_str!("../../book/src/examples/list-byte-fold-words.sigmal");
+const LIST_RECORD: &str = include_str!("../../book/src/examples/list-byte-record-fold.sigmal");
 
 fn fixture() -> Compiler {
     let mut c = Compiler::new();
@@ -287,6 +288,121 @@ fn a_pure_byte_list_fold_accepts_caller_words_for_step_and_seed() {
         assert!(
             !Export::new("branched", 2)
                 .byte_fold_object(&branched, target)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn a_pure_byte_list_fold_can_finish_from_one_flat_record_state() {
+    let compiler = Compiler::new();
+    let unit = compiler.check(LIST_RECORD.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.byte_fold_ir("listRecord", target).unwrap();
+        assert_eq!(ir.matches("load i8").count(), 1);
+        assert!(ir.contains("%record_acc0_0 = phi i32"));
+        assert!(ir.contains("%record_acc0_1 = phi i32"));
+    }
+    let reordered = LIST_RECORD
+        .replace(
+            "&{ a = next; b = wrapAdd old.b next; }",
+            "&{ b = wrapAdd old.b next; a = next; }",
+        )
+        .replace("&{ a = 1; b = 0; }", "&{ b = 0; a = 1; }");
+    let reordered = compiler.check(reordered.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert_eq!(
+            reordered.byte_fold_ir("listRecord", target).unwrap(),
+            unit.byte_fold_ir("listRecord", target).unwrap()
+        );
+    }
+    let chosen_field = LIST_RECORD
+        .replace("wrapMul; widen;", "wrapMul; widen; eqWord;")
+        .replace(
+            "wrapAdd (wrapMul state.b 65536) state.a",
+            "^ eqWord state.a 0 { True => state.b; False => state.a; }",
+        );
+    let chosen = compiler.check(chosen_field.as_bytes()).unwrap();
+    assert!(chosen.byte_fold_ir("chosen", Target::X86_64).is_ok());
+    let twice = LIST_RECORD.replace(
+        "wrapAdd (wrapMul state.b 65536) state.a",
+        "wrapAdd state.a (list.foldLeft U8 State step (&{ a = 1; b = 0; }) input).b",
+    );
+    assert_eq!(
+        compiler
+            .check(twice.as_bytes())
+            .unwrap()
+            .byte_fold_ir("twice", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let nonflat = br"&{ List; list; } = .std.core;
+        &{ U8; U32; wrapAdd; widen; } = .machine;
+        State = &{ sum : U32; kept : List U8; };
+        step = \ (old : State) (byte : U8) -> State =
+            &{ sum = wrapAdd old.sum (widen byte); kept = old.kept; };
+        \ (input : List U8) -> U32 =
+            (list.foldLeft U8 State step
+                (&{ sum = 0; kept = List.Nil U8; }) input).sum";
+    assert_eq!(
+        compiler
+            .check(nonflat)
+            .unwrap()
+            .byte_fold_ir("nonflat", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let mixed = br"&{ List; list; Bool; } = .std.core;
+        &{ U8; U32; wrapAdd; } = .machine;
+        State = &{ count : U32; seen : Bool; last : U8; };
+        step = \ (old : State) (byte : U8) -> State =
+            &{ count = wrapAdd old.count 1; seen = Bool.True; last = byte; };
+        \ (input : List U8) -> U32 = {
+            state = list.foldLeft U8 State step
+                (&{ count = 0; seen = Bool.False; last = 0; }) input;
+            ^ state.seen { True => state.count; False => 0; }
+        }";
+    let mixed = compiler.check(mixed).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = mixed.byte_fold_ir("mixed", target).unwrap();
+        assert_eq!(ir.matches("load i8").count(), 1);
+        assert!(ir.contains("%record_acc0_1 = phi i1"));
+        assert!(ir.contains("%record_acc0_2 = phi i8"));
+        #[cfg(any(feature = "llvm-x86", feature = "llvm-wasm"))]
+        assert!(!mixed.byte_fold_object("mixed", target).unwrap().is_empty());
+    }
+    let branching = br"&{ List; list; } = .std.core;
+        &{ U8; U32; eqWord; wrapAdd; widen; } = .machine;
+        State = &{ a : U32; b : U32; };
+        step = \ (old : State) (byte : U8) -> State =
+            ^ eqWord (widen byte) 0 {
+                True => old;
+                False => &{
+                    a = wrapAdd old.a 1;
+                    b = wrapAdd old.b (widen byte);
+                };
+            };
+        \ (input : List U8) (flag : U32) -> U32 = {
+            initial : State = &{
+                a = ^ eqWord flag 0 { True => 1; False => 2; };
+                b = 0;
+            };
+            state = list.foldLeft U8 State step initial input;
+            wrapAdd state.a state.b
+        }";
+    let branching = compiler.check(branching).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("branching", 1)
+            .byte_fold_ir(&branching, target)
+            .unwrap();
+        assert!(ir.contains("record_latch"));
+        #[cfg(any(feature = "llvm-x86", feature = "llvm-wasm"))]
+        assert!(
+            !Export::new("branching", 1)
+                .byte_fold_object(&branching, target)
                 .unwrap()
                 .is_empty()
         );
