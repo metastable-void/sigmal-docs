@@ -129,7 +129,7 @@ fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<(Vec<u32>, 
 
 pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
     if arity == 2 {
-        return nat2_ir(unit, name, target);
+        return nat2_ir(unit, name, 2, target);
     }
     if target == Target::WindowsX86_64 {
         return Err(Diagnostic::unsupported(
@@ -157,6 +157,10 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     let value = k.apply(unit.result.value, input, 0)?;
     let value = uniform_match(&mut k, value)?;
     let (base, successors) = k.open_successors(value);
+    // DECISION(2026-12-26): Reuse the checked product byte loop for a one-input square. Why: both operands denote the same validated input and the loop already stages its result in scratch.
+    if k.product_fold(base, input, input) {
+        return nat2_ir(unit, name, 1, target);
+    }
     let predecessor_base = k.plain_predecessor(base, input);
     let predecessor = predecessor_base && successors == 0;
     let after_predecessor = if predecessor_base && successors > 0 {
@@ -207,7 +211,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
         )
     } else {
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, or checked predecessor with fixed successors over its input",
+            "a buffered Nat export currently supports only a constant, affine composition of fixed successor folds, a checked square, or checked predecessor with fixed successors over its input",
         ));
     };
     let size = count_type(target);
@@ -323,8 +327,8 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
     Ok(ir)
 }
 
-// shortcut: two-input IR has its own loop; unify emission before adding a third input.
-fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+// shortcut: two-operand IR has its own loop; unify emission before adding a third input.
+fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
     if target == Target::WindowsX86_64 {
         return Err(Diagnostic::unsupported(
             "buffered Nat exports do not yet support the Windows C ABI",
@@ -343,25 +347,34 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     };
     let a = k.put(Node::Var)?;
     let next = k.replace(result, var, a, 0)?;
-    let Node::Pi {
-        var,
-        domain: NAT,
-        result,
-    } = *k.get(next)
-    else {
-        return Err(Diagnostic::unsupported(
-            "a buffered Nat export needs two Nat arguments",
-        ));
-    };
-    let b = k.put(Node::Var)?;
-    let result = k.replace(result, var, b, 0)?;
-    if !k.equal(result, NAT, 0)? {
-        return Err(Diagnostic::unsupported(
-            "a buffered Nat export must return Nat",
-        ));
-    }
     let first = k.apply(unit.result.value, a, 0)?;
-    let value = k.apply(first, b, 0)?;
+    let (b, value) = if arity == 1 {
+        if !k.equal(next, NAT, 0)? {
+            return Err(Diagnostic::unsupported(
+                "a buffered Nat export must return Nat",
+            ));
+        }
+        (a, first)
+    } else {
+        let Node::Pi {
+            var,
+            domain: NAT,
+            result,
+        } = *k.get(next)
+        else {
+            return Err(Diagnostic::unsupported(
+                "a buffered Nat export needs two Nat arguments",
+            ));
+        };
+        let b = k.put(Node::Var)?;
+        let result = k.replace(result, var, b, 0)?;
+        if !k.equal(result, NAT, 0)? {
+            return Err(Diagnostic::unsupported(
+                "a buffered Nat export must return Nat",
+            ));
+        }
+        (b, k.apply(first, b, 0)?)
+    };
     let value = uniform_match(&mut k, value)?;
     let (base, successors) = k.open_successors(value);
     let size = count_type(target);
@@ -430,10 +443,20 @@ fn nat2_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
     } else {
         "%scratch".into()
     };
+    let second_parameters = if arity == 1 {
+        String::new()
+    } else {
+        format!("ptr %b, {size} %b_len, ")
+    };
+    let second_alias = if arity == 1 {
+        format!("  %b = getelementptr i8, ptr %a, {size} 0\n  %b_len = add {size} %a_len, 0\n")
+    } else {
+        String::new()
+    };
     Ok(format!(
-        r#"{prefix}define i32 @{name}(ptr %a, {size} %a_len, ptr %b, {size} %b_len, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_cap) #0 {{
+        r#"{prefix}define i32 @{name}(ptr %a, {size} %a_len, {second_parameters}ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_cap) #0 {{
 entry:
-  %a_nonempty = icmp ne {size} %a_len, 0
+{second_alias}  %a_nonempty = icmp ne {size} %a_len, 0
   br i1 %a_nonempty, label %check_a, label %next_a
 check_a:
   %a_last_index = sub {size} %a_len, 1

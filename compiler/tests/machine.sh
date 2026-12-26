@@ -445,7 +445,7 @@ check_runtime_nat() (
     fi
     wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
     for target in x86_64 wasm32; do
-        for kind in identity pred pred-plus1 pred-plus2 pred-plus256 plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match; do
+        for kind in identity pred pred-plus1 pred-plus2 pred-plus256 plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match square square-plus511; do
             case $kind in
                 identity) name=runtimeIdentity ;;
                 pred) name=runtimePred ;;
@@ -469,6 +469,8 @@ check_runtime_nat() (
                 constant64) name=runtimeConstant64 ;;
                 constant300) name=runtimeConstant300 ;;
                 uniform-match) name=runtimeUniform ;;
+                square) name=runtimeSquare ;;
+                square-plus511) name=runtimeSquarePlus511 ;;
             esac
             "$cli" "$target-object" "$name" 'Nat->Nat' \
                 < "book/src/examples/runtime-nat-$kind.sigmal" \
@@ -534,7 +536,7 @@ check_runtime_nat() (
         -o "$work/runtime-nat-two.wasm"
     test "$(wasm-interp "$work/runtime-nat-two.wasm" -r check_runtime_nat_two)" = \
         'check_runtime_nat_two() => i32:0'
-    for kind in pred pred-plus1 pred-plus2 pred-plus256 plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match; do
+    for kind in pred pred-plus1 pred-plus2 pred-plus256 plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match square square-plus511; do
         case $kind in
             pred) name=runtimePred ;;
             pred-plus1) name=runtimePredPlus1 ;;
@@ -555,6 +557,8 @@ check_runtime_nat() (
             constant64) name=runtimeConstant64 ;;
             constant300) name=runtimeConstant300 ;;
             uniform-match) name=runtimeUniform ;;
+            square) name=runtimeSquare ;;
+            square-plus511) name=runtimeSquarePlus511 ;;
         esac
         "$cli" x86_64-ir "$name" 'Nat->Nat' \
             < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/runtime-nat-$kind.ll"
@@ -583,6 +587,8 @@ check_runtime_nat() (
         "$work/runtime-nat-pred-plus1-optimized.o" \
         "$work/runtime-nat-pred-plus2-optimized.o" \
         "$work/runtime-nat-pred-plus256-optimized.o" \
+        "$work/runtime-nat-square-optimized.o" \
+        "$work/runtime-nat-square-plus511-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
     for kind in add weighted left mul mul-plus1 mul-plus511 sub sub-swap sub-plus1 sub-swap-plus1 two-constant two-uniform-match; do

@@ -61,7 +61,7 @@ enum { SIGMAL_NAT_BYTES = 11 };
 /* Experimental buffered export for a checked Nat function. The one-argument
    form accepts a closed constant, affine composition of fixed-stride folds,
    the checked standard Nat predecessor, or fixed successors after that
-   predecessor.
+   predecessor, or a checked square of its input with optional fixed successors.
    The two-argument form also accepts closed constants, affine compositions,
    an exact checked product, and checked saturating subtraction. Fixed
    successors may follow either checked result. A

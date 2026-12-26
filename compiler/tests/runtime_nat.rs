@@ -546,12 +546,43 @@ fn buffered_nat_export_lowers_checked_affine_folds() {
             .contains("%product = mul i64 %digit, 4278190080")
     );
 
-    let quadratic = r"Nat = .std.core.Nat;
+    for (source, carry) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-square.sigmal").as_slice(),
+            None,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-square-plus511.sigmal").as_slice(),
+            Some(511),
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains("%b = getelementptr i8, ptr %a,"));
+            assert!(ir.contains("%b_len = add"));
+            assert!(ir.contains("%partial = mul i32 %a_digit, %b_digit"));
+            assert!(
+                !ir.lines()
+                    .find(|line| line.starts_with("define i32 "))
+                    .unwrap()
+                    .contains("ptr %b")
+            );
+            assert_eq!(
+                ir.contains("%post_carry = phi i64 [ 511, %complete ]"),
+                carry.is_some()
+            );
+            #[cfg(feature = "llvm")]
+            assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+        }
+    }
+
+    let triangular = r"Nat = .std.core.Nat;
         S = Nat.S;
         add = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => a; S k => S (add a k); };
-        mul = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => 0; S k => add a (mul a k); };
-        \ (n : Nat) -> Nat = mul n n";
-    let unit = Compiler::new().check(quadratic.as_bytes()).unwrap();
+        tri = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => add n (tri k); };
+        tri";
+    let unit = Compiler::new().check(triangular.as_bytes()).unwrap();
     assert!(export.nat_ir(&unit, Target::X86_64).is_err());
 
     let predecessor = r"Nat = .std.core.Nat;

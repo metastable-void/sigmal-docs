@@ -27,6 +27,10 @@ extern uint32_t runtimePredPlus2(const uint8_t *, size_t, uint8_t *, size_t,
                                 size_t *, uint8_t *, size_t);
 extern uint32_t runtimePredPlus256(const uint8_t *, size_t, uint8_t *, size_t,
                                   size_t *, uint8_t *, size_t);
+extern uint32_t runtimeSquare(const uint8_t *, size_t, uint8_t *, size_t,
+                             size_t *, uint8_t *, size_t);
+extern uint32_t runtimeSquarePlus511(const uint8_t *, size_t, uint8_t *, size_t,
+                                    size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus1(const uint8_t *, size_t, uint8_t *, size_t,
                              size_t *, uint8_t *, size_t);
 extern uint32_t runtimePlus256(const uint8_t *, size_t, uint8_t *, size_t,
@@ -101,6 +105,23 @@ static int pred_succeeds(const uint8_t *input, size_t input_len,
     return 0;
 }
 
+static int square_succeeds(nat_entry entry, const uint8_t *input,
+                           size_t input_len, const uint8_t *expected,
+                           size_t expected_len) {
+    uint8_t output[604], scratch[604];
+    size_t length = 999;
+    size_t staged = 2 * input_len;
+    if (staged < expected_len) staged = expected_len;
+    CHECK(staged < sizeof scratch && expected_len < sizeof output);
+    fill(output, sizeof output, 0xa5);
+    fill(scratch, sizeof scratch, 0x5a);
+    CHECK(entry(input, input_len, output, sizeof output, &length,
+                scratch, sizeof scratch) == 0);
+    CHECK(length == expected_len && equal(output, expected, expected_len));
+    CHECK(output[expected_len] == 0xa5 && scratch[staged] == 0x5a);
+    return 0;
+}
+
 int check_runtime_nat(void) {
     uint8_t one[] = {1}, two_fifty_six[] = {0, 1};
     CHECK(succeeds(runtimeIdentity, NULL, 0, NULL, 0) == 0);
@@ -157,6 +178,11 @@ int check_runtime_nat(void) {
                        nine20, encode(9 * n + 20, nine20)) == 0);
         CHECK(succeeds(runtimeFourPlus2, small, length,
                        four2, encode(4 * n + 2, four2)) == 0);
+        uint8_t square[4], square_plus511[4];
+        CHECK(square_succeeds(runtimeSquare, small, length,
+                              square, encode(n * n, square)) == 0);
+        CHECK(square_succeeds(runtimeSquarePlus511, small, length,
+                              square_plus511, encode(n * n + 511, square_plus511)) == 0);
     }
     uint8_t wide_double[301], wide_triple[301];
     fill(wide_double, sizeof wide_double, 0xff);
@@ -243,6 +269,17 @@ int check_runtime_nat(void) {
     constant300[300] = 1;
     CHECK(succeeds(runtimeConstant300, input, sizeof input,
                    constant300, sizeof constant300) == 0);
+    uint8_t wide_square[600];
+    fill(wide_square, sizeof wide_square, 0);
+    wide_square[0] = 1;
+    wide_square[300] = 0xfe;
+    fill(wide_square + 301, 299, 0xff);
+    CHECK(square_succeeds(runtimeSquare, input, sizeof input,
+                          wide_square, sizeof wide_square) == 0);
+    wide_square[0] = 0;
+    wide_square[1] = 2;
+    CHECK(square_succeeds(runtimeSquarePlus511, input, sizeof input,
+                          wide_square, sizeof wide_square) == 0);
 
     uint8_t output[302], scratch[302];
     size_t length = 777;
@@ -259,7 +296,35 @@ int check_runtime_nat(void) {
                       scratch, 1) == 1);
     CHECK(runtimePredPlus1(invalid, sizeof invalid, output, 1, &length,
                            scratch, 1) == 1);
+    CHECK(runtimeSquare(invalid, sizeof invalid, output, 1, &length,
+                        scratch, 1) == 1);
     CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeSquare(one, 1, output, 1, &length, scratch, 1) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeSquare(one, 1, output, 0, &length, scratch, 2) == 3);
+    CHECK(length == 1 && output[0] == 0xa5);
+    CHECK(runtimeSquare(one, 1, output, 1, &length, scratch, 2) == 0);
+    CHECK(length == 1 && output[0] == 1 && output[1] == 0xa5);
+    length = 777;
+    output[0] = 0xa5;
+    CHECK(runtimeSquarePlus511(NULL, 0, output, 2, &length, scratch, 1) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    CHECK(runtimeSquarePlus511(NULL, 0, output, 2, &length, scratch, 2) == 0);
+    CHECK(length == 2 && output[0] == 255 && output[1] == 1);
+    length = 777;
+    output[0] = 0xa5;
+    uint8_t ff_square[] = {255};
+    CHECK(runtimeSquarePlus511(ff_square, 1, output, 3,
+                               &length, scratch, 2) == 2);
+    CHECK(length == 777 && output[0] == 0xa5);
+    uint8_t square_overlap[] = {255, 0xa5, 0xa5, 0xa5};
+    CHECK(runtimeSquarePlus511(square_overlap, 1, square_overlap, 3,
+                               &length, scratch, 3) == 0);
+    CHECK(length == 3 && square_overlap[0] == 0 &&
+          square_overlap[1] == 0 && square_overlap[2] == 1 &&
+          square_overlap[3] == 0xa5);
+    length = 777;
+    fill(output, sizeof output, 0xa5);
     CHECK(runtimePred(two_fifty_six, 2, output, 1, &length,
                       scratch, 1) == 2);
     CHECK(length == 777 && output[0] == 0xa5);
