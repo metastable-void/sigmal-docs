@@ -264,52 +264,44 @@ fn an_inline_exclusive_byte_view_transfers_its_range() {
     c.add_unit("shared", shared.as_bytes()).unwrap();
     let error = c
         .check(reader("w = lend (.shared.lend xs 0 4) 2 1; 0").as_bytes())
-        .err()
-        .expect("an inline shared view cannot lend exclusively");
+        .expect_err("an inline shared view cannot lend exclusively");
     assert!(error.message.contains("cannot lend exclusively"), "{error}");
     let error = check("v = lend xs 0 4; w = lend { v } 2 1; _ = v; 0")
-        .err()
-        .expect("an inline exclusive transfer must move its source holder");
+        .expect_err("an inline exclusive transfer must move its source holder");
     assert!(error.message.contains("moved"), "{error}");
     let error = check(
         "r = &{ view = lend xs 0 4; };
         w = lend ({ r }).view 2 1; _ = r; 0",
     )
-    .err()
-    .expect("a projected temporary must not copy its exclusive field");
+    .expect_err("a projected temporary must not copy its exclusive field");
     assert!(error.message.contains("moved"), "{error}");
     let error = check(
         "v = lend xs 0 4; c = lend v 2 1;
         w = lend { v } 2 1; _ = c; 0",
     )
-    .err()
-    .expect("a view with a live child cannot transfer again");
+    .expect_err("a view with a live child cannot transfer again");
     assert!(error.message.contains("parent"), "{error}");
     let error = check("w = lend { xs } 0 4; 0")
-        .err()
-        .expect("an unnamed whole-vector grant needs an owner or holder");
+        .expect_err("an unnamed whole-vector grant needs an owner or holder");
     assert!(error.message.contains("named vector"), "{error}");
     let error = check(
         "v = lend xs 0 4; w = lend (^ 0 {
         Zero => v; S _ => v;
     }) 2 1; _ = v; 0",
     )
-    .err()
-    .expect("each match arm must move its source holder");
+    .expect_err("each match arm must move its source holder");
     assert!(error.message.contains("moved"), "{error}");
     let error = check("v = lend xs 0 4; w = lend (lend v 0 4) 2 1; _ = v; 0").unwrap_err();
     assert!(error.message.contains("parent"), "{error}");
     let error = check("w = lend ({ v = lend xs 0 4; lend v 0 4 }) 2 1; 0")
-        .err()
-        .expect("a child cannot outlive a local parent");
+        .expect_err("a child cannot outlive a local parent");
     assert!(error.message.contains("parent"), "{error}");
     let error = check(
         "w = lend (lend xs 0 4) {
         x = lend xs 2 1; _ = x; 2
     } 1; 0",
     )
-    .err()
-    .expect("a later selector cannot borrow the child's byte");
+    .expect_err("a later selector cannot borrow the child's byte");
     assert!(error.message.contains("conflicts"), "{error}");
     let error = check(
         "w = lend (^ 0 {
@@ -1391,8 +1383,7 @@ fn joined_shared_byte_views_keep_both_parent_fields() {
     }";
     let error = c
         .check(reader(escaped).as_bytes())
-        .err()
-        .expect("an optional joined view cannot outlive its parent fields");
+        .expect_err("an optional joined view cannot outlive its parent fields");
     assert!(error.message.contains("parent"), "{error}");
     let invalid = format!(
         "v = {{ r = &{{ a = lend xs 0 4; b = lend xs 2 4; }};
@@ -1400,8 +1391,7 @@ fn joined_shared_byte_views_keep_both_parent_fields() {
     );
     let error = c
         .check(reader(&invalid).as_bytes())
-        .err()
-        .expect("a joined view cannot outlive its parent fields");
+        .expect_err("a joined view cannot outlive its parent fields");
     assert!(error.message.contains("parent"), "{error}");
     let closure = "f = {
         r = &{ a = lend xs 0 4; b = lend xs 2 4; };
@@ -1410,8 +1400,7 @@ fn joined_shared_byte_views_keep_both_parent_fields() {
     }; f 0";
     let error = c
         .check(reader(closure).as_bytes())
-        .err()
-        .expect("a closure cannot take a joined child past its parents");
+        .expect_err("a closure cannot take a joined child past its parents");
     assert!(error.message.contains("parent"), "{error}");
 }
 
@@ -1585,15 +1574,13 @@ fn joined_byte_views_protect_each_source_and_window() {
     let outside = format!("{prefix} lookup U8 8 s.v (Fin.Next 7 (Fin.First 6))");
     let error = c
         .check(source(&outside).as_bytes())
-        .err()
-        .expect("an index must fit every possible byte window");
+        .expect_err("an index must fit every possible byte window");
     assert!(error.message.contains("outside"), "{error}");
     for input in ["xs 2 1", "ys 3 1"] {
         let overlapping = format!("{prefix} x = .exclusive.lend {input}; _ = x; {read}");
         let error = c
             .check(source(&overlapping).as_bytes())
-            .err()
-            .expect("a possible source must stay borrowed");
+            .expect_err("a possible source must stay borrowed");
         assert!(error.message.contains("conflicts"), "{error}");
     }
     let parents = "r = &{ a = .exclusive.lend xs 0 4; b = .exclusive.lend ys 2 4; };
@@ -1604,8 +1591,7 @@ fn joined_byte_views_protect_each_source_and_window() {
     let overlapping = format!("{parents} x = .exclusive.lend r.a 2 1; _ = x; {through_parent}");
     let error = c
         .check(source(&overlapping).as_bytes())
-        .err()
-        .expect("the selected child keeps its exclusive parent suspended");
+        .expect_err("the selected child keeps its exclusive parent suspended");
     assert!(error.message.contains("conflicts"), "{error}");
     for (start, valid) in [(3, true), (5, false)] {
         let body = format!(

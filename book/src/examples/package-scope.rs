@@ -52,13 +52,12 @@ fn key(item: &Item) -> Checked<&Item> {
 }
 
 fn scoped_key<'a>(item: &'a Item, scope: Scope<'_>, open: bool) -> Checked<&'a Item> {
-    key(item)?;
-    if let [Uint(4), Uint(i)] = list(item)? {
-        if !open || scope.first_version < 7 || *i >= scope.locals {
-            return Err("open key out of scope".into());
+    match list(key(item)?)? {
+        [Uint(4), Uint(i)] if !open || scope.first_version < 7 || *i >= scope.locals => {
+            Err("open key out of scope".into())
         }
+        _ => Ok(item),
     }
-    Ok(item)
 }
 
 /// Validates the payload of a compact literal against its carrier.

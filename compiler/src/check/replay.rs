@@ -199,7 +199,6 @@ pub(crate) fn reference(unit: Checked, library: &[u8]) -> Result<Vec<u8>> {
         mut kernel,
         result,
         limits,
-        snapshot: _,
         ..
     } = unit;
     let role = Role::Request(None);

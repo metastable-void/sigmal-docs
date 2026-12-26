@@ -904,10 +904,13 @@ unsafe fn run(
         return output.map(Artifact::from).map_err(diag);
     }
     if operation == NAT_BYTES {
-        return checked
-            .nat_le_bytes()
-            .map(Artifact::from)
-            .ok_or_else(|| (1, Cow::Borrowed("expected a closed Nat result"), None, 0, 0));
+        return checked.nat_le_bytes().map(Artifact::from).ok_or((
+            1,
+            Cow::Borrowed("expected a closed Nat result"),
+            None,
+            0,
+            0,
+        ));
     }
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     if let Some(startup) = startup {
