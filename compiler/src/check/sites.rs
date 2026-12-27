@@ -29,6 +29,7 @@ pub(crate) fn assign(expr: &Expr) -> Result<()> {
 struct Paths {
     parts: Vec<SitePart>,
     stored: usize,
+    introduced: usize,
     overflow: Option<usize>,
 }
 
@@ -36,6 +37,7 @@ struct Paths {
 struct Chain {
     previous: Option<Rc<PriorName>>,
     anonymous: usize,
+    computed: usize,
 }
 
 fn within(path: &mut Paths, parts: impl IntoIterator<Item = SitePart>, f: impl FnOnce(&mut Paths)) {
@@ -46,6 +48,7 @@ fn within(path: &mut Paths, parts: impl IntoIterator<Item = SitePart>, f: impl F
 }
 
 fn introduce(site: &Site, path: &mut Paths) {
+    path.introduced += 1;
     if path.overflow.is_some() || site.path.get().is_some() {
         return;
     }
@@ -76,7 +79,9 @@ fn binding(binding: &Binding, path: &mut Paths, chain: &mut Chain) {
     match binding {
         Binding::Define(name, annotation, value) => {
             if let Some(name) = name {
-                key_expression(name, path, index);
+                let before = path.introduced;
+                key_expression(name, path, chain.computed);
+                chain.computed += usize::from(path.introduced != before);
             }
             let owner = name.as_ref().map_or(Index(index), |name| {
                 BindingKey(name.resolved.clone(), chain.previous.clone())
@@ -122,16 +127,8 @@ fn binding(binding: &Binding, path: &mut Paths, chain: &mut Chain) {
             previous: chain.previous.take(),
         }));
     }
-    if !matches!(
-        binding,
-        Binding::Define(
-            Some(Key {
-                name: Identity::Text(_),
-                ..
-            }),
-            ..
-        )
-    ) {
+    // DECISION(2026-12-27): Number site-bearing computed names separately from anonymous bindings. Why: equivalent text-name spelling must not move a later local symbol. Rejected: one counter for all bindings (an unrelated computed name shifted its lookup path).
+    if !matches!(binding, Binding::Define(Some(_), ..)) {
         chain.anonymous += 1;
     }
 }
@@ -163,6 +160,7 @@ fn arm(arm: &Arm, path: &mut Paths, index: usize) {
 
 fn fields(fields: &[(Key, Expr)], path: &mut Paths) {
     let mut computed = 0;
+    let mut site_labels = 0;
     for (key, value) in fields {
         let owner = if matches!(key.name, Identity::Text(_)) {
             Named(key.resolved.clone())
@@ -170,7 +168,9 @@ fn fields(fields: &[(Key, Expr)], path: &mut Paths) {
             ComputedKey(key.resolved.clone(), computed)
         };
         if !matches!(key.name, Identity::Text(_)) {
-            key_expression(key, path, computed);
+            let before = path.introduced;
+            key_expression(key, path, site_labels);
+            site_labels += usize::from(path.introduced != before);
             computed += 1;
         }
         within(path, [Role(b'f'), owner], |path| walk(value, path));
@@ -350,7 +350,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v8".to_vec();
+        let mut out = b"sigmal-local-site-v9".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),

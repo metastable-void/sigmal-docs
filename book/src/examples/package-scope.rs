@@ -400,8 +400,8 @@ fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a
         }
         for site in sites {
             let Bytes(path) = site else { return Err("local site path expected".into()) };
-            if path.len() <= b"sigmal-local-site-v8".len()
-                || !path.starts_with(b"sigmal-local-site-v8")
+            if path.len() <= b"sigmal-local-site-v9".len()
+                || !path.starts_with(b"sigmal-local-site-v9")
                 || !paths.insert(path)
             {
                 return Err("invalid or duplicate local site path".into());

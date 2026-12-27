@@ -144,6 +144,22 @@ fn formatting_and_unrelated_siblings_do_not_change_a_local_resolver_key() {
         lookups(b"{ k = @{}; .@{ k } }"),
         lookups(b"unused = 0; { k = @{}; .@{ k } }")
     );
+    assert_eq!(
+        lookups(b"x = 0; &{ t; } = &{ t = { s = @{}; s }; }; .@{ t }"),
+        lookups(b"@{ .std.core.TextSym \"x\" } = 0; &{ t; } = &{ t = { s = @{}; s }; }; .@{ t }")
+    );
+    assert_eq!(
+        lookups(b"&{ t; } = &{ t = { s = @{}; s }; }; .@{ t }"),
+        lookups(b"k = @{}; @{ k } = 0; &{ t; } = &{ t = { s = @{}; s }; }; .@{ t }")
+    );
+    let two =
+        lookups(b"@{ { a = @{}; _ = .@{ a }; a } } = 0; @{ { a = @{}; _ = .@{ a }; a } } = 1; 7");
+    assert_eq!(two.len(), 3);
+    assert_ne!(two[0], two[2]);
+    assert_eq!(
+        lookups(b"x = 0; @{ { s = @{}; _ = .@{ s }; s } } = 0; 7"),
+        lookups(b"@{ .std.core.TextSym \"x\" } = 0; @{ { s = @{}; _ = .@{ s }; s } } = 0; 7")
+    );
 }
 
 #[test]
@@ -439,9 +455,20 @@ fn inline_key_sites_stay_distinct_and_ignore_unrelated_text_fields() {
     let one = paths(&format!("r = &{{ {inline} }}; r"));
     assert_eq!(one.len(), 1);
     assert_eq!(one, paths(&format!("r = &{{ other = 0; {inline} }}; r")));
+    assert_eq!(
+        one,
+        paths(&format!(
+            "r = &{{ @{{ .std.core.TextSym \"other\" }} = 0; {inline} }}; r"
+        ))
+    );
     let two = paths(&format!("r = &{{ {inline} {inline} }}; r"));
     assert_eq!(two.len(), 2);
     assert_ne!(two[0], two[1]);
+    let separated = paths(&format!(
+        "r = &{{ {inline} @{{ .std.core.TextSym \"other\" }} = 0; {inline} }}; r"
+    ));
+    assert_eq!(separated.len(), 2);
+    assert_ne!(separated[0], separated[1]);
     let nested = paths(&format!(
         "r = &{{ left = &{{ {inline} }}; right = &{{ {inline} }}; }}; r"
     ));

@@ -310,7 +310,7 @@ fn portable_local_sites_reject_untrusted_identity_claims() {
                 Lookup::Local {
                     producer: Some("key"),
                     site,
-                } if site.starts_with(b"sigmal-local-site-v8") => offer(b"target"),
+                } if site.starts_with(b"sigmal-local-site-v9") => offer(b"target"),
                 Lookup::Read("target") => offer(b"42"),
                 _ => panic!("unexpected lookup: {query:?}"),
             })
