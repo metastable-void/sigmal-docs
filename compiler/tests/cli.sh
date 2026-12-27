@@ -628,6 +628,27 @@ for target in wasm32 x86_64; do
     done
 done
 
+for target in wasm32 x86_64; do
+    case $target in wasm32) width=32 ;; x86_64) width=64 ;; esac
+    keyed=book/src/examples/list-byte-keyed.sigmal
+    "$cli" "$target-ir" keyed list/2 < "$keyed" > "$tmp/list-words"
+    grep -Fq "define i32 @keyed(ptr %input, i$width %input_len, i32 %arg0, i32 %arg1, ptr %output" "$tmp/list-words"
+    "$cli" "$target-ir" keyed list/02 < "$keyed" > "$tmp/list-words-zero"
+    cmp "$tmp/list-words" "$tmp/list-words-zero"
+    "$cli" "$target-ir" copyBytes list < book/src/examples/list-byte-identity.sigmal > "$tmp/list-zero"
+    "$cli" "$target-ir" copyBytes list/0 < book/src/examples/list-byte-identity.sigmal > "$tmp/list-zero-explicit"
+    cmp "$tmp/list-zero" "$tmp/list-zero-explicit"
+    if "$cli" "$target-ir" keyed list/60 < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+    grep -Fq 'at most 59 U32 arguments' "$tmp/err"
+    for bad in list/ list/-1 list/+1 list/1/1 list/999999999999999999999; do
+        if "$cli" "$target-ir" keyed "$bad" < "$keyed" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+        test ! -s "$tmp/out"
+    done
+    if "$cli" "$target" keyed list/2 < "$keyed" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    test ! -s "$tmp/out"
+done
+
 for value in 256.0 4294967551 18446744073709551871; do
     if printf '.machine.widen %s\n' "$value" | "$cli" check > "$tmp/out" 2> "$tmp/err"; then
         exit 1

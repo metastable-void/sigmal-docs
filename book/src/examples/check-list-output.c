@@ -16,6 +16,12 @@ extern uint32_t LIST_ABI mix(const uint8_t *, size_t, uint8_t *, size_t, size_t 
 extern uint32_t LIST_ABI sumString(const uint8_t *, size_t);
 extern uint32_t LIST_ABI copyString(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t LIST_ABI escapeString(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI keyed(const uint8_t *, size_t, uint32_t, uint32_t,
+                              uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI stringKeyed(const uint8_t *, size_t, uint32_t, uint32_t,
+                                    uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI five(const uint8_t *, size_t, uint32_t, uint32_t, uint32_t,
+                             uint32_t, uint32_t, uint8_t *, size_t, size_t *);
 
 uint32_t check_list_output(void) {
     const uint8_t input[] = {0, 17, 0};
@@ -89,6 +95,24 @@ uint32_t check_list_output(void) {
     if (escapeString(octets, 256, wide_output, 257, &length) != 0 || length != 257) return 28;
     if (wide_output[0] != 0 || wide_output[1] != 0 || wide_output[2] != 1 ||
         wide_output[256] != 255) return 29;
+    uint8_t word_output[8];
+    for (size_t i = 0; i < 8; ++i) word_output[i] = 99;
+    length = 101;
+    if (keyed(input, 3, 0, 42, word_output, 5, &length) != 3 ||
+        length != 6 || word_output[0] != 99) return 30;
+    if (keyed(input, 3, 0, 42, word_output, 6, &length) != 0 || length != 6 ||
+        word_output[0] != 0 || word_output[1] != 42 || word_output[2] != 17 ||
+        word_output[3] != 0 || word_output[4] != 42 || word_output[5] != 45) return 31;
+    if (stringKeyed(input, 3, 0, 42, word_output, 6, &length) != 0 || length != 6 ||
+        word_output[0] != 0 || word_output[5] != 45) return 32;
+    if (keyed(input, 3, 0x100, 9, word_output, 4, &length) != 0 || length != 4 ||
+        word_output[0] != 0 || word_output[1] != 17 || word_output[2] != 0 ||
+        word_output[3] != 12) return 33;
+    if (keyed(0, 0, 0, 7, word_output, 1, &length) != 0 || length != 1 ||
+        word_output[0] != 7) return 34;
+    if (five(input, 3, 1, 99, 3, 98, 5, word_output, 4, &length) != 0 ||
+        length != 4 || word_output[0] != 0 || word_output[1] != 17 ||
+        word_output[2] != 0 || word_output[3] != 9) return 35;
     return 0;
 }
 

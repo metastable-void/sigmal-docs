@@ -10,10 +10,11 @@ enum Plan {
 }
 
 #[derive(Clone, Copy)]
-struct Scope {
+struct Scope<'a> {
     byte: Option<Id>,
     state: Option<Id>,
     ih: Option<Id>,
+    words: &'a [Id],
 }
 
 fn leading(emits: Vec<Id>, rest: Plan) -> Plan {
@@ -28,10 +29,10 @@ fn unsupported() -> Diagnostic {
     Diagnostic::unsupported("a List U8 output needs one forward recursive constructor tree")
 }
 
-fn uses_only(k: &mut Kernel, term: Id, scope: Scope) -> Result<bool> {
-    Ok(k.free_variables(term)?
-        .iter()
-        .all(|var| Some(*var) == scope.byte || Some(*var) == scope.state))
+fn uses_only(k: &mut Kernel, term: Id, scope: Scope<'_>) -> Result<bool> {
+    Ok(k.free_variables(term)?.iter().all(|var| {
+        Some(*var) == scope.byte || Some(*var) == scope.state || scope.words.contains(var)
+    }))
 }
 
 fn plan(
@@ -39,7 +40,7 @@ fn plan(
     mut value: Id,
     family: Id,
     expected: &[Id],
-    scope: Scope,
+    scope: Scope<'_>,
     depth: usize,
 ) -> Result<Plan> {
     // shortcut: nested choice plans stop at 64; use an explicit stack if deeper trees are needed.
@@ -294,13 +295,13 @@ impl Body<'_> {
     }
 }
 
-pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+pub(crate) fn list_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
     let mut k = unit.kernel.clone();
     let list = k.sequences.as_ref().ok_or_else(unsupported)?.list.value;
     let list_u8 = k.apply(list, U8, 0)?;
     let Node::Pi {
         domain,
-        var: _,
+        var,
         result,
     } = *k.get(unit.result.ty)
     else {
@@ -308,11 +309,6 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             "byte-list export needs a function type",
         ));
     };
-    if !k.equal(result, list_u8, 0)? {
-        return Err(Diagnostic::unsupported(
-            "byte-list export needs a List U8 result",
-        ));
-    }
     let (input, view) = if k.equal(domain, list_u8, 0)? {
         let input = k.put(Node::Var)?;
         (input, input)
@@ -326,18 +322,29 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             "byte-list export needs List U8 or ByteString input",
         ));
     };
-    let value = k.apply(unit.result.value, input, 0)?;
+    let applied = Item {
+        ty: k.replace(result, var, input, 0)?,
+        value: k.apply(unit.result.value, input, 0)?,
+    };
+    let parameters = core::iter::repeat_n(Scalar::U32, arity);
+    let (names, words) = scalar_inputs(&mut k, parameters.clone())?;
+    let Item { ty, value } = apply_scalars(&mut k, applied, words.iter().copied().zip(parameters))?;
+    if !k.equal(ty, list_u8, 0)? {
+        return Err(Diagnostic::unsupported(
+            "byte-list export needs a List U8 result after the requested U32 arguments",
+        ));
+    }
     if value == view || k.equal(value, view, 0)? {
         let byte = k.put(Node::Var)?;
         let step = Plan::Emit(alloc::vec![byte], Box::new(Plan::Done(None)));
-        return emit_list(k, name, target, step, Plan::Done(None), byte, None);
+        return emit_list(k, name, target, (step, Plan::Done(None)), byte, None, names);
     }
     let (match_value, seed) = match *k.get(value) {
         Node::Cases { .. } => (value, None),
         Node::App(fold, seed) if matches!(k.get(fold), Node::Cases { .. }) => (fold, Some(seed)),
         _ => {
             return Err(Diagnostic::unsupported(
-                "byte-list export needs identity or a recursive match",
+                "byte-list export needs identity or one recursive match, with at most one post-match U32 state",
             ));
         }
     };
@@ -367,7 +374,12 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
                 "byte-list state must have type U32",
             ));
         };
-        if !k.equal(result, list_u8, 0)? || !k.free_variables(seed)?.is_empty() {
+        if !k.equal(result, list_u8, 0)?
+            || !k
+                .free_variables(seed)?
+                .iter()
+                .all(|var| words.contains(var))
+        {
             return Err(unsupported());
         }
         Some((k.put(Node::Var)?, seed))
@@ -400,6 +412,7 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             byte: None,
             state: state.map(|(var, _)| var),
             ih: None,
+            words: &words,
         },
         0,
     )?;
@@ -417,26 +430,31 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             byte: Some(byte),
             state: state.map(|(var, _)| var),
             ih: Some(ih),
+            words: &words,
         },
         0,
     )?;
-    emit_list(k, name, target, step, suffix, byte, state)
+    emit_list(k, name, target, (step, suffix), byte, state, names)
 }
 
 fn emit_list(
     mut k: Kernel,
     name: &str,
     target: Target,
-    step: Plan,
-    suffix: Plan,
+    (step, suffix): (Plan, Plan),
     byte: Id,
     state: Option<(Id, Id)>,
+    names: Inputs,
 ) -> Result<String> {
     let size = count_type(target);
+    let mut params = String::new();
+    for i in 0..names.len() {
+        write!(params, ", i32 %arg{i}").unwrap();
+    }
     let mut ir = format!(
-        "define i32 @{name}(ptr %input, {size} %input_len, ptr %output, {size} %output_cap, ptr %output_len) #0 {{\n"
+        "define i32 @{name}(ptr %input, {size} %input_len{params}, ptr %output, {size} %output_cap, ptr %output_len) #0 {{\n"
     );
-    let mut body = Body::new(&mut ir, BTreeMap::new(), target);
+    let mut body = Body::new(&mut ir, names, target);
     let seed = state
         .map(|(var, seed)| {
             body.scalar_bits_with_folds(&mut k, seed, U32, 0)

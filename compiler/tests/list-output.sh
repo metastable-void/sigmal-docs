@@ -20,10 +20,17 @@ caller=book/src/examples/check-list-output.c
     > "$work/list-string-copy.o"
 "$cli" x86_64-object escapeString list < book/src/examples/runtime-byte-string-escape.sigmal \
     > "$work/list-string-escape.o"
+"$cli" x86_64-object keyed list/2 < book/src/examples/list-byte-keyed.sigmal \
+    > "$work/list-keyed.o"
+"$cli" x86_64-object stringKeyed list/2 < book/src/examples/runtime-byte-string-keyed.sigmal \
+    > "$work/list-string-keyed.o"
+"$cli" x86_64-object five list/5 < book/src/examples/list-byte-five-words.sigmal \
+    > "$work/list-five.o"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
     "$work/list-output.o" "$work/list-identity.o" "$work/list-filter.o" "$work/list-tidy.o" \
     "$work/list-mix.o" "$work/list-string-sum.o" "$work/list-string-copy.o" \
-    "$work/list-string-escape.o" -o "$work/list-output"
+    "$work/list-string-escape.o" "$work/list-keyed.o" "$work/list-string-keyed.o" \
+    "$work/list-five.o" -o "$work/list-output"
 "$work/list-output"
 "$cli" wasm32-object escape list < "$source" > "$work/list-output-wasm.o"
 "$cli" wasm32-object copyBytes list < book/src/examples/list-byte-identity.sigmal \
@@ -40,6 +47,12 @@ caller=book/src/examples/check-list-output.c
     > "$work/list-string-copy-wasm.o"
 "$cli" wasm32-object escapeString list < book/src/examples/runtime-byte-string-escape.sigmal \
     > "$work/list-string-escape-wasm.o"
+"$cli" wasm32-object keyed list/2 < book/src/examples/list-byte-keyed.sigmal \
+    > "$work/list-keyed-wasm.o"
+"$cli" wasm32-object stringKeyed list/2 < book/src/examples/runtime-byte-string-keyed.sigmal \
+    > "$work/list-string-keyed-wasm.o"
+"$cli" wasm32-object five list/5 < book/src/examples/list-byte-five-words.sigmal \
+    > "$work/list-five-wasm.o"
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
     -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/list-output-caller.o"
 "$cli" wasm32 --link-objects check_list_output \
@@ -51,7 +64,10 @@ caller=book/src/examples/check-list-output.c
     --object "mix=$work/list-mix-wasm.o" \
     --object "string-sum=$work/list-string-sum-wasm.o" \
     --object "string-copy=$work/list-string-copy-wasm.o" \
-    --object "string-escape=$work/list-string-escape-wasm.o" > "$work/list-output.wasm"
+    --object "string-escape=$work/list-string-escape-wasm.o" \
+    --object "keyed=$work/list-keyed-wasm.o" \
+    --object "string-keyed=$work/list-string-keyed-wasm.o" \
+    --object "five=$work/list-five-wasm.o" > "$work/list-output.wasm"
 test "$(wasm-interp "$work/list-output.wasm" -r check_list_output)" = \
     'check_list_output() => i32:0'
 "$cli" wasm32-object list 1 < book/src/examples/add-two.sigmal > "$work/list-name.o"
@@ -82,7 +98,10 @@ case $(uname -s):$(uname -m) in
         done
         for entry in 'sumString:runtime-byte-string-fold:bytes' \
                      'copyString:runtime-byte-string-copy:list' \
-                     'escapeString:runtime-byte-string-escape:list'; do
+                     'escapeString:runtime-byte-string-escape:list' \
+                     'keyed:list-byte-keyed:list/2' \
+                     'stringKeyed:runtime-byte-string-keyed:list/2' \
+                     'five:list-byte-five-words:list/5'; do
             name=${entry%%:*}
             rest=${entry#*:}
             source=${rest%%:*}

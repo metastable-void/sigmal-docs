@@ -1,0 +1,11 @@
+&{ List; } = .std.core;
+&{ U8; U32; lowByte; wrapAdd; } = .machine;
+
+go = \ (a : U32) (_b : U32) (c : U32) (_d : U32) (e : U32)
+       (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Cons U8 (lowByte (wrapAdd (wrapAdd a c) e)) (List.Nil U8);
+    Cons byte tail => List.Cons U8 byte (go a _b c _d e tail);
+};
+
+\ (xs : List U8) (a : U32) (b : U32) (c : U32) (d : U32) (e : U32) -> List U8 =
+    go a b c d e xs

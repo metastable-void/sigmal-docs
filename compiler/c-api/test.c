@@ -1571,6 +1571,7 @@ static void test_list_export(void) {
                    "copy = \\ (xs : List U8) -> List U8 = ^ xs { "
                    "Nil => List.Nil U8; "
                    "Cons b tail => List.Cons U8 b (copy tail); }; copy");
+    sigmal_bytes copy_source = req.source;
     req.operation = SIGMAL_LIST_IR;
     req.export_name = B("copy");
     struct observed errors = {0};
@@ -1588,6 +1589,22 @@ static void test_list_export(void) {
     }
     req.arity = 1;
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.source = B("&{ List; } = .std.core; &{ U8; U32; } = .machine; "
+                   "\\ (xs : List U8) (_key : U32) (_mark : U32) -> List U8 = xs");
+    req.arity = 2;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    const char *word_signature =
+        "define i32 @copy(ptr %input, i64 %input_len, i32 %arg0, i32 %arg1, ptr %output";
+    size_t word_ir_len;
+    const uint8_t *word_ir = sigmal_artifact_view(artifact, &word_ir_len);
+    assert(word_ir_len >= strlen(word_signature) &&
+           !memcmp(word_ir, word_signature, strlen(word_signature)));
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    req.source = B("missing");
+    req.arity = 60;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.source = copy_source;
     req.arity = 0;
     req.target = SIGMAL_WASM32;
     req.operation = SIGMAL_LIST_OBJECT;

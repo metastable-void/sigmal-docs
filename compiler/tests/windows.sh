@@ -115,14 +115,18 @@ cmp "$work/runtime-nat-c-api-coff.o" "$work/nat-plus1.obj"
 PATH=/nonexistent "$cli" windows-x86_64-object runtimeLeft 'Nat,Nat->Nat' \
     < book/src/examples/runtime-nat-left.sigmal > "$work/nat-left.obj"
 cmp "$work/runtime-nat2-c-api-coff.o" "$work/nat-left.obj"
-for entry in 'escape:list-byte-escape' \
-             'copyBytes:list-byte-identity' \
-             'filterSuffix:list-byte-filter-suffix' \
-             'tidy:list-byte-tidy' \
-             'mix:list-byte-state-fold'; do
+for entry in 'escape:list-byte-escape:list' \
+             'copyBytes:list-byte-identity:list' \
+             'filterSuffix:list-byte-filter-suffix:list' \
+             'tidy:list-byte-tidy:list' \
+             'mix:list-byte-state-fold:list' \
+             'keyed:list-byte-keyed:list/2' \
+             'five:list-byte-five-words:list/5'; do
     name=${entry%%:*}
-    source=${entry#*:}
-    PATH=/nonexistent "$cli" windows-x86_64-object "$name" list \
+    rest=${entry#*:}
+    source=${rest%%:*}
+    kind=${rest##*:}
+    PATH=/nonexistent "$cli" windows-x86_64-object "$name" "$kind" \
         < "book/src/examples/$source.sigmal" > "$work/list-$name.obj"
     "$llvm_bin/llvm-nm" -u "$work/list-$name.obj" > "$work/list-$name-undefined"
     test ! -s "$work/list-$name-undefined"
@@ -130,10 +134,12 @@ done
 test -f "$work/list-copy-c-api-coff.o"
 "$llvm_bin/llvm-nm" -u "$work/list-copy-c-api-coff.o" > "$work/list-copy-undefined"
 test ! -s "$work/list-copy-undefined"
-for name in escape copy; do
+for name in escape copy keyed five; do
     case $name in
         escape) object="$work/list-escape.obj" ;;
         copy) object="$work/list-copy-c-api-coff.o" ;;
+        keyed) object="$work/list-keyed.obj" ;;
+        five) object="$work/list-five.obj" ;;
     esac
     PATH=/nonexistent "$cli" windows-x86_64 --link-objects "$name" \
         --object "code=$object" > "$work/list-$name.dll"

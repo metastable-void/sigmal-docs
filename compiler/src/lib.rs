@@ -792,13 +792,15 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// A pure List U8 producer has one buffered input and no imports.
+    /// A pure List U8 producer has one buffered input, up to 59 U32 words,
+    /// and no imports.
     /// ByteString may be converted through the checked standard bytes.toList view.
     pub fn validate_list(self) -> Result<()> {
         self.validate()?;
-        if self.arity != 0 || self.import_u32.is_some() {
+        // DECISION(2026-12-27): Cap caller words at 59. Why: Five buffer slots plus 59 words fit the 64-slot C export limit.
+        if self.arity > 59 || self.import_u32.is_some() {
             return Err(Diagnostic::unsupported(
-                "a byte-list export needs no scalar arguments or imports",
+                "a byte-list export permits at most 59 U32 arguments and no imports",
             ));
         }
         Ok(())
@@ -807,7 +809,7 @@ impl<'a> Export<'a> {
     /// Emit a bounded C entry for a checked List U8 result from List U8 or ByteString.
     pub fn list_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_list()?;
-        emit::list_ir(unit, self.name, target)
+        emit::list_ir(unit, self.name, self.arity, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

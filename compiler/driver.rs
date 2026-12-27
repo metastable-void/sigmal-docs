@@ -285,7 +285,15 @@ impl<'a> Build<'a> {
                 output_bytes: usize::MAX,
             });
         }
-        if name != "--export" && name != "--link-objects" && spec == "list" {
+        if name != "--export"
+            && name != "--link-objects"
+            && (spec == "list" || spec.starts_with("list/"))
+        {
+            let words = if spec == "list" {
+                0
+            } else {
+                digits(&spec[5..], "invalid list export arity")?
+            };
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
                 _ => return Err("a list export needs target-specific IR or an object".into()),
@@ -293,7 +301,7 @@ impl<'a> Build<'a> {
             if has_objects || !options.is_empty() {
                 return Err("a list export takes no options or objects".into());
             }
-            let export = Export::new(name, 0);
+            let export = Export::new(name, words);
             export.validate_list()?;
             if matches!(format, Format::Object(_)) {
                 target.require_backend()?;

@@ -68,6 +68,80 @@ const LIST_ESCAPE: &str = include_str!("../../book/src/examples/list-byte-escape
 const LIST_IDENTITY: &str = include_str!("../../book/src/examples/list-byte-identity.sigmal");
 const LIST_TIDY: &str = include_str!("../../book/src/examples/list-byte-tidy.sigmal");
 const LIST_STATE_FOLD: &str = include_str!("../../book/src/examples/list-byte-state-fold.sigmal");
+const LIST_KEYED: &str = include_str!("../../book/src/examples/list-byte-keyed.sigmal");
+const STRING_KEYED: &str = include_str!("../../book/src/examples/runtime-byte-string-keyed.sigmal");
+const LIST_FIVE: &str = include_str!("../../book/src/examples/list-byte-five-words.sigmal");
+
+#[test]
+fn caller_words_control_a_buffered_list_producer() {
+    let compiler = Compiler::new();
+    let list = compiler.check(LIST_KEYED.as_bytes()).unwrap();
+    let string = compiler.check(STRING_KEYED.as_bytes()).unwrap();
+    let five = compiler.check(LIST_FIVE.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let list_ir = Export::new("keyed", 2).list_ir(&list, target).unwrap();
+        assert!(list_ir.contains("i32 %arg0, i32 %arg1, ptr %output"));
+        assert_eq!(
+            list_ir,
+            Export::new("keyed", 2).list_ir(&string, target).unwrap()
+        );
+        let five_ir = Export::new("five", 5).list_ir(&five, target).unwrap();
+        assert!(five_ir.contains("i32 %arg4, ptr %output"));
+    }
+    for arity in [1, 3] {
+        assert_eq!(
+            Export::new("bad", arity)
+                .list_ir(&list, Target::X86_64)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+    assert_eq!(
+        Export::new("bad", 60).validate_list().unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+
+    let binders = (0..59)
+        .map(|i| format!(" (_word{i} : U32)"))
+        .collect::<String>();
+    let source = format!(
+        r"&{{ List; }} = .std.core; &{{ U8; U32; }} = .machine; \ (xs : List U8){binders} -> List U8 = xs"
+    );
+    let many = compiler.check(source.as_bytes()).unwrap();
+    let ir = Export::new("many", 59)
+        .list_ir(&many, Target::X86_64)
+        .unwrap();
+    assert!(ir.contains("i32 %arg58, ptr %output"));
+
+    let wrong_word = compiler
+        .check(
+            br"&{ List; Nat; } = .std.core; &{ U8; } = .machine;
+               \ (xs : List U8) (_n : Nat) -> List U8 = xs",
+        )
+        .unwrap();
+    assert!(
+        Export::new("wrong", 1)
+            .list_ir(&wrong_word, Target::X86_64)
+            .is_err()
+    );
+    let two_states = compiler
+        .check(
+            br"&{ List; } = .std.core; &{ U8; U32; lowByte; } = .machine;
+               go = \ (xs : List U8) (a : U32) (b : U32) -> List U8 = ^ xs {
+                   Nil => List.Cons U8 (lowByte b) (List.Nil U8);
+                   Cons x tail => List.Cons U8 (lowByte a) (go tail a b);
+               }; go",
+        )
+        .unwrap();
+    assert_eq!(
+        Export::new("twoStates", 2)
+            .list_ir(&two_states, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
 
 #[test]
 fn a_runtime_byte_string_uses_the_checked_word_view() {

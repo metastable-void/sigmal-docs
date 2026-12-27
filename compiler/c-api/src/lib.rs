@@ -664,10 +664,9 @@ unsafe fn run(
     {
         return Err(invalid("byte folds take no import or additional objects"));
     }
-    if list_export && (arity != 0 || import_u32.len != 0 || object_count != 0 || bindings.is_some())
-    {
+    if list_export && (import_u32.len != 0 || object_count != 0 || bindings.is_some()) {
         return Err(invalid(
-            "byte-list exports take no scalar arguments, imports, objects or bindings",
+            "byte-list exports take no imports, objects or bindings",
         ));
     }
     if variant_export

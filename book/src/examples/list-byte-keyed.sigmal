@@ -1,0 +1,13 @@
+&{ List; } = .std.core;
+&{ U8; U32; eqWord; lowByte; widen; wrapAdd; } = .machine;
+
+go = \ (key : U32) (mark : U32) (xs : List U8) (state : U32) -> List U8 = ^ xs {
+    Nil => List.Cons U8 (lowByte state) (List.Nil U8);
+    Cons byte tail => ^ eqWord (widen byte) key {
+        True => List.Cons U8 byte
+            (List.Cons U8 (lowByte mark) (go key mark tail (wrapAdd state 1)));
+        False => List.Cons U8 byte (go key mark tail (wrapAdd state 1));
+    };
+};
+
+\ (xs : List U8) (key : U32) (mark : U32) -> List U8 = go key mark xs mark

@@ -91,13 +91,14 @@ enum { SIGMAL_NAT_BYTES = 11 };
    length to *output_len. See the buffered Nat section of the book for the
    complete buffer contract. */
 enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
-/* Experimental pure List U8 -> List U8 or ByteString -> List U8 buffered export.
-   ByteString uses the checked standard bytes.toList view.
-   Use WASM32, X86_64 or WINDOWS_X86_64 with arity zero, no bindings, imports
+/* Experimental pure List U8 or ByteString input to List U8 buffered export.
+   ByteString uses the checked standard bytes.toList view. Up to 59 U32 words
+   follow the input length and precede the output pointer. Use WASM32, X86_64
+   or WINDOWS_X86_64 with the requested arity, no bindings, imports
    or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    Windows OBJECT also verifies that the generated entry links without imports.
-   The entry signature is:
+   At arity zero the entry signature is:
      uint32_t entry(const uint8_t *input, size_t input_len,
                     uint8_t *output, size_t output_cap, size_t *output_len);
    Size widths follow the target. Each nonempty range is valid and initialized;
