@@ -17,13 +17,16 @@ extern int filterZeros(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int variantScalar(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
+extern int floatProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
-    uint8_t output[4];
+    uint8_t output[8];
     uint64_t scratch[512];
     size_t length = 99;
     if (tidyProgram(input, sizeof input, output, sizeof output, &length,
@@ -106,5 +109,13 @@ int check_programs(void) {
     if (variantScalar(scalar_input + 1, 1, output, sizeof output, &length,
                       scratch, 44) != 2 || length != 99 || output[0] != 0xa5)
         return 17;
+    static const uint8_t float_input[] = {0, 1};
+    length = 99;
+    if (floatProgram(float_input, sizeof float_input, output, sizeof output,
+                     &length, scratch, 512) != 0 || length != 8 ||
+        output[0] != 55 || output[1] != 77 || output[2] != 11 ||
+        output[3] != 33 || output[4] != 66 || output[5] != 88 ||
+        output[6] != 22 || output[7] != 44)
+        return 18;
     return 0;
 }

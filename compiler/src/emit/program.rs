@@ -241,6 +241,9 @@ impl Program {
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
+            // DECISION(2026-12-27): Carry closed floats in word slots by their exact bits. Why: the pure VM performs no floating-point arithmetic, preserving NaN payloads and signed zero.
+            Node::Float32(bits) => Ok(Expr::Word(u64::from(bits))),
+            Node::Float64(bits) => Ok(Expr::Word(bits)),
             Node::Lam { var, body } => Ok(Expr::Lam(var, body)),
             Node::App(f, _) if matches!(k.get(f), Node::Cast(..)) => {
                 let Node::Cast(_, dest) = *k.get(f) else {
@@ -357,6 +360,8 @@ impl Program {
                     inputs.insert(id, expected);
                 }
                 Node::Word(actual, _) if actual == expected => {}
+                Node::Float32(_) if expected == FLOAT32 => {}
+                Node::Float64(_) if expected == FLOAT64 => {}
                 Node::Constructor(BOOL, i)
                     if expected == BOOL && (i == bool_index(false) || i == bool_index(true)) => {}
                 Node::Binary(op, a, b) if op.result() == expected => {
@@ -395,6 +400,13 @@ impl Program {
                                 | (I16, I32)
                                 | (I32, I64)
                         ),
+                        _ if matches!(
+                            (source, dest),
+                            (FLOAT32, U32) | (U32, FLOAT32) | (FLOAT64, U64) | (U64, FLOAT64)
+                        ) =>
+                        {
+                            true
+                        }
                         _ => false,
                     };
                     if !supported || dest != expected {
@@ -422,6 +434,33 @@ impl Program {
 mod tests {
     use super::*;
     use crate::{Compiler, Limits};
+
+    #[test]
+    fn float_literals_reach_runtime_word_slots_without_losing_bits() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-float-literals.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        for (literal, bits) in [
+            (FLOAT32, 0x7fa0_0001_u64),
+            (FLOAT64, 0x7ff0_0000_0000_0001_u64),
+        ] {
+            assert!(program.terms.iter().any(|(&id, expr)| {
+                let source = match literal {
+                    FLOAT32 => {
+                        matches!(program.kernel.get(id), Node::Float32(n) if u64::from(*n) == bits)
+                    }
+                    FLOAT64 => matches!(program.kernel.get(id), Node::Float64(n) if *n == bits),
+                    _ => unreachable!(),
+                };
+                source && matches!(expr, Expr::Word(n) if *n == bits)
+            }));
+        }
+        let mut k = program.kernel;
+        let wrong_type = k.put(Node::Float32(0x7fa0_0001))?;
+        assert!(Program::scalar_inputs(&mut k, wrong_type, FLOAT64).is_err());
+        Ok(())
+    }
 
     #[test]
     fn isolating_a_scalar_operand_preserves_shared_terms_under_binders() -> Result<()> {

@@ -136,6 +136,18 @@ fn a_scalar_operand_can_use_an_internal_variant_match() {
 }
 
 #[test]
+fn float_literals_lower_inside_scalar_choices_and_variant_fields() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-float-literals.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("floatProgram", target).is_ok());
+    }
+}
+
+#[test]
 fn a_pure_program_can_construct_and_match_an_internal_option() {
     let unit = Compiler::new()
         .check(include_bytes!(

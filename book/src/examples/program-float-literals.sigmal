@@ -1,0 +1,69 @@
+&{ List; Option; } = .std.core;
+&{ U8; U32; U64; Float32; Float64; eqWord; eqWord64; widen;
+   toBits; toBits64; fromBits; fromBits64; } = .machine;
+
+choose32 = \ (byte : U8) -> Option Float32 = ^ eqWord (widen byte) 0 {
+    True => Option.Some Float32 (fromBits 0x8000_0000);
+    False => Option.Some Float32 (fromBits 0x7fa0_0001);
+};
+
+choose64 = \ (byte : U8) -> Option Float64 = ^ eqWord (widen byte) 0 {
+    True => Option.Some Float64 (fromBits64 0x8000_0000_0000_0000);
+    False => Option.Some Float64 (fromBits64 0x7ff0_0000_0000_0001);
+};
+
+score32 = \ (value : Float32) -> U8 = ^ eqWord (toBits value) 0x8000_0000 {
+    True => 11;
+    False => ^ eqWord (toBits value) 0x7fa0_0001 {
+        True => 22;
+        False => 0;
+    };
+};
+
+score64 = \ (value : Float64) -> U8 = ^ eqWord64 (toBits64 value) 0x8000_0000_0000_0000 {
+    True => 33;
+    False => ^ eqWord64 (toBits64 value) 0x7ff0_0000_0000_0001 {
+        True => 44;
+        False => 0;
+    };
+};
+
+map = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => {
+        bits32 : U32 = toBits (^ eqWord (widen byte) 0 {
+            True => 1.0;
+            False => 0.1;
+        });
+        direct32 : U8 = ^ eqWord bits32 0x3f80_0000 {
+            True => 55;
+            False => ^ eqWord bits32 0x3dcc_cccd {
+                True => 66;
+                False => 0;
+            };
+        };
+        bits64 : U64 = toBits64 (^ eqWord (widen byte) 0 {
+            True => 1.0;
+            False => 0.1;
+        });
+        direct64 : U8 = ^ eqWord64 bits64 0x3ff0_0000_0000_0000 {
+            True => 77;
+            False => ^ eqWord64 bits64 0x3fb9_9999_9999_999a {
+                True => 88;
+                False => 0;
+            };
+        };
+        variant32 : U8 = ^ choose32 byte {
+            None => 0;
+            Some value => score32 value;
+        };
+        variant64 : U8 = ^ choose64 byte {
+            None => 0;
+            Some value => score64 value;
+        };
+        List.Cons U8 direct32 (List.Cons U8 direct64
+            (List.Cons U8 variant32 (List.Cons U8 variant64 (map tail))))
+    };
+};
+
+map

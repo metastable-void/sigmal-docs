@@ -30,6 +30,9 @@ extern int filterZeros(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int variantScalar(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
+extern int floatProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -231,5 +234,12 @@ int main(void) {
     if (variantScalar(scalar_input + 1, 1, output, 8, &length,
                       scratch, 44) != 2 || length != 99 || output[0] != 0xa5)
         return 36;
+    const uint8_t float_input[] = {0, 1};
+    const uint8_t float_output[] = {55, 77, 11, 33, 66, 88, 22, 44};
+    length = 99;
+    if (floatProgram(float_input, sizeof float_input, output, sizeof output,
+                     &length, scratch, 512) != 0 || length != sizeof float_output ||
+        memcmp(output, float_output, sizeof float_output) != 0)
+        return 37;
     return 0;
 }
