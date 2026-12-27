@@ -81,6 +81,9 @@ extern int vecNonempty(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int functionChild(const uint8_t *input, size_t input_len,
                          uint8_t *output, size_t output_cap, size_t *output_len,
                          uint64_t *scratch, size_t scratch_words);
+extern int recordFunctionChild(const uint8_t *input, size_t input_len,
+                               uint8_t *output, size_t output_cap, size_t *output_len,
+                               uint64_t *scratch, size_t scratch_words);
 extern int checkedFilter(const uint8_t *input, size_t input_len,
                          uint8_t *output, size_t output_cap, size_t *output_len,
                          uint64_t *scratch, size_t scratch_words);
@@ -503,6 +506,31 @@ int main(void) {
                    memcmp(output, expected[3], 6) != 0)
             return 77;
     }
+    const uint8_t record_child_expected[] = {9, 5, 6, 7};
+    length = 99;
+    if (recordFunctionChild(nested, sizeof nested, output, 8, &length,
+                            share_scratch, 4096) != 0 || length != 4 ||
+        memcmp(output, record_child_expected, 4) != 0)
+        return 140;
+    int record_child_exhausted = 0;
+    for (size_t words = 5; words < 512; ++words) {
+        memset(output, 0xa5, sizeof output);
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = recordFunctionChild(nested, sizeof nested, output, 8,
+                                         &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 141;
+        if (status == 2) {
+            record_child_exhausted = 1;
+            if (length != 99 || output[0] != 0xa5)
+                return 142;
+        } else if (status != 0 || length != 4 ||
+                   memcmp(output, record_child_expected, 4) != 0)
+            return 143;
+    }
+    if (!record_child_exhausted)
+        return 144;
     const uint8_t result_ok[] = {'a', 'b'};
     memset(output, 0xa5, sizeof output);
     length = 99;

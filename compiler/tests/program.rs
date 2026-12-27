@@ -453,6 +453,42 @@ fn a_function_valued_recursive_child_reuses_the_case() {
 }
 
 #[test]
+fn a_record_function_child_reuses_the_case() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-record-function-child.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("recordFunctionChild", target).unwrap();
+        assert!(ir.contains("_function0_closure"));
+        assert!(ir.contains("_parent1"));
+    }
+}
+
+#[test]
+fn a_direct_record_child_stays_outside_program_lowering() {
+    let source = br"&{ List; } = .std.core;
+        &{ U8; } = .machine;
+        Chain = #@{} { End; Link(r : &{ next : Chain; }); };
+        grow = \ (xs : List U8) -> Chain = ^ xs {
+            Nil => Chain.End;
+            Cons _ tail => Chain.Link (&{ next = grow tail; });
+        };
+        walk = \ (c : Chain) -> List U8 = ^ c {
+            End => List.Nil U8;
+            Link r => walk r.next;
+        };
+        \ (xs : List U8) -> List U8 = walk (grow xs)";
+    let unit = Compiler::new().check(source).unwrap();
+    let error = unit
+        .program_ir("directRecordChild", Target::X86_64)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("direct record child"));
+}
+
+#[test]
 fn a_runtime_decrease_clause_keeps_its_checked_proof() {
     let source = include_str!("../../book/src/examples/program-decrease.sigmal");
     let unit = Compiler::new().check(source.as_bytes()).unwrap();
@@ -495,7 +531,7 @@ walk = \ (tree : Tree) -> List U8 = ^ tree {
         unit.program_ir("needRecordChild", Target::X86_64)
             .unwrap_err()
             .message
-            .contains("non-record recursive fields")
+            .contains("several record children")
     );
 }
 

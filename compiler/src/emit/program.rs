@@ -495,14 +495,23 @@ impl Program {
                                         args.push(var);
                                         shape = *inner;
                                     }
+                                    // DECISION(2026-12-28): Follow a record's sole recursive child. Why: the kernel gives its answer directly, while the leaf still carries the field projection.
+                                    Children::Record(mut fields) if fields.len() == 1 => {
+                                        shape = fields.pop().unwrap().1;
+                                    }
                                     Children::Record(_) => {
                                         return Err(Diagnostic::unsupported(
-                                            "a pure program needs non-record recursive fields",
+                                            "a pure program cannot yet recurse through several record children",
                                         ));
                                     }
                                 }
                             };
                             if args.is_empty() {
+                                if subject != binders[field] {
+                                    return Err(Diagnostic::unsupported(
+                                        "a pure program cannot yet recurse through a direct record child",
+                                    ));
+                                }
                                 used_children.push(field);
                                 used_answers.push(answer);
                             } else {

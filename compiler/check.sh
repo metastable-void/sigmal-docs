@@ -512,6 +512,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-tree.sigmal > "$work/tree-program-wasm.o"
 "$cli" wasm32-object functionChild program \
     < book/src/examples/program-function-child.sigmal > "$work/function-child-program-wasm.o"
+"$cli" wasm32-object recordFunctionChild program \
+    < book/src/examples/program-record-function-child.sigmal > "$work/record-function-child-program-wasm.o"
 "$cli" wasm32-object decreaseProgram program \
     < book/src/examples/program-decrease.sigmal > "$work/decrease-program-wasm.o"
 "$cli" wasm32-object checkedFilter program \
@@ -568,6 +570,7 @@ wasm-validate "$work/tidy-program.wasm"
     --object "variantFields=$work/fields-program-wasm.o" \
     --object "treeProgram=$work/tree-program-wasm.o" \
     --object "functionChild=$work/function-child-program-wasm.o" \
+    --object "recordFunctionChild=$work/record-function-child-program-wasm.o" \
     --object "decreaseProgram=$work/decrease-program-wasm.o" \
     --object "checkedFilter=$work/result-program-wasm.o" \
     --object "errorTwice=$work/result-error-program-wasm.o" \
@@ -635,6 +638,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-tree.sigmal > "$work/tree-program.o"
         "$cli" x86_64-object functionChild program \
             < book/src/examples/program-function-child.sigmal > "$work/function-child-program.o"
+        "$cli" x86_64-object recordFunctionChild program \
+            < book/src/examples/program-record-function-child.sigmal > "$work/record-function-child-program.o"
         "$cli" x86_64-object decreaseProgram program \
             < book/src/examples/program-decrease.sigmal > "$work/decrease-program.o"
         "$cli" x86_64-object checkedFilter program \
@@ -675,6 +680,7 @@ case $(uname -s):$(uname -m) in
             "$work/fields-program.o" "$work/scalar-variant-program.o" \
             "$work/float-program.o" "$work/tree-program.o" \
             "$work/function-child-program.o" \
+            "$work/record-function-child-program.o" \
             "$work/decrease-program.o" \
             "$work/result-program.o" \
             "$work/result-error-program.o" \

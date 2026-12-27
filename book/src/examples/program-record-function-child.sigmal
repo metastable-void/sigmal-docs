@@ -1,0 +1,30 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+Tree = #@{} {
+    Leaf(byte : U8);
+    Node(payload : &{
+        byte : U8;
+        inner : &{ k : U8 -> &{ next : U8 -> Tree; }; };
+    });
+};
+
+grow = \ (xs : List U8) -> Tree = ^ xs {
+    Nil => Tree.Leaf 7;
+    Cons byte tail => Tree.Node (&{
+        byte = byte;
+        inner = &{
+            k = \ (_ : U8) -> &{ next : U8 -> Tree; } = &{
+                next = \ (_ : U8) -> Tree = grow tail;
+            };
+        };
+    });
+};
+
+walk = \ (tree : Tree) (end : List U8) -> List U8 = ^ tree {
+    Leaf byte => List.Cons U8 byte end;
+    Node payload => List.Cons U8 payload.byte
+        (walk ((payload.inner.k payload.byte).next payload.byte) end);
+};
+
+\ (xs : List U8) -> List U8 = walk (grow xs) (List.Nil U8)
