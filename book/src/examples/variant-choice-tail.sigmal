@@ -1,0 +1,17 @@
+&{ U32; eqWord; wrapAdd; } = .machine;
+&{ Bool; } = .std.core;
+Tree = #@{} {
+    Leaf(value : U32);
+    Fork(left : Tree)(right : Tree)(pick : Bool);
+};
+walk = \ (tree : Tree) (acc : U32) -> U32 = ^ tree {
+    Leaf value => wrapAdd acc value;
+    Fork left right pick => ^ pick {
+        True => ^ eqWord acc 10 {
+            True => walk right (wrapAdd acc 10);
+            False => 77;
+        };
+        False => walk left (wrapAdd acc 100);
+    };
+};
+\ (tree : Tree) -> U32 = walk tree 10

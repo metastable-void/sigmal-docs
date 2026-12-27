@@ -1,0 +1,13 @@
+&{ Bool; } = .std.core;
+Tree = #@{} {
+    Leaf(value : Bool);
+    Fork(left : Tree)(right : Tree)(pick : Bool);
+};
+walk = \ (tree : Tree) (acc : Bool) -> Bool = ^ tree {
+    Leaf value => value;
+    Fork left right pick => ^ pick {
+        True => walk right acc;
+        False => walk left acc;
+    };
+};
+\ (tree : Tree) -> Bool = walk tree Bool.True

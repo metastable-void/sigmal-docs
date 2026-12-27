@@ -40,6 +40,7 @@ type CheckedArms = (Id, Vec<Id>, Id, Vec<Arm>, Option<(Id, Id)>);
 enum TailAction {
     Done(Id),
     Next { child: usize, state: Id },
+    If(Id, Box<Self>, Box<Self>),
 }
 
 enum OutputField {
@@ -581,43 +582,138 @@ fn arms(
     ))
 }
 
-fn tail_actions(k: &mut Kernel, arms: &[Arm], state_var: Id) -> Result<Vec<TailAction>> {
-    let mut actions = Vec::new();
-    for arm in arms {
-        let value = k.apply(arm.value, state_var, 0)?;
-        let action = if let Node::App(function, next) = *k.get(value) {
-            if let Some(child) = arm.fields.iter().position(|field| {
-                matches!(field, ArmField::Child { answer: Some(answer) } if *answer == function)
-            }) {
-                TailAction::Next { child, state: next }
-            } else {
-                TailAction::Done(value)
+fn tail_action(
+    k: &mut Kernel,
+    arm: &Arm,
+    value: Id,
+    allowed: &[Id],
+    depth: usize,
+) -> Result<TailAction> {
+    if depth > 64 {
+        return Err(Diagnostic::limit("variant accumulator choice is too deep"));
+    }
+    k.step(0)?;
+    let uses_only_fields = |k: &mut Kernel, value| {
+        Ok::<_, Diagnostic>(
+            k.free_variables(value)?
+                .iter()
+                .all(|var| allowed.contains(var)),
+        )
+    };
+    if uses_only_fields(k, value)? {
+        return Ok(TailAction::Done(value));
+    }
+    if let Node::App(function, state) = *k.get(value)
+        && let Some(child) = arm.fields.iter().position(|field| {
+            matches!(field, ArmField::Child { answer: Some(answer) } if *answer == function)
+        })
+        && uses_only_fields(k, state)?
+    {
+        return Ok(TailAction::Next { child, state });
+    }
+    let mut head = value;
+    while let Node::App(function, _) | Node::Projection(function, _) = *k.get(head) {
+        head = function;
+    }
+    if matches!(k.get(head), Node::Cases { elim, .. } if elim.family == BOOL) {
+        let choice = Choice::find(k, value)?;
+        if uses_only_fields(k, choice.subject)? {
+            let yes = choice.reduce(k, value, true)?;
+            let no = choice.reduce(k, value, false)?;
+            if yes == no {
+                return tail_action(k, arm, yes, allowed, depth + 1);
             }
-        } else {
-            TailAction::Done(value)
-        };
-        let expression = match &action {
-            TailAction::Done(value) => *value,
-            TailAction::Next { state, .. } => *state,
-        };
-        let mut allowed = alloc::vec![state_var];
-        for field in &arm.fields {
-            if let ArmField::Scalar { slot, .. } = field {
-                allowed.push(*slot);
-            }
-        }
-        if !k
-            .free_variables(expression)?
-            .iter()
-            .all(|var| allowed.contains(var))
-        {
-            return Err(Diagnostic::unsupported(
-                "variant accumulator needs a terminal scalar or one direct child call",
+            return Ok(TailAction::If(
+                choice.subject,
+                Box::new(tail_action(k, arm, yes, allowed, depth + 1)?),
+                Box::new(tail_action(k, arm, no, allowed, depth + 1)?),
             ));
         }
-        actions.push(action);
     }
-    Ok(actions)
+    Err(Diagnostic::unsupported(
+        "variant accumulator needs a terminal scalar or one direct child call",
+    ))
+}
+
+fn tail_actions(k: &mut Kernel, arms: &[Arm], state_var: Id) -> Result<Vec<TailAction>> {
+    arms.iter()
+        .map(|arm| {
+            let mut allowed = alloc::vec![state_var];
+            for field in &arm.fields {
+                if let ArmField::Scalar { slot, .. } = field {
+                    allowed.push(*slot);
+                }
+            }
+            let value = k.apply(arm.value, state_var, 0)?;
+            tail_action(k, arm, value, &allowed, 0)
+        })
+        .collect()
+}
+
+fn emit_tail_action(
+    body: &mut Body<'_>,
+    k: &mut Kernel,
+    action: &TailAction,
+    arm: usize,
+    size: &str,
+    state_type: Id,
+    result: Scalar,
+) -> Result<()> {
+    match action {
+        TailAction::Done(value) => {
+            let value = body.scalar_bits_with_folds(k, *value, result.ty(), 0)?;
+            if result == Scalar::Bool {
+                let n = body.calls;
+                body.calls += 1;
+                writeln!(body.ir, "  %variant_walk_bool{n} = zext i1 {value} to i8\n  store i8 %variant_walk_bool{n}, ptr %out, align 1\n  ret i32 0").unwrap();
+            } else {
+                writeln!(
+                    body.ir,
+                    "  store {} {value}, ptr %out, align 1\n  ret i32 0",
+                    scalar_width(result.ty())
+                )
+                .unwrap();
+            }
+        }
+        TailAction::Next { child, state } => {
+            let value = body.scalar_bits_with_folds(k, *state, state_type, 0)?;
+            let raw = format!("%variant_walk_raw{arm}_{child}");
+            let ordinal = if size == "i32" {
+                let n = body.calls;
+                body.calls += 1;
+                let ordinal = format!("%variant_walk_next{n}");
+                writeln!(body.ir, "  {ordinal} = trunc i64 {raw} to i32").unwrap();
+                ordinal
+            } else {
+                raw
+            };
+            writeln!(
+                body.ir,
+                "  store {} {value}, ptr %variant_state_slot\n  store {size} {ordinal}, ptr %variant_ordinal_slot\n  br label %variant_walk",
+                scalar_width(state_type)
+            )
+            .unwrap();
+        }
+        TailAction::If(test, yes, no) => {
+            body.charge_output(k)?;
+            let condition = body.scalar_bits_with_folds(k, *test, BOOL, 0)?;
+            let n = body.calls;
+            body.calls += 1;
+            writeln!(
+                body.ir,
+                "  br i1 {condition}, label %variant_walk_yes{n}, label %variant_walk_no{n}"
+            )
+            .unwrap();
+            let inputs = body.inputs.clone();
+            body.label(format!("variant_walk_yes{n}"));
+            emit_tail_action(body, k, yes, arm, size, state_type, result)?;
+            body.inputs = inputs.clone();
+            body.label(format!("variant_walk_no{n}"));
+            emit_tail_action(body, k, no, arm, size, state_type, result)?;
+            body.inputs = inputs;
+        }
+    }
+    Ok(())
 }
 
 // DECISION(2026-12-27): Check every output constructor before emission. Why: even unused cases determine tag widths during output scans. Rejected: checking only constructed cases (a later scan could decode the wrong shape).
@@ -1732,38 +1828,15 @@ fn variant_ir_mode(
                     body.inputs.insert(*slot, (scalar.ty(), value));
                 }
             }
-            match action {
-                TailAction::Done(value) => {
-                    let scalar = scalar_result.expect("scalar accumulator result");
-                    let value = body.scalar_bits_with_folds(&mut k, *value, scalar.ty(), 0)?;
-                    if scalar == Scalar::Bool {
-                        writeln!(body.ir, "  %variant_walk_bool{i} = zext i1 {value} to i8\n  store i8 %variant_walk_bool{i}, ptr %out, align 1\n  ret i32 0").unwrap();
-                    } else {
-                        writeln!(
-                            body.ir,
-                            "  store {} {value}, ptr %out, align 1\n  ret i32 0",
-                            scalar_width(scalar.ty())
-                        )
-                        .unwrap();
-                    }
-                }
-                TailAction::Next { child, state } => {
-                    let value = body.scalar_bits_with_folds(&mut k, *state, *state_type, 0)?;
-                    let raw = format!("%variant_walk_raw{i}_{child}");
-                    let ordinal = if size == "i32" {
-                        let ordinal = format!("%variant_walk_next{i}");
-                        writeln!(body.ir, "  {ordinal} = trunc i64 {raw} to i32").unwrap();
-                        ordinal
-                    } else {
-                        raw
-                    };
-                    writeln!(
-                        body.ir,
-                        "  store {state_width} {value}, ptr %variant_state_slot\n  store {size} {ordinal}, ptr %variant_ordinal_slot\n  br label %variant_walk"
-                    )
-                    .unwrap();
-                }
-            }
+            emit_tail_action(
+                &mut body,
+                &mut k,
+                action,
+                i,
+                size,
+                *state_type,
+                scalar_result.expect("scalar accumulator result"),
+            )?;
             body.inputs.clear();
         }
     }

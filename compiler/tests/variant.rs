@@ -11,6 +11,8 @@ const EXPR: &str = include_str!("../../book/src/examples/variant-expr.sigmal");
 const LIST_FOLD: &str = include_str!("../../book/src/examples/variant-list-fold.sigmal");
 const LIST_BOOL: &str = include_str!("../../book/src/examples/variant-list-bool.sigmal");
 const RIGHT_PATH: &str = include_str!("../../book/src/examples/variant-right-path.sigmal");
+const CHOICE_TAIL: &str = include_str!("../../book/src/examples/variant-choice-tail.sigmal");
+const CHOICE_BOOL: &str = include_str!("../../book/src/examples/variant-choice-bool.sigmal");
 const MAP: &str = include_str!("../../book/src/examples/variant-map.sigmal");
 const CASES: &[(&str, &[V])] = &[
     ("Red", &[]),
@@ -102,6 +104,69 @@ fn a_tail_accumulator_can_follow_a_nonfirst_child() {
             .unwrap();
         assert!(ir.contains("%variant_walk_raw1_2"));
     }
+}
+
+#[test]
+fn a_tail_accumulator_can_choose_which_child_to_follow() {
+    let checked = Compiler::new().check(CHOICE_TAIL.as_bytes()).unwrap();
+    let bool_checked = Compiler::new().check(CHOICE_BOOL.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("choosePath", 0)
+            .variant_ir(
+                &checked,
+                &[
+                    ("Leaf", &[WORD]),
+                    ("Fork", &[V::Child, V::Child, V::Scalar(Scalar::Bool)]),
+                ],
+                target,
+            )
+            .unwrap();
+        assert!(ir.contains("variant_walk_yes"));
+        assert!(ir.contains("variant_walk_no"));
+        let ir = Export::new("chooseBool", 0)
+            .variant_scalar_ir(
+                &bool_checked,
+                &[
+                    ("Leaf", &[V::Scalar(Scalar::Bool)]),
+                    ("Fork", &[V::Child, V::Child, V::Scalar(Scalar::Bool)]),
+                ],
+                Scalar::Bool,
+                target,
+            )
+            .unwrap();
+        assert!(ir.contains("variant_walk_yes"));
+        assert!(ir.contains("store i8 %variant_walk_bool"));
+    }
+}
+
+#[test]
+fn a_choice_cannot_hide_a_non_tail_accumulator_call() {
+    let source = br"&{ U32; wrapAdd; } = .machine;
+        &{ Bool; } = .std.core;
+        Tree = #@{} { Leaf(value : U32); Fork(child : Tree)(pick : Bool); };
+        walk = \ (tree : Tree) (acc : U32) -> U32 = ^ tree {
+            Leaf value => value;
+            Fork child pick => ^ pick {
+                True => wrapAdd 1 (walk child acc);
+                False => walk child acc;
+            };
+        };
+        \ (tree : Tree) -> U32 = walk tree 0";
+    let checked = Compiler::new().check(source).unwrap();
+    assert_eq!(
+        Export::new("badChoice", 0)
+            .variant_ir(
+                &checked,
+                &[
+                    ("Leaf", &[WORD]),
+                    ("Fork", &[V::Child, V::Scalar(Scalar::Bool)])
+                ],
+                Target::X86_64,
+            )
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported,
+    );
 }
 
 #[test]

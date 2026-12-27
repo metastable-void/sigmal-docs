@@ -430,9 +430,10 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    an empty fields range denotes a nullary constructor.
    The checked function must directly match its input and return U32, or
    apply one closed machine-scalar seed to a tail-recursive match that follows
-   one direct child per step. A structural recursive match may use U32 child
-   answers. Checked units with
-   ownership contracts or proof-package evidence need an explicit grant
+   one direct child per step, including a Bool choice of child or an early
+   scalar result. A structural recursive match may use U32 child answers.
+   Checked units with ownership
+   contracts or proof-package evidence need an explicit grant
    boundary and are rejected here.
 
    The generated entry has this C signature, with the target's size_t and

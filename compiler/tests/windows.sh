@@ -53,11 +53,17 @@ PATH=/nonexistent "$cli" windows-x86_64-object all42 variant/Nil,Cons:U64+Self::
     < book/src/examples/variant-list-bool.sigmal > "$work/variant-list-bool.obj"
 PATH=/nonexistent "$cli" windows-x86_64-object rightPath variant/Leaf:U32,Node:Self+U32+Self \
     < book/src/examples/variant-right-path.sigmal > "$work/variant-right.obj"
-for name in foldList all42 rightPath; do
+PATH=/nonexistent "$cli" windows-x86_64-object choosePath variant/Leaf:U32,Fork:Self+Self+Bool \
+    < book/src/examples/variant-choice-tail.sigmal > "$work/variant-choice-tail.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object chooseBool variant/Leaf:Bool,Fork:Self+Self+Bool::Bool \
+    < book/src/examples/variant-choice-bool.sigmal > "$work/variant-choice-bool.obj"
+for name in foldList all42 rightPath choosePath chooseBool; do
     case $name in
         foldList) object="$work/variant-list.obj" ;;
         all42) object="$work/variant-list-bool.obj" ;;
         rightPath) object="$work/variant-right.obj" ;;
+        choosePath) object="$work/variant-choice-tail.obj" ;;
+        chooseBool) object="$work/variant-choice-bool.obj" ;;
     esac
     "$llvm_bin/llvm-nm" -u "$object" > "$work/$name-undefined"
     test ! -s "$work/$name-undefined"

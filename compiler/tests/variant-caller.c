@@ -23,6 +23,12 @@ extern uint32_t VARIANT_ABI all42(
 extern uint32_t VARIANT_ABI rightPath(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint32_t *out);
+extern uint32_t VARIANT_ABI choosePath(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint32_t *out);
+extern uint32_t VARIANT_ABI chooseBool(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, _Bool *out);
 extern uint32_t VARIANT_ABI mapExpr(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
@@ -103,6 +109,32 @@ int main(void) {
     const uint64_t right_tree[] = {0, 1, 0, 2, 1, 0, 5, 1};
     if (rightPath(right_tree, 8, scratch, 3, &out) != 0 || out != 77)
         return 93;
+    const uint64_t choose_right[] = {0, 1, 0, 2, 1, 0, 1, 1};
+    const uint64_t choose_left[] = {0, 1, 0, 2, 1, 0, 1, 0};
+    if (choosePath(choose_right, 8, scratch, 3, &out) != 0 || out != 22)
+        return 94;
+    if (choosePath(choose_left, 8, scratch, 3, &out) != 0 || out != 111)
+        return 95;
+    const uint64_t two_forks[] = {0, 1, 0, 2, 1, 0, 1, 1, 1, 0, 2, 1};
+    if (choosePath(two_forks, 12, scratch, 4, &out) != 0 || out != 77)
+        return 100;
+    out = 99;
+    if (choosePath(choose_right, 8, scratch, 2, &out) != 2 || out != 99)
+        return 96;
+    const uint64_t bad_unused_branch[] = {0, UINT64_C(0x100000000), 0, 2, 0, 3, 1, 1, 2, 1};
+    if (choosePath(bad_unused_branch, 10, scratch, 4, &out) != 1 || out != 99)
+        return 97;
+    const uint64_t bad_other_child[] = {0, 1, 0, 2, 1, 7, 1, 1};
+    if (choosePath(bad_other_child, 8, scratch, 3, &out) != 1 || out != 99)
+        return 101;
+    const uint64_t bool_right[] = {0, 0, 0, 1, 1, 0, 1, 1};
+    const uint64_t bool_left[] = {0, 0, 0, 1, 1, 0, 1, 0};
+    if (chooseBool(bool_right, 8, scratch, 3, &fold_flag.value) != 0 || !fold_flag.value ||
+        fold_flag.before != 0xa5 || fold_flag.after != 0x5a)
+        return 98;
+    if (chooseBool(bool_left, 8, scratch, 3, &fold_flag.value) != 0 || fold_flag.value ||
+        fold_flag.before != 0xa5 || fold_flag.after != 0x5a)
+        return 99;
     const uint64_t blue[] = {2, 41, 1};
     const uint64_t float_bits[] = {3, UINT64_C(0x7fc01234)};
     const uint64_t tree[] = {0, 50, 0, 8, 1, 0, 1};
