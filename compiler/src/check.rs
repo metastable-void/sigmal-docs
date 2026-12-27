@@ -233,7 +233,7 @@ pub(crate) fn word_nat_u64(kernel: &mut Kernel) -> Result<Id> {
         return Ok(conversion);
     }
     let previous_distance = kernel.distance_step;
-    let result = kernel.with_word_nat_profile(|kernel| {
+    let result = kernel.with_standard_profile(|kernel| {
         let compiler = Compiler::new();
         let mut checker = Checker::new(&compiler, kernel);
         let core = if let Some(indices) = checker.kernel.indices {
@@ -255,6 +255,36 @@ pub(crate) fn word_nat_u64(kernel: &mut Kernel) -> Result<Id> {
             .kernel
             .word_nat_u64
             .ok_or_else(|| Diagnostic::unsupported("standard U64-to-Nat conversion is unavailable"))
+    });
+    if previous_distance.is_some() {
+        kernel.distance_step = previous_distance;
+    }
+    result
+}
+
+// A portable package may contain ByteString without loading .std.core. Rebuild
+// the fixed conversion in this arena before lowering a caller's raw bytes.
+pub(crate) fn byte_string_words(kernel: &mut Kernel) -> Result<Id> {
+    if let Some(words) = kernel
+        .sequences
+        .as_ref()
+        .and_then(|profile| profile.byte_words)
+    {
+        return Ok(words);
+    }
+    let previous_distance = kernel.distance_step;
+    let result = kernel.with_standard_profile(|kernel| {
+        let compiler = Compiler::new();
+        let mut checker = Checker::new(&compiler, kernel);
+        checker.standard_core()?;
+        checker
+            .kernel
+            .sequences
+            .as_ref()
+            .and_then(|profile| profile.byte_words)
+            .ok_or_else(|| {
+                Diagnostic::unsupported("standard bytes.toList conversion is unavailable")
+            })
     });
     if previous_distance.is_some() {
         kernel.distance_step = previous_distance;

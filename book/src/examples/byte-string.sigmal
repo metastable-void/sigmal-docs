@@ -15,7 +15,13 @@ length = \ (s : ByteString) -> Nat = list.length Octet s.octets;
 toVec = \ (s : ByteString) -> Vec U8 (length s) =
     words (length s) (list.toVec Octet s.octets);
 
+octetWords = \ (xs : List Octet) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons x tail => List.Cons U8 (low 256 x) (octetWords tail);
+};
+toList = \ (s : ByteString) -> List U8 = octetWords s.octets;
+
 &{
-    bytes = &{ length = length; toVec = toVec; };
+    bytes = &{ length = length; toVec = toVec; toList = toList; };
     toU8 = low 256;
 }

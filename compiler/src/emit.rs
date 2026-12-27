@@ -899,9 +899,15 @@ fn mark_exports(ir: &mut String, callbacks: &[&str], folds: &[&str]) {
     }
 }
 
-fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id, Id, Id, bool)> {
+fn list_byte_fold(
+    k: &mut Kernel,
+    value: Id,
+    input: Id,
+    raw: Id,
+    list: Id,
+) -> Result<(Id, Id, Id, bool)> {
     let unsupported =
-        || Diagnostic::unsupported("pure List U8 export needs a scalar fold over its input");
+        || Diagnostic::unsupported("pure byte export needs a scalar fold over its input");
     let (fold, seed, reverse) = match *k.get(value) {
         Node::App(fold, seed) if matches!(k.get(fold), Node::Cases { .. }) => {
             (fold, Some(seed), false)
@@ -912,7 +918,7 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
     let Node::Cases { subject, elim } = k.get(fold).clone() else {
         return Err(unsupported());
     };
-    if subject != input || !elim.recursive || !k.equal(elim.family, list, 0)? {
+    if !k.equal(subject, input, 0)? || !elim.recursive || !k.equal(elim.family, list, 0)? {
         return Err(unsupported());
     }
     let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
@@ -936,12 +942,12 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
     let acc = k.put(Node::Var)?;
     let seed = if let Some(seed) = seed {
         let nil_result = k.apply(nil, acc, 0)?;
-        if k.mentions(seed, input)? || !k.equal(nil_result, acc, 0)? {
+        if k.mentions(seed, raw)? || !k.equal(nil_result, acc, 0)? {
             return Err(unsupported());
         }
         seed
     } else {
-        if k.mentions(nil, input)? {
+        if k.mentions(nil, raw)? {
             return Err(unsupported());
         }
         nil
@@ -961,7 +967,7 @@ fn list_byte_fold(k: &mut Kernel, value: Id, input: Id, list: Id) -> Result<(Id,
         }
         next
     };
-    if k.mentions(next, tail)? || k.mentions(next, input)? {
+    if k.mentions(next, tail)? || k.mentions(next, raw)? {
         return Err(unsupported());
     }
     let next = if reverse {
@@ -989,9 +995,12 @@ fn list_record_candidate(k: &mut Kernel, action: Id, input: Id) -> Result<Option
         }
         k.step(0)?;
         match *k.get(id) {
-            Node::App(fold, _) if matches!(k.get(fold), Node::Cases { subject, .. } if *subject == input) =>
-            {
-                return Ok(Some(id));
+            Node::App(fold, _) if matches!(k.get(fold), Node::Cases { .. }) => {
+                if let Node::Cases { subject, .. } = *k.get(fold)
+                    && k.equal(subject, input, 0)?
+                {
+                    return Ok(Some(id));
+                }
             }
             Node::Projection(base, _) => work.push(base),
             Node::Binary(_, left, right) => work.extend([right, left]),
@@ -1001,6 +1010,20 @@ fn list_record_candidate(k: &mut Kernel, action: Id, input: Id) -> Result<Option
         }
     }
     Ok(None)
+}
+
+// DECISION(2026-12-27): Lower only the checked standard ByteString-to-List view. Why: its octet mapping permits reuse of the byte ABI. Rejected: local conversions (their mapping may differ).
+fn byte_string_view(k: &mut Kernel) -> Result<(Id, Id, Id)> {
+    let to_words = crate::check::byte_string_words(k)?;
+    let profile = k.sequences.as_ref().ok_or_else(|| {
+        Diagnostic::unsupported("ByteString export needs the checked standard sequence profile")
+    })?;
+    let wrap = profile.wrap;
+    let raw = k.put(Node::Var)?;
+    let row = k.put(Node::Record(vec![("octets".into(), raw)]))?;
+    let input = k.apply(wrap, row, 0)?;
+    let view = k.apply(to_words, input, 0)?;
+    Ok((raw, input, view))
 }
 
 enum ListByteFold {
@@ -1031,26 +1054,33 @@ fn fold_function(
     } = *k.get(item.ty)
     else {
         return Err(Diagnostic::unsupported(
-            "the first byte fold parameter must be Bytes or List U8",
+            "the first byte fold parameter must be Bytes, List U8, or ByteString",
         ));
     };
-    let list_input = if domain == BYTES {
-        None
+    let (list_input, raw, input, view) = if domain == BYTES {
+        let input = k.put(Node::Var)?;
+        (None, input, input, input)
     } else {
         let Some(list) = k.sequences.as_ref().map(|profile| profile.list.value) else {
             return Err(Diagnostic::unsupported(
-                "the first byte fold parameter must be Bytes or List U8",
+                "the first byte fold parameter must be Bytes, List U8, or ByteString",
             ));
         };
         let bytes = k.apply(list, U8, 0)?;
-        if !k.equal(domain, bytes, 0)? {
+        if k.equal(domain, bytes, 0)? {
+            let input = k.put(Node::Var)?;
+            (Some(bytes), input, input, input)
+        } else if let Some(string) = k.sequences.as_ref().map(|profile| profile.byte_string)
+            && k.equal(domain, string, 0)?
+        {
+            let (raw, input, view) = byte_string_view(k)?;
+            (Some(bytes), raw, input, view)
+        } else {
             return Err(Diagnostic::unsupported(
-                "the first byte fold parameter must be Bytes or List U8",
+                "the first byte fold parameter must be Bytes, List U8, or ByteString",
             ));
         }
-        Some(bytes)
     };
-    let input = k.put(Node::Var)?;
     let applied = Item {
         ty: k.replace(result, var, input, 0)?,
         value: k.apply(item.value, input, 0)?,
@@ -1063,17 +1093,19 @@ fn fold_function(
             return Err(Diagnostic::unsupported("pure List U8 fold must return U32"));
         }
         let direct = match k.get(action).clone() {
-            Node::Cases { subject, elim } => subject == input && k.equal(elim.family, list, 0)?,
+            Node::Cases { subject, elim } => {
+                k.equal(subject, view, 0)? && k.equal(elim.family, list, 0)?
+            }
             _ => false,
         };
         let fold = if direct {
             action
         } else {
-            list_record_candidate(k, action, input)?.ok_or_else(|| {
+            list_record_candidate(k, action, view)?.ok_or_else(|| {
                 Diagnostic::unsupported("pure List U8 export needs a scalar fold over its input")
             })?
         };
-        let (step, seed, state, reverse) = list_byte_fold(k, fold, input, list)?;
+        let (step, seed, state, reverse) = list_byte_fold(k, fold, view, raw, list)?;
         if k.equal(state, U32, 0)? {
             if fold != action {
                 return Err(Diagnostic::unsupported(
@@ -1138,7 +1170,7 @@ fn fold_function(
                 let record = k.put(Node::Record(values))?;
                 // shortcut: equivalent folds rebuilt at separate sites are rejected; match them if real clients need that sharing.
                 let result = k.replace(action, fold, record, 0)?;
-                if k.mentions(result, input)? {
+                if k.mentions(result, raw)? {
                     return Err(Diagnostic::unsupported(
                         "pure List U8 export must use one whole-input fold",
                     ));

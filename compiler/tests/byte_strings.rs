@@ -117,12 +117,14 @@ fn all_octets_agree_with_the_checked_definition_and_vector_constructors() {
         let mut src = format!(
             r"{PRE}
             Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
-            v0 = Vec.Nil U8;"
+            v0 = Vec.Nil U8;
+            l0 = List.Nil U8;"
         );
         let mut literal = String::new();
         for n in 0..16 {
             write!(literal, "\\x{:02x}", start + n).unwrap();
             writeln!(src, "v{} = Vec.Cons U8 {n} {} v{n};", n + 1, start + 15 - n).unwrap();
+            writeln!(src, "l{} = List.Cons U8 {} l{n};", n + 1, start + 15 - n).unwrap();
         }
         write!(
             src,
@@ -133,6 +135,9 @@ fn all_octets_agree_with_the_checked_definition_and_vector_constructors() {
             _witness3 : Eq T (bytes.toVec s) v16 = Eq.Refl T v16;
             _witness4 : Eq T (bytes.toVec unpacked) v16 = Eq.Refl T v16;
             _witness5 : Eq Nat (bytes.length unpacked) (bytes.length s) = Eq.Refl Nat 16;
+            L = List U8;
+            _witness6 : Eq L (bytes.toList s) l16 = Eq.Refl L l16;
+            _witness7 : Eq L (bytes.toList unpacked) l16 = Eq.Refl L l16;
             table = &{{ @{{ BytesSym unpacked }} = 42; }};
             table.@{{ BytesSym s }}"#
         )

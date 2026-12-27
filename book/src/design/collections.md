@@ -43,7 +43,7 @@ For a vector `xs : Vec A n`, converting to a list and back gives a vector whose 
 
 ## Converting a byte string to a vector
 
-In the reference compiler, `bytes.length s` counts the octets in `s : ByteString`. The result of `bytes.toVec s` has type `Vec U8 (bytes.length s)`. Both operations belong to `.std.core.bytes`. A zero byte counts as one element, even at the start of the string.
+In the reference compiler, `bytes.length s` counts the octets in `s : ByteString`. The result of `bytes.toVec s` has type `Vec U8 (bytes.length s)`, while `bytes.toList s` has type `List U8`. All three operations belong to `.std.core.bytes` and preserve octet order. A zero byte counts as one element, even at the start of the string.
 
 ```sigmal
 {{#include ../examples/byte-packet.sigmal}}
@@ -57,7 +57,7 @@ The [standard declaration](../examples/sequence-types.sigmal) gives `ByteString`
 {{#include ../examples/byte-string.sigmal:4:16}}
 ```
 
-The [proof](../examples/byte-string-proof.sigmal) checks the empty string and the one-byte string containing zero against their constructors. For an arbitrary octet `x` and tail `xs`, converting the longer string gives `Vec.Cons` with the converted head, the length of the tail and its converted elements. The entire operation is pure. Passing the bytes to a target that expects a [borrowed slice](ffi.md#exporting-a-checksum) still requires a storage grant.
+The [proof](../examples/byte-string-proof.sigmal) checks the empty string and the one-byte string containing zero against their constructors. For an arbitrary octet `x` and tail `xs`, `toVec` gives `Vec.Cons` with the converted head and tail; `toList` gives the corresponding `List.Cons`. The entire operation is pure. Passing the bytes to a target that expects a [borrowed slice](ffi.md#exporting-a-checksum) still requires a storage grant.
 
 ## Searching a list by a symbol value
 

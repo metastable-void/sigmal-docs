@@ -394,14 +394,14 @@ impl Kernel {
         Ok(k)
     }
 
-    pub(crate) fn with_word_nat_profile<T>(
+    pub(crate) fn with_standard_profile<T>(
         &mut self,
         build: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
         let before = self.terms.len();
         let max_nodes = self.max_nodes;
         let remaining = self.remaining;
-        // shortcut: the fixed converter gets 16,384 nodes and 65,536 steps; raise these if its checked source grows.
+        // shortcut: fixed standard definitions get 16,384 nodes and 65,536 steps; raise these if their checked source grows.
         self.max_nodes = before.saturating_add(16_384);
         self.remaining = 65_536;
         let result = build(self);

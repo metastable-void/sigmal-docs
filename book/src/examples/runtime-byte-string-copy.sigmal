@@ -1,0 +1,4 @@
+&{ ByteString; bytes; List; } = .std.core;
+&{ U8; } = .machine;
+
+\ (s : ByteString) -> List U8 = bytes.toList s

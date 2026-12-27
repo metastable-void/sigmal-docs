@@ -793,6 +793,7 @@ impl<'a> Export<'a> {
     }
 
     /// A pure List U8 producer has one buffered input and no imports.
+    /// ByteString may be converted through the checked standard bytes.toList view.
     pub fn validate_list(self) -> Result<()> {
         self.validate()?;
         if self.arity != 0 || self.import_u32.is_some() {
@@ -803,7 +804,7 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// Emit a bounded C entry for a checked List U8 -> List U8 producer.
+    /// Emit a bounded C entry for a checked List U8 result from List U8 or ByteString.
     pub fn list_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_list()?;
         emit::list_ir(unit, self.name, target)
@@ -978,7 +979,7 @@ impl<'a> Export<'a> {
         backend::object(&self.nat_ir(unit, target)?, target).map_err(backend_error)
     }
 
-    /// Export Bytes or pure List U8 followed by exactly `arity` U32 words.
+    /// Export Bytes, pure List U8, or ByteString followed by exactly `arity` U32 words.
     /// The result must describe a supported U32 fold over the whole input.
     pub fn byte_fold_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_byte_fold()?;
@@ -1689,12 +1690,12 @@ impl Checked {
         }
     }
 
-    /// Lower a Bytes -> M U32 or pure List U8 -> U32 fold to a pointer and byte count.
+    /// Lower a Bytes, List U8, or ByteString fold to a pointer and byte count.
     pub fn byte_fold_ir(&self, export: &str, target: Target) -> Result<String> {
         Export::new(export, 0).byte_fold_ir(self, target)
     }
 
-    /// Lower a checked List U8 producer to a buffered C entry.
+    /// Lower a checked List U8 producer from List U8 or ByteString to a buffered C entry.
     pub fn list_ir(&self, export: &str, target: Target) -> Result<String> {
         Export::new(export, 0).list_ir(self, target)
     }

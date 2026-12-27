@@ -112,6 +112,7 @@ impl Checker<'_> {
             end: end.value,
             more: more.value,
             wrap: wrap.value,
+            byte_words: None,
             nil: nil.value,
             cons: cons.value,
             first: first.value,
@@ -172,6 +173,7 @@ impl Checker<'_> {
         let bytes = exports.names[&Symbol::from("bytes")];
         let length = self.field(bytes, &"length".into())?;
         let convert = self.field(bytes, &"toVec".into())?;
+        let to_list = self.field(bytes, &"toList".into())?;
         let nil = self.field(vector, &"Nil".into())?;
         let nil = self.kernel.apply(nil.value, U8, 0)?;
         let cons = self.kernel.apply(cons.value, U8, 0)?;
@@ -195,6 +197,19 @@ impl Checker<'_> {
         if !self.kernel.equal(domain, string, 0)? || !self.kernel.equal(result, expected, 0)? {
             return Err(Diagnostic::new(0..0, "invalid bytes.toVec signature"));
         }
+        let list = self.kernel.sequence_profile()?.list.value;
+        let list_u8 = self.kernel.apply(list, U8, 0)?;
+        let Node::Pi { domain, result, .. } = *self.kernel.get(to_list.ty) else {
+            return Err(Diagnostic::new(0..0, "invalid bytes.toList signature"));
+        };
+        if !self.kernel.equal(domain, string, 0)? || !self.kernel.equal(result, list_u8, 0)? {
+            return Err(Diagnostic::new(0..0, "invalid bytes.toList signature"));
+        }
+        self.kernel
+            .sequences
+            .as_mut()
+            .expect("loaded sequences")
+            .byte_words = Some(to_list.value);
         self.byte_vector = Some(ByteVector {
             family,
             to_byte: exports.names[&Symbol::from("toU8")],

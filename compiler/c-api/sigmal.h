@@ -35,9 +35,10 @@ enum {
     SIGMAL_REQUEST_FAILED = 5
 };
 enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
-/* Export a function taking Bytes or standard List U8, followed by arity U32
-   arguments (0 to 62). Bytes returns M U32; List U8 returns U32 through a
-   checked whole-input left fold. Each path folds the supplied bytes once.
+/* Export a function taking Bytes, standard List U8, or standard ByteString,
+   followed by arity U32 arguments (0 to 62). Bytes returns M U32; the pure
+   types return U32 through a checked whole-input fold. ByteString uses the
+   checked standard bytes.toList view. Each path folds the supplied bytes once.
    Leave import_u32 empty. Only an executable takes extra objects. Native callers
    pass a const uint8_t *, size_t and then arity uint32_t values. Wasm takes
    an i32 offset and count followed by arity i32 values. The result is a
@@ -90,7 +91,8 @@ enum { SIGMAL_NAT_BYTES = 11 };
    length to *output_len. See the buffered Nat section of the book for the
    complete buffer contract. */
 enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
-/* Experimental pure List U8 -> List U8 buffered export.
+/* Experimental pure List U8 -> List U8 or ByteString -> List U8 buffered export.
+   ByteString uses the checked standard bytes.toList view.
    Use WASM32, X86_64 or WINDOWS_X86_64 with arity zero, no bindings, imports
    or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
@@ -104,8 +106,8 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    Status 0 writes the result and its length. Status 2 means the required
    length exceeds size_t and leaves output and *output_len unchanged. Status 3
    writes only the required length to *output_len and leaves output unchanged.
-   A source whose body neither reduces to its input nor matches the checked
-   forward-producer shape fails the request. */
+   A source whose body neither reduces to its checked input view nor matches
+   the checked forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
@@ -558,7 +560,7 @@ sigmal_status sigmal_build_typed_into(const sigmal_request *request,
 
 /* Only in a record field signature, SIGMAL_BYTES as the first tag
    denotes the byte-range ABI described under SIGMAL_BYTES_IR. The source
-   parameter may be Bytes or standard List U8. Follow it
+   parameter may be Bytes, standard List U8, or standard ByteString. Follow it
    with 0 to 62 SIGMAL_U32 parameters and one SIGMAL_U32 result. Select
    SIGMAL_WASM32 or SIGMAL_X86_64 even for IR when any field is a fold. */
 enum { SIGMAL_BYTES = 12 };

@@ -21,6 +21,7 @@ pub struct SequenceProfile {
     pub end: Id,
     pub more: Id,
     pub wrap: Id,
+    pub byte_words: Option<Id>,
     pub nil: Id,
     pub cons: Id,
     pub first: Id,

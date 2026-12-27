@@ -7,6 +7,10 @@ pack = \ (xs : List Octet) -> ByteString = &{ octets = xs; };
 empty : Eq ByteString b"" (pack (List.Nil Octet)) = Eq.Refl ByteString b"";
 zero = List.Cons Octet (Fin.First 255) (List.Nil Octet);
 zeroByte : Eq ByteString (pack zero) b"\0" = Eq.Refl ByteString b"\0";
+emptyWords : Eq (List U8) (bytes.toList b"") (List.Nil U8) =
+    Eq.Refl (List U8) (List.Nil U8);
+zeroWords : Eq (List U8) (bytes.toList (pack zero))
+    (List.Cons U8 0 (List.Nil U8)) = Eq.Refl (List U8) (List.Cons U8 0 (List.Nil U8));
 
 low = \ (n : Nat) (i : Fin n) -> U8 = ^ i {
     First _ => 0;
@@ -18,5 +22,9 @@ prepend = \ (x : Octet) (xs : List Octet) ->
         (Vec.Cons U8 (bytes.length (pack xs)) (low 256 x) (bytes.toVec (pack xs))) =
     Eq.Refl (Vec U8 (Nat.S (bytes.length (pack xs))))
         (bytes.toVec (pack (List.Cons Octet x xs)));
+prependWords = \ (x : Octet) (xs : List Octet) ->
+    Eq (List U8) (bytes.toList (pack (List.Cons Octet x xs)))
+        (List.Cons U8 (low 256 x) (bytes.toList (pack xs))) =
+    Eq.Refl (List U8) (bytes.toList (pack (List.Cons Octet x xs)));
 
 &{ empty = empty; zero = zeroByte; prepend = prepend; }

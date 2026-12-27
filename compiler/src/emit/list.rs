@@ -308,14 +308,26 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             "byte-list export needs a function type",
         ));
     };
-    if !k.equal(domain, list_u8, 0)? || !k.equal(result, list_u8, 0)? {
+    if !k.equal(result, list_u8, 0)? {
         return Err(Diagnostic::unsupported(
-            "byte-list export needs List U8 -> List U8",
+            "byte-list export needs a List U8 result",
         ));
     }
-    let input = k.put(Node::Var)?;
+    let (input, view) = if k.equal(domain, list_u8, 0)? {
+        let input = k.put(Node::Var)?;
+        (input, input)
+    } else if let Some(string) = k.sequences.as_ref().map(|profile| profile.byte_string)
+        && k.equal(domain, string, 0)?
+    {
+        let (_, input, view) = byte_string_view(&mut k)?;
+        (input, view)
+    } else {
+        return Err(Diagnostic::unsupported(
+            "byte-list export needs List U8 or ByteString input",
+        ));
+    };
     let value = k.apply(unit.result.value, input, 0)?;
-    if value == input {
+    if value == view || k.equal(value, view, 0)? {
         let byte = k.put(Node::Var)?;
         let step = Plan::Emit(alloc::vec![byte], Box::new(Plan::Done(None)));
         return emit_list(k, name, target, step, Plan::Done(None), byte, None);
@@ -334,7 +346,7 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
             "byte-list export needs a recursive match",
         ));
     };
-    if subject != input || !elim.recursive || !k.equal(elim.family, list_u8, 0)? {
+    if !k.equal(subject, view, 0)? || !elim.recursive || !k.equal(elim.family, list_u8, 0)? {
         return Err(Diagnostic::unsupported(
             "byte-list export must match its whole input",
         ));

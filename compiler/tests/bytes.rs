@@ -70,6 +70,115 @@ const LIST_TIDY: &str = include_str!("../../book/src/examples/list-byte-tidy.sig
 const LIST_STATE_FOLD: &str = include_str!("../../book/src/examples/list-byte-state-fold.sigmal");
 
 #[test]
+fn a_runtime_byte_string_uses_the_checked_word_view() {
+    let c = Compiler::new();
+    let fold_source = include_str!("../../book/src/examples/runtime-byte-string-fold.sigmal");
+    let copy_source = include_str!("../../book/src/examples/runtime-byte-string-copy.sigmal");
+    let escape_source = include_str!("../../book/src/examples/runtime-byte-string-escape.sigmal");
+    let sum = c.check(fold_source.as_bytes()).unwrap();
+    let copy = c.check(copy_source.as_bytes()).unwrap();
+    let escape = c.check(escape_source.as_bytes()).unwrap();
+    let list_sum = c
+        .check(
+            fold_source
+                .replace("s : ByteString", "s : .std.core.List U8")
+                .replace("bytes.toList s", "s")
+                .as_bytes(),
+        )
+        .unwrap();
+    let list_copy = c
+        .check(
+            copy_source
+                .replace("s : ByteString", "s : List U8")
+                .replace("bytes.toList s", "s")
+                .as_bytes(),
+        )
+        .unwrap();
+    let list_escape = c
+        .check(
+            escape_source
+                .replace("s : ByteString", "s : List U8")
+                .replace("bytes.toList s", "s")
+                .as_bytes(),
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        assert_eq!(
+            sum.byte_fold_ir("sumString", target).unwrap(),
+            list_sum.byte_fold_ir("sumString", target).unwrap()
+        );
+        assert_eq!(
+            copy.list_ir("copyString", target).unwrap(),
+            list_copy.list_ir("copyString", target).unwrap()
+        );
+        assert_eq!(
+            escape.list_ir("escapeString", target).unwrap(),
+            list_escape.list_ir("escapeString", target).unwrap()
+        );
+    }
+    for bad in [
+        fold_source.replace("bytes.toList s", ".std.core.List.Nil U8"),
+        fold_source.replace(
+            "step 0 (",
+            "step (^ bytes.length s { Zero => 1; S _ => 2; }) (",
+        ),
+        copy_source.replace("bytes.toList s", "List.Nil U8"),
+        String::from(
+            r"&{ ByteString; Fin; List; } = .std.core;
+            &{ U8; } = .machine;
+            bad = \ (xs : List (Fin 256)) -> List U8 = ^ xs {
+                Nil => List.Nil U8;
+                Cons x tail => List.Cons U8 0 (bad tail);
+            };
+            \ (s : ByteString) -> List U8 = bad s.octets",
+        ),
+    ] {
+        let checked = c.check(bad.as_bytes()).unwrap();
+        let error = if bad.contains("list.foldLeft U8 U32") {
+            checked.byte_fold_ir("bad", Target::X86_64).unwrap_err()
+        } else {
+            checked.list_ir("bad", Target::X86_64).unwrap_err()
+        };
+        assert_eq!(error.kind, ErrorKind::Unsupported);
+    }
+}
+
+#[test]
+fn a_portable_byte_string_export_rebuilds_the_standard_word_view() {
+    let source = include_bytes!("../../book/src/examples/runtime-byte-string-copy.sigmal");
+    let package = Compiler::new()
+        .check(source)
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let mut fresh = Compiler::new();
+    fresh.add_portable_package("copy", package).unwrap();
+    let checked = fresh.check(b".copy").unwrap();
+    assert!(checked.list_ir("copyString", Target::X86_64).is_ok());
+
+    let fold = include_bytes!("../../book/src/examples/runtime-byte-string-fold.sigmal");
+    let package = Compiler::new()
+        .check(fold)
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let mut fresh = Compiler::new();
+    fresh.add_portable_package("fold", package).unwrap();
+    let checked = fresh.check(b".fold").unwrap();
+    assert!(checked.byte_fold_ir("sumString", Target::Wasm32).is_ok());
+}
+
+#[test]
+fn a_rebuilt_nominal_domain_still_uses_the_byte_string_view() {
+    let source = br"&{ ByteString; bytes; List; Fin; } = .std.core;
+        &{ U8; } = .machine;
+        like = \ (A : $ { 0 }) (_ : A) (f : A -> List U8) -> (A -> List U8) = f;
+        like _ (ByteString.Wrap (&{ octets = List.Nil (Fin 256); })) bytes.toList";
+    let checked = Compiler::new().check(source).unwrap();
+    assert!(checked.list_ir("copyString", Target::X86_64).is_ok());
+}
+
+#[test]
 fn a_pure_byte_list_producer_has_a_buffered_export() {
     let unit = Compiler::new().check(LIST_ESCAPE.as_bytes()).unwrap();
     let identity = Compiler::new().check(LIST_IDENTITY.as_bytes()).unwrap();

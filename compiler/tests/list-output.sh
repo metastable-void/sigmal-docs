@@ -14,9 +14,16 @@ caller=book/src/examples/check-list-output.c
     > "$work/list-tidy.o"
 "$cli" x86_64-object mix list < book/src/examples/list-byte-state-fold.sigmal \
     > "$work/list-mix.o"
+"$cli" x86_64-object sumString bytes < book/src/examples/runtime-byte-string-fold.sigmal \
+    > "$work/list-string-sum.o"
+"$cli" x86_64-object copyString list < book/src/examples/runtime-byte-string-copy.sigmal \
+    > "$work/list-string-copy.o"
+"$cli" x86_64-object escapeString list < book/src/examples/runtime-byte-string-escape.sigmal \
+    > "$work/list-string-escape.o"
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
     "$work/list-output.o" "$work/list-identity.o" "$work/list-filter.o" "$work/list-tidy.o" \
-    "$work/list-mix.o" -o "$work/list-output"
+    "$work/list-mix.o" "$work/list-string-sum.o" "$work/list-string-copy.o" \
+    "$work/list-string-escape.o" -o "$work/list-output"
 "$work/list-output"
 "$cli" wasm32-object escape list < "$source" > "$work/list-output-wasm.o"
 "$cli" wasm32-object copyBytes list < book/src/examples/list-byte-identity.sigmal \
@@ -27,6 +34,12 @@ caller=book/src/examples/check-list-output.c
     > "$work/list-tidy-wasm.o"
 "$cli" wasm32-object mix list < book/src/examples/list-byte-state-fold.sigmal \
     > "$work/list-mix-wasm.o"
+"$cli" wasm32-object sumString bytes < book/src/examples/runtime-byte-string-fold.sigmal \
+    > "$work/list-string-sum-wasm.o"
+"$cli" wasm32-object copyString list < book/src/examples/runtime-byte-string-copy.sigmal \
+    > "$work/list-string-copy-wasm.o"
+"$cli" wasm32-object escapeString list < book/src/examples/runtime-byte-string-escape.sigmal \
+    > "$work/list-string-escape-wasm.o"
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 -std=c11 \
     -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/list-output-caller.o"
 "$cli" wasm32 --link-objects check_list_output \
@@ -35,7 +48,10 @@ caller=book/src/examples/check-list-output.c
     --object "identity=$work/list-identity-wasm.o" \
     --object "filter=$work/list-filter-wasm.o" \
     --object "tidy=$work/list-tidy-wasm.o" \
-    --object "mix=$work/list-mix-wasm.o" > "$work/list-output.wasm"
+    --object "mix=$work/list-mix-wasm.o" \
+    --object "string-sum=$work/list-string-sum-wasm.o" \
+    --object "string-copy=$work/list-string-copy-wasm.o" \
+    --object "string-escape=$work/list-string-escape-wasm.o" > "$work/list-output.wasm"
 test "$(wasm-interp "$work/list-output.wasm" -r check_list_output)" = \
     'check_list_output() => i32:0'
 "$cli" wasm32-object list 1 < book/src/examples/add-two.sigmal > "$work/list-name.o"
@@ -60,6 +76,24 @@ case $(uname -s):$(uname -m) in
             sed 's/^define i32 @/define win64cc i32 @/' \
                 "$work/list-$name-win64.ll" > "$work/list-$name-win64-host.ll"
             grep -Fq "define win64cc i32 @$name" "$work/list-$name-win64-host.ll"
+            "$tools/llc" -filetype=obj -relocation-model=pic \
+                -mtriple=x86_64-unknown-linux-gnu \
+                "$work/list-$name-win64-host.ll" -o "$work/list-$name-win64-host.o"
+        done
+        for entry in 'sumString:runtime-byte-string-fold:bytes' \
+                     'copyString:runtime-byte-string-copy:list' \
+                     'escapeString:runtime-byte-string-escape:list'; do
+            name=${entry%%:*}
+            rest=${entry#*:}
+            source=${rest%%:*}
+            kind=${rest##*:}
+            "$cli" windows-x86_64-ir "$name" "$kind" \
+                < "book/src/examples/$source.sigmal" > "$work/list-$name-win64.ll"
+            "$cli" x86_64-ir "$name" "$kind" \
+                < "book/src/examples/$source.sigmal" > "$work/list-$name-sysv.ll"
+            cmp "$work/list-$name-win64.ll" "$work/list-$name-sysv.ll"
+            sed 's/^define i32 @/define win64cc i32 @/' \
+                "$work/list-$name-win64.ll" > "$work/list-$name-win64-host.ll"
             "$tools/llc" -filetype=obj -relocation-model=pic \
                 -mtriple=x86_64-unknown-linux-gnu \
                 "$work/list-$name-win64-host.ll" -o "$work/list-$name-win64-host.o"

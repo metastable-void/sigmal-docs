@@ -13,6 +13,9 @@ extern uint32_t LIST_ABI copyBytes(const uint8_t *, size_t, uint8_t *, size_t, s
 extern uint32_t LIST_ABI filterSuffix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t LIST_ABI tidy(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t LIST_ABI mix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI sumString(const uint8_t *, size_t);
+extern uint32_t LIST_ABI copyString(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI escapeString(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 
 uint32_t check_list_output(void) {
     const uint8_t input[] = {0, 17, 0};
@@ -69,6 +72,23 @@ uint32_t check_list_output(void) {
     length = 101;
     if (copyBytes(input, 3, output, 5, &length) != 0 ||
         length != 3 || output[3] != 99) return 21;
+    uint8_t octets[256], wide_output[257];
+    for (size_t i = 0; i < 256; ++i) octets[i] = (uint8_t)i;
+    if (sumString(octets, 256) != 32640 || sumString(0, 0) != 0) return 22;
+    for (size_t i = 0; i < 257; ++i) wide_output[i] = 99;
+    length = 101;
+    if (copyString(octets, 256, wide_output, 255, &length) != 3 ||
+        length != 256 || wide_output[0] != 99) return 23;
+    if (copyString(octets, 256, wide_output, 256, &length) != 0 || length != 256) return 24;
+    for (size_t i = 0; i < 256; ++i) if (wide_output[i] != octets[i]) return 25;
+    if (copyString(0, 0, 0, 0, &length) != 0 || length != 0) return 26;
+    wide_output[0] = 99;
+    length = 101;
+    if (escapeString(octets, 256, wide_output, 256, &length) != 3 ||
+        length != 257 || wide_output[0] != 99) return 27;
+    if (escapeString(octets, 256, wide_output, 257, &length) != 0 || length != 257) return 28;
+    if (wide_output[0] != 0 || wide_output[1] != 0 || wide_output[2] != 1 ||
+        wide_output[256] != 255) return 29;
     return 0;
 }
 
