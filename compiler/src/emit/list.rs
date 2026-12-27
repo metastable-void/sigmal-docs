@@ -295,11 +295,6 @@ impl Body<'_> {
 }
 
 pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
-    if target == Target::WindowsX86_64 {
-        return Err(Diagnostic::unsupported(
-            "buffered List U8 exports do not yet support the Windows C ABI",
-        ));
-    }
     let mut k = unit.kernel.clone();
     let list = k.sequences.as_ref().ok_or_else(unsupported)?.list.value;
     let list_u8 = k.apply(list, U8, 0)?;

@@ -5096,11 +5096,14 @@ The same export can carry one `U32` state. Its closed seed is computed before re
 ```sh
 target/release/sigmalc x86_64-object escape list < book/src/examples/list-byte-escape.sigmal > escape.o
 target/release/sigmalc wasm32-object escape list < book/src/examples/list-byte-escape.sigmal > escape-wasm.o
+target/release/sigmalc windows-x86_64-object escape list < book/src/examples/list-byte-escape.sigmal > escape.obj
 ```
 
 The entry has the C shape `uint32_t escape(const uint8_t *input, size_t input_len, uint8_t *output, size_t output_cap, size_t *output_len)`. Size widths follow the selected target. Nonempty ranges must be initialized and valid; zero-length input or output may use null. The two buffers must be disjoint. Keep input unchanged throughout the call and make `output_len` writable and disjoint from both buffers. The result is written from the start of `output`; the function retains no pointers.
 
 The entry first counts the required bytes, then writes them. Status `0` writes the result and its length. Status `3` means the output is too small: it writes the required length and leaves the output bytes unchanged. Status `2` means the required length exceeds `size_t`: it leaves both output and `*output_len` unchanged. The [C caller](../examples/check-list-output.c) also exercises a [filter with a nonempty empty-input result](../examples/list-byte-filter-suffix.sigmal) on native and Wasm objects. No target allocator or scratch buffer is needed. Source checking and IR generation need no LLVM backend; object output needs the selected embedded backend. The first emitter limits nested output choices to 64 and charges generated IR against the compiler budget. The C API operations are `SIGMAL_LIST_IR` and `SIGMAL_LIST_OBJECT`.
+
+Windows x64 uses the same five arguments with its C calling convention. The C caller runs against an ELF build of that convention on Linux. Before returning a Windows object, the compiler links it in memory to reject any unresolved helper. Target-specific IR does not perform that link check. Native Windows execution remains unverified.
 
 ## Updating a CRC-32 across buffers
 

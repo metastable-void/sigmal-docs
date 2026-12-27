@@ -36,3 +36,30 @@ test "$(wasm-interp "$work/list-output.wasm" -r check_list_output)" = \
 "$cli" wasm32-object list 1 < book/src/examples/add-two.sigmal > "$work/list-name.o"
 "$cli" wasm32 --link-objects list --object "entry=$work/list-name.o" > "$work/list-name.wasm"
 test "$(wasm-interp "$work/list-name.wasm" -r list -a i32:3)" = 'list(i32:3) => i32:5'
+
+case $(uname -s):$(uname -m) in
+    Linux:x86_64)
+        tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+        for entry in 'escape:list-byte-escape' \
+                     'filterSuffix:list-byte-filter-suffix' \
+                     'tidy:list-byte-tidy' \
+                     'mix:list-byte-state-fold'; do
+            name=${entry%%:*}
+            source=${entry#*:}
+            "$cli" windows-x86_64-ir "$name" list \
+                < "book/src/examples/$source.sigmal" > "$work/list-$name-win64.ll"
+            "$cli" x86_64-ir "$name" list \
+                < "book/src/examples/$source.sigmal" > "$work/list-$name-sysv.ll"
+            cmp "$work/list-$name-win64.ll" "$work/list-$name-sysv.ll"
+            sed 's/^define i32 @/define win64cc i32 @/' \
+                "$work/list-$name-win64.ll" > "$work/list-$name-win64-host.ll"
+            grep -Fq "define win64cc i32 @$name" "$work/list-$name-win64-host.ll"
+            "$tools/llc" -filetype=obj -relocation-model=pic \
+                -mtriple=x86_64-unknown-linux-gnu \
+                "$work/list-$name-win64-host.ll" -o "$work/list-$name-win64-host.o"
+        done
+        "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -DTEST_WIN64_ABI \
+            "$caller" "$work"/list-*-win64-host.o -o "$work/list-win64-host"
+        "$work/list-win64-host"
+        ;;
+esac

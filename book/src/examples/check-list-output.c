@@ -2,10 +2,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-extern uint32_t escape(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
-extern uint32_t filterSuffix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
-extern uint32_t tidy(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
-extern uint32_t mix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+#ifdef TEST_WIN64_ABI
+#define LIST_ABI __attribute__((ms_abi))
+#else
+#define LIST_ABI
+#endif
+
+extern uint32_t LIST_ABI escape(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI filterSuffix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI tidy(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI mix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 
 uint32_t check_list_output(void) {
     const uint8_t input[] = {0, 17, 0};

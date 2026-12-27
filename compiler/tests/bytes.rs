@@ -71,7 +71,7 @@ const LIST_STATE_FOLD: &str = include_str!("../../book/src/examples/list-byte-st
 #[test]
 fn a_pure_byte_list_producer_has_a_buffered_export() {
     let unit = Compiler::new().check(LIST_ESCAPE.as_bytes()).unwrap();
-    for target in [Target::X86_64, Target::Wasm32] {
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let ir = unit.list_ir("escape", target).unwrap();
         assert!(ir.contains("%short = icmp ugt"));
         assert!(ir.contains("store i8"));
@@ -100,7 +100,7 @@ fn a_pure_byte_list_producer_has_a_buffered_export() {
 #[test]
 fn a_byte_list_producer_can_thread_one_u32_state() {
     let unit = Compiler::new().check(LIST_TIDY.as_bytes()).unwrap();
-    for target in [Target::X86_64, Target::Wasm32] {
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let ir = unit.list_ir("tidy", target).unwrap();
         assert!(ir.contains("%count_state = phi i32"));
         assert!(ir.contains("%write_state = phi i32"));
@@ -134,7 +134,7 @@ fn a_byte_list_producer_can_thread_one_u32_state() {
 #[test]
 fn a_state_step_and_suffix_can_run_checked_nat_folds() {
     let unit = Compiler::new().check(LIST_STATE_FOLD.as_bytes()).unwrap();
-    for target in [Target::X86_64, Target::Wasm32] {
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let ir = unit.list_ir("mix", target).unwrap();
         assert!(ir.contains("%count_body_state = phi i32"));
         assert!(ir.contains("%write_body_state = phi i32"));

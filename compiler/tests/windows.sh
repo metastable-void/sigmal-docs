@@ -69,7 +69,8 @@ for entry in 'plus1:runtimePlus1:Nat->Nat' \
     signature=${rest#*:}
     PATH=/nonexistent "$cli" windows-x86_64-object "$name" "$signature" \
         < "book/src/examples/runtime-nat-$kind.sigmal" > "$work/nat-$kind.obj"
-    test -z "$("$llvm_bin/llvm-nm" -u "$work/nat-$kind.obj")"
+    "$llvm_bin/llvm-nm" -u "$work/nat-$kind.obj" > "$work/nat-$kind-undefined"
+    test ! -s "$work/nat-$kind-undefined"
     PATH=/nonexistent "$cli" windows-x86_64 --link-objects "$name" \
         --object "code=$work/nat-$kind.obj" > "$work/nat-$kind.dll"
     "$llvm_bin/llvm-readobj" --coff-imports --coff-exports \
@@ -81,6 +82,32 @@ cmp "$work/runtime-nat-c-api-coff.o" "$work/nat-plus1.obj"
 PATH=/nonexistent "$cli" windows-x86_64-object runtimeLeft 'Nat,Nat->Nat' \
     < book/src/examples/runtime-nat-left.sigmal > "$work/nat-left.obj"
 cmp "$work/runtime-nat2-c-api-coff.o" "$work/nat-left.obj"
+for entry in 'escape:list-byte-escape' \
+             'filterSuffix:list-byte-filter-suffix' \
+             'tidy:list-byte-tidy' \
+             'mix:list-byte-state-fold'; do
+    name=${entry%%:*}
+    source=${entry#*:}
+    PATH=/nonexistent "$cli" windows-x86_64-object "$name" list \
+        < "book/src/examples/$source.sigmal" > "$work/list-$name.obj"
+    "$llvm_bin/llvm-nm" -u "$work/list-$name.obj" > "$work/list-$name-undefined"
+    test ! -s "$work/list-$name-undefined"
+done
+test -f "$work/list-copy-c-api-coff.o"
+"$llvm_bin/llvm-nm" -u "$work/list-copy-c-api-coff.o" > "$work/list-copy-undefined"
+test ! -s "$work/list-copy-undefined"
+for name in escape copy; do
+    case $name in
+        escape) object="$work/list-escape.obj" ;;
+        copy) object="$work/list-copy-c-api-coff.o" ;;
+    esac
+    PATH=/nonexistent "$cli" windows-x86_64 --link-objects "$name" \
+        --object "code=$object" > "$work/list-$name.dll"
+    "$llvm_bin/llvm-readobj" --coff-imports --coff-exports \
+        "$work/list-$name.dll" > "$work/list-$name-info"
+    grep -Fq "Name: $name" "$work/list-$name-info"
+    test "$(grep -c '^Import {' "$work/list-$name-info")" -eq 0
+done
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \
     --object "code=$work/eval-expr.obj" > "$work/eval-expr.dll"
 PATH=/nonexistent "$cli" windows-x86_64 --link-objects evalExpr \

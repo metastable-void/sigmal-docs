@@ -1565,6 +1565,7 @@ static void test_nat_export(void) {
 }
 
 static void test_list_export(void) {
+    const int ir_targets[] = {SIGMAL_WASM32, SIGMAL_X86_64, SIGMAL_WINDOWS_X86_64};
     sigmal_request req = {0};
     req.source = B("&{ List; } = .std.core; &{ U8; } = .machine; "
                    "copy = \\ (xs : List U8) -> List U8 = ^ xs { "
@@ -1575,7 +1576,8 @@ static void test_list_export(void) {
     struct observed errors = {0};
     sigmal_artifact *artifact = NULL;
     sigmal_delivery delivery = {&artifact, NULL, report, &errors};
-    for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        int target = ir_targets[i];
         req.target = target;
         assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
         size_t length;
@@ -1587,8 +1589,6 @@ static void test_list_export(void) {
     req.arity = 1;
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
     req.arity = 0;
-    req.target = SIGMAL_WINDOWS_X86_64;
-    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
     req.target = SIGMAL_WASM32;
     req.operation = SIGMAL_LIST_OBJECT;
 #ifdef TEST_LLVM
@@ -1597,6 +1597,19 @@ static void test_list_export(void) {
     const uint8_t *object = sigmal_artifact_view(artifact, &length);
     assert(length >= 4 && !memcmp(object, "\0asm", 4));
     sigmal_artifact_release(artifact);
+    artifact = NULL;
+#ifdef TEST_COFF
+    req.target = SIGMAL_WINDOWS_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    object = sigmal_artifact_view(artifact, &length);
+    assert(length >= 2 && !memcmp(object, "\x64\x86", 2));
+    FILE *file = fopen("list-copy-c-api-coff.o", "wb");
+    assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+    sigmal_artifact_release(artifact);
+#else
+    req.target = SIGMAL_WINDOWS_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+#endif
 #else
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
 #endif

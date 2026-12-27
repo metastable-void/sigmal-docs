@@ -813,7 +813,18 @@ impl<'a> Export<'a> {
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn list_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        backend::object(&self.list_ir(unit, target)?, target).map_err(backend_error)
+        let object =
+            backend::object(&self.list_ir(unit, target)?, target).map_err(backend_error)?;
+        if target == Target::WindowsX86_64 {
+            // DECISION(2026-12-27): Link-check Windows list objects before returning them. Why: large emitted frames can introduce an unresolved __chkstk call.
+            let inputs = [LinkInput {
+                key: "entry",
+                bytes: Some(&object),
+            }];
+            // The object was emitted by this compiler, so it is a trusted link input.
+            unsafe { LinkOptions::default().link_objects(target, self.name, &inputs) }?;
+        }
+        Ok(object)
     }
 
     /// Fold caller-supplied child-before-parent nodes to a checked U32 result.

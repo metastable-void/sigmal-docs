@@ -91,8 +91,10 @@ enum { SIGMAL_NAT_BYTES = 11 };
    complete buffer contract. */
 enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
 /* Experimental pure List U8 -> List U8 buffered export.
-   Use WASM32 or X86_64 with arity zero, no bindings, imports or objects.
+   Use WASM32, X86_64 or WINDOWS_X86_64 with arity zero, no bindings, imports
+   or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
+   Windows OBJECT also verifies that the generated entry links without imports.
    The entry signature is:
      uint32_t entry(const uint8_t *input, size_t input_len,
                     uint8_t *output, size_t output_cap, size_t *output_len);
@@ -146,9 +148,8 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    below. The compiler validates the operation,
    target and export request before checking source. Object and link requests for a
    backend omitted at build time return SIGMAL_REQUEST_FAILED before any
-   source or object provider runs. Both targets support SIGMAL_BYTES_IR and
-   SIGMAL_LIST_IR
-   even without a backend. Duplicate or reserved unit
+   source or object provider runs. IR-only byte-fold and list requests work
+   on their supported targets even without a backend. Duplicate or reserved unit
    keys fail the request and identify the key in unit with range [0, 0).
    A missing receiver causes failure without a callback. */
 sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size_t count,

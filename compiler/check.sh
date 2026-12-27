@@ -327,6 +327,7 @@ if [ "$musl" = yes ] && [ "$core_musl" != yes ]; then
         export RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static -Lnative=$work"
         cargo build "$@" --locked --offline --workspace --features "$features"
         sh compiler/tests/cli.sh "$cli"
+        if [ "$features" = cli,llvm,llvm-uefi ]; then coff_test=yes; fi
         check_musl dynamic -static-libgcc
     )
 fi
