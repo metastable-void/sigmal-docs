@@ -1263,6 +1263,8 @@ impl Kernel {
         }
     }
 
+    // DECISION(2026-12-27): Match nonvariable keys by arena ID through ordinary binders. Why: emitters rewrite shared subterms. Rejected: structural matching (distinct nodes must remain distinct).
+    //   Callers must ensure the replacement holds in each scope; rebuild a parent to change one occurrence.
     pub fn replace(&mut self, body: Id, var: Id, arg: Id, depth: usize) -> Result<Id> {
         if self.unaffected(body, var) {
             return Ok(body);
@@ -2675,6 +2677,30 @@ mod tests {
             panic!("expected a row")
         };
         assert!(matches!(k.get(fields[0].ty), Node::Pi { result: ZERO, .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_expression_key_rewrites_a_shared_lambda_body() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let f = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let z = k.put(Node::Var)?;
+        let key = k.put(Node::App(f, y))?;
+        let distinct = k.put(Node::App(f, y))?;
+        let zero = k.put(Node::Word(U32, 0))?;
+        let inside = k.put(Node::Lam { var: z, body: key })?;
+        let record = k.put(Node::Record(alloc::vec![
+            ("outside".into(), key),
+            ("inside".into(), inside),
+            ("distinct".into(), distinct),
+        ]))?;
+        let changed = k.replace(record, key, zero, 0)?;
+        assert_eq!(k.project(changed, &"outside".into())?, zero);
+        let inside = k.project(changed, &"inside".into())?;
+        assert!(matches!(k.get(inside), Node::Lam { var, body } if *var == z && *body == zero));
+        let distinct = k.project(changed, &"distinct".into())?;
+        assert!(matches!(k.get(distinct), Node::App(g, arg) if *g == f && *arg == y));
         Ok(())
     }
 
