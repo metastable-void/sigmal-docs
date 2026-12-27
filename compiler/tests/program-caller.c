@@ -143,6 +143,26 @@ int main(void) {
     if (filterZeros(optional, 0, output, 8, &length, scratch, 512) != 0 ||
         length != 0)
         return 27;
+    const uint8_t high_bytes[] = {0, 255, 128, 0};
+    length = 99;
+    if (filterZeros(high_bytes, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 2 || output[0] != 255 || output[1] != 128)
+        return 30;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (filterZeros(optional, 4, output, 1, &length, scratch, 512) != 3 ||
+        length != 2 || output[0] != 0xa5 || output[7] != 0xa5)
+        return 31;
+    memset(output, 0xa5, sizeof output);
+    scratch[32] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    length = 99;
+    if (filterZeros(optional, 4, output, 8, &length, scratch, 32) != 2 ||
+        length != 99 || scratch[32] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+        return 32;
+    for (size_t i = 0; i < sizeof output; ++i) {
+        if (output[i] != 0xa5)
+            return 33;
+    }
     for (size_t words = 5; words < 160; ++words) {
         memset(output, 0xa5, sizeof output);
         length = 99;

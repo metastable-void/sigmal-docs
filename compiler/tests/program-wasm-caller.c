@@ -55,6 +55,26 @@ int check_programs(void) {
                     scratch, 512) != 0 || length != 2 ||
         output[0] != 3 || output[1] != 4)
         return 11;
+    static const uint8_t high_bytes[] = {0, 255, 128, 0};
+    length = 99;
+    if (filterZeros(high_bytes, sizeof high_bytes, output, sizeof output,
+                    &length, scratch, 512) != 0 || length != 2 ||
+        output[0] != 255 || output[1] != 128)
+        return 12;
+    output[0] = 0xa5;
+    output[1] = 0xa5;
+    length = 99;
+    if (filterZeros(optional, sizeof optional, output, 1, &length,
+                    scratch, 512) != 3 || length != 2 ||
+        output[0] != 0xa5 || output[1] != 0xa5)
+        return 13;
+    scratch[32] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    length = 99;
+    if (filterZeros(optional, sizeof optional, output, sizeof output,
+                    &length, scratch, 32) != 2 || length != 99 ||
+        output[0] != 0xa5 || output[1] != 0xa5 ||
+        scratch[32] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+        return 14;
     length = 99;
     output[0] = 0xa5;
     if (optionChoice(optional, sizeof optional, output, sizeof output, &length,
