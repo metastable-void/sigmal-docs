@@ -1,0 +1,18 @@
+&{ Nat; List; } = .std.core;
+&{ U8; U32; U64; eqWord64; widen; widenWord; wrapAdd; lowByte; } = .machine;
+_checked = .std.low.convert.u64.nat;
+
+fake = \ (w : U64) -> Nat = (^ eqWord64 w 0 {
+    True => &{ n = 0; };
+    False => &{ n = 7; };
+}).n;
+count = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (count k) 1;
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b tail => List.Cons U8
+        (lowByte (count (fake (widenWord (widen b))))) tail;
+}

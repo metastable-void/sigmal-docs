@@ -18,6 +18,10 @@ enum Expr {
         count: u128,
         tag: usize,
     },
+    WordNat {
+        var: Id,
+        tag: usize,
+    },
     Lam(Id, Id),
     App(Id, Id),
     Project(Id, usize),
@@ -68,9 +72,11 @@ enum ScalarInputs {
 impl Expr {
     fn children(&self) -> Vec<Id> {
         match *self {
-            Self::Var(_) | Self::Word(_) | Self::ClosedNat { .. } | Self::Scalar { .. } => {
-                Vec::new()
-            }
+            Self::Var(_)
+            | Self::Word(_)
+            | Self::ClosedNat { .. }
+            | Self::WordNat { .. }
+            | Self::Scalar { .. } => Vec::new(),
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
             Self::Project(record, _) => vec![record],
@@ -289,6 +295,24 @@ impl Program {
         Ok(*keys.entry(key).or_insert(next))
     }
 
+    // DECISION(2026-12-28): Lower the checked standard word-to-Nat conversion by equality. Why: its source algorithm materializes an unaddressable intermediate in the unary VM. Rejected: recognizing a name or a similar shape (either can denote another function).
+    fn word_nat(k: &mut Kernel, id: Id) -> Result<Option<Expr>> {
+        let Some(word) = word_nat_candidate(k, id) else {
+            return Ok(None);
+        };
+        let from_word = crate::check::word_nat_u64(k)?;
+        let Node::Lam { var, body } = *k.get(from_word) else {
+            return Ok(None);
+        };
+        if id == body {
+            let tag = k.family(NAT)?.index(&"S".into())?;
+            return Ok(Some(Expr::WordNat { var, tag }));
+        }
+        let expected = k.apply(from_word, word, 0)?;
+        Ok(k.equal(id, expected, 0)?
+            .then_some(Expr::App(from_word, word)))
+    }
+
     fn classify(
         k: &mut Kernel,
         id: Id,
@@ -414,7 +438,13 @@ impl Program {
                     nullary: None,
                 })
             }
-            Node::Projection(record, key) => Ok(Expr::Project(record, Self::key(keys, key)?)),
+            Node::Projection(record, key) => {
+                if let Some(expr) = Self::word_nat(k, id)? {
+                    Ok(expr)
+                } else {
+                    Ok(Expr::Project(record, Self::key(keys, key)?))
+                }
+            }
             Node::App(f, _) if matches!(k.get(f), Node::Cast(..)) => {
                 let Node::Cast(_, dest) = *k.get(f) else {
                     unreachable!()
@@ -860,6 +890,35 @@ mod tests {
             }
         }
         assert_eq!(values, BTreeSet::from([300, 301, 302, 303]));
+        Ok(())
+    }
+
+    #[test]
+    fn word_nat_recognition_uses_checked_conversion_equality() -> Result<()> {
+        let mut unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/list-byte-state-fold.sigmal"
+        ))?;
+        assert!(unit.kernel.word_nat_u64.is_some());
+        unit.kernel.word_nat_u64 = None;
+        let program = Program::build(&unit)?;
+        assert!(
+            program
+                .terms
+                .values()
+                .any(|expr| matches!(expr, Expr::WordNat { .. }))
+        );
+
+        let lookalike = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-word-nat-lookalike.sigmal"
+        ))?;
+        assert!(lookalike.kernel.word_nat_u64.is_some());
+        let program = Program::build(&lookalike)?;
+        assert!(
+            !program
+                .terms
+                .values()
+                .any(|expr| matches!(expr, Expr::WordNat { .. }))
+        );
         Ok(())
     }
 

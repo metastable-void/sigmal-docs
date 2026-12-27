@@ -171,7 +171,7 @@ fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
 }
 
 #[test]
-fn a_state_fold_with_large_closed_naturals_generates_ir() {
+fn a_state_fold_uses_the_checked_word_to_natural_conversion() {
     let unit = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/list-byte-state-fold.sigmal"
@@ -180,6 +180,21 @@ fn a_state_fold_with_large_closed_naturals_generates_ir() {
     for target in [Target::X86_64, Target::Wasm32] {
         let ir = unit.program_ir("stateFold", target).unwrap();
         assert!(ir.contains("define internal i64 @sigmal.program.nat("));
+        assert!(ir.contains("_count = zext i64 %word"));
+        assert!(!ir.contains("i128 9223372036854775808"));
+    }
+}
+
+#[test]
+fn a_similar_word_to_natural_function_keeps_its_own_result() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-word-nat-lookalike.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("lookalike", target).unwrap();
+        assert!(!ir.contains("_count = zext i64 %word"));
     }
 }
 

@@ -59,6 +59,12 @@ extern int natLength(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int closedNaturals(const uint8_t *input, size_t input_len, uint8_t *output,
                           size_t output_cap, size_t *output_len,
                           uint64_t *scratch, size_t scratch_words);
+extern int stateFold(const uint8_t *input, size_t input_len, uint8_t *output,
+                     size_t output_cap, size_t *output_len,
+                     uint64_t *scratch, size_t scratch_words);
+extern int lookalike(const uint8_t *input, size_t input_len, uint8_t *output,
+                     size_t output_cap, size_t *output_len,
+                     uint64_t *scratch, size_t scratch_words);
 extern int vecFirst(const uint8_t *input, size_t input_len, uint8_t *output,
                     size_t output_cap, size_t *output_len, uint64_t *scratch,
                     size_t scratch_words);
@@ -261,7 +267,7 @@ int check_programs(void) {
             return 29;
         }
     }
-    static uint64_t share_scratch[4096];
+    static uint64_t share_scratch[16384];
     static const uint8_t share_short[] = {1, 2, 3, 4};
     length = 99;
     if (shareScalar(share_short, sizeof share_short, output, sizeof output,
@@ -367,6 +373,33 @@ int check_programs(void) {
                        share_scratch, 8) != 2 || length != 99 ||
         output[0] != 0xa5)
         return 90;
+    static const uint8_t state_input[] = {3, 0, 2};
+    length = 99;
+    if (stateFold(state_input, 0, output, sizeof output, &length,
+                  share_scratch, 4096) != 0 || length != 1 || output[0] != 1)
+        return 91;
+    length = 99;
+    if (stateFold(state_input, 3, output, sizeof output, &length,
+                  share_scratch, 4096) != 0 || length != 4 ||
+        output[0] != 1 || output[1] != 3 || output[2] != 0 || output[3] != 2)
+        return 92;
+    output[0] = 0xa5;
+    length = 99;
+    const uint8_t high_byte = 255;
+    share_scratch[300] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    if (stateFold(&high_byte, 1, output, sizeof output, &length,
+                  share_scratch, 300) != 2 || length != 99 || output[0] != 0xa5 ||
+        share_scratch[300] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+        return 93;
+    length = 99;
+    if (lookalike(state_input, 1, output, sizeof output, &length,
+                  share_scratch, 4096) != 0 || length != 1 || output[0] != 7)
+        return 94;
+    length = 99;
+    if (stateFold(&high_byte, 1, output, sizeof output, &length,
+                  share_scratch, 16384) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 255)
+        return 95;
     length = 99;
     if (vecFirst(choices, sizeof choices, output, sizeof output, &length,
                  share_scratch, 4096) != 0 || length != 1 || output[0] != 0)

@@ -95,7 +95,7 @@ decode_done:
     if program
         .terms
         .values()
-        .any(|expr| matches!(expr, Expr::ClosedNat { .. }))
+        .any(|expr| matches!(expr, Expr::ClosedNat { .. } | Expr::WordNat { .. }))
     {
         emit_nat_helper(&mut ir);
     }
@@ -119,6 +119,9 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
         }
         Expr::ClosedNat { count, tag } => {
             writeln!(ir, "  %nat{id} = call i64 @sigmal.program.nat(ptr %scratch, i128 {}, i64 {tag})\n  %nat{id}_ok = icmp ne i64 %nat{id}, 0\n  br i1 %nat{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %nat{id}, ptr %value_slot, align 1\n  br label %resume", count as i128).unwrap();
+        }
+        Expr::WordNat { var, tag } => {
+            writeln!(ir, "  %word{id}_env = load i64, ptr %env_slot, align 1\n  %word{id} = call i64 @sigmal.program.lookup(ptr %scratch, i64 %word{id}_env, i64 {var})\n  %word{id}_zero = icmp eq i64 %word{id}, 0\n  br i1 %word{id}_zero, label %term{id}_zero, label %term{id}_nonzero\nterm{id}_zero:\n  store i64 0, ptr %value_slot, align 1\n  br label %resume\nterm{id}_nonzero:\n  %word{id}_count = zext i64 %word{id} to i128\n  %word{id}_nat = call i64 @sigmal.program.nat(ptr %scratch, i128 %word{id}_count, i64 {tag})\n  %word{id}_ok = icmp ne i64 %word{id}_nat, 0\n  br i1 %word{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %word{id}_nat, ptr %value_slot, align 1\n  br label %resume").unwrap();
         }
         Expr::Scalar {
             term,

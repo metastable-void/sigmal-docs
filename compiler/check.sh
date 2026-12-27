@@ -554,6 +554,10 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-nat-length.sigmal > "$work/nat-length-program-wasm.o"
 "$cli" wasm32-object closedNaturals program \
     < book/src/examples/program-nat-closed.sigmal > "$work/nat-closed-program-wasm.o"
+"$cli" wasm32-object stateFold program \
+    < book/src/examples/list-byte-state-fold.sigmal > "$work/state-fold-program-wasm.o"
+"$cli" wasm32-object lookalike program \
+    < book/src/examples/program-word-nat-lookalike.sigmal > "$work/word-nat-lookalike-wasm.o"
 "$cli" wasm32-object vecFirst program \
     < book/src/examples/program-vec-first.sigmal > "$work/vec-first-program-wasm.o"
 "$cli" wasm32-object vecRoundTrip program \
@@ -605,6 +609,8 @@ wasm-validate "$work/tidy-program.wasm"
     --object "olderShare=$work/share-older-env-program-wasm.o" \
     --object "natLength=$work/nat-length-program-wasm.o" \
     --object "closedNaturals=$work/nat-closed-program-wasm.o" \
+    --object "stateFold=$work/state-fold-program-wasm.o" \
+    --object "lookalike=$work/word-nat-lookalike-wasm.o" \
     --object "vecFirst=$work/vec-first-program-wasm.o" \
     --object "vecRoundTrip=$work/vec-roundtrip-program-wasm.o" \
     --object "vecNonempty=$work/vec-nonempty-program-wasm.o" > "$work/program-caller.wasm"
@@ -701,6 +707,10 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-nat-length.sigmal > "$work/nat-length-program.o"
         "$cli" x86_64-object closedNaturals program \
             < book/src/examples/program-nat-closed.sigmal > "$work/nat-closed-program.o"
+        "$cli" x86_64-object stateFold program \
+            < book/src/examples/list-byte-state-fold.sigmal > "$work/state-fold-program.o"
+        "$cli" x86_64-object lookalike program \
+            < book/src/examples/program-word-nat-lookalike.sigmal > "$work/word-nat-lookalike.o"
         "$cli" x86_64-object vecFirst program \
             < book/src/examples/program-vec-first.sigmal > "$work/vec-first-program.o"
         "$cli" x86_64-object vecRoundTrip program \
@@ -731,6 +741,8 @@ case $(uname -s):$(uname -m) in
             "$work/share-branch-program.o" "$work/share-scalar-branch-program.o" \
             "$work/share-older-env-program.o" "$work/nat-length-program.o" \
             "$work/nat-closed-program.o" \
+            "$work/state-fold-program.o" \
+            "$work/word-nat-lookalike.o" \
             "$work/vec-first-program.o" "$work/vec-roundtrip-program.o" \
             "$work/vec-nonempty-program.o" \
             -o "$work/reverse-program"
