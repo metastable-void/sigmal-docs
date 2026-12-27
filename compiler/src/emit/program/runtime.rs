@@ -89,7 +89,7 @@ decode_done:
     }
     emit_resume(&mut ir, &program);
     emit_cases(&mut ir, &program);
-    emit_output(&mut ir, size);
+    emit_output(&mut ir, size, program.result_tags);
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     emit_helpers(&mut ir, &program.memo);
     ir.push_str("declare void @llvm.trap()\nattributes #0 = { \"no-builtins\" }\n");
@@ -496,15 +496,22 @@ fn emit_case_arm(
     writeln!(ir, "  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch", arm.body).unwrap();
 }
 
-fn emit_output(ir: &mut String, size: &str) {
+fn emit_output(ir: &mut String, size: &str, result_tags: Option<(usize, usize)>) {
+    if let Some((ok, err)) = result_tags {
+        ir.push_str("output_count_start:\n  %result_ref = load i64, ptr %value_slot, align 1\n  %result_cell = icmp sgt i64 %result_ref, 0\n  br i1 %result_cell, label %result_read, label %invalid\nresult_read:\n  %result_base = sub i64 %result_ref, 1\n  %result_tag_ptr = getelementptr i64, ptr %scratch, i64 %result_base\n  %result_tag = load i64, ptr %result_tag_ptr, align 1\n");
+        writeln!(ir, "  %result_ok = icmp eq i64 %result_tag, {ok}\n  %result_err = icmp eq i64 %result_tag, {err}").unwrap();
+        ir.push_str("  %result_valid = or i1 %result_ok, %result_err\n  br i1 %result_valid, label %result_ready, label %invalid\nresult_ready:\n  %output_status = select i1 %result_err, i32 4, i32 0\n  %result_payload_index = add i64 %result_base, 1\n  %result_payload_ptr = getelementptr i64, ptr %scratch, i64 %result_payload_index\n  %output_result = load i64, ptr %result_payload_ptr, align 1\n  br label %output_count\n");
+    } else {
+        ir.push_str("output_count_start:\n  %output_result = load i64, ptr %value_slot, align 1\n  br label %output_count\n");
+    }
+    let predecessor = if result_tags.is_some() {
+        "result_ready"
+    } else {
+        "output_count_start"
+    };
+    writeln!(ir, "output_count:\n  %count_ref = phi i64 [ %output_result, %{predecessor} ], [ %count_tail, %output_count_more ]\n  %count_i = phi i64 [ 0, %{predecessor} ], [ %count_next, %output_count_more ]").unwrap();
     ir.push_str(
-        r"output_count_start:
-  %output_result = load i64, ptr %value_slot, align 1
-  br label %output_count
-output_count:
-  %count_ref = phi i64 [ %output_result, %output_count_start ], [ %count_tail, %output_count_more ]
-  %count_i = phi i64 [ 0, %output_count_start ], [ %count_next, %output_count_more ]
-  %count_done = icmp eq i64 %count_ref, 0
+        r"  %count_done = icmp eq i64 %count_ref, 0
   br i1 %count_done, label %output_check, label %output_count_more
 output_count_more:
   %count_base = sub i64 %count_ref, 1
@@ -546,12 +553,19 @@ output_write_more:
   br label %output_write
 ",
     );
-    if size == "i32" {
-        ir.push_str("output_success:\n  %written_len = trunc i64 %count_i to i32\n  store i32 %written_len, ptr %output_len, align 1\n  ret i32 0\n");
+    let status = if result_tags.is_some() {
+        "%output_status"
     } else {
-        ir.push_str(
-            "output_success:\n  store i64 %count_i, ptr %output_len, align 1\n  ret i32 0\n",
-        );
+        "0"
+    };
+    if size == "i32" {
+        writeln!(ir, "output_success:\n  %written_len = trunc i64 %count_i to i32\n  store i32 %written_len, ptr %output_len, align 1\n  ret i32 {status}").unwrap();
+    } else {
+        writeln!(
+            ir,
+            "output_success:\n  store i64 %count_i, ptr %output_len, align 1\n  ret i32 {status}"
+        )
+        .unwrap();
     }
 }
 

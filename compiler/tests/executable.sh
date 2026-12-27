@@ -101,6 +101,48 @@ status=0
 printf x | timeout 10 sh -c 'exec "$1" >&-' test "$work/program-process" || status=$?
 test "$status" -eq 1
 echo 'A checked pure list program read and wrote bounded byte streams without libc.'
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/program-result.sigmal" > "$work/result-process"
+chmod +x "$work/result-process"
+printf ab | timeout 10 "$work/result-process" \
+    > "$work/program-out" 2> "$work/program-err"
+printf ab | cmp - "$work/program-out"
+test ! -s "$work/program-err"
+status=0
+printf 'a\000b' | timeout 10 "$work/result-process" \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 4
+test ! -s "$work/program-out"
+printf '?' | cmp - "$work/program-err"
+status=0
+printf 'a\000b' | timeout 10 sh -c 'exec "$1" 2>&-' test "$work/result-process" \
+    > "$work/program-out" || status=$?
+test "$status" -eq 1
+test ! -s "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/program-result-error.sigmal" > "$work/error-process"
+chmod +x "$work/error-process"
+status=0
+timeout 10 "$work/error-process" < /dev/null \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 4
+test ! -s "$work/program-out"
+test ! -s "$work/program-err"
+awk 'BEGIN { for (i = 0; i < 32768; i++) printf "x" }' > "$work/result-limit"
+awk 'BEGIN { for (i = 0; i < 65536; i++) printf "x" }' > "$work/result-expected"
+status=0
+timeout 60 "$work/error-process" < "$work/result-limit" \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 4
+test ! -s "$work/program-out"
+cmp "$work/result-expected" "$work/program-err"
+printf x >> "$work/result-limit"
+status=0
+timeout 60 "$work/error-process" < "$work/result-limit" \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 3
+test ! -s "$work/program-out"
+test ! -s "$work/program-err"
 size=$(wc -c < "$work/program-process")
 test "$size" -lt 1048576
 "$cli" x86_64-exe run program --max-link-bytes "$size" --startup linux \

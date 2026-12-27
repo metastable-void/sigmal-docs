@@ -827,7 +827,7 @@ impl<'a> Export<'a> {
         emit::list_ir(unit, self.name, self.arity, target)
     }
 
-    /// A checked List U8 function uses caller-owned buffers and scratch.
+    /// A checked List U8 function returns a list or a standard Result of two lists.
     pub fn program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_program()?;
         emit::program_ir(unit, self.name, target)

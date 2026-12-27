@@ -68,6 +68,12 @@ extern int vecNonempty(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int functionChild(const uint8_t *input, size_t input_len,
                          uint8_t *output, size_t output_cap, size_t *output_len,
                          uint64_t *scratch, size_t scratch_words);
+extern int checkedFilter(const uint8_t *input, size_t input_len,
+                         uint8_t *output, size_t output_cap, size_t *output_len,
+                         uint64_t *scratch, size_t scratch_words);
+extern int errorTwice(const uint8_t *input, size_t input_len,
+                      uint8_t *output, size_t output_cap, size_t *output_len,
+                      uint64_t *scratch, size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -397,5 +403,70 @@ int check_programs(void) {
             }
         }
     }
+    static const uint8_t result_ok[] = {'a', 'b'};
+    length = 99;
+    if (checkedFilter(result_ok, sizeof result_ok, output, sizeof output,
+                      &length, share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 'a' || output[1] != 'b')
+        return 57;
+    static const uint8_t result_err[] = {'a', 0, 'b'};
+    length = 99;
+    if (checkedFilter(result_err, sizeof result_err, output, sizeof output,
+                      &length, share_scratch, 4096) != 4 || length != 1 ||
+        output[0] != '?')
+        return 58;
+    output[0] = 0xa5;
+    length = 99;
+    if (checkedFilter(result_err, sizeof result_err, output, 0,
+                      &length, share_scratch, 4096) != 3 || length != 1 ||
+        output[0] != 0xa5)
+        return 59;
+    for (size_t which = 0; which < 2; ++which) {
+        const uint8_t *source = which == 0 ? result_ok : result_err;
+        size_t source_len = which == 0 ? sizeof result_ok : sizeof result_err;
+        int expected_status = which == 0 ? 0 : 4;
+        size_t expected_len = which == 0 ? 2 : 1;
+        int saw_exhausted = 0;
+        int saw_complete = 0;
+        for (size_t words = 5; words < 512; ++words) {
+            for (size_t i = 0; i < sizeof output; ++i)
+                output[i] = 0xa5;
+            share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+            length = 99;
+            int status = checkedFilter(source, source_len, output,
+                                       sizeof output, &length, share_scratch, words);
+            if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+                return 60;
+            if (status == 2) {
+                saw_exhausted = 1;
+                if (length != 99)
+                    return 60;
+                for (size_t i = 0; i < sizeof output; ++i) {
+                    if (output[i] != 0xa5)
+                        return 60;
+                }
+            } else {
+                saw_complete = 1;
+                if (status != expected_status || length != expected_len ||
+                    output[0] != (which == 0 ? 'a' : '?') ||
+                    (which == 0 && output[1] != 'b'))
+                    return 60;
+            }
+        }
+        if (!saw_exhausted || !saw_complete)
+            return 60;
+    }
+    output[0] = 0xa5;
+    length = 99;
+    if (errorTwice(NULL, 0, NULL, 0, &length,
+                   share_scratch, 4096) != 4 || length != 0 || output[0] != 0xa5)
+        return 61;
+    uint8_t overlap_error[] = {5, 6, 0xa5, 0xa5};
+    length = 99;
+    if (errorTwice(overlap_error, 2, overlap_error, 4, &length,
+                   share_scratch, 4096) != 4 || length != 4 ||
+        overlap_error[0] != 5 || overlap_error[1] != 5 ||
+        overlap_error[2] != 6 || overlap_error[3] != 6)
+        return 62;
     return 0;
 }

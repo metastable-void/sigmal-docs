@@ -215,7 +215,7 @@ impl LinkOptions<'_> {
         }
     }
 
-    /// Link a checked pure byte-list program with the built-in Linux stdin/stdout adapter.
+    /// Link a checked pure byte-list program with the built-in Linux stream adapter.
     /// The adapter bounds input and output to 64 KiB and uses 64 MiB of scratch.
     pub fn link_pure_program(
         self,

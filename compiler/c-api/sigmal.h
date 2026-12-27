@@ -115,11 +115,10 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    A source whose body neither reduces to its checked input view nor matches
    the checked forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
-/* Structural pure List U8 -> List U8 program export. The source may use
-   checked lambdas, applications, byte values, List constructors, and direct
-   List matches. Other runtime terms, ownership contracts, and package evidence
-   return REQUEST_FAILED. Use arity zero,
-   WASM32, X86_64 or WINDOWS_X86_64, and no bindings, imports or objects.
+/* Checked pure List U8 program export. The result is List U8 or the standard
+   Result (List U8) (List U8). Unsupported runtime terms, ownership contracts,
+   and package evidence return REQUEST_FAILED. Use arity zero, WASM32, X86_64
+   or WINDOWS_X86_64, and no bindings, imports or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    The generated entry takes:
      uint32_t entry(const uint8_t *input, size_t input_len,
@@ -128,10 +127,11 @@ enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
    All nonempty ranges must be valid. Scratch is writable and disjoint from
    input, output, and output_len. Input and output may overlap. output_len is
    writable and disjoint from input and output. The entry retains no pointers.
-   Status 0 writes output and its length. Status 2 means scratch exhausted;
-   output and *output_len stay unchanged. Status 3 writes only the required
-   length to *output_len. Grow the corresponding buffer and retry. In linked
-   Wasm, writable ranges must avoid linked data and the compiler's stack. */
+   Status 0 writes a List or Ok payload and its length. Status 4 writes an Err
+   payload and its length. Status 2 means scratch exhausted; output and
+   *output_len stay unchanged. Status 3 writes only the required length to
+   *output_len, for either payload. Grow the corresponding buffer and retry.
+   In linked Wasm, writable ranges must avoid linked data and the stack. */
 enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,

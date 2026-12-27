@@ -43,9 +43,13 @@ _start:
     movq $SCRATCH_WORDS, (%rsp)
     call run
     addq $16, %rsp
+    movl %eax, %r14d
     movl %eax, %edi
+    cmpl $4, %eax
+    je .Ldeliver
     testl %eax, %eax
     jne .Lexit
+.Ldeliver:
     movq output_len(%rip), %r12
     cmpq $65536, %r12
     ja .Lfail
@@ -55,6 +59,10 @@ _start:
     je .Lok
     movl $1, %eax
     movl $1, %edi
+    cmpl $4, %r14d
+    jne .Lwrite_ready
+    movl $2, %edi
+.Lwrite_ready:
     leaq output(%rip), %rsi
     addq %r13, %rsi
     movq %r12, %rdx
@@ -67,7 +75,7 @@ _start:
     addq %rax, %r13
     jmp .Lwrite
 .Lok:
-    xorl %edi, %edi
+    movl %r14d, %edi
     jmp .Lexit
 .Lfail:
     movl $1, %edi

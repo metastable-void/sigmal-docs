@@ -1,0 +1,16 @@
+&{ List; Result; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+L = List U8;
+check = \ (xs : L) -> Result L L = ^ xs {
+    Nil => Result.Ok L L (List.Nil U8);
+    Cons byte tail => ^ eqWord (widen byte) 0 {
+        True => Result.Err L L (List.Cons U8 63 (List.Nil U8));
+        False => ^ check tail {
+            Ok rest => Result.Ok L L (List.Cons U8 byte rest);
+            Err why => Result.Err L L why;
+        };
+    };
+};
+
+check

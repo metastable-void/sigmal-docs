@@ -92,6 +92,7 @@ struct Program {
     root: Id,
     input: Id,
     list_cons: usize,
+    result_tags: Option<(usize, usize)>,
     kernel: Kernel,
 }
 
@@ -133,11 +134,25 @@ impl Program {
         }
         let input = k.put(Node::Var)?;
         let output = k.replace(result, var, input, 0)?;
-        if !k.equal(output, list_u8, 0)? {
-            return Err(Diagnostic::unsupported(
-                "a pure byte-list program needs List U8 output",
-            ));
-        }
+        let result_tags = if k.equal(output, list_u8, 0)? {
+            None
+        } else {
+            let result = k
+                .indices
+                .as_ref()
+                .ok_or_else(|| Diagnostic::unsupported("a pure program needs standard Result"))?
+                .result
+                .value;
+            let result_list = k.specialize(result, &[list_u8, list_u8], 0)?;
+            if !k.equal(output, result_list, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "a pure byte-list program needs List U8 or Result (List U8) (List U8) output",
+                ));
+            }
+            let (head, _) = k.spine(result_list)?;
+            let family = k.family(head)?;
+            Some((family.index(&"Ok".into())?, family.index(&"Err".into())?))
+        };
         let root = k.apply(unit.result.value, input, 0)?;
         let mut terms = BTreeMap::new();
         let mut keys = BTreeMap::new();
@@ -187,6 +202,7 @@ impl Program {
             root,
             input,
             list_cons: cons,
+            result_tags,
             kernel: k,
         })
     }

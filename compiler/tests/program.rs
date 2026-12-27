@@ -25,6 +25,55 @@ fn checked_reverse_uses_structural_program_lowering() {
     );
 }
 
+#[test]
+fn standard_result_lists_have_a_distinct_runtime_status() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-result.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = unit.program_ir("checkedFilter", target).unwrap();
+        assert!(ir.contains("%output_status = select i1 %result_err, i32 4, i32 0"));
+        assert!(ir.contains("ret i32 %output_status"));
+    }
+    let always_error = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-result-error.sigmal"
+        ))
+        .unwrap();
+    always_error
+        .program_ir("errorTwice", Target::Wasm32)
+        .unwrap();
+    for source in [
+        br#"&{ List; Result; } = .std.core;
+&{ U8; U32; } = .machine;
+L = List U8;
+\ (xs : L) -> Result L U32 = Result.Ok L U32 xs"#
+            .as_slice(),
+        br#"&{ List; Result; } = .std.core;
+&{ U8; U32; } = .machine;
+L = List U8;
+\ (_ : L) -> Result U32 L = Result.Err U32 L (List.Nil U8)"#
+            .as_slice(),
+        br#"&{ List; } = .std.core;
+&{ U8; } = .machine;
+L = List U8;
+Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } =
+    #@{} { Err(error : E); Ok(value : A); };
+\ (xs : L) -> Result L L = Result.Ok L L xs"#
+            .as_slice(),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        assert_eq!(
+            unit.program_ir("wrongResult", Target::X86_64)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+}
+
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 #[test]
 fn checked_reverse_emits_objects() {
