@@ -11,6 +11,9 @@ extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output
 extern int optionChoice(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
+extern int filterZeros(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -47,6 +50,11 @@ int check_programs(void) {
                      &length, scratch, 512) != 0 || length != 3 ||
         output[0] != 5 || output[1] != 3 || output[2] != 0)
         return 10;
+    length = 99;
+    if (filterZeros(optional, sizeof optional, output, sizeof output, &length,
+                    scratch, 512) != 0 || length != 2 ||
+        output[0] != 3 || output[1] != 4)
+        return 11;
     length = 99;
     output[0] = 0xa5;
     if (optionChoice(optional, sizeof optional, output, sizeof output, &length,

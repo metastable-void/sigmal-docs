@@ -144,6 +144,18 @@ fn a_pure_program_can_construct_and_match_an_internal_option() {
 }
 
 #[test]
+fn a_recursive_program_can_filter_through_an_internal_option() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-option-filter.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("filterZeros", target).is_ok());
+    }
+}
+
+#[test]
 fn an_internal_variant_can_have_multiple_nullaries_and_three_fields() {
     let unit = Compiler::new()
         .check(include_bytes!(

@@ -24,6 +24,9 @@ extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output
 extern int optionChoice(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
+extern int filterZeros(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -132,6 +135,14 @@ int main(void) {
     if (optionChoice(some_input, 3, output, 8, &length, scratch, 512) != 0 ||
         length != 3 || memcmp(output, some_input, 3) != 0)
         return 25;
+    length = 99;
+    if (filterZeros(optional, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 2 || output[0] != 3 || output[1] != 4)
+        return 26;
+    length = 99;
+    if (filterZeros(optional, 0, output, 8, &length, scratch, 512) != 0 ||
+        length != 0)
+        return 27;
     for (size_t words = 5; words < 160; ++words) {
         memset(output, 0xa5, sizeof output);
         length = 99;
@@ -143,6 +154,19 @@ int main(void) {
         } else if (status != 0 || length != 3 ||
                    memcmp(output, kept, 3) != 0) {
             return 20;
+        }
+    }
+    for (size_t words = 5; words < 160; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        int status = filterZeros(optional, 4, output, 8, &length,
+                                 scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 28;
+        } else if (status != 0 || length != 2 ||
+                   output[0] != 3 || output[1] != 4) {
+            return 29;
         }
     }
     const uint8_t field_input[] = {3, 0};
