@@ -74,6 +74,9 @@ extern int recordFunctionChild(const uint8_t *input, size_t input_len,
 extern int freeReverse(const uint8_t *input, size_t input_len,
                        uint8_t *output, size_t output_cap, size_t *output_len,
                        uint64_t *scratch, size_t scratch_words);
+extern int freeBound(const uint8_t *input, size_t input_len,
+                     uint8_t *output, size_t output_cap, size_t *output_len,
+                     uint64_t *scratch, size_t scratch_words);
 extern int checkedFilter(const uint8_t *input, size_t input_len,
                          uint8_t *output, size_t output_cap, size_t *output_len,
                          uint64_t *scratch, size_t scratch_words);
@@ -484,6 +487,61 @@ int check_programs(void) {
     }
     if (!free_exhausted)
         return 150;
+    static const uint8_t bound_expected[] = {9, 9, 10, 7, 6};
+    length = 99;
+    if (freeBound(nested, sizeof nested, output, sizeof output,
+                  &length, share_scratch, 4096) != 0 || length != sizeof bound_expected)
+        return 151;
+    for (size_t i = 0; i < length; ++i) {
+        if (output[i] != bound_expected[i])
+            return 151;
+    }
+    length = 99;
+    if (freeBound(nested, 0, output, sizeof output, &length,
+                  share_scratch, 4096) != 0 || length != 0)
+        return 152;
+    length = 99;
+    if (freeBound(nested, 1, output, sizeof output, &length,
+                  share_scratch, 4096) != 0 || length != 1 || output[0] != 10)
+        return 154;
+    static const uint8_t bound_distinct[] = {200, 255, 20};
+    static const uint8_t bound_distinct_expected[] = {200, 200, 201, 21, 0};
+    length = 99;
+    if (freeBound(bound_distinct, sizeof bound_distinct, output, sizeof output,
+                  &length, share_scratch, 4096) != 0 ||
+        length != sizeof bound_distinct_expected)
+        return 155;
+    for (size_t i = 0; i < length; ++i) {
+        if (output[i] != bound_distinct_expected[i])
+            return 155;
+    }
+    int bound_exhausted = 0;
+    int bound_completed = 0;
+    for (size_t words = 64; words <= 2048; words *= 2) {
+        for (size_t i = 0; i < sizeof output; ++i)
+            output[i] = 0xa5;
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = freeBound(nested, sizeof nested, output, sizeof output,
+                               &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 153;
+        if (status == 2) {
+            bound_exhausted = 1;
+            if (length != 99 || output[0] != 0xa5)
+                return 156;
+        } else if (status == 0 && length == sizeof bound_expected) {
+            bound_completed = 1;
+            for (size_t i = 0; i < length; ++i) {
+                if (output[i] != bound_expected[i])
+                    return 157;
+            }
+        } else {
+            return 157;
+        }
+    }
+    if (!bound_exhausted || !bound_completed)
+        return 158;
     static const uint8_t result_ok[] = {'a', 'b'};
     length = 99;
     if (checkedFilter(result_ok, sizeof result_ok, output, sizeof output,

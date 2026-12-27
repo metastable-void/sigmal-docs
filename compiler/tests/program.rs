@@ -502,6 +502,39 @@ fn an_imported_free_example_runs_as_a_pure_program() {
 }
 
 #[test]
+fn an_imported_free_bind_runs_as_a_pure_program() {
+    let source = include_bytes!("../../book/src/examples/program-free-bind.sigmal");
+    let unit = Compiler::new()
+        .check_with(source, None, |query, offer| {
+            offer(match query {
+                Lookup::Text("free") => b"free".as_slice(),
+                Lookup::Read("free") => include_bytes!("../../book/src/examples/free.sigmal"),
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("freeBound", target).unwrap();
+    }
+    let invalid = core::str::from_utf8(source).unwrap().replace(
+        "build tail (List.Cons U8 reply acc)",
+        "build xs (List.Cons U8 reply acc)",
+    );
+    let error = Compiler::new()
+        .check_with(invalid.as_bytes(), None, |query, offer| {
+            offer(match query {
+                Lookup::Text("free") => b"free".as_slice(),
+                Lookup::Read("free") => include_bytes!("../../book/src/examples/free.sigmal"),
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+}
+
+#[test]
 fn a_direct_record_child_stays_outside_program_lowering() {
     let source = br"&{ List; } = .std.core;
         &{ U8; } = .machine;

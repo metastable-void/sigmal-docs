@@ -1,0 +1,29 @@
+&{ Free; bind; } = .free;
+&{ List; } = .std.core;
+&{ U8; wrapAdd8; } = .machine;
+
+Op = \ (X : $ { 0 }) -> $ { 0 } = &{ first : X; second : X; };
+build = \ (xs : List U8) (acc : List U8) -> Free Op (List U8) = ^ xs {
+    Nil => Free.Pure Op (List U8) acc;
+    Cons byte tail => Free.Step Op (List U8) (&{
+        X = U8;
+        op = &{ first = byte; second = wrapAdd8 byte 1; };
+        k = \ (reply : U8) -> Free Op (List U8) =
+            build tail (List.Cons U8 reply acc);
+    });
+};
+
+trace = \ (mark : U8) (p : Free Op (List U8)) -> List U8 = ^ p {
+    Pure ys => ys;
+    Step f => List.Cons U8 mark (trace mark (f.k f.op.second));
+};
+
+finish = \ (first : U8) (ys : List U8) -> Free Op (List U8) =
+    Free.Pure Op (List U8) (List.Cons U8 (wrapAdd8 first 1) ys);
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons first tail => trace first
+        (bind Op (List U8) (List U8)
+            (build tail (List.Nil U8)) (finish first));
+}
