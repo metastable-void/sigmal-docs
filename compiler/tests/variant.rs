@@ -559,6 +559,24 @@ fn a_result_match_can_inspect_three_selected_recursive_answers() {
 }
 
 #[test]
+fn a_nested_selection_can_return_the_selected_answer() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-nested-selected-return.sigmal"
+        ))
+        .unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, FLAG, V::Child, V::Child, V::Child][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        Export::new("nestedSelectedReturn", 0)
+            .variant_result_ir(&checked, cases, target)
+            .unwrap();
+    }
+}
+
+#[test]
 fn a_nested_result_match_cannot_inspect_a_raw_child() {
     let source = include_str!("../../book/src/examples/variant-nested-selected-result.sigmal")
         .replace("False => rewrite c;", "False => c;");

@@ -514,10 +514,14 @@ check_variant_nested_selection() (
             variant-result/Leaf:U32,Pick:Bool+Bool+Self+Self+Self \
             < book/src/examples/variant-nested-selected-result.sigmal \
             > "$work/$target-nested-result.o"
+        "$cli" "$target-object" nestedSelectedReturn \
+            variant-result/Leaf:U32,Pick:Bool+Bool+Self+Self+Self \
+            < book/src/examples/variant-nested-selected-return.sigmal \
+            > "$work/$target-nested-return.o"
     done
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror \
         compiler/tests/nested-answer-caller.c "$work/x86_64-nested-answer.o" \
-        "$work/x86_64-nested-result.o" \
+        "$work/x86_64-nested-result.o" "$work/x86_64-nested-return.o" \
         -o "$work/nested-answer"
     "$work/nested-answer"
     tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
@@ -527,7 +531,7 @@ check_variant_nested_selection() (
     wasm_ld="${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld"
     "$wasm_ld" --no-entry --export=check_nested_answer \
         "$work/nested-answer-caller.o" "$work/wasm32-nested-answer.o" \
-        "$work/wasm32-nested-result.o" \
+        "$work/wasm32-nested-result.o" "$work/wasm32-nested-return.o" \
         -o "$work/nested-answer.wasm"
     test "$(wasm-interp "$work/nested-answer.wasm" -r check_nested_answer)" = \
         'check_nested_answer() => i32:0'

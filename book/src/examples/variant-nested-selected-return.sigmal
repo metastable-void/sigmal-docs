@@ -1,0 +1,26 @@
+&{ Bool; } = .std.core;
+&{ U32; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Pick(flag : Bool)(next : Bool)(a : Tree)(b : Tree)(c : Tree);
+};
+
+rewrite = \ (tree : Tree) -> Tree = ^ tree {
+    Leaf value => Tree.Leaf value;
+    Pick flag next a b c => {
+        selected = ^ flag {
+            True => rewrite a;
+            False => ^ next {
+                True => rewrite b;
+                False => rewrite c;
+            };
+        };
+        ^ selected {
+            Leaf value => selected;
+            Pick ignored more left middle right => Tree.Leaf 0;
+        }
+    };
+};
+
+rewrite
