@@ -487,6 +487,34 @@ check_variant_win64_abi
 check_runtime_nat_win64_abi
 check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
+"$cli" wasm32-object reverseBytes program \
+    < book/src/examples/program-reverse.sigmal > "$work/reverse-program-wasm.o"
+"$cli" wasm32 --link-objects reverseBytes \
+    --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
+wasm-validate "$work/reverse-program.wasm"
+"$cli" wasm32-object program 1 < book/src/examples/add-two.sigmal > "$work/program-name.o"
+"$cli" wasm32 --link-objects program \
+    --object "entry=$work/program-name.o" > "$work/program-name.wasm"
+test "$(wasm-interp "$work/program-name.wasm" -r program -a i32:3)" = \
+    'program(i32:3) => i32:5'
+test "$(wasm-interp "$work/reverse-program.wasm" -r reverseBytes \
+    -a i32:0 -a i32:0 -a i32:0 -a i32:0 -a i32:512 -a i32:1024 -a i32:512)" = \
+    'reverseBytes(i32:0, i32:0, i32:0, i32:0, i32:512, i32:1024, i32:512) => i32:0'
+case $(uname -s):$(uname -m) in
+    Linux:x86_64)
+        "$cli" x86_64-object reverseBytes program \
+            < book/src/examples/program-reverse.sigmal > "$work/reverse-program.o"
+        "$cli" x86_64-object firstByte program \
+            < book/src/examples/program-first-byte.sigmal > "$work/first-byte-program.o"
+        "$cli" x86_64-object copyBytes program \
+            < book/src/examples/program-copy.sigmal > "$work/copy-program.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
+            "$work/reverse-program.o" "$work/first-byte-program.o" \
+            "$work/copy-program.o" \
+            -o "$work/reverse-program"
+        "$work/reverse-program"
+        ;;
+esac
 . ./compiler/tests/division.sh
 division_objects
 check_division

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+extern int reverseBytes(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
+extern int firstByte(const uint8_t *input, size_t input_len, uint8_t *output,
+                     size_t output_cap, size_t *output_len, uint64_t *scratch,
+                     size_t scratch_words);
+extern int copyBytes(const uint8_t *input, size_t input_len, uint8_t *output,
+                     size_t output_cap, size_t *output_len, uint64_t *scratch,
+                     size_t scratch_words);
+
+int main(void) {
+    const uint8_t input[] = {1, 2, 3, 4};
+    uint8_t output[8] = {0xa5};
+    uint64_t scratch[512];
+    size_t length = 99;
+    if (reverseBytes(input, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 4 || output[0] != 4 || output[1] != 3 ||
+        output[2] != 2 || output[3] != 1)
+        return 1;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (reverseBytes(input, 4, output, 2, &length, scratch, 512) != 3 ||
+        length != 4 || output[0] != 0xa5)
+        return 2;
+    length = 99;
+    if (reverseBytes(input, 4, output, 8, &length, scratch, 8) != 2 ||
+        length != 99 || output[0] != 0xa5)
+        return 3;
+    length = 99;
+    if (reverseBytes(input, 0, output, 8, &length, scratch, 512) != 0 ||
+        length != 0)
+        return 4;
+    for (size_t words = 5; words < 128; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        int status = reverseBytes(input, 4, output, 8, &length, scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 5;
+        } else if (status != 0 || length != 4 || output[0] != 4 ||
+                   output[1] != 3 || output[2] != 2 || output[3] != 1) {
+            return 6;
+        }
+    }
+    uint8_t in_place[] = {1, 2, 3, 4};
+    length = 99;
+    if (reverseBytes(in_place, 4, in_place, 4, &length, scratch, 512) != 0 ||
+        length != 4 || in_place[0] != 4 || in_place[1] != 3 ||
+        in_place[2] != 2 || in_place[3] != 1)
+        return 7;
+    length = 99;
+    if (firstByte(input, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 1 || output[0] != 1)
+        return 8;
+    length = 99;
+    if (firstByte(input, 0, output, 8, &length, scratch, 512) != 0 ||
+        length != 0)
+        return 9;
+    length = 99;
+    if (copyBytes(input, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 4 || memcmp(input, output, 4) != 0)
+        return 10;
+    return 0;
+}

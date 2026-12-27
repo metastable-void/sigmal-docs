@@ -812,6 +812,23 @@ impl<'a> Export<'a> {
         emit::list_ir(unit, self.name, self.arity, target)
     }
 
+    /// A checked List U8 function uses caller-owned buffers and scratch.
+    pub fn program_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate()?;
+        if self.arity != 0 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a pure program export takes one List U8 input and no imports",
+            ));
+        }
+        emit::program_ir(unit, self.name, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        backend::object(&self.program_ir(unit, target)?, target).map_err(backend_error)
+    }
+
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn list_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
@@ -1707,6 +1724,16 @@ impl Checked {
     /// Lower a checked List U8 producer from List U8 or ByteString to a buffered C entry.
     pub fn list_ir(&self, export: &str, target: Target) -> Result<String> {
         Export::new(export, 0).list_ir(self, target)
+    }
+
+    /// Lower a checked List U8 function with explicit scratch to LLVM IR.
+    pub fn program_ir(&self, export: &str, target: Target) -> Result<String> {
+        Export::new(export, 0).program_ir(self, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn program_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
+        Export::new(export, 0).program_object(self, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

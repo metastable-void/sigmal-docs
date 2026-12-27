@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Compiler, Export, Target};
+use sigmal::{Compiler, ErrorKind, Export, Target};
 
 #[test]
-fn checked_reverse_needs_general_pure_lowering() {
+fn checked_reverse_uses_structural_program_lowering() {
     let unit = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/program-reverse.sigmal"
@@ -12,6 +12,60 @@ fn checked_reverse_needs_general_pure_lowering() {
         .list_ir(&unit, Target::X86_64)
         .unwrap_err();
     assert!(error.message.contains("byte-list state must have type U32"));
+    let ir = Export::new("reverseBytes", 0)
+        .program_ir(&unit, Target::X86_64)
+        .unwrap();
+    assert!(ir.contains("define i32 @reverseBytes("));
+    assert!(ir.contains("@sigmal.program.cons"));
+    assert!(!ir.contains("@sigmal_program_cons"));
+    assert!(
+        Export::new("sigmal_program_cons", 0)
+            .program_ir(&unit, Target::X86_64)
+            .is_ok()
+    );
+}
+
+#[test]
+fn nonrecursive_list_match_and_unsupported_program() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-first-byte.sigmal"
+        ))
+        .unwrap();
+    assert!(unit.program_ir("firstByte", Target::X86_64).is_ok());
+    let copy = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-copy.sigmal"
+        ))
+        .unwrap();
+    assert!(copy.program_ir("copyBytes", Target::X86_64).is_ok());
+    let scalar = Compiler::new()
+        .check(b"\\ (n : .std.core.Nat) -> .std.core.Nat = n")
+        .unwrap();
+    assert_eq!(
+        scalar.program_ir("wrong", Target::X86_64).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn portable_package_needs_explicit_export_grants() {
+    let original = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-reverse.sigmal"
+        ))
+        .unwrap();
+    let package = original.into_proof_package().unwrap();
+    let mut imported = Compiler::new();
+    imported.add_portable_package("p", package).unwrap();
+    let replayed = imported.check(b".p").unwrap();
+    assert_eq!(
+        replayed
+            .program_ir("reverseBytes", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
 }
 
 #[test]

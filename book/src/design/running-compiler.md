@@ -5124,7 +5124,7 @@ The first exporter recognizes one recursive match on the whole input. The `Nil` 
 
 The same export can carry one `U32` state. Its seed is computed from caller words before reading the input. Each `Cons` arm supplies the next state to its recursive hypothesis; emitted bytes and branch conditions may use the current byte, state, and caller words. The `Nil` arm may use the final state and caller words. The [newline example](../examples/list-byte-tidy.sigmal) suppresses repeated and leading newlines and appends a final newline when needed. The native and Wasm caller checks `a\n\n\nb` becoming `a\nb\n`, a short output, and empty input. A [second example](../examples/list-byte-state-fold.sigmal) computes the next state and last byte with a checked Nat fold, testing control flow opened inside those scalar expressions. Both count and write passes compute the state, so expensive state steps run twice.
 
-The checker also accepts a [reverse function with a `List U8` accumulator](../examples/program-reverse.sigmal). The current `list` exporter rejects that program because its one state slot holds only `U32`. Compiling it requires runtime storage for constructed list values; adding another fixed list pattern would leave the same gap for other checked programs.
+The checker also accepts a [reverse function with a `List U8` accumulator](../examples/program-reverse.sigmal). The `list` exporter rejects it because its state slot holds only `U32`. The separate [`program` export](#running-a-checked-pure-list-program) gives constructed lists and closures caller-owned scratch storage.
 
 ```sh
 target/release/sigmalc x86_64-object escape list < book/src/examples/list-byte-escape.sigmal > escape.o
@@ -5147,6 +5147,21 @@ The entry first counts the required bytes, then writes them. Status `0` writes t
 Windows x64 uses the same argument order with its C calling convention. The C caller runs against an ELF build of that convention on Linux. Before returning a Windows object, the compiler links it in memory to reject any unresolved helper. Target-specific IR does not perform that link check. Native Windows execution remains unverified.
 
 A word-dependent Nat fold inside a byte step can run for many iterations on each input byte in both the count and write passes. Wider arithmetic or nested folds can increase that work further.
+
+### Running a checked pure list program
+
+The `program` export lowers a checked pure `List U8 -> List U8` function to target-specific LLVM IR or an object. It evaluates checked applications, lambdas, byte values, constructors, and direct matches on the standard `List U8` family. Recursive matches may use the recursive answer as a value or apply it as a function, so [reverse with a list accumulator](../examples/program-reverse.sigmal) runs without a special reverse rule. Unsupported runtime terms receive an export diagnostic. This first mode does not yet lower arbitrary collection types, machine operations, record values, or imported effects.
+
+```sh
+target/release/sigmalc x86_64-object reverseBytes program \
+    < book/src/examples/program-reverse.sigmal > reverse.o
+target/release/sigmalc wasm32-object reverseBytes program \
+    < book/src/examples/program-reverse.sigmal > reverse-wasm.o
+```
+
+The C signature is `uint32_t reverseBytes(const uint8_t *input, size_t input_len, uint8_t *output, size_t output_cap, size_t *output_len, uint64_t *scratch, size_t scratch_words)`. The caller owns all ranges. `scratch_words` counts eight-byte cells; scratch must be writable and disjoint from the input, output, and length storage. Input and output may overlap because the entry reads the whole input before writing output. Nonempty ranges need valid pointers, and `output_len` must be writable. The entry keeps no pointers after returning.
+
+Status `0` writes the result and length. Status `2` means scratch is too small and leaves both output and `*output_len` unchanged. Status `3` means output is too small; it writes the required length and leaves output bytes unchanged. The evaluator retains temporary list, environment, and closure cells until return, so scratch demand can exceed the input and output lengths; status `2` gives no required size. The caller can increase scratch or output capacity and retry. The [native C fixture](../../../compiler/tests/program-caller.c) exercises reverse, empty input, overlapping buffers, short output, and scratch exhaustion. The LLVM gate also links and validates a bare Wasm object and calls its empty-input entry.
 
 ## Updating a CRC-32 across buffers
 

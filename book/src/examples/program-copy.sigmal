@@ -1,0 +1,9 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+copy = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => List.Cons U8 byte (copy tail);
+};
+
+copy

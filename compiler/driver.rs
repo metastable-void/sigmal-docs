@@ -108,6 +108,7 @@ enum Binding<'a> {
     Slice(Export<'a>),
     Nat(Export<'a>),
     List(Export<'a>),
+    Program(Export<'a>),
     Variant(Export<'a>, VariantCases<'a>, Scalar),
     VariantResult(Export<'a>, VariantCases<'a>),
     VariantMap(Export<'a>, VariantCases<'a>, VariantCases<'a>),
@@ -319,6 +320,26 @@ impl<'a> Build<'a> {
                 output_bytes: usize::MAX,
             });
         }
+        if name != "--export" && name != "--link-objects" && spec == "program" {
+            let target = match format {
+                Format::SliceIr(target) | Format::Object(target) => target,
+                _ => return Err("a pure program needs target-specific IR or an object".into()),
+            };
+            if has_objects || !options.is_empty() {
+                return Err("a pure program takes no options or objects".into());
+            }
+            let export = Export::new(name, 0);
+            export.validate()?;
+            if matches!(format, Format::Object(_)) {
+                target.require_backend()?;
+            }
+            return Ok(Self {
+                format,
+                binding: Binding::Program(export),
+                startup: None,
+                output_bytes: usize::MAX,
+            });
+        }
         if name != "--export" && (spec == "Nat->Nat" || spec == "Nat,Nat->Nat") {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
@@ -505,7 +526,9 @@ impl<'a> Build<'a> {
         objects: &[(K, T)],
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
-        use Binding::{Function, List, Nat, Record, Slice, Variant, VariantMap, VariantResult};
+        use Binding::{
+            Function, List, Nat, Program, Record, Slice, Variant, VariantMap, VariantResult,
+        };
         match (self.format, &self.binding, unit) {
             (Format::Ir, Record(fields), Some(unit)) => {
                 return Ok(fields.llvm_ir(unit)?.into_bytes());
@@ -522,6 +545,9 @@ impl<'a> Build<'a> {
             }
             (Format::SliceIr(t), List(f), Some(unit)) => {
                 return Ok(f.list_ir(unit, t)?.into_bytes());
+            }
+            (Format::SliceIr(t), Program(f), Some(unit)) => {
+                return Ok(f.program_ir(unit, t)?.into_bytes());
             }
             (Format::SliceIr(t), Variant(f, tags, result), Some(unit)) => {
                 let cases: Vec<_> = tags
@@ -560,6 +586,7 @@ impl<'a> Build<'a> {
                 (Format::Object(t), Slice(f), Some(u)) => return f.byte_fold_object(u, t),
                 (Format::Object(t), Nat(f), Some(u)) => return f.nat_object(u, t),
                 (Format::Object(t), List(f), Some(u)) => return f.list_object(u, t),
+                (Format::Object(t), Program(f), Some(u)) => return f.program_object(u, t),
                 (Format::Object(t), Variant(f, tags, result), Some(u)) => {
                     let cases: Vec<_> = tags
                         .iter()
@@ -630,7 +657,8 @@ impl<'a> Build<'a> {
                     let exports = match binding {
                         Record(r) => ExecutableExports::Record(r),
                         Slice(f) => ExecutableExports::ByteFold(*f),
-                        Nat(_) | List(_) | Variant(..) | VariantResult(..) | VariantMap(..) => {
+                        Nat(_) | List(_) | Program(_) | Variant(..) | VariantResult(..)
+                        | VariantMap(..) => {
                             unreachable!("buffered exports accept object output only")
                         }
                         Function(f) => {
