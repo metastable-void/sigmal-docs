@@ -1,0 +1,9 @@
+&{ List; } = .std.core;
+&{ U32; wrapMul; wrapAdd; } = .machine;
+
+foldFrom = \ (xs : List U32) (acc : U32) -> U32 = ^ xs {
+    Nil => acc;
+    Cons x tail => foldFrom tail (wrapAdd (wrapMul acc 10) x);
+};
+
+\ (xs : List U32) -> U32 = foldFrom xs 7

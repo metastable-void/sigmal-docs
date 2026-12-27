@@ -1,0 +1,13 @@
+&{ U32; wrapAdd; wrapMul; } = .machine;
+
+Tree = #@{} {
+    Leaf(value : U32);
+    Node(left : Tree)(value : U32)(right : Tree);
+};
+
+walk = \ (tree : Tree) (acc : U32) -> U32 = ^ tree {
+    Leaf value => wrapAdd acc value;
+    Node left value right => walk right (wrapAdd (wrapMul acc 10) value);
+};
+
+\ (tree : Tree) -> U32 = walk tree 7

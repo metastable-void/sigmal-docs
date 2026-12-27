@@ -47,6 +47,27 @@ PATH=/nonexistent "$cli" windows-x86_64-object evalExpr \
     variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
     < book/src/examples/variant-expr.sigmal > "$work/eval-expr.obj"
 cmp "$work/variant-expr-c-api-coff.o" "$work/eval-expr.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object foldList variant/Nil,Cons:U32+Self \
+    < book/src/examples/variant-list-fold.sigmal > "$work/variant-list.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object all42 variant/Nil,Cons:U64+Self::Bool \
+    < book/src/examples/variant-list-bool.sigmal > "$work/variant-list-bool.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object rightPath variant/Leaf:U32,Node:Self+U32+Self \
+    < book/src/examples/variant-right-path.sigmal > "$work/variant-right.obj"
+for name in foldList all42 rightPath; do
+    case $name in
+        foldList) object="$work/variant-list.obj" ;;
+        all42) object="$work/variant-list-bool.obj" ;;
+        rightPath) object="$work/variant-right.obj" ;;
+    esac
+    "$llvm_bin/llvm-nm" -u "$object" > "$work/$name-undefined"
+    test ! -s "$work/$name-undefined"
+    PATH=/nonexistent "$cli" windows-x86_64 --link-objects "$name" \
+        --object "code=$object" > "$work/$name.dll"
+    "$llvm_bin/llvm-readobj" --coff-imports --coff-exports \
+        "$work/$name.dll" > "$work/$name-info"
+    grep -Fq "Name: $name" "$work/$name-info"
+    test "$(grep -c '^Import {' "$work/$name-info")" -eq 0
+done
 PATH=/nonexistent "$cli" windows-x86_64-object mapExpr \
     variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
     < book/src/examples/variant-map.sigmal > "$work/map-expr.obj"

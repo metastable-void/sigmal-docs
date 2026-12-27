@@ -35,6 +35,13 @@ struct Arm {
     value: Id,
 }
 
+type CheckedArms = (Id, Vec<Id>, Id, Vec<Arm>, Option<(Id, Id)>);
+
+enum TailAction {
+    Done(Id),
+    Next { child: usize, state: Id },
+}
+
 enum OutputField {
     Scalar { value: Id, ty: Id },
     Child(Box<OutputPlan>),
@@ -363,7 +370,7 @@ fn arms(
     unit: &Checked,
     cases: &[(&str, &[VariantField])],
     mode: ResultMode,
-) -> Result<(Id, Vec<Id>, Id, Vec<Arm>)> {
+) -> Result<CheckedArms> {
     let Node::Pi {
         var,
         domain,
@@ -388,6 +395,15 @@ fn arms(
         }));
     }
     let action = k.apply(unit.result.value, input, 0)?;
+    let (action, seed) = match *k.get(action) {
+        Node::App(fold, seed)
+            if matches!(mode, ResultMode::Scalar(_))
+                && matches!(k.get(fold), Node::Cases { .. }) =>
+        {
+            (fold, Some(seed))
+        }
+        _ => (action, None),
+    };
     let (subject, elim) = match k.get(action) {
         Node::Cases { subject, elim } => (*subject, elim.clone()),
         _ => {
@@ -415,6 +431,34 @@ fn arms(
             "variant tags must cover one closed, unindexed family",
         ));
     }
+    let state_motive = if let Some(seed) = seed {
+        let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
+            return Err(Diagnostic::unsupported(
+                "variant accumulator needs a result motive",
+            ));
+        };
+        let Node::Pi {
+            domain: state,
+            result,
+            ..
+        } = *k.get(motive)
+        else {
+            return Err(Diagnostic::unsupported(
+                "variant accumulator needs one state",
+            ));
+        };
+        if field_scalar(state).is_none()
+            || !k.equal(result, result_type, 0)?
+            || !k.free_variables(seed)?.is_empty()
+        {
+            return Err(Diagnostic::unsupported(
+                "variant accumulator needs a closed machine-scalar seed and result",
+            ));
+        }
+        Some((motive, state))
+    } else {
+        None
+    };
 
     let mut seen = BTreeSet::new();
     let mut result = Vec::new();
@@ -490,7 +534,11 @@ fn arms(
                     },
                     0,
                 )?;
-                if !k.equal(child_ty, result_type, 0)? {
+                if !k.equal(
+                    child_ty,
+                    state_motive.map_or(result_type, |(motive, _)| motive),
+                    0,
+                )? {
                     return Err(Diagnostic::unsupported(
                         "variant recursive answer has a different result type",
                     ));
@@ -524,7 +572,52 @@ fn arms(
             value,
         });
     }
-    Ok((head, params, result_type, result))
+    Ok((
+        head,
+        params,
+        result_type,
+        result,
+        seed.zip(state_motive.map(|(_, state)| state)),
+    ))
+}
+
+fn tail_actions(k: &mut Kernel, arms: &[Arm], state_var: Id) -> Result<Vec<TailAction>> {
+    let mut actions = Vec::new();
+    for arm in arms {
+        let value = k.apply(arm.value, state_var, 0)?;
+        let action = if let Node::App(function, next) = *k.get(value) {
+            if let Some(child) = arm.fields.iter().position(|field| {
+                matches!(field, ArmField::Child { answer: Some(answer) } if *answer == function)
+            }) {
+                TailAction::Next { child, state: next }
+            } else {
+                TailAction::Done(value)
+            }
+        } else {
+            TailAction::Done(value)
+        };
+        let expression = match &action {
+            TailAction::Done(value) => *value,
+            TailAction::Next { state, .. } => *state,
+        };
+        let mut allowed = alloc::vec![state_var];
+        for field in &arm.fields {
+            if let ArmField::Scalar { slot, .. } = field {
+                allowed.push(*slot);
+            }
+        }
+        if !k
+            .free_variables(expression)?
+            .iter()
+            .all(|var| allowed.contains(var))
+        {
+            return Err(Diagnostic::unsupported(
+                "variant accumulator needs a terminal scalar or one direct child call",
+            ));
+        }
+        actions.push(action);
+    }
+    Ok(actions)
 }
 
 // DECISION(2026-12-27): Check every output constructor before emission. Why: even unused cases determine tag widths during output scans. Rejected: checking only constructed cases (a later scan could decode the wrong shape).
@@ -1204,7 +1297,19 @@ fn variant_ir_mode(
 ) -> Result<String> {
     // DECISION(2026-12-27): Keep an output ordinal and prefix end for each input node. Why: returning an earlier child must exclude later writes from the returned stream. Rejected: cursor alone (it can leave another node after the root).
     let mut k = unit.kernel.clone();
-    let (input_family, input_params, result_type, arms) = arms(&mut k, unit, cases, mode)?;
+    let (input_family, input_params, result_type, arms, seed) = arms(&mut k, unit, cases, mode)?;
+    // DECISION(2026-12-27): Validate every node before walking one tail path. Why: a checked accumulator needs its own state at each visit, while the existing scratch word can hold the node offset.
+    let tail = seed
+        .map(|(seed, state_type)| {
+            let state_var = k.put(Node::Var)?;
+            Ok::<_, Diagnostic>((
+                seed,
+                state_type,
+                state_var,
+                tail_actions(&mut k, &arms, state_var)?,
+            ))
+        })
+        .transpose()?;
     let result_family = output_cases.is_some();
     let scalar_result = match mode {
         ResultMode::Scalar(scalar) => Some(scalar),
@@ -1259,6 +1364,14 @@ fn variant_ir_mode(
   store {size} 0, ptr %variant_ordinal_slot"
     )
     .unwrap();
+    if let Some((_, state_type, _, _)) = &tail {
+        writeln!(
+            body.ir,
+            "  %variant_state_slot = alloca {}",
+            scalar_width(*state_type)
+        )
+        .unwrap();
+    }
     if result_family {
         writeln!(
             body.ir,
@@ -1284,7 +1397,15 @@ fn variant_ir_mode(
     )
     .unwrap();
     body.label("variant_result".into());
-    if result_family {
+    if let Some((seed, state_type, _, _)) = &tail {
+        let value = body.scalar_bits_with_folds(&mut k, *seed, *state_type, 0)?;
+        writeln!(
+            body.ir,
+            "  %variant_tail_root = sub {size} %variant_ordinal, 1\n  store {size} %variant_tail_root, ptr %variant_ordinal_slot\n  store {} {value}, ptr %variant_state_slot\n  br label %variant_walk",
+            scalar_width(*state_type)
+        )
+        .unwrap();
+    } else if result_family {
         writeln!(
             body.ir,
             "  %variant_last = sub {size} %variant_ordinal, 1
@@ -1356,7 +1477,7 @@ fn variant_ir_mode(
         body.ir.push_str("  ret i32 3\n");
     }
 
-    for (i, arm) in arms.into_iter().enumerate() {
+    for (i, arm) in arms.iter().enumerate() {
         body.label(format!("variant_arm{i}"));
         writeln!(
             body.ir,
@@ -1418,7 +1539,9 @@ fn variant_ir_mode(
                     )
                     .unwrap();
                     body.label(format!("variant_child{i}_{j}"));
-                    if let Some(answer) = answer {
+                    if let Some(answer) = answer
+                        && tail.is_none()
+                    {
                         let index = if size == "i32" {
                             let narrowed = format!("%variant_child_index{i}_{j}");
                             writeln!(
@@ -1510,6 +1633,22 @@ fn variant_ir_mode(
   store i64 {end64}, ptr %variant_scratch_end_ptr{i}, align 1"
             )
             .unwrap();
+        } else if tail.is_some() {
+            let cursor = if size == "i32" {
+                writeln!(
+                    body.ir,
+                    "  %variant_cursor64{i} = zext i32 %variant_cursor to i64"
+                )
+                .unwrap();
+                format!("%variant_cursor64{i}")
+            } else {
+                "%variant_cursor".into()
+            };
+            writeln!(
+                body.ir,
+                "  %variant_offset_ptr{i} = getelementptr i64, ptr %scratch, {size} %variant_ordinal\n  store i64 {cursor}, ptr %variant_offset_ptr{i}, align 1"
+            )
+            .unwrap();
         } else {
             let scalar = scalar_result.expect("scalar variant result");
             let value = body.scalar_bits_with_folds(&mut k, arm.value, scalar.ty(), 0)?;
@@ -1541,6 +1680,92 @@ fn variant_ir_mode(
             arm.fields.len() + 1
         )
         .unwrap();
+    }
+    if let Some((_, state_type, state_var, actions)) = &tail {
+        let state_width = scalar_width(*state_type);
+        body.label("variant_walk".into());
+        writeln!(
+            body.ir,
+            "  %variant_walk_ordinal = load {size}, ptr %variant_ordinal_slot\n  %variant_walk_state = load {state_width}, ptr %variant_state_slot\n  %variant_walk_offset_ptr = getelementptr i64, ptr %scratch, {size} %variant_walk_ordinal\n  %variant_walk_offset64 = load i64, ptr %variant_walk_offset_ptr, align 1"
+        )
+        .unwrap();
+        let offset = if size == "i32" {
+            body.ir
+                .push_str("  %variant_walk_offset = trunc i64 %variant_walk_offset64 to i32\n");
+            "%variant_walk_offset"
+        } else {
+            "%variant_walk_offset64"
+        };
+        writeln!(
+            body.ir,
+            "  %variant_walk_tag_ptr = getelementptr i64, ptr %nodes, {size} {offset}\n  %variant_walk_tag = load i64, ptr %variant_walk_tag_ptr, align 1\n  switch i64 %variant_walk_tag, label %variant_invalid ["
+        )
+        .unwrap();
+        for i in 0..arms.len() {
+            writeln!(body.ir, "    i64 {i}, label %variant_walk_arm{i}").unwrap();
+        }
+        body.ir.push_str("  ]\n");
+        for (i, (arm, action)) in arms.iter().zip(actions).enumerate() {
+            body.label(format!("variant_walk_arm{i}"));
+            body.inputs
+                .insert(*state_var, (*state_type, "%variant_walk_state".into()));
+            for (j, field) in arm.fields.iter().enumerate() {
+                writeln!(
+                    body.ir,
+                    "  %variant_walk_field_ptr{i}_{j} = getelementptr i64, ptr %variant_walk_tag_ptr, i32 {}\n  %variant_walk_raw{i}_{j} = load i64, ptr %variant_walk_field_ptr{i}_{j}, align 1",
+                    j + 1
+                )
+                .unwrap();
+                if let ArmField::Scalar { slot, scalar, bits } = field {
+                    let value = if *bits == 64 {
+                        format!("%variant_walk_raw{i}_{j}")
+                    } else {
+                        let value = format!("%variant_walk_value{i}_{j}");
+                        writeln!(
+                            body.ir,
+                            "  {value} = trunc i64 %variant_walk_raw{i}_{j} to {}",
+                            scalar_width(scalar.ty())
+                        )
+                        .unwrap();
+                        value
+                    };
+                    body.inputs.insert(*slot, (scalar.ty(), value));
+                }
+            }
+            match action {
+                TailAction::Done(value) => {
+                    let scalar = scalar_result.expect("scalar accumulator result");
+                    let value = body.scalar_bits_with_folds(&mut k, *value, scalar.ty(), 0)?;
+                    if scalar == Scalar::Bool {
+                        writeln!(body.ir, "  %variant_walk_bool{i} = zext i1 {value} to i8\n  store i8 %variant_walk_bool{i}, ptr %out, align 1\n  ret i32 0").unwrap();
+                    } else {
+                        writeln!(
+                            body.ir,
+                            "  store {} {value}, ptr %out, align 1\n  ret i32 0",
+                            scalar_width(scalar.ty())
+                        )
+                        .unwrap();
+                    }
+                }
+                TailAction::Next { child, state } => {
+                    let value = body.scalar_bits_with_folds(&mut k, *state, *state_type, 0)?;
+                    let raw = format!("%variant_walk_raw{i}_{child}");
+                    let ordinal = if size == "i32" {
+                        let ordinal = format!("%variant_walk_next{i}");
+                        writeln!(body.ir, "  {ordinal} = trunc i64 {raw} to i32").unwrap();
+                        ordinal
+                    } else {
+                        raw
+                    };
+                    writeln!(
+                        body.ir,
+                        "  store {state_width} {value}, ptr %variant_state_slot\n  store {size} {ordinal}, ptr %variant_ordinal_slot\n  br label %variant_walk"
+                    )
+                    .unwrap();
+                }
+            }
+            body.inputs.clear();
+        }
     }
     body.finish();
     ir.push_str("}\n");

@@ -428,8 +428,10 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    each is a scalar tag above except UNIT, or VARIANT_CHILD for a direct
    child of the same family. A constructor has at most 64 fields;
    an empty fields range denotes a nullary constructor.
-   The checked function must directly match its input and return U32. A
-   structural recursive match may use U32 child answers. Checked units with
+   The checked function must directly match its input and return U32, or
+   apply one closed machine-scalar seed to a tail-recursive match that follows
+   one direct child per step. A structural recursive match may use U32 child
+   answers. Checked units with
    ownership contracts or proof-package evidence need an explicit grant
    boundary and are rejected here.
 
@@ -442,11 +444,12 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    is the root; earlier nodes may be shared. Narrow scalars occupy the low
    bits with all high bits zero, including signed two's-complement values.
    Bool accepts zero or one; floats carry their exact IEEE bits.
-   The caller supplies valid disjoint ranges for nodes, scratch and out.
+   The caller supplies valid disjoint ranges for nodes, scratch and out and
+   leaves nodes unchanged and scratch exclusively writable until return.
    Empty nodes may use a null pointer. Scratch needs one word per node;
    word_count words always suffice. The entry returns 0 and writes *out on
    success, 1 for invalid input, or 2 for short scratch. On failure *out is
-   unchanged; scratch may contain answers for earlier nodes. These entry
+   unchanged; scratch may contain answers or node offsets. These entry
    codes are separate from sigmal_status. The compiler allocates no nodes.
    Keep the case table, keys and field byte ranges readable and unchanged
    until return. Resolver and delivery follow sigmal_build_into. */
@@ -461,7 +464,8 @@ sigmal_status sigmal_build_variants_into(const sigmal_request *request,
    result is one SIGMAL_* scalar tag except SIGMAL_UNIT. The generated entry
    has the same arguments and statuses as above; out points to the selected
    scalar's C type (_Bool for SIGMAL_BOOL, float/double for floating types).
-   The scalar's exact bits occupy one scratch word per input node. The caller
+   A bottom-up fold keeps each answer's exact bits in a scratch word; a
+   tail-recursive accumulator keeps node offsets there. The caller
    must describe the actual checked result type and supply a writable out
    object of that type. Invalid tags are rejected before source checking. */
 sigmal_status sigmal_build_variant_scalars_into(const sigmal_request *request,

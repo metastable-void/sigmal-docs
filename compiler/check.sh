@@ -92,6 +92,7 @@ if [ "$musl" = yes ]; then
 fi
 bin=$bin/$profile
 cli=$bin/sigmalc
+case $cli in /*) ;; *) cli=$repo/$cli ;; esac
 lsp=$bin/sigmal-lsp
 if [ "$llvm" = yes ]; then
     "$cc" -c book/src/examples/linux-entry.S -o "$work/linux-entry.o"
@@ -183,6 +184,12 @@ check_c() {
         if [ -f record.o ]; then
             case $(uname -s):$(uname -m) in
                 Linux:x86_64)
+                    "$cli" x86_64-object foldList variant/Nil,Cons:U32+Self \
+                        < "$repo/book/src/examples/variant-list-fold.sigmal" > variant-list-x86.o
+                    "$cli" x86_64-object all42 variant/Nil,Cons:U64+Self::Bool \
+                        < "$repo/book/src/examples/variant-list-bool.sigmal" > variant-list-bool-x86.o
+                    "$cli" x86_64-object rightPath variant/Leaf:U32,Node:Self+U32+Self \
+                        < "$repo/book/src/examples/variant-right-path.sigmal" > variant-right-x86.o
                     "$cc" -std=c11 -Wall -Wextra -Werror \
                         "$repo/book/src/examples/c-api-record-caller.c" record.o \
                         -o record-client
@@ -205,6 +212,7 @@ check_c() {
                         variant-bool-c-api-x86.o \
                         variant-nat-c-api-x86.o \
                         variant-wide-c-api-x86.o variant-bool-fold-c-api-x86.o \
+                        variant-list-x86.o variant-list-bool-x86.o variant-right-x86.o \
                         -o variant-client
                     ./variant-client
                     if [ "$expect_llvm" = yes ]; then
@@ -218,6 +226,12 @@ check_c() {
             esac
         fi
         if [ -f record-wasm.o ]; then
+            "$cli" wasm32-object foldList variant/Nil,Cons:U32+Self \
+                < "$repo/book/src/examples/variant-list-fold.sigmal" > variant-list-wasm.o
+            "$cli" wasm32-object all42 variant/Nil,Cons:U64+Self::Bool \
+                < "$repo/book/src/examples/variant-list-bool.sigmal" > variant-list-bool-wasm.o
+            "$cli" wasm32-object rightPath variant/Leaf:U32,Node:Self+U32+Self \
+                < "$repo/book/src/examples/variant-right-path.sigmal" > variant-right-wasm.o
             llvm_tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
             wasm_ld="${LLD_PREFIX:-$(dirname "$llvm_tools")}/bin/wasm-ld"
             "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
@@ -252,6 +266,7 @@ check_c() {
                 variant-cross-c-api-wasm.o \
                 variant-bool-c-api-wasm.o \
                 variant-wide-c-api-wasm.o variant-bool-fold-c-api-wasm.o \
+                variant-list-wasm.o variant-list-bool-wasm.o variant-right-wasm.o \
                 -o variant-client.wasm
             test "$(wasm-interp variant-client.wasm -r check_variant_export)" = \
                 'check_variant_export() => i32:0'

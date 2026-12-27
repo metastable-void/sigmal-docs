@@ -14,6 +14,15 @@ extern uint32_t VARIANT_ABI variantScore(
 extern uint32_t VARIANT_ABI evalExpr(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint32_t *out);
+extern uint32_t VARIANT_ABI foldList(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint32_t *out);
+extern uint32_t VARIANT_ABI all42(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, _Bool *out);
+extern uint32_t VARIANT_ABI rightPath(
+    const uint64_t *nodes, size_t word_count, uint64_t *scratch,
+    size_t scratch_cap, uint32_t *out);
 extern uint32_t VARIANT_ABI mapExpr(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
@@ -64,6 +73,36 @@ extern uint32_t VARIANT_ABI boolFold(
 int main(void) {
     uint64_t scratch[4] = {0};
     uint32_t out = 99;
+    const uint64_t list[] = {0, 1, 3, 0, 1, 2, 1, 1, 1, 2};
+    if (foldList(list, 10, scratch, 4, &out) != 0 || out != 7123)
+        return 85;
+    out = 99;
+    if (foldList(list, 10, scratch, 3, &out) != 2 || out != 99)
+        return 86;
+    const uint64_t empty_list[] = {0};
+    if (foldList(empty_list, 1, scratch, 1, &out) != 0 || out != 7)
+        return 87;
+    const uint64_t unused_node[] = {0, 1, 3, 0, 1, 9, 1, 1, 1, 1};
+    if (foldList(unused_node, 10, scratch, 4, &out) != 0 || out != 713)
+        return 88;
+    out = 99;
+    const uint64_t invalid_unused[] = {0, 1, UINT64_C(0x100000000), 0, 1, 1, 0};
+    if (foldList(invalid_unused, 7, scratch, 3, &out) != 1 || out != 99)
+        return 89;
+    if (foldList(0, 0, scratch, 4, &out) != 1 || out != 99)
+        return 90;
+    struct { unsigned char before; _Bool value; unsigned char after; } fold_flag = {0xa5, 0, 0x5a};
+    const uint64_t is42[] = {0, 1, 2, 0};
+    if (all42(is42, 4, scratch, 2, &fold_flag.value) != 0 || !fold_flag.value ||
+        fold_flag.before != 0xa5 || fold_flag.after != 0x5a)
+        return 91;
+    const uint64_t is43[] = {0, 1, 3, 0};
+    if (all42(is43, 4, scratch, 2, &fold_flag.value) != 0 || fold_flag.value ||
+        fold_flag.before != 0xa5 || fold_flag.after != 0x5a)
+        return 92;
+    const uint64_t right_tree[] = {0, 1, 0, 2, 1, 0, 5, 1};
+    if (rightPath(right_tree, 8, scratch, 3, &out) != 0 || out != 77)
+        return 93;
     const uint64_t blue[] = {2, 41, 1};
     const uint64_t float_bits[] = {3, UINT64_C(0x7fc01234)};
     const uint64_t tree[] = {0, 50, 0, 8, 1, 0, 1};

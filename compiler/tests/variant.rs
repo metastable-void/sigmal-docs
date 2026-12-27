@@ -8,6 +8,9 @@ const FLOAT: V = V::Scalar(Scalar::Float32);
 
 const SCORE: &str = include_str!("../../book/src/examples/variant-score.sigmal");
 const EXPR: &str = include_str!("../../book/src/examples/variant-expr.sigmal");
+const LIST_FOLD: &str = include_str!("../../book/src/examples/variant-list-fold.sigmal");
+const LIST_BOOL: &str = include_str!("../../book/src/examples/variant-list-bool.sigmal");
+const RIGHT_PATH: &str = include_str!("../../book/src/examples/variant-right-path.sigmal");
 const MAP: &str = include_str!("../../book/src/examples/variant-map.sigmal");
 const CASES: &[(&str, &[V])] = &[
     ("Red", &[]),
@@ -25,6 +28,81 @@ const TREE_CASES: &[(&str, &[V])] = &[
     ("Wrap", &[V::Child]),
     ("Pair", &[V::Child, V::Child]),
 ];
+
+#[test]
+fn a_tail_accumulator_follows_the_root_list_in_source_order() {
+    let compiler = Compiler::new();
+    let checked = compiler.check(LIST_FOLD.as_bytes()).unwrap();
+    let closed = format!(
+        "&{{ List; }} = .std.core; &{{ U32; }} = .machine; \
+         ({{ {LIST_FOLD} }}) \
+         (List.Cons U32 1 (List.Cons U32 2 (List.Cons U32 3 (List.Nil U32))))"
+    );
+    assert_eq!(
+        compiler.check(closed.as_bytes()).unwrap().as_u32(),
+        Some(7123)
+    );
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("fold", 0)
+            .variant_ir(
+                &checked,
+                &[("Nil", &[]), ("Cons", &[WORD, V::Child])],
+                target,
+            )
+            .unwrap();
+        assert!(ir.contains("variant_walk:"));
+        assert!(ir.contains("%variant_walk_offset_ptr"));
+        assert!(ir.contains("store i32 %variant_walk_state, ptr %out"));
+    }
+    let non_tail = br"&{ List; } = .std.core; &{ U32; wrapAdd; } = .machine;
+        from = \ (xs : List U32) (acc : U32) -> U32 = ^ xs {
+            Nil => acc;
+            Cons x tail => wrapAdd x (from tail acc);
+        };
+        \ (xs : List U32) -> U32 = from xs 7";
+    let checked = compiler.check(non_tail).unwrap();
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_ir(
+                &checked,
+                &[("Nil", &[]), ("Cons", &[WORD, V::Child])],
+                Target::X86_64
+            )
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn a_variant_accumulator_can_change_from_u64_state_to_bool_result() {
+    let checked = Compiler::new().check(LIST_BOOL.as_bytes()).unwrap();
+    let ir = Export::new("wide", 0)
+        .variant_scalar_ir(
+            &checked,
+            &[("Nil", &[]), ("Cons", &[V::Scalar(Scalar::U64), V::Child])],
+            Scalar::Bool,
+            Target::X86_64,
+        )
+        .unwrap();
+    assert!(ir.contains("%variant_state_slot = alloca i64"));
+    assert!(ir.contains("store i8 %variant_walk_bool0, ptr %out"));
+}
+
+#[test]
+fn a_tail_accumulator_can_follow_a_nonfirst_child() {
+    let checked = Compiler::new().check(RIGHT_PATH.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("rightPath", 0)
+            .variant_ir(
+                &checked,
+                &[("Leaf", &[WORD]), ("Node", &[V::Child, WORD, V::Child])],
+                target,
+            )
+            .unwrap();
+        assert!(ir.contains("%variant_walk_raw1_2"));
+    }
+}
 
 #[test]
 fn variant_folds_keep_the_described_scalar_width_and_bits() {

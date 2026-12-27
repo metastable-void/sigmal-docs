@@ -1,0 +1,9 @@
+&{ List; } = .std.core;
+&{ U64; wrapAdd64; eqWord64; } = .machine;
+
+from = \ (xs : List U64) (acc : U64) -> .std.core.Bool = ^ xs {
+    Nil => eqWord64 acc 42;
+    Cons x tail => from tail (wrapAdd64 acc x);
+};
+
+\ (xs : List U64) -> .std.core.Bool = from xs 40

@@ -510,6 +510,12 @@ check_variant_win64_abi() (
         < book/src/examples/variant-score.sigmal > "$work/variant-score-win64.ll"
     "$cli" windows-x86_64-ir evalExpr variant/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
         < book/src/examples/variant-expr.sigmal > "$work/variant-expr-win64.ll"
+    "$cli" windows-x86_64-ir foldList variant/Nil,Cons:U32+Self \
+        < book/src/examples/variant-list-fold.sigmal > "$work/variant-list-win64.ll"
+    "$cli" windows-x86_64-ir all42 variant/Nil,Cons:U64+Self::Bool \
+        < book/src/examples/variant-list-bool.sigmal > "$work/variant-list-bool-win64.ll"
+    "$cli" windows-x86_64-ir rightPath variant/Leaf:U32,Node:Self+U32+Self \
+        < book/src/examples/variant-right-path.sigmal > "$work/variant-right-win64.ll"
     "$cli" windows-x86_64-ir mapExpr variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
         < book/src/examples/variant-map.sigmal > "$work/variant-map-win64.ll"
     "$cli" windows-x86_64-ir bumpNat variant-result/Zero,S:Self \
@@ -534,7 +540,7 @@ check_variant_win64_abi() (
         < book/src/examples/variant-wide-sum.sigmal > "$work/variant-wide-win64.ll"
     "$cli" windows-x86_64-ir boolFold variant/Leaf:U32,Flag:Bool,Wrap:Self::Bool \
         < book/src/examples/variant-computed-bool.sigmal > "$work/variant-bool-fold-win64.ll"
-    for name in variant-score variant-expr variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross variant-bool variant-wide variant-bool-fold; do
+    for name in variant-score variant-expr variant-list variant-list-bool variant-right variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross variant-bool variant-wide variant-bool-fold; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
@@ -543,6 +549,8 @@ check_variant_win64_abi() (
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror -DTEST_WIN64_ABI \
         compiler/tests/variant-caller.c \
         "$work/variant-score-win64-host.o" "$work/variant-expr-win64-host.o" \
+        "$work/variant-list-win64-host.o" "$work/variant-list-bool-win64-host.o" \
+        "$work/variant-right-win64-host.o" \
         "$work/variant-map-win64-host.o" \
         "$work/variant-nat-bump-win64-host.o" \
         "$work/variant-choice-win64-host.o" \
