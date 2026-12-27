@@ -1,0 +1,26 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+Tree = #@{} {
+    Leaf(byte : U8);
+    Node(left : U8 -> U8 -> Tree)(mid : Tree)(right : U8 -> Tree);
+};
+
+grow = \ (xs : List U8) -> Tree = ^ xs {
+    Nil => Tree.Leaf 7;
+    Cons byte tail => Tree.Node
+        (\ (_ : U8) (b : U8) -> Tree = Tree.Leaf b)
+        (grow tail)
+        (\ (_ : U8) -> Tree = Tree.Leaf byte);
+};
+
+walk = \ (tree : Tree) (end : List U8) -> List U8 = ^ tree {
+    Leaf byte => List.Cons U8 byte end;
+    Node left mid right =>
+        walk (left 2 3) (walk mid (walk (right 4) end));
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons first tail => walk (grow tail) (List.Cons U8 first (List.Nil U8));
+}

@@ -78,6 +78,9 @@ extern int vecRoundTrip(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int vecNonempty(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int functionChild(const uint8_t *input, size_t input_len,
+                         uint8_t *output, size_t output_cap, size_t *output_len,
+                         uint64_t *scratch, size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -453,5 +456,43 @@ int main(void) {
     if (vecNonempty(input, 0, output, 8, &length, share_scratch, 4096) != 0 ||
         length != 1 || output[0] != 42)
         return 72;
+    const uint8_t nested[] = {9, 5, 6};
+    const uint8_t expected[4][6] = {
+        {0}, {7, 9}, {3, 7, 5, 9}, {3, 3, 7, 6, 5, 9}
+    };
+    for (size_t n = 0; n <= sizeof nested; ++n) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        if (functionChild(nested, n, output, 8, &length, share_scratch,
+                          4096) != 0 || length != 2 * n ||
+            memcmp(output, expected[n], length) != 0)
+            return 73;
+    }
+    const uint8_t missed[] = {1, 0, 1};
+    length = 99;
+    const uint8_t missed_expected[] = {3, 3, 7, 1, 0, 1};
+    if (functionChild(missed, sizeof missed, output, 8, &length,
+                      share_scratch, 4096) != 0 || length != 6 ||
+        memcmp(output, missed_expected, 6) != 0)
+        return 74;
+    for (size_t words = 5; words < 512; ++words) {
+        memset(output, 0xa5, sizeof output);
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = functionChild(nested, sizeof nested, output, 8, &length,
+                                   share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 75;
+        if (status == 2) {
+            if (length != 99)
+                return 76;
+            for (size_t i = 0; i < sizeof output; ++i) {
+                if (output[i] != 0xa5)
+                    return 76;
+            }
+        } else if (status != 0 || length != 6 ||
+                   memcmp(output, expected[3], 6) != 0)
+            return 77;
+    }
     return 0;
 }

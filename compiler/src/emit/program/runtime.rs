@@ -166,6 +166,21 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
         Expr::Case { subject, .. } | Expr::BoolCase { subject, .. } => {
             emit_push(ir, id, 3, id, "0", subject, 4)
         }
+        Expr::Recur {
+            subject,
+            case,
+            depth,
+        } => {
+            // The closure adds one binding per argument over its captured field.
+            // Re-enter the case with the environment from before that field was bound.
+            writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1").unwrap();
+            let mut parent = format!("%env{id}");
+            for step in 0..=depth {
+                writeln!(ir, "  %recur{id}_index{step} = add i64 {parent}, 1\n  %recur{id}_ptr{step} = getelementptr i64, ptr %scratch, i64 %recur{id}_index{step}\n  %recur{id}_parent{step} = load i64, ptr %recur{id}_ptr{step}, align 1").unwrap();
+                parent = format!("%recur{id}_parent{step}");
+            }
+            writeln!(ir, "  %recur{id}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 3, i64 {case}, i64 0, i64 {parent}, i64 4)\n  br i1 %recur{id}_pushed, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 {subject}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
+        }
     }
     Ok(())
 }
@@ -401,6 +416,7 @@ fn emit_cases(ir: &mut String, program: &Program) {
                     arm,
                     "%case_value",
                     "%case_env",
+                    "%case_env",
                 );
             }
         }
@@ -440,7 +456,14 @@ fn emit_cases(ir: &mut String, program: &Program) {
                     if let Some(&next) = arm.children.get(child + 1) {
                         writeln!(ir, "  store i64 %{prefix}_env, ptr %child_answers_ptr, align 1\n  store i64 {}, ptr %child_index_ptr, align 1\n  %{prefix}_next_index = add i64 %child_case{id}_base, {}\n  %{prefix}_next_ptr = getelementptr i64, ptr %scratch, i64 %{prefix}_next_index\n  %{prefix}_next_value = load i64, ptr %{prefix}_next_ptr, align 1\n  store i64 %{prefix}_next_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  store i64 %child_env, ptr %env_slot, align 1\n  br label %case_dispatch", child + 1, next + 1).unwrap();
                     } else {
-                        emit_case_arm(ir, &prefix, arm, "%child_cons", &format!("%{prefix}_env"));
+                        emit_case_arm(
+                            ir,
+                            &prefix,
+                            arm,
+                            "%child_cons",
+                            &format!("%{prefix}_env"),
+                            "%child_env",
+                        );
                     }
                 }
             }
@@ -448,7 +471,14 @@ fn emit_cases(ir: &mut String, program: &Program) {
     }
 }
 
-fn emit_case_arm(ir: &mut String, prefix: &str, arm: &CaseArm, value_ref: &str, parent_env: &str) {
+fn emit_case_arm(
+    ir: &mut String,
+    prefix: &str,
+    arm: &CaseArm,
+    value_ref: &str,
+    parent_env: &str,
+    case_env: &str,
+) {
     let mut env = parent_env.to_string();
     if !arm.fields.is_empty() {
         writeln!(ir, "  %{prefix}_base = sub i64 {value_ref}, 1").unwrap();
@@ -456,6 +486,12 @@ fn emit_case_arm(ir: &mut String, prefix: &str, arm: &CaseArm, value_ref: &str, 
     for (index, &binder) in arm.fields.iter().enumerate() {
         writeln!(ir, "  %{prefix}_offset{index} = add i64 %{prefix}_base, {}\n  %{prefix}_field_ptr{index} = getelementptr i64, ptr %scratch, i64 %{prefix}_offset{index}\n  %{prefix}_field{index} = load i64, ptr %{prefix}_field_ptr{index}, align 1\n  %{prefix}_env{index} = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 %{prefix}_field{index}, i64 {env})\n  %{prefix}_ok{index} = icmp ne i64 %{prefix}_env{index}, 0\n  br i1 %{prefix}_ok{index}, label %{prefix}_ready{index}, label %exhausted\n{prefix}_ready{index}:", index + 1).unwrap();
         env = format!("%{prefix}_env{index}");
+    }
+    for (index, child) in arm.functions.iter().enumerate() {
+        let field = arm.fields[child.field];
+        let name = format!("{prefix}_function{index}");
+        writeln!(ir, "  %{name}_slot = call i64 @sigmal.program.bind(ptr %scratch, i64 {field}, i64 %{prefix}_field{}, i64 {case_env})\n  %{name}_slot_ok = icmp ne i64 %{name}_slot, 0\n  br i1 %{name}_slot_ok, label %{name}_slot_ready, label %exhausted\n{name}_slot_ready:\n  %{name}_closure = call i64 @sigmal.program.closure(ptr %scratch, i64 {}, i64 {}, i64 %{name}_slot)\n  %{name}_closure_ok = icmp ne i64 %{name}_closure, 0\n  br i1 %{name}_closure_ok, label %{name}_closure_ready, label %exhausted\n{name}_closure_ready:\n  %{name}_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {}, i64 %{name}_closure, i64 {env})\n  %{name}_env_ok = icmp ne i64 %{name}_env, 0\n  br i1 %{name}_env_ok, label %{name}_ready, label %exhausted\n{name}_ready:", child.field, child.var, child.body, child.answer).unwrap();
+        env = format!("%{name}_env");
     }
     writeln!(ir, "  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch", arm.body).unwrap();
 }

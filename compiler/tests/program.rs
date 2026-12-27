@@ -390,23 +390,46 @@ fn an_unused_first_child_keeps_the_second_answer() {
 }
 
 #[test]
-fn a_function_valued_recursive_child_needs_another_runtime_shape() {
+fn a_function_valued_recursive_child_reuses_the_case() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-function-child.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("functionChild", target).unwrap();
+        assert!(ir.contains("_function0_closure"));
+        assert!(ir.contains("_parent1"));
+    }
+}
+
+#[test]
+fn an_unused_record_child_does_not_block_the_other_recursive_answer() {
     let source = br#"&{ List; } = .std.core;
 &{ U8; } = .machine;
-Tree = #@{} { Leaf; Branch(child : U8 -> Tree); };
-make = \ (xs : List U8) -> Tree = ^ xs {
+Tree = #@{} { Leaf; Node(kids : &{ left : Tree; right : Tree; })(next : Tree); };
+grow = \ (xs : List U8) -> Tree = ^ xs {
     Nil => Tree.Leaf;
-    Cons _ tail => Tree.Branch (\ (byte : U8) -> Tree = make tail);
+    Cons _ tail => Tree.Node &{ left = Tree.Leaf; right = Tree.Leaf; } (grow tail);
 };
 walk = \ (tree : Tree) -> List U8 = ^ tree {
     Leaf => List.Nil U8;
-    Branch child => walk (child 0);
+    Node _ next => List.Cons U8 1 (walk next);
 };
-\ (xs : List U8) -> List U8 = walk (make xs)"#;
+\ (xs : List U8) -> List U8 = walk (grow xs)"#;
     let unit = Compiler::new().check(source).unwrap();
-    let error = unit.program_ir("walkProgram", Target::X86_64).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.message.contains("direct recursive fields"));
+    unit.program_ir("skipRecordChild", Target::X86_64).unwrap();
+    let used = core::str::from_utf8(source).unwrap().replace(
+        "Node _ next => List.Cons U8 1 (walk next);",
+        "Node kids next => List.Cons U8 1 (walk kids.left);",
+    );
+    let unit = Compiler::new().check(used.as_bytes()).unwrap();
+    assert!(
+        unit.program_ir("needRecordChild", Target::X86_64)
+            .unwrap_err()
+            .message
+            .contains("non-record recursive fields")
+    );
 }
 
 #[test]

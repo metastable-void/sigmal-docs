@@ -510,6 +510,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-variant-fields.sigmal > "$work/fields-program-wasm.o"
 "$cli" wasm32-object treeProgram program \
     < book/src/examples/program-tree.sigmal > "$work/tree-program-wasm.o"
+"$cli" wasm32-object functionChild program \
+    < book/src/examples/program-function-child.sigmal > "$work/function-child-program-wasm.o"
 "$cli" wasm32-object leftmostProgram program \
     < book/src/examples/program-tree-shared.sigmal > "$work/tree-shared-program-wasm.o"
 "$cli" wasm32-object rightmostProgram program \
@@ -559,6 +561,7 @@ wasm-validate "$work/tidy-program.wasm"
     --object "floatProgram=$work/float-program-wasm.o" \
     --object "variantFields=$work/fields-program-wasm.o" \
     --object "treeProgram=$work/tree-program-wasm.o" \
+    --object "functionChild=$work/function-child-program-wasm.o" \
     --object "leftmostProgram=$work/tree-shared-program-wasm.o" \
     --object "rightmostProgram=$work/tree-right-program-wasm.o" \
     --object "recordChoice=$work/record-choice-program-wasm.o" \
@@ -621,6 +624,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-variant-fields.sigmal > "$work/fields-program.o"
         "$cli" x86_64-object treeProgram program \
             < book/src/examples/program-tree.sigmal > "$work/tree-program.o"
+        "$cli" x86_64-object functionChild program \
+            < book/src/examples/program-function-child.sigmal > "$work/function-child-program.o"
         "$cli" x86_64-object leftmostProgram program \
             < book/src/examples/program-tree-shared.sigmal > "$work/tree-shared-program.o"
         "$cli" x86_64-object rightmostProgram program \
@@ -654,6 +659,7 @@ case $(uname -s):$(uname -m) in
             "$work/option-program.o" "$work/filter-program.o" \
             "$work/fields-program.o" "$work/scalar-variant-program.o" \
             "$work/float-program.o" "$work/tree-program.o" \
+            "$work/function-child-program.o" \
             "$work/tree-shared-program.o" "$work/tree-right-program.o" \
             "$work/record-choice-program.o" "$work/share-scalar-program.o" \
             "$work/constructor-program.o" "$work/constructor-key-program.o" \

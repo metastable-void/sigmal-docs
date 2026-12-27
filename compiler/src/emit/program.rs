@@ -32,6 +32,11 @@ enum Expr {
         arms: Vec<CaseArm>,
         nullary: Vec<usize>,
     },
+    Recur {
+        subject: Id,
+        case: Id,
+        depth: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +45,15 @@ struct CaseArm {
     fields: Vec<Id>,
     children: Vec<usize>,
     answers: Vec<Id>,
+    functions: Vec<FunctionChild>,
+}
+
+#[derive(Clone, Debug)]
+struct FunctionChild {
+    field: usize,
+    answer: Id,
+    var: Id,
+    body: Id,
 }
 
 enum ScalarInputs {
@@ -61,8 +75,13 @@ impl Expr {
             } => {
                 let mut children = vec![subject];
                 children.extend(arms.iter().map(|arm| arm.body));
+                children.extend(
+                    arms.iter()
+                        .flat_map(|arm| arm.functions.iter().map(|f| f.body)),
+                );
                 children
             }
+            Self::Recur { subject, .. } => vec![subject],
         }
     }
 }
@@ -123,13 +142,18 @@ impl Program {
         let mut terms = BTreeMap::new();
         let mut keys = BTreeMap::new();
         let mut naturals = BTreeMap::new();
+        let mut extra = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
             k.spend(1)?;
             if terms.contains_key(&id) {
                 continue;
             }
-            let expr = Self::classify(&mut k, id, &mut keys, &mut naturals)?;
+            let expr = if let Some(expr) = extra.remove(&id) {
+                expr
+            } else {
+                Self::classify(&mut k, id, &mut keys, &mut naturals, &mut extra)?
+            };
             pending.extend(expr.children());
             terms.insert(id, expr);
         }
@@ -248,6 +272,7 @@ impl Program {
         id: Id,
         keys: &mut BTreeMap<Symbol, usize>,
         naturals: &mut BTreeMap<u128, Id>,
+        extra: &mut BTreeMap<Id, Expr>,
     ) -> Result<Expr> {
         if matches!(
             k.get(id),
@@ -419,21 +444,15 @@ impl Program {
                     let mut children = Vec::new();
                     if elim.recursive {
                         for (value, shape) in k.children(elim.family, index, &binders, 0)? {
-                            let Children::Leaf(_) = shape else {
-                                return Err(Diagnostic::unsupported(
-                                    "a pure program needs direct recursive fields",
-                                ));
-                            };
-                            children.push(
-                                binders
-                                    .iter()
-                                    .position(|&field| field == value)
-                                    .ok_or_else(|| {
-                                        Diagnostic::unsupported(
-                                            "a pure program has an unknown recursive field",
-                                        )
-                                    })?,
-                            );
+                            let field = binders
+                                .iter()
+                                .position(|&field| field == value)
+                                .ok_or_else(|| {
+                                    Diagnostic::unsupported(
+                                        "a pure program has an unknown recursive field",
+                                    )
+                                })?;
+                            children.push((field, shape));
                         }
                     }
                     let mut answers = Vec::new();
@@ -448,11 +467,50 @@ impl Program {
                     }
                     let mut used_children = Vec::new();
                     let mut used_answers = Vec::new();
+                    let mut functions = Vec::new();
                     // DECISION(2026-12-27): Evaluate only answers referenced by the arm. Why: traversing an unused child of a shared tree can exhaust scratch exponentially.
-                    for (child, answer) in children.into_iter().zip(answers) {
+                    for ((field, mut shape), answer) in children.into_iter().zip(answers) {
                         if k.mentions(body, answer)? {
-                            used_children.push(child);
-                            used_answers.push(answer);
+                            let mut args = Vec::new();
+                            let subject = loop {
+                                match shape {
+                                    Children::Leaf(item) => break item.value,
+                                    Children::Function(var, _, inner) => {
+                                        args.push(var);
+                                        shape = *inner;
+                                    }
+                                    Children::Record(_) => {
+                                        return Err(Diagnostic::unsupported(
+                                            "a pure program needs non-record recursive fields",
+                                        ));
+                                    }
+                                }
+                            };
+                            if args.is_empty() {
+                                used_children.push(field);
+                                used_answers.push(answer);
+                            } else {
+                                // DECISION(2026-12-28): Re-enter the original case from a closure instead of expanding another recursive case. Why: the finite VM graph must handle function-valued children without growing during compilation.
+                                let recur = k.put(Node::Var)?;
+                                extra.insert(
+                                    recur,
+                                    Expr::Recur {
+                                        subject,
+                                        case: id,
+                                        depth: args.len(),
+                                    },
+                                );
+                                let mut nested = recur;
+                                for &var in args.iter().skip(1).rev() {
+                                    nested = k.put(Node::Lam { var, body: nested })?;
+                                }
+                                functions.push(FunctionChild {
+                                    field,
+                                    answer,
+                                    var: args[0],
+                                    body: nested,
+                                });
+                            }
                         }
                     }
                     arms.push(CaseArm {
@@ -460,6 +518,7 @@ impl Program {
                         fields: binders,
                         children: used_children,
                         answers: used_answers,
+                        functions,
                     });
                 }
                 let nullary = counts
@@ -584,37 +643,38 @@ mod tests {
             .kernel;
         let mut keys = BTreeMap::new();
         let mut naturals = BTreeMap::new();
+        let mut extra = BTreeMap::new();
         for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE] {
             assert!(matches!(
-                Program::classify(&mut k, id, &mut keys, &mut naturals)?,
+                Program::classify(&mut k, id, &mut keys, &mut naturals, &mut extra)?,
                 Expr::Word(0)
             ));
         }
         let list = k.sequences.as_ref().unwrap().list.value;
         let list_u8 = k.apply(list, U8, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, list_u8, &mut keys, &mut naturals)?,
+            Program::classify(&mut k, list_u8, &mut keys, &mut naturals, &mut extra)?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, list, &mut keys, &mut naturals)?,
+            Program::classify(&mut k, list, &mut keys, &mut naturals, &mut extra)?,
             Expr::App(..)
         ));
         let vector = k.indices.as_ref().unwrap().vector.value;
         let vec_u8 = k.apply(vector, U8, 0)?;
         let vec_u8_zero = k.apply(vec_u8, ZERO, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, vec_u8_zero, &mut keys, &mut naturals)?,
+            Program::classify(&mut k, vec_u8_zero, &mut keys, &mut naturals, &mut extra)?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, vec_u8, &mut keys, &mut naturals)?,
+            Program::classify(&mut k, vec_u8, &mut keys, &mut naturals, &mut extra)?,
             Expr::App(..)
         ));
         let (head, _) = k.spine(list)?;
         for id in [MEMORY, FOLD_BYTES, head] {
             assert_eq!(
-                Program::classify(&mut k, id, &mut keys, &mut naturals)
+                Program::classify(&mut k, id, &mut keys, &mut naturals, &mut extra)
                     .unwrap_err()
                     .kind,
                 ErrorKind::Unsupported
@@ -779,7 +839,14 @@ mod tests {
         let projection = k.put(Node::Projection(record, Symbol::Open(key)))?;
         let mut keys = BTreeMap::new();
         for id in [record, projection] {
-            let error = Program::classify(&mut k, id, &mut keys, &mut BTreeMap::new()).unwrap_err();
+            let error = Program::classify(
+                &mut k,
+                id,
+                &mut keys,
+                &mut BTreeMap::new(),
+                &mut BTreeMap::new(),
+            )
+            .unwrap_err();
             assert_eq!(error.kind, ErrorKind::Unsupported);
             assert!(error.message.contains("concrete record keys"));
         }
