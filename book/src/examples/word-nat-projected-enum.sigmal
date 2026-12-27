@@ -1,0 +1,17 @@
+Nat = .std.core.Nat;
+&{ U32; eqWord; wrapAdd; } = .machine;
+Mode = #{ Run; Skip; };
+twice = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (twice k) 2;
+};
+\ (flag : U32) (n : U32) -> U32 = {
+    mode = ^ eqWord flag 0 {
+        True => Mode.Run;
+        False => Mode.Skip;
+    };
+    (^ mode {
+        Run => &{ value = twice (.std.low.convert.u32.nat n); };
+        Skip => &{ value = (7 : U32); };
+    }).value
+}

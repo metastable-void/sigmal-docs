@@ -731,7 +731,7 @@ enum RecordFoldValue {
 enum StrictOperand {
     Fold(Id, Scalar),
     RecordFold(Id, Id),
-    Choice(Id, Id),
+    Choice(Id, Id, bool),
 }
 
 fn strict_operands(
@@ -744,7 +744,7 @@ fn strict_operands(
         Visit(Id, Id),
         Fold(Id, Scalar),
         RecordFold(Id, Id),
-        Choice(Id, Id),
+        Choice(Id, Id, bool),
     }
     let mut work = vec![Pending::Visit(value, output_ty)];
     let mut operands = Vec::new();
@@ -753,7 +753,9 @@ fn strict_operands(
         match task {
             Pending::Fold(id, scalar) => operands.push(StrictOperand::Fold(id, scalar)),
             Pending::RecordFold(id, ty) => operands.push(StrictOperand::RecordFold(id, ty)),
-            Pending::Choice(id, ty) => operands.push(StrictOperand::Choice(id, ty)),
+            Pending::Choice(id, ty, direct_enum) => {
+                operands.push(StrictOperand::Choice(id, ty, direct_enum));
+            }
             Pending::Visit(id, ty) if seen.insert((id, ty)) => {
                 if matches!(ty, U32 | U64)
                     && let Some((count, zero, next, acc)) = word_fold(k, id, ty)?
@@ -783,21 +785,48 @@ fn strict_operands(
                         };
                         work.push(Pending::Visit(x, source));
                     }
-                    Node::Cases { subject, ref elim } if elim.family == BOOL => {
-                        work.push(Pending::Choice(id, ty));
-                        work.push(Pending::Visit(subject, BOOL));
-                    }
-                    // DECISION(2026-12-26): Follow mixed application and projection spines. Why: either can enclose a selected function or record.
-                    Node::App(..) | Node::Projection(..) => {
+                    // DECISION(2026-12-28): Split an enum match only when a Boolean directly selects its constructor. Why: deeper choices can expand the fold search exponentially.
+                    Node::App(..) | Node::Projection(..) | Node::Cases { .. } => {
                         let mut head = id;
-                        while let Node::App(next, _) | Node::Projection(next, _) = k.get(head) {
-                            head = *next;
+                        let mut selected_family = None;
+                        loop {
+                            k.step(0)?;
+                            head = match k.get(head) {
+                                Node::App(next, _) | Node::Projection(next, _) => *next,
+                                Node::Cases { subject, elim }
+                                    if elim.family != BOOL
+                                        && elim.family != NAT
+                                        && !elim.recursive
+                                        && selected_family.is_none() =>
+                                {
+                                    selected_family = Some(elim.family);
+                                    *subject
+                                }
+                                _ => break,
+                            };
                         }
                         if let Node::Cases { subject, elim } = k.get(head)
                             && elim.family == BOOL
                         {
-                            work.push(Pending::Choice(id, ty));
-                            work.push(Pending::Visit(*subject, BOOL));
+                            let subject = *subject;
+                            let arms = [elim.arms[bool_index(false)], elim.arms[bool_index(true)]];
+                            if let Some(family) = selected_family {
+                                // shortcut: direct constructors only; track path assumptions before admitting chains.
+                                let mut direct = true;
+                                for arm in arms {
+                                    let value = k.force_arm(arm, 0)?;
+                                    if !matches!(k.get(value), Node::Constructor(owner, _) if *owner == family)
+                                    {
+                                        direct = false;
+                                        break;
+                                    }
+                                }
+                                if !direct {
+                                    continue;
+                                }
+                            }
+                            work.push(Pending::Choice(id, ty, selected_family.is_some()));
+                            work.push(Pending::Visit(subject, BOOL));
                         }
                     }
                     _ => {}
@@ -806,6 +835,8 @@ fn strict_operands(
             Pending::Visit(..) => {}
         }
     }
+    // DECISION(2026-12-28): Hoist strict folds before splitting a direct enum choice. Why: a shared fold must not run again inside its selected arm.
+    operands.sort_by_key(|operand| matches!(operand, StrictOperand::Choice(.., true)));
     Ok(operands)
 }
 
@@ -813,15 +844,16 @@ fn choice_arms_need_fold(
     k: &mut Kernel,
     candidate: Id,
     ty: Id,
+    direct_enum: bool,
     strict_seen: &BTreeSet<(Id, Id)>,
 ) -> Result<bool> {
     k.spend(strict_seen.len())?;
     let mut seen = strict_seen.clone();
     let mut visited = BTreeSet::new();
-    let mut work = vec![(candidate, ty)];
-    while let Some((id, ty)) = work.pop() {
+    let mut work = vec![(candidate, ty, direct_enum)];
+    while let Some((id, ty, direct_enum)) = work.pop() {
         k.step(0)?;
-        if !visited.insert((id, ty)) {
+        if !visited.insert((id, ty, direct_enum)) {
             continue;
         }
         // DECISION(2026-12-26): Skip choices without a reachable Nat family. Why: reducing applied arms can duplicate their argument DAGs.
@@ -837,7 +869,11 @@ fn choice_arms_need_fold(
             for operand in strict_operands(k, arm, ty, &mut seen)? {
                 match operand {
                     StrictOperand::Fold(..) | StrictOperand::RecordFold(..) => return Ok(true),
-                    StrictOperand::Choice(id, ty) => work.push((id, ty)),
+                    // DECISION(2026-12-28): Stop after one directly selected enum arm. Why: nested correlated choices can otherwise exhaust the fold search.
+                    StrictOperand::Choice(id, ty, next_enum) if !direct_enum => {
+                        work.push((id, ty, next_enum));
+                    }
+                    StrictOperand::Choice(..) => {}
                 }
             }
         }
@@ -848,11 +884,29 @@ fn choice_arms_need_fold(
 fn branches_to_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<Id>> {
     let mut strict_seen = BTreeSet::new();
     let operands = strict_operands(k, result, output_ty, &mut strict_seen)?;
+    let folds: Vec<_> = operands
+        .iter()
+        .filter_map(|operand| match operand {
+            StrictOperand::Fold(id, _) | StrictOperand::RecordFold(id, _) => Some(*id),
+            StrictOperand::Choice(..) => None,
+        })
+        .collect();
     for operand in operands {
-        if let StrictOperand::Choice(id, ty) = operand
-            && choice_arms_need_fold(k, id, ty, &strict_seen)?
-        {
-            return Ok(Some(id));
+        if let StrictOperand::Choice(id, ty, direct_enum) = operand {
+            let mut shared = false;
+            if direct_enum {
+                // shortcut: choices whose selector uses a strict fold can repeat another fold across later choices; add path-aware sharing if that cost matters.
+                // DECISION(2026-12-28): Keep a shared strict fold outside an enum split. Why: splitting first would emit its loop in each output branch.
+                for fold in &folds {
+                    if k.mentions(id, *fold)? {
+                        shared = true;
+                        break;
+                    }
+                }
+            }
+            if !shared && choice_arms_need_fold(k, id, ty, direct_enum, &strict_seen)? {
+                return Ok(Some(id));
+            }
         }
     }
     Ok(None)
@@ -1771,8 +1825,8 @@ impl<'a> Body<'a> {
                                 }
                             }
                         }
-                        StrictOperand::Choice(id, choice_ty)
-                            if choice_arms_need_fold(k, id, choice_ty, &active)? =>
+                        StrictOperand::Choice(id, choice_ty, direct_enum)
+                            if choice_arms_need_fold(k, id, choice_ty, direct_enum, &active)? =>
                         {
                             let result = self.choice_value(k, id, choice_ty, depth + 1)?;
                             Some((id, choice_ty, result))

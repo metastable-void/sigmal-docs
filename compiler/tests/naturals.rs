@@ -544,6 +544,186 @@ fn a_projected_choice_runs_only_the_selected_fold() {
 }
 
 #[test]
+fn a_projected_enum_choice_runs_only_the_selected_fold() {
+    let source = include_str!("../../book/src/examples/word-nat-projected-enum.sigmal");
+    let unit = check(source);
+    let binding = Export::new("projectedEnum", 2);
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert!(ir.contains("nat_test"));
+    assert!(ir.find("br i1").unwrap() < ir.find("nat_test").unwrap());
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&unit, target).unwrap();
+    }
+}
+
+#[test]
+fn a_fold_shared_with_an_enum_arm_runs_once() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapAdd; } = .machine;
+        Mode = #{ Run; Skip; };
+        twice = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0;
+            S k => wrapAdd (twice k) 2;
+        };
+        \ (flag : U32) (n : U32) -> U32 = {
+            p = twice (.std.low.convert.u32.nat n);
+            mode = ^ eqWord flag 0 { True => Mode.Run; False => Mode.Skip; };
+            wrapAdd ((^ mode {
+                Run => &{ value = p; };
+                Skip => &{ value = (7 : U32); };
+            }).value) p
+        }";
+    let unit = check(source);
+    let binding = Export::new("sharedEnumFold", 2);
+    let ir = binding.llvm_ir(&unit).unwrap();
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.starts_with("nat_test"))
+            .count(),
+        1
+    );
+    #[cfg(feature = "llvm")]
+    for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
+        binding.object(&unit, target).unwrap();
+    }
+}
+
+#[test]
+fn two_selected_enum_fields_share_their_fold() {
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; wrapAdd; } = .machine;
+        Mode = #{ Run; Skip; };
+        twice = \ (n : Nat) -> U32 = ^ n {
+            Zero => 0;
+            S k => wrapAdd (twice k) 2;
+        };
+        \ (flag : U32) (m : U32) (n : U32) -> U32 = {
+            r = twice (.std.low.convert.u32.nat m);
+            p = twice (.std.low.convert.u32.nat n);
+            mode = ^ eqWord flag 0 { True => Mode.Run; False => Mode.Skip; };
+            a = (^ mode {
+                Run => &{ value = p; };
+                Skip => &{ value = (7 : U32); };
+            }).value;
+            b = (^ mode {
+                Run => &{ value = wrapAdd p 1; };
+                Skip => &{ value = (9 : U32); };
+            }).value;
+            wrapAdd r (wrapAdd a b)
+        }";
+    let unit = check(source);
+    let ir = Export::new("selectedEnumFields", 3).llvm_ir(&unit).unwrap();
+    assert!(!ir.contains("choice_value"));
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.starts_with("nat_test"))
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn a_nat_selected_enum_fold_remains_outside_this_lowering() {
+    let source = include_str!("../../book/src/examples/word-nat-projected-enum.sigmal").replace(
+        "^ eqWord flag 0 {\n        True => Mode.Run;\n        False => Mode.Skip;",
+        "^ (.std.low.convert.u32.nat flag) {\n        Zero => Mode.Run;\n        S k => Mode.Skip;",
+    );
+    let unit = check(&source);
+    assert!(Export::new("natSelectedEnum", 2).llvm_ir(&unit).is_err());
+}
+
+#[test]
+fn correlated_enum_choices_without_folds_keep_their_budget() {
+    let mut mode = String::from("Mode.Run");
+    for _ in 0..16 {
+        mode = format!("step ({mode}) w");
+    }
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; } = .machine;
+        Mode = #{ Run; Skip; };
+        step = \ (m : Mode) (w : U32) -> Mode = ^ m {
+            Run => ^ eqWord w 0 { True => Mode.Skip; False => Mode.Run; };
+            Skip => ^ eqWord w 0 { True => Mode.Run; False => Mode.Skip; };
+        };
+        \ (w : U32) -> U32 = {
+            mode = MODE_CHAIN;
+            (^ mode {
+                Run => &{ value = (1 : U32); size = (0 : Nat); };
+                Skip => &{ value = (2 : U32); size = (1 : Nat); };
+            }).value
+        }"
+    .replace("MODE_CHAIN", &mode);
+    let unit = check(&source);
+    let ir = Export::new("enumChain", 1).llvm_ir(&unit).unwrap();
+    assert!(!ir.contains("nat_test"));
+}
+
+#[test]
+fn correlated_boolean_arms_under_an_enum_keep_their_budget() {
+    let mut chain = String::from("a0 = Mode.Run; b0 = Mode.Skip;");
+    for i in 1..16 {
+        chain.push_str(&format!(
+            "a{i} = ^ eqWord w 0 {{ True => a{}; False => b{}; }}; \
+             b{i} = ^ eqWord w 0 {{ True => b{}; False => a{}; }};",
+            i - 1,
+            i - 1,
+            i - 1,
+            i - 1
+        ));
+    }
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; } = .machine;
+        Mode = #{ Run; Skip; };
+        \ (w : U32) -> U32 = {
+            CHAINS
+            (^ a15 {
+                Run => &{ value = (1 : U32); size = (0 : Nat); };
+                Skip => &{ value = (2 : U32); size = (1 : Nat); };
+            }).value
+        }"
+    .replace("CHAINS", &chain);
+    let ir = Export::new("boolEnumChain", 1)
+        .llvm_ir(&check(&source))
+        .unwrap();
+    assert!(!ir.contains("nat_test"));
+}
+
+#[test]
+fn nested_record_choices_under_an_enum_keep_their_budget() {
+    let mut chain = String::from(
+        "a0 = &{ value = (1 : U32); size = (0 : Nat); }; \
+         b0 = &{ value = (2 : U32); size = (1 : Nat); };",
+    );
+    for i in 1..16 {
+        chain.push_str(&format!(
+            "a{i} = ^ eqWord w 0 {{ True => a{}; False => b{}; }}; \
+             b{i} = ^ eqWord w 0 {{ True => b{}; False => a{}; }};",
+            i - 1,
+            i - 1,
+            i - 1,
+            i - 1
+        ));
+    }
+    let source = r"Nat = .std.core.Nat;
+        &{ U32; eqWord; } = .machine;
+        Mode = #{ Run; Skip; };
+        \ (w : U32) -> U32 = {
+            CHAINS
+            mode = ^ eqWord w 0 { True => Mode.Run; False => Mode.Skip; };
+            (^ mode {
+                Run => &{ value = a15.value; size = (0 : Nat); };
+                Skip => &{ value = b15.value; size = (1 : Nat); };
+            }).value
+        }"
+    .replace("CHAINS", &chain);
+    let ir = Export::new("recordEnumChain", 1)
+        .llvm_ir(&check(&source))
+        .unwrap();
+    assert!(!ir.contains("nat_test"));
+}
+
+#[test]
 fn a_projected_choice_joins_before_one_foreign_call() {
     let source = include_str!("../../book/src/examples/word-nat-projected-call.sigmal");
     let unit = check(source);
