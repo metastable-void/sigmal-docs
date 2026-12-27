@@ -639,6 +639,21 @@ mod tests {
     }
 
     #[test]
+    fn an_impossible_vec_arm_remains_checked_in_the_program() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-vec-nonempty.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        assert!(
+            program
+                .terms
+                .values()
+                .any(|expr| { matches!(expr, Expr::Case { arms, .. } if arms.is_empty()) })
+        );
+        Ok(())
+    }
+
+    #[test]
     fn closed_natural_predecessors_share_their_values() -> Result<()> {
         let unit = Compiler::new().check(include_bytes!(
             "../../../book/src/examples/program-nat-closed.sigmal"

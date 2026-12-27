@@ -1,0 +1,15 @@
+&{ Nat; Bool; List; Vec; list; } = .std.core;
+&{ U8; } = .machine;
+
+\ (xs : List U8) -> List U8 = {
+    n = list.length U8 xs;
+    tail = list.toVec U8 xs;
+    present = ^ xs { Nil => Bool.False; Cons _ _ => Bool.True; };
+    v : Vec U8 (Nat.S n) = ^ present {
+        False => Vec.Cons U8 n 42 tail;
+        True => Vec.Cons U8 n 43 tail;
+    };
+    ^ v {
+        Cons k x rest => List.Cons U8 x (list.fromVec U8 k rest);
+    }
+}

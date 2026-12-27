@@ -75,6 +75,9 @@ extern int vecFirst(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int vecRoundTrip(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
+extern int vecNonempty(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -442,5 +445,13 @@ int main(void) {
     if (vecRoundTrip(input, 0, output, 8, &length, share_scratch, 4096) != 0 ||
         length != 0)
         return 70;
+    length = 99;
+    if (vecNonempty(input, 4, output, 8, &length, share_scratch, 4096) != 0 ||
+        length != 5 || output[0] != 43 || memcmp(input, output + 1, 4) != 0)
+        return 71;
+    length = 99;
+    if (vecNonempty(input, 0, output, 8, &length, share_scratch, 4096) != 0 ||
+        length != 1 || output[0] != 42)
+        return 72;
     return 0;
 }

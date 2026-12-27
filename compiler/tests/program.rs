@@ -93,6 +93,21 @@ fn indexed_vec_match_lowers_to_a_pure_program() {
 }
 
 #[test]
+fn indexed_vec_match_can_omit_an_impossible_arm() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-vec-nonempty.sigmal"
+        ))
+        .unwrap();
+    unit.program_ir("vecNonempty", Target::X86_64).unwrap();
+    let invalid = include_str!("../../book/src/examples/program-vec-nonempty.sigmal")
+        .replace("^ v {", "^ tail {");
+    let error = Compiler::new().check(invalid.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("missing match arm"));
+}
+
+#[test]
 fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
     let unit = Compiler::new()
         .check(include_bytes!(
