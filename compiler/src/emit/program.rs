@@ -1011,4 +1011,45 @@ mod tests {
                 .any(|expr| matches!(expr, Expr::Var(id) if *id == program.input))
         );
     }
+
+    #[test]
+    fn grouped_record_answer_skips_an_unused_child() {
+        let unit = Compiler::new()
+            .check(include_bytes!(
+                "../../../book/src/examples/program-record-unused-child.sigmal"
+            ))
+            .unwrap();
+        let program = Program::build(&unit).unwrap();
+        let left_key: Symbol = "left".into();
+        let left = program
+            .terms
+            .iter()
+            .find_map(|(&id, expr)| match (program.kernel.get(id), expr) {
+                (Node::Record(row), Expr::Construct { tag, .. })
+                    if row.first().is_some_and(|(key, _)| key == &left_key) =>
+                {
+                    Some(*tag)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let mut found = false;
+        for expr in program.terms.values() {
+            let Expr::Case { arms, .. } = expr else {
+                continue;
+            };
+            for arm in arms {
+                if arm.fields.len() == 1 && !arm.children.is_empty() {
+                    assert_eq!(arm.children.len(), 1);
+                    assert_eq!(arm.answers.len(), 1);
+                    assert_eq!(arm.children[0].1, [left]);
+                    found = true;
+                }
+            }
+        }
+        assert!(found);
+        for target in [crate::Target::X86_64, crate::Target::Wasm32] {
+            unit.program_ir("leftmostGrouped", target).unwrap();
+        }
+    }
 }
