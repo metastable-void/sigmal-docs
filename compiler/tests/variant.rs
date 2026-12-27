@@ -458,6 +458,42 @@ fn a_scalar_match_can_inspect_a_selected_recursive_answer() {
 }
 
 #[test]
+fn a_scalar_match_can_inspect_three_selected_recursive_answers() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-nested-selected-answer.sigmal"
+        ))
+        .unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, FLAG, V::Child, V::Child, V::Child][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        Export::new("nestedSelectedAnswer", 0)
+            .variant_result_ir(&checked, cases, target)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_nested_answer_selection_cannot_inspect_a_raw_child() {
+    let source = include_str!("../../book/src/examples/variant-nested-selected-answer.sigmal")
+        .replace("False => rewrite c;", "False => c;");
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, FLAG, V::Child, V::Child, V::Child][..]),
+    ];
+    assert_eq!(
+        Export::new("rawChild", 0)
+            .variant_result_ir(&checked, cases, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn repeated_selected_answer_matches_keep_one_scalar_consumer() {
     let mut sum = String::from("0");
     for _ in 0..9 {

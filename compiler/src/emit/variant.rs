@@ -87,6 +87,23 @@ enum OutputRef {
     Emitted(String),
 }
 
+fn selects_answers(k: &mut Kernel, value: Id, answers: &BTreeMap<Id, OutputRef>) -> Result<bool> {
+    let mut seen = BTreeSet::new();
+    let mut work = vec![value];
+    while let Some(id) = work.pop() {
+        k.step(0)?;
+        if answers.contains_key(&id) || !seen.insert(id) {
+            continue;
+        }
+        if !matches!(k.get(id), Node::Cases { elim, .. } if elim.family == BOOL) {
+            return Ok(false);
+        }
+        let choice = Choice::find(k, id)?;
+        work.extend([choice.yes, choice.no]);
+    }
+    Ok(true)
+}
+
 // DECISION(2026-12-27): Join each strict scalar match before its consumer. Why: independent matches then share their surrounding expression. Rejected: splitting the whole constructor or scalar field (it expands exponentially).
 fn scalar_branch(
     k: &mut Kernel,
@@ -131,13 +148,12 @@ fn scalar_branch(
                     work.push((subject, subject, BOOL, false));
                 }
             }
-            // DECISION(2026-12-27): Follow only a choice between two bound answers. Why: traversing unrelated family matches can duplicate scalar consumers and lose branch assumptions. Rejected: walking every non-Nat match subject (it regresses existing programs).
+            // DECISION(2026-12-27): Follow a Boolean selection only when every leaf is a bound answer. Why: unrelated matches need their existing scalar path. Rejected: walking every non-Nat match subject (it regresses existing programs).
             Node::Cases { subject, ref elim } if elim.family != NAT => {
-                if matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL) {
-                    let choice = Choice::find(k, subject)?;
-                    if answers.contains_key(&choice.yes) && answers.contains_key(&choice.no) {
-                        work.push((subject, operand, operand_ty, false));
-                    }
+                if matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL)
+                    && selects_answers(k, subject, answers)?
+                {
+                    work.push((subject, operand, operand_ty, false));
                 }
             }
             _ => {}

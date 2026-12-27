@@ -504,6 +504,29 @@ check_word_nat() (
     echo 'Word-backed pure Nat recursion matched C on x86-64 and Wasm.'
 )
 
+check_variant_nested_answer() (
+    for target in x86_64 wasm32; do
+        "$cli" "$target-object" nestedSelectedAnswer \
+            variant-result/Leaf:U32,Pick:Bool+Bool+Self+Self+Self \
+            < book/src/examples/variant-nested-selected-answer.sigmal \
+            > "$work/$target-nested-answer.o"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror \
+        compiler/tests/nested-answer-caller.c "$work/x86_64-nested-answer.o" \
+        -o "$work/nested-answer"
+    "$work/nested-answer"
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    "${CLANG:-$tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
+        -O2 -std=c11 -Wall -Wextra -Werror \
+        -c compiler/tests/nested-answer-caller.c -o "$work/nested-answer-caller.o"
+    wasm_ld="${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld"
+    "$wasm_ld" --no-entry --export=check_nested_answer \
+        "$work/nested-answer-caller.o" "$work/wasm32-nested-answer.o" \
+        -o "$work/nested-answer.wasm"
+    test "$(wasm-interp "$work/nested-answer.wasm" -r check_nested_answer)" = \
+        'check_nested_answer() => i32:0'
+)
+
 check_variant_win64_abi() (
     tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
     "$cli" windows-x86_64-ir variantScore variant/Red,Green:U8,Blue:U32+Bool,Float:Float32 \
