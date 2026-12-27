@@ -69,6 +69,7 @@ impl Expr {
 
 struct Program {
     terms: BTreeMap<Id, Expr>,
+    memo: BTreeMap<Id, BTreeSet<Id>>,
     root: Id,
     input: Id,
     list_cons: usize,
@@ -131,8 +132,33 @@ impl Program {
             pending.extend(expr.children());
             terms.insert(id, expr);
         }
+        let mut incoming = BTreeMap::new();
+        for expr in terms.values() {
+            for child in expr.children() {
+                k.spend(1)?;
+                *incoming.entry(child).or_insert(0usize) += 1;
+            }
+        }
+        let mut memo = BTreeMap::new();
+        for (id, count) in incoming {
+            if count > 1
+                && matches!(
+                    terms.get(&id),
+                    Some(
+                        Expr::App(..)
+                            | Expr::Project(..)
+                            | Expr::Case { .. }
+                            | Expr::BoolCase { .. }
+                            | Expr::Construct { nullary: None, .. }
+                    )
+                )
+            {
+                memo.insert(id, k.free_variables(id)?.iter().copied().collect());
+            }
+        }
         Ok(Self {
             terms,
+            memo,
             root,
             input,
             list_cons: cons,
@@ -507,6 +533,46 @@ impl Program {
 mod tests {
     use super::*;
     use crate::{Compiler, ErrorKind, Limits};
+
+    #[test]
+    fn branch_result_reuses_one_checked_application() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-share-branch.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        let mut counts = BTreeMap::new();
+        for expr in program.terms.values() {
+            for child in expr.children() {
+                *counts.entry(child).or_insert(0usize) += 1;
+            }
+        }
+        assert!(counts.iter().any(|(&id, &count)| {
+            count >= 2
+                && matches!(program.terms.get(&id), Some(Expr::App(..)))
+                && program.memo.contains_key(&id)
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn older_environment_reuses_one_checked_match() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-share-older-env.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        let mut counts = BTreeMap::new();
+        for expr in program.terms.values() {
+            for child in expr.children() {
+                *counts.entry(child).or_insert(0usize) += 1;
+            }
+        }
+        assert!(counts.iter().any(|(&id, &count)| {
+            count >= 2
+                && matches!(program.terms.get(&id), Some(Expr::Case { subject, .. })
+                    if program.memo.get(&id).is_some_and(|vars| vars.len() == 1 && vars.contains(subject)))
+        }));
+        Ok(())
+    }
 
     #[test]
     fn a_runtime_record_choice_keeps_its_projection() -> Result<()> {

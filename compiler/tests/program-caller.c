@@ -57,6 +57,15 @@ extern int filterMade(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int dynamicKey(const uint8_t *input, size_t input_len, uint8_t *output,
                       size_t output_cap, size_t *output_len, uint64_t *scratch,
                       size_t scratch_words);
+extern int branchShare(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
+extern int scalarShare(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
+extern int olderShare(const uint8_t *input, size_t input_len, uint8_t *output,
+                      size_t output_cap, size_t *output_len, uint64_t *scratch,
+                      size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -350,5 +359,50 @@ int main(void) {
                    share_scratch, 4096) != 0 || length != sizeof key_expected ||
         memcmp(output, key_expected, sizeof key_expected) != 0)
         return 54;
+    length = 99;
+    if (branchShare(share_input, sizeof share_input, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 1 || output[0] != 20)
+        return 55;
+    uint8_t branch_input[40];
+    memset(branch_input, 1, sizeof branch_input);
+    length = 99;
+    if (branchShare(branch_input, sizeof branch_input, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 1 || output[0] != 40)
+        return 56;
+    length = 99;
+    if (scalarShare(share_input, sizeof share_input, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 1 || output[0] != 255)
+        return 61;
+    length = 99;
+    if (scalarShare(input, 4, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 1 || output[0] != 175)
+        return 62;
+    length = 99;
+    if (olderShare(share_input, sizeof share_input, output, 8, &length,
+                   share_scratch, 4096) != 0 || length != 1 || output[0] != 40)
+        return 63;
+    length = 99;
+    if (olderShare(input, 4, output, 8, &length,
+                   share_scratch, 4096) != 0 || length != 1 || output[0] != 20)
+        return 64;
+    for (size_t words = 5; words < 512; ++words) {
+        memset(output, 0xa5, sizeof output);
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = branchShare(input, 4, output, 8, &length,
+                                 share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 57;
+        if (status == 2) {
+            if (length != 99)
+                return 58;
+            for (size_t i = 0; i < sizeof output; ++i) {
+                if (output[i] != 0xa5)
+                    return 59;
+            }
+        } else if (status != 0 || length != 1 || output[0] != 10) {
+            return 60;
+        }
+    }
     return 0;
 }

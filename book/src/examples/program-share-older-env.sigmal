@@ -1,0 +1,17 @@
+&{ List; } = .std.core;
+&{ U8; U32; wrapAdd; widen; lowByte; } = .machine;
+
+go = \ (xs : List U8) (seed : U32) -> U32 = ^ xs {
+    Nil => seed;
+    Cons byte tail => {
+        peek = ^ tail {
+            Nil => 1;
+            Cons next more => widen next;
+        };
+        rest = go tail (wrapAdd seed peek);
+        wrapAdd peek rest
+    };
+};
+
+\ (xs : List U8) -> List U8 =
+    List.Cons U8 (lowByte (go xs 0)) (List.Nil U8)

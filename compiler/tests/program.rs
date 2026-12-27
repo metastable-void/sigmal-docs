@@ -242,6 +242,20 @@ map"#;
 }
 
 #[test]
+fn a_shared_branch_result_uses_runtime_memoization() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-share-branch.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("branchShare", target).unwrap();
+        assert!(ir.contains("@sigmal.program.memo.find"));
+        assert!(ir.contains("after_memo:"));
+    }
+}
+
+#[test]
 fn a_list_shaped_branded_family_can_be_used_internally() {
     let source = br#"&{ List; } = .std.core;
 &{ U8; eqWord; widen; } = .machine;

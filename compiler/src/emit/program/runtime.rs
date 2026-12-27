@@ -14,17 +14,25 @@ pub(crate) fn program_ir(unit: &Checked, name: &str, target: Target) -> Result<S
     } else {
         ir.push_str("  %input_size = add i64 %input_len, 0\n  %output_size = add i64 %output_cap, 0\n  %scratch_size = add i64 %scratch_words, 0\n");
     }
+    let memo = !program.memo.is_empty();
+    let header = if memo { 6 } else { 5 };
     ir.push_str(
         r"  %heap_slot = getelementptr i64, ptr %scratch, i64 0
   %sp_slot = getelementptr i64, ptr %scratch, i64 1
   %pc_slot = getelementptr i64, ptr %scratch, i64 2
   %env_slot = getelementptr i64, ptr %scratch, i64 3
   %value_slot = getelementptr i64, ptr %scratch, i64 4
-  %enough = icmp uge i64 %scratch_size, 5
-  br i1 %enough, label %decode_start, label %exhausted
-decode_start:
-  store i64 5, ptr %heap_slot, align 1
-  store i64 %scratch_size, ptr %sp_slot, align 1
+",
+    );
+    if memo {
+        ir.push_str("  %memo_head_slot = getelementptr i64, ptr %scratch, i64 5\n");
+    }
+    writeln!(ir, "  %enough = icmp uge i64 %scratch_size, {header}\n  br i1 %enough, label %decode_start, label %exhausted\ndecode_start:\n  store i64 {header}, ptr %heap_slot, align 1").unwrap();
+    if memo {
+        ir.push_str("  store i64 0, ptr %memo_head_slot, align 1\n");
+    }
+    ir.push_str(
+        r"  store i64 %scratch_size, ptr %sp_slot, align 1
   br label %decode
 decode:
   %di = phi i64 [ %input_size, %decode_start ], [ %di_next, %decode_more ]
@@ -52,10 +60,18 @@ decode_done:
     .unwrap();
     writeln!(
         ir,
-        "  %bound = icmp ne i64 %input_env, 0\n  br i1 %bound, label %run_start, label %exhausted\nrun_start:\n  store i64 {}, ptr %pc_slot, align 1\n  store i64 %input_env, ptr %env_slot, align 1\n  br label %dispatch\ndispatch:\n  %pc = load i64, ptr %pc_slot, align 1\n  switch i64 %pc, label %invalid [",
+        "  %bound = icmp ne i64 %input_env, 0\n  br i1 %bound, label %run_start, label %exhausted\nrun_start:\n  store i64 {}, ptr %pc_slot, align 1\n  store i64 %input_env, ptr %env_slot, align 1\n  br label %dispatch\ndispatch:\n  %pc = load i64, ptr %pc_slot, align 1",
         program.root
     )
     .unwrap();
+    if memo {
+        ir.push_str("  switch i64 %pc, label %term_dispatch [\n");
+        for id in program.memo.keys() {
+            writeln!(ir, "    i64 {id}, label %memo_probe").unwrap();
+        }
+        ir.push_str("  ]\nterm_dispatch:\n");
+    }
+    ir.push_str("  switch i64 %pc, label %invalid [\n");
     for id in program.terms.keys() {
         writeln!(ir, "    i64 {id}, label %term{id}").unwrap();
     }
@@ -68,11 +84,14 @@ decode_done:
         program.kernel.spend(ir.len() - charged)?;
         charged = ir.len();
     }
+    if memo {
+        emit_memo_probe(&mut ir);
+    }
     emit_resume(&mut ir, &program);
     emit_cases(&mut ir, &program);
     emit_output(&mut ir, size);
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
-    emit_helpers(&mut ir);
+    emit_helpers(&mut ir, &program.memo);
     ir.push_str("declare void @llvm.trap()\nattributes #0 = { \"no-builtins\" }\n");
     program.kernel.spend(ir.len() - charged)?;
     Ok(ir)
@@ -155,8 +174,31 @@ fn emit_push(ir: &mut String, id: Id, tag: u8, a: Id, b: &str, next: Id, words: 
     writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %pushed{id} = call i1 @sigmal.program.push(ptr %scratch, i64 {tag}, i64 {a}, i64 {b}, i64 %env{id}, i64 {words})\n  br i1 %pushed{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 {next}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
 }
 
+fn emit_memo_probe(ir: &mut String) {
+    ir.push_str(
+        r"memo_probe:
+  %memo_env = load i64, ptr %env_slot, align 1
+  %memo_key = call i64 @sigmal.program.memo.env(ptr %scratch, i64 %pc, i64 %memo_env)
+  %memo_ref = call i64 @sigmal.program.memo.find(ptr %scratch, i64 %pc, i64 %memo_key)
+  %memo_hit = icmp ne i64 %memo_ref, 0
+  br i1 %memo_hit, label %memo_ready, label %memo_miss
+memo_ready:
+  %memo_base = sub i64 %memo_ref, 1
+  %memo_value_index = add i64 %memo_base, 1
+  %memo_value_ptr = getelementptr i64, ptr %scratch, i64 %memo_value_index
+  %memo_value = load i64, ptr %memo_value_ptr, align 1
+  store i64 %memo_value, ptr %value_slot, align 1
+  br label %resume
+memo_miss:
+  %memo_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 7, i64 %pc, i64 %memo_key, i64 %memo_env, i64 4)
+  br i1 %memo_pushed, label %term_dispatch, label %exhausted
+",
+    );
+}
+
 fn emit_resume(ir: &mut String, program: &Program) {
-    ir.push_str(r"resume:
+    ir.push_str(
+        r"resume:
   %sp = load i64, ptr %sp_slot, align 1
   %empty_stack = icmp eq i64 %sp, %scratch_size
   br i1 %empty_stack, label %output_count_start, label %resume_frame
@@ -176,7 +218,12 @@ resume_frame:
     i64 4, label %after_child
     i64 5, label %after_construct
     i64 6, label %after_project
-  ]
+",
+    );
+    if !program.memo.is_empty() {
+        ir.push_str("    i64 7, label %after_memo\n");
+    }
+    ir.push_str(r"  ]
 after_function:
   %function_value = load i64, ptr %value_slot, align 1
   %function_arg = load i64, ptr %frame_a_ptr, align 1
@@ -280,6 +327,34 @@ after_child:
             )
             .unwrap();
         }
+    }
+    if !program.memo.is_empty() {
+        ir.push_str(
+            r"after_memo:
+  %memo_done_id = load i64, ptr %frame_a_ptr, align 1
+  %memo_done_env = load i64, ptr %frame_b_ptr, align 1
+  %memo_done_value = load i64, ptr %value_slot, align 1
+  %memo_done_pop = add i64 %sp, 4
+  store i64 %memo_done_pop, ptr %sp_slot, align 1
+  %memo_done_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
+  %memo_done_ok = icmp ne i64 %memo_done_ref, 0
+  br i1 %memo_done_ok, label %memo_done_store, label %exhausted
+memo_done_store:
+  %memo_done_base = sub i64 %memo_done_ref, 1
+  %memo_done_head_slot = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %memo_done_env)
+  %memo_done_head = load i64, ptr %memo_done_head_slot, align 1
+  %memo_done_id_ptr = getelementptr i64, ptr %scratch, i64 %memo_done_base
+  %memo_done_value_index = add i64 %memo_done_base, 1
+  %memo_done_value_ptr = getelementptr i64, ptr %scratch, i64 %memo_done_value_index
+  %memo_done_next_index = add i64 %memo_done_base, 2
+  %memo_done_next_ptr = getelementptr i64, ptr %scratch, i64 %memo_done_next_index
+  store i64 %memo_done_id, ptr %memo_done_id_ptr, align 1
+  store i64 %memo_done_value, ptr %memo_done_value_ptr, align 1
+  store i64 %memo_done_head, ptr %memo_done_next_ptr, align 1
+  store i64 %memo_done_ref, ptr %memo_done_head_slot, align 1
+  br label %resume
+",
+        );
     }
 }
 
@@ -444,7 +519,14 @@ output_write_more:
     }
 }
 
-fn emit_helpers(ir: &mut String) {
+fn emit_helpers(ir: &mut String, memo: &BTreeMap<Id, BTreeSet<Id>>) {
+    // DECISION(2026-12-27): Keep a memo head beside each environment binding. Why: a global list makes recursive lookups quadratic when keys precede the calls. Rejected: one global chain with an allocation-order cutoff (old keys still scan every entry).
+    let bind_words = if memo.is_empty() { "3" } else { "4" };
+    let bind_head_init = if memo.is_empty() {
+        ""
+    } else {
+        "  %memo_index = add i64 %base, 3\n  %memo_ptr = getelementptr i64, ptr %scratch, i64 %memo_index\n  store i64 0, ptr %memo_ptr, align 1\n"
+    };
     ir.push_str(
         r"define internal i64 @sigmal.program.alloc(ptr %scratch, i64 %count) #0 {
 entry:
@@ -496,7 +578,7 @@ full:
 }
 define internal i64 @sigmal.program.bind(ptr %scratch, i64 %binder, i64 %value, i64 %parent) #0 {
 entry:
-  %reference = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
+  %reference = call i64 @sigmal.program.alloc(ptr %scratch, i64 BIND_WORDS)
   %ok = icmp ne i64 %reference, 0
   br i1 %ok, label %ready, label %full
 ready:
@@ -509,7 +591,7 @@ ready:
   store i64 %binder, ptr %binder_ptr, align 1
   store i64 %value, ptr %value_ptr, align 1
   store i64 %parent, ptr %parent_ptr, align 1
-  ret i64 %reference
+BIND_HEAD_INIT  ret i64 %reference
 full:
   ret i64 0
 }
@@ -581,6 +663,94 @@ invalid:
   call void @llvm.trap()
   unreachable
 }
-",
+"
+        .replace("BIND_WORDS", bind_words)
+        .replace("BIND_HEAD_INIT", bind_head_init)
+        .as_str(),
     );
+    if !memo.is_empty() {
+        ir.push_str(
+            r"define internal i64 @sigmal.program.memo.env(ptr %scratch, i64 %term, i64 %env) #0 {
+entry:
+  br label %search
+search:
+  %current = phi i64 [ %env, %entry ], [ %parent, %next ]
+  %empty = icmp eq i64 %current, 0
+  br i1 %empty, label %ready, label %compare
+compare:
+  %base = sub i64 %current, 1
+  %binder_ptr = getelementptr i64, ptr %scratch, i64 %base
+  %binder = load i64, ptr %binder_ptr, align 1
+  switch i64 %term, label %ready [
+",
+        );
+        for id in memo.keys() {
+            writeln!(ir, "    i64 {id}, label %needed{id}").unwrap();
+        }
+        ir.push_str("  ]\n");
+        for (id, vars) in memo {
+            writeln!(ir, "needed{id}:").unwrap();
+            if vars.is_empty() {
+                ir.push_str("  br label %next\n");
+            } else {
+                ir.push_str("  switch i64 %binder, label %next [\n");
+                for var in vars {
+                    writeln!(ir, "    i64 {var}, label %ready").unwrap();
+                }
+                ir.push_str("  ]\n");
+            }
+        }
+        ir.push_str(
+            r"next:
+  %parent_index = add i64 %base, 2
+  %parent_ptr = getelementptr i64, ptr %scratch, i64 %parent_index
+  %parent = load i64, ptr %parent_ptr, align 1
+  br label %search
+ready:
+  ret i64 %current
+}
+",
+        );
+        ir.push_str(
+            r"define internal ptr @sigmal.program.memo.head(ptr %scratch, i64 %env) #0 {
+entry:
+  %root = icmp eq i64 %env, 0
+  br i1 %root, label %header, label %bound
+header:
+  %root_head = getelementptr i64, ptr %scratch, i64 5
+  ret ptr %root_head
+bound:
+  %base = sub i64 %env, 1
+  %head_index = add i64 %base, 3
+  %head = getelementptr i64, ptr %scratch, i64 %head_index
+  ret ptr %head
+}
+define internal i64 @sigmal.program.memo.find(ptr %scratch, i64 %term, i64 %env) #0 {
+entry:
+  %head_ptr = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %env)
+  %head = load i64, ptr %head_ptr, align 1
+  br label %search
+search:
+  %current = phi i64 [ %head, %entry ], [ %next, %advance ]
+  %empty = icmp eq i64 %current, 0
+  br i1 %empty, label %miss, label %compare
+compare:
+  %base = sub i64 %current, 1
+  %term_ptr = getelementptr i64, ptr %scratch, i64 %base
+  %actual_term = load i64, ptr %term_ptr, align 1
+  %same = icmp eq i64 %actual_term, %term
+  br i1 %same, label %found, label %advance
+found:
+  ret i64 %current
+advance:
+  %next_index = add i64 %base, 2
+  %next_ptr = getelementptr i64, ptr %scratch, i64 %next_index
+  %next = load i64, ptr %next_ptr, align 1
+  br label %search
+miss:
+  ret i64 0
+}
+",
+        );
+    }
 }
