@@ -265,6 +265,8 @@ _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
         Entries.NoCallbacks;
 ```
 
+This is the intended contract shape. The current Rust checker accepts a direct retained view only when its type matches the borrowed argument, or when that view is carried by a supported `Result` or `Option` payload. It cannot yet publish this `ByteRef -> WriteAction` contract. It also rejects `Until.Completion` loans: a pending loan must survive release of the ticket and needs checked evidence of completion before the source can be used again.
+
 Two functions that convert to each other at the same type also give convertible contract types. Registering both in one scope would violate the [duplicate default rule](core/lexical-defaults.md#lexical-defaults). The ownership checker still needs the link to the checked declaration.
 
 - At registration the producer checks the function body against the contract. A contract must also be well formed. A result can retain only a parameter the call borrows, with no more access than the borrow. An outcome can keep only a parameter the call moves. A byte range names two copied parameters.

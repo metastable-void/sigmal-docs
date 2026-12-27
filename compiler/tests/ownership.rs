@@ -951,7 +951,6 @@ fn invalid_sources_and_unsupported_contract_shapes_are_rejected() {
         ("view 1", "view 2"),
         ("view 1", "view 3"),
         ("view 1", "view 0xffffffffffffffffffffffffffffffffffff"),
-        ("Until.Release", "Until.Completion"),
         ("access = Access.Shared", "access = Access.Exclusive"),
         ("uses either none", "uses either either"),
         ("uses either none", "uses none none"),
@@ -971,6 +970,12 @@ fn invalid_sources_and_unsupported_contract_shapes_are_rejected() {
         let err = pair(&changed, KEEP).unwrap_err();
         assert_eq!(err.unit.as_deref(), Some("choose"), "{value}: {err}");
     }
+    let err = pair(&CHOOSE.replace("Until.Release", "Until.Completion"), KEEP).unwrap_err();
+    assert_eq!(err.unit.as_deref(), Some("choose"));
+    assert!(
+        err.message.contains("ownership needs Release here"),
+        "{err}"
+    );
 }
 
 #[test]
