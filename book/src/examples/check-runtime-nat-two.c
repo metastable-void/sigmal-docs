@@ -426,6 +426,13 @@ int check_runtime_nat_two(void) {
                                &length, scratch, 2) == 3);
     CHECK(length == 1 && out[0] == 0xa5);
     length = 777;
+    CHECK(runtimeAbsDifference(&five, 1, &five, 1, out, 1,
+                               &length, scratch, 0) == 2);
+    CHECK(length == 777 && out[0] == 0xa5);
+    CHECK(runtimeAbsDifference(&five, 1, &five, 1, out, 1,
+                               &length, scratch, 1) == 0);
+    CHECK(length == 0 && out[0] == 0xa5);
+    length = 777;
     CHECK(runtimeNestedProduct(wide, 1, &one, 1, out, 2,
                                &length, scratch, 4) == 2);
     CHECK(length == 777 && out[0] == 0xa5);
