@@ -76,6 +76,15 @@ awk 'BEGIN { for (i = 0; i < 65536; i++) printf "x" }' > "$work/program-limit"
 timeout 20 "$work/identity-process" < "$work/program-limit" > "$work/program-out"
 cmp "$work/program-limit" "$work/program-out"
 PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/program-reverse.sigmal" > "$work/reverse-process"
+chmod +x "$work/reverse-process"
+awk 'BEGIN { printf "a"; for (i = 0; i < 65535; i++) printf "b" }' > "$work/program-reverse-limit"
+timeout 20 "$work/reverse-process" < "$work/program-reverse-limit" > "$work/program-out"
+awk 'BEGIN { for (i = 0; i < 65535; i++) printf "b"; printf "a" }' | cmp - "$work/program-out"
+awk 'BEGIN { for (i = 0; i < 65535; i++) printf "x" }' > "$work/program-tidy-limit"
+timeout 20 "$work/program-process" < "$work/program-tidy-limit" > "$work/program-out"
+{ cat "$work/program-tidy-limit"; printf '\n'; } | cmp - "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
     < "$examples/list-byte-escape.sigmal" > "$work/escape-process"
 chmod +x "$work/escape-process"
 awk 'BEGIN { for (i = 0; i < 32769; i++) printf "%c", 0 }' > "$work/program-expanding"
@@ -93,6 +102,7 @@ printf x | timeout 10 sh -c 'exec "$1" >&-' test "$work/program-process" || stat
 test "$status" -eq 1
 echo 'A checked pure list program read and wrote bounded byte streams without libc.'
 size=$(wc -c < "$work/program-process")
+test "$size" -lt 1048576
 "$cli" x86_64-exe run program --max-link-bytes "$size" --startup linux \
     < "$examples/list-byte-tidy.sigmal" > "$work/repeat"
 cmp "$work/program-process" "$work/repeat"

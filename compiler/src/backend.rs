@@ -216,7 +216,7 @@ impl LinkOptions<'_> {
     }
 
     /// Link a checked pure byte-list program with the built-in Linux stdin/stdout adapter.
-    /// The adapter bounds input and output to 64 KiB and uses 8 MiB of scratch.
+    /// The adapter bounds input and output to 64 KiB and uses 64 MiB of scratch.
     pub fn link_pure_program(
         self,
         entry: &crate::Export<'_>,

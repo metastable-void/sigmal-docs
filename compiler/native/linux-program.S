@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MPL-2.0 */
 .section .bss
 .balign 8
+/* DECISION(2026-12-28): Reserve 64 MiB for this Linux adapter. Why: reverse and tidy need more than 8 MiB at the 64 KiB input limit. Rejected: 8 MiB (ordinary programs exhausted scratch before that limit). */
+.set SCRATCH_WORDS, 8388608
 input: .skip 65537
 output: .skip 65536
 .balign 8
 output_len: .skip 8
-scratch: .skip 8388608
+scratch: .skip SCRATCH_WORDS * 8
 
 .text
 .globl _start
@@ -38,7 +40,7 @@ _start:
     leaq output_len(%rip), %r8
     leaq scratch(%rip), %r9
     subq $16, %rsp           /* stack argument and SysV call alignment */
-    movq $1048576, (%rsp)
+    movq $SCRATCH_WORDS, (%rsp)
     call run
     addq $16, %rsp
     movl %eax, %edi

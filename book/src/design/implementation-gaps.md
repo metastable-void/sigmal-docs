@@ -501,7 +501,7 @@ The C compiler API exposes the structural pure program export with separate IR a
 
 The [nonempty vector program](../examples/program-vec-nonempty.sigmal) omits `Nil` at a successor index. The source checker supplies the impossible arm internally, and native and Wasm callers verify the executable result for empty and nonempty input lists.
 
-The CLI can [link a checked pure list program directly to a static Linux executable](running-compiler.md#running-a-checked-pure-list-program). Its built-in adapter reads stdin, passes caller-owned buffers and scratch to the generated function, then writes stdout. The fixture checks a transformed stream, empty input, the exact input limit, oversized input, an overflowing result, and a failed write. Other targets still use the object export and a caller-supplied entry.
+The CLI can [link a checked pure list program directly to a static Linux executable](running-compiler.md#running-a-checked-pure-list-program). Its built-in adapter reads stdin, passes caller-owned buffers and scratch to the generated function, then writes stdout. The fixture checks reverse at the full 64 KiB input limit and tidy one byte below it, along with empty input, oversized input, an overflowing result, and a failed write. Other targets still use the object export and a caller-supplied entry.
 
 The [float-literal program](running-compiler.md#running-a-checked-pure-list-program) now carries `Float32` and `Float64` literals and internal option fields as exact IEEE bits through both linked targets. Its checked branches compare complete raw words for negative zero and NaN payloads after `toBits`, and the C callers check the branch results.
 
