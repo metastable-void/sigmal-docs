@@ -1,0 +1,76 @@
+&{ Free; } = .free;
+&{ Bool; List; Option; Result; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+L = List U8;
+R = Result L L;
+Op = \ (X : $ { 0 }) -> $ { 0 } = &{
+    request : L;
+    decode : U8 -> Option X;
+};
+
+ask = \ (request : L) -> R = Result.Ok L L (List.Cons U8 1 request);
+done = \ (value : L) -> R = Result.Ok L L (List.Cons U8 0 value);
+bad : R = Result.Err L L (List.Nil U8);
+
+decodeU8 = \ (byte : U8) -> Option U8 = Option.Some U8 byte;
+decodeBool = \ (byte : U8) -> Option Bool = ^ eqWord (widen byte) 0 {
+    True => Option.Some Bool Bool.False;
+    False => ^ eqWord (widen byte) 1 {
+        True => Option.Some Bool Bool.True;
+        False => Option.None Bool;
+    };
+};
+
+script : Free Op L = Free.Step Op L (&{
+    X = U8;
+    op = &{
+        request = List.Cons U8 10 (List.Nil U8);
+        decode = decodeU8;
+    };
+    k = \ (first : U8) -> Free Op L = Free.Step Op L (&{
+        X = Bool;
+        op = &{
+            request = List.Cons U8 first (List.Nil U8);
+            decode = decodeBool;
+        };
+        k = \ (choice : Bool) -> Free Op L = ^ choice {
+            False => Free.Step Op L (&{
+                X = Bool;
+                op = &{
+                    request = List.Cons U8 11 (List.Nil U8);
+                    decode = decodeBool;
+                };
+                k = \ (last : Bool) -> Free Op L = ^ last {
+                    False => Free.Pure Op L (List.Cons U8 42 (List.Nil U8));
+                    True => Free.Pure Op L (List.Cons U8 first (List.Nil U8));
+                };
+            });
+            True => Free.Step Op L (&{
+                X = U8;
+                op = &{
+                    request = List.Cons U8 12 (List.Nil U8);
+                    decode = decodeU8;
+                };
+                k = \ (last : U8) -> Free Op L =
+                    Free.Pure Op L (List.Cons U8 last (List.Nil U8));
+            });
+        };
+    });
+});
+
+drive = \ (p : Free Op L) (log : L) -> R = ^ p {
+    Pure value => ^ log {
+        Nil => done value;
+        Cons _ _ => bad;
+    };
+    Step f => ^ log {
+        Nil => ask f.op.request;
+        Cons reply rest => ^ (f.op.decode reply) {
+            None => bad;
+            Some value => drive (f.k value) rest;
+        };
+    };
+};
+
+\ (log : L) -> R = drive script log

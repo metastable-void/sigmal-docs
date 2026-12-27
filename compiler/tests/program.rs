@@ -535,6 +535,33 @@ fn an_imported_free_bind_runs_as_a_pure_program() {
 }
 
 #[test]
+fn external_free_replies_replay_through_checked_decoders() {
+    let source = include_bytes!("../../book/src/examples/program-free-external-replay.sigmal");
+    let check = |source: &[u8]| {
+        Compiler::new().check_with(source, None, |query, offer| {
+            offer(match query {
+                Lookup::Text("free") => b"free".as_slice(),
+                Lookup::Read("free") => include_bytes!("../../book/src/examples/free.sigmal"),
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+    };
+    let unit = check(source).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("freeReplay", target).unwrap();
+    }
+    let (before, after) = core::str::from_utf8(source)
+        .unwrap()
+        .rsplit_once("decode = decodeU8;")
+        .unwrap();
+    let invalid = format!("{before}decode = decodeBool;{after}");
+    let error = check(invalid.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(error.message, "expression does not have the expected type");
+}
+
+#[test]
 fn direct_record_children_lower_through_concrete_key_paths() {
     let source = include_bytes!("../../book/src/examples/program-record-direct-child.sigmal");
     let unit = Compiler::new().check(source).unwrap();

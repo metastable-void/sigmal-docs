@@ -86,6 +86,9 @@ extern int freeReverse(const uint8_t *input, size_t input_len,
 extern int freeBound(const uint8_t *input, size_t input_len,
                      uint8_t *output, size_t output_cap, size_t *output_len,
                      uint64_t *scratch, size_t scratch_words);
+extern int freeReplay(const uint8_t *input, size_t input_len,
+                      uint8_t *output, size_t output_cap, size_t *output_len,
+                      uint64_t *scratch, size_t scratch_words);
 extern int checkedFilter(const uint8_t *input, size_t input_len,
                          uint8_t *output, size_t output_cap, size_t *output_len,
                          uint64_t *scratch, size_t scratch_words);
@@ -678,6 +681,116 @@ int check_programs(void) {
     }
     if (!bound_exhausted || !bound_completed)
         return 158;
+    uint8_t replies[] = {7, 1, 9};
+    length = 99;
+    if (freeReplay(replies, 0, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 10)
+        return 190;
+    output[0] = 0xa5;
+    length = 99;
+    if (freeReplay(replies, 0, output, 1, &length,
+                   share_scratch, 4096) != 3 || length != 2 || output[0] != 0xa5)
+        return 201;
+    length = 99;
+    if (freeReplay(replies, 0, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 10)
+        return 202;
+    replies[0] = 10;
+    length = 99;
+    if (freeReplay(replies, 1, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 10)
+        return 203;
+    replies[0] = 7;
+    for (size_t i = 0; i < 4096; ++i)
+        share_scratch[i] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    length = 99;
+    if (freeReplay(replies, 1, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 7)
+        return 191;
+    length = 99;
+    if (freeReplay(replies, 2, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 12)
+        return 192;
+    length = 99;
+    if (freeReplay(replies, 3, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 0 || output[1] != 9)
+        return 204;
+    replies[1] = 0;
+    length = 99;
+    if (freeReplay(replies, 2, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 11)
+        return 193;
+    replies[2] = 0;
+    length = 99;
+    if (freeReplay(replies, 3, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 0 || output[1] != 42)
+        return 205;
+    replies[2] = 1;
+    length = 99;
+    if (freeReplay(replies, 3, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 0 || output[1] != 7)
+        return 206;
+    replies[2] = 9;
+    output[0] = 0xa5;
+    length = 99;
+    if (freeReplay(replies, 3, output, sizeof output, &length,
+                   share_scratch, 4096) != 4 || length != 0 || output[0] != 0xa5)
+        return 207;
+    replies[1] = 2;
+    output[0] = 0xa5;
+    length = 99;
+    if (freeReplay(replies, 2, output, sizeof output, &length,
+                   share_scratch, 4096) != 4 || length != 0 || output[0] != 0xa5)
+        return 194;
+    static const uint8_t surplus[] = {7, 1, 9, 99};
+    output[0] = 0xa5;
+    length = 99;
+    if (freeReplay(surplus, sizeof surplus, output, sizeof output, &length,
+                   share_scratch, 4096) != 4 || length != 0 || output[0] != 0xa5)
+        return 195;
+    replies[0] = 3;
+    length = 99;
+    if (freeReplay(replies, 1, output, sizeof output, &length,
+                   share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 3)
+        return 196;
+    replies[0] = 7;
+    replies[1] = 1;
+    replies[2] = 9;
+    int replay_exhausted = 0;
+    int replay_completed = 0;
+    for (size_t words = 5; words <= 2048; ++words) {
+        for (size_t i = 0; i < sizeof output; ++i)
+            output[i] = 0xa5;
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = freeReplay(replies, 3, output, sizeof output,
+                                &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 197;
+        if (status == 2) {
+            replay_exhausted = 1;
+            if (length != 99 || output[0] != 0xa5)
+                return 198;
+        } else if (status == 0 && length == 2 &&
+                   output[0] == 0 && output[1] == 9) {
+            replay_completed = 1;
+            break;
+        } else {
+            return 199;
+        }
+    }
+    if (!replay_exhausted || !replay_completed)
+        return 200;
     static const uint8_t result_ok[] = {'a', 'b'};
     length = 99;
     if (checkedFilter(result_ok, sizeof result_ok, output, sizeof output,
