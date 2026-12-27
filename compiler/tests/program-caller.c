@@ -357,8 +357,8 @@ int main(void) {
     const uint8_t made_input[] = {0, 1, 0, 2};
     length = 99;
     if (filterMade(made_input, sizeof made_input, output, 8, &length,
-                   share_scratch, 4096) != 0 || length != 2 ||
-        output[0] != 0 || output[1] != 0)
+                   share_scratch, 4096) != 0 || length != 4 ||
+        output[0] != 1 || output[1] != 1 || output[2] != 2 || output[3] != 2)
         return 52;
     length = 99;
     if (filterMade(made_input, 0, output, 8, &length,

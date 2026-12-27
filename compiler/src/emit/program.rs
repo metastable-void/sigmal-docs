@@ -325,6 +325,11 @@ impl Program {
                 })
             }
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
+            // Supported primitive type values occupy an inert runtime slot.
+            // A stored constructor still binds its uniform argument before a value field.
+            Node::Atom if word_type(id).is_some() || matches!(id, FLOAT32 | FLOAT64) => {
+                Ok(Expr::Word(0))
+            }
             // DECISION(2026-12-27): Carry closed floats in word slots by their exact bits. Why: the pure VM performs no floating-point arithmetic, preserving NaN payloads and signed zero.
             Node::Float32(bits) => Ok(Expr::Word(u64::from(bits))),
             Node::Float64(bits) => Ok(Expr::Word(bits)),
@@ -559,6 +564,32 @@ impl Program {
 mod tests {
     use super::*;
     use crate::{Compiler, ErrorKind, Limits};
+
+    #[test]
+    fn only_primitive_type_atoms_get_runtime_placeholders() -> Result<()> {
+        let mut k = Compiler::new()
+            .check(include_bytes!(
+                "../../../book/src/examples/program-constructor-value.sigmal"
+            ))?
+            .kernel;
+        let mut keys = BTreeMap::new();
+        let mut naturals = BTreeMap::new();
+        for id in [U8, U32, I64, FLOAT32, FLOAT64] {
+            assert!(matches!(
+                Program::classify(&mut k, id, &mut keys, &mut naturals)?,
+                Expr::Word(0)
+            ));
+        }
+        for id in [MEMORY, FOLD_BYTES, NAT] {
+            assert_eq!(
+                Program::classify(&mut k, id, &mut keys, &mut naturals)
+                    .unwrap_err()
+                    .kind,
+                ErrorKind::Unsupported
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn branch_result_reuses_one_checked_application() -> Result<()> {
