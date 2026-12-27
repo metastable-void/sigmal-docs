@@ -92,6 +92,13 @@ decode_done:
     emit_output(&mut ir, size, program.result_tags);
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     emit_helpers(&mut ir, &program.memo);
+    if program
+        .terms
+        .values()
+        .any(|expr| matches!(expr, Expr::ClosedNat { .. }))
+    {
+        emit_nat_helper(&mut ir);
+    }
     ir.push_str("declare void @llvm.trap()\nattributes #0 = { \"no-builtins\" }\n");
     program.kernel.spend(ir.len() - charged)?;
     Ok(ir)
@@ -109,6 +116,9 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
                 "  store i64 {bits}, ptr %value_slot, align 1\n  br label %resume"
             )
             .unwrap();
+        }
+        Expr::ClosedNat { count, tag } => {
+            writeln!(ir, "  %nat{id} = call i64 @sigmal.program.nat(ptr %scratch, i128 {}, i64 {tag})\n  %nat{id}_ok = icmp ne i64 %nat{id}, 0\n  br i1 %nat{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %nat{id}, ptr %value_slot, align 1\n  br label %resume", count as i128).unwrap();
         }
         Expr::Scalar {
             term,
@@ -187,6 +197,38 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
 
 fn emit_push(ir: &mut String, id: Id, tag: u8, a: Id, b: &str, next: Id, words: usize) {
     writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %pushed{id} = call i1 @sigmal.program.push(ptr %scratch, i64 {tag}, i64 {a}, i64 {b}, i64 %env{id}, i64 {words})\n  br i1 %pushed{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 {next}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
+}
+
+fn emit_nat_helper(ir: &mut String) {
+    ir.push_str(
+        r"define internal i64 @sigmal.program.nat(ptr %scratch, i128 %count, i64 %tag) #0 {
+entry:
+  br label %loop
+loop:
+  %remaining = phi i128 [ %count, %entry ], [ %next, %ready ]
+  %tail = phi i64 [ 0, %entry ], [ %reference, %ready ]
+  %done = icmp eq i128 %remaining, 0
+  br i1 %done, label %finish, label %allocate
+allocate:
+  %reference = call i64 @sigmal.program.alloc(ptr %scratch, i64 2)
+  %ok = icmp ne i64 %reference, 0
+  br i1 %ok, label %ready, label %full
+ready:
+  %base = sub i64 %reference, 1
+  %tag_ptr = getelementptr i64, ptr %scratch, i64 %base
+  %field_index = add i64 %base, 1
+  %field_ptr = getelementptr i64, ptr %scratch, i64 %field_index
+  store i64 %tag, ptr %tag_ptr, align 1
+  store i64 %tail, ptr %field_ptr, align 1
+  %next = sub i128 %remaining, 1
+  br label %loop
+finish:
+  ret i64 %tail
+full:
+  ret i64 0
+}
+",
+    );
 }
 
 fn emit_memo_probe(ir: &mut String) {

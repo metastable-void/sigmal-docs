@@ -168,16 +168,19 @@ fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
         assert!(ir.contains("icmp eq i32"));
         assert!(ir.contains("zext i8 %scalar"));
     }
-    let unsupported = Compiler::new()
+}
+
+#[test]
+fn a_state_fold_with_large_closed_naturals_generates_ir() {
+    let unit = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/list-byte-state-fold.sigmal"
         ))
         .unwrap();
-    let error = unsupported
-        .program_ir("unsupported", Target::X86_64)
-        .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Limit);
-    assert!(error.message.contains("term limit exceeded"));
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("stateFold", target).unwrap();
+        assert!(ir.contains("define internal i64 @sigmal.program.nat("));
+    }
 }
 
 #[test]
@@ -352,18 +355,30 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
     for target in [Target::X86_64, Target::Wasm32] {
         assert!(unit.program_ir("natLength", target).is_ok());
     }
-    let large = Compiler::new()
-        .check(
-            br#"&{ Nat; List; } = .std.core;
+    let source = r#"&{ Nat; List; } = .std.core;
 &{ U8; } = .machine;
 \ (xs : List U8) -> List U8 = {
     n = ^ xs { Nil => 257; Cons byte tail => 0; };
     ^ n { Zero => List.Nil U8; S earlier => List.Nil U8; }
-}"#,
-        )
+}"#;
+    let large = Compiler::new().check(source.as_bytes()).unwrap();
+    let thousand = Compiler::new()
+        .check(source.replace("257", "1000").as_bytes())
+        .unwrap();
+    let maximum = Compiler::new()
+        .check(source.replace("257", &u128::MAX.to_string()).as_bytes())
         .unwrap();
     for target in [Target::X86_64, Target::Wasm32] {
         large.program_ir("closed257", target).unwrap();
+        let ir = thousand.program_ir("closed1000", target).unwrap();
+        assert!(ir.contains("i128 1000"));
+        assert!(ir.len() < 50_000);
+        assert!(
+            maximum
+                .program_ir("closedMax", target)
+                .unwrap()
+                .contains("i128 -1")
+        );
     }
     let too_wide = Compiler::new()
         .check(
@@ -381,14 +396,19 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
 }
 
 #[test]
-fn several_closed_naturals_share_one_runtime_chain() {
+fn several_closed_naturals_use_one_runtime_loop() {
     let unit = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/program-nat-closed.sigmal"
         ))
         .unwrap();
     for target in [Target::X86_64, Target::Wasm32] {
-        unit.program_ir("closedNaturals", target).unwrap();
+        let ir = unit.program_ir("closedNaturals", target).unwrap();
+        assert_eq!(
+            ir.matches("define internal i64 @sigmal.program.nat(")
+                .count(),
+            1
+        );
     }
 }
 

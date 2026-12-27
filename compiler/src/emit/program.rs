@@ -14,6 +14,10 @@ enum Expr {
         fields: Vec<Id>,
         nullary: Option<usize>,
     },
+    ClosedNat {
+        count: u128,
+        tag: usize,
+    },
     Lam(Id, Id),
     App(Id, Id),
     Project(Id, usize),
@@ -64,7 +68,9 @@ enum ScalarInputs {
 impl Expr {
     fn children(&self) -> Vec<Id> {
         match *self {
-            Self::Var(_) | Self::Word(_) | Self::Scalar { .. } => Vec::new(),
+            Self::Var(_) | Self::Word(_) | Self::ClosedNat { .. } | Self::Scalar { .. } => {
+                Vec::new()
+            }
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
             Self::Project(record, _) => vec![record],
@@ -156,7 +162,6 @@ impl Program {
         let root = k.apply(unit.result.value, input, 0)?;
         let mut terms = BTreeMap::new();
         let mut keys = BTreeMap::new();
-        let mut naturals = BTreeMap::new();
         let mut extra = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
@@ -167,7 +172,7 @@ impl Program {
             let expr = if let Some(expr) = extra.remove(&id) {
                 expr
             } else {
-                Self::classify(&mut k, id, &mut keys, &mut naturals, &mut extra)?
+                Self::classify(&mut k, id, &mut keys, &mut extra)?
             };
             pending.extend(expr.children());
             terms.insert(id, expr);
@@ -190,6 +195,7 @@ impl Program {
                             | Expr::Case { .. }
                             | Expr::BoolCase { .. }
                             | Expr::Construct { nullary: None, .. }
+                            | Expr::ClosedNat { .. }
                     )
                 )
             {
@@ -287,7 +293,6 @@ impl Program {
         k: &mut Kernel,
         id: Id,
         keys: &mut BTreeMap<Symbol, usize>,
-        naturals: &mut BTreeMap<u128, Id>,
         extra: &mut BTreeMap<Id, Expr>,
     ) -> Result<Expr> {
         if matches!(
@@ -350,12 +355,11 @@ impl Program {
         }
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
-            // shortcut: expand closed numerals as constructor cells; use compact runtime numerals when the budget cannot hold their chain.
+            // DECISION(2026-12-28): Construct closed successors in one VM loop. Why: predecessor terms make IR size linear in the numeral. Rejected: one term per predecessor (the checking budget stops modest literals).
             Node::Natural(Nat::Small(n)) => {
-                let (tag, mut fields) = k.select_arm(id, 0)?.expect("natural has a constructor");
-                naturals.entry(n).or_insert(id);
+                let (tag, fields) = k.select_arm(id, 0)?.expect("natural has a constructor");
                 if n != 0 {
-                    fields[0] = *naturals.entry(n - 1).or_insert(fields[0]);
+                    return Ok(Expr::ClosedNat { count: n, tag });
                 }
                 Ok(Expr::Construct {
                     tag,
@@ -364,7 +368,7 @@ impl Program {
                 })
             }
             Node::Natural(Nat::Large(_)) => Err(Diagnostic::limit(
-                "a pure program closed natural exceeds the constructor budget",
+                "a pure program closed natural exceeds u128::MAX",
             )),
             Node::Next { .. } => {
                 let (tag, fields) = k.select_arm(id, 0)?.expect("successor has a constructor");
@@ -702,39 +706,38 @@ mod tests {
             ))?
             .kernel;
         let mut keys = BTreeMap::new();
-        let mut naturals = BTreeMap::new();
         let mut extra = BTreeMap::new();
         for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE] {
             assert!(matches!(
-                Program::classify(&mut k, id, &mut keys, &mut naturals, &mut extra)?,
+                Program::classify(&mut k, id, &mut keys, &mut extra)?,
                 Expr::Word(0)
             ));
         }
         let list = k.sequences.as_ref().unwrap().list.value;
         let list_u8 = k.apply(list, U8, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, list_u8, &mut keys, &mut naturals, &mut extra)?,
+            Program::classify(&mut k, list_u8, &mut keys, &mut extra)?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, list, &mut keys, &mut naturals, &mut extra)?,
+            Program::classify(&mut k, list, &mut keys, &mut extra)?,
             Expr::App(..)
         ));
         let vector = k.indices.as_ref().unwrap().vector.value;
         let vec_u8 = k.apply(vector, U8, 0)?;
         let vec_u8_zero = k.apply(vec_u8, ZERO, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, vec_u8_zero, &mut keys, &mut naturals, &mut extra)?,
+            Program::classify(&mut k, vec_u8_zero, &mut keys, &mut extra)?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, vec_u8, &mut keys, &mut naturals, &mut extra)?,
+            Program::classify(&mut k, vec_u8, &mut keys, &mut extra)?,
             Expr::App(..)
         ));
         let (head, _) = k.spine(list)?;
         for id in [MEMORY, FOLD_BYTES, head] {
             assert_eq!(
-                Program::classify(&mut k, id, &mut keys, &mut naturals, &mut extra)
+                Program::classify(&mut k, id, &mut keys, &mut extra)
                     .unwrap_err()
                     .kind,
                 ErrorKind::Unsupported
@@ -837,33 +840,26 @@ mod tests {
     }
 
     #[test]
-    fn closed_natural_predecessors_share_their_values() -> Result<()> {
+    fn closed_naturals_keep_their_counts_without_predecessor_terms() -> Result<()> {
         let unit = Compiler::new().check(include_bytes!(
             "../../../book/src/examples/program-nat-closed.sigmal"
         ))?;
         let program = Program::build(&unit)?;
         let mut values = BTreeSet::new();
-        let mut count = 0;
         for (&id, expr) in &program.terms {
             let Node::Natural(Nat::Small(n)) = program.kernel.get(id) else {
                 continue;
             };
-            count += 1;
-            values.insert(*n);
-            let Expr::Construct { fields, .. } = expr else {
-                panic!("closed natural did not lower to a constructor");
-            };
             if *n == 0 {
-                assert!(fields.is_empty());
-            } else {
-                assert_eq!(fields.len(), 1);
                 assert!(
-                    matches!(program.kernel.get(fields[0]), Node::Natural(Nat::Small(previous)) if *previous == n - 1)
+                    matches!(expr, Expr::Construct { fields, nullary: Some(0), .. } if fields.is_empty())
                 );
+            } else {
+                values.insert(*n);
+                assert!(matches!(expr, Expr::ClosedNat { count, tag: 0 } if count == n));
             }
         }
-        assert!((300..=303).all(|n| values.contains(&n)));
-        assert!(count <= 307);
+        assert_eq!(values, BTreeSet::from([300, 301, 302, 303]));
         Ok(())
     }
 
@@ -899,14 +895,7 @@ mod tests {
         let projection = k.put(Node::Projection(record, Symbol::Open(key)))?;
         let mut keys = BTreeMap::new();
         for id in [record, projection] {
-            let error = Program::classify(
-                &mut k,
-                id,
-                &mut keys,
-                &mut BTreeMap::new(),
-                &mut BTreeMap::new(),
-            )
-            .unwrap_err();
+            let error = Program::classify(&mut k, id, &mut keys, &mut BTreeMap::new()).unwrap_err();
             assert_eq!(error.kind, ErrorKind::Unsupported);
             assert!(error.message.contains("concrete record keys"));
         }
