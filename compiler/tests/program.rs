@@ -115,18 +115,24 @@ fn scalar_operand_choice_lowers_for_both_targets() {
         let ir = unit.program_ir("chooseOperand", target).unwrap();
         assert!(ir.contains("select i1"));
     }
-    let unsupported = include_str!("../../book/src/examples/program-scalar-choice.sigmal").replace(
+    let nested = include_str!("../../book/src/examples/program-scalar-choice.sigmal").replace(
         "False => widen byte;",
         "False => ^ tail { Nil => 2; Cons b _ => widen b; };",
     );
-    let checked = Compiler::new().check(unsupported.as_bytes()).unwrap();
-    assert_eq!(
-        checked
-            .program_ir("unsupported", Target::X86_64)
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
-    );
+    let checked = Compiler::new().check(nested.as_bytes()).unwrap();
+    assert!(checked.program_ir("nested", Target::X86_64).is_ok());
+}
+
+#[test]
+fn a_scalar_operand_can_use_an_internal_variant_match() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-scalar-variant.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("variantScalar", target).is_ok());
+    }
 }
 
 #[test]

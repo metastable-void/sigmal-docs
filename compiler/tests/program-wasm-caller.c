@@ -14,6 +14,9 @@ extern int optionChoice(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int filterZeros(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int variantScalar(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -88,5 +91,20 @@ int check_programs(void) {
     if (length != 4 || output[0] != 3 || output[1] != 9 ||
         output[2] != 3 || output[3] != 0)
         return 9;
+    static const uint8_t scalar_input[] = {0, 255, 128};
+    length = 99;
+    if (variantScalar(scalar_input, sizeof scalar_input, output, sizeof output,
+                      &length, scratch, 512) != 0 || length != 3 ||
+        output[0] != 1 || output[1] != 0 || output[2] != 129)
+        return 15;
+    length = 99;
+    if (variantScalar(scalar_input, 1, output, sizeof output, &length,
+                      scratch, 44) != 0 || length != 1 || output[0] != 1)
+        return 16;
+    output[0] = 0xa5;
+    length = 99;
+    if (variantScalar(scalar_input + 1, 1, output, sizeof output, &length,
+                      scratch, 44) != 2 || length != 99 || output[0] != 0xa5)
+        return 17;
     return 0;
 }

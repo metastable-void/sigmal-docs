@@ -500,6 +500,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-option-choice.sigmal > "$work/option-program-wasm.o"
 "$cli" wasm32-object filterZeros program \
     < book/src/examples/program-option-filter.sigmal > "$work/filter-program-wasm.o"
+"$cli" wasm32-object variantScalar program \
+    < book/src/examples/program-scalar-variant.sigmal > "$work/scalar-variant-program-wasm.o"
 "$cli" wasm32-object variantFields program \
     < book/src/examples/program-variant-fields.sigmal > "$work/fields-program-wasm.o"
 cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
@@ -521,6 +523,7 @@ wasm-validate "$work/tidy-program.wasm"
     --object "chooseOperand=$work/choice-program-wasm.o" \
     --object "optionChoice=$work/option-program-wasm.o" \
     --object "filterZeros=$work/filter-program-wasm.o" \
+    --object "variantScalar=$work/scalar-variant-program-wasm.o" \
     --object "variantFields=$work/fields-program-wasm.o" > "$work/program-caller.wasm"
 test "$(wasm-interp "$work/program-caller.wasm" -r check_programs)" = \
     'check_programs() => i32:0'
@@ -563,6 +566,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-option-choice.sigmal > "$work/option-program.o"
         "$cli" x86_64-object filterZeros program \
             < book/src/examples/program-option-filter.sigmal > "$work/filter-program.o"
+        "$cli" x86_64-object variantScalar program \
+            < book/src/examples/program-scalar-variant.sigmal > "$work/scalar-variant-program.o"
         "$cli" x86_64-object variantFields program \
             < book/src/examples/program-variant-fields.sigmal > "$work/fields-program.o"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
@@ -570,7 +575,7 @@ case $(uname -s):$(uname -m) in
             "$work/copy-program.o" "$work/escape-program.o" \
             "$work/tidy-program.o" "$work/choice-program.o" \
             "$work/option-program.o" "$work/filter-program.o" \
-            "$work/fields-program.o" \
+            "$work/fields-program.o" "$work/scalar-variant-program.o" \
             -o "$work/reverse-program"
         "$work/reverse-program"
         ;;

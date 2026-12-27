@@ -27,6 +27,9 @@ extern int optionChoice(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int filterZeros(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int variantScalar(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -213,5 +216,20 @@ int main(void) {
             return 24;
         }
     }
+    const uint8_t scalar_input[] = {0, 255, 128};
+    const uint8_t scalar_output[] = {1, 0, 129};
+    length = 99;
+    if (variantScalar(scalar_input, 3, output, 8, &length, scratch, 512) != 0 ||
+        length != 3 || memcmp(output, scalar_output, 3) != 0)
+        return 34;
+    length = 99;
+    if (variantScalar(scalar_input, 1, output, 8, &length, scratch, 44) != 0 ||
+        length != 1 || output[0] != 1)
+        return 35;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (variantScalar(scalar_input + 1, 1, output, 8, &length,
+                      scratch, 44) != 2 || length != 99 || output[0] != 0xa5)
+        return 36;
     return 0;
 }

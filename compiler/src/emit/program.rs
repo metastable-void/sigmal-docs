@@ -41,6 +41,11 @@ struct CaseArm {
     answer: Option<Id>,
 }
 
+enum ScalarInputs {
+    Ready(Vec<(Id, Id)>),
+    Blocked(Id),
+}
+
 impl Expr {
     fn children(&self) -> Vec<Id> {
         match *self {
@@ -174,6 +179,32 @@ impl Program {
             .collect()
     }
 
+    fn scalar(k: &mut Kernel, id: Id, ty: Id) -> Result<Expr> {
+        match Self::scalar_inputs(k, id, ty)? {
+            ScalarInputs::Ready(inputs) => Ok(Expr::Scalar {
+                term: id,
+                ty,
+                inputs,
+            }),
+            ScalarInputs::Blocked(operand) => {
+                // DECISION(2026-12-27): Isolate one direct scalar operand with a lambda and application. Why: direct rebuilding avoids capturing a shared term under another binder and existing VM frames preserve branch selection. Rejected: another scalar frame (it duplicates VM control flow).
+                let var = k.put(Node::Var)?;
+                let body = match *k.get(id) {
+                    Node::Binary(op, a, b) if a == operand => k.put(Node::Binary(op, var, b))?,
+                    Node::Binary(op, a, b) if b == operand => k.put(Node::Binary(op, a, var))?,
+                    Node::App(f, arg) if arg == operand => k.put(Node::App(f, var))?,
+                    _ => {
+                        return Err(Diagnostic::unsupported(
+                            "a pure program cannot isolate this scalar operand",
+                        ));
+                    }
+                };
+                let function = k.put(Node::Lam { var, body })?;
+                Ok(Expr::App(function, operand))
+            }
+        }
+    }
+
     fn classify(k: &mut Kernel, id: Id, list_u8: Id, nil: usize, cons: usize) -> Result<Expr> {
         if matches!(k.get(id), Node::App(..) | Node::Constructor(..)) {
             let (head, args) = k.spine(id)?;
@@ -215,18 +246,10 @@ impl Program {
                 let Node::Cast(_, dest) = *k.get(f) else {
                     unreachable!()
                 };
-                Ok(Expr::Scalar {
-                    term: id,
-                    ty: dest,
-                    inputs: Self::scalar_inputs(k, id, dest)?,
-                })
+                Self::scalar(k, id, dest)
             }
             Node::App(f, x) => Ok(Expr::App(f, x)),
-            Node::Binary(op, ..) => Ok(Expr::Scalar {
-                term: id,
-                ty: op.result(),
-                inputs: Self::scalar_inputs(k, id, op.result())?,
-            }),
+            Node::Binary(op, ..) => Self::scalar(k, id, op.result()),
             Node::Cases { subject, elim } if elim.family == BOOL && !elim.recursive => {
                 if elim.arms.len() != 2 {
                     return Err(Diagnostic::unsupported(
@@ -315,11 +338,11 @@ impl Program {
         }
     }
 
-    fn scalar_inputs(k: &mut Kernel, root: Id, ty: Id) -> Result<Vec<(Id, Id)>> {
-        let mut pending = vec![(root, ty)];
+    fn scalar_inputs(k: &mut Kernel, root: Id, ty: Id) -> Result<ScalarInputs> {
+        let mut pending = vec![(root, ty, None)];
         let mut seen = BTreeMap::new();
         let mut inputs = BTreeMap::new();
-        while let Some((id, expected)) = pending.pop() {
+        while let Some((id, expected, top)) = pending.pop() {
             k.spend(1)?;
             if let Some(previous) = seen.insert(id, expected) {
                 if previous != expected {
@@ -337,16 +360,19 @@ impl Program {
                 Node::Constructor(BOOL, i)
                     if expected == BOOL && (i == bool_index(false) || i == bool_index(true)) => {}
                 Node::Binary(op, a, b) if op.result() == expected => {
-                    pending.extend([(a, op.input), (b, op.input)]);
+                    pending.extend([
+                        (a, op.input, top.or(Some(a))),
+                        (b, op.input, top.or(Some(b))),
+                    ]);
                 }
                 Node::Cases { ref elim, .. }
                     if elim.family == BOOL && !elim.recursive && elim.arms.len() == 2 =>
                 {
                     let choice = Choice::find(k, id)?;
                     pending.extend([
-                        (choice.subject, BOOL),
-                        (choice.yes, expected),
-                        (choice.no, expected),
+                        (choice.subject, BOOL, top),
+                        (choice.yes, expected, top),
+                        (choice.no, expected, top),
                     ]);
                 }
                 Node::App(f, arg) if matches!(k.get(f), Node::Cast(..)) => {
@@ -376,7 +402,10 @@ impl Program {
                             "a pure program contains an unsupported scalar cast",
                         ));
                     }
-                    pending.push((arg, source));
+                    pending.push((arg, source, top.or(Some(arg))));
+                }
+                Node::Cases { .. } | Node::App(..) => {
+                    return Ok(ScalarInputs::Blocked(top.unwrap_or(id)));
                 }
                 _ => {
                     return Err(Diagnostic::unsupported(
@@ -385,14 +414,43 @@ impl Program {
                 }
             }
         }
-        Ok(inputs.into_iter().collect())
+        Ok(ScalarInputs::Ready(inputs.into_iter().collect()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Compiler;
+    use crate::{Compiler, Limits};
+
+    #[test]
+    fn isolating_a_scalar_operand_preserves_shared_terms_under_binders() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let bound = k.put(Node::Var)?;
+        let function = k.put(Node::Var)?;
+        let zero = k.put(Node::Word(U32, 0))?;
+        let blocked = k.put(Node::App(function, bound))?;
+        let inner = k.put(Node::Lam {
+            var: bound,
+            body: blocked,
+        })?;
+        let left = k.put(Node::App(inner, zero))?;
+        let add = WordOp {
+            kind: Op::Add,
+            input: U32,
+        };
+        let root = k.put(Node::Binary(add, left, blocked))?;
+        let Expr::App(lambda, operand) = Program::scalar(&mut k, root, U32)? else {
+            panic!("a blocked operand should become an application");
+        };
+        let Node::Lam { var, body } = *k.get(lambda) else {
+            panic!("the application should isolate its operand");
+        };
+        assert_eq!(operand, blocked);
+        assert!(matches!(k.get(body), Node::Binary(_, a, b) if *a == left && *b == var));
+        assert!(matches!(k.get(inner), Node::Lam { body, .. } if *body == blocked));
+        Ok(())
+    }
 
     #[test]
     fn reverse_has_only_generic_runtime_terms() {
