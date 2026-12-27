@@ -321,23 +321,42 @@ impl<'a> Build<'a> {
             });
         }
         if name != "--export" && name != "--link-objects" && spec == "program" {
+            let mut startup = None;
+            let mut limit = None;
+            for &(option, value) in options {
+                match option {
+                    "--startup" if value == "linux" && startup.is_none() => {
+                        startup = Some(Startup::Linux);
+                    }
+                    "--max-link-bytes" if limit.is_none() => {
+                        limit = Some(digits(value, "invalid link size limit")?);
+                    }
+                    _ => {
+                        return Err(
+                            "a pure program accepts only Linux startup and one output limit".into(),
+                        );
+                    }
+                }
+            }
             let target = match format {
-                Format::SliceIr(target) | Format::Object(target) => target,
-                _ => return Err("a pure program needs target-specific IR or an object".into()),
+                Format::SliceIr(target) | Format::Object(target)
+                    if startup.is_none() && limit.is_none() => target,
+                Format::Executable(Target::X86_64) if startup.is_some() => Target::X86_64,
+                _ => return Err("a pure program needs target-specific IR, an object, or Linux executable startup".into()),
             };
-            if has_objects || !options.is_empty() {
-                return Err("a pure program takes no options or objects".into());
+            if has_objects {
+                return Err("a pure program takes no objects".into());
             }
             let export = Export::new(name, 0);
             export.validate()?;
-            if matches!(format, Format::Object(_)) {
+            if matches!(format, Format::Object(_) | Format::Executable(_)) {
                 target.require_backend()?;
             }
             return Ok(Self {
                 format,
                 binding: Binding::Program(export),
-                startup: None,
-                output_bytes: usize::MAX,
+                startup,
+                output_bytes: limit.unwrap_or(usize::MAX),
             });
         }
         if name != "--export" && (spec == "Nat->Nat" || spec == "Nat,Nat->Nat") {
@@ -657,6 +676,9 @@ impl<'a> Build<'a> {
                     let exports = match binding {
                         Record(r) => ExecutableExports::Record(r),
                         Slice(f) => ExecutableExports::ByteFold(*f),
+                        Program(f) if self.startup == Some(Startup::Linux) => {
+                            return link.link_pure_program(f, u).map(sigmal::Artifact::into_vec);
+                        }
                         Nat(_) | List(_) | Program(_) | Variant(..) | VariantResult(..)
                         | VariantMap(..) => {
                             unreachable!("buffered exports accept object output only")

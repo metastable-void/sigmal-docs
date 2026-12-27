@@ -215,6 +215,42 @@ impl LinkOptions<'_> {
         }
     }
 
+    /// Link a checked pure byte-list program with the built-in Linux stdin/stdout adapter.
+    /// The adapter bounds input and output to 64 KiB and uses 8 MiB of scratch.
+    pub fn link_pure_program(
+        self,
+        entry: &crate::Export<'_>,
+        unit: &Checked,
+    ) -> crate::Result<Artifact> {
+        Target::X86_64.require_backend()?;
+        entry.validate_program()?;
+        if entry.name != "run" {
+            return Err(Diagnostic::unsupported(
+                "built-in Linux pure-program startup requires run",
+            ));
+        }
+        #[cfg(feature = "llvm-x86")]
+        {
+            let object = entry.program_object(unit, Target::X86_64)?;
+            let inputs = [
+                LinkInput {
+                    key: "sigmal.o",
+                    bytes: Some(&object),
+                },
+                LinkInput {
+                    key: "startup.o",
+                    bytes: Some(include_bytes!(concat!(env!("OUT_DIR"), "/linux-program.o"))),
+                },
+            ];
+            unsafe { self.finish(Target::X86_64, &[entry.name], &inputs, LinkMode::Executable) }
+        }
+        #[cfg(not(feature = "llvm-x86"))]
+        {
+            let _ = (entry, unit);
+            unreachable!("require_backend rejected x86-64")
+        }
+    }
+
     /// Link a static x86-64 ELF executable. The first input defines the
     /// listed functions. The inputs must also define a strong `_start`
     /// in executable code. No runtime or startup object is added.

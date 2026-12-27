@@ -53,6 +53,65 @@ run_image
 test ! -s "$work/out"
 echo 'Built-in Linux startup printed OK, reported a closed stdout and ran a pure entry.'
 
+# A checked pure list function can be a complete static stdin/stdout program.
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/list-byte-tidy.sigmal" > "$work/program-process"
+LC_ALL=C readelf -hlWd "$work/program-process" > "$work/program-elf"
+grep -Eq 'Type: +EXEC' "$work/program-elf"
+if grep -E 'INTERP|DYNAMIC|NEEDED|GNU_STACK.*RWE' "$work/program-elf"; then
+    echo 'expected a static pure-program executable' >&2
+    exit 1
+fi
+chmod +x "$work/program-process"
+printf 'a\n\n\nb' | timeout 10 "$work/program-process" > "$work/program-out"
+printf 'a\nb\n' | cmp - "$work/program-out"
+timeout 10 "$work/program-process" < /dev/null > "$work/program-out"
+test ! -s "$work/program-out"
+{ printf a; sleep 1; printf b; } | timeout 10 "$work/program-process" > "$work/program-out"
+printf 'ab\n' | cmp - "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/list-byte-identity.sigmal" > "$work/identity-process"
+chmod +x "$work/identity-process"
+awk 'BEGIN { for (i = 0; i < 65536; i++) printf "x" }' > "$work/program-limit"
+timeout 20 "$work/identity-process" < "$work/program-limit" > "$work/program-out"
+cmp "$work/program-limit" "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/list-byte-escape.sigmal" > "$work/escape-process"
+chmod +x "$work/escape-process"
+awk 'BEGIN { for (i = 0; i < 32769; i++) printf "%c", 0 }' > "$work/program-expanding"
+status=0
+timeout 20 "$work/escape-process" < "$work/program-expanding" > "$work/program-out" || status=$?
+test "$status" -eq 3
+test ! -s "$work/program-out"
+awk 'BEGIN { for (i = 0; i < 65537; i++) printf "x" }' > "$work/program-too-long"
+status=0
+timeout 10 "$work/program-process" < "$work/program-too-long" > "$work/program-out" || status=$?
+test "$status" -eq 1
+test ! -s "$work/program-out"
+status=0
+printf x | timeout 10 sh -c 'exec "$1" >&-' test "$work/program-process" || status=$?
+test "$status" -eq 1
+echo 'A checked pure list program read and wrote bounded byte streams without libc.'
+size=$(wc -c < "$work/program-process")
+"$cli" x86_64-exe run program --max-link-bytes "$size" --startup linux \
+    < "$examples/list-byte-tidy.sigmal" > "$work/repeat"
+cmp "$work/program-process" "$work/repeat"
+if "$cli" x86_64-exe run program --startup linux \
+    --max-link-bytes "$((size - 1))" \
+    < "$examples/list-byte-tidy.sigmal" > "$work/rejected" 2> "$work/diagnostic"; then
+    echo 'pure program ignored the image size limit' >&2
+    exit 1
+fi
+test ! -s "$work/rejected"
+grep -Fq 'output byte limit' "$work/diagnostic"
+if "$cli" x86_64-exe other program --startup linux \
+    < "$examples/list-byte-tidy.sigmal" > "$work/rejected" 2> "$work/diagnostic"; then
+    echo 'pure program accepted a startup with no run export' >&2
+    exit 1
+fi
+test ! -s "$work/rejected"
+grep -Fq 'requires run' "$work/diagnostic"
+
 reject_startup() {
     message=$1
     shift
@@ -72,6 +131,8 @@ reject_startup 'one --startup' x86_64-exe run bytes --startup linux
 reject_startup 'requires run' x86_64-exe other 0 --startup linux
 reject_startup 'requires run' x86_64-exe run 1 --startup qemu-pvh
 reject_startup 'requires run' x86_64-exe run '->I32' --startup linux
+reject_startup 'needs target-specific IR' x86_64-exe run program
+reject_startup 'no objects' x86_64-exe run program --startup linux --object "entry=$entry"
 reject_startup 'requires run' x86_64-exe run 0 --startup qemu-pvh --callback-u32 emitByte/1
 reject_startup 'requires run' x86_64-exe run 0 --startup linux --import-u32 emitByte
 reject_startup 'only supplies' x86_64-exe run 0 --startup linux --call-u32 emitByte/2
