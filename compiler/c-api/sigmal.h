@@ -569,9 +569,12 @@ sigmal_status sigmal_build_typed_into(const sigmal_request *request,
    parameter may be Bytes, standard List U8, or standard ByteString. Follow it
    with 0 to 62 SIGMAL_U32 parameters and one SIGMAL_U32 result. Select
    SIGMAL_WASM32 or SIGMAL_X86_64 even for IR when any field is a fold. */
-enum { SIGMAL_BYTES = 12 };
+/* SIGMAL_NAT marks every argument and the result of a buffered Nat field.
+   Use two or three tags. Each call uses the caller-owned byte-buffer ABI
+   described under SIGMAL_NAT_IR. Select a target even for IR. */
+enum { SIGMAL_BYTES = 12, SIGMAL_NAT = 14 };
 
-/* Select one or more scalar functions or byte folds from one record. Each name is
+/* Select scalar functions, byte folds or buffered Nat functions from one record. Each name is
    both a text field key and the public function name and must be distinct.
    Names start with an ASCII letter, contain only ASCII letters, digits and
    underscores, and may occupy up to 255 bytes. The adapter reserves main and memory.
@@ -592,7 +595,7 @@ sigmal_status sigmal_build_exports_into(const sigmal_request *request,
 /* As for sigmal_build_exports_into, with a separate operation record per
    field. Use IR, OBJECT or LINK. Each scalar field accepts the same bindings
    as sigmal_build_typed_into. Set binding_count to zero for a pure field
-   or a byte fold. Pointers start at slot zero for each field in table order.
+   a byte fold or a buffered Nat field. Pointers start at slot zero for each field in table order.
    The caller keeps each nested table and its byte ranges live through return.
    All uses of the same linked name must agree on the physical C signature.
    Link requests may supply trusted objects, except when a Wasm fold is

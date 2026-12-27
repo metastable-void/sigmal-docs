@@ -130,7 +130,7 @@ pub unsafe extern "C" fn sigmal_build_with_interfaces_into(
     unsafe { build_into(request, resolver, None, None, Some(inputs), delivery) }
 }
 
-/// Select scalar functions and byte folds from a checked record, or relink named exports.
+/// Select scalar, byte-fold and buffered Nat functions from a checked record, or relink named exports.
 ///
 /// # Safety
 /// Follow the requirements of [`sigmal_build_into`]. The field table, names

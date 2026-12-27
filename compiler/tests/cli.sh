@@ -82,6 +82,15 @@ api=book/src/examples/arithmetic-exports.sigmal
 test "$(grep -c '^define ' "$tmp/fields")" -eq 3
 grep -Fq 'ret i32 42' "$tmp/fields"
 grep -Fq 'define signext i8 @echo(i8 signext %arg0)' "$tmp/fields"
+for target in x86_64-ir wasm32-ir windows-x86_64-ir; do
+    "$cli" "$target" --export 'bump=Nat->Nat' --export 'left=Nat,Nat->Nat' \
+        < "$src/runtime-nat-record.sigmal" > "$tmp/nat-fields"
+    test "$(grep -c '^define i32 @' "$tmp/nat-fields")" -eq 2
+done
+if "$cli" ir --export 'bump=Nat->Nat' < "$src/runtime-nat-record.sigmal" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'target-specific IR' "$tmp/err"
 for bad in answer=0 missing=0 add=1 'echo=U8->I8' 'echo=I8->U8' echo=65 echo=bytes echo; do
     if "$cli" ir --export answer=0 --export "$bad" < "$api" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
     test ! -s "$tmp/out"

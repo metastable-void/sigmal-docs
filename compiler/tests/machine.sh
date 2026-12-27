@@ -618,6 +618,24 @@ check_runtime_nat() (
     fi
     wasm_ld=${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld
     for target in x86_64 wasm32; do
+        "$cli" "${target}-object" --export 'bump=Nat->Nat' \
+            --export 'left=Nat,Nat->Nat' \
+            < book/src/examples/runtime-nat-record.sigmal > "$work/$target-nat-record.o"
+        test -z "$("$tools/llvm-nm" -u "$work/$target-nat-record.o")"
+    done
+    "$cc" -std=c11 -O2 -pie -ffreestanding -fno-builtin -Wall -Wextra -Werror \
+        book/src/examples/check-runtime-nat-record.c "$work/x86_64-nat-record.o" \
+        -o "$work/nat-record"
+    "$work/nat-record"
+    "$clang" --target=wasm32-unknown-unknown -ffreestanding -fno-builtin \
+        -O2 -std=c11 -Wall -Wextra -Werror \
+        -c book/src/examples/check-runtime-nat-record.c -o "$work/nat-record-caller.o"
+    "$wasm_ld" --no-entry --export=check_runtime_nat_record \
+        "$work/nat-record-caller.o" "$work/wasm32-nat-record.o" \
+        -o "$work/nat-record.wasm"
+    test "$(wasm-interp "$work/nat-record.wasm" -r check_runtime_nat_record)" = \
+        'check_runtime_nat_record() => i32:0'
+    for target in x86_64 wasm32; do
         for kind in identity pred pred-plus1 pred-plus2 pred-plus256 plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match square square-plus511 square-affine; do
             case $kind in
                 identity) name=runtimeIdentity ;;

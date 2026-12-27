@@ -171,15 +171,24 @@ fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<AffineShape
 }
 
 pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
+    nat_ir_item(&mut unit.kernel.clone(), unit.result, name, arity, target)
+}
+
+pub(super) fn nat_ir_item(
+    k: &mut Kernel,
+    item: Item,
+    name: &str,
+    arity: usize,
+    target: Target,
+) -> Result<String> {
     if arity == 2 {
-        return nat2_ir(unit, name, 2, target);
+        return nat2_ir(k, item, name, 2, target);
     }
-    let mut k = unit.kernel.clone();
     let Node::Pi {
         var,
         domain: NAT,
         result,
-    } = *k.get(unit.result.ty)
+    } = *k.get(item.ty)
     else {
         return Err(Diagnostic::unsupported(
             "a buffered Nat export needs a Nat argument",
@@ -192,12 +201,12 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
             "a buffered Nat export must return Nat",
         ));
     }
-    let value = k.apply(unit.result.value, input, 0)?;
-    let value = uniform_match(&mut k, value)?;
+    let value = k.apply(item.value, input, 0)?;
+    let value = uniform_match(k, value)?;
     let (base, successors) = k.open_successors(value);
     // DECISION(2026-12-26): Reuse the checked product byte loop for a one-input square. Why: both operands denote the same validated input and the loop already stages its result in scratch.
     if k.product_fold(base, input, input) {
-        return nat2_ir(unit, name, 1, target);
+        return nat2_ir(k, item, name, 1, target);
     }
     let predecessor_base = k.plain_predecessor(base, input);
     let predecessor = predecessor_base && successors == 0;
@@ -238,9 +247,9 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
             1,
             (!bytes.is_empty()).then_some(bytes),
         )
-    } else if let Some((coefficients, carry, leaf)) = affine(&mut k, value, &[input])? {
+    } else if let Some((coefficients, carry, leaf)) = affine(k, value, &[input])? {
         if leaf.is_some() {
-            return nat2_ir(unit, name, 1, target);
+            return nat2_ir(k, item, name, 1, target);
         }
         let stride = coefficients[0];
         (
@@ -251,7 +260,7 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
             None,
         )
     } else {
-        if let Some(plan) = plan::build(&mut k, value, &[input])? {
+        if let Some(plan) = plan::build(k, value, &[input])? {
             return plan.ir(name, 1, target);
         }
         return Err(Diagnostic::unsupported(
@@ -372,13 +381,12 @@ pub(crate) fn nat_ir(unit: &Checked, name: &str, arity: usize, target: Target) -
 }
 
 // shortcut: two-operand IR has its own loop; unify emission before adding a third input.
-fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<String> {
-    let mut k = unit.kernel.clone();
+fn nat2_ir(k: &mut Kernel, item: Item, name: &str, arity: usize, target: Target) -> Result<String> {
     let Node::Pi {
         var,
         domain: NAT,
         result,
-    } = *k.get(unit.result.ty)
+    } = *k.get(item.ty)
     else {
         return Err(Diagnostic::unsupported(
             "a buffered Nat export needs two Nat arguments",
@@ -386,7 +394,7 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
     };
     let a = k.put(Node::Var)?;
     let next = k.replace(result, var, a, 0)?;
-    let first = k.apply(unit.result.value, a, 0)?;
+    let first = k.apply(item.value, a, 0)?;
     let (b, value) = if arity == 1 {
         if !k.equal(next, NAT, 0)? {
             return Err(Diagnostic::unsupported(
@@ -414,7 +422,7 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
         }
         (b, k.apply(first, b, 0)?)
     };
-    let value = uniform_match(&mut k, value)?;
+    let value = uniform_match(k, value)?;
     let (base, successors) = k.open_successors(value);
     let size = count_type(target);
     let constant = match k.get(value) {
@@ -449,7 +457,7 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
         successors_after = u64::try_from(successors)
             .map_err(|_| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
         nat2_subtraction_middle(size, true)
-    } else if let Some((coefficients, carry, leaf)) = affine(&mut k, value, &[a, b])? {
+    } else if let Some((coefficients, carry, leaf)) = affine(k, value, &[a, b])? {
         if let Some((kind, coefficient)) = leaf {
             post_affine = Some((coefficient, coefficients[0], coefficients[1], carry));
             match kind {
@@ -460,7 +468,7 @@ fn nat2_ir(unit: &Checked, name: &str, arity: usize, target: Target) -> Result<S
             nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
         }
     } else {
-        if let Some(plan) = plan::build(&mut k, value, &[a, b])? {
+        if let Some(plan) = plan::build(k, value, &[a, b])? {
             return plan.ir(name, arity, target);
         }
         return Err(Diagnostic::unsupported(

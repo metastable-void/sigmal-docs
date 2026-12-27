@@ -573,6 +573,36 @@ static void test_bound_exports(int32_t operation, int32_t target) {
     }
 }
 
+static void test_nat_fields(int32_t operation, int32_t target) {
+    sigmal_request request = {0};
+    request.operation = operation;
+    request.target = target;
+    request.source = B("Nat = .std.core.Nat; &{ bump = \\ (n : Nat) -> Nat = Nat.S n;"
+                       " left = \\ (a : Nat) (_b : Nat) -> Nat = a; }");
+    const uint8_t one[] = {SIGMAL_NAT, SIGMAL_NAT};
+    const uint8_t two[] = {SIGMAL_NAT, SIGMAL_NAT, SIGMAL_NAT};
+    sigmal_field_export fields[] = {
+        {B("bump"), {one, sizeof one}}, {B("left"), {two, sizeof two}}
+    };
+    struct observed obs = {0};
+    sigmal_artifact *slot = NULL;
+    sigmal_delivery output = {&slot, NULL, report, &obs};
+    if (operation == SIGMAL_IR) {
+        request.target = -1;
+        assert(sigmal_build_exports_into(&request, NULL, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+        request.target = SIGMAL_WINDOWS_X86_64_EXE;
+        assert(sigmal_build_exports_into(&request, NULL, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+        request.target = target;
+    }
+    fields[1].signature.len = 2;
+    assert(sigmal_build_exports_into(&request, NULL, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+    fields[1].signature.len = sizeof two;
+    assert(sigmal_build_exports_into(&request, NULL, fields, 2, output) == SIGMAL_OK);
+    size_t length = 0;
+    assert(sigmal_artifact_view(slot, &length) && length);
+    sigmal_artifact_release(slot);
+}
+
 static void test_exports(int32_t operation, int32_t target) {
     test_evidence(operation, target);
     test_bound_exports(operation, target);
@@ -2121,6 +2151,7 @@ int main(void) {
     test_c_record_call(SIGMAL_IR);
     test_interface();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
+    test_nat_fields(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);
     test_typed(SIGMAL_IR, SIGMAL_WASM32);
     test_delivery_selection();
@@ -2135,7 +2166,9 @@ int main(void) {
     for (int target = SIGMAL_WASM32; target <= SIGMAL_X86_64; ++target) {
         test_streamed_link(target);
         test_exports(SIGMAL_OBJECT, target);
+        test_nat_fields(SIGMAL_OBJECT, target);
         test_exports(SIGMAL_LINK, target);
+        test_nat_fields(SIGMAL_LINK, target);
         test_typed(SIGMAL_OBJECT, target);
         test_typed(SIGMAL_LINK, target);
         test_scalars(SIGMAL_OBJECT, target);

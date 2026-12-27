@@ -1,0 +1,7 @@
+Nat = .std.core.Nat;
+&{ Bytes; M; U8; U32; foldBytes; widen; wrapAdd; } = .machine;
+step = \ (acc : U32) (byte : U8) -> U32 = wrapAdd acc (widen byte);
+&{
+    sum = \ (input : Bytes) -> M U32 = foldBytes step 0 input;
+    bump = \ (n : Nat) -> Nat = Nat.S n;
+}

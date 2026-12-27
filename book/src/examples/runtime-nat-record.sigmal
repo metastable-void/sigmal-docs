@@ -1,0 +1,5 @@
+Nat = .std.core.Nat;
+&{
+    bump = \ (n : Nat) -> Nat = Nat.S n;
+    left = \ (a : Nat) (_b : Nat) -> Nat = a;
+}

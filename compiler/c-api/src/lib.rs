@@ -350,6 +350,7 @@ unsafe fn record_field<'a>(
     types: &'a [Vec<CValue<'a>>],
 ) -> Result<sigmal::FieldExport<'a>, Failure> {
     const BYTES: u8 = 12;
+    const NAT: u8 = 14;
     const U32: u8 = 0;
     let name = unsafe { text(field.name)? };
     let tags = unsafe { signature_tags(field.signature)? };
@@ -363,6 +364,19 @@ unsafe fn record_field<'a>(
         Ok(sigmal::FieldExport::ByteFold {
             name,
             words: rest.len() - 1,
+        })
+    } else if tags.iter().all(|&tag| tag == NAT) {
+        if !bindings.is_empty() {
+            return Err(invalid("a buffered Nat cannot take operation bindings"));
+        }
+        if !matches!(tags.len(), 2 | 3) {
+            return Err(invalid(
+                "expected one or two Nat arguments and a Nat result",
+            ));
+        }
+        Ok(sigmal::FieldExport::Nat {
+            name,
+            arity: tags.len() - 1,
         })
     } else {
         let entry = scalar_binding(name, tags)?;
@@ -687,7 +701,7 @@ unsafe fn run(
     if checking && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
-    let ir_target = matches!(target, 0 | 1 | 6 | 7);
+    let ir_target = matches!(target, 0 | 1 | 6);
     let c_abi_target = matches!(target, 0 | 1);
     let record_call_target = c_abi_target || (target == 2 && executable);
     let target = match target {
@@ -884,16 +898,21 @@ unsafe fn run(
 
     if record
         .as_ref()
-        .is_some_and(sigmal::RecordExports::has_byte_folds)
+        .is_some_and(sigmal::RecordExports::needs_target)
+        && operation == 1
+        && !ir_target
     {
-        if operation == 1 && !ir_target {
-            return Err(invalid("byte fold IR requires a target"));
-        }
-        if target == sigmal::Target::Wasm32 && object_count != 0 {
-            return Err(invalid(
-                "a Wasm byte fold requires one self-contained object",
-            ));
-        }
+        return Err(invalid("byte fold or buffered Nat IR requires a target"));
+    }
+    if record
+        .as_ref()
+        .is_some_and(sigmal::RecordExports::has_byte_folds)
+        && target == sigmal::Target::Wasm32
+        && object_count != 0
+    {
+        return Err(invalid(
+            "a Wasm byte fold requires one self-contained object",
+        ));
     }
     if let Some(adapter) = startup {
         adapter

@@ -5,6 +5,80 @@ use sigmal::{
 
 const SOURCE: &[u8] = include_bytes!("../../book/src/examples/arithmetic-exports.sigmal");
 
+#[test]
+fn two_buffered_nat_fields_share_one_record_export() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/runtime-nat-record.sigmal"
+        ))
+        .unwrap();
+    let fields = RecordExports::from_fields(vec![
+        FieldExport::Nat {
+            name: "bump",
+            arity: 1,
+        },
+        FieldExport::Nat {
+            name: "left",
+            arity: 2,
+        },
+    ])
+    .unwrap();
+    assert!(fields.llvm_ir(&checked).is_err());
+    for target in [Target::Wasm32, Target::X86_64, Target::WindowsX86_64] {
+        let ir = fields.llvm_ir_for(&checked, target).unwrap();
+        assert!(ir.contains("define i32 @bump(ptr %input"));
+        assert!(ir.contains("define i32 @left(ptr %a"));
+        assert_eq!(ir.matches("define i32 @").count(), 2);
+    }
+    #[cfg(feature = "llvm-coff")]
+    assert!(
+        !fields
+            .object(&checked, Target::WindowsX86_64)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        RecordExports::from_fields(vec![FieldExport::Nat {
+            name: "tooMany",
+            arity: 3,
+        }])
+        .is_err()
+    );
+    let wrong_arity = RecordExports::from_fields(vec![FieldExport::Nat {
+        name: "bump",
+        arity: 2,
+    }])
+    .unwrap();
+    assert!(wrong_arity.llvm_ir_for(&checked, Target::Wasm32).is_err());
+}
+
+#[test]
+fn wasm_mixed_buffer_contract_is_rejected_before_emission() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/runtime-nat-fold-record.sigmal"
+        ))
+        .unwrap();
+    let mixed = RecordExports::from_fields(vec![
+        FieldExport::ByteFold {
+            name: "sum",
+            words: 0,
+        },
+        FieldExport::Nat {
+            name: "bump",
+            arity: 1,
+        },
+    ])
+    .unwrap();
+    assert!(
+        mixed
+            .llvm_ir_for(&checked, Target::Wasm32)
+            .unwrap_err()
+            .message
+            .contains("cannot share a module")
+    );
+}
+
 fn words(name: &str, arity: usize) -> BoundExport<'_> {
     Export::new(name, arity).with_calls(&[]).unwrap()
 }

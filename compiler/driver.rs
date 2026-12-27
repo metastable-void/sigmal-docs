@@ -207,6 +207,12 @@ fn record_field(spec: &str) -> Result<FieldExport<'_>, Box<dyn Error>> {
     if let Some(words) = fold_words(sig)? {
         return Ok(FieldExport::ByteFold { name, words });
     }
+    if matches!(sig, "Nat->Nat" | "Nat,Nat->Nat") {
+        return Ok(FieldExport::Nat {
+            name,
+            arity: if sig == "Nat->Nat" { 1 } else { 2 },
+        });
+    }
     Ok(FieldExport::Scalar(
         if let Some((parameters, result)) = sig.split_once("->") {
             typed_export(name, parameters, result)?
@@ -398,8 +404,15 @@ impl<'a> Build<'a> {
                 if option == "--export" {
                     fields.push(record_field(value)?);
                 } else {
-                    let Some(FieldExport::Scalar(field)) = fields.pop() else {
-                        return Err("a byte fold cannot take operation bindings".into());
+                    let field = match fields.pop() {
+                        Some(FieldExport::Scalar(field)) => field,
+                        Some(FieldExport::ByteFold { .. }) => {
+                            return Err("a byte fold cannot take operation bindings".into());
+                        }
+                        Some(FieldExport::Nat { .. }) => {
+                            return Err("a buffered Nat cannot take operation bindings".into());
+                        }
+                        None => unreachable!(),
                     };
                     fields.push(FieldExport::Scalar(bind(field, option, value)?));
                 }
@@ -428,13 +441,14 @@ impl<'a> Build<'a> {
         }
         let binding = if !fields.is_empty() {
             let record = RecordExports::from_fields(fields)?;
-            if record.has_byte_folds() {
-                if matches!(format, Format::Ir) {
-                    return Err("a byte fold needs a target-specific IR format".into());
-                }
-                if has_objects && matches!(format, Format::Link(Target::Wasm32)) {
-                    return Err("a Wasm byte fold requires one self-contained object".into());
-                }
+            if record.needs_target() && matches!(format, Format::Ir) {
+                return Err("a byte fold or buffered Nat needs a target-specific IR format".into());
+            }
+            if record.has_byte_folds()
+                && has_objects
+                && matches!(format, Format::Link(Target::Wasm32))
+            {
+                return Err("a Wasm byte fold requires one self-contained object".into());
             }
             Binding::Record(record)
         } else if let Some(n) = slice {

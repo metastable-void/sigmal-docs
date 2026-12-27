@@ -63,6 +63,17 @@ pub(crate) fn record_ir(
     entries: &[FieldExport<'_>],
     target: Option<Target>,
 ) -> Result<String> {
+    // DECISION(2026-12-27): Reject mixed Wasm byte-fold and buffered Nat objects. Why: saved-object links have no Nat marker to reject selecting both incompatible memory contracts. Rejected: permit mixed objects before the linker can check them (a saved link could silently cap Nat buffers to one page).
+    if target == Some(Target::Wasm32)
+        && entries
+            .iter()
+            .any(|f| matches!(f, FieldExport::ByteFold { .. }))
+        && entries.iter().any(|f| matches!(f, FieldExport::Nat { .. }))
+    {
+        return Err(Diagnostic::unsupported(
+            "a Wasm byte fold cannot share a module with a buffered Nat export",
+        ));
+    }
     let mut k = unit.kernel.clone();
     let (obj, row) = crate::check::export_record(&mut k, unit.result)?;
     let mut module = String::new();
@@ -92,6 +103,12 @@ pub(crate) fn record_ir(
                         folds.push(name);
                     }
                     fold_function(&mut k, item, name, *words, target)
+                }
+                FieldExport::Nat { arity, .. } => {
+                    let target = target.ok_or_else(|| {
+                        Diagnostic::unsupported("a buffered Nat needs a target-specific IR format")
+                    })?;
+                    super::nat::nat_ir_item(&mut k, item, name, *arity, target)
                 }
             }
         };

@@ -1431,19 +1431,19 @@ fn validate_exports<'a>(names: impl Iterator<Item = &'a str>) -> Result<BTreeSet
     Ok(seen)
 }
 
-/// One selected field. A byte fold takes a borrowed slice followed by
-/// `words` U32 arguments, and returns a U32.
+/// One selected record field with an explicit export signature.
 #[derive(Debug)]
 pub enum FieldExport<'a> {
     Scalar(BoundExport<'a>),
     ByteFold { name: &'a str, words: usize },
+    Nat { name: &'a str, arity: usize },
 }
 
 impl<'a> FieldExport<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Scalar(entry) => entry.export.name,
-            Self::ByteFold { name, .. } => name,
+            Self::ByteFold { name, .. } | Self::Nat { name, .. } => name,
         }
     }
 }
@@ -1529,6 +1529,7 @@ impl<'a> RecordExports<'a> {
                 FieldExport::ByteFold { name, words } => {
                     Export::new(name, *words).validate_byte_fold()?
                 }
+                FieldExport::Nat { name, arity } => Export::new(name, *arity).validate_nat()?,
             }
         }
         Ok(Self { entries })
@@ -1538,6 +1539,12 @@ impl<'a> RecordExports<'a> {
         self.entries
             .iter()
             .any(|f| matches!(f, FieldExport::ByteFold { .. }))
+    }
+
+    pub fn needs_target(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|f| matches!(f, FieldExport::ByteFold { .. } | FieldExport::Nat { .. }))
     }
 
     /// Lower every selected field in the same checked arena. An error in
