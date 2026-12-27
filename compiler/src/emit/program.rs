@@ -350,8 +350,8 @@ impl Program {
         }
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
-            // shortcut: expand closed numerals up to 256; use compact runtime numerals when larger literals matter.
-            Node::Natural(Nat::Small(n @ 0..=256)) => {
+            // shortcut: expand closed numerals as constructor cells; use compact runtime numerals when the budget cannot hold their chain.
+            Node::Natural(Nat::Small(n)) => {
                 let (tag, mut fields) = k.select_arm(id, 0)?.expect("natural has a constructor");
                 naturals.entry(n).or_insert(id);
                 if n != 0 {
@@ -363,8 +363,8 @@ impl Program {
                     fields,
                 })
             }
-            Node::Natural(_) => Err(Diagnostic::unsupported(
-                "a pure program closed natural value exceeds 256",
+            Node::Natural(Nat::Large(_)) => Err(Diagnostic::limit(
+                "a pure program closed natural exceeds the constructor budget",
             )),
             Node::Next { .. } => {
                 let (tag, fields) = k.select_arm(id, 0)?.expect("successor has a constructor");
@@ -862,8 +862,8 @@ mod tests {
                 );
             }
         }
-        assert!((253..=256).all(|n| values.contains(&n)));
-        assert!(count <= 260);
+        assert!((300..=303).all(|n| values.contains(&n)));
+        assert!(count <= 307);
         Ok(())
     }
 

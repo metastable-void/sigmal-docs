@@ -56,6 +56,9 @@ extern int olderShare(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int natLength(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len, uint64_t *scratch,
                      size_t scratch_words);
+extern int closedNaturals(const uint8_t *input, size_t input_len, uint8_t *output,
+                          size_t output_cap, size_t *output_len,
+                          uint64_t *scratch, size_t scratch_words);
 extern int vecFirst(const uint8_t *input, size_t input_len, uint8_t *output,
                     size_t output_cap, size_t *output_len, uint64_t *scratch,
                     size_t scratch_words);
@@ -350,6 +353,20 @@ int check_programs(void) {
             (n != 0 && output[0] != (n == 1 ? 1 : 2)))
             return 46;
     }
+    static const uint8_t closed_input[] = {0, 1, 2, 3};
+    for (size_t i = 0; i < sizeof closed_input; ++i) {
+        length = 99;
+        if (closedNaturals(closed_input + i, 1, output, sizeof output,
+                           &length, share_scratch, 4096) != 0 ||
+            length != 1 || output[0] != 47 - i)
+            return 89;
+    }
+    output[0] = 0xa5;
+    length = 99;
+    if (closedNaturals(closed_input, 1, output, sizeof output, &length,
+                       share_scratch, 8) != 2 || length != 99 ||
+        output[0] != 0xa5)
+        return 90;
     length = 99;
     if (vecFirst(choices, sizeof choices, output, sizeof output, &length,
                  share_scratch, 4096) != 0 || length != 1 || output[0] != 0)

@@ -173,13 +173,11 @@ fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
             "../../book/src/examples/list-byte-state-fold.sigmal"
         ))
         .unwrap();
-    assert_eq!(
-        unsupported
-            .program_ir("unsupported", Target::X86_64)
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
-    );
+    let error = unsupported
+        .program_ir("unsupported", Target::X86_64)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(error.message.contains("term limit exceeded"));
 }
 
 #[test]
@@ -364,19 +362,34 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
 }"#,
         )
         .unwrap();
-    let error = large.program_ir("tooLarge", Target::X86_64).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.message.contains("closed natural value exceeds 256"));
+    for target in [Target::X86_64, Target::Wasm32] {
+        large.program_ir("closed257", target).unwrap();
+    }
+    let too_wide = Compiler::new()
+        .check(
+            br#"&{ Nat; List; } = .std.core;
+&{ U8; } = .machine;
+\ (xs : List U8) -> List U8 = {
+    n = ^ xs { Nil => 340282366920938463463374607431768211456; Cons byte tail => 0; };
+    ^ n { Zero => List.Nil U8; S earlier => List.Nil U8; }
+}"#,
+        )
+        .unwrap();
+    let error = too_wide.program_ir("tooWide", Target::X86_64).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert!(error.message.contains("closed natural"));
 }
 
 #[test]
-fn several_small_closed_naturals_share_one_runtime_chain() {
+fn several_closed_naturals_share_one_runtime_chain() {
     let unit = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/program-nat-closed.sigmal"
         ))
         .unwrap();
-    unit.program_ir("smallNaturals", Target::X86_64).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("closedNaturals", target).unwrap();
+    }
 }
 
 #[test]

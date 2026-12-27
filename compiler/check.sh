@@ -552,6 +552,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-share-older-env.sigmal > "$work/share-older-env-program-wasm.o"
 "$cli" wasm32-object natLength program \
     < book/src/examples/program-nat-length.sigmal > "$work/nat-length-program-wasm.o"
+"$cli" wasm32-object closedNaturals program \
+    < book/src/examples/program-nat-closed.sigmal > "$work/nat-closed-program-wasm.o"
 "$cli" wasm32-object vecFirst program \
     < book/src/examples/program-vec-first.sigmal > "$work/vec-first-program-wasm.o"
 "$cli" wasm32-object vecRoundTrip program \
@@ -602,6 +604,7 @@ wasm-validate "$work/tidy-program.wasm"
     --object "scalarShare=$work/share-scalar-branch-program-wasm.o" \
     --object "olderShare=$work/share-older-env-program-wasm.o" \
     --object "natLength=$work/nat-length-program-wasm.o" \
+    --object "closedNaturals=$work/nat-closed-program-wasm.o" \
     --object "vecFirst=$work/vec-first-program-wasm.o" \
     --object "vecRoundTrip=$work/vec-roundtrip-program-wasm.o" \
     --object "vecNonempty=$work/vec-nonempty-program-wasm.o" > "$work/program-caller.wasm"
@@ -696,6 +699,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-share-older-env.sigmal > "$work/share-older-env-program.o"
         "$cli" x86_64-object natLength program \
             < book/src/examples/program-nat-length.sigmal > "$work/nat-length-program.o"
+        "$cli" x86_64-object closedNaturals program \
+            < book/src/examples/program-nat-closed.sigmal > "$work/nat-closed-program.o"
         "$cli" x86_64-object vecFirst program \
             < book/src/examples/program-vec-first.sigmal > "$work/vec-first-program.o"
         "$cli" x86_64-object vecRoundTrip program \
@@ -725,6 +730,7 @@ case $(uname -s):$(uname -m) in
             "$work/constructor-program.o" "$work/constructor-key-program.o" \
             "$work/share-branch-program.o" "$work/share-scalar-branch-program.o" \
             "$work/share-older-env-program.o" "$work/nat-length-program.o" \
+            "$work/nat-closed-program.o" \
             "$work/vec-first-program.o" "$work/vec-roundtrip-program.o" \
             "$work/vec-nonempty-program.o" \
             -o "$work/reverse-program"

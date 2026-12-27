@@ -1,21 +1,23 @@
 &{ Nat; List; } = .std.core;
-&{ U8; eqWord; widen; } = .machine;
+&{ U8; U32; eqWord; widen; wrapAdd; lowByte; } = .machine;
+
+count = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (count k) 1;
+};
 
 pick = \ (b : U8) -> Nat = ^ eqWord (widen b) 0 {
-    True => 256;
+    True => 303;
     False => ^ eqWord (widen b) 1 {
-        True => 255;
+        True => 302;
         False => ^ eqWord (widen b) 2 {
-            True => 254;
-            False => 253;
+            True => 301;
+            False => 300;
         };
     };
 };
 
 \ (xs : List U8) -> List U8 = ^ xs {
     Nil => List.Nil U8;
-    Cons b tail => ^ pick b {
-        Zero => tail;
-        S k => List.Cons U8 b tail;
-    };
+    Cons b tail => List.Cons U8 (lowByte (count (pick b))) (List.Nil U8);
 }
