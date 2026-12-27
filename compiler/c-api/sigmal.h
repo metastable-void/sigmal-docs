@@ -88,8 +88,10 @@ enum { SIGMAL_NAT_BYTES = 11 };
    Entry return codes 0 success, 1 noncanonical input, 2 scratch exhausted,
    3 output too small are separate from sigmal_status. On 1 and 2 the entry
    leaves output and *output_len unchanged; on 3 it writes only the required
-   length to *output_len. See the buffered Nat section of the book for the
-   complete buffer contract. */
+   length to *output_len. Bare Wasm modules linked by the reference compiler
+   expose growable memory. An external host can use pages added by memory.grow
+   for disjoint buffers; other grants must avoid linked data and the stack.
+   See the buffered Nat section of the book for the complete buffer contract. */
 enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
 /* Experimental pure List U8 or ByteString input to List U8 buffered export.
    ByteString uses the checked standard bytes.toList view. Up to 59 U32 words
@@ -107,6 +109,9 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    Status 0 writes the result and its length. Status 2 means the required
    length exceeds size_t and leaves output and *output_len unchanged. Status 3
    writes only the required length to *output_len and leaves output unchanged.
+   Bare Wasm modules linked by the reference compiler expose growable memory.
+   An external host can use pages added by memory.grow for disjoint buffers;
+   other grants must avoid linked data and the stack.
    A source whose body neither reduces to its checked input view nor matches
    the checked forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };

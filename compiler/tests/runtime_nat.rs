@@ -1,6 +1,115 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use sigmal::{Compiler, Export, Target};
 
+#[cfg(feature = "llvm-wasm")]
+fn wasm_memory(image: &[u8]) -> (Option<usize>, Option<usize>, bool) {
+    fn leb(input: &mut &[u8]) -> usize {
+        let mut value = 0;
+        for shift in (0..35).step_by(7) {
+            let (&byte, rest) = input.split_first().unwrap();
+            *input = rest;
+            value |= usize::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return value;
+            }
+        }
+        panic!("oversized Wasm length");
+    }
+    fn take<'a>(input: &mut &'a [u8], len: usize) -> &'a [u8] {
+        let (first, rest) = input.split_at(len);
+        *input = rest;
+        first
+    }
+    assert_eq!(&image[..8], b"\0asm\x01\0\0\0");
+    let mut image = &image[8..];
+    let mut minimum = None;
+    let mut maximum = None;
+    let mut exported = false;
+    while !image.is_empty() {
+        let section = take(&mut image, 1)[0];
+        let len = leb(&mut image);
+        let mut payload = take(&mut image, len);
+        if section == 5 {
+            assert_eq!(leb(&mut payload), 1);
+            let flags = leb(&mut payload);
+            assert!(flags <= 1);
+            minimum = Some(leb(&mut payload));
+            if flags == 1 {
+                maximum = Some(leb(&mut payload));
+            }
+        } else if section == 7 {
+            for _ in 0..leb(&mut payload) {
+                let len = leb(&mut payload);
+                let name = take(&mut payload, len);
+                let kind = take(&mut payload, 1)[0];
+                let index = leb(&mut payload);
+                if name == b"memory" && kind == 2 {
+                    assert_eq!(index, 0);
+                    exported = true;
+                }
+            }
+        }
+    }
+    (minimum, maximum, exported)
+}
+
+#[cfg(feature = "llvm-wasm")]
+#[test]
+fn linked_buffered_wasm_exports_growable_memory_with_and_without_static_data() {
+    use sigmal::{LinkInput, LinkOptions};
+    for (source, name, arity, list) in [
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-constant300.sigmal").as_slice(),
+            "constant300",
+            1,
+            false,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-nested-product.sigmal").as_slice(),
+            "nestedProduct",
+            2,
+            false,
+        ),
+        (
+            include_bytes!("../../book/src/examples/list-byte-identity.sigmal").as_slice(),
+            "copyBytes",
+            0,
+            true,
+        ),
+    ] {
+        let checked = Compiler::new().check(source).unwrap();
+        let export = Export::new(name, arity);
+        let object = if list {
+            export.list_object(&checked, Target::Wasm32)
+        } else {
+            export.nat_object(&checked, Target::Wasm32)
+        }
+        .unwrap();
+        let input = LinkInput {
+            key: "entry",
+            bytes: Some(&object),
+        };
+        // The object was just emitted from a checked unit by this compiler.
+        let module =
+            unsafe { LinkOptions::default().link_objects(Target::Wasm32, name, &[input]) }.unwrap();
+        let (minimum, maximum, exported) = wasm_memory(module.as_bytes());
+        assert!(minimum.is_some_and(|pages| pages > 0), "{name}");
+        assert_eq!(maximum, None, "{name}");
+        assert!(exported, "{name}");
+    }
+    let plain = Compiler::new().check(b".machine.wrapAdd 40 2").unwrap();
+    let module = plain.link("answer", 0, Target::Wasm32).unwrap();
+    let (minimum, maximum, exported) = wasm_memory(&module);
+    assert!(minimum.is_some_and(|pages| pages > 0));
+    assert_eq!(maximum, None);
+    assert!(exported);
+    let fold = Compiler::new()
+        .check(br"&{ ... } = .machine; foldBytes (\ (s : U32) (b : U8) -> U32 = wrapAdd s (widen b)) 0")
+        .unwrap();
+    let module = fold.link_byte_fold("sum", Target::Wasm32).unwrap();
+    assert_eq!(wasm_memory(&module), (Some(1), Some(1), true));
+}
+
 #[test]
 fn windows_nat_plan_stays_below_the_external_stack_probe_threshold() {
     for (steps, accepted) in [(64, true), (65, false)] {

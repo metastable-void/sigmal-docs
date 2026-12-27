@@ -14,6 +14,8 @@ A caller can enter a shared object through an exported function. An OS loader ca
 
 The first runtime `Nat` export profile uses caller-supplied input, output, and scratch buffers with target-width lengths. Each value crosses that boundary as its shortest little-endian byte sequence; zero has length zero. Scratch exhaustion returns a distinct status and leaves the output bytes and output length unchanged, so the caller can retry with more storage. This byte layout belongs to the export description, not to `Nat` in the core. [Buffered `Nat` entry and statuses](running-compiler.md#passing-an-arbitrary-runtime-nat)
 
+The reference linker exports growable memory by default for bare Wasm modules, except when the selected profile fixes its size. A host can obtain disjoint storage by growing that memory and placing buffers only in the new pages; it must check for growth failure. [Buffered Wasm memory](running-compiler.md#passing-an-arbitrary-runtime-nat)
+
 ### Cross-linking Windows and macOS without a vendor SDK
 
 For the Windows and macOS interfaces a Sigmal target profile supports, a build must work without Visual Studio, the Windows SDK, Xcode, or the macOS SDK installed on the build host. The profile supplies the ABI declarations for the selected architecture and OS version, including calling conventions, data layouts, symbol names, and link inputs. Sigmal can maintain these descriptions or a caller can provide them through the build provider. For additional foreign code, the build also needs any libraries or startup objects that code references. [Supplying logical build inputs](compiler-library.md#a-compile-request-in-a-kernel)
