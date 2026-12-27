@@ -75,6 +75,18 @@ fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
 }
 
 #[test]
+fn byte_tidy_lowers_for_both_targets() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/list-byte-tidy.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("tidyProgram", target).is_ok());
+    }
+}
+
+#[test]
 fn portable_package_needs_explicit_export_grants() {
     let original = Compiler::new()
         .check(include_bytes!(
