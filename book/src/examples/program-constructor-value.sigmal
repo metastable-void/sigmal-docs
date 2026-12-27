@@ -1,0 +1,31 @@
+&{ List; Option; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+Maker = &@{} {
+    make : U8 -> Option U8;
+    prepend : List U8 -> List U8;
+};
+
+choose = \ (byte : U8) -> Maker = ^ eqWord (widen byte) 0 {
+    True => &{
+        make = Option.Some U8;
+        prepend = List.Cons U8 byte;
+    };
+    False => &{
+        make = \ (x : U8) -> Option U8 = Option.None U8;
+        prepend = \ (tail : List U8) -> List U8 = tail;
+    };
+};
+
+map = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => {
+        maker = choose byte;
+        ^ maker.make byte {
+            None => map tail;
+            Some _value => maker.prepend (map tail);
+        }
+    };
+};
+
+map

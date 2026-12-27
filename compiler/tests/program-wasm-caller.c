@@ -38,6 +38,12 @@ extern int recordChoice(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int shareScalar(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int filterMade(const uint8_t *input, size_t input_len, uint8_t *output,
+                      size_t output_cap, size_t *output_len, uint64_t *scratch,
+                      size_t scratch_words);
+extern int dynamicKey(const uint8_t *input, size_t input_len, uint8_t *output,
+                      size_t output_cap, size_t *output_len, uint64_t *scratch,
+                      size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -213,5 +219,21 @@ int check_programs(void) {
                     &length, share_scratch, 4096) != 0 || length != 1 ||
         output[0] != 254)
         return 32;
+    static const uint8_t made_input[] = {0, 1, 0, 2};
+    length = 99;
+    if (filterMade(made_input, sizeof made_input, output, sizeof output,
+                   &length, share_scratch, 4096) != 0 || length != 2 ||
+        output[0] != 0 || output[1] != 0)
+        return 33;
+    length = 99;
+    if (filterMade(made_input, 0, output, sizeof output,
+                   &length, share_scratch, 4096) != 0 || length != 0)
+        return 34;
+    static const uint8_t key_input[] = {0, 1, 2};
+    length = 99;
+    if (dynamicKey(key_input, sizeof key_input, output, sizeof output,
+                   &length, share_scratch, 4096) != 0 || length != sizeof key_input ||
+        output[0] != 2 || output[1] != 1 || output[2] != 2)
+        return 35;
     return 0;
 }

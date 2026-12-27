@@ -5160,6 +5160,8 @@ The [record choice program](../examples/program-record-choice.sigmal) selects a 
 
 The [repeated scalar example](../examples/program-share-scalar.sigmal) uses one computed recursive result twice as the direct operands of a word operation. The exporter evaluates that blocked result once through a local function application. This keeps the example within 4,096 scratch words for a 20-byte input. Other repeated terms, including a result used at different depths of an expression or a record receiver used in several fields, can still be evaluated more than once.
 
+The [constructor-value example](../examples/program-constructor-value.sigmal) stores `Option.Some U8` and `List.Cons U8 byte` in a record chosen at runtime. The exporter opens a constructor's remaining parameters and fields as ordinary functions. Supplied fields pass through ordinary application first, so calling the stored function later uses their saved values. An [erased field type with a computed key](../examples/program-constructor-computed-key.sigmal) does not block the export. Types and proofs still have no runtime representation: a constructor called through a stored function needs its type parameters supplied before storage, and passing a type at runtime receives an export diagnostic.
+
 ```sh
 target/release/sigmalc x86_64-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > reverse.o

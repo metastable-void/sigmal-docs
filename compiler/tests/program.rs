@@ -202,6 +202,46 @@ fn a_runtime_record_can_supply_a_closure_field() {
 }
 
 #[test]
+fn constructor_values_lower_without_runtime_type_arguments() {
+    for source in [
+        include_bytes!("../../book/src/examples/program-constructor-value.sigmal").as_slice(),
+        include_bytes!("../../book/src/examples/program-constructor-computed-key.sigmal")
+            .as_slice(),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        for target in [Target::X86_64, Target::Wasm32] {
+            assert!(unit.program_ir("constructorValue", target).is_ok());
+        }
+    }
+
+    let source = br#"&{ List; Option; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+Maker = &@{} { make : \ (A : $ { 0 }) -> A -> Option A; };
+choose = \ (byte : U8) -> Maker = ^ eqWord (widen byte) 0 {
+    True => &{ make = Option.Some; };
+    False => &{ make = Option.Some; };
+};
+map = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => {
+        maker = choose byte;
+        ^ maker.make U8 byte {
+            None => map tail;
+            Some value => List.Cons U8 value (map tail);
+        }
+    };
+};
+map"#;
+    let unit = Compiler::new().check(source).unwrap();
+    assert_eq!(
+        unit.program_ir("unsupportedTypeArgument", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn a_list_shaped_branded_family_can_be_used_internally() {
     let source = br#"&{ List; } = .std.core;
 &{ U8; eqWord; widen; } = .machine;

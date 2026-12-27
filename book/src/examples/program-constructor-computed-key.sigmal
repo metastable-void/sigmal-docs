@@ -1,0 +1,34 @@
+&{ List; } = .std.core;
+&{ Sym; NatSym; } = .std.core.prelude;
+&{ U8; eqWord; widen; } = .machine;
+
+Box = \ (k : Sym) -> $ { 0 } = #@{} {
+    Make(payload : &{ @{ k } : U8; });
+};
+Hold = \ (k : Sym) -> $ { 0 } = #@{} {
+    Skip;
+    Keep(f : &{ @{ k } : U8; } -> Box k);
+};
+
+keep = \ (k : Sym) -> Hold k = Hold.Keep k (Box.Make k);
+skip = \ (k : Sym) -> Hold k = Hold.Skip k;
+use = \ (k : Sym) (h : Hold k) -> U8 = ^ h {
+    Skip => 2;
+    Keep _ => 1;
+};
+pick = \ (b : U8) -> Sym = ^ eqWord (widen b) 0 {
+    True => NatSym 0;
+    False => NatSym 1;
+};
+
+map = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => List.Cons U8
+        (use (pick byte) (^ eqWord (widen byte) 1 {
+            True => keep (pick byte);
+            False => skip (pick byte);
+        }))
+        (map tail);
+};
+
+map

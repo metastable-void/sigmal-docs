@@ -236,18 +236,35 @@ impl Program {
                 let fields = *counts.get(index).ok_or_else(|| {
                     Diagnostic::unsupported("a pure program has an unknown constructor")
                 })?;
-                if args.len() != uniform + fields {
+                if args.len() > uniform + fields {
                     return Err(Diagnostic::unsupported(
-                        "a pure program needs a fully applied constructor",
+                        "a pure program constructor has too many arguments",
                     ));
                 }
-                let nullary =
-                    (fields == 0).then(|| counts[..index].iter().filter(|&&n| n == 0).count());
-                return Ok(Expr::Construct {
-                    tag: index,
-                    fields: args[uniform..].to_vec(),
-                    nullary,
-                });
+                if args.len() == uniform + fields {
+                    let nullary =
+                        (fields == 0).then(|| counts[..index].iter().filter(|&&n| n == 0).count());
+                    return Ok(Expr::Construct {
+                        tag: index,
+                        fields: args[uniform..].to_vec(),
+                        nullary,
+                    });
+                }
+                if args.len() <= uniform {
+                    // DECISION(2026-12-27): Expand constructor arity without reopening field types. Why: types are erased, and a computed key in one can block an otherwise valid runtime program.
+                    let mut applied = id;
+                    let mut binders = Vec::new();
+                    for _ in args.len()..uniform + fields {
+                        let var = k.put(Node::Var)?;
+                        applied = k.put(Node::App(applied, var))?;
+                        binders.push(var);
+                    }
+                    for &var in binders.iter().skip(1).rev() {
+                        applied = k.put(Node::Lam { var, body: applied })?;
+                    }
+                    return Ok(Expr::Lam(binders[0], applied));
+                }
+                // A supplied value field stays in its ordinary application frame.
             }
         }
         match k.get(id).clone() {
@@ -503,6 +520,29 @@ mod tests {
                 .values()
                 .any(|expr| matches!(expr, Expr::Project(..)))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_supplied_constructor_field_stays_in_an_application_frame() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-constructor-value.sigmal"
+        ))?;
+        let mut program = Program::build(&unit)?;
+        let mut partial = false;
+        for (&id, expr) in &program.terms {
+            let (head, args) = program.kernel.spine(id)?;
+            let Node::Constructor(owner, index) = *program.kernel.get(head) else {
+                continue;
+            };
+            let uniform = program.kernel.family(owner)?.parameters;
+            let fields = Program::family_fields(&program.kernel, owner)?[index];
+            if args.len() > uniform && args.len() < uniform + fields {
+                assert!(matches!(expr, Expr::App(..)));
+                partial = true;
+            }
+        }
+        assert!(partial);
         Ok(())
     }
 
