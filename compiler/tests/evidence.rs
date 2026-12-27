@@ -199,14 +199,203 @@ fn portable_package_keeps_its_own_nominal_brands_distinct() {
             .as_nat(),
         Some(7)
     );
+    let forwarded = named
+        .check(b".named.UserId")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert_eq!(list(&decode(&forwarded).unwrap()).unwrap()[1], Uint(9));
+    named.add_portable_package("forwarded", forwarded).unwrap();
     assert_eq!(
         named
-            .check(b".named.UserId")
+            .check(b"x : .forwarded = &{ value = 7; }; y : .named.UserId = x; y.value")
             .unwrap()
-            .into_proof_package()
+            .as_nat(),
+        Some(7)
+    );
+    assert_eq!(
+        named
+            .check(b"x : .named.OrderId = &{ value = 7; }; y : .forwarded = x; y.value")
             .unwrap_err()
             .kind,
-        ErrorKind::Unsupported
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn portable_foreign_sites_require_the_exact_verified_producer() {
+    let producer =
+        package(b"Nat = .std.core.Nat; UserId = &@{} { value : Nat; }; &{ UserId = UserId; }");
+    let mut writer = Compiler::new();
+    writer
+        .add_portable_package("ids", producer.clone())
+        .unwrap();
+    let forwarded = writer
+        .check(b".ids.UserId")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let witness = writer
+        .check(b"x : .ids.UserId = &{ value = 7; }; x")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let mut claim = Compiler::new();
+    claim.add_portable_package("ids", producer.clone()).unwrap();
+    claim.replay(&witness, b".ids.UserId").unwrap();
+    claim.add_unit("claim", b".ids.UserId").unwrap();
+    claim.add_evidence("claim", witness).unwrap();
+    claim.check(b".claim").unwrap();
+    writer
+        .add_portable_package("middle", forwarded.clone())
+        .unwrap();
+    let transitive = writer
+        .check(b".middle")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let mut flattened = Compiler::new();
+    flattened
+        .add_portable_package("ids", producer.clone())
+        .unwrap();
+    flattened
+        .add_portable_package("transitive", transitive)
+        .unwrap();
+    assert_eq!(
+        flattened
+            .check(b"x : .transitive = &{ value = 8; }; y : .ids.UserId = x; y.value")
+            .unwrap()
+            .as_nat(),
+        Some(8)
+    );
+
+    let mut missing = Compiler::new();
+    missing
+        .add_portable_package("forwarded", forwarded.clone())
+        .unwrap();
+    assert_eq!(
+        missing.check(b".forwarded").unwrap_err().kind,
+        ErrorKind::InputMissing
+    );
+
+    let mut limited = Compiler::new();
+    limited
+        .add_portable_package("ids", producer.clone())
+        .unwrap();
+    limited
+        .add_portable_package("forwarded", forwarded.clone())
+        .unwrap();
+    limited.limits.resolver_bytes = producer.len() + forwarded.len() - 1;
+    assert_eq!(
+        limited.check(b".forwarded").unwrap_err().kind,
+        ErrorKind::Limit
+    );
+
+    let edited = package(
+        b"Nat = .std.core.Nat; UserId = &@{} { value : Nat; }; &{ UserId = UserId; note = 1; }",
+    );
+    let mut changed = Compiler::new();
+    changed.add_portable_package("ids", edited).unwrap();
+    changed
+        .add_portable_package("forwarded", forwarded.clone())
+        .unwrap();
+    assert_eq!(
+        changed.check(b".forwarded").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+
+    let mut source = Compiler::new();
+    source
+        .add_unit(
+            "ids",
+            b"Nat = .std.core.Nat; UserId = &@{} { value : Nat; }; &{ UserId = UserId; }",
+        )
+        .unwrap();
+    source
+        .add_portable_package("forwarded", forwarded.clone())
+        .unwrap();
+    assert_eq!(
+        source.check(b".forwarded").unwrap_err().kind,
+        ErrorKind::InputMissing
+    );
+
+    let mut forged = decode(&forwarded).unwrap();
+    let Array(fields) = &mut forged else {
+        panic!("package array")
+    };
+    let Array(sites) = &mut fields[4] else {
+        panic!("site table")
+    };
+    let Array(reference) = &mut sites[0] else {
+        panic!("foreign reference")
+    };
+    let Bytes(path) = &mut reference[2] else {
+        panic!("site path")
+    };
+    path.push(0);
+    let mut bytes = Vec::new();
+    encode(&forged, &mut bytes);
+    let mut forged = Compiler::new();
+    forged
+        .add_portable_package("ids", producer.clone())
+        .unwrap();
+    forged.add_portable_package("forwarded", bytes).unwrap();
+    assert_eq!(
+        forged.check(b".forwarded").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+
+    let mut duplicate = decode(&forwarded).unwrap();
+    let Array(fields) = &mut duplicate else {
+        panic!("package array")
+    };
+    let Array(sites) = &mut fields[4] else {
+        panic!("site table")
+    };
+    sites.push(sites[0].clone());
+    let mut bytes = Vec::new();
+    encode(&duplicate, &mut bytes);
+    let mut duplicate = Compiler::new();
+    duplicate.add_portable_package("ids", producer).unwrap();
+    duplicate.add_portable_package("forwarded", bytes).unwrap();
+    assert_eq!(
+        duplicate.check(b".forwarded").unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn portable_package_can_keep_its_own_and_a_foreign_site_at_the_same_path() {
+    let producer =
+        package(b"Nat = .std.core.Nat; UserId = &@{} { value : Nat; }; &{ UserId = UserId; }");
+    let mut writer = Compiler::new();
+    writer
+        .add_portable_package("ids", producer.clone())
+        .unwrap();
+    let mixed = writer
+        .check(b"Nat = .std.core.Nat; UserId = &@{} { value : Nat; }; &{ local = UserId; foreign = .ids.UserId; }")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let fields = decode(&mixed).unwrap();
+    let sites = &list(&fields).unwrap()[4];
+    assert!(matches!(sites, Array(sites) if sites.len() == 2));
+    let mut reader = Compiler::new();
+    reader.add_portable_package("ids", producer).unwrap();
+    reader.add_portable_package("mixed", mixed).unwrap();
+    assert_eq!(
+        reader
+            .check(b"x : .mixed.foreign = &{ value = 7; }; y : .ids.UserId = x; y.value")
+            .unwrap()
+            .as_nat(),
+        Some(7)
+    );
+    assert_eq!(
+        reader
+            .check(b"x : .mixed.local = &{ value = 7; }; y : .ids.UserId = x; y.value")
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
     );
 }
 

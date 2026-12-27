@@ -174,6 +174,7 @@ pub(crate) fn check(
     let mut limits = compiler.limits;
     limits.resolver_bytes = checker.inputs.remaining;
     let sites = core::mem::take(&mut checker.inputs.sites);
+    let portable_digests = core::mem::take(&mut checker.inputs.portable_digests);
     let direct_sites = core::mem::take(&mut checker.inputs.direct_sites);
     let path_dependent_sites = core::mem::take(&mut checker.inputs.path_dependent_sites);
     let named_chains = core::mem::take(&mut checker.inputs.named_chains);
@@ -194,6 +195,7 @@ pub(crate) fn check(
         snapshot,
         dependency_snapshot,
         sites,
+        portable_digests,
         direct_sites,
         path_dependent_sites,
         named_chains,

@@ -16,6 +16,7 @@ pub(super) struct InterfaceContext<'a> {
     pub snapshot: [u8; 32],
     pub dependencies: [u8; 32],
     pub sites: &'a BTreeMap<Id, (Origin, Vec<u8>)>,
+    pub portable_digests: &'a BTreeMap<Rc<str>, [u8; 32]>,
     pub direct: &'a BTreeSet<Id>,
     pub path_dependent: &'a BTreeSet<Id>,
     pub named_chains: &'a BTreeMap<Id, usize>,
@@ -32,6 +33,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
         snapshot,
         dependency_snapshot,
         sites,
+        portable_digests,
         direct_sites,
         path_dependent_sites,
         named_chains,
@@ -49,6 +51,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
             snapshot,
             dependencies: dependency_snapshot,
             sites: &sites,
+            portable_digests: &portable_digests,
             direct: &direct_sites,
             path_dependent: &path_dependent_sites,
             named_chains: &named_chains,
@@ -449,24 +452,34 @@ impl Writer<'_> {
                 let (origin, path) = context.sites.get(&site).ok_or_else(|| {
                     Diagnostic::unsupported("local site is absent from the checked source")
                 })?;
-                let own = match (origin, context.root) {
-                    (Origin::Entry, None) => true,
-                    (Origin::Unit(unit), Some(root)) => unit.as_ref() == root,
-                    _ => false,
+                let owner = match (origin, context.root) {
+                    (Origin::Entry, None) => None,
+                    (Origin::Unit(unit), Some(root)) if unit.as_ref() == root => None,
+                    (Origin::Unit(unit), _) => Some(unit.clone()),
+                    _ => {
+                        return Err(Diagnostic::unsupported(
+                            "portable package cannot claim this local site",
+                        ));
+                    }
                 };
-                if !own {
-                    return Err(Diagnostic::unsupported(
-                        "portable package cannot claim a foreign local site",
-                    ));
-                }
-                if !unique.insert(path) {
+                if !unique.insert((owner.clone(), path.clone())) {
                     return Err(Diagnostic::unsupported("duplicate local site path"));
                 }
-                site_paths.push(Bytes(path.clone()));
+                site_paths.push(if let Some(unit) = owner {
+                    let digest = context.portable_digests.get(&unit).ok_or_else(|| {
+                        Diagnostic::unsupported("foreign local site needs a portable producer")
+                    })?;
+                    self.version = self.version.max(9);
+                    Array(vec![
+                        Text(String::from(unit.as_ref())),
+                        Bytes(digest.to_vec()),
+                        Bytes(path.clone()),
+                    ])
+                } else {
+                    Bytes(path.clone())
+                });
             }
-            if self.version < 8 {
-                self.version = 8;
-            }
+            self.version = self.version.max(8);
         }
         let mut fields = vec![
             Text("sigmal-proof".into()),
@@ -478,7 +491,7 @@ impl Writer<'_> {
             claim,
             proof,
         ];
-        if self.version == 8 {
+        if self.version >= 8 {
             fields.insert(4, Array(site_paths));
         }
         Ok(wire::serialize(&Array(fields)))

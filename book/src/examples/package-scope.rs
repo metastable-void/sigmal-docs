@@ -370,15 +370,15 @@ fn contents(package: &Item) -> Checked<Contents<'_>> {
         match fields {
             [Text(magic), Uint(version @ 1..=7), Text(profile), imports, families, definitions, claim, evidence] =>
                 (magic, version, profile, imports, &[][..], families, definitions, claim, evidence),
-            [Text(magic), Uint(8), Text(profile), imports, sites, families, definitions, claim, evidence] =>
-                (magic, &8, profile, imports, list(sites)?, families, definitions, claim, evidence),
+            [Text(magic), Uint(version @ 8..=9), Text(profile), imports, sites, families, definitions, claim, evidence] =>
+                (magic, version, profile, imports, list(sites)?, families, definitions, claim, evidence),
             _ => return Err("package header expected".into()),
         };
     if magic != "sigmal-proof" {
         return Err("package header expected".into());
     }
     let imports = list(imports)?;
-    if *version == 8 && !imports.is_empty() {
+    if *version >= 8 && !imports.is_empty() {
         return Err("local-site package cannot import by digest".into());
     }
     Ok(Contents {
@@ -393,16 +393,24 @@ fn validate<'a>(package: &'a Item, import_terms: &[Item]) -> Checked<Contents<'a
     if !imports.is_empty() {
         return Err("link the imports first".into());
     }
-    if input.version == 8 {
+    if input.version >= 8 {
         let mut paths = BTreeSet::new();
         if sites.is_empty() {
-            return Err("version 8 needs local sites".into());
+            return Err("site package needs local sites".into());
         }
         for site in sites {
-            let Bytes(path) = site else { return Err("local site path expected".into()) };
+            let (owner, path) = match site {
+                Bytes(path) => (None, path),
+                Array(fields) if input.version >= 9 => match fields.as_slice() {
+                    [Text(id), Bytes(hash), Bytes(path)] if !id.is_empty() && hash.len() == 32 =>
+                        (Some(id.as_str()), path),
+                    _ => return Err("foreign site reference expected".into()),
+                },
+                _ => return Err("local site path expected".into()),
+            };
             if path.len() <= b"sigmal-local-site-v9".len()
                 || !path.starts_with(b"sigmal-local-site-v9")
-                || !paths.insert(path)
+                || !paths.insert((owner, path))
             {
                 return Err("invalid or duplicate local site path".into());
             }

@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
+    rc::Rc,
     string::String,
     vec::Vec,
 };
@@ -415,8 +416,9 @@ impl Compiler {
     /// The built-in `.std` and `.machine` roots still take precedence over
     /// matching text keys; another key may select either ID.
     /// Its checked claim supplies the type. Version 8 packages can introduce
-    /// their own local sites under this ID. Imported sites and ownership
-    /// contracts still need producer evidence; this package grants neither.
+    /// their own local sites under this ID. Version 9 packages can cite sites
+    /// from another registered portable producer by ID and exact digest.
+    /// Ownership contracts still need separate evidence.
     pub fn add_portable_package<'a>(
         &mut self,
         id: &str,
@@ -509,7 +511,9 @@ impl Compiler {
     }
 
     /// Replay a closed proof package against a caller-supplied Sigmal type.
-    /// Accept version 1 and experimental versions 2 through 7 under the first profile.
+    /// Accept version 1 and experimental versions 2 through 9 under the first profile.
+    /// Versions 8 and 9 need a selected unit ID for any sites they introduce;
+    /// version 9 can cite registered portable producers without introducing one.
     /// The unit table resolves references in the requested type only.
     /// Success returns the checked evidence.
     pub fn replay(&self, package: &[u8], expected_type: &[u8]) -> Result<Checked> {
@@ -1614,6 +1618,7 @@ pub struct Checked {
     snapshot: [u8; 32],
     dependency_snapshot: [u8; 32],
     sites: BTreeMap<kernel::Id, (syntax::Origin, Vec<u8>)>,
+    portable_digests: BTreeMap<Rc<str>, [u8; 32]>,
     direct_sites: BTreeSet<kernel::Id>,
     path_dependent_sites: BTreeSet<kernel::Id>,
     named_chains: BTreeMap<kernel::Id, usize>,
@@ -1629,8 +1634,9 @@ impl Checked {
     /// version 2), a profile function (version 3) or an inline nominal record
     /// (version 4), an inferred match level (version 5), or an inferred
     /// universe in the judgment (version 6), an open record key (version 7),
-    /// or its own local nominal sites (version 8).
-    /// Versions 2 through 8 are experimental.
+    /// its own local nominal sites (version 8), or verified foreign sites
+    /// from registered portable producers (version 9).
+    /// Versions 2 through 9 are experimental.
     /// Recheck the bytes with the remaining budget before returning them.
     /// A result that needs unavailable profile or site evidence is unsupported.
     pub fn into_proof_package(self) -> Result<Vec<u8>> {

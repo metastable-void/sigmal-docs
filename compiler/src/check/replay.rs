@@ -89,6 +89,9 @@ impl Role<'_> {
     }
 
     fn error(&self, len: usize, error: Diagnostic) -> Diagnostic {
+        if error.unit.is_some() {
+            return error;
+        }
         Diagnostic {
             unit: Some(match self {
                 Role::Unit(id) => format!("{id} (evidence)"),
@@ -152,6 +155,7 @@ impl Checker<'_> {
                         snapshot: self.inputs.current_snapshot(),
                         dependencies: self.inputs.current_dependencies(),
                         sites: &self.inputs.sites,
+                        portable_digests: &self.inputs.portable_digests,
                         direct: &self.inputs.direct_sites,
                         path_dependent: &self.inputs.path_dependent_sites,
                         named_chains: &self.inputs.named_chains,
@@ -322,25 +326,69 @@ impl<'a, 'b> Replay<'a, 'b> {
             &mut self.checker.inputs.remaining,
         )?;
         let package = data.scoped().map_err(|e| Diagnostic::new(0..0, e))?;
-        if package.version == 8 {
+        if package.version >= 8 {
             if self.sites.is_empty() {
-                // DECISION(2026-12-26): Bind portable sites to the selected unit ID. Why: package bytes may name their own private keys but must not claim another producer's keys.
-                let owner = owner.ok_or_else(|| {
-                    Diagnostic::unsupported("local-site package needs a selected unit ID")
-                })?;
-                let owner = Rc::<str>::from(owner);
+                let owner = owner.map(Rc::<str>::from);
                 let site_type = self.checker.kernel.key_profile()?.site;
                 for entry in package.sites {
-                    let Bytes(path) = entry else {
-                        return Err(invalid());
-                    };
-                    self.checker.kernel.spend(path.len())?;
-                    let id = self.checker.kernel.put(Node::Parameter(site_type))?;
-                    self.checker
-                        .inputs
-                        .sites
-                        .insert(id, (Origin::Unit(owner.clone()), path.clone()));
-                    self.sites.push(id);
+                    match entry {
+                        Bytes(path) => {
+                            let owner = owner.as_ref().ok_or_else(|| {
+                                Diagnostic::unsupported(
+                                    "local-site package needs a selected unit ID",
+                                )
+                            })?;
+                            self.checker.kernel.spend(path.len())?;
+                            let id = self.checker.kernel.put(Node::Parameter(site_type))?;
+                            self.checker
+                                .inputs
+                                .sites
+                                .insert(id, (Origin::Unit(owner.clone()), path.clone()));
+                            self.sites.push(id);
+                        }
+                        Array(fields) if package.version >= 9 => {
+                            let [Text(producer), Bytes(hash), Bytes(path)] = fields.as_slice()
+                            else {
+                                return Err(invalid());
+                            };
+                            let registered = self
+                                .checker
+                                .compiler
+                                .evidence
+                                .get(producer)
+                                .filter(|e| e.kind == crate::EvidenceKind::Portable)
+                                .ok_or_else(|| Diagnostic {
+                                    kind: crate::ErrorKind::InputMissing,
+                                    ..Diagnostic::new(
+                                        0..0,
+                                        "foreign site needs a registered portable producer",
+                                    )
+                                })?;
+                            let actual = self
+                                .checker
+                                .inputs
+                                .portable_digests
+                                .get(producer.as_str())
+                                .copied()
+                                .unwrap_or_else(|| digest(&registered.bytes));
+                            if actual.as_slice() != hash.as_slice() {
+                                return Err(Diagnostic::new(
+                                    0..0,
+                                    "foreign producer package digest differs",
+                                ));
+                            }
+                            self.checker.portable_dependency(producer)?;
+                            self.checker.kernel.spend(self.checker.inputs.sites.len())?;
+                            let id = self.checker.inputs.sites.iter().find_map(|(&id, (origin, candidate))| {
+                                matches!(origin, Origin::Unit(unit) if unit.as_ref() == producer)
+                                    .then_some(())
+                                    .filter(|_| candidate == path)
+                                    .map(|_| id)
+                            }).ok_or_else(|| Diagnostic::new(0..0, "foreign site is absent from the producer package"))?;
+                            self.sites.push(id);
+                        }
+                        _ => return Err(invalid()),
+                    }
                 }
             } else if self.sites.len() != package.sites.len() {
                 return Err(invalid());

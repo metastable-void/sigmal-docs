@@ -888,7 +888,7 @@ The prototype also accepts an explicit lexical name for each [nontext symbol kin
 
 Explicit nontext names belong to the first profile. A [wildcard opening](compile-units.md#bringing-record-fields-into-scope) still requires every field key to have a text spelling. To select a field with another kind of key, give it a local name, as in `&{ @{ NatSym 65 } = count; } = row;`.
 
-The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different version 8 site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
+The resolver also distinguishes a shadowed local symbol in a returned block. In `a = @{}; x = .@{ a }; { a = @{}; .@{ a } }`, the two lookups have different local site paths. Adding an unrelated named binding before `a` leaves both paths unchanged. The Rust resolver test checks these paths through the in-memory callback.
 
 ## Checking two spellings of the same function
 
@@ -1168,7 +1168,9 @@ The explicit portable ID is reserved for that request. It wins over a resolver's
 
 The freestanding guest accepts the same `--portable twice=twice.cbor` option through `compiler/run-guest.sh`. Its next boot reads only the package and the client source.
 
-Version 8 packages can carry a table of sites introduced by their own unit. The reader binds each site to the logical ID selected for the package, so [two nominal record types](../examples/portable-local-brands.sigmal) stay distinct when a [client](../examples/portable-local-brand-client.sigmal) imports them without producer source. The table asserts each path; replay checks the package's types and values but cannot prove that the path came from particular source text. The host pins the selected package bytes as part of its build input. The writer rejects a foreign site, and version 8 packages cannot import by digest. A package still grants no checked ownership contract, so a safe caller cannot treat an imported function as transferring or lending an owner without a contract checked from source. A [saved interface](#checking-an-interface-against-source) still needs its producer source.
+Version 8 packages can carry a table of sites introduced by their own unit. The reader binds each site to the logical ID selected for the package, so [two nominal record types](../examples/portable-local-brands.sigmal) stay distinct when a [client](../examples/portable-local-brand-client.sigmal) imports them without producer source. The table asserts each path; replay checks the package's types and values but cannot prove that the path came from particular source text. The host pins the selected package bytes as part of its build input.
+
+Version 9 lets a package forward a site from another registered portable package. Export `.ids.UserId` as a second package, then register both packages under their original IDs in the consumer. Replay checks the producer's exact bytes and site path before it accepts the forwarded type. The reader rejects an absent, source-backed, or changed producer. The paths reveal nominal identities and do not enforce access control. Versions 8 and 9 cannot import local sites through the ordinary digest import list. Neither package grants a checked ownership contract, so a safe caller cannot treat an imported function as transferring or lending an owner without a contract checked from source. A [saved interface](#checking-an-interface-against-source) still needs its producer source.
 
 ```sh
 target/release/sigmalc prove < book/src/examples/portable-local-brands.sigmal > ids.cbor

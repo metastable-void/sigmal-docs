@@ -11,6 +11,7 @@ pub(super) struct Inputs<'a> {
     pub(super) provider: Option<&'a mut Provider<'a>>,
     pub(super) imports: Option<&'a mut crate::PackageProvider<'a>>,
     pub(super) sites: BTreeMap<Id, (Origin, Vec<u8>)>,
+    pub(super) portable_digests: BTreeMap<Rc<str>, [u8; 32]>,
     pub(super) direct_sites: BTreeSet<Id>,
     pub(super) path_dependent_sites: BTreeSet<Id>,
     pub(super) named_chains: BTreeMap<Id, usize>,
@@ -273,6 +274,14 @@ pub(super) fn collect(
 }
 
 impl Checker<'_> {
+    pub(super) fn portable_dependency(&mut self, id: &str) -> Result<()> {
+        // DECISION(2026-12-27): Isolate an implicit package-site load from the caller's snapshot. Why: the forwarding package pins its producer and cache order must not change interfaces. Rejected: recording the load in the caller (a prior import changed its snapshot).
+        self.inputs.begin(&[]);
+        let result = self.dependency(&Symbol::Text(id.into()), 0).map(|_| ());
+        self.inputs.finish();
+        result
+    }
+
     pub(super) fn entry(&mut self, source: &[u8], entry_id: Option<&str>) -> Result<Item> {
         self.inputs.remaining = self.compiler.limits.resolver_bytes;
         self.inputs.named_entry = entry_id.is_some();
@@ -396,8 +405,12 @@ impl Checker<'_> {
             self.inputs.path.push(id.clone());
             let result = self.portable_package(&id, &package.bytes);
             self.inputs.path.pop();
+            let result = result?;
+            self.inputs
+                .portable_digests
+                .insert(id.clone(), replay::digest(&package.bytes));
             (
-                result?,
+                result,
                 Snapshot {
                     digest: Snapshot::portable(&package.bytes),
                     dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
