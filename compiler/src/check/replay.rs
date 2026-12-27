@@ -13,6 +13,8 @@ use super::*;
 use family::Header;
 use wire::Item::{self as Term, Array, Bytes, Text, Uint};
 
+type CheckedTelescope = (Vec<(Id, Id)>, Vec<Id>);
+
 // A package can only select a role. The checker owns its declaration.
 impl wire::ProfileFamily {
     // A nominal type already carries its original brand.
@@ -255,6 +257,15 @@ fn list(t: &Term) -> Result<&[Term]> {
     }
 }
 
+fn product_level(k: &mut Kernel, binders: &[(Id, Id)], levels: &[Id], mut level: Id) -> Result<Id> {
+    debug_assert_eq!(binders.len(), levels.len());
+    for (&(var, domain), &domain_level) in binders.iter().zip(levels).rev() {
+        let bound = k.bound(var, domain, level)?;
+        level = k.max(domain_level, bound)?;
+    }
+    Ok(level)
+}
+
 fn magnitude(t: &Term) -> Result<Nat> {
     match t {
         Uint(n) => Ok(Nat::Small((*n).into())),
@@ -478,8 +489,9 @@ impl<'a, 'b> Replay<'a, 'b> {
         Ok(value)
     }
 
-    fn telescope(&mut self, types: &Term, bound: Option<Id>) -> Result<Vec<(Id, Id)>> {
+    fn telescope(&mut self, types: &Term, bound: Option<Id>) -> Result<CheckedTelescope> {
         let mut vars = Vec::new();
+        let mut levels = Vec::new();
         for t in list(types)? {
             let (ty, level) = self.ty(t, 0)?;
             if let Some(bound) = bound
@@ -491,20 +503,22 @@ impl<'a, 'b> Replay<'a, 'b> {
                 ));
             }
             vars.push((self.bind(ty)?, ty));
+            levels.push(level);
         }
-        Ok(vars)
+        Ok((vars, levels))
     }
 
     fn declare(&mut self, t: &Term) -> Result<()> {
         let [domains, sort, constructors] = list(t)? else {
             return Err(invalid());
         };
-        let binders = self.telescope(domains, None)?;
-        let (sort, _) = self.ty(sort, 0)?;
+        let (binders, levels) = self.telescope(domains, None)?;
+        let (sort, sort_level) = self.ty(sort, 0)?;
         let k = &mut *self.checker.kernel;
         let Node::Sort(level) = *k.get(sort) else {
             return Err(Diagnostic::new(0..0, "family result must be a universe"));
         };
+        product_level(k, &binders, &levels, sort_level)?;
         let ty = k.products(&binders, sort)?;
         let self_var = k.put(Node::Var)?;
         let mut prefix = binders.len();
@@ -520,8 +534,8 @@ impl<'a, 'b> Replay<'a, 'b> {
         let constructors = list(constructors)?;
         let mut signatures = Vec::new();
         for t in constructors {
-            let (label, sig) = self.signature(&header, t, &mut prefix)?;
-            signatures.push((label, sig));
+            let (label, sig, sig_level) = self.signature(&header, t, &mut prefix)?;
+            signatures.push((label, sig, sig_level));
         }
         if prefix < header.binders.len() {
             for (var, _) in &header.binders[prefix..] {
@@ -530,9 +544,9 @@ impl<'a, 'b> Replay<'a, 'b> {
                 }
             }
             self.locals[prefix..].fill(None);
-            for (t, (_, signature)) in constructors.iter().zip(&mut signatures) {
+            for (t, (_, signature, sig_level)) in constructors.iter().zip(&mut signatures) {
                 let mut checked = prefix;
-                let (_, sig) = self.signature(&header, t, &mut checked)?;
+                let (_, sig, level) = self.signature(&header, t, &mut checked)?;
                 if checked != prefix || !self.checker.kernel.equal(*signature, sig, 0)? {
                     return Err(Diagnostic::new(
                         0..0,
@@ -540,29 +554,43 @@ impl<'a, 'b> Replay<'a, 'b> {
                     ));
                 }
                 *signature = sig;
+                *sig_level = level;
             }
+        }
+        for (_, _, sig_level) in &signatures {
+            product_level(
+                self.checker.kernel,
+                &header.binders[..prefix],
+                &levels[..prefix],
+                *sig_level,
+            )?;
         }
         self.locals.clear();
         self.families.pop();
+        let signatures = signatures
+            .into_iter()
+            .map(|(key, sig, _)| (key, sig))
+            .collect();
         let value = header.finish(self.checker.kernel, ty, prefix, signatures)?;
         self.families.push(Item { value, ty });
         Ok(())
     }
 
-    fn signature(&mut self, h: &Header, t: &Term, prefix: &mut usize) -> Result<(Symbol, Id)> {
+    fn signature(&mut self, h: &Header, t: &Term, prefix: &mut usize) -> Result<(Symbol, Id, Id)> {
         let [name, fields, result] = list(t)? else {
             return Err(invalid());
         };
-        let fields = self.telescope(fields, Some(h.level))?;
+        let (fields, levels) = self.telescope(fields, Some(h.level))?;
         let (ty, level) = self.ty(result, 0)?;
         self.locals.truncate(h.binders.len());
         let k = &mut *self.checker.kernel;
         if matches!(k.get(ty), Node::Pi { .. }) || !k.fits(level, h.level, 0)? {
             return Err(Diagnostic::new(0..0, "invalid constructor result"));
         }
+        let sig_level = product_level(k, &fields, &levels, level)?;
         let sig = k.products(&fields, ty)?;
         h.inspect(k, sig, prefix)?;
-        Ok((key(name, &self.sites, &self.locals, k)?, sig))
+        Ok((key(name, &self.sites, &self.locals, k)?, sig, sig_level))
     }
 
     fn sort(&mut self, n: Id) -> Result<Item> {
@@ -1044,5 +1072,71 @@ fn replay_lambda_recovers_an_open_result_type_after_reduction() -> Result<()> {
         ty: TYPE,
     });
     reader.term(&identity, 0)?;
+    Ok(())
+}
+
+#[test]
+fn replay_family_head_rejects_an_unbounded_product() -> Result<()> {
+    use alloc::vec;
+    let compiler = Compiler::new();
+    let mut kernel = Kernel::new(compiler.limits)?;
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    let nat = Array(vec![Uint(10), Uint(0)]);
+    let function = Array(vec![Uint(3), nat.clone(), nat.clone()]);
+    let f_n = Array(vec![
+        Uint(5),
+        Array(vec![Uint(0), Uint(1)]),
+        Array(vec![Uint(0), Uint(0)]),
+    ]);
+    let omega = Array(vec![Uint(29), nat, Array(vec![Uint(26), f_n])]);
+    let upper = Array(vec![Uint(25), omega]);
+    let family = Array(vec![
+        Array(vec![function, upper]),
+        Array(vec![Uint(2), Uint(0)]),
+        Array(vec![]),
+    ]);
+    let mut reader = Replay::new(&mut checker);
+    reader.families.push(Item {
+        value: NAT,
+        ty: TYPE,
+    });
+    let error = reader.declare(&family).unwrap_err();
+    assert!(error.message.contains("dependent level"));
+    Ok(())
+}
+
+#[test]
+fn replay_constructor_keeps_a_bounded_symbolic_field_product() -> Result<()> {
+    use alloc::vec;
+    let compiler = Compiler::new();
+    let mut kernel = Kernel::new(compiler.limits)?;
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    let nat = Array(vec![Uint(10), Uint(0)]);
+    let function = Array(vec![Uint(3), nat.clone(), nat.clone()]);
+    let omega = Array(vec![
+        Uint(29),
+        nat.clone(),
+        Array(vec![Uint(26), Array(vec![Uint(0), Uint(0)])]),
+    ]);
+    let sort = Array(vec![Uint(25), Array(vec![Uint(27), Uint(1), omega])]);
+    let g_n = Array(vec![
+        Uint(5),
+        Array(vec![Uint(0), Uint(1)]),
+        Array(vec![Uint(0), Uint(0)]),
+    ]);
+    let field_level = Array(vec![Uint(29), nat, Array(vec![Uint(26), g_n])]);
+    let field_type = Array(vec![Uint(25), field_level]);
+    let constructor = Array(vec![
+        Array(vec![Uint(0), Text("Mk".into())]),
+        Array(vec![function, field_type]),
+        Array(vec![Uint(10), Uint(1)]),
+    ]);
+    let family = Array(vec![Array(vec![]), sort, Array(vec![constructor])]);
+    let mut reader = Replay::new(&mut checker);
+    reader.families.push(Item {
+        value: NAT,
+        ty: TYPE,
+    });
+    reader.declare(&family)?;
     Ok(())
 }

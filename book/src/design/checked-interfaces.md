@@ -583,6 +583,8 @@ Form 12 is an eliminator, and form 17 an eliminator for a family of an import. I
 
 The reader checks the scope of every decoded term before type checking. For a package with imports, it first [resolves the declaration positions](#importing-another-package).
 
+Replay checks the universe of each complete family header and constructor signature by closing its checked levels over the telescope from right to left. Checking each domain separately is insufficient: a later domain may have a symbolic level whose successor cannot be bounded over an earlier parameter. This check also applies to a family with no constructors.
+
 - Each entry of a telescope is in scope for the entries after it. The family result and constructor signatures see the whole header, including any indices. A record field type sees the earlier fields.
 - A family’s header can name earlier families. Its constructor types can also name the family itself. A constructor reference needs a family whose constructors are already declared. Version 1 places the entire family list before the definition list, so [no definition is in scope inside a family](#a-constructor-field-that-uses-an-imported-type).
 - A definition can refer to every family and to earlier definitions. The claim and evidence are closed over the whole package.

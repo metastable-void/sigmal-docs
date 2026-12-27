@@ -213,7 +213,7 @@ The [closed literal rules](core/kernel-literals.md) require agreement with ordin
 
 ### K3. Universe formation
 
-The source checker accepts types whose inferred universe is a symbolic bound. Version 6 proof packages encode and replay such bounds in claims and evidence; [the generic `twice` claim](running-compiler.md#exporting-a-proof-from-source) now exports with `prove`.
+The source checker accepts types whose inferred universe is a symbolic bound. Version 6 proof packages encode and replay such bounds in claims and evidence; [the generic `twice` claim](running-compiler.md#exporting-a-proof-from-source) now exports with `prove`. Package replay checks formation of complete family headers and constructor signatures, including families with no constructors.
 
 A concrete level [denotes an ordinal below ω + ω](core/universes.md#what-a-level-denotes). A retained bound over another domain is a formal upper bound. General inductive formation, dependent bounds above ω, and a proof of type preservation over the level language remain open.
 
