@@ -417,6 +417,8 @@ impl Program {
             Node::Atom if word_type(id).is_some() || matches!(id, FLOAT32 | FLOAT64) => {
                 Ok(Expr::Word(0))
             }
+            // DECISION(2026-12-28): Erase formed type values in pure programs. Why: runtime eliminators cannot inspect function, record, or universe types, and their components are total.
+            Node::Pi { .. } | Node::Row(..) | Node::Sort(_) => Ok(Expr::Word(0)),
             // DECISION(2026-12-27): Carry closed floats in word slots by their exact bits. Why: the pure VM performs no floating-point arithmetic, preserving NaN payloads and signed zero.
             Node::Float32(bits) => Ok(Expr::Word(u64::from(bits))),
             Node::Float64(bits) => Ok(Expr::Word(bits)),
@@ -734,7 +736,7 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{UNIT_TYPE, ZERO};
+    use crate::kernel::{TYPE, UNIT_TYPE, ZERO};
     use crate::{Compiler, ErrorKind, Limits};
 
     #[test]
@@ -746,7 +748,7 @@ mod tests {
             .kernel;
         let mut keys = BTreeMap::new();
         let mut extra = BTreeMap::new();
-        for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE] {
+        for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE, TYPE] {
             assert!(matches!(
                 Program::classify(&mut k, id, &mut keys, &mut extra)?,
                 Expr::Word(0)

@@ -27,9 +27,19 @@ map = \ (xs : List U8) -> List U8 = ^ xs {
     Nil => List.Nil U8;
     Cons byte tail => {
         maker = choose byte;
-        ^ maker.make List maker.wrap tail {
+        kept = ^ maker.make List maker.wrap tail {
             None => List.Nil U8;
             Some value => value;
+        };
+        ^ maker.wrap (U8 -> U8) (\ (x : U8) -> U8 = x) {
+            None => kept;
+            Some f => ^ maker.wrap (&{ item : U8; }) (&{ item = f byte; }) {
+                None => List.Nil U8;
+                Some r => ^ eqWord (widen r.item) (widen byte) {
+                    True => kept;
+                    False => List.Nil U8;
+                };
+            };
         }
     };
 };

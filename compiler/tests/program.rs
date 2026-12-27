@@ -333,10 +333,16 @@ fn constructor_values_lower_with_erased_type_arguments() {
             "maker.make List maker.wrap tail",
             "maker.make Vec maker.wrap tail",
         );
-    assert_eq!(
-        Compiler::new().check(invalid.as_bytes()).unwrap_err().kind,
-        ErrorKind::Invalid
+    let error = Compiler::new().check(invalid.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("expected type"));
+    let invalid = include_str!("../../book/src/examples/program-type-constructor.sigmal").replace(
+        "maker.wrap (&{ item : U8; })",
+        "maker.wrap (&{ item : List U8; })",
     );
+    let error = Compiler::new().check(invalid.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("expected type"));
 }
 
 #[test]
