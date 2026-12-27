@@ -87,6 +87,12 @@ extern int recordFunctionChild(const uint8_t *input, size_t input_len,
 extern int directRecordChild(const uint8_t *input, size_t input_len,
                              uint8_t *output, size_t output_cap, size_t *output_len,
                              uint64_t *scratch, size_t scratch_words);
+extern int groupedRecordChild(const uint8_t *input, size_t input_len,
+                              uint8_t *output, size_t output_cap, size_t *output_len,
+                              uint64_t *scratch, size_t scratch_words);
+extern int groupedFunctionChild(const uint8_t *input, size_t input_len,
+                                uint8_t *output, size_t output_cap, size_t *output_len,
+                                uint64_t *scratch, size_t scratch_words);
 extern int freeReverse(const uint8_t *input, size_t input_len,
                        uint8_t *output, size_t output_cap, size_t *output_len,
                        uint64_t *scratch, size_t scratch_words);
@@ -576,6 +582,77 @@ int main(void) {
     }
     if (!direct_exhausted || !direct_completed)
         return 165;
+    const uint8_t grouped_expected[] = {9, 5, 6, 42};
+    length = 99;
+    if (groupedRecordChild(nested, sizeof nested, output, sizeof output,
+                           &length, share_scratch, 4096) != 0 ||
+        length != sizeof grouped_expected ||
+        memcmp(output, grouped_expected, sizeof grouped_expected) != 0)
+        return 170;
+    length = 99;
+    if (groupedRecordChild(nested, 0, output, sizeof output,
+                           &length, share_scratch, 4096) != 0 ||
+        length != 1 || output[0] != 42)
+        return 171;
+    int grouped_exhausted = 0;
+    int grouped_completed = 0;
+    for (size_t words = 64; words <= 2048; words *= 2) {
+        memset(output, 0xa5, sizeof output);
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = groupedRecordChild(nested, sizeof nested, output,
+                                        sizeof output, &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 172;
+        if (status == 2) {
+            grouped_exhausted = 1;
+            if (length != 99 || output[0] != 0xa5)
+                return 173;
+        } else if (status == 0 && length == sizeof grouped_expected &&
+                   memcmp(output, grouped_expected, sizeof grouped_expected) == 0) {
+            grouped_completed = 1;
+        } else {
+            return 174;
+        }
+    }
+    if (!grouped_exhausted || !grouped_completed)
+        return 175;
+    const uint8_t grouped_function_expected[] = {9, 4, 9, 4, 9, 4, 7};
+    length = 99;
+    if (groupedFunctionChild(nested, sizeof nested, output, sizeof output,
+                             &length, share_scratch, 4096) != 0 ||
+        length != sizeof grouped_function_expected ||
+        memcmp(output, grouped_function_expected, sizeof grouped_function_expected) != 0)
+        return 180;
+    length = 99;
+    if (groupedFunctionChild(nested, 0, output, sizeof output,
+                             &length, share_scratch, 4096) != 0 ||
+        length != 1 || output[0] != 7)
+        return 181;
+    int grouped_function_exhausted = 0;
+    int grouped_function_completed = 0;
+    for (size_t words = 64; words <= 2048; words *= 2) {
+        memset(output, 0xa5, sizeof output);
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = groupedFunctionChild(nested, sizeof nested, output,
+                                          sizeof output, &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 182;
+        if (status == 2) {
+            grouped_function_exhausted = 1;
+            if (length != 99 || output[0] != 0xa5)
+                return 183;
+        } else if (status == 0 && length == sizeof grouped_function_expected &&
+                   memcmp(output, grouped_function_expected,
+                          sizeof grouped_function_expected) == 0) {
+            grouped_function_completed = 1;
+        } else {
+            return 184;
+        }
+    }
+    if (!grouped_function_exhausted || !grouped_function_completed)
+        return 185;
     const uint8_t free_expected[] = {7, 6, 10};
     length = 99;
     if (freeReverse(nested, sizeof nested, output, 8, &length,

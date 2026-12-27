@@ -582,12 +582,23 @@ walk = \ (tree : Tree) -> List U8 = ^ tree {
         "Node kids next => List.Cons U8 1 (walk kids.left);",
     );
     let unit = Compiler::new().check(used.as_bytes()).unwrap();
-    assert!(
-        unit.program_ir("needRecordChild", Target::X86_64)
-            .unwrap_err()
-            .message
-            .contains("several record children")
-    );
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("needRecordChild", target).unwrap();
+    }
+}
+
+#[test]
+fn grouped_record_children_lower_to_individual_answers() {
+    let source = include_bytes!("../../book/src/examples/program-record-grouped-children.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("groupedRecordChild", target).unwrap();
+    }
+    let function = include_bytes!("../../book/src/examples/program-record-grouped-function.sigmal");
+    let unit = Compiler::new().check(function).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("groupedFunctionChild", target).unwrap();
+    }
 }
 
 #[test]

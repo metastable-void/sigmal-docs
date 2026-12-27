@@ -48,7 +48,7 @@ impl Children {
         }
     }
 
-    fn grouped(&self) -> bool {
+    pub(crate) fn grouped(&self) -> bool {
         match self {
             Children::Leaf(_) => false,
             Children::Function(_, _, child) => child.grouped(),
@@ -62,7 +62,12 @@ impl Children {
     // Express a record of answers using one fresh variable per leaf.
     // Under a function, each variable takes the enclosing arguments:
     // f x = { left = l x, right = r x }.
-    fn template(&self, k: &mut Kernel, vars: &mut Vec<Id>, args: &mut Vec<Id>) -> Result<Id> {
+    pub(crate) fn template(
+        &self,
+        k: &mut Kernel,
+        vars: &mut Vec<Id>,
+        args: &mut Vec<Id>,
+    ) -> Result<Id> {
         match self {
             Children::Leaf(_) => {
                 let slot = k.put(Node::Var)?;
@@ -91,7 +96,7 @@ impl Children {
 
     // Supply the current children in template order. Their indices and
     // bound arguments can differ at each occurrence of this constructor.
-    fn leaves(
+    pub(crate) fn leaves(
         self,
         k: &mut Kernel,
         args: &mut Vec<(Id, Id)>,

@@ -481,14 +481,45 @@ impl Program {
                         answers.push(var);
                         body = next;
                     }
+                    // DECISION(2026-12-28): Split grouped recursive record answers with the kernel's own template. Why: the VM already evaluates individual leaves and constructs keyed records.
+                    let mut replacements = BTreeMap::new();
+                    let mut leaves = Vec::new();
+                    for ((field, shape), answer) in children.into_iter().zip(answers) {
+                        if !k.mentions(body, answer)? {
+                            continue;
+                        }
+                        let mut slots = Vec::new();
+                        if shape.grouped() {
+                            replacements
+                                .insert(answer, shape.template(k, &mut slots, &mut Vec::new())?);
+                        } else {
+                            slots.push(answer);
+                        }
+                        let mut parts = Vec::new();
+                        shape.leaves(k, &mut Vec::new(), &mut parts)?;
+                        if slots.len() != parts.len() {
+                            return Err(Diagnostic::unsupported(
+                                "a pure program has an incomplete recursive record",
+                            ));
+                        }
+                        leaves.extend(
+                            slots
+                                .into_iter()
+                                .zip(parts)
+                                .map(|(slot, part)| (field, part, slot)),
+                        );
+                    }
+                    if !replacements.is_empty() {
+                        // shortcut: rebuild grouped templates per case; cache them if repeated specializations hit the checking budget.
+                        body = k.rewrite(body, &replacements, 0)?;
+                    }
                     let mut used_children = Vec::new();
                     let mut used_answers = Vec::new();
                     let mut functions = Vec::new();
                     // DECISION(2026-12-27): Evaluate only answers referenced by the arm. Why: traversing an unused child of a shared tree can exhaust scratch exponentially.
-                    for ((field, mut shape), answer) in children.into_iter().zip(answers) {
+                    for (field, mut shape, answer) in leaves {
                         if k.mentions(body, answer)? {
                             let mut args = Vec::new();
-                            let mut path = Vec::new();
                             let subject = loop {
                                 match shape {
                                     Children::Leaf(item) => break item.value,
@@ -496,20 +527,26 @@ impl Program {
                                         args.push(var);
                                         shape = *inner;
                                     }
-                                    // DECISION(2026-12-28): Follow a record's sole recursive child by its concrete keys. Why: the kernel gives its answer directly, while the VM must project the child from its record value.
-                                    Children::Record(mut fields) if fields.len() == 1 => {
-                                        let (key, child) = fields.pop().unwrap();
-                                        path.push(Self::key(keys, key)?);
-                                        shape = child;
-                                    }
                                     Children::Record(_) => {
                                         return Err(Diagnostic::unsupported(
-                                            "a pure program cannot yet recurse through several record children",
+                                            "a pure program has an incomplete recursive record",
                                         ));
                                     }
                                 }
                             };
                             if args.is_empty() {
+                                let mut path = Vec::new();
+                                let mut value = subject;
+                                while value != binders[field] {
+                                    let Node::Projection(parent, ref key) = *k.get(value) else {
+                                        return Err(Diagnostic::unsupported(
+                                            "a pure program has an unknown recursive field path",
+                                        ));
+                                    };
+                                    path.push(Self::key(keys, key.clone())?);
+                                    value = parent;
+                                }
+                                path.reverse();
                                 used_children.push((field, path));
                                 used_answers.push(answer);
                             } else {
