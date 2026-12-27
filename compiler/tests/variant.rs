@@ -766,6 +766,55 @@ fn an_arm_can_match_the_original_input_again() {
 }
 
 #[test]
+fn recursive_arms_cannot_treat_the_original_root_as_each_child() {
+    let source = r"U32 = .machine.U32;
+        Tree = #@{} { Leaf(value : U32); Wrap(child : Tree); };
+        f = \ (t : Tree) -> U32 = {
+            go = \ (u : Tree) -> U32 = ^ u {
+                Leaf v => ^ t { Leaf _ => 0; Wrap _ => v; };
+                Wrap c => go c;
+            };
+            go t
+        };";
+    let compiler = Compiler::new();
+    let closed = format!("{source} f (Tree.Wrap (Tree.Leaf 5))");
+    assert_eq!(compiler.check(closed.as_bytes()).unwrap().as_u32(), Some(5));
+    let open = format!("{source} f");
+    let checked = compiler.check(open.as_bytes()).unwrap();
+    let error = Export::new("bad", 0)
+        .variant_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+            Target::X86_64,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("original input"));
+}
+
+#[test]
+fn direct_recursion_can_match_its_current_node_again() {
+    let source = r"&{ U32; wrapAdd; } = .machine;
+        Tree = #@{} { Leaf(value : U32); Wrap(child : Tree); };
+        f = \ (t : Tree) -> U32 = ^ t {
+            Leaf v => v;
+            Wrap c => wrapAdd (f c) (^ t { Leaf _ => 0; Wrap _ => 1; });
+        };";
+    let compiler = Compiler::new();
+    let closed = format!("{source} f (Tree.Wrap (Tree.Leaf 5))");
+    assert_eq!(compiler.check(closed.as_bytes()).unwrap().as_u32(), Some(6));
+    let open = format!("{source} f");
+    let checked = compiler.check(open.as_bytes()).unwrap();
+    Export::new("direct", 0)
+        .variant_ir(
+            &checked,
+            &[("Leaf", &[WORD]), ("Wrap", &[V::Child])],
+            Target::X86_64,
+        )
+        .unwrap();
+}
+
+#[test]
 fn checked_variant_arms_use_explicit_tags_and_scalar_fields() {
     let compiler = Compiler::new();
     let checked = compiler.check(SCORE.as_bytes()).unwrap();

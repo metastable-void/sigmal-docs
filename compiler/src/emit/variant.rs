@@ -512,6 +512,12 @@ fn arms(
         }
         let arm = k.force_arm(elim.arms[index], 0)?;
         let value = k.apply_arguments(arm, &args, 0)?;
+        // FAILED(2026-12-27): Replacing a captured root with each earlier child in a recursive arm -> wrong answers. Now: reject the surviving capture before lowering.
+        if elim.recursive && k.mentions(value, input)? {
+            return Err(Diagnostic::unsupported(
+                "recursive variant arm cannot inspect the original input",
+            ));
+        }
         let value = k.replace(value, input, constructor.value, 0)?;
         result.push(Arm {
             fields: arm_fields,
