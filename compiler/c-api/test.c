@@ -1662,6 +1662,74 @@ static void test_list_export(void) {
 #endif
 }
 
+static void test_program_export(void) {
+    sigmal_request req = {0};
+    req.source = (sigmal_bytes){program_reverse_source, sizeof program_reverse_source};
+    req.operation = SIGMAL_PROGRAM_IR;
+    req.export_name = B("reverseBytes");
+    struct observed errors = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery delivery = {&artifact, NULL, report, &errors};
+    const int targets[] = {SIGMAL_WASM32, SIGMAL_X86_64, SIGMAL_WINDOWS_X86_64};
+    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; ++i) {
+        req.target = targets[i];
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *ir = sigmal_artifact_view(artifact, &length);
+        assert(length > 100 && !memcmp(ir, "define i32 @reverseBytes", 24));
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.source = B("missing");
+    req.arity = 1;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.arity = 0;
+    req.import_u32 = B("read");
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.import_u32 = (sigmal_bytes){0};
+    req.object_count = 1;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.object_count = 0;
+    sigmal_binding binding = {B("read"), SIGMAL_CALL_U32, 0};
+    assert(sigmal_build_into(&req, NULL, &binding, 1, delivery) == SIGMAL_REQUEST_FAILED);
+    req.target = SIGMAL_X86_64_EXE;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.target = SIGMAL_WASM32;
+    req.source = B("\\ (n : .std.core.Nat) -> .std.core.Nat = n");
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.source = (sigmal_bytes){program_reverse_source, sizeof program_reverse_source};
+    req.operation = SIGMAL_PROGRAM_OBJECT;
+    req.source = B("missing");
+#ifdef TEST_LLVM
+    req.source = (sigmal_bytes){program_reverse_source, sizeof program_reverse_source};
+    const int object_targets[] = {SIGMAL_WASM32, SIGMAL_X86_64};
+    const char *object_paths[] = {"reverse-program-c-api-wasm.o",
+                                  "reverse-program-c-api-x86.o"};
+    for (size_t i = 0; i < 2; ++i) {
+        req.target = object_targets[i];
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4 && !memcmp(object, i == 0 ? "\0asm" : "\177ELF", 4));
+        FILE *file = fopen(object_paths[i], "wb");
+        assert(file && fwrite(object, 1, length, file) == length && fclose(file) == 0);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+#ifdef TEST_COFF
+    req.target = SIGMAL_WINDOWS_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    sigmal_artifact_release(artifact);
+#else
+    req.target = SIGMAL_WINDOWS_X86_64;
+    req.source = B("missing");
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+#endif
+#else
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+#endif
+}
+
 static void test_variant_export(void) {
     const uint8_t lit[] = {SIGMAL_U32};
     const uint8_t sub[] = {SIGMAL_VARIANT_CHILD, SIGMAL_VARIANT_CHILD};
@@ -2144,6 +2212,7 @@ int main(void) {
     test_nat_bytes();
     test_nat_export();
     test_list_export();
+    test_program_export();
     test_variant_export();
     test_portable_builtin_id();
     test_portable_local_brands();

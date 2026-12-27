@@ -115,6 +115,24 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    A source whose body neither reduces to its checked input view nor matches
    the checked forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
+/* Structural pure List U8 -> List U8 program export. The source may use
+   checked lambdas, applications, byte values, List constructors, and direct
+   List matches. Other runtime terms, ownership contracts, and package evidence
+   return REQUEST_FAILED. Use arity zero,
+   WASM32, X86_64 or WINDOWS_X86_64, and no bindings, imports or objects.
+   IR needs no LLVM backend; OBJECT needs the selected embedded backend.
+   The generated entry takes:
+     uint32_t entry(const uint8_t *input, size_t input_len,
+                    uint8_t *output, size_t output_cap, size_t *output_len,
+                    uint64_t *scratch, size_t scratch_words);
+   All nonempty ranges must be valid. Scratch is writable and disjoint from
+   input, output, and output_len. Input and output may overlap. output_len is
+   writable and disjoint from input and output. The entry retains no pointers.
+   Status 0 writes output and its length. Status 2 means scratch exhausted;
+   output and *output_len stay unchanged. Status 3 writes only the required
+   length to *output_len. Grow the corresponding buffer and retry. In linked
+   Wasm, writable ranges must avoid linked data and the compiler's stack. */
+enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation
@@ -157,7 +175,7 @@ typedef void (*sigmal_receiver)(void *ctx, int32_t status, sigmal_bytes output,
    below. The compiler validates the operation,
    target and export request before checking source. Object and link requests for a
    backend omitted at build time return SIGMAL_REQUEST_FAILED before any
-   source or object provider runs. IR-only byte-fold and list requests work
+   source or object provider runs. IR-only byte-fold, Nat, list, and program requests work
    on their supported targets even without a backend. Duplicate or reserved unit
    keys fail the request and identify the key in unit with range [0, 0).
    A missing receiver causes failure without a callback. */

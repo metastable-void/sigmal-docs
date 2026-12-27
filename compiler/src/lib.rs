@@ -806,6 +806,17 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A structural pure program takes one list argument and no import.
+    pub fn validate_program(self) -> Result<()> {
+        self.validate()?;
+        if self.arity != 0 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a pure program export takes one List U8 input and no imports",
+            ));
+        }
+        Ok(())
+    }
+
     /// Emit a bounded C entry for a checked List U8 result from List U8 or ByteString.
     pub fn list_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_list()?;
@@ -814,19 +825,24 @@ impl<'a> Export<'a> {
 
     /// A checked List U8 function uses caller-owned buffers and scratch.
     pub fn program_ir(self, unit: &Checked, target: Target) -> Result<String> {
-        self.validate()?;
-        if self.arity != 0 || self.import_u32.is_some() {
-            return Err(Diagnostic::unsupported(
-                "a pure program export takes one List U8 input and no imports",
-            ));
-        }
+        self.validate_program()?;
         emit::program_ir(unit, self.name, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        backend::object(&self.program_ir(unit, target)?, target).map_err(backend_error)
+        let object =
+            backend::object(&self.program_ir(unit, target)?, target).map_err(backend_error)?;
+        if target == Target::WindowsX86_64 {
+            let inputs = [LinkInput {
+                key: "entry",
+                bytes: Some(&object),
+            }];
+            // The generated object is a trusted link input.
+            unsafe { LinkOptions::default().link_objects(target, self.name, &inputs) }?;
+        }
+        Ok(object)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

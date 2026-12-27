@@ -61,6 +61,7 @@ write_fixture() {
     write_fixture variant_runtime_key_source book/src/examples/variant-runtime-key.sigmal
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
+    write_fixture program_reverse_source book/src/examples/program-reverse.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
     write_fixture invalid_identity_source "$work/invalid.sigmal"
@@ -489,6 +490,7 @@ check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
 "$cli" wasm32-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > "$work/reverse-program-wasm.o"
+cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
 "$cli" wasm32 --link-objects reverseBytes \
     --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
 wasm-validate "$work/reverse-program.wasm"
@@ -504,6 +506,7 @@ case $(uname -s):$(uname -m) in
     Linux:x86_64)
         "$cli" x86_64-object reverseBytes program \
             < book/src/examples/program-reverse.sigmal > "$work/reverse-program.o"
+        cmp "$work/reverse-program-c-api-x86.o" "$work/reverse-program.o"
         "$cli" x86_64-object firstByte program \
             < book/src/examples/program-first-byte.sigmal > "$work/first-byte-program.o"
         "$cli" x86_64-object copyBytes program \

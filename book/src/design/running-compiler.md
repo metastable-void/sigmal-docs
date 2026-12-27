@@ -5150,7 +5150,7 @@ A word-dependent Nat fold inside a byte step can run for many iterations on each
 
 ### Running a checked pure list program
 
-The `program` export lowers a checked pure `List U8 -> List U8` function to target-specific LLVM IR or an object. It evaluates checked applications, lambdas, byte values, constructors, and direct matches on the standard `List U8` family. Recursive matches may use the recursive answer as a value or apply it as a function, so [reverse with a list accumulator](../examples/program-reverse.sigmal) runs without a special reverse rule. Unsupported runtime terms receive an export diagnostic. This first mode does not yet lower arbitrary collection types, machine operations, record values, or imported effects.
+The `program` export lowers a checked pure `List U8 -> List U8` function to target-specific LLVM IR or an object. It evaluates checked applications, lambdas, byte values, constructors, and direct matches on the standard `List U8` family. Recursive matches may use the recursive answer as a value or apply it as a function, so [reverse with a list accumulator](../examples/program-reverse.sigmal) runs without a special reverse rule. Unsupported runtime terms, ownership contracts, and package evidence receive an export diagnostic. This first mode does not yet lower arbitrary collection types, machine operations, record values, or imported effects.
 
 ```sh
 target/release/sigmalc x86_64-object reverseBytes program \
@@ -5160,6 +5160,8 @@ target/release/sigmalc wasm32-object reverseBytes program \
 ```
 
 The C signature is `uint32_t reverseBytes(const uint8_t *input, size_t input_len, uint8_t *output, size_t output_cap, size_t *output_len, uint64_t *scratch, size_t scratch_words)`. The caller owns all ranges. `scratch_words` counts eight-byte cells; scratch must be writable and disjoint from the input, output, and length storage. Input and output may overlap because the entry reads the whole input before writing output. Nonempty ranges need valid pointers, and `output_len` must be writable. The entry keeps no pointers after returning.
+
+An embedding host can request the same IR or object through `SIGMAL_PROGRAM_IR` or `SIGMAL_PROGRAM_OBJECT` in the C API. Set the export arity to zero, select a C ABI target, and supply no imports, bindings, or additional objects. The IR request needs no LLVM backend; object output needs the selected embedded backend. A Windows object is also link-checked for unresolved helpers.
 
 Status `0` writes the result and length. Status `2` means scratch is too small and leaves both output and `*output_len` unchanged. Status `3` means output is too small; it writes the required length and leaves output bytes unchanged. The evaluator retains temporary list, environment, and closure cells until return, so scratch demand can exceed the input and output lengths; status `2` gives no required size. The caller can increase scratch or output capacity and retry. The [native C fixture](../../../compiler/tests/program-caller.c) exercises reverse, empty input, overlapping buffers, short output, and scratch exhaustion. The LLVM gate also links and validates a bare Wasm object and calls its empty-input entry.
 
