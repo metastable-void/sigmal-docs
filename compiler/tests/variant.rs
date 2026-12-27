@@ -535,6 +535,62 @@ fn a_nested_answer_selection_cannot_inspect_a_raw_child() {
 }
 
 #[test]
+fn a_result_match_can_inspect_three_selected_recursive_answers() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-nested-selected-result.sigmal"
+        ))
+        .unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, FLAG, V::Child, V::Child, V::Child][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("nestedSelectedResult", 0)
+            .variant_result_ir(&checked, cases, target)
+            .unwrap();
+        assert_eq!(
+            ir.lines()
+                .filter(|line| line.contains("switch i64 %variant_match_tag"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_nested_result_match_cannot_inspect_a_raw_child() {
+    let source = include_str!("../../book/src/examples/variant-nested-selected-result.sigmal")
+        .replace("False => rewrite c;", "False => c;");
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, FLAG, V::Child, V::Child, V::Child][..]),
+    ];
+    assert_eq!(
+        Export::new("rawResultChild", 0)
+            .variant_result_ir(&checked, cases, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn equal_nested_answer_arms_ignore_their_raw_test() {
+    let source = include_str!("../../book/src/examples/variant-nested-selected-result.sigmal")
+        .replace("False => rewrite c;", "False => ^ (^ c { Leaf value => Bool.True; Pick ignored more left middle right => Bool.False; }) { True => rewrite c; False => rewrite c; };");
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Pick", &[FLAG, FLAG, V::Child, V::Child, V::Child][..]),
+    ];
+    Export::new("equalNestedArms", 0)
+        .variant_result_ir(&checked, cases, Target::Wasm32)
+        .unwrap();
+}
+
+#[test]
 fn repeated_selected_answer_matches_keep_one_scalar_consumer() {
     let mut sum = String::from("0");
     for _ in 0..9 {

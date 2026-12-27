@@ -63,6 +63,13 @@ enum OutputPlan {
         bind: Id,
         plan: Box<Self>,
     },
+    // DECISION(2026-12-27): Plan a nested answer choice before its consumer. Why: one selected ordinal keeps the result match shared. Rejected: splitting the result match (it duplicates constructor branches).
+    // shortcut: shared nested choices may duplicate selector code; use a choice DAG if they exhaust the output budget.
+    SelectPlan {
+        selection: Box<Self>,
+        bind: Id,
+        plan: Box<Self>,
+    },
     Match {
         answer: Id,
         arms: Vec<OutputArm>,
@@ -87,12 +94,12 @@ enum OutputRef {
     Emitted(String),
 }
 
-fn selects_answers(k: &mut Kernel, value: Id, answers: &BTreeMap<Id, OutputRef>) -> Result<bool> {
+fn selects_answers(k: &mut Kernel, value: Id, is_answer: impl Fn(Id) -> bool) -> Result<bool> {
     let mut seen = BTreeSet::new();
     let mut work = vec![value];
     while let Some(id) = work.pop() {
         k.step(0)?;
-        if answers.contains_key(&id) || !seen.insert(id) {
+        if is_answer(id) || !seen.insert(id) {
             continue;
         }
         if !matches!(k.get(id), Node::Cases { elim, .. } if elim.family == BOOL) {
@@ -151,7 +158,7 @@ fn scalar_branch(
             // DECISION(2026-12-27): Follow a Boolean selection only when every leaf is a bound answer. Why: unrelated matches need their existing scalar path. Rejected: walking every non-Nat match subject (it regresses existing programs).
             Node::Cases { subject, ref elim } if elim.family != NAT => {
                 if matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL)
-                    && selects_answers(k, subject, answers)?
+                    && selects_answers(k, subject, |id| answers.contains_key(&id))?
                 {
                     work.push((subject, operand, operand_ty, false));
                 }
@@ -205,6 +212,27 @@ fn output_plan(
                     &inner_answers,
                     depth,
                 )?),
+            });
+        }
+        if selects_answers(k, subject, |id| answers.contains(&id))? {
+            let bind = k.put(Node::Var)?;
+            let selected = k.replace(value, subject, bind, 0)?;
+            let selection = output_plan(k, subject, family, params, cases, answers, depth + 1)?;
+            let mut inner_answers = answers.clone();
+            inner_answers.insert(bind);
+            let plan = output_plan(
+                k,
+                selected,
+                family,
+                params,
+                cases,
+                &inner_answers,
+                depth + 1,
+            )?;
+            return Ok(OutputPlan::SelectPlan {
+                selection: Box::new(selection),
+                bind,
+                plan: Box::new(plan),
             });
         }
     }
@@ -271,6 +299,10 @@ fn output_plan(
     }
     if matches!(k.get(head), Node::Cases { elim, .. } if elim.family == BOOL) {
         let choice = Choice::find(k, value)?;
+        if choice.yes == choice.no {
+            let selected = choice.reduce(k, value, true)?;
+            return output_plan(k, selected, family, params, cases, answers, depth + 1);
+        }
         let yes = choice.reduce(k, value, true)?;
         let no = choice.reduce(k, value, false)?;
         return Ok(OutputPlan::If(
@@ -1208,6 +1240,16 @@ impl Body<'_> {
                 .unwrap();
                 let mut selected_answers = answers.clone();
                 selected_answers.insert(*bind, OutputRef::Emitted(selected));
+                self.variant_output(k, plan, &selected_answers, cases, size)
+            }
+            OutputPlan::SelectPlan {
+                selection,
+                bind,
+                plan,
+            } => {
+                let (ordinal, _) = self.variant_output(k, selection, answers, cases, size)?;
+                let mut selected_answers = answers.clone();
+                selected_answers.insert(*bind, OutputRef::Emitted(ordinal));
                 self.variant_output(k, plan, &selected_answers, cases, size)
             }
             OutputPlan::Match { answer, arms } => {
