@@ -243,7 +243,7 @@ fn a_runtime_record_can_supply_a_closure_field() {
 }
 
 #[test]
-fn constructor_values_lower_with_primitive_type_arguments() {
+fn constructor_values_lower_with_erased_type_arguments() {
     for source in [
         include_bytes!("../../book/src/examples/program-constructor-value.sigmal").as_slice(),
         include_bytes!("../../book/src/examples/program-constructor-computed-key.sigmal")
@@ -255,15 +255,26 @@ fn constructor_values_lower_with_primitive_type_arguments() {
         }
     }
 
-    let source = include_str!("../../book/src/examples/program-constructor-value.sigmal")
-        .replace("maker.make U8 byte", "maker.make (List U8) tail")
-        .replace(
-            "maker.prepend (List.Cons U8 value (map tail))",
-            "maker.prepend (map tail)",
-        );
-    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let partial_family = br#"&{ List; Option; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+Maker = &@{} { make : \ (F : $ { 0 } -> $ { 0 }) -> F U8 -> Option (F U8); };
+choose = \ (byte : U8) -> Maker = ^ eqWord (widen byte) 0 {
+    True => &{ make = \ (F : $ { 0 } -> $ { 0 }) (x : F U8) -> Option (F U8) = Option.None (F U8); };
+    False => &{ make = \ (F : $ { 0 } -> $ { 0 }) (x : F U8) -> Option (F U8) = Option.Some (F U8) x; };
+};
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => {
+        maker = choose byte;
+        ^ maker.make List tail {
+            None => List.Nil U8;
+            Some value => value;
+        }
+    };
+}"#;
+    let unit = Compiler::new().check(partial_family).unwrap();
     assert_eq!(
-        unit.program_ir("unsupportedTypeArgument", Target::X86_64)
+        unit.program_ir("partialFamily", Target::X86_64)
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported

@@ -23,7 +23,10 @@ map = \ (xs : List U8) -> List U8 = ^ xs {
         maker = choose byte;
         ^ maker.make U8 byte {
             None => map tail;
-            Some value => maker.prepend (List.Cons U8 value (map tail));
+            Some value => ^ maker.make (List U8) (map tail) {
+                None => map tail;
+                Some rest => maker.prepend (List.Cons U8 value rest);
+            };
         }
     };
 };

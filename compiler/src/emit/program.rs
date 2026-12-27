@@ -249,8 +249,17 @@ impl Program {
         keys: &mut BTreeMap<Symbol, usize>,
         naturals: &mut BTreeMap<u128, Id>,
     ) -> Result<Expr> {
-        if matches!(k.get(id), Node::App(..) | Node::Constructor(..)) {
+        if matches!(
+            k.get(id),
+            Node::App(..) | Node::Constructor(..) | Node::Family(..)
+        ) {
             let (head, args) = k.spine(id)?;
+            if matches!(k.get(head), Node::Family(..))
+                && args.len() == Self::family_fields(k, head)?.0
+            {
+                // A complete family application is a type value with no runtime inspection.
+                return Ok(Expr::Word(0));
+            }
             if let Node::Constructor(owner, index) = *k.get(head) {
                 if owner == BOOL && args.is_empty() {
                     return Ok(Expr::Word(index as u64));
@@ -563,10 +572,11 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::{UNIT_TYPE, ZERO};
     use crate::{Compiler, ErrorKind, Limits};
 
     #[test]
-    fn only_primitive_type_atoms_get_runtime_placeholders() -> Result<()> {
+    fn primitive_and_complete_family_types_get_runtime_placeholders() -> Result<()> {
         let mut k = Compiler::new()
             .check(include_bytes!(
                 "../../../book/src/examples/program-constructor-value.sigmal"
@@ -574,13 +584,35 @@ mod tests {
             .kernel;
         let mut keys = BTreeMap::new();
         let mut naturals = BTreeMap::new();
-        for id in [U8, U32, I64, FLOAT32, FLOAT64] {
+        for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE] {
             assert!(matches!(
                 Program::classify(&mut k, id, &mut keys, &mut naturals)?,
                 Expr::Word(0)
             ));
         }
-        for id in [MEMORY, FOLD_BYTES, NAT] {
+        let list = k.sequences.as_ref().unwrap().list.value;
+        let list_u8 = k.apply(list, U8, 0)?;
+        assert!(matches!(
+            Program::classify(&mut k, list_u8, &mut keys, &mut naturals)?,
+            Expr::Word(0)
+        ));
+        assert!(matches!(
+            Program::classify(&mut k, list, &mut keys, &mut naturals)?,
+            Expr::App(..)
+        ));
+        let vector = k.indices.as_ref().unwrap().vector.value;
+        let vec_u8 = k.apply(vector, U8, 0)?;
+        let vec_u8_zero = k.apply(vec_u8, ZERO, 0)?;
+        assert!(matches!(
+            Program::classify(&mut k, vec_u8_zero, &mut keys, &mut naturals)?,
+            Expr::Word(0)
+        ));
+        assert!(matches!(
+            Program::classify(&mut k, vec_u8, &mut keys, &mut naturals)?,
+            Expr::App(..)
+        ));
+        let (head, _) = k.spine(list)?;
+        for id in [MEMORY, FOLD_BYTES, head] {
             assert_eq!(
                 Program::classify(&mut k, id, &mut keys, &mut naturals)
                     .unwrap_err()
