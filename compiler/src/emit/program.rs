@@ -43,7 +43,7 @@ enum Expr {
 struct CaseArm {
     body: Id,
     fields: Vec<Id>,
-    children: Vec<usize>,
+    children: Vec<(usize, Vec<usize>)>,
     answers: Vec<Id>,
     functions: Vec<FunctionChild>,
 }
@@ -488,6 +488,7 @@ impl Program {
                     for ((field, mut shape), answer) in children.into_iter().zip(answers) {
                         if k.mentions(body, answer)? {
                             let mut args = Vec::new();
+                            let mut path = Vec::new();
                             let subject = loop {
                                 match shape {
                                     Children::Leaf(item) => break item.value,
@@ -495,9 +496,11 @@ impl Program {
                                         args.push(var);
                                         shape = *inner;
                                     }
-                                    // DECISION(2026-12-28): Follow a record's sole recursive child. Why: the kernel gives its answer directly, while the leaf still carries the field projection.
+                                    // DECISION(2026-12-28): Follow a record's sole recursive child by its concrete keys. Why: the kernel gives its answer directly, while the VM must project the child from its record value.
                                     Children::Record(mut fields) if fields.len() == 1 => {
-                                        shape = fields.pop().unwrap().1;
+                                        let (key, child) = fields.pop().unwrap();
+                                        path.push(Self::key(keys, key)?);
+                                        shape = child;
                                     }
                                     Children::Record(_) => {
                                         return Err(Diagnostic::unsupported(
@@ -507,12 +510,7 @@ impl Program {
                                 }
                             };
                             if args.is_empty() {
-                                if subject != binders[field] {
-                                    return Err(Diagnostic::unsupported(
-                                        "a pure program cannot yet recurse through a direct record child",
-                                    ));
-                                }
-                                used_children.push(field);
+                                used_children.push((field, path));
                                 used_answers.push(answer);
                             } else {
                                 // DECISION(2026-12-28): Re-enter the original case from a closure instead of expanding another recursive case. Why: the finite VM graph must handle function-valued children without growing during compilation.

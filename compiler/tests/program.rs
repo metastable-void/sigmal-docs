@@ -535,25 +535,12 @@ fn an_imported_free_bind_runs_as_a_pure_program() {
 }
 
 #[test]
-fn a_direct_record_child_stays_outside_program_lowering() {
-    let source = br"&{ List; } = .std.core;
-        &{ U8; } = .machine;
-        Chain = #@{} { End; Link(r : &{ next : Chain; }); };
-        grow = \ (xs : List U8) -> Chain = ^ xs {
-            Nil => Chain.End;
-            Cons _ tail => Chain.Link (&{ next = grow tail; });
-        };
-        walk = \ (c : Chain) -> List U8 = ^ c {
-            End => List.Nil U8;
-            Link r => walk r.next;
-        };
-        \ (xs : List U8) -> List U8 = walk (grow xs)";
+fn direct_record_children_lower_through_concrete_key_paths() {
+    let source = include_bytes!("../../book/src/examples/program-record-direct-child.sigmal");
     let unit = Compiler::new().check(source).unwrap();
-    let error = unit
-        .program_ir("directRecordChild", Target::X86_64)
-        .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.message.contains("direct record child"));
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("directRecordChild", target).unwrap();
+    }
 }
 
 #[test]

@@ -71,6 +71,9 @@ extern int functionChild(const uint8_t *input, size_t input_len,
 extern int recordFunctionChild(const uint8_t *input, size_t input_len,
                                uint8_t *output, size_t output_cap, size_t *output_len,
                                uint64_t *scratch, size_t scratch_words);
+extern int directRecordChild(const uint8_t *input, size_t input_len,
+                             uint8_t *output, size_t output_cap, size_t *output_len,
+                             uint64_t *scratch, size_t scratch_words);
 extern int freeReverse(const uint8_t *input, size_t input_len,
                        uint8_t *output, size_t output_cap, size_t *output_len,
                        uint64_t *scratch, size_t scratch_words);
@@ -449,6 +452,49 @@ int check_programs(void) {
     }
     if (!record_child_exhausted)
         return 144;
+    static const uint8_t direct_expected[] = {9, 9, 9, 5, 5, 5, 6, 6, 6, 42};
+    uint8_t direct_output[16];
+    length = 99;
+    if (directRecordChild(nested, sizeof nested, direct_output, sizeof direct_output,
+                          &length, share_scratch, 4096) != 0 ||
+        length != sizeof direct_expected)
+        return 160;
+    for (size_t i = 0; i < length; ++i) {
+        if (direct_output[i] != direct_expected[i])
+            return 160;
+    }
+    length = 99;
+    if (directRecordChild(nested, 0, direct_output, sizeof direct_output,
+                          &length, share_scratch, 4096) != 0 ||
+        length != 1 || direct_output[0] != 42)
+        return 161;
+    int direct_exhausted = 0;
+    int direct_completed = 0;
+    for (size_t words = 64; words <= 2048; words *= 2) {
+        for (size_t i = 0; i < sizeof direct_output; ++i)
+            direct_output[i] = 0xa5;
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = directRecordChild(nested, sizeof nested, direct_output,
+                                       sizeof direct_output, &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 162;
+        if (status == 2) {
+            direct_exhausted = 1;
+            if (length != 99 || direct_output[0] != 0xa5)
+                return 163;
+        } else if (status == 0 && length == sizeof direct_expected) {
+            direct_completed = 1;
+            for (size_t i = 0; i < length; ++i) {
+                if (direct_output[i] != direct_expected[i])
+                    return 164;
+            }
+        } else {
+            return 164;
+        }
+    }
+    if (!direct_exhausted || !direct_completed)
+        return 165;
     static const uint8_t free_expected[] = {7, 6, 10};
     length = 99;
     if (freeReverse(nested, sizeof nested, output, sizeof output,

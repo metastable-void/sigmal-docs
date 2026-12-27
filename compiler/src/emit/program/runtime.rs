@@ -407,8 +407,15 @@ fn emit_cases(ir: &mut String, program: &Program) {
         ir.push_str("  ]\n");
         for (index, arm) in arms.iter().enumerate() {
             writeln!(ir, "case{id}_arm{index}:").unwrap();
-            if let Some(&child) = arm.children.first() {
-                writeln!(ir, "  %case{id}_arm{index}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env, i64 6)\n  br i1 %case{id}_arm{index}_pushed, label %case{id}_arm{index}_child, label %exhausted\ncase{id}_arm{index}_child:\n  %case{id}_arm{index}_sp = load i64, ptr %sp_slot, align 1\n  %case{id}_arm{index}_index_slot = add i64 %case{id}_arm{index}_sp, 4\n  %case{id}_arm{index}_index_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_index_slot\n  store i64 0, ptr %case{id}_arm{index}_index_ptr, align 1\n  %case{id}_arm{index}_answers_slot = add i64 %case{id}_arm{index}_sp, 5\n  %case{id}_arm{index}_answers_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_answers_slot\n  store i64 %case_env, ptr %case{id}_arm{index}_answers_ptr, align 1\n  %case{id}_arm{index}_child_index = add i64 %case{id}_base, {}\n  %case{id}_arm{index}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_child_index\n  %case{id}_arm{index}_child_value = load i64, ptr %case{id}_arm{index}_child_ptr, align 1\n  store i64 %case{id}_arm{index}_child_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  br label %case_dispatch", child + 1).unwrap();
+            if let Some((field, path)) = arm.children.first() {
+                writeln!(ir, "  %case{id}_arm{index}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env, i64 6)\n  br i1 %case{id}_arm{index}_pushed, label %case{id}_arm{index}_child, label %exhausted\ncase{id}_arm{index}_child:\n  %case{id}_arm{index}_sp = load i64, ptr %sp_slot, align 1\n  %case{id}_arm{index}_index_slot = add i64 %case{id}_arm{index}_sp, 4\n  %case{id}_arm{index}_index_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_index_slot\n  store i64 0, ptr %case{id}_arm{index}_index_ptr, align 1\n  %case{id}_arm{index}_answers_slot = add i64 %case{id}_arm{index}_sp, 5\n  %case{id}_arm{index}_answers_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_answers_slot\n  store i64 %case_env, ptr %case{id}_arm{index}_answers_ptr, align 1\n  %case{id}_arm{index}_child_index = add i64 %case{id}_base, {}\n  %case{id}_arm{index}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_child_index\n  %case{id}_arm{index}_child_value = load i64, ptr %case{id}_arm{index}_child_ptr, align 1", field + 1).unwrap();
+                let value = emit_child_path(
+                    ir,
+                    &format!("case{id}_arm{index}"),
+                    &format!("%case{id}_arm{index}_child_value"),
+                    path,
+                );
+                writeln!(ir, "  store i64 {value}, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  br label %case_dispatch").unwrap();
             } else {
                 emit_case_arm(
                     ir,
@@ -453,8 +460,11 @@ fn emit_cases(ir: &mut String, program: &Program) {
                         writeln!(ir, "{prefix}:").unwrap();
                     }
                     writeln!(ir, "  %{prefix}_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 %child_answer, i64 %child_answers)\n  %{prefix}_ok = icmp ne i64 %{prefix}_env, 0\n  br i1 %{prefix}_ok, label %{prefix}_ready, label %exhausted\n{prefix}_ready:").unwrap();
-                    if let Some(&next) = arm.children.get(child + 1) {
-                        writeln!(ir, "  store i64 %{prefix}_env, ptr %child_answers_ptr, align 1\n  store i64 {}, ptr %child_index_ptr, align 1\n  %{prefix}_next_index = add i64 %child_case{id}_base, {}\n  %{prefix}_next_ptr = getelementptr i64, ptr %scratch, i64 %{prefix}_next_index\n  %{prefix}_next_value = load i64, ptr %{prefix}_next_ptr, align 1\n  store i64 %{prefix}_next_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  store i64 %child_env, ptr %env_slot, align 1\n  br label %case_dispatch", child + 1, next + 1).unwrap();
+                    if let Some((next, path)) = arm.children.get(child + 1) {
+                        writeln!(ir, "  store i64 %{prefix}_env, ptr %child_answers_ptr, align 1\n  store i64 {}, ptr %child_index_ptr, align 1\n  %{prefix}_next_index = add i64 %child_case{id}_base, {}\n  %{prefix}_next_ptr = getelementptr i64, ptr %scratch, i64 %{prefix}_next_index\n  %{prefix}_next_value = load i64, ptr %{prefix}_next_ptr, align 1", child + 1, next + 1).unwrap();
+                        let value =
+                            emit_child_path(ir, &prefix, &format!("%{prefix}_next_value"), path);
+                        writeln!(ir, "  store i64 {value}, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  store i64 %child_env, ptr %env_slot, align 1\n  br label %case_dispatch").unwrap();
                     } else {
                         emit_case_arm(
                             ir,
@@ -469,6 +479,20 @@ fn emit_cases(ir: &mut String, program: &Program) {
             }
         }
     }
+}
+
+fn emit_child_path(ir: &mut String, prefix: &str, start: &str, path: &[usize]) -> String {
+    let mut value = start.to_string();
+    for (index, key) in path.iter().enumerate() {
+        let next = format!("%{prefix}_path{index}");
+        writeln!(
+            ir,
+            "  {next} = call i64 @sigmal.program.lookup(ptr %scratch, i64 {value}, i64 {key})"
+        )
+        .unwrap();
+        value = next;
+    }
+    value
 }
 
 fn emit_case_arm(
