@@ -21,6 +21,12 @@ extern int tidyProgram(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
+extern int optionChoice(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
+extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -115,5 +121,53 @@ int main(void) {
     if (chooseOperand(choices, 4, output, 8, &length, scratch, 512) != 0 ||
         length != 4 || memcmp(output, chosen, 4) != 0)
         return 17;
+    const uint8_t optional[] = {0, 3, 0, 4};
+    const uint8_t kept[] = {3, 0, 4};
+    length = 99;
+    if (optionChoice(optional, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 3 || memcmp(output, kept, 3) != 0)
+        return 18;
+    const uint8_t some_input[] = {5, 3, 0};
+    length = 99;
+    if (optionChoice(some_input, 3, output, 8, &length, scratch, 512) != 0 ||
+        length != 3 || memcmp(output, some_input, 3) != 0)
+        return 25;
+    for (size_t words = 5; words < 160; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        int status = optionChoice(optional, 4, output, 8, &length,
+                                  scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 19;
+        } else if (status != 0 || length != 3 ||
+                   memcmp(output, kept, 3) != 0) {
+            return 20;
+        }
+    }
+    const uint8_t field_input[] = {3, 0};
+    const uint8_t field_output[] = {3, 9, 3, 0};
+    length = 99;
+    if (variantFields(field_input, 2, output, 8, &length, scratch, 512) != 0 ||
+        length != 4 || memcmp(output, field_output, 4) != 0)
+        return 21;
+    length = 99;
+    if (variantFields(optional, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 4 || output[0] != 1 || output[1] != 3 ||
+        output[2] != 0 || output[3] != 4)
+        return 22;
+    for (size_t words = 5; words < 160; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        int status = variantFields(field_input, 2, output, 8, &length,
+                                   scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 23;
+        } else if (status != 0 || length != 4 ||
+                   memcmp(output, field_output, 4) != 0) {
+            return 24;
+        }
+    }
     return 0;
 }

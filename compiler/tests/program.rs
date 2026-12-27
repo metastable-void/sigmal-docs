@@ -25,6 +25,24 @@ fn checked_reverse_uses_structural_program_lowering() {
     );
 }
 
+#[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+#[test]
+fn checked_reverse_emits_objects() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-reverse.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(
+            !unit
+                .program_object("reverseBytes", target)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
 #[test]
 fn nonrecursive_list_match_and_unsupported_program() {
     let unit = Compiler::new()
@@ -109,6 +127,56 @@ fn scalar_operand_choice_lowers_for_both_targets() {
             .kind,
         ErrorKind::Unsupported
     );
+}
+
+#[test]
+fn a_pure_program_can_construct_and_match_an_internal_option() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-option-choice.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("optionChoice", target).unwrap();
+        assert!(ir.contains("@optionChoice("));
+        assert!(ir.contains("_immediate:"));
+    }
+}
+
+#[test]
+fn an_internal_variant_can_have_multiple_nullaries_and_three_fields() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-variant-fields.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("variantFields", target).unwrap();
+        assert!(ir.contains("@variantFields("));
+        assert!(ir.contains("store i64 -1, ptr %value_slot"));
+    }
+}
+
+#[test]
+fn a_list_shaped_branded_family_can_be_used_internally() {
+    let source = br#"&{ List; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+Stack = \ (A : $ { 0 }) -> $ { 0 } = #@{} { Nil; Cons(x : A)(xs : Stack A); };
+pick = \ (byte : U8) -> Stack U8 = ^ eqWord (widen byte) 0 {
+    True => Stack.Nil U8;
+    False => Stack.Cons U8 byte (Stack.Nil U8);
+};
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ pick byte {
+        Nil => tail;
+        Cons b _ => List.Cons U8 b tail;
+    };
+}"#;
+    let unit = Compiler::new().check(source).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("listShaped", target).is_ok());
+    }
 }
 
 #[test]

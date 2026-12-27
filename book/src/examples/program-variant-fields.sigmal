@@ -1,0 +1,26 @@
+&{ List; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+Mode = #@{} { Skip; Keep; };
+Triple = #@{} { Data(first : U8)(second : U8)(third : U8); };
+
+choose = \ (byte : U8) -> Mode = ^ eqWord (widen byte) 0 {
+    True => Mode.Skip;
+    False => Mode.Keep;
+};
+
+make = \ (byte : U8) -> Triple = ^ eqWord (widen byte) 0 {
+    True => Triple.Data 1 2 3;
+    False => Triple.Data byte 9 byte;
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ make byte {
+        Data first second third => ^ choose byte {
+            Skip => List.Cons U8 first tail;
+            Keep => List.Cons U8 first
+                (List.Cons U8 second (List.Cons U8 third tail));
+        };
+    };
+}

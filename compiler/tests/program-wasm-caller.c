@@ -8,6 +8,12 @@ extern int tidyProgram(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
+extern int optionChoice(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
+extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -28,5 +34,31 @@ int check_programs(void) {
     if (length != 4 || output[0] != 42 || output[1] != 3 ||
         output[2] != 3 || output[3] != 0)
         return 4;
+    static const uint8_t optional[] = {0, 3, 0, 4};
+    length = 99;
+    if (optionChoice(optional, sizeof optional, output, sizeof output, &length,
+                     scratch, 512) != 0)
+        return 5;
+    if (length != 3 || output[0] != 3 || output[1] != 0 || output[2] != 4)
+        return 6;
+    static const uint8_t some_input[] = {5, 3, 0};
+    length = 99;
+    if (optionChoice(some_input, sizeof some_input, output, sizeof output,
+                     &length, scratch, 512) != 0 || length != 3 ||
+        output[0] != 5 || output[1] != 3 || output[2] != 0)
+        return 10;
+    length = 99;
+    output[0] = 0xa5;
+    if (optionChoice(optional, sizeof optional, output, sizeof output, &length,
+                     scratch, 8) != 2 || length != 99 || output[0] != 0xa5)
+        return 7;
+    static const uint8_t field_input[] = {3, 0};
+    length = 99;
+    if (variantFields(field_input, sizeof field_input, output, sizeof output,
+                      &length, scratch, 512) != 0)
+        return 8;
+    if (length != 4 || output[0] != 3 || output[1] != 9 ||
+        output[2] != 3 || output[3] != 0)
+        return 9;
     return 0;
 }

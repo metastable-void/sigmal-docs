@@ -9,8 +9,11 @@ pub(crate) use runtime::program_ir;
 enum Expr {
     Var(Id),
     Word(u64),
-    Nil,
-    Cons(Id, Id),
+    Construct {
+        tag: usize,
+        fields: Vec<Id>,
+        nullary: Option<usize>,
+    },
     Lam(Id, Id),
     App(Id, Id),
     Scalar {
@@ -25,24 +28,34 @@ enum Expr {
     },
     Case {
         subject: Id,
-        nil: Id,
-        cons: Id,
-        byte: Id,
-        tail: Id,
-        answer: Option<Id>,
+        arms: Vec<CaseArm>,
+        nullary: Vec<usize>,
+        recursive: Option<(usize, usize)>,
     },
+}
+
+#[derive(Clone, Debug)]
+struct CaseArm {
+    body: Id,
+    fields: Vec<Id>,
+    answer: Option<Id>,
 }
 
 impl Expr {
     fn children(&self) -> Vec<Id> {
         match *self {
-            Self::Var(_) | Self::Word(_) | Self::Scalar { .. } | Self::Nil => Vec::new(),
-            Self::Cons(a, b) | Self::App(a, b) => vec![a, b],
+            Self::Var(_) | Self::Word(_) | Self::Scalar { .. } => Vec::new(),
+            Self::Construct { ref fields, .. } => fields.clone(),
+            Self::App(a, b) => vec![a, b],
             Self::Lam(_, body) => vec![body],
             Self::BoolCase { subject, no, yes } => vec![subject, no, yes],
             Self::Case {
-                subject, nil, cons, ..
-            } => vec![subject, nil, cons],
+                subject, ref arms, ..
+            } => {
+                let mut children = vec![subject];
+                children.extend(arms.iter().map(|arm| arm.body));
+                children
+            }
         }
     }
 }
@@ -51,6 +64,7 @@ struct Program {
     terms: BTreeMap<Id, Expr>,
     root: Id,
     input: Id,
+    list_cons: usize,
     kernel: Kernel,
 }
 
@@ -109,7 +123,7 @@ impl Program {
             if terms.contains_key(&id) {
                 continue;
             }
-            let expr = Self::classify(&mut k, id, head, list_u8, &parameters, nil, cons)?;
+            let expr = Self::classify(&mut k, id, list_u8, nil, cons)?;
             pending.extend(expr.children());
             terms.insert(id, expr);
         }
@@ -117,51 +131,85 @@ impl Program {
             terms,
             root,
             input,
+            list_cons: cons,
             kernel: k,
         })
     }
 
-    fn classify(
-        k: &mut Kernel,
-        id: Id,
-        list_head: Id,
-        list_u8: Id,
-        parameters: &[Id],
-        nil: usize,
-        cons: usize,
-    ) -> Result<Expr> {
-        if matches!(k.get(id), Node::App(..)) {
-            let (head, args) = k.spine(id)?;
-            if let Node::Constructor(owner, index) = *k.get(head)
-                && k.equal(owner, list_head, 0)?
-                && args.len() >= parameters.len()
-            {
-                for (&actual, &expected) in args.iter().zip(parameters) {
-                    if !k.equal(actual, expected, 0)? {
-                        return Err(Diagnostic::unsupported(
-                            "a pure program has a List constructor at another type",
-                        ));
-                    }
+    fn family_fields(k: &Kernel, head: Id) -> Result<Vec<usize>> {
+        let def = k.family(head)?;
+        let mut result = def.head_type;
+        for _ in 0..def.parameters {
+            let Node::Pi { result: next, .. } = *k.get(result) else {
+                return Err(Diagnostic::unsupported(
+                    "a pure program needs an unindexed family",
+                ));
+            };
+            result = next;
+        }
+        if !matches!(k.get(result), Node::Sort(_)) {
+            return Err(Diagnostic::unsupported(
+                "a pure program needs an unindexed family",
+            ));
+        }
+        def.constructors
+            .iter()
+            .map(|(_, signature)| {
+                let mut term = *signature;
+                let mut arity = 0usize;
+                while let Node::Pi { result, .. } = *k.get(term) {
+                    arity += 1;
+                    term = result;
                 }
-                if index == nil && args.len() == parameters.len() {
-                    return Ok(Expr::Nil);
-                }
-                if index == cons && args.len() == parameters.len() + 2 {
-                    return Ok(Expr::Cons(
-                        args[parameters.len()],
-                        args[parameters.len() + 1],
+                let fields = arity.checked_sub(def.parameters).ok_or_else(|| {
+                    Diagnostic::unsupported("a pure program has an incomplete constructor")
+                })?;
+                if fields > 64 {
+                    return Err(Diagnostic::unsupported(
+                        "a pure program constructor exceeds 64 fields",
                     ));
                 }
+                Ok(fields)
+            })
+            .collect()
+    }
+
+    fn classify(k: &mut Kernel, id: Id, list_u8: Id, nil: usize, cons: usize) -> Result<Expr> {
+        if matches!(k.get(id), Node::App(..) | Node::Constructor(..)) {
+            let (head, args) = k.spine(id)?;
+            if let Node::Constructor(owner, index) = *k.get(head) {
+                if owner == BOOL && args.is_empty() {
+                    return Ok(Expr::Word(index as u64));
+                }
+                if owner == NAT || owner == BOOL {
+                    return Err(Diagnostic::unsupported(
+                        "a pure program has an unsupported constructor",
+                    ));
+                }
+                let (uniform, counts) = {
+                    let def = k.family(owner)?;
+                    (def.parameters, Self::family_fields(k, owner)?)
+                };
+                let fields = *counts.get(index).ok_or_else(|| {
+                    Diagnostic::unsupported("a pure program has an unknown constructor")
+                })?;
+                if args.len() != uniform + fields {
+                    return Err(Diagnostic::unsupported(
+                        "a pure program needs a fully applied constructor",
+                    ));
+                }
+                let nullary =
+                    (fields == 0).then(|| counts[..index].iter().filter(|&&n| n == 0).count());
+                return Ok(Expr::Construct {
+                    tag: index,
+                    fields: args[uniform..].to_vec(),
+                    nullary,
+                });
             }
         }
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
-            Node::Constructor(BOOL, index)
-                if index == bool_index(false) || index == bool_index(true) =>
-            {
-                Ok(Expr::Word(index as u64))
-            }
             Node::Lam { var, body } => Ok(Expr::Lam(var, body)),
             Node::App(f, _) if matches!(k.get(f), Node::Cast(..)) => {
                 let Node::Cast(_, dest) = *k.get(f) else {
@@ -191,47 +239,76 @@ impl Program {
                     yes: k.force_arm(elim.arms[bool_index(true)], 0)?,
                 })
             }
-            Node::Cases { subject, elim } if k.equal(elim.family, list_u8, 0)? => {
-                if elim.arms.len() != 2 {
+            Node::Cases { subject, elim } => {
+                let (head, params) = k.spine(elim.family)?;
+                if head == NAT || head == BOOL {
                     return Err(Diagnostic::unsupported(
-                        "a pure byte-list program needs Nil and Cons arms",
+                        "a pure program has an unsupported match",
                     ));
                 }
-                let nil_arm = k.force_arm(elim.arms[nil], 0)?;
-                let mut cons_arm = k.force_arm(elim.arms[cons], 0)?;
-                let mut binders = Vec::new();
-                for _ in 0..2 + usize::from(elim.recursive) {
-                    let Node::Lam { var, body } = *k.get(cons_arm) else {
-                        return Err(Diagnostic::unsupported(
-                            "a pure byte-list program has an incomplete Cons arm",
-                        ));
-                    };
-                    binders.push(var);
-                    cons_arm = body;
+                let (uniform, counts) = {
+                    let def = k.family(head)?;
+                    (def.parameters, Self::family_fields(k, head)?)
+                };
+                if params.len() != uniform || counts.len() != elim.arms.len() {
+                    return Err(Diagnostic::unsupported(
+                        "a pure program has an incomplete match",
+                    ));
                 }
-                if elim.recursive {
-                    let children = k.children(list_u8, cons, &binders[..2], 0)?;
-                    if !matches!(children.as_slice(), [(_, Children::Leaf(item))] if item.value == binders[1])
-                    {
+                let recursive = if elim.recursive {
+                    if !k.equal(elim.family, list_u8, 0)? || counts[cons] != 2 || counts[nil] != 0 {
                         return Err(Diagnostic::unsupported(
-                            "a pure byte-list program needs one direct recursive tail",
+                            "a pure program needs one direct recursive List U8 tail",
                         ));
                     }
+                    Some((cons, 1))
+                } else {
+                    None
+                };
+                let mut arms = Vec::new();
+                for (index, (&arm, &count)) in elim.arms.iter().zip(&counts).enumerate() {
+                    let mut body = k.force_arm(arm, 0)?;
+                    let mut binders = Vec::new();
+                    for _ in 0..count + usize::from(recursive.is_some_and(|(c, _)| c == index)) {
+                        let Node::Lam { var, body: next } = *k.get(body) else {
+                            return Err(Diagnostic::unsupported(
+                                "a pure program has an incomplete match arm",
+                            ));
+                        };
+                        binders.push(var);
+                        body = next;
+                    }
+                    if recursive.is_some_and(|(c, _)| c == index) {
+                        let children = k.children(list_u8, cons, &binders[..count], 0)?;
+                        if !matches!(children.as_slice(), [(_, Children::Leaf(item))] if item.value == binders[1])
+                        {
+                            return Err(Diagnostic::unsupported(
+                                "a pure byte-list program needs one direct recursive tail",
+                            ));
+                        }
+                    }
+                    let answer = recursive
+                        .filter(|(c, _)| *c == index)
+                        .map(|_| binders.pop().expect("recursive arm has an answer"));
+                    arms.push(CaseArm {
+                        body,
+                        fields: binders,
+                        answer,
+                    });
                 }
+                let nullary = counts
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &n)| (n == 0).then_some(i))
+                    .collect();
                 Ok(Expr::Case {
                     subject,
-                    nil: nil_arm,
-                    cons: cons_arm,
-                    byte: binders[0],
-                    tail: binders[1],
-                    answer: if elim.recursive {
-                        Some(binders[2])
-                    } else {
-                        None
-                    },
+                    arms,
+                    nullary,
+                    recursive,
                 })
             }
-            // shortcut: this first runtime handles structural List U8 terms; add checked term cases when an export needs them.
+            // shortcut: this runtime stores word-sized fields only; extend its checked term cases when an export needs more.
             _ => Err(Diagnostic::unsupported(
                 "a pure byte-list program contains an unsupported runtime term",
             )),
@@ -329,7 +406,7 @@ mod tests {
         assert!(program.terms.values().any(|expr| matches!(
             expr,
             Expr::Case {
-                answer: Some(_),
+                recursive: Some(_),
                 ..
             }
         )));
@@ -337,7 +414,7 @@ mod tests {
             program
                 .terms
                 .values()
-                .any(|expr| matches!(expr, Expr::Cons(..)))
+                .any(|expr| matches!(expr, Expr::Construct { fields, .. } if fields.len() == 2))
         );
         assert!(
             program

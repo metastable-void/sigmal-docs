@@ -36,11 +36,13 @@ decode_more:
   %input_ptr = getelementptr i8, ptr %input, i64 %di_next
   %byte = load i8, ptr %input_ptr, align 1
   %wide_byte = zext i8 %byte to i64
-  %node = call i64 @sigmal.program.cons(ptr %scratch, i64 %wide_byte, i64 %dt)
+  %node = call i64 @sigmal.program.cons(ptr %scratch, i64 %wide_byte, i64 %dt, i64 PROGRAM_CONS_TAG)
   %decoded = icmp ne i64 %node, 0
   br i1 %decoded, label %decode, label %exhausted
 decode_done:
-",
+"
+        .replace("PROGRAM_CONS_TAG", &program.list_cons.to_string())
+        .as_str(),
     );
     writeln!(
         ir,
@@ -114,21 +116,42 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
             }
             ir.push_str("  br label %resume\n");
         }
-        Expr::Nil => ir.push_str("  store i64 0, ptr %value_slot, align 1\n  br label %resume\n"),
+        Expr::Construct {
+            ref fields,
+            nullary,
+            ..
+        } => {
+            if let Some(rank) = nullary {
+                writeln!(
+                    ir,
+                    "  store i64 -{rank}, ptr %value_slot, align 1\n  br label %resume"
+                )
+                .unwrap();
+            } else {
+                emit_push(
+                    ir,
+                    id,
+                    5,
+                    id * 64,
+                    "0",
+                    fields[0],
+                    fields.len().saturating_add(2).max(4),
+                );
+            }
+        }
         Expr::Lam(var, body) => {
             writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %v{id} = call i64 @sigmal.program.closure(ptr %scratch, i64 {var}, i64 {body}, i64 %env{id})\n  %ok{id} = icmp ne i64 %v{id}, 0\n  br i1 %ok{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %v{id}, ptr %value_slot, align 1\n  br label %resume").unwrap();
         }
-        Expr::App(function, arg) => emit_push(ir, id, 1, arg, "0", function),
-        Expr::Cons(head, tail) => emit_push(ir, id, 5, tail, "0", head),
+        Expr::App(function, arg) => emit_push(ir, id, 1, arg, "0", function, 4),
         Expr::Case { subject, .. } | Expr::BoolCase { subject, .. } => {
-            emit_push(ir, id, 3, id, "0", subject)
+            emit_push(ir, id, 3, id, "0", subject, 4)
         }
     }
     Ok(())
 }
 
-fn emit_push(ir: &mut String, id: Id, tag: u8, a: Id, b: &str, next: Id) {
-    writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %pushed{id} = call i1 @sigmal.program.push(ptr %scratch, i64 {tag}, i64 {a}, i64 {b}, i64 %env{id})\n  br i1 %pushed{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 {next}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
+fn emit_push(ir: &mut String, id: Id, tag: u8, a: Id, b: &str, next: Id, words: usize) {
+    writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %pushed{id} = call i1 @sigmal.program.push(ptr %scratch, i64 {tag}, i64 {a}, i64 {b}, i64 %env{id}, i64 {words})\n  br i1 %pushed{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 {next}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
 }
 
 fn emit_resume(ir: &mut String, program: &Program) {
@@ -150,8 +173,7 @@ resume_frame:
     i64 2, label %after_argument
     i64 3, label %after_subject
     i64 4, label %after_child
-    i64 5, label %after_head
-    i64 6, label %after_tail
+    i64 5, label %after_construct
   ]
 after_function:
   %function_value = load i64, ptr %value_slot, align 1
@@ -205,37 +227,59 @@ after_child:
         if matches!(
             expr,
             Expr::Case {
-                answer: Some(_),
+                recursive: Some(_),
                 ..
             }
         ) {
             writeln!(ir, "    i64 {id}, label %child_case{id}").unwrap();
         }
     }
-    ir.push_str(
-        r"  ]
-after_head:
-  %head_value = load i64, ptr %value_slot, align 1
-  %head_tail = load i64, ptr %frame_a_ptr, align 1
-  %head_env = load i64, ptr %frame_env_ptr, align 1
-  store i64 6, ptr %frame_tag_ptr, align 1
-  store i64 %head_value, ptr %frame_b_ptr, align 1
-  store i64 %head_tail, ptr %pc_slot, align 1
-  store i64 %head_env, ptr %env_slot, align 1
-  br label %dispatch
-after_tail:
-  %tail_value = load i64, ptr %value_slot, align 1
-  %saved_head = load i64, ptr %frame_b_ptr, align 1
-  %tail_pop = add i64 %sp, 4
-  store i64 %tail_pop, ptr %sp_slot, align 1
-  %new_cons = call i64 @sigmal.program.cons(ptr %scratch, i64 %saved_head, i64 %tail_value)
-  %cons_ok = icmp ne i64 %new_cons, 0
-  br i1 %cons_ok, label %cons_ready, label %exhausted
-cons_ready:
-  store i64 %new_cons, ptr %value_slot, align 1
-  br label %resume
-",
-    );
+    ir.push_str("  ]\nafter_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
+    for (&id, expr) in &program.terms {
+        if let Expr::Construct { fields, .. } = expr {
+            for index in 0..fields.len() {
+                writeln!(
+                    ir,
+                    "    i64 {}, label %construct{id}_field{index}",
+                    id * 64 + index
+                )
+                .unwrap();
+            }
+        }
+    }
+    ir.push_str("  ]\n");
+    for (&id, expr) in &program.terms {
+        let Expr::Construct { tag, fields, .. } = expr else {
+            continue;
+        };
+        for (index, _) in fields.iter().enumerate() {
+            writeln!(ir, "construct{id}_field{index}:").unwrap();
+            if index + 1 < fields.len() {
+                let slot = if index == 0 { 2 } else { index + 3 };
+                writeln!(ir, "  %construct{id}_slot{index} = add i64 %sp, {slot}\n  %construct{id}_ptr{index} = getelementptr i64, ptr %scratch, i64 %construct{id}_slot{index}\n  store i64 %construct_value, ptr %construct{id}_ptr{index}, align 1\n  store i64 {}, ptr %frame_a_ptr, align 1\n  %construct{id}_env{index} = load i64, ptr %frame_env_ptr, align 1\n  store i64 %construct{id}_env{index}, ptr %env_slot, align 1\n  store i64 {}, ptr %pc_slot, align 1\n  br label %dispatch", id * 64 + index + 1, fields[index + 1]).unwrap();
+                continue;
+            }
+            for saved in 0..index {
+                let slot = if saved == 0 { 2 } else { saved + 3 };
+                writeln!(ir, "  %construct{id}_saved_slot{saved} = add i64 %sp, {slot}\n  %construct{id}_saved_ptr{saved} = getelementptr i64, ptr %scratch, i64 %construct{id}_saved_slot{saved}\n  %construct{id}_saved{saved} = load i64, ptr %construct{id}_saved_ptr{saved}, align 1").unwrap();
+            }
+            let words = fields.len().saturating_add(2).max(4);
+            writeln!(ir, "  %construct{id}_pop = add i64 %sp, {words}\n  store i64 %construct{id}_pop, ptr %sp_slot, align 1\n  %construct{id}_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 {})\n  %construct{id}_ok = icmp ne i64 %construct{id}_ref, 0\n  br i1 %construct{id}_ok, label %construct{id}_ready, label %exhausted\nconstruct{id}_ready:\n  %construct{id}_base = sub i64 %construct{id}_ref, 1\n  %construct{id}_tag_ptr = getelementptr i64, ptr %scratch, i64 %construct{id}_base\n  store i64 {tag}, ptr %construct{id}_tag_ptr, align 1", fields.len() + 1).unwrap();
+            for field in 0..fields.len() {
+                let value = if field == index {
+                    "%construct_value".to_string()
+                } else {
+                    format!("%construct{id}_saved{field}")
+                };
+                writeln!(ir, "  %construct{id}_offset{field} = add i64 %construct{id}_base, {}\n  %construct{id}_field_ptr{field} = getelementptr i64, ptr %scratch, i64 %construct{id}_offset{field}\n  store i64 {value}, ptr %construct{id}_field_ptr{field}, align 1", field + 1).unwrap();
+            }
+            writeln!(
+                ir,
+                "  store i64 %construct{id}_ref, ptr %value_slot, align 1\n  br label %resume"
+            )
+            .unwrap();
+        }
+    }
 }
 
 fn emit_cases(ir: &mut String, program: &Program) {
@@ -251,59 +295,78 @@ fn emit_cases(ir: &mut String, program: &Program) {
             writeln!(ir, "case{id}:\n  %case{id}_no = icmp eq i64 %case_value, {}\n  br i1 %case{id}_no, label %case{id}_false, label %case{id}_true\ncase{id}_false:\n  store i64 {no}, ptr %pc_slot, align 1\n  br label %dispatch\ncase{id}_true:\n  store i64 {yes}, ptr %pc_slot, align 1\n  br label %dispatch", bool_index(false)).unwrap();
             continue;
         }
-        let Expr::Case { nil, answer, .. } = *expr else {
+        let Expr::Case {
+            ref arms,
+            ref nullary,
+            recursive,
+            ..
+        } = *expr
+        else {
             continue;
         };
-        writeln!(ir, "case{id}:\n  %case{id}_nil = icmp eq i64 %case_value, 0\n  br i1 %case{id}_nil, label %case{id}_empty, label %case{id}_filled\ncase{id}_empty:\n  store i64 {nil}, ptr %pc_slot, align 1\n  br label %dispatch\ncase{id}_filled:").unwrap();
-        if answer.is_some() {
-            writeln!(ir, "  %case{id}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env)\n  br i1 %case{id}_pushed, label %case{id}_child, label %exhausted\ncase{id}_child:\n  %case{id}_base = sub i64 %case_value, 1\n  %case{id}_tail_index = add i64 %case{id}_base, 2\n  %case{id}_tail_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_tail_index\n  %case{id}_tail = load i64, ptr %case{id}_tail_ptr, align 1\n  store i64 %case{id}_tail, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  br label %case_dispatch\nchild_case{id}:").unwrap();
-            emit_cons_arm(
+        writeln!(ir, "case{id}:\n  %case{id}_is_cell = icmp sgt i64 %case_value, 0\n  br i1 %case{id}_is_cell, label %case{id}_cell, label %case{id}_immediate\ncase{id}_cell:\n  %case{id}_base = sub i64 %case_value, 1\n  %case{id}_tag_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_base\n  %case{id}_tag = load i64, ptr %case{id}_tag_ptr, align 1\n  switch i64 %case{id}_tag, label %invalid [").unwrap();
+        for (index, arm) in arms.iter().enumerate() {
+            if !arm.fields.is_empty() {
+                writeln!(ir, "    i64 {index}, label %case{id}_arm{index}").unwrap();
+            }
+        }
+        writeln!(ir, "  ]\ncase{id}_immediate:\n  %case{id}_rank = sub i64 0, %case_value\n  switch i64 %case{id}_rank, label %invalid [").unwrap();
+        for (rank, index) in nullary.iter().enumerate() {
+            writeln!(ir, "    i64 {rank}, label %case{id}_arm{index}").unwrap();
+        }
+        ir.push_str("  ]\n");
+        for (index, arm) in arms.iter().enumerate() {
+            writeln!(ir, "case{id}_arm{index}:").unwrap();
+            if recursive.is_some_and(|(constructor, _)| constructor == index) {
+                let (_, child) = recursive.expect("recursive arm has a child");
+                writeln!(ir, "  %case{id}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env, i64 4)\n  br i1 %case{id}_pushed, label %case{id}_child, label %exhausted\ncase{id}_child:\n  %case{id}_child_base = sub i64 %case_value, 1\n  %case{id}_child_index = add i64 %case{id}_child_base, {}\n  %case{id}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_child_index\n  %case{id}_child_value = load i64, ptr %case{id}_child_ptr, align 1\n  store i64 %case{id}_child_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  br label %case_dispatch", child + 1).unwrap();
+            } else {
+                emit_case_arm(
+                    ir,
+                    &format!("case{id}_arm{index}"),
+                    arm,
+                    "%case_value",
+                    "%case_env",
+                    None,
+                );
+            }
+        }
+        if let Some((constructor, _)) = recursive {
+            writeln!(ir, "child_case{id}:").unwrap();
+            emit_case_arm(
                 ir,
-                &format!("child{id}"),
-                expr,
+                &format!("child_case{id}"),
+                &arms[constructor],
                 "%child_cons",
                 "%child_env",
                 Some("%child_answer"),
-            );
-        } else {
-            emit_cons_arm(
-                ir,
-                &format!("plain{id}"),
-                expr,
-                "%case_value",
-                "%case_env",
-                None,
             );
         }
     }
 }
 
-fn emit_cons_arm(
+fn emit_case_arm(
     ir: &mut String,
     prefix: &str,
-    expr: &Expr,
-    cons_ref: &str,
+    arm: &CaseArm,
+    value_ref: &str,
     parent_env: &str,
     answer_value: Option<&str>,
 ) {
-    let Expr::Case {
-        cons: body,
-        byte,
-        tail,
-        answer,
-        ..
-    } = *expr
-    else {
-        unreachable!()
-    };
-    writeln!(ir, "  %{prefix}_base = sub i64 {cons_ref}, 1\n  %{prefix}_byte_index = add i64 %{prefix}_base, 1\n  %{prefix}_tail_index = add i64 %{prefix}_base, 2\n  %{prefix}_byte_ptr = getelementptr i64, ptr %scratch, i64 %{prefix}_byte_index\n  %{prefix}_tail_ptr = getelementptr i64, ptr %scratch, i64 %{prefix}_tail_index\n  %{prefix}_byte = load i64, ptr %{prefix}_byte_ptr, align 1\n  %{prefix}_tail = load i64, ptr %{prefix}_tail_ptr, align 1\n  %{prefix}_env_byte = call i64 @sigmal.program.bind(ptr %scratch, i64 {byte}, i64 %{prefix}_byte, i64 {parent_env})\n  %{prefix}_ok_byte = icmp ne i64 %{prefix}_env_byte, 0\n  br i1 %{prefix}_ok_byte, label %{prefix}_bind_tail, label %exhausted\n{prefix}_bind_tail:\n  %{prefix}_env_tail = call i64 @sigmal.program.bind(ptr %scratch, i64 {tail}, i64 %{prefix}_tail, i64 %{prefix}_env_byte)\n  %{prefix}_ok_tail = icmp ne i64 %{prefix}_env_tail, 0\n  br i1 %{prefix}_ok_tail, label %{prefix}_tail_ready, label %exhausted\n{prefix}_tail_ready:").unwrap();
-    let final_env = if let (Some(answer), Some(value)) = (answer, answer_value) {
-        writeln!(ir, "  %{prefix}_env_answer = call i64 @sigmal.program.bind(ptr %scratch, i64 {answer}, i64 {value}, i64 %{prefix}_env_tail)\n  %{prefix}_ok_answer = icmp ne i64 %{prefix}_env_answer, 0\n  br i1 %{prefix}_ok_answer, label %{prefix}_answer_ready, label %exhausted\n{prefix}_answer_ready:").unwrap();
-        format!("%{prefix}_env_answer")
-    } else {
-        format!("%{prefix}_env_tail")
-    };
-    writeln!(ir, "  store i64 {body}, ptr %pc_slot, align 1\n  store i64 {final_env}, ptr %env_slot, align 1\n  br label %dispatch").unwrap();
+    let mut env = parent_env.to_string();
+    if !arm.fields.is_empty() {
+        writeln!(ir, "  %{prefix}_base = sub i64 {value_ref}, 1").unwrap();
+    }
+    for (index, &binder) in arm.fields.iter().enumerate() {
+        writeln!(ir, "  %{prefix}_offset{index} = add i64 %{prefix}_base, {}\n  %{prefix}_field_ptr{index} = getelementptr i64, ptr %scratch, i64 %{prefix}_offset{index}\n  %{prefix}_field{index} = load i64, ptr %{prefix}_field_ptr{index}, align 1\n  %{prefix}_env{index} = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 %{prefix}_field{index}, i64 {env})\n  %{prefix}_ok{index} = icmp ne i64 %{prefix}_env{index}, 0\n  br i1 %{prefix}_ok{index}, label %{prefix}_ready{index}, label %exhausted\n{prefix}_ready{index}:", index + 1).unwrap();
+        env = format!("%{prefix}_env{index}");
+    }
+    if let Some(binder) = arm.answer {
+        let answer = answer_value.expect("recursive answer is available");
+        writeln!(ir, "  %{prefix}_answer_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 {answer}, i64 {env})\n  %{prefix}_answer_ok = icmp ne i64 %{prefix}_answer_env, 0\n  br i1 %{prefix}_answer_ok, label %{prefix}_answer_ready, label %exhausted\n{prefix}_answer_ready:").unwrap();
+        env = format!("%{prefix}_answer_env");
+    }
+    writeln!(ir, "  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch", arm.body).unwrap();
 }
 
 fn emit_output(ir: &mut String, size: &str) {
@@ -386,7 +449,7 @@ ready:
 full:
   ret i64 0
 }
-define internal i1 @sigmal.program.push(ptr %scratch, i64 %tag, i64 %a, i64 %b, i64 %env) #0 {
+define internal i1 @sigmal.program.push(ptr %scratch, i64 %tag, i64 %a, i64 %b, i64 %env, i64 %words) #0 {
 entry:
   %heap_ptr = getelementptr i64, ptr %scratch, i64 0
   %sp_ptr = getelementptr i64, ptr %scratch, i64 1
@@ -394,11 +457,11 @@ entry:
   %sp = load i64, ptr %sp_ptr, align 1
   %ordered = icmp uge i64 %sp, %heap
   %free = sub i64 %sp, %heap
-  %room = icmp uge i64 %free, 4
+  %room = icmp uge i64 %free, %words
   %ok = and i1 %ordered, %room
   br i1 %ok, label %ready, label %full
 ready:
-  %base = sub i64 %sp, 4
+  %base = sub i64 %sp, %words
   store i64 %base, ptr %sp_ptr, align 1
   %a_index = add i64 %base, 1
   %b_index = add i64 %base, 2
@@ -434,7 +497,7 @@ ready:
 full:
   ret i64 0
 }
-define internal i64 @sigmal.program.cons(ptr %scratch, i64 %byte, i64 %tail) #0 {
+define internal i64 @sigmal.program.cons(ptr %scratch, i64 %byte, i64 %tail, i64 %tag) #0 {
 entry:
   %reference = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
   %ok = icmp ne i64 %reference, 0
@@ -446,7 +509,7 @@ ready:
   %tag_ptr = getelementptr i64, ptr %scratch, i64 %base
   %byte_ptr = getelementptr i64, ptr %scratch, i64 %byte_index
   %tail_ptr = getelementptr i64, ptr %scratch, i64 %tail_index
-  store i64 1, ptr %tag_ptr, align 1
+  store i64 %tag, ptr %tag_ptr, align 1
   store i64 %byte, ptr %byte_ptr, align 1
   store i64 %tail, ptr %tail_ptr, align 1
   ret i64 %reference

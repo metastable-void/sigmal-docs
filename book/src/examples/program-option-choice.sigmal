@@ -1,0 +1,15 @@
+&{ List; Option; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+choose = \ (byte : U8) -> Option U8 = ^ eqWord (widen byte) 0 {
+    True => Option.None U8;
+    False => Option.Some U8 byte;
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ choose byte {
+        None => tail;
+        Some value => List.Cons U8 value tail;
+    };
+}
