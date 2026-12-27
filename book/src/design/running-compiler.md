@@ -5124,6 +5124,8 @@ The first exporter recognizes one recursive match on the whole input. The `Nil` 
 
 The same export can carry one `U32` state. Its seed is computed from caller words before reading the input. Each `Cons` arm supplies the next state to its recursive hypothesis; emitted bytes and branch conditions may use the current byte, state, and caller words. The `Nil` arm may use the final state and caller words. The [newline example](../examples/list-byte-tidy.sigmal) suppresses repeated and leading newlines and appends a final newline when needed. The native and Wasm caller checks `a\n\n\nb` becoming `a\nb\n`, a short output, and empty input. A [second example](../examples/list-byte-state-fold.sigmal) computes the next state and last byte with a checked Nat fold, testing control flow opened inside those scalar expressions. Both count and write passes compute the state, so expensive state steps run twice.
 
+The checker also accepts a [reverse function with a `List U8` accumulator](../examples/program-reverse.sigmal). The current `list` exporter rejects that program because its one state slot holds only `U32`. Compiling it requires runtime storage for constructed list values; adding another fixed list pattern would leave the same gap for other checked programs.
+
 ```sh
 target/release/sigmalc x86_64-object escape list < book/src/examples/list-byte-escape.sigmal > escape.o
 target/release/sigmalc wasm32-object escape list < book/src/examples/list-byte-escape.sigmal > escape-wasm.o

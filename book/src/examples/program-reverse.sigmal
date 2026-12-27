@@ -1,0 +1,9 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+reverse = \ (xs : List U8) (acc : List U8) -> List U8 = ^ xs {
+    Nil => acc;
+    Cons byte tail => reverse tail (List.Cons U8 byte acc);
+};
+
+\ (xs : List U8) -> List U8 = reverse xs (List.Nil U8)
