@@ -67,6 +67,32 @@ fn nonrecursive_list_match_and_unsupported_program() {
 }
 
 #[test]
+fn indexed_vec_match_lowers_to_a_pure_program() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-vec-first.sigmal"
+        ))
+        .unwrap();
+    unit.program_ir("vecFirst", Target::X86_64).unwrap();
+    let roundtrip = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-vec-roundtrip.sigmal"
+        ))
+        .unwrap();
+    roundtrip
+        .program_ir("vecRoundTrip", Target::Wasm32)
+        .unwrap();
+    let invalid = include_str!("../../book/src/examples/program-vec-first.sigmal").replace(
+        "v = list.toVec U8 xs;",
+        "v : Vec U8 (list.length U8 xs) = Vec.Nil U8;",
+    );
+    assert_eq!(
+        Compiler::new().check(invalid.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
 fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
     let unit = Compiler::new()
         .check(include_bytes!(

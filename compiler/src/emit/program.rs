@@ -167,23 +167,21 @@ impl Program {
         })
     }
 
-    fn family_fields(k: &Kernel, head: Id) -> Result<Vec<usize>> {
+    fn family_fields(k: &Kernel, head: Id) -> Result<(usize, Vec<usize>)> {
         let def = k.family(head)?;
         let mut result = def.head_type;
-        for _ in 0..def.parameters {
-            let Node::Pi { result: next, .. } = *k.get(result) else {
-                return Err(Diagnostic::unsupported(
-                    "a pure program needs an unindexed family",
-                ));
-            };
+        let mut arity = 0;
+        while let Node::Pi { result: next, .. } = *k.get(result) {
+            arity += 1;
             result = next;
         }
-        if !matches!(k.get(result), Node::Sort(_)) {
+        if arity < def.parameters || !matches!(k.get(result), Node::Sort(_)) {
             return Err(Diagnostic::unsupported(
-                "a pure program needs an unindexed family",
+                "a pure program needs a formed family",
             ));
         }
-        def.constructors
+        let counts = def
+            .constructors
             .iter()
             .map(|(_, signature)| {
                 let mut term = *signature;
@@ -202,7 +200,8 @@ impl Program {
                 }
                 Ok(fields)
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        Ok((arity, counts))
     }
 
     fn scalar(k: &mut Kernel, id: Id, ty: Id) -> Result<Expr> {
@@ -263,7 +262,7 @@ impl Program {
                 }
                 let (uniform, counts) = {
                     let def = k.family(owner)?;
-                    (def.parameters, Self::family_fields(k, owner)?)
+                    (def.parameters, Self::family_fields(k, owner)?.1)
                 };
                 let fields = *counts.get(index).ok_or_else(|| {
                     Diagnostic::unsupported("a pure program has an unknown constructor")
@@ -384,11 +383,8 @@ impl Program {
                         "a pure program has an unsupported match",
                     ));
                 }
-                let (uniform, counts) = {
-                    let def = k.family(head)?;
-                    (def.parameters, Self::family_fields(k, head)?)
-                };
-                if params.len() != uniform || counts.len() != elim.arms.len() {
+                let (arity, counts) = Self::family_fields(k, head)?;
+                if params.len() != arity || counts.len() != elim.arms.len() {
                     return Err(Diagnostic::unsupported(
                         "a pure program has an incomplete match",
                     ));
@@ -686,7 +682,7 @@ mod tests {
                 continue;
             };
             let uniform = program.kernel.family(owner)?.parameters;
-            let fields = Program::family_fields(&program.kernel, owner)?[index];
+            let fields = Program::family_fields(&program.kernel, owner)?.1[index];
             if args.len() > uniform && args.len() < uniform + fields {
                 assert!(matches!(expr, Expr::App(..)));
                 partial = true;

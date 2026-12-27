@@ -1,0 +1,7 @@
+&{ List; list; } = .std.core;
+&{ U8; } = .machine;
+
+\ (xs : List U8) -> List U8 = {
+    v = list.toVec U8 xs;
+    list.fromVec U8 (list.length U8 xs) v
+}

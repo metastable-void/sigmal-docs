@@ -1,0 +1,10 @@
+&{ List; Vec; list; } = .std.core;
+&{ U8; } = .machine;
+
+\ (xs : List U8) -> List U8 = {
+    v = list.toVec U8 xs;
+    ^ v {
+        Nil => List.Nil U8;
+        Cons n x tail => List.Cons U8 x (List.Nil U8);
+    }
+}

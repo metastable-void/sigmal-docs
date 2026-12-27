@@ -69,6 +69,12 @@ extern int olderShare(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int natLength(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len, uint64_t *scratch,
                      size_t scratch_words);
+extern int vecFirst(const uint8_t *input, size_t input_len, uint8_t *output,
+                    size_t output_cap, size_t *output_len, uint64_t *scratch,
+                    size_t scratch_words);
+extern int vecRoundTrip(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -415,5 +421,26 @@ int main(void) {
             (n != 0 && output[0] != (n == 1 ? 1 : 2)))
             return 65;
     }
+    length = 99;
+    if (vecFirst(input, 4, output, 8, &length, share_scratch, 4096) != 0 ||
+        length != 1 || output[0] != 1)
+        return 66;
+    length = 99;
+    if (vecFirst(input, 0, output, 8, &length, share_scratch, 4096) != 0 ||
+        length != 0)
+        return 67;
+    output[0] = 0xa5;
+    length = 99;
+    if (vecFirst(input, 4, output, 0, &length, share_scratch, 4096) != 3 ||
+        length != 1 || output[0] != 0xa5)
+        return 68;
+    length = 99;
+    if (vecRoundTrip(input, 4, output, 8, &length, share_scratch, 4096) != 0 ||
+        length != 4 || memcmp(input, output, 4) != 0)
+        return 69;
+    length = 99;
+    if (vecRoundTrip(input, 0, output, 8, &length, share_scratch, 4096) != 0 ||
+        length != 0)
+        return 70;
     return 0;
 }

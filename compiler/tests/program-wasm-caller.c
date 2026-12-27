@@ -56,6 +56,12 @@ extern int olderShare(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int natLength(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len, uint64_t *scratch,
                      size_t scratch_words);
+extern int vecFirst(const uint8_t *input, size_t input_len, uint8_t *output,
+                    size_t output_cap, size_t *output_len, uint64_t *scratch,
+                    size_t scratch_words);
+extern int vecRoundTrip(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -308,5 +314,20 @@ int check_programs(void) {
             (n != 0 && output[0] != (n == 1 ? 1 : 2)))
             return 46;
     }
+    length = 99;
+    if (vecFirst(choices, sizeof choices, output, sizeof output, &length,
+                 share_scratch, 4096) != 0 || length != 1 || output[0] != 0)
+        return 47;
+    length = 99;
+    if (vecFirst(choices, 0, output, sizeof output, &length,
+                 share_scratch, 4096) != 0 || length != 0)
+        return 48;
+    length = 99;
+    if (vecRoundTrip(choices, sizeof choices, output, sizeof output,
+                     &length, share_scratch, 4096) != 0 ||
+        length != sizeof choices ||
+        output[0] != choices[0] || output[1] != choices[1] ||
+        output[2] != choices[2] || output[3] != choices[3])
+        return 49;
     return 0;
 }
