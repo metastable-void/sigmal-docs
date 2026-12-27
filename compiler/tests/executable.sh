@@ -143,6 +143,11 @@ timeout 60 "$work/error-process" < "$work/result-limit" \
 test "$status" -eq 3
 test ! -s "$work/program-out"
 test ! -s "$work/program-err"
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    < "$examples/program-decrease.sigmal" > "$work/decrease-process"
+chmod +x "$work/decrease-process"
+printf abcde | timeout 10 "$work/decrease-process" > "$work/program-out"
+printf '\003' | cmp - "$work/program-out"
 size=$(wc -c < "$work/program-process")
 test "$size" -lt 1048576
 "$cli" x86_64-exe run program --max-link-bytes "$size" --startup linux \

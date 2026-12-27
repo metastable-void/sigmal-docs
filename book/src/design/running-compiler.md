@@ -2211,6 +2211,8 @@ The [accessibility example](../examples/accessibility-clause.sigmal) defines `se
 
 The [pair counter](../examples/decrease-two.sigmal) uses the callback. It counts groups of up to two items and adds the count to a caller’s word.
 
+The [runtime counter program](../examples/program-decrease.sigmal) uses the same checked decrease clause on the length of a caller's byte list. It returns one byte containing the number of groups of up to two bytes. Native and Wasm callers check input lengths from zero through nine; the static Linux adapter checks five bytes. Changing the recursive call from the proved predecessor to the current index fails source checking.
+
 ```sh
 target/release/sigmalc check < book/src/examples/accessibility-clause.sigmal
 target/release/sigmalc check < book/src/examples/decrease-equivalence.sigmal

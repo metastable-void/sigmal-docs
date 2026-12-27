@@ -453,6 +453,24 @@ fn a_function_valued_recursive_child_reuses_the_case() {
 }
 
 #[test]
+fn a_runtime_decrease_clause_keeps_its_checked_proof() {
+    let source = include_str!("../../book/src/examples/program-decrease.sigmal");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        unit.program_ir("decreaseProgram", target).unwrap();
+    }
+    let wrong = source.replace("go (pred k) (Eq.Refl (pred k))", "go k (Eq.Refl (pred k))");
+    assert_ne!(wrong, source);
+    let error = Compiler::new().check(wrong.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(
+        error
+            .message
+            .contains("expression does not have the expected type")
+    );
+}
+
+#[test]
 fn an_unused_record_child_does_not_block_the_other_recursive_answer() {
     let source = br#"&{ List; } = .std.core;
 &{ U8; } = .machine;
