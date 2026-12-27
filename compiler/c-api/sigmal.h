@@ -104,7 +104,8 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    Status 0 writes the result and its length. Status 2 means the required
    length exceeds size_t and leaves output and *output_len unchanged. Status 3
    writes only the required length to *output_len and leaves output unchanged.
-   A source outside the checked forward-producer shape fails the request. */
+   A source whose body neither reduces to its input nor matches the checked
+   forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,

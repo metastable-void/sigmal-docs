@@ -1,0 +1,4 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+\ (xs : List U8) -> List U8 = xs

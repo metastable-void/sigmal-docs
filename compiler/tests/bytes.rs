@@ -65,26 +65,39 @@ const LIST_WORDS: &str = include_str!("../../book/src/examples/list-byte-fold-wo
 const LIST_RECORD: &str = include_str!("../../book/src/examples/list-byte-record-fold.sigmal");
 const LIST_RIGHT: &str = include_str!("../../book/src/examples/list-byte-right-fold.sigmal");
 const LIST_ESCAPE: &str = include_str!("../../book/src/examples/list-byte-escape.sigmal");
+const LIST_IDENTITY: &str = include_str!("../../book/src/examples/list-byte-identity.sigmal");
 const LIST_TIDY: &str = include_str!("../../book/src/examples/list-byte-tidy.sigmal");
 const LIST_STATE_FOLD: &str = include_str!("../../book/src/examples/list-byte-state-fold.sigmal");
 
 #[test]
 fn a_pure_byte_list_producer_has_a_buffered_export() {
     let unit = Compiler::new().check(LIST_ESCAPE.as_bytes()).unwrap();
+    let identity = Compiler::new().check(LIST_IDENTITY.as_bytes()).unwrap();
+    let alias = Compiler::new()
+        .check(
+            br"&{ List; } = .std.core; &{ U8; } = .machine;
+            copy = \ (xs : List U8) -> List U8 = xs;
+            copy",
+        )
+        .unwrap();
     for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
         let ir = unit.list_ir("escape", target).unwrap();
         assert!(ir.contains("%short = icmp ugt"));
         assert!(ir.contains("store i8"));
         assert!(ir.contains("ret i32 3"));
+        let ir = identity.list_ir("copyBytes", target).unwrap();
+        assert!(ir.contains("%short = icmp ugt"));
+        assert!(ir.contains("store i8"));
+        assert_eq!(ir, alias.list_ir("copyBytes", target).unwrap());
     }
     for source in [
-        r"&{ List; } = .std.core; &{ U8; } = .machine;
-           \ (xs : List U8) -> List U8 = xs",
         r"&{ List; } = .std.core; &{ U8; } = .machine;
            \ (xs : List U8) -> List U8 = ^ xs {
                Nil => List.Nil U8;
                Cons byte tail => tail;
            }",
+        r"&{ List; } = .std.core; &{ U8; } = .machine;
+           \ (xs : List U8) -> List U8 = List.Cons U8 0 xs",
     ] {
         let checked = Compiler::new().check(source.as_bytes()).unwrap();
         assert_eq!(

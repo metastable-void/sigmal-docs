@@ -315,12 +315,17 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
     }
     let input = k.put(Node::Var)?;
     let value = k.apply(unit.result.value, input, 0)?;
+    if value == input {
+        let byte = k.put(Node::Var)?;
+        let step = Plan::Emit(alloc::vec![byte], Box::new(Plan::Done(None)));
+        return emit_list(k, name, target, step, Plan::Done(None), byte, None);
+    }
     let (match_value, seed) = match *k.get(value) {
         Node::Cases { .. } => (value, None),
         Node::App(fold, seed) if matches!(k.get(fold), Node::Cases { .. }) => (fold, Some(seed)),
         _ => {
             return Err(Diagnostic::unsupported(
-                "byte-list export needs a recursive match",
+                "byte-list export needs identity or a recursive match",
             ));
         }
     };
@@ -403,6 +408,18 @@ pub(crate) fn list_ir(unit: &Checked, name: &str, target: Target) -> Result<Stri
         },
         0,
     )?;
+    emit_list(k, name, target, step, suffix, byte, state)
+}
+
+fn emit_list(
+    mut k: Kernel,
+    name: &str,
+    target: Target,
+    step: Plan,
+    suffix: Plan,
+    byte: Id,
+    state: Option<(Id, Id)>,
+) -> Result<String> {
     let size = count_type(target);
     let mut ir = format!(
         "define i32 @{name}(ptr %input, {size} %input_len, ptr %output, {size} %output_cap, ptr %output_len) #0 {{\n"

@@ -83,6 +83,7 @@ PATH=/nonexistent "$cli" windows-x86_64-object runtimeLeft 'Nat,Nat->Nat' \
     < book/src/examples/runtime-nat-left.sigmal > "$work/nat-left.obj"
 cmp "$work/runtime-nat2-c-api-coff.o" "$work/nat-left.obj"
 for entry in 'escape:list-byte-escape' \
+             'copyBytes:list-byte-identity' \
              'filterSuffix:list-byte-filter-suffix' \
              'tidy:list-byte-tidy' \
              'mix:list-byte-state-fold'; do

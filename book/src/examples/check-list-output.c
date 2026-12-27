@@ -9,6 +9,7 @@
 #endif
 
 extern uint32_t LIST_ABI escape(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
+extern uint32_t LIST_ABI copyBytes(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t LIST_ABI filterSuffix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t LIST_ABI tidy(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
 extern uint32_t LIST_ABI mix(const uint8_t *, size_t, uint8_t *, size_t, size_t *);
@@ -54,6 +55,20 @@ uint32_t check_list_output(void) {
         output[2] != 2 || output[3] != 7) return 15;
     if (mix(0, 0, output, 1, &length) != 0 ||
         length != 1 || output[0] != 1) return 16;
+    output[0] = 99;
+    length = 101;
+    if (copyBytes(input, 3, output, 2, &length) != 3 ||
+        length != 3 || output[0] != 99) return 17;
+    length = 101;
+    if (copyBytes(input, 3, output, 3, &length) != 0 || length != 3 ||
+        output[0] != 0 || output[1] != 17 || output[2] != 0) return 18;
+    if (copyBytes(0, 0, 0, 0, &length) != 0 || length != 0) return 19;
+    length = 101;
+    if (copyBytes(input, 3, 0, 0, &length) != 3 || length != 3) return 20;
+    output[3] = 99;
+    length = 101;
+    if (copyBytes(input, 3, output, 5, &length) != 0 ||
+        length != 3 || output[3] != 99) return 21;
     return 0;
 }
 
