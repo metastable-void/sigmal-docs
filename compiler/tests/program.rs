@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Compiler, ErrorKind, Export, Target};
+use sigmal::{Compiler, ErrorKind, Export, Lookup, Target};
 
 #[test]
 fn checked_reverse_uses_structural_program_lowering() {
@@ -464,6 +464,41 @@ fn a_record_function_child_reuses_the_case() {
         assert!(ir.contains("_function0_closure"));
         assert!(ir.contains("_parent1"));
     }
+}
+
+#[test]
+fn an_imported_free_example_runs_as_a_pure_program() {
+    let unit = Compiler::new()
+        .check_with(
+            include_bytes!("../../book/src/examples/program-free-reverse.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("free") => b"free".as_slice(),
+                    Lookup::Read("free") => include_bytes!("../../book/src/examples/free.sigmal"),
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("freeReverse", target).unwrap();
+        assert!(ir.contains("_function0_closure"));
+    }
+    let invalid = include_str!("../../book/src/examples/program-free-reverse.sigmal")
+        .replace("X = U8;", "X = List U8;");
+    let error = Compiler::new()
+        .check_with(invalid.as_bytes(), None, |query, offer| {
+            offer(match query {
+                Lookup::Text("free") => b"free".as_slice(),
+                Lookup::Read("free") => include_bytes!("../../book/src/examples/free.sigmal"),
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
 }
 
 #[test]

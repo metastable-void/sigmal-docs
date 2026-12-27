@@ -84,6 +84,9 @@ extern int functionChild(const uint8_t *input, size_t input_len,
 extern int recordFunctionChild(const uint8_t *input, size_t input_len,
                                uint8_t *output, size_t output_cap, size_t *output_len,
                                uint64_t *scratch, size_t scratch_words);
+extern int freeReverse(const uint8_t *input, size_t input_len,
+                       uint8_t *output, size_t output_cap, size_t *output_len,
+                       uint64_t *scratch, size_t scratch_words);
 extern int checkedFilter(const uint8_t *input, size_t input_len,
                          uint8_t *output, size_t output_cap, size_t *output_len,
                          uint64_t *scratch, size_t scratch_words);
@@ -531,6 +534,35 @@ int main(void) {
     }
     if (!record_child_exhausted)
         return 144;
+    const uint8_t free_expected[] = {7, 6, 10};
+    length = 99;
+    if (freeReverse(nested, sizeof nested, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != sizeof free_expected ||
+        memcmp(output, free_expected, sizeof free_expected) != 0)
+        return 145;
+    length = 99;
+    if (freeReverse(nested, 0, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 0)
+        return 146;
+    int free_exhausted = 0;
+    for (size_t words = 5; words < 512; ++words) {
+        memset(output, 0xa5, sizeof output);
+        share_scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = freeReverse(nested, sizeof nested, output, 8,
+                                 &length, share_scratch, words);
+        if (share_scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 147;
+        if (status == 2) {
+            free_exhausted = 1;
+            if (length != 99 || output[0] != 0xa5)
+                return 148;
+        } else if (status != 0 || length != sizeof free_expected ||
+                   memcmp(output, free_expected, sizeof free_expected) != 0)
+            return 149;
+    }
+    if (!free_exhausted)
+        return 150;
     const uint8_t result_ok[] = {'a', 'b'};
     memset(output, 0xa5, sizeof output);
     length = 99;

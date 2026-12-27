@@ -1,0 +1,19 @@
+&{ Free; run; } = .free;
+&{ List; } = .std.core;
+&{ U8; wrapAdd8; } = .machine;
+
+Op = \ (X : $ { 0 }) -> $ { 0 } = &{ first : X; second : X; };
+answer = \ (X : $ { 0 }) (choice : Op X) -> X = choice.second;
+
+build = \ (xs : List U8) (acc : List U8) -> Free Op (List U8) = ^ xs {
+    Nil => Free.Pure Op (List U8) acc;
+    Cons byte tail => Free.Step Op (List U8) (&{
+        X = U8;
+        op = &{ first = byte; second = wrapAdd8 byte 1; };
+        k = \ (reply : U8) -> Free Op (List U8) =
+            build tail (List.Cons U8 reply acc);
+    });
+};
+
+\ (xs : List U8) -> List U8 =
+    run Op answer (List U8) (build xs (List.Nil U8))
