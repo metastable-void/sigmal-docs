@@ -159,6 +159,30 @@ impl Kernel {
             && matches!(self.lambda(elim.arms[NAT_SUCCESSOR]), Some((var, body)) if var == body)
     }
 
+    pub(crate) fn split_nat_match(&mut self, value: Id) -> Result<Option<(Id, Id, Id)>> {
+        let Node::Cases { subject, elim } = self.get(value) else {
+            return Ok(None);
+        };
+        if elim.family != NAT || elim.recursive || elim.arms.len() != 2 {
+            return Ok(None);
+        }
+        let subject = *subject;
+        let mut elim = elim.clone();
+        let zero = self.force_arm(elim.arms[NAT_ZERO], 0)?;
+        let successor = self.force_arm(elim.arms[NAT_SUCCESSOR], 0)?;
+        let Some((var, body)) = self.lambda(successor) else {
+            return Ok(None);
+        };
+        elim.arms[NAT_ZERO] = ZERO;
+        elim.arms[NAT_SUCCESSOR] = self.put(Node::Lam { var, body: var })?;
+        let predecessor = self.put(Node::Cases { subject, elim })?;
+        Ok(Some((
+            subject,
+            zero,
+            self.replace(body, var, predecessor, 0)?,
+        )))
+    }
+
     // DECISION(2026-12-26): Extract a checked product only when its addend is independent of both step binders. Why: an addend using the predecessor can make a triangular number instead of a product.
     pub(crate) fn product_parts(&self, value: Id) -> Option<(Id, Id)> {
         let Node::Cases { subject, elim } = self.get(value) else {

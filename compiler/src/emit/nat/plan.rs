@@ -14,6 +14,7 @@ pub(super) enum NatOp {
     },
     Product(usize, usize),
     Subtract(usize, usize),
+    Choice(usize, usize, usize),
 }
 
 pub(super) struct NatPlan {
@@ -31,6 +32,7 @@ enum Shape {
     },
     Product(Id, Id),
     Subtract(Id, Id),
+    Choice(Id, Id, Id),
 }
 
 impl Shape {
@@ -39,6 +41,7 @@ impl Shape {
             Self::Constant(_) => Vec::new(),
             Self::Linear { left, right, .. } => right.map_or_else(|| vec![left], |r| vec![left, r]),
             Self::Product(a, b) | Self::Subtract(a, b) => vec![a, b],
+            Self::Choice(subject, zero, successor) => vec![subject, zero, successor],
         }
     }
 
@@ -62,6 +65,9 @@ impl Shape {
                 NatOp::Product(a.min(b), a.max(b))
             }
             Self::Subtract(a, b) => NatOp::Subtract(slot(a), slot(b)),
+            Self::Choice(subject, zero, successor) => {
+                NatOp::Choice(slot(subject), slot(zero), slot(successor))
+            }
         }
     }
 }
@@ -108,6 +114,13 @@ fn shape(k: &mut Kernel, id: Id) -> Result<Option<Shape>> {
     if let Some(subject) = predecessor_subject {
         let one = k.natural(crate::kernel::Nat::Small(1))?;
         return Ok(Some(Shape::Subtract(uniform_match(k, subject)?, one)));
+    }
+    if let Some((subject, zero, successor)) = k.split_nat_match(id)? {
+        return Ok(Some(Shape::Choice(
+            uniform_match(k, subject)?,
+            uniform_match(k, zero)?,
+            uniform_match(k, successor)?,
+        )));
     }
     Ok(None)
 }
@@ -168,10 +181,17 @@ pub(super) fn build(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<N
             }
         }
     }
-    Ok(Some(NatPlan {
-        ops,
-        result: slots[&root],
-    }))
+    let mut result = slots[&root];
+    if matches!(ops[result], NatOp::Choice(..)) {
+        ops.push(NatOp::Linear {
+            left: result,
+            scale: 1,
+            right: None,
+            offset: 0,
+        });
+        result = ops.len() - 1;
+    }
+    Ok(Some(NatPlan { ops, result }))
 }
 
 impl NatPlan {
@@ -217,7 +237,10 @@ impl NatPlan {
                 .filter(|op| {
                     matches!(
                         op,
-                        NatOp::Linear { .. } | NatOp::Product(..) | NatOp::Subtract(..)
+                        NatOp::Linear { .. }
+                            | NatOp::Product(..)
+                            | NatOp::Subtract(..)
+                            | NatOp::Choice(..)
                     )
                 })
                 .count()
@@ -284,7 +307,19 @@ impl NatPlan {
         }
         ir.push_str("invalid:\n  ret i32 1\nexhausted:\n  ret i32 2\nplan_start:\n");
         let mut top = "0".to_string();
+        // DECISION(2026-12-27): Compute both total Nat arms before selecting. Why: one post-order scratch plan keeps validation and exhaustion behavior uniform.
         for (slot, op) in self.ops.iter().enumerate() {
+            if let NatOp::Choice(subject, zero, successor) = op {
+                let (_, subject_len) = self.operand(*subject, name);
+                let (zero_ptr, zero_len) = self.operand(*zero, name);
+                let (successor_ptr, successor_len) = self.operand(*successor, name);
+                write!(
+                    ir,
+                    "  %slot{slot}_is_zero = icmp eq {size} {subject_len}, 0\n  %slot{slot}_ptr = select i1 %slot{slot}_is_zero, ptr {zero_ptr}, ptr {successor_ptr}\n  %slot{slot}_len = select i1 %slot{slot}_is_zero, {size} {zero_len}, {size} {successor_len}\n"
+                )
+                .unwrap();
+                continue;
+            }
             let (left, right) = match op {
                 NatOp::Linear { left, right, .. } => (*left, *right),
                 NatOp::Product(a, b) | NatOp::Subtract(a, b) => (*a, Some(*b)),

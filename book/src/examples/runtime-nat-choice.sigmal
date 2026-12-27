@@ -1,0 +1,5 @@
+Nat = .std.core.Nat;
+\ (n : Nat) -> Nat = ^ n {
+    Zero => 1;
+    S k => k;
+}

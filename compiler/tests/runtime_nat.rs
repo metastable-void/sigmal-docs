@@ -267,7 +267,7 @@ fn buffered_two_input_nat_export_lowers_wide_closed_constants() {
 }
 
 #[test]
-fn buffered_nat_export_removes_only_uniform_matches() {
+fn buffered_nat_export_lowers_uniform_matches() {
     for (source, arity, expected) in [
         (
             include_str!("../../book/src/examples/runtime-nat-uniform-match.sigmal"),
@@ -321,7 +321,69 @@ fn buffered_nat_export_removes_only_uniform_matches() {
     ] {
         let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}");
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
-        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+        assert!(export.nat_ir(&unit, Target::X86_64).is_ok(), "{body}");
+    }
+}
+
+#[test]
+fn buffered_nat_export_selects_different_checked_arms() {
+    for source in [
+        include_bytes!("../../book/src/examples/runtime-nat-choice.sigmal").as_slice(),
+        include_bytes!("../../book/src/examples/runtime-nat-choose-input.sigmal").as_slice(),
+        include_bytes!("../../book/src/examples/runtime-nat-nested-choice.sigmal").as_slice(),
+        b"Nat = .std.core.Nat; \\ (n : Nat) -> Nat = ^ n { Zero => 5; S k => 6; }",
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        for target in [Target::Wasm32, Target::X86_64, Target::WindowsX86_64] {
+            let export = Export::new("chooseNat", 1);
+            let ir = export.nat_ir(&unit, target).unwrap();
+            assert!(ir.contains("_is_zero = icmp eq"));
+            #[cfg(feature = "llvm")]
+            if target != Target::WindowsX86_64 {
+                assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+            }
+        }
+    }
+    let two = include_bytes!("../../book/src/examples/runtime-nat-two-choice.sigmal");
+    let unit = Compiler::new().check(two).unwrap();
+    for target in [Target::Wasm32, Target::X86_64] {
+        let export = Export::new("chooseTwo", 2);
+        assert!(
+            export
+                .nat_ir(&unit, target)
+                .unwrap()
+                .contains("_is_zero = icmp eq")
+        );
+        #[cfg(feature = "llvm")]
+        assert!(!export.nat_object(&unit, target).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn buffered_nat_choices_reuse_shared_open_arms() {
+    for zero_uses_fold in [false, true] {
+        let mut source = String::from(
+            r"Nat = .std.core.Nat; S = Nat.S;
+        add = \ (a : Nat) (b : Nat) -> Nat = ^ b { Zero => a; S k => S (add a k); };
+        \ (n : Nat) -> Nat = { p0 = S n; ",
+        );
+        for i in 1..=20 {
+            let previous = i - 1;
+            let zero = if zero_uses_fold {
+                format!("add p{previous} n")
+            } else {
+                format!("p{previous}")
+            };
+            source.push_str(&format!(
+                "p{i} = ^ n {{ Zero => {zero}; S k => add p{previous} k; }}; "
+            ));
+        }
+        source.push_str("p20 }");
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        let ir = Export::new("sharedChoices", 1)
+            .nat_ir(&unit, Target::X86_64)
+            .unwrap();
+        assert_eq!(ir.matches("_is_zero = icmp eq").count(), 20);
     }
 }
 
@@ -352,7 +414,7 @@ fn buffered_nat_export_lowers_only_checked_predecessor() {
     ] {
         let source = format!("Nat = .std.core.Nat; \\ (n : Nat) -> Nat = {body}");
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
-        assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{body}");
+        assert!(export.nat_ir(&unit, Target::X86_64).is_ok(), "{body}");
     }
     for body in ["pred (pred n)", "pred (pred (pred n))"] {
         let source = format!("{prefix}\\ (n : Nat) -> Nat = {body}");
@@ -718,7 +780,7 @@ fn buffered_nat_export_lowers_checked_affine_folds() {
         S = Nat.S;
         \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => S (S k); }";
     let unit = Compiler::new().check(predecessor.as_bytes()).unwrap();
-    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
+    assert!(export.nat_ir(&unit, Target::X86_64).is_ok());
 }
 
 #[test]

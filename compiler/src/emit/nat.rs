@@ -264,7 +264,7 @@ pub(super) fn nat_ir_item(
             return plan.ir(name, 1, target);
         }
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, saturating subtraction, or predecessor",
+            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, saturating subtraction, predecessor, or Nat choices",
         ));
     };
     let size = count_type(target);
@@ -472,7 +472,7 @@ fn nat2_ir(k: &mut Kernel, item: Item, name: &str, arity: usize, target: Target)
             return plan.ir(name, arity, target);
         }
         return Err(Diagnostic::unsupported(
-            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, saturating subtraction, or predecessor",
+            "a buffered Nat export needs a checked composition of constants, fixed-stride folds, products, saturating subtraction, predecessor, or Nat choices",
         ));
     };
     // shortcut: this stage needs %complete, %exhausted and canonical scratch[0..%index]; generalize when another producer is added.

@@ -969,7 +969,7 @@ impl<'a> Export<'a> {
         .map_err(backend_error)
     }
 
-    /// Emit a buffered C entry for a checked constant, affine composition, product, subtraction, or predecessor.
+    /// Emit a buffered C entry for a checked constant, affine composition, product, subtraction, predecessor, or Nat choice.
     pub fn nat_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat()?;
         emit::nat_ir(unit, self.name, self.arity, target)

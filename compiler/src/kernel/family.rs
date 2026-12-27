@@ -19,7 +19,7 @@ pub struct FamilyDef {
 
 /// A plain match binds just the fields. A recursive match then binds one
 /// hypothesis per field containing children, in constructor order.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Eliminator {
     pub family: Id,
     pub motive: Id,

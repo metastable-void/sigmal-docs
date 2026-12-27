@@ -1628,20 +1628,40 @@ impl Kernel {
                             break;
                         }
                         self.step(d)?;
-                        if elim.recursive {
+                        // DECISION(2026-12-27): Reuse an unchanged open match after substitution. Why: rebuilding shared arms can exhaust the term limit before a small Nat plan is emitted.
+                        if !elim.recursive
+                            && matches!(self.get(parent), Node::Cases { subject: old_subject, elim: old }
+                                if *old_subject == subject && old == &elim)
+                        {
+                            value = parent;
+                            parent
+                        } else if elim.recursive {
                             pending.push(Pending::Reduce(
                                 parent,
                                 Box::new(Reduction::new(subject, elim)),
                             ));
                             continue;
+                        } else {
+                            // A known nonrecursive subject already selected its arm.
+                            value = self.put(Node::Cases { subject, elim })?;
+                            parent
                         }
-                        // A known nonrecursive subject already selected its arm.
-                        value = self.put(Node::Cases { subject, elim })?;
-                        parent
                     }
                     Pending::Reduce(parent, mut state) => {
                         match state.advance(self, d)? {
-                            Evaluation::Value(v) => value = v,
+                            Evaluation::Value(v) => {
+                                // DECISION(2026-12-27): Keep the identity of an unchanged stuck fold. Why: fresh IDs multiply shared Nat plans during substitution.
+                                value = match (self.get(parent), self.get(v)) {
+                                    (
+                                        Node::Cases {
+                                            subject: old_subject,
+                                            elim: old,
+                                        },
+                                        Node::Cases { subject, elim },
+                                    ) if old_subject == subject && old == elim => parent,
+                                    _ => v,
+                                };
+                            }
                             Evaluation::Body(body, bindings) => {
                                 pending.push(match state.continuation() {
                                     Some(next) => Pending::Answer(parent, next),

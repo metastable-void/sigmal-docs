@@ -63,6 +63,12 @@ extern uint32_t runtimeConstant5(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
 extern uint32_t runtimeUniform(const uint8_t *, size_t, uint8_t *, size_t,
                                size_t *, uint8_t *, size_t);
+extern uint32_t runtimeChoice(const uint8_t *, size_t, uint8_t *, size_t,
+                              size_t *, uint8_t *, size_t);
+extern uint32_t runtimeChooseInput(const uint8_t *, size_t, uint8_t *, size_t,
+                                   size_t *, uint8_t *, size_t);
+extern uint32_t runtimeNestedChoice(const uint8_t *, size_t, uint8_t *, size_t,
+                                    size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant64(const uint8_t *, size_t, uint8_t *, size_t,
                                   size_t *, uint8_t *, size_t);
 extern uint32_t runtimeConstant300(const uint8_t *, size_t, uint8_t *, size_t,
@@ -152,6 +158,39 @@ int check_runtime_nat(void) {
     CHECK(succeeds(runtimeConstant5, NULL, 0, five, 1) == 0);
     uint8_t seven[] = {7};
     CHECK(succeeds(runtimeUniform, NULL, 0, seven, 1) == 0);
+    CHECK(square_succeeds(runtimeChoice, NULL, 0, one, 1) == 0);
+    CHECK(square_succeeds(runtimeChoice, one, 1, NULL, 0) == 0);
+    CHECK(square_succeeds(runtimeChoice, two_fifty_six, 2, ff_pred, 1) == 0);
+    CHECK(square_succeeds(runtimeChooseInput, NULL, 0, one, 1) == 0);
+    CHECK(square_succeeds(runtimeChooseInput, two_fifty_six, 2,
+                          two_fifty_six, 2) == 0);
+    uint8_t shifted[] = {1, 2, 3, 99}, choice_scratch[16], short_output[] = {99, 99};
+    size_t choice_length = 88;
+    CHECK(runtimeChooseInput(shifted, 3, shifted + 1, 3, &choice_length,
+                             choice_scratch, sizeof choice_scratch) == 0);
+    CHECK(choice_length == 3 && shifted[0] == 1 && shifted[1] == 1 &&
+          shifted[2] == 2 && shifted[3] == 3);
+    choice_length = 88;
+    CHECK(runtimeChoice(two_fifty_six, 2, short_output, 0, &choice_length,
+                        choice_scratch, 0) == 2);
+    CHECK(choice_length == 88 && short_output[0] == 99 && short_output[1] == 99);
+    CHECK(runtimeChoice(two_fifty_six, 2, short_output, 0, &choice_length,
+                        choice_scratch, sizeof choice_scratch) == 3);
+    CHECK(choice_length == 1 && short_output[0] == 99 && short_output[1] == 99);
+    choice_length = 88;
+    uint8_t invalid_choice[] = {1, 0};
+    CHECK(runtimeChoice(invalid_choice, 2, short_output, 0, &choice_length,
+                        choice_scratch, 0) == 1);
+    for (uint8_t n = 0; n < 5; ++n) {
+        uint8_t result[2] = {99, 99};
+        size_t result_len = 88;
+        const uint8_t expected[] = {0, 1, 0, 1, 2};
+        CHECK(runtimeNestedChoice(&n, n != 0, result, sizeof result,
+                                  &result_len, choice_scratch,
+                                  sizeof choice_scratch) == 0);
+        CHECK(result_len == (expected[n] != 0) &&
+              (!result_len || result[0] == expected[n]));
+    }
     CHECK(succeeds(runtimePlus1, NULL, 0, one, 1) == 0);
     CHECK(succeeds(runtimePlus256, NULL, 0, two_fifty_six, 2) == 0);
     CHECK(succeeds(runtimeIdentity, two_fifty_six, 2, two_fifty_six, 2) == 0);

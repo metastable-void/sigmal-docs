@@ -44,6 +44,8 @@ extern uint32_t runtimeConstantTwo(const uint8_t *, size_t, const uint8_t *, siz
                                    uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeUniformTwo(const uint8_t *, size_t, const uint8_t *, size_t,
                                   uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeChooseTwo(const uint8_t *, size_t, const uint8_t *, size_t,
+                                 uint8_t *, size_t, size_t *, uint8_t *, size_t);
 
 static size_t encode(uint64_t n, uint8_t *out) {
     size_t length = 0;
@@ -80,6 +82,8 @@ int check_runtime_nat_two(void) {
                         expected, encode((uint64_t)a * b, expected)) == 0);
             CHECK(check(runtimeSub, a_bytes, alen, b_bytes, blen,
                         expected, encode(a > b ? a - b : 0, expected)) == 0);
+            CHECK(check(runtimeChooseTwo, a_bytes, alen, b_bytes, blen,
+                        expected, encode(a ? a - 1 : b, expected)) == 0);
             CHECK(check(runtimeSubPlus1, a_bytes, alen, b_bytes, blen,
                         expected, encode((a > b ? a - b : 0) + 1, expected)) == 0);
             CHECK(check(runtimeMulPlus1, a_bytes, alen, b_bytes, blen,
