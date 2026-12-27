@@ -59,18 +59,23 @@ printf 'ASSERT(ALIGN(_end, 4096) < %s, "guest kernel leaves no heap below the ma
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
     cargo build --locked --offline --release --target "$host" -p sigmal --features "cli,$backend" --bin sigmalc
 cargo build --locked --offline --release --target "$bare" -p sigmal -p sigmal-c-api --features "$backend" --lib
-sh compiler/prepare-bare-c-api.sh "$target_dir/$bare/release/libsigmal_c_api.a"
+raw_archive=$target_dir/$bare/release/libsigmal_c_api.a
+cksum "$raw_archive" > "$work/raw-archive-before"
+sh compiler/prepare-bare-c-api.sh "$raw_archive"
+cksum "$raw_archive" > "$work/raw-archive-after"
+cmp "$work/raw-archive-before" "$work/raw-archive-after"
+c_archive=${raw_archive%.a}-prepared.a
 case $backend in
     llvm-x86|llvm-uefi) c_target=-DSIGMAL_TEST_X86 ;;
     *) c_target=-DSIGMAL_TEST_WASM ;;
 esac
 "$cc" -std=c11 -Wall -Wextra -Werror -O2 -static -no-pie -Icompiler/c-api \
-    "$c_target" compiler/tests/guest/c-archive.c "$target_dir/$bare/release/libsigmal_c_api.a" \
+    "$c_target" compiler/tests/guest/c-archive.c "$c_archive" \
     -ldl -lpthread -o "$work/c-archive"
 "$work/c-archive"
 "$cc" -std=c11 -Wall -Wextra -Werror -O2 -static -no-pie -Icompiler/c-api \
     "$c_target" -DSIGMAL_TEST_HOST_MATH compiler/tests/guest/c-archive.c \
-    "$target_dir/$bare/release/libsigmal_c_api.a" -lm -ldl -lpthread \
+    "$c_archive" -lm -ldl -lpthread \
     -o "$work/c-archive-math"
 "$work/c-archive-math"
 set -- --cfg "feature=\"$backend\""

@@ -8,6 +8,11 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
     exit 2
 fi
 archive=$1
+case $archive in
+    *.a) prepared=${archive%.a}-prepared.a ;;
+    *) echo 'bare C archive path must end in .a' >&2; exit 2 ;;
+esac
+rm -f "$prepared"
 bin=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
 work=$(mktemp -d "$(dirname "$archive")/.sigmal-c-api.XXXXXXXX")
 trap 'rm -rf "$work"' 0
@@ -47,4 +52,4 @@ if [ -s "$work/missing" ]; then
     cat "$work/missing" >&2
     exit 1
 fi
-mv "$work/ready.a" "$archive"
+mv "$work/ready.a" "$prepared"
