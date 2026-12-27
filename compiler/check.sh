@@ -516,6 +516,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-tree-right.sigmal > "$work/tree-right-program-wasm.o"
 "$cli" wasm32-object recordChoice program \
     < book/src/examples/program-record-choice.sigmal > "$work/record-choice-program-wasm.o"
+"$cli" wasm32-object shareScalar program \
+    < book/src/examples/program-share-scalar.sigmal > "$work/share-scalar-program-wasm.o"
 cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
 "$cli" wasm32 --link-objects reverseBytes \
     --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
@@ -541,7 +543,8 @@ wasm-validate "$work/tidy-program.wasm"
     --object "treeProgram=$work/tree-program-wasm.o" \
     --object "leftmostProgram=$work/tree-shared-program-wasm.o" \
     --object "rightmostProgram=$work/tree-right-program-wasm.o" \
-    --object "recordChoice=$work/record-choice-program-wasm.o" > "$work/program-caller.wasm"
+    --object "recordChoice=$work/record-choice-program-wasm.o" \
+    --object "shareScalar=$work/share-scalar-program-wasm.o" > "$work/program-caller.wasm"
 test "$(wasm-interp "$work/program-caller.wasm" -r check_programs)" = \
     'check_programs() => i32:0'
 "$cli" wasm32-object program 1 < book/src/examples/add-two.sigmal > "$work/program-name.o"
@@ -597,6 +600,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-tree-right.sigmal > "$work/tree-right-program.o"
         "$cli" x86_64-object recordChoice program \
             < book/src/examples/program-record-choice.sigmal > "$work/record-choice-program.o"
+        "$cli" x86_64-object shareScalar program \
+            < book/src/examples/program-share-scalar.sigmal > "$work/share-scalar-program.o"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/first-byte-program.o" \
             "$work/copy-program.o" "$work/escape-program.o" \
@@ -605,7 +610,7 @@ case $(uname -s):$(uname -m) in
             "$work/fields-program.o" "$work/scalar-variant-program.o" \
             "$work/float-program.o" "$work/tree-program.o" \
             "$work/tree-shared-program.o" "$work/tree-right-program.o" \
-            "$work/record-choice-program.o" \
+            "$work/record-choice-program.o" "$work/share-scalar-program.o" \
             -o "$work/reverse-program"
         "$work/reverse-program"
         ;;

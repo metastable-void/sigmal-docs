@@ -48,6 +48,9 @@ extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *out
 extern int recordChoice(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
+extern int shareScalar(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -313,5 +316,16 @@ int main(void) {
             return 48;
         }
     }
+    static uint64_t share_scratch[4096];
+    length = 99;
+    if (shareScalar(input, 4, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 1 || output[0] != 190)
+        return 50;
+    uint8_t share_input[20];
+    memset(share_input, 1, sizeof share_input);
+    length = 99;
+    if (shareScalar(share_input, sizeof share_input, output, 8, &length,
+                    share_scratch, 4096) != 0 || length != 1 || output[0] != 254)
+        return 51;
     return 0;
 }

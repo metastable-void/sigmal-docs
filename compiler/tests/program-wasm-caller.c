@@ -35,6 +35,9 @@ extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *out
 extern int recordChoice(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
+extern int shareScalar(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -195,5 +198,20 @@ int check_programs(void) {
             return 29;
         }
     }
+    static uint64_t share_scratch[4096];
+    static const uint8_t share_short[] = {1, 2, 3, 4};
+    length = 99;
+    if (shareScalar(share_short, sizeof share_short, output, sizeof output,
+                    &length, share_scratch, 4096) != 0 || length != 1 ||
+        output[0] != 190)
+        return 31;
+    uint8_t share_long[20];
+    for (size_t i = 0; i < sizeof share_long; ++i)
+        share_long[i] = 1;
+    length = 99;
+    if (shareScalar(share_long, sizeof share_long, output, sizeof output,
+                    &length, share_scratch, 4096) != 0 || length != 1 ||
+        output[0] != 254)
+        return 32;
     return 0;
 }

@@ -5158,6 +5158,8 @@ An [IEEE bit-carrying program](../examples/program-float-literals.sigmal) choose
 
 The [record choice program](../examples/program-record-choice.sigmal) selects a nominal record at runtime, projects its function and scalar fields, and calls a stored word operation and cast. The VM stores each concrete record key with its value in caller-owned scratch. An unresolved key cannot be assigned a runtime key ID, so the exporter rejects it. Record fields that need an unsupported runtime value, including `Nat`, text, type and proof values or partially applied constructors, still receive an export diagnostic. The evaluator computes every field of a selected record, including fields the result does not use. Repeated projections can also re-evaluate a receiver after source substitution; the VM does not yet cache that work, so a program with chained record updates may need rapidly increasing scratch.
 
+The [repeated scalar example](../examples/program-share-scalar.sigmal) uses one computed recursive result twice as the direct operands of a word operation. The exporter evaluates that blocked result once through a local function application. This keeps the example within 4,096 scratch words for a 20-byte input. Other repeated terms, including a result used at different depths of an expression or a record receiver used in several fields, can still be evaluated more than once.
+
 ```sh
 target/release/sigmalc x86_64-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > reverse.o

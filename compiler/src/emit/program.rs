@@ -189,7 +189,9 @@ impl Program {
                 // DECISION(2026-12-27): Isolate one direct scalar operand with a lambda and application. Why: direct rebuilding avoids capturing a shared term under another binder and existing VM frames preserve branch selection. Rejected: another scalar frame (it duplicates VM control flow).
                 let var = k.put(Node::Var)?;
                 let body = match *k.get(id) {
-                    Node::Binary(op, a, b) if a == operand => k.put(Node::Binary(op, var, b))?,
+                    Node::Binary(op, a, b) if a == operand => {
+                        k.put(Node::Binary(op, var, if b == operand { var } else { b }))?
+                    }
                     Node::Binary(op, a, b) if b == operand => k.put(Node::Binary(op, a, var))?,
                     Node::App(f, arg) if arg == operand => k.put(Node::App(f, var))?,
                     _ => {
@@ -573,6 +575,22 @@ mod tests {
         assert_eq!(operand, blocked);
         assert!(matches!(k.get(body), Node::Binary(_, a, b) if *a == left && *b == var));
         assert!(matches!(k.get(inner), Node::Lam { body, .. } if *body == blocked));
+        let repeated = k.put(Node::Binary(add, blocked, blocked))?;
+        let Expr::App(lambda, arg) = Program::scalar(&mut k, repeated, U32)? else {
+            panic!("a repeated blocked operand should become one application");
+        };
+        assert_eq!(arg, blocked);
+        let Node::Lam { var, body } = *k.get(lambda) else {
+            panic!("the repeated operand should be bound once");
+        };
+        assert!(matches!(k.get(body), Node::Binary(_, a, b) if *a == var && *b == var));
+        let cast = k.put(Node::Cast(U8, U32))?;
+        let ready = k.put(Node::App(cast, bound))?;
+        let repeated_ready = k.put(Node::Binary(add, ready, ready))?;
+        assert!(matches!(
+            Program::scalar(&mut k, repeated_ready, U32)?,
+            Expr::Scalar { .. }
+        ));
         Ok(())
     }
 
