@@ -1,0 +1,26 @@
+&{ Nat; List; } = .std.core;
+&{ U8; } = .machine;
+
+length = \ (xs : List U8) -> Nat = ^ xs {
+    Nil => Nat.Zero;
+    Cons byte tail => Nat.S (length tail);
+};
+same = \ (n : Nat) -> Nat = n;
+copyNat = \ (n : Nat) -> Nat = ^ n {
+    Zero => Nat.Zero;
+    S k => Nat.S (copyNat k);
+};
+
+\ (xs : List U8) -> List U8 = {
+    r = ^ xs {
+        Nil => &{ n = Nat.Zero; step = same; };
+        Cons byte tail => &{ n = length tail; step = Nat.S; };
+    };
+    ^ copyNat (r.step r.n) {
+        Zero => List.Nil U8;
+        S k => ^ k {
+            Zero => List.Cons U8 1 (List.Nil U8);
+            S earlier => List.Cons U8 2 (List.Nil U8);
+        };
+    }
+}

@@ -256,6 +256,41 @@ fn a_shared_branch_result_uses_runtime_memoization() {
 }
 
 #[test]
+fn a_natural_in_a_record_drives_a_runtime_match() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-nat-length.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("natLength", target).is_ok());
+    }
+    let large = Compiler::new()
+        .check(
+            br#"&{ Nat; List; } = .std.core;
+&{ U8; } = .machine;
+\ (xs : List U8) -> List U8 = {
+    n = ^ xs { Nil => 257; Cons byte tail => 0; };
+    ^ n { Zero => List.Nil U8; S earlier => List.Nil U8; }
+}"#,
+        )
+        .unwrap();
+    let error = large.program_ir("tooLarge", Target::X86_64).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("closed natural value exceeds 256"));
+}
+
+#[test]
+fn several_small_closed_naturals_share_one_runtime_chain() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-nat-closed.sigmal"
+        ))
+        .unwrap();
+    unit.program_ir("smallNaturals", Target::X86_64).unwrap();
+}
+
+#[test]
 fn a_list_shaped_branded_family_can_be_used_internally() {
     let source = br#"&{ List; } = .std.core;
 &{ U8; eqWord; widen; } = .machine;

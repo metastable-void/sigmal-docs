@@ -66,6 +66,9 @@ extern int scalarShare(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int olderShare(const uint8_t *input, size_t input_len, uint8_t *output,
                       size_t output_cap, size_t *output_len, uint64_t *scratch,
                       size_t scratch_words);
+extern int natLength(const uint8_t *input, size_t input_len, uint8_t *output,
+                     size_t output_cap, size_t *output_len, uint64_t *scratch,
+                     size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -403,6 +406,14 @@ int main(void) {
         } else if (status != 0 || length != 1 || output[0] != 10) {
             return 60;
         }
+    }
+    for (size_t n = 0; n <= sizeof branch_input; ++n) {
+        output[0] = 0xa5;
+        length = 99;
+        if (natLength(branch_input, n, output, 8, &length,
+                      share_scratch, 4096) != 0 || length != (n == 0 ? 0 : 1) ||
+            (n != 0 && output[0] != (n == 1 ? 1 : 2)))
+            return 65;
     }
     return 0;
 }

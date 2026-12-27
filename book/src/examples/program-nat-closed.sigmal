@@ -1,0 +1,21 @@
+&{ Nat; List; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+pick = \ (b : U8) -> Nat = ^ eqWord (widen b) 0 {
+    True => 256;
+    False => ^ eqWord (widen b) 1 {
+        True => 255;
+        False => ^ eqWord (widen b) 2 {
+            True => 254;
+            False => 253;
+        };
+    };
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b tail => ^ pick b {
+        Zero => tail;
+        S k => List.Cons U8 b tail;
+    };
+}

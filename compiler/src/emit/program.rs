@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Lower checked pure terms to a scratch-backed runtime program.
 use super::*;
-use crate::kernel::{Children, Symbol, word_type};
+use crate::kernel::{Children, Nat, Symbol, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
@@ -122,13 +122,14 @@ impl Program {
         let root = k.apply(unit.result.value, input, 0)?;
         let mut terms = BTreeMap::new();
         let mut keys = BTreeMap::new();
+        let mut naturals = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
             k.spend(1)?;
             if terms.contains_key(&id) {
                 continue;
             }
-            let expr = Self::classify(&mut k, id, &mut keys)?;
+            let expr = Self::classify(&mut k, id, &mut keys, &mut naturals)?;
             pending.extend(expr.children());
             terms.insert(id, expr);
         }
@@ -243,14 +244,19 @@ impl Program {
         Ok(*keys.entry(key).or_insert(next))
     }
 
-    fn classify(k: &mut Kernel, id: Id, keys: &mut BTreeMap<Symbol, usize>) -> Result<Expr> {
+    fn classify(
+        k: &mut Kernel,
+        id: Id,
+        keys: &mut BTreeMap<Symbol, usize>,
+        naturals: &mut BTreeMap<u128, Id>,
+    ) -> Result<Expr> {
         if matches!(k.get(id), Node::App(..) | Node::Constructor(..)) {
             let (head, args) = k.spine(id)?;
             if let Node::Constructor(owner, index) = *k.get(head) {
                 if owner == BOOL && args.is_empty() {
                     return Ok(Expr::Word(index as u64));
                 }
-                if owner == NAT || owner == BOOL {
+                if owner == BOOL {
                     return Err(Diagnostic::unsupported(
                         "a pure program has an unsupported constructor",
                     ));
@@ -295,6 +301,30 @@ impl Program {
         }
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
+            // shortcut: expand closed numerals up to 256; use compact runtime numerals when larger literals matter.
+            Node::Natural(Nat::Small(n @ 0..=256)) => {
+                let (tag, mut fields) = k.select_arm(id, 0)?.expect("natural has a constructor");
+                naturals.entry(n).or_insert(id);
+                if n != 0 {
+                    fields[0] = *naturals.entry(n - 1).or_insert(fields[0]);
+                }
+                Ok(Expr::Construct {
+                    tag,
+                    nullary: fields.is_empty().then_some(0),
+                    fields,
+                })
+            }
+            Node::Natural(_) => Err(Diagnostic::unsupported(
+                "a pure program closed natural value exceeds 256",
+            )),
+            Node::Next { .. } => {
+                let (tag, fields) = k.select_arm(id, 0)?.expect("successor has a constructor");
+                Ok(Expr::Construct {
+                    tag,
+                    fields,
+                    nullary: None,
+                })
+            }
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
             // DECISION(2026-12-27): Carry closed floats in word slots by their exact bits. Why: the pure VM performs no floating-point arithmetic, preserving NaN payloads and signed zero.
             Node::Float32(bits) => Ok(Expr::Word(u64::from(bits))),
@@ -349,7 +379,7 @@ impl Program {
             }
             Node::Cases { subject, elim } => {
                 let (head, params) = k.spine(elim.family)?;
-                if head == NAT || head == BOOL {
+                if head == BOOL {
                     return Err(Diagnostic::unsupported(
                         "a pure program has an unsupported match",
                     ));
@@ -590,6 +620,60 @@ mod tests {
     }
 
     #[test]
+    fn a_natural_record_keeps_its_projection_and_successor_value() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-nat-length.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        assert!(
+            program
+                .terms
+                .values()
+                .any(|expr| matches!(expr, Expr::Project(..)))
+        );
+        assert!(program.terms.iter().any(|(&id, expr)| {
+            matches!(program.kernel.get(id), Node::Constructor(NAT, _))
+                && matches!(expr, Expr::Lam(..))
+        }));
+        assert!(program.terms.iter().any(|(&id, expr)| {
+            matches!(program.kernel.get(id), Node::Cases { elim, .. } if elim.family == NAT && elim.recursive)
+                && matches!(expr, Expr::Case { .. })
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn closed_natural_predecessors_share_their_values() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-nat-closed.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        let mut values = BTreeSet::new();
+        let mut count = 0;
+        for (&id, expr) in &program.terms {
+            let Node::Natural(Nat::Small(n)) = program.kernel.get(id) else {
+                continue;
+            };
+            count += 1;
+            values.insert(*n);
+            let Expr::Construct { fields, .. } = expr else {
+                panic!("closed natural did not lower to a constructor");
+            };
+            if *n == 0 {
+                assert!(fields.is_empty());
+            } else {
+                assert_eq!(fields.len(), 1);
+                assert!(
+                    matches!(program.kernel.get(fields[0]), Node::Natural(Nat::Small(previous)) if *previous == n - 1)
+                );
+            }
+        }
+        assert!((253..=256).all(|n| values.contains(&n)));
+        assert!(count <= 260);
+        Ok(())
+    }
+
+    #[test]
     fn a_supplied_constructor_field_stays_in_an_application_frame() -> Result<()> {
         let unit = Compiler::new().check(include_bytes!(
             "../../../book/src/examples/program-constructor-value.sigmal"
@@ -621,7 +705,7 @@ mod tests {
         let projection = k.put(Node::Projection(record, Symbol::Open(key)))?;
         let mut keys = BTreeMap::new();
         for id in [record, projection] {
-            let error = Program::classify(&mut k, id, &mut keys).unwrap_err();
+            let error = Program::classify(&mut k, id, &mut keys, &mut BTreeMap::new()).unwrap_err();
             assert_eq!(error.kind, ErrorKind::Unsupported);
             assert!(error.message.contains("concrete record keys"));
         }
