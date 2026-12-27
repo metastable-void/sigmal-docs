@@ -82,7 +82,12 @@ pub(super) fn encode(
             if !reusable {
                 break;
             }
-            reusable = evidence.site(id, None, &mut descriptors, 0)?;
+            // DECISION(2026-12-27): Fall back to exact tokens when optional owner replay runs out of budget. Why: a checked source must still export its interface.
+            reusable = match evidence.site(id, None, &mut descriptors, 0) {
+                Ok(reusable) => reusable,
+                Err(error) if error.kind == crate::ErrorKind::Limit => false,
+                Err(error) => return Err(error),
+            };
         }
         let mut transcript = if reusable {
             let mut transcript = b"sigmal-interface-v6-checked-owners".to_vec();
@@ -112,11 +117,13 @@ pub(super) fn encode(
     Ok(bytes)
 }
 
+type OwnerEvidenceEntry = ([u8; 32], Vec<Id>);
+
 struct OwnerEvidence<'a, 'b> {
     kernel: &'a mut Kernel,
     limits: crate::Limits,
     context: &'a InterfaceContext<'b>,
-    owners: BTreeMap<(Id, Id), Option<[u8; 32]>>,
+    owners: BTreeMap<(Id, Id), Option<OwnerEvidenceEntry>>,
     visiting: BTreeSet<(Id, Id)>,
 }
 
@@ -191,9 +198,12 @@ impl OwnerEvidence<'_, '_> {
             {
                 transcript.push(3);
             } else {
-                let Some(evidence) = self.owner(owner, depth + 1)? else {
+                let Some((evidence, sites)) = self.owner(owner, depth + 1)? else {
                     return Ok(false);
                 };
+                if !sites.contains(&site) {
+                    return Ok(false);
+                }
                 transcript.push(1);
                 transcript.extend_from_slice(&evidence);
             }
@@ -203,7 +213,7 @@ impl OwnerEvidence<'_, '_> {
         Ok(true)
     }
 
-    fn owner(&mut self, owner: Item, depth: usize) -> Result<Option<[u8; 32]>> {
+    fn owner(&mut self, owner: Item, depth: usize) -> Result<Option<OwnerEvidenceEntry>> {
         // DECISION(2026-12-27): Fall back to exact tokens before owner evidence reaches the kernel depth limit. Why: replaying evidence must not reject a source that already checked. Rejected: propagating this derived depth limit (a long nominal owner chain could no longer export).
         if depth > crate::kernel::NORMALIZATION_DEPTH_LIMIT {
             return Ok(None);
@@ -211,7 +221,7 @@ impl OwnerEvidence<'_, '_> {
         self.kernel.step(depth)?;
         let key = (owner.ty, owner.value);
         if let Some(cached) = self.owners.get(&key) {
-            return Ok(*cached);
+            return Ok(cached.clone());
         }
         if !self.visiting.insert(key) {
             return Ok(None);
@@ -226,16 +236,16 @@ impl OwnerEvidence<'_, '_> {
             let mut transcript = b"sigmal-interface-v6-checked-owner".to_vec();
             transcript.extend_from_slice(&digest(&owner_bytes));
             transcript.extend_from_slice(&(owner_sites.len() as u64).to_be_bytes());
-            for site in owner_sites {
+            for &site in &owner_sites {
                 if !self.site(site, Some(owner), &mut transcript, depth)? {
                     return Ok(None);
                 }
             }
-            Ok(Some(digest(&transcript)))
+            Ok(Some((digest(&transcript), owner_sites)))
         })();
         self.visiting.remove(&key);
         let evidence = evidence?;
-        self.owners.insert(key, evidence);
+        self.owners.insert(key, evidence.clone());
         Ok(evidence)
     }
 }

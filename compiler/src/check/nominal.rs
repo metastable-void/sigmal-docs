@@ -43,6 +43,17 @@ impl Checker<'_> {
                             )
                         )
                 }
+                // DECISION(2026-12-27): Pin an annotation only when its normalized path reaches a named owner's struct identity. Why: a projection can discard changed dependencies. Rejected: admitting every annotation path (an erased field could change unseen).
+                SitePart::Role(b't') => !matches!(
+                    parts.as_slice(),
+                    [
+                        SitePart::Role(b'd'),
+                        SitePart::BindingKey(..),
+                        SitePart::Role(b't'),
+                        SitePart::Role(b'W'),
+                        SitePart::Role(b'i'),
+                    ]
+                ),
                 SitePart::Role(b'R' | b'f' | b'v' | b'W' | b'E' | b'i' | b'L' | b'b' | b'r' | b'p' | b'I' | b's') => false,
                 SitePart::Role(_) => true,
                 _ => false,
@@ -83,7 +94,7 @@ impl Checker<'_> {
                 [
                     SitePart::Role(b'd'),
                     SitePart::BindingKey(key, _),
-                    SitePart::Role(b'v'),
+                    SitePart::Role(b'v' | b't'),
                     ..,
                 ],
             ) = site.path.get().map(Vec::as_slice)

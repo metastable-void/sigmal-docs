@@ -828,6 +828,92 @@ fn nominal_owner_sites_survive_a_later_sibling() {
 }
 
 #[test]
+fn annotated_owner_site_survives_an_unrelated_sibling() {
+    let original = b"x : &@{} { value : .std.core.Nat; } = &{ value = 7; }; x";
+    let sibling = b"unused = 0; x : &@{} { value : .std.core.Nat; } = &{ value = 7; }; x";
+    let saved = export(original);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
+fn independent_annotated_owners_keep_their_sites_when_reordered() {
+    let x = b"x : &@{} { value : .std.core.Nat; } = &{ value = 1; }; ";
+    let y = b"y : &@{} { value : .std.core.Nat; } = &{ value = 2; }; ";
+    let result = b"&{ x = x; y = y; }";
+    let original = [x.as_slice(), y, result].concat();
+    let reordered = [y.as_slice(), x, result].concat();
+    let saved = export(&original);
+    assert_eq!(saved, export(&reordered));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", &reordered).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
+fn discarded_annotation_binding_does_not_change_the_nominal_owner() {
+    let original = b"n = 0; x : { m = n; &@{} { value : .std.core.Nat; } } = &{ value = 7; }; x";
+    let changed = b"n = 1; x : { m = n; &@{} { value : .std.core.Nat; } } = &{ value = 7; }; x";
+    let saved = export(original);
+    assert_eq!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
+fn annotated_owner_evidence_does_not_hide_a_changed_value() {
+    let original = b"x : &@{} { value : .std.core.Nat; } = &{ value = 7; }; x";
+    let changed = b"x : &@{} { value : .std.core.Nat; } = &{ value = 8; }; x";
+    let saved = export(original);
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn erased_record_inside_an_annotation_stays_on_exact_source_evidence() {
+    let original =
+        b"n = 0; x : (&{ T = &@{} { value : .std.core.Nat; }; m = n; }).T = &{ value = 7; }; x";
+    let changed =
+        b"n = 1; x : (&{ T = &@{} { value : .std.core.Nat; }; m = n; }).T = &{ value = 7; }; x";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn expensive_annotation_owner_falls_back_to_exact_source_evidence() {
+    let text = "a".repeat(300);
+    let source = format!(
+        "t = \"{text}\"; x : &@{{}} {{ a : .std.core.Text; b : .std.core.Text; c : .std.core.Text; d : .std.core.Text; }} = &{{ a = t; b = t; c = t; d = t; }}; typeOf = \\ (A : $ {{ 0 }}) (_ : A) -> $ {{ 0 }} = A; typeOf _ x"
+    );
+    let mut compiler = Compiler::new();
+    compiler.limits.source_bytes = 1024;
+    let saved = compiler
+        .check(source.as_bytes())
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let mut reader = Compiler::new();
+    reader.limits.source_bytes = 1024;
+    reader.add_unit("p", source.as_bytes()).unwrap();
+    reader.add_interface("p", saved).unwrap();
+    reader.check(b".p").unwrap();
+}
+
+#[test]
 fn site_free_pure_interfaces_survive_unrelated_siblings() {
     let original = b"x = 1; x";
     let sibling = b"unrelated = 0; x = 1; x";
