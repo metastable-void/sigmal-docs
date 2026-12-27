@@ -651,6 +651,23 @@ impl<'a, 'b> Replay<'a, 'b> {
                     // the enclosing definition already declares a type.
                     let body = self.term(body, d)?;
                     let k = &mut *self.checker.kernel;
+                    let mut known: Vec<_> = self
+                        .families
+                        .iter()
+                        .chain(&self.definitions)
+                        .chain(self.locals.iter().flatten())
+                        .copied()
+                        .collect();
+                    let Some(sort) = inference::type_for_export(k, body.ty, &mut known, d)? else {
+                        return Err(Diagnostic::unsupported(
+                            "cannot infer the lambda result type's universe",
+                        ));
+                    };
+                    let Node::Sort(b) = *k.get(sort) else {
+                        return Err(invalid());
+                    };
+                    let bound = k.bound(var, domain, b)?;
+                    k.max(a, bound)?;
                     Item {
                         value: k.put(Node::Lam {
                             var,
@@ -944,5 +961,88 @@ fn replay_open_key_requires_a_symbol_binder() -> Result<()> {
         )?,
         Symbol::Open(sym_var)
     );
+    Ok(())
+}
+
+#[test]
+fn replay_lambda_cannot_hide_a_level_above_the_first_profile_bound() -> Result<()> {
+    use alloc::vec;
+    let compiler = Compiler::new();
+    let mut kernel = Kernel::new(compiler.limits)?;
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    let nat = Array(vec![Uint(10), Uint(0)]);
+    let function = Array(vec![Uint(3), nat.clone(), nat.clone()]);
+    let f_n = Array(vec![
+        Uint(5),
+        Array(vec![Uint(0), Uint(1)]),
+        Array(vec![Uint(0), Uint(0)]),
+    ]);
+    let inner = Array(vec![
+        Uint(3),
+        nat,
+        Array(vec![Uint(25), Array(vec![Uint(26), f_n])]),
+    ]);
+    let outer = Array(vec![Uint(4), function, inner]);
+    let mut reader = Replay::new(&mut checker);
+    reader.families.push(Item {
+        value: NAT,
+        ty: TYPE,
+    });
+    let error = reader.term(&outer, 0).unwrap_err();
+    assert!(error.message.contains("dependent level"));
+    Ok(())
+}
+
+#[test]
+fn replay_lambda_keeps_an_independent_omega_bound() -> Result<()> {
+    use alloc::vec;
+    let compiler = Compiler::new();
+    let mut kernel = Kernel::new(compiler.limits)?;
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    let nat = Array(vec![Uint(10), Uint(0)]);
+    let inner = Array(vec![
+        Uint(3),
+        nat.clone(),
+        Array(vec![
+            Uint(25),
+            Array(vec![Uint(26), Array(vec![Uint(0), Uint(0)])]),
+        ]),
+    ]);
+    let outer = Array(vec![Uint(4), nat, inner]);
+    let mut reader = Replay::new(&mut checker);
+    reader.families.push(Item {
+        value: NAT,
+        ty: TYPE,
+    });
+    reader.term(&outer, 0)?;
+    Ok(())
+}
+
+#[test]
+fn replay_lambda_recovers_an_open_result_type_after_reduction() -> Result<()> {
+    use alloc::vec;
+    let compiler = Compiler::new();
+    let mut kernel = Kernel::new(compiler.limits)?;
+    let mut checker = Checker::new(&compiler, &mut kernel);
+    let nat = Array(vec![Uint(10), Uint(0)]);
+    let sort = Array(vec![Uint(2), Uint(0)]);
+    let constant = Array(vec![Uint(4), nat, sort]);
+    let zero = Array(vec![Uint(19), Array(vec![Uint(0)]), Uint(0)]);
+    let domain = Array(vec![Uint(5), constant, zero]);
+    let identity = Array(vec![
+        Uint(4),
+        domain,
+        Array(vec![
+            Uint(4),
+            Array(vec![Uint(0), Uint(0)]),
+            Array(vec![Uint(0), Uint(0)]),
+        ]),
+    ]);
+    let mut reader = Replay::new(&mut checker);
+    reader.families.push(Item {
+        value: NAT,
+        ty: TYPE,
+    });
+    reader.term(&identity, 0)?;
     Ok(())
 }

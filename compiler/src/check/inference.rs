@@ -901,7 +901,8 @@ fn recover_type(
         Node::Count(_) => k.key_profile()?.count,
         Node::Literal(ref l) => k.sequence_profile()?.literal_type(l),
         Node::Sort(n) => {
-            if recover_type(k, env, n, local, d, checked)? != Some(NAT) {
+            // DECISION(2026-12-28): Recover checked sort levels directly. Why: inferred Bound/Max levels are validated by the checker but are not Nat terms.
+            if !checked && recover_type(k, env, n, local, d, checked)? != Some(NAT) {
                 return Ok(None);
             }
             let next = k.next(n)?;

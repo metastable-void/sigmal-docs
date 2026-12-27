@@ -828,7 +828,7 @@ A package can present the identity function itself as evidence. Its claim is the
  [4, [2, 0], [4, [0, 0], [0, 0]]]]
 ```
 
-Form 4 stores `[4, A, t]`. To reconstruct the [core lambda](core/index.md#abstract-grammar), check `A` as a type in the current context. Extend the context with a fresh parameter `x : A` and infer `t : B` there. Build `(lam x A B t)` with type `(Pi x A B)`. Both `B` and `t` are already under the binder. Inside the second lambda above, slot 0 names the value to return and slot 1 names its type `A`.
+Form 4 stores `[4, A, t]`. To reconstruct the [core lambda](core/index.md#abstract-grammar), check `A` as a type in the current context. Extend the context with a fresh parameter `x : A` and infer `t : B` there. Infer the universe of `B` and apply the ordinary [product formation rule](core/universes.md#checking-a-symbolic-product-level) before building `(lam x A B t)` with type `(Pi x A B)`. A dependent level above the first profile’s bound rejects the lambda even if its body checks. Both `B` and `t` are already under the binder. Inside the second lambda above, slot 0 names the value to return and slot 1 names its type `A`.
 
 Apply the same rule to every occurrence of form 4, including a lambda inside another term. The body uses [annotated core syntax](core/index.md#abstract-grammar). For example, a record literal carries its record type and a constructor reference identifies its family. Check the completed term against any required type by [conversion](core/kernel.md#checking-rules). A local definition inside `t` substitutes its initializer into the inferred result type when leaving scope. The parameter `x` stays bound. The inferred annotation adds no bytes to the package.
 
