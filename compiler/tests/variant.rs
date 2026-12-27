@@ -476,6 +476,47 @@ fn a_scalar_match_can_inspect_three_selected_recursive_answers() {
 }
 
 #[test]
+fn a_recursive_boolean_answer_can_be_used_as_a_later_test() {
+    let checked = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/variant-bool-answer.sigmal"
+        ))
+        .unwrap();
+    let input = &[("Leaf", &[FLAG][..]), ("Fork", &[V::Child, V::Child][..])];
+    let output = &[("True", &[][..]), ("False", &[][..])];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        Export::new("treeNand", 0)
+            .variant_map_ir(&checked, input, output, target)
+            .unwrap();
+    }
+    let swapped = &[("False", &[][..]), ("True", &[][..])];
+    let ir = Export::new("treeNand", 0)
+        .variant_map_ir(&checked, input, swapped, Target::Wasm32)
+        .unwrap();
+    assert!(ir.lines().any(|line| {
+        line.contains("icmp eq i64 %variant_answer_bool_tag") && line.ends_with(", 1")
+    }));
+}
+
+#[test]
+fn a_recursive_boolean_test_cannot_read_an_untransformed_child() {
+    let source = include_str!("../../book/src/examples/variant-bool-answer.sigmal").replace(
+        "True => nand right;",
+        "True => ^ right { Leaf bit => bit; Fork a b => Bool.False; };",
+    );
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let input = &[("Leaf", &[FLAG][..]), ("Fork", &[V::Child, V::Child][..])];
+    let output = &[("True", &[][..]), ("False", &[][..])];
+    assert_eq!(
+        Export::new("rawBooleanChild", 0)
+            .variant_map_ir(&checked, input, output, Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn a_nested_answer_selection_cannot_inspect_a_raw_child() {
     let source = include_str!("../../book/src/examples/variant-nested-selected-answer.sigmal")
         .replace("False => rewrite c;", "False => c;");

@@ -1,0 +1,19 @@
+&{ Bool; } = .std.core;
+
+Tree = #@{} {
+    Leaf(bit : Bool);
+    Fork(left : Tree)(right : Tree);
+};
+
+nand = \ (tree : Tree) -> Bool = ^ tree {
+    Leaf bit => bit;
+    Fork left right => ^ (^ (nand left) {
+        True => nand right;
+        False => Bool.False;
+    }) {
+        True => Bool.False;
+        False => Bool.True;
+    };
+};
+
+nand

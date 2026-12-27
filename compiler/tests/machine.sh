@@ -527,6 +527,29 @@ check_variant_nested_answer() (
         'check_nested_answer() => i32:0'
 )
 
+check_variant_bool_answer() (
+    for target in x86_64 wasm32; do
+        "$cli" "$target-object" treeNand \
+            variant-map/Leaf:Bool,Fork:Self+Self::True,False \
+            < book/src/examples/variant-bool-answer.sigmal \
+            > "$work/$target-bool-answer.o"
+    done
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror \
+        compiler/tests/bool-answer-caller.c "$work/x86_64-bool-answer.o" \
+        -o "$work/bool-answer"
+    "$work/bool-answer"
+    tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+    "${CLANG:-$tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
+        -O2 -std=c11 -Wall -Wextra -Werror \
+        -c compiler/tests/bool-answer-caller.c -o "$work/bool-answer-caller.o"
+    wasm_ld="${LLD_PREFIX:-$(dirname "$tools")}/bin/wasm-ld"
+    "$wasm_ld" --no-entry --export=check_bool_answer \
+        "$work/bool-answer-caller.o" "$work/wasm32-bool-answer.o" \
+        -o "$work/bool-answer.wasm"
+    test "$(wasm-interp "$work/bool-answer.wasm" -r check_bool_answer)" = \
+        'check_bool_answer() => i32:0'
+)
+
 check_variant_win64_abi() (
     tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
     "$cli" windows-x86_64-ir variantScore variant/Red,Green:U8,Blue:U32+Bool,Float:Float32 \

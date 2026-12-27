@@ -858,6 +858,26 @@ impl Body<'_> {
         if depth > 64 {
             return Err(Diagnostic::limit("variant scalar branch is too deep"));
         }
+        // DECISION(2026-12-27): Read a bound Bool answer from its output tag. Why: a recursive answer is a checked output node, not a machine scalar input.
+        if ty == BOOL
+            && let Some(source) = answers.get(&value)
+        {
+            let true_tag = cases
+                .iter()
+                .position(|(key, _)| *key == "True")
+                .ok_or_else(|| Diagnostic::unsupported("standard Bool has no True output tag"))?;
+            let (ordinal, _) = self.variant_root(source, size);
+            let (offset, _) = self.variant_output_node(k, &ordinal, cases, size)?;
+            let n = self.calls;
+            self.calls += 1;
+            writeln!(
+                self.ir,
+                "  %variant_answer_bool_ptr{n} = getelementptr i64, ptr %output, {size} {offset}\n  %variant_answer_bool_tag{n} = load i64, ptr %variant_answer_bool_ptr{n}, align 1\n  %variant_answer_bool{n} = icmp eq i64 %variant_answer_bool_tag{n}, {true_tag}"
+            )
+            .unwrap();
+            self.charge_output(k)?;
+            return Ok(format!("%variant_answer_bool{n}"));
+        }
         let mut mentioned = false;
         for &answer in answers.keys() {
             if k.mentions(value, answer)? {

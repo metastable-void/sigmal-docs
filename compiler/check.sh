@@ -485,6 +485,7 @@ check_machine_order
 check_byte_successor
 check_word_nat
 check_variant_nested_answer
+check_variant_bool_answer
 check_variant_win64_abi
 check_runtime_nat_win64_abi
 check_runtime_nat
