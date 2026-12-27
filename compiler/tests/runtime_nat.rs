@@ -257,13 +257,16 @@ fn buffered_two_input_nat_export_lowers_wide_closed_constants() {
             assert!(!export.nat_object(&unit, target).unwrap().is_empty());
         }
     }
-    let source = include_str!("../../book/src/examples/runtime-nat-add.sigmal")
-        .trim_end()
-        .strip_suffix("add")
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/runtime-nat-wide-add.sigmal"
+        ))
         .unwrap();
-    let source = format!("{source}\\ (a : Nat) (b : Nat) -> Nat = add 0x10000000000000000 b");
-    let unit = Compiler::new().check(source.as_bytes()).unwrap();
-    assert!(export.nat_ir(&unit, Target::X86_64).is_err());
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = export.nat_ir(&unit, target).unwrap();
+        assert!(ir.contains("@runtimeConstantTwo.nat_op_"));
+        assert!(ir.contains("[9 x i8] c\""));
+    }
 }
 
 #[test]
@@ -698,28 +701,30 @@ fn buffered_nat_export_lowers_checked_affine_folds() {
         seed.replace("18446744073709551615", "18446744073709551616"),
     ] {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
-        assert_eq!(
-            export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
-            "buffered Nat offset exceeds U64"
+        assert!(
+            export
+                .nat_ir(&unit, Target::X86_64)
+                .unwrap()
+                .contains("@seed.nat_op_")
         );
     }
 
-    let source = r"Nat = .std.core.Nat;
-        S = Nat.S;
-        advance = \ (n : Nat) (count : Nat) -> Nat = ^ count {
-            Zero => n;
-            S k => S (advance n k);
-        };
-        scale = \ (n : Nat) -> Nat = ^ n {
-            Zero => 0;
-            S k => advance (scale k) 257;
-        };
-        \ (n : Nat) -> Nat = scale (scale (scale (scale n)))";
-    let unit = Compiler::new().check(source.as_bytes()).unwrap();
-    assert_eq!(
-        export.nat_ir(&unit, Target::X86_64).unwrap_err().message,
-        "buffered Nat coefficient exceeds U32"
-    );
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/runtime-nat-wide-scale.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = export.nat_ir(&unit, target).unwrap();
+        assert_eq!(
+            ir.lines()
+                .filter(
+                    |line| line.starts_with("define internal ") && line.contains("@seed.nat_op_")
+                )
+                .count(),
+            4
+        );
+    }
 
     let near_max = r"Nat = .std.core.Nat;
         S = Nat.S;

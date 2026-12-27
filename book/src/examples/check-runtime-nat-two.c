@@ -8,6 +8,8 @@ typedef uint32_t (*entry)(const uint8_t *, size_t, const uint8_t *, size_t,
                           uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeAdd(const uint8_t *, size_t, const uint8_t *, size_t,
                            uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeWideAdd(const uint8_t *, size_t, const uint8_t *, size_t,
+                               uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeWeighted(const uint8_t *, size_t, const uint8_t *, size_t,
                                 uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeLeft(const uint8_t *, size_t, const uint8_t *, size_t,
@@ -119,7 +121,21 @@ int check_runtime_nat_two(void) {
                         encode((uint64_t)(samples[i] ? samples[i] - 1 : 0) * samples[j],
                                expected)) == 0);
     uint8_t wide[300], one = 1;
+    const uint8_t wide_sum[] = {1, 0, 0, 0, 0, 0, 0, 0, 1};
+    CHECK(check(runtimeWideAdd, &one, 1, &one, 1,
+                wide_sum, sizeof wide_sum) == 0);
+    uint8_t limited_out[10] = {0xa5}, limited_scratch[8];
+    size_t limited_length = 777;
+    CHECK(runtimeWideAdd(&one, 1, &one, 1, limited_out,
+                         sizeof limited_out, &limited_length,
+                         limited_scratch, sizeof limited_scratch) == 2);
+    CHECK(limited_length == 777 && limited_out[0] == 0xa5);
     for (size_t i = 0; i < sizeof wide; ++i) wide[i] = 255;
+    for (size_t i = 0; i < 8; ++i) expected[i] = 255;
+    for (size_t i = 8; i < sizeof wide; ++i) expected[i] = 0;
+    expected[sizeof wide] = 1;
+    CHECK(check(runtimeWideAdd, NULL, 0, wide, sizeof wide,
+                expected, sizeof wide + 1) == 0);
     for (size_t i = 0; i < sizeof wide; ++i) expected[i] = 0;
     expected[300] = 1;
     CHECK(check(runtimeAdd, wide, sizeof wide, &one, 1,

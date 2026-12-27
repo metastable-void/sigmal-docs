@@ -26,12 +26,13 @@ fn producer(k: &Kernel, id: Id, inputs: &[Id]) -> Option<NatProducer> {
     }
 }
 
-fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> Result<()> {
+fn add_work(work: &mut BTreeMap<Id, u64>, id: Id, count: u64) -> bool {
     let entry = work.entry(id).or_default();
-    *entry = entry
-        .checked_add(count)
-        .ok_or_else(|| Diagnostic::unsupported("buffered Nat affine multiplicity exceeds U64"))?;
-    Ok(())
+    let Some(sum) = entry.checked_add(count) else {
+        return false;
+    };
+    *entry = sum;
+    true
 }
 
 // DECISION(2026-12-26): Erase only nonrecursive matches with equal, field-independent Nat arms. Why: their total pure scrutinee cannot change the result.
@@ -91,6 +92,7 @@ fn uniform_match(k: &mut Kernel, mut value: Id) -> Result<Id> {
     }
 }
 
+// DECISION(2026-12-27): Treat affine width overflow as a missed fast path. Why: the checked Nat plan can retain separate stages. Rejected: rejecting the export (representable compositions were lost).
 fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<AffineShape>> {
     let mut work = BTreeMap::from([(value, 1)]);
     let (mut coefficients, mut offset) = (vec![0u64; inputs.len()], 0u64);
@@ -100,44 +102,42 @@ fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<AffineShape
         k.spend(1)?;
         let id = uniform_match(k, id)?;
         if let Some(index) = inputs.iter().position(|input| *input == id) {
-            coefficients[index] = coefficients[index]
-                .checked_add(count)
-                .ok_or_else(|| Diagnostic::unsupported("buffered Nat coefficient exceeds U64"))?;
+            let Some(sum) = coefficients[index].checked_add(count) else {
+                return Ok(None);
+            };
+            coefficients[index] = sum;
             continue;
         }
         let (base, successors) = k.open_successors(id);
         if base != id {
-            offset = offset
-                .checked_add(
-                    u64::try_from(successors)
-                        .ok()
-                        .and_then(|n| n.checked_mul(count))
-                        .ok_or_else(|| {
-                            Diagnostic::unsupported("buffered Nat offset exceeds U64")
-                        })?,
-                )
-                .ok_or_else(|| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
-            add_work(&mut work, base, count)?;
+            let Some(sum) = u64::try_from(successors)
+                .ok()
+                .and_then(|n| n.checked_mul(count))
+                .and_then(|n| offset.checked_add(n))
+            else {
+                return Ok(None);
+            };
+            offset = sum;
+            if !add_work(&mut work, base, count) {
+                return Ok(None);
+            }
         } else if let Node::Natural(n) = k.get(id) {
-            offset = offset
-                .checked_add(
-                    n.as_u128()
-                        .and_then(|n| u64::try_from(n).ok())
-                        .and_then(|n| n.checked_mul(count))
-                        .ok_or_else(|| {
-                            Diagnostic::unsupported("buffered Nat offset exceeds U64")
-                        })?,
-                )
-                .ok_or_else(|| Diagnostic::unsupported("buffered Nat offset exceeds U64"))?;
+            let Some(sum) = n
+                .as_u128()
+                .and_then(|n| u64::try_from(n).ok())
+                .and_then(|n| n.checked_mul(count))
+                .and_then(|n| offset.checked_add(n))
+            else {
+                return Ok(None);
+            };
+            offset = sum;
         } else if let Some((subject, zero, stride)) = k.fixed_fold(id) {
-            add_work(&mut work, zero, count)?;
-            add_work(
-                &mut work,
-                subject,
-                count.checked_mul(stride.into()).ok_or_else(|| {
-                    Diagnostic::unsupported("buffered Nat affine multiplicity exceeds U64")
-                })?,
-            )?;
+            let Some(next) = count.checked_mul(stride.into()) else {
+                return Ok(None);
+            };
+            if !add_work(&mut work, zero, count) || !add_work(&mut work, subject, next) {
+                return Ok(None);
+            }
         } else {
             let Some(kind) = producer(k, id, inputs) else {
                 return Ok(None);
@@ -146,27 +146,27 @@ fn affine(k: &mut Kernel, value: Id, inputs: &[Id]) -> Result<Option<AffineShape
             if entry.0 != kind {
                 return Ok(None);
             }
-            entry.1 = entry.1.checked_add(count).ok_or_else(|| {
-                Diagnostic::unsupported("buffered Nat producer coefficient exceeds U64")
-            })?;
+            let Some(sum) = entry.1.checked_add(count) else {
+                return Ok(None);
+            };
+            entry.1 = sum;
         }
     }
-    let coefficients = coefficients
+    let Some(coefficients) = coefficients
         .into_iter()
-        .map(|n| {
-            u32::try_from(n)
-                .map_err(|_| Diagnostic::unsupported("buffered Nat coefficient exceeds U32"))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let leaf = leaf
-        .map(|(kind, count)| {
-            u32::try_from(count)
-                .map(|coefficient| (kind, coefficient))
-                .map_err(|_| {
-                    Diagnostic::unsupported("buffered Nat producer coefficient exceeds U32")
-                })
-        })
-        .transpose()?;
+        .map(|n| u32::try_from(n).ok())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let leaf = if let Some((kind, count)) = leaf {
+        let Ok(coefficient) = u32::try_from(count) else {
+            return Ok(None);
+        };
+        Some((kind, coefficient))
+    } else {
+        None
+    };
     Ok(Some((coefficients, offset, leaf)))
 }
 
@@ -468,7 +468,7 @@ fn nat2_ir(k: &mut Kernel, item: Item, name: &str, arity: usize, target: Target)
             nat2_affine_middle(size, coefficients[0], coefficients[1], carry)
         }
     } else {
-        if let Some(plan) = plan::build(k, value, &[a, b])? {
+        if let Some(plan) = plan::build(k, value, &[a, b][..arity])? {
             return plan.ir(name, arity, target);
         }
         return Err(Diagnostic::unsupported(

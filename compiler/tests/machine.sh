@@ -636,7 +636,7 @@ check_runtime_nat() (
     test "$(wasm-interp "$work/nat-record.wasm" -r check_runtime_nat_record)" = \
         'check_runtime_nat_record() => i32:0'
     for target in x86_64 wasm32; do
-        for kind in identity pred pred-plus1 pred-plus2 pred-plus256 plus1 plus256 plus257 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match choice choose-input nested-choice square square-plus511 square-affine; do
+        for kind in identity pred pred-plus1 pred-plus2 pred-plus256 plus1 plus256 plus257 double triple5 stride257 wide-scale twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match choice choose-input nested-choice square square-plus511 square-affine; do
             case $kind in
                 identity) name=runtimeIdentity ;;
                 pred) name=runtimePred ;;
@@ -649,6 +649,7 @@ check_runtime_nat() (
                 double) name=runtimeDouble ;;
                 triple5) name=runtimeTriple5 ;;
                 stride257) name=runtimeStride257 ;;
+                wide-scale) name=runtimeWideScale ;;
                 twice) name=runtimeTwice ;;
                 fourfold) name=runtimeFourfold ;;
                 three-plus1) name=runtimeThreePlus1 ;;
@@ -673,9 +674,10 @@ check_runtime_nat() (
             undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
             test -z "$undefined"
         done
-        for kind in add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
+        for kind in add wide-add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
             case $kind in
                 add) name=runtimeAdd ;;
+                wide-add) name=runtimeWideAdd ;;
                 weighted) name=runtimeWeighted ;;
                 left) name=runtimeLeft ;;
                 mul) name=runtimeMul ;;
@@ -739,7 +741,7 @@ check_runtime_nat() (
         -o "$work/runtime-nat-two.wasm"
     test "$(wasm-interp "$work/runtime-nat-two.wasm" -r check_runtime_nat_two)" = \
         'check_runtime_nat_two() => i32:0'
-    for kind in pred pred-plus1 pred-plus2 pred-plus256 plus1 double triple5 stride257 twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match choice choose-input nested-choice square square-plus511 square-affine; do
+    for kind in pred pred-plus1 pred-plus2 pred-plus256 plus1 double triple5 stride257 wide-scale twice fourfold three-plus1 nine-plus20 four-plus2 plus-max constant0 constant5 constant64 constant300 uniform-match choice choose-input nested-choice square square-plus511 square-affine; do
         case $kind in
             pred) name=runtimePred ;;
             pred-plus1) name=runtimePredPlus1 ;;
@@ -749,6 +751,7 @@ check_runtime_nat() (
             double) name=runtimeDouble ;;
             triple5) name=runtimeTriple5 ;;
             stride257) name=runtimeStride257 ;;
+            wide-scale) name=runtimeWideScale ;;
             twice) name=runtimeTwice ;;
             fourfold) name=runtimeFourfold ;;
             three-plus1) name=runtimeThreePlus1 ;;
@@ -782,6 +785,7 @@ check_runtime_nat() (
         "$work/x86_64-runtime-plus256.o" "$work/x86_64-runtime-plus257.o" \
         "$work/runtime-nat-double-optimized.o" "$work/runtime-nat-triple5-optimized.o" \
         "$work/runtime-nat-stride257-optimized.o" \
+        "$work/runtime-nat-wide-scale-optimized.o" \
         "$work/runtime-nat-twice-optimized.o" "$work/runtime-nat-fourfold-optimized.o" \
         "$work/runtime-nat-three-plus1-optimized.o" \
         "$work/runtime-nat-nine-plus20-optimized.o" "$work/runtime-nat-four-plus2-optimized.o" \
@@ -802,9 +806,10 @@ check_runtime_nat() (
         "$work/runtime-nat-square-affine-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
+    for kind in add wide-add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
         case $kind in
             add) name=runtimeAdd ;;
+            wide-add) name=runtimeWideAdd ;;
             weighted) name=runtimeWeighted ;;
             left) name=runtimeLeft ;;
             mul) name=runtimeMul ;;

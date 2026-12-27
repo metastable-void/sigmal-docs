@@ -45,6 +45,8 @@ extern uint32_t runtimeTriple5(const uint8_t *, size_t, uint8_t *, size_t,
                                size_t *, uint8_t *, size_t);
 extern uint32_t runtimeStride257(const uint8_t *, size_t, uint8_t *, size_t,
                                  size_t *, uint8_t *, size_t);
+extern uint32_t runtimeWideScale(const uint8_t *, size_t, uint8_t *, size_t,
+                                 size_t *, uint8_t *, size_t);
 extern uint32_t runtimeTwice(const uint8_t *, size_t, uint8_t *, size_t,
                              size_t *, uint8_t *, size_t);
 extern uint32_t runtimeFourfold(const uint8_t *, size_t, uint8_t *, size_t,
@@ -193,6 +195,27 @@ int check_runtime_nat(void) {
     }
     CHECK(succeeds(runtimePlus1, NULL, 0, one, 1) == 0);
     CHECK(succeeds(runtimePlus256, NULL, 0, two_fifty_six, 2) == 0);
+    uint8_t scale_output[8], scale_scratch[32];
+    size_t scale_length = 777;
+    fill(scale_output, sizeof scale_output, 0xa5);
+    CHECK(runtimeWideScale(one, 1, scale_output, sizeof scale_output,
+                           &scale_length, scale_scratch, 13) == 2);
+    CHECK(scale_length == 777 && scale_output[0] == 0xa5);
+    CHECK(runtimeWideScale(one, 1, scale_output, sizeof scale_output,
+                           &scale_length, scale_scratch, 14) == 0);
+    const uint8_t scaled[] = {1, 4, 6, 4, 1};
+    CHECK(scale_length == sizeof scaled &&
+          equal(scale_output, scaled, sizeof scaled) &&
+          scale_output[sizeof scaled] == 0xa5);
+    uint8_t carry = 255;
+    const uint8_t scaled_carry[] = {255, 252, 253, 1, 3, 1};
+    fill(scale_output, sizeof scale_output, 0xa5);
+    CHECK(runtimeWideScale(&carry, 1, scale_output, sizeof scale_output,
+                           &scale_length, scale_scratch,
+                           sizeof scale_scratch) == 0);
+    CHECK(scale_length == sizeof scaled_carry &&
+          equal(scale_output, scaled_carry, sizeof scaled_carry) &&
+          scale_output[sizeof scaled_carry] == 0xa5);
     CHECK(succeeds(runtimeIdentity, two_fifty_six, 2, two_fifty_six, 2) == 0);
     uint8_t ff[] = {255}, five_twelve[] = {0, 2};
     CHECK(succeeds(runtimePlus257, ff, 1, five_twelve, 2) == 0);
