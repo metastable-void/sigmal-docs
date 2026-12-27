@@ -59,6 +59,20 @@ printf 'ASSERT(ALIGN(_end, 4096) < %s, "guest kernel leaves no heap below the ma
 RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=+crt-static -Crelocation-model=static" \
     cargo build --locked --offline --release --target "$host" -p sigmal --features "cli,$backend" --bin sigmalc
 cargo build --locked --offline --release --target "$bare" -p sigmal -p sigmal-c-api --features "$backend" --lib
+sh compiler/prepare-bare-c-api.sh "$target_dir/$bare/release/libsigmal_c_api.a"
+case $backend in
+    llvm-x86|llvm-uefi) c_target=-DSIGMAL_TEST_X86 ;;
+    *) c_target=-DSIGMAL_TEST_WASM ;;
+esac
+"$cc" -std=c11 -Wall -Wextra -Werror -O2 -static -no-pie -Icompiler/c-api \
+    "$c_target" compiler/tests/guest/c-archive.c "$target_dir/$bare/release/libsigmal_c_api.a" \
+    -ldl -lpthread -o "$work/c-archive"
+"$work/c-archive"
+"$cc" -std=c11 -Wall -Wextra -Werror -O2 -static -no-pie -Icompiler/c-api \
+    "$c_target" -DSIGMAL_TEST_HOST_MATH compiler/tests/guest/c-archive.c \
+    "$target_dir/$bare/release/libsigmal_c_api.a" -lm -ldl -lpthread \
+    -o "$work/c-archive-math"
+"$work/c-archive-math"
 set -- --cfg "feature=\"$backend\""
 if [ "$backend" = llvm-uefi ]; then set -- "$@" --cfg 'feature="llvm-x86"'; fi
 WIRE_OBJECTS=$work rustc --edition=2024 -Dwarnings --target "$bare" --crate-type staticlib -Clto -Copt-level=2 \
@@ -89,8 +103,8 @@ ld -r --force-group-allocation "$@" -o "$work/rust.o" "$work/kernel.a"
 "$cc" -ffreestanding -Wall -Wextra -Werror -std=c11 -Icompiler/c-api \
     -c "$guest/caller.c" -o "$work/caller.o"
 "$cc" -static -no-pie -s -Wl,--gc-sections -o "$work/kernel" \
-    "$work/boot.o" "$work/caller.o" "$work/private.o" "$work/backend.o" -lm "$work/check.ld"
-for image in "$work/kernel" "$cli"; do
+    "$work/boot.o" "$work/caller.o" "$work/private.o" "$work/backend.o" "$work/check.ld"
+for image in "$work/kernel" "$work/c-archive" "$work/c-archive-math" "$cli"; do
     readelf -ld "$image" > "$work/headers"
     if grep -E 'INTERP|NEEDED' "$work/headers"; then
         echo "unexpected dynamic dependency in $image" >&2

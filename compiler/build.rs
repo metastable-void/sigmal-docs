@@ -292,14 +292,15 @@ fn main() {
             }
         }
     }
-    if dynamic_gnu {
+    // DECISION(2026-12-28): Bundle bare backend math. Why: freestanding C archives need no external libm.
+    if dynamic_gnu || bare {
         add("libquadmath.a");
     }
     add("libgcc_eh.a");
     add("libgcc.a");
-    if dynamic_gnu {
+    if dynamic_gnu || bare {
         println!("cargo:rerun-if-env-changed=SIGMAL_MUSL_LIBC");
-        add_gnu_math(&mut link, &bin, &out);
+        add_embedded_math(&mut link, &bin, &out);
     }
     run(link.arg("-Wl,--end-group"));
 
@@ -366,9 +367,9 @@ fn main() {
 }
 
 // A static glibc libm can refer to private CPU dispatch data that the
-// dynamic loader does not export. Extract only math and fenv objects from
-// the x86-64 musl archive. Do not let it resolve libc or startup symbols.
-fn add_gnu_math(link: &mut Command, bin: &Path, out: &Path) {
+// dynamic loader does not export. Bare clients also need no external libm.
+// Extract only math and fenv objects from musl, never libc or startup objects.
+fn add_embedded_math(link: &mut Command, bin: &Path, out: &Path) {
     let archive = env::var_os("SIGMAL_MUSL_LIBC")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/lib/x86_64-linux-musl/libc.a"));

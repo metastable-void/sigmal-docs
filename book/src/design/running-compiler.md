@@ -3364,7 +3364,7 @@ wasm-interp answer.wasm -r answer
 
 The call returns `42`. The `--llvm` check also tests both extended and binary128 logarithms on inputs that round to one at lower precision.
 
-For a compiler with no shared dependencies, build the host tools and archives with the static C runtime. This build and the [Rust kernel](#booting-a-rust-kernel-in-qemu) use the static GNU math library and skip both extra archives. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
+For a compiler with no shared dependencies, build the host tools and archives with the static C runtime. This hosted build uses static GNU libm and skips the two extra archives. The [bare Rust kernel](#booting-a-rust-kernel-in-qemu) instead embeds selected musl math and floating-point environment objects and GCC's `libquadmath.a` in the backend. It needs no `-lm` at the final link. The CLI lives under `target/x86_64-unknown-linux-gnu/release/` for this command.
 
 ```sh
 RUSTFLAGS="-Ctarget-feature=+crt-static -Crelocation-model=static" \
@@ -5751,16 +5751,18 @@ In Rust, pass the names to `LinkOptions::link_object_exports` or `LinkOptions::l
 
 ## Booting a Rust kernel in QEMU
 
-By default the [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT. The default build also needs static glibc development files. For a [musl build](#booting-with-musl), use `--musl` and the matching toolchain.
+By default the [test kernel](https://github.com/metastable-void/sigmal-docs/tree/main/compiler/tests/guest) boots directly from a static ELF image on one virtual CPU with 128 MiB of RAM. It has no disk, network device or underlying OS. Build it on x86-64 Linux with the backend tools above, the Rust `x86_64-unknown-none` and `wasm32-unknown-unknown` targets, `readelf`, `timeout`, QEMU with x86 system emulation, a wasm32-capable Clang and WABT. The bare backend build needs the musl development archive and `libquadmath.a`; the default guest also needs static glibc development files for its other C runtime services. For a [musl build](#booting-with-musl), use `--musl` and the matching toolchain.
 
 With the [embedded backend toolchain](#building-the-embedded-backends) configured, build the `no_std` compiler and C API for a bare x86-64 target directly:
 
 ```sh
 cargo build --locked --offline --release --target x86_64-unknown-none \
     -p sigmal-c-api --features llvm
+sh compiler/prepare-bare-c-api.sh \
+    target/x86_64-unknown-none/release/libsigmal_c_api.a
 ```
 
-This produces `libsigmal.rlib`, `libsigmal_c_api.rlib`, and `libsigmal_c_api.a` under `target/x86_64-unknown-none/release/`. The guest check below links the library into a kernel, boots it, and checks the resulting artifacts.
+Cargo produces `libsigmal.rlib`, `libsigmal_c_api.rlib`, and `libsigmal_c_api.a` under `target/x86_64-unknown-none/release/`. The second command prepares the C archive for direct linking: it combines reachable Rust sections into one member and exposes only the C API, leaving LLVM in a separate member. Without it, a C caller can resolve Rust's soft-float `ldexp` or `__floatuntidf` with the wrong calling convention. Run it after each bare Cargo build. The guest check does this automatically, links the rlibs into a Rust kernel and boots it. It also links the prepared C archive into a static client that compiles source held in memory to a Wasm or ELF object without `-lm`. A second static client calls its own `ldexp` and converts a wide integer to a double. Both clients supply the allocation and abort hooks declared in `sigmal.h`.
 
 ```sh
 sh compiler/check-guest.sh
