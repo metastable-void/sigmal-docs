@@ -520,6 +520,10 @@ check_variant_win64_abi() (
         < book/src/examples/variant-choice-tail.sigmal > "$work/variant-choice-tail-win64.ll"
     "$cli" windows-x86_64-ir chooseBool variant/Leaf:Bool,Fork:Self+Self+Bool::Bool \
         < book/src/examples/variant-choice-bool.sigmal > "$work/variant-choice-bool-win64.ll"
+    "$cli" windows-x86_64-ir searchTree variant/Leaf:U32,Fork:Self+U32+Self::Bool/1 \
+        < book/src/examples/variant-runtime-key.sigmal > "$work/variant-runtime-key-win64.ll"
+    "$cli" windows-x86_64-ir keyedFold variant/Leaf:U32,Fork:Self+U32+Self::U32/1 \
+        < book/src/examples/variant-keyed-fold.sigmal > "$work/variant-keyed-fold-win64.ll"
     "$cli" windows-x86_64-ir mapExpr variant-result/Lit:U32,Sub:Self+Self,Pick:Bool+Self+U32+Self \
         < book/src/examples/variant-map.sigmal > "$work/variant-map-win64.ll"
     "$cli" windows-x86_64-ir bumpNat variant-result/Zero,S:Self \
@@ -544,7 +548,7 @@ check_variant_win64_abi() (
         < book/src/examples/variant-wide-sum.sigmal > "$work/variant-wide-win64.ll"
     "$cli" windows-x86_64-ir boolFold variant/Leaf:U32,Flag:Bool,Wrap:Self::Bool \
         < book/src/examples/variant-computed-bool.sigmal > "$work/variant-bool-fold-win64.ll"
-    for name in variant-score variant-expr variant-list variant-list-bool variant-right variant-choice-tail variant-choice-bool variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross variant-bool variant-wide variant-bool-fold; do
+    for name in variant-score variant-expr variant-list variant-list-bool variant-right variant-choice-tail variant-choice-bool variant-runtime-key variant-keyed-fold variant-map variant-nat-bump variant-choice variant-inspect variant-inspect-permuted variant-scalar variant-selected variant-selected-result variant-cross variant-bool variant-wide variant-bool-fold; do
         sed 's/^define i32 @/define win64cc i32 @/' \
             "$work/$name-win64.ll" > "$work/$name-win64-host.ll"
         "$tools/llc" -filetype=obj -relocation-model=pic -mtriple=x86_64-unknown-linux-gnu \
@@ -556,6 +560,8 @@ check_variant_win64_abi() (
         "$work/variant-list-win64-host.o" "$work/variant-list-bool-win64-host.o" \
         "$work/variant-right-win64-host.o" \
         "$work/variant-choice-tail-win64-host.o" "$work/variant-choice-bool-win64-host.o" \
+        "$work/variant-runtime-key-win64-host.o" \
+        "$work/variant-keyed-fold-win64-host.o" \
         "$work/variant-map-win64-host.o" \
         "$work/variant-nat-bump-win64-host.o" \
         "$work/variant-choice-win64-host.o" \

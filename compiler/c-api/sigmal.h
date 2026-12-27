@@ -421,7 +421,9 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
 
 /* Export a checked U32 fold over one closed, unindexed variant family.
    Use SIGMAL_IR or SIGMAL_OBJECT with WASM32, X86_64 or WINDOWS_X86_64.
-   Set arity to zero and leave import_u32 and objects empty. Supply 1 to 64
+   Set arity to zero or one and leave import_u32 and objects empty. Arity one
+   describes one U32 parameter after the family parameter in checked source.
+   Supply 1 to 64
    constructor cases in tag order, covering every constructor exactly once.
    A tag word is the zero-based index of its case. Each UTF-8 key names one
    constructor. Field bytes follow the constructor's declaration order;
@@ -429,17 +431,19 @@ sigmal_status sigmal_build_c_records_into(const sigmal_request *request,
    child of the same family. A constructor has at most 64 fields;
    an empty fields range denotes a nullary constructor.
    The checked function must directly match its input and return U32, or
-   apply one closed machine-scalar seed to a tail-recursive match that follows
+   apply one machine-scalar seed to a tail-recursive match that follows
    one direct child per step, including a Bool choice of child or an early
    scalar result. A structural recursive match may use U32 child answers.
-   Checked units with ownership
-   contracts or proof-package evidence need an explicit grant
+   The seed and arms may use the extra U32 parameter when arity is one.
+   Checked units with ownership contracts or proof-package evidence need an explicit grant
    boundary and are rejected here.
 
    The generated entry has this C signature, with the target's size_t and
    calling convention:
      uint32_t entry(const uint64_t *nodes, size_t word_count,
                     uint64_t *scratch, size_t scratch_cap, uint32_t *out);
+   With arity one, add uint32_t key between word_count and scratch. The
+   described result type replaces uint32_t at out for the scalar API below.
    Nodes are consecutive words: a tag, then one word per constructor field.
    A child word is the zero-based ordinal of an earlier node. The last node
    is the root; earlier nodes may be shared. Narrow scalars occupy the low

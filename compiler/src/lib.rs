@@ -839,8 +839,9 @@ impl<'a> Export<'a> {
         self.variant_scalar_ir(unit, cases, Scalar::U32, target)
     }
 
-    /// Fold caller-supplied nodes to a checked machine scalar. The result
-    /// pointer holds that scalar's C representation; Unit is not supported.
+    /// Fold caller-supplied nodes to a checked machine scalar. Arity one adds
+    /// one U32 parameter after the node count. The result pointer holds that
+    /// scalar's C representation; Unit is not supported.
     pub fn variant_scalar_ir(
         self,
         unit: &Checked,
@@ -854,12 +855,12 @@ impl<'a> Export<'a> {
                 "variant export needs explicit ownership grants for contract or package evidence",
             ));
         }
-        if self.arity != 0 || self.import_u32.is_some() || cases.len() > 64 {
+        if self.arity > 1 || self.import_u32.is_some() || cases.len() > 64 {
             return Err(Diagnostic::unsupported(
-                "variant export needs no scalar arguments or imports and at most 64 tags",
+                "variant export permits at most one U32 argument, no imports, and at most 64 tags",
             ));
         }
-        emit::variant_scalar_ir(unit, self.name, cases, result, target)
+        emit::variant_scalar_ir(unit, self.name, cases, result, self.arity, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

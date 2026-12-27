@@ -1,0 +1,12 @@
+&{ U32; wrapAdd; } = .machine;
+Tree = #@{} {
+    Leaf(value : U32);
+    Fork(left : Tree)(pivot : U32)(right : Tree);
+};
+\ (tree : Tree) (key : U32) -> U32 = {
+    go = \ (t : Tree) -> U32 = ^ t {
+        Leaf value => wrapAdd value key;
+        Fork left pivot right => wrapAdd (wrapAdd (go left) pivot) (wrapAdd (go right) key);
+    };
+    go tree
+}

@@ -58,6 +58,7 @@ write_fixture() {
     write_fixture variant_cross_family_source book/src/examples/variant-cross-family.sigmal
     write_fixture variant_computed_bool_source book/src/examples/variant-computed-bool.sigmal
     write_fixture variant_wide_sum_source book/src/examples/variant-wide-sum.sigmal
+    write_fixture variant_runtime_key_source book/src/examples/variant-runtime-key.sigmal
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture identity_source "$fixture"
@@ -194,6 +195,10 @@ check_c() {
                         < "$repo/book/src/examples/variant-choice-tail.sigmal" > variant-choice-x86.o
                     "$cli" x86_64-object chooseBool variant/Leaf:Bool,Fork:Self+Self+Bool::Bool \
                         < "$repo/book/src/examples/variant-choice-bool.sigmal" > variant-choice-bool-x86.o
+                    "$cli" x86_64-object searchTree variant/Leaf:U32,Fork:Self+U32+Self::Bool/1 \
+                        < "$repo/book/src/examples/variant-runtime-key.sigmal" > variant-runtime-key-x86.o
+                    "$cli" x86_64-object keyedFold variant/Leaf:U32,Fork:Self+U32+Self::U32/1 \
+                        < "$repo/book/src/examples/variant-keyed-fold.sigmal" > variant-keyed-fold-x86.o
                     "$cc" -std=c11 -Wall -Wextra -Werror \
                         "$repo/book/src/examples/c-api-record-caller.c" record.o \
                         -o record-client
@@ -217,7 +222,8 @@ check_c() {
                         variant-nat-c-api-x86.o \
                         variant-wide-c-api-x86.o variant-bool-fold-c-api-x86.o \
                         variant-list-x86.o variant-list-bool-x86.o variant-right-x86.o \
-                        variant-choice-x86.o variant-choice-bool-x86.o \
+                        variant-choice-x86.o variant-choice-bool-x86.o variant-runtime-key-x86.o \
+                        variant-keyed-fold-x86.o \
                         -o variant-client
                     ./variant-client
                     if [ "$expect_llvm" = yes ]; then
@@ -241,6 +247,10 @@ check_c() {
                 < "$repo/book/src/examples/variant-choice-tail.sigmal" > variant-choice-wasm.o
             "$cli" wasm32-object chooseBool variant/Leaf:Bool,Fork:Self+Self+Bool::Bool \
                 < "$repo/book/src/examples/variant-choice-bool.sigmal" > variant-choice-bool-wasm.o
+            "$cli" wasm32-object searchTree variant/Leaf:U32,Fork:Self+U32+Self::Bool/1 \
+                < "$repo/book/src/examples/variant-runtime-key.sigmal" > variant-runtime-key-wasm.o
+            "$cli" wasm32-object keyedFold variant/Leaf:U32,Fork:Self+U32+Self::U32/1 \
+                < "$repo/book/src/examples/variant-keyed-fold.sigmal" > variant-keyed-fold-wasm.o
             llvm_tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
             wasm_ld="${LLD_PREFIX:-$(dirname "$llvm_tools")}/bin/wasm-ld"
             "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
@@ -276,7 +286,8 @@ check_c() {
                 variant-bool-c-api-wasm.o \
                 variant-wide-c-api-wasm.o variant-bool-fold-c-api-wasm.o \
                 variant-list-wasm.o variant-list-bool-wasm.o variant-right-wasm.o \
-                variant-choice-wasm.o variant-choice-bool-wasm.o \
+                variant-choice-wasm.o variant-choice-bool-wasm.o variant-runtime-key-wasm.o \
+                variant-keyed-fold-wasm.o \
                 -o variant-client.wasm
             test "$(wasm-interp variant-client.wasm -r check_variant_export)" = \
                 'check_variant_export() => i32:0'

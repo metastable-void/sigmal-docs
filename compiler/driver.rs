@@ -246,23 +246,28 @@ impl<'a> Build<'a> {
             if has_objects || !options.is_empty() {
                 return Err("a variant export takes no options or objects".into());
             }
-            let (keys, output, scalar_result) = if map {
+            let (keys, output, scalar_result, arity) = if map {
                 let (input, output) = keys
                     .split_once("::")
                     .ok_or("variant map needs input and output case tables separated by ::")?;
-                (input, Some(variant_cases(output)?), Scalar::U32)
+                (input, Some(variant_cases(output)?), Scalar::U32, 0)
             } else if result_family {
-                (keys, None, Scalar::U32)
+                (keys, None, Scalar::U32, 0)
             } else {
                 let (keys, result) = keys.split_once("::").unwrap_or((keys, "U32"));
+                let (result, arity) = match result.split_once('/') {
+                    Some((result, "1")) => (result, 1),
+                    Some(_) => return Err("variant scalar argument must use ::RESULT/1".into()),
+                    None => (result, 0),
+                };
                 let result = scalar(result)?;
                 if result == Scalar::Unit {
                     return Err("variant scalar result cannot be Unit".into());
                 }
-                (keys, None, result)
+                (keys, None, result, arity)
             };
             let tags = variant_cases(keys)?;
-            let export = Export::new(name, 0);
+            let export = Export::new(name, arity);
             export.validate()?;
             if matches!(format, Format::Object(_)) {
                 target.require_backend()?;

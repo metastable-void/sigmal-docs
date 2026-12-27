@@ -605,6 +605,7 @@ unsafe fn run(
         &bindings,
         Some((Bindings::Variants(..) | Bindings::VariantMap(..), _))
     );
+    let scalar_variant = matches!(&bindings, Some((Bindings::Variants(_, Some(_)), _)));
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
     let target_required = matches!(operation, 2..=BYTES_LINK) || nat_export || list_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
@@ -670,14 +671,15 @@ unsafe fn run(
         ));
     }
     if variant_export
-        && (arity != 0
+        && (arity > 1
+            || (arity == 1 && !scalar_variant)
             || import_u32.len != 0
             || object_count != 0
             || !matches!(operation, 1 | 2)
             || !matches!(target, 0 | 1 | 6))
     {
         return Err(invalid(
-            "variant exports need IR or object, a C ABI target, and no arguments, imports or objects",
+            "variant exports need IR or object, a C ABI target, at most one U32 scalar argument, and no imports or objects",
         ));
     }
     if !matches!(operation, 3 | 4) && !executable && object_count != 0 {

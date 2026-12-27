@@ -1,0 +1,14 @@
+&{ U32; eqWord; ltWord; } = .machine;
+&{ Bool; } = .std.core;
+Tree = #@{} {
+    Leaf(value : U32);
+    Fork(left : Tree)(pivot : U32)(right : Tree);
+};
+search = \ (tree : Tree) (key : U32) -> Bool = ^ tree {
+    Leaf value => eqWord value key;
+    Fork left pivot right => ^ ltWord key pivot {
+        True => search left key;
+        False => search right key;
+    };
+};
+search

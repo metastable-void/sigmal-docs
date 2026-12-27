@@ -35,7 +35,7 @@ struct Arm {
     value: Id,
 }
 
-type CheckedArms = (Id, Vec<Id>, Id, Vec<Arm>, Option<(Id, Id)>);
+type CheckedArms = (Id, Vec<Id>, Id, Vec<Arm>, Option<(Id, Id)>, Option<Id>);
 
 enum TailAction {
     Done(Id),
@@ -371,6 +371,7 @@ fn arms(
     unit: &Checked,
     cases: &[(&str, &[VariantField])],
     mode: ResultMode,
+    arity: usize,
 ) -> Result<CheckedArms> {
     let Node::Pi {
         var,
@@ -383,7 +384,26 @@ fn arms(
         ));
     };
     let input = k.put(Node::Var)?;
-    let result_type = k.replace(result, var, input, 0)?;
+    let mut result_type = k.replace(result, var, input, 0)?;
+    let mut action = k.apply(unit.result.value, input, 0)?;
+    let seed_input = if arity == 1 {
+        let Node::Pi {
+            var,
+            domain: U32,
+            result,
+        } = *k.get(result_type)
+        else {
+            return Err(Diagnostic::unsupported(
+                "variant export's extra parameter must be U32",
+            ));
+        };
+        let key = k.put(Node::Var)?;
+        result_type = k.replace(result, var, key, 0)?;
+        action = k.apply(action, key, 0)?;
+        Some(key)
+    } else {
+        None
+    };
     if match mode {
         ResultMode::Scalar(scalar) => !k.equal(result_type, scalar.ty(), 0)?,
         ResultMode::Same => !k.equal(result_type, domain, 0)?,
@@ -395,7 +415,6 @@ fn arms(
             ResultMode::Other => "variant map result must not depend on its input value",
         }));
     }
-    let action = k.apply(unit.result.value, input, 0)?;
     let (action, seed) = match *k.get(action) {
         Node::App(fold, seed)
             if matches!(mode, ResultMode::Scalar(_))
@@ -450,10 +469,13 @@ fn arms(
         };
         if field_scalar(state).is_none()
             || !k.equal(result, result_type, 0)?
-            || !k.free_variables(seed)?.is_empty()
+            || !k
+                .free_variables(seed)?
+                .iter()
+                .all(|var| Some(*var) == seed_input)
         {
             return Err(Diagnostic::unsupported(
-                "variant accumulator needs a closed machine-scalar seed and result",
+                "variant accumulator seed needs only its U32 parameter",
             ));
         }
         Some((motive, state))
@@ -579,6 +601,7 @@ fn arms(
         result_type,
         result,
         seed.zip(state_motive.map(|(_, state)| state)),
+        seed_input,
     ))
 }
 
@@ -635,10 +658,16 @@ fn tail_action(
     ))
 }
 
-fn tail_actions(k: &mut Kernel, arms: &[Arm], state_var: Id) -> Result<Vec<TailAction>> {
+fn tail_actions(
+    k: &mut Kernel,
+    arms: &[Arm],
+    state_var: Id,
+    seed_input: Option<Id>,
+) -> Result<Vec<TailAction>> {
     arms.iter()
         .map(|arm| {
             let mut allowed = alloc::vec![state_var];
+            allowed.extend(seed_input);
             for field in &arm.fields {
                 if let ArmField::Scalar { slot, .. } = field {
                     allowed.push(*slot);
@@ -1347,6 +1376,7 @@ pub(crate) fn variant_scalar_ir(
     name: &str,
     cases: &[(&str, &[VariantField])],
     result: Scalar,
+    arity: usize,
     target: Target,
 ) -> Result<String> {
     if result == Scalar::Unit {
@@ -1354,7 +1384,15 @@ pub(crate) fn variant_scalar_ir(
             "variant scalar result cannot be Unit",
         ));
     }
-    variant_ir_mode(unit, name, cases, None, target, ResultMode::Scalar(result))
+    variant_ir_mode(
+        unit,
+        name,
+        cases,
+        None,
+        target,
+        ResultMode::Scalar(result),
+        arity,
+    )
 }
 
 pub(crate) fn variant_result_ir(
@@ -1363,7 +1401,7 @@ pub(crate) fn variant_result_ir(
     cases: &[(&str, &[VariantField])],
     target: Target,
 ) -> Result<String> {
-    variant_ir_mode(unit, name, cases, Some(cases), target, ResultMode::Same)
+    variant_ir_mode(unit, name, cases, Some(cases), target, ResultMode::Same, 0)
 }
 
 pub(crate) fn variant_map_ir(
@@ -1380,6 +1418,7 @@ pub(crate) fn variant_map_ir(
         Some(output_cases),
         target,
         ResultMode::Other,
+        0,
     )
 }
 
@@ -1390,10 +1429,12 @@ fn variant_ir_mode(
     output_cases: Option<&[(&str, &[VariantField])]>,
     target: Target,
     mode: ResultMode,
+    arity: usize,
 ) -> Result<String> {
     // DECISION(2026-12-27): Keep an output ordinal and prefix end for each input node. Why: returning an earlier child must exclude later writes from the returned stream. Rejected: cursor alone (it can leave another node after the root).
     let mut k = unit.kernel.clone();
-    let (input_family, input_params, result_type, arms, seed) = arms(&mut k, unit, cases, mode)?;
+    let (input_family, input_params, result_type, arms, seed, seed_input) =
+        arms(&mut k, unit, cases, mode, arity)?;
     // DECISION(2026-12-27): Validate every node before walking one tail path. Why: a checked accumulator needs its own state at each visit, while the existing scratch word can hold the node offset.
     let tail = seed
         .map(|(seed, state_type)| {
@@ -1402,7 +1443,7 @@ fn variant_ir_mode(
                 seed,
                 state_type,
                 state_var,
-                tail_actions(&mut k, &arms, state_var)?,
+                tail_actions(&mut k, &arms, state_var, seed_input)?,
             ))
         })
         .transpose()?;
@@ -1446,12 +1487,20 @@ fn variant_ir_mode(
         format!(
             "define i32 @{name}(ptr %nodes, {size} %word_count, ptr %scratch, {size} %scratch_cap, ptr %output, {size} %output_cap, ptr %output_len) {{\n"
         )
+    } else if arity == 1 {
+        format!(
+            "define i32 @{name}(ptr %nodes, {size} %word_count, i32 %arg0, ptr %scratch, {size} %scratch_cap, ptr %out) {{\n"
+        )
     } else {
         format!(
             "define i32 @{name}(ptr %nodes, {size} %word_count, ptr %scratch, {size} %scratch_cap, ptr %out) {{\n"
         )
     };
-    let mut body = Body::new(&mut ir, BTreeMap::new(), target);
+    let mut entry_inputs = BTreeMap::new();
+    if let Some(key) = seed_input {
+        entry_inputs.insert(key, (U32, "%arg0".into()));
+    }
+    let mut body = Body::new(&mut ir, entry_inputs.clone(), target);
     writeln!(
         body.ir,
         "  %variant_cursor_slot = alloca {size}
@@ -1765,7 +1814,7 @@ fn variant_ir_mode(
             )
             .unwrap();
         }
-        body.inputs.clear();
+        body.inputs = entry_inputs.clone();
         writeln!(
             body.ir,
             "  %variant_cursor_next{i} = add {size} %variant_cursor, {}
@@ -1837,7 +1886,7 @@ fn variant_ir_mode(
                 *state_type,
                 scalar_result.expect("scalar accumulator result"),
             )?;
-            body.inputs.clear();
+            body.inputs = entry_inputs.clone();
         }
     }
     body.finish();

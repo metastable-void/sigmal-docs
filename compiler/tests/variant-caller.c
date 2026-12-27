@@ -29,6 +29,12 @@ extern uint32_t VARIANT_ABI choosePath(
 extern uint32_t VARIANT_ABI chooseBool(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, _Bool *out);
+extern uint32_t VARIANT_ABI searchTree(
+    const uint64_t *nodes, size_t word_count, uint32_t key,
+    uint64_t *scratch, size_t scratch_cap, _Bool *out);
+extern uint32_t VARIANT_ABI keyedFold(
+    const uint64_t *nodes, size_t word_count, uint32_t key,
+    uint64_t *scratch, size_t scratch_cap, uint32_t *out);
 extern uint32_t VARIANT_ABI mapExpr(
     const uint64_t *nodes, size_t word_count, uint64_t *scratch,
     size_t scratch_cap, uint64_t *output, size_t output_cap,
@@ -135,6 +141,30 @@ int main(void) {
     if (chooseBool(bool_left, 8, scratch, 3, &fold_flag.value) != 0 || fold_flag.value ||
         fold_flag.before != 0xa5 || fold_flag.after != 0x5a)
         return 99;
+    const uint64_t search_tree[] = {0, 5, 0, 9, 1, 0, 7, 1};
+    if (searchTree(search_tree, 8, 5, scratch, 3, &fold_flag.value) != 0 || !fold_flag.value)
+        return 102;
+    if (searchTree(search_tree, 8, 9, scratch, 3, &fold_flag.value) != 0 || !fold_flag.value)
+        return 103;
+    if (searchTree(search_tree, 8, 7, scratch, 3, &fold_flag.value) != 0 || fold_flag.value)
+        return 104;
+    fold_flag.value = 1;
+    if (searchTree(search_tree, 8, 5, scratch, 2, &fold_flag.value) != 2 || !fold_flag.value)
+        return 105;
+    const uint64_t invalid_search_child[] = {0, 5, 0, 9, 1, 0, 7, 9};
+    if (searchTree(invalid_search_child, 8, 5, scratch, 3, &fold_flag.value) != 1 ||
+        !fold_flag.value || fold_flag.before != 0xa5 || fold_flag.after != 0x5a)
+        return 106;
+    uint32_t keyed_result = 0;
+    if (keyedFold(search_tree, 8, 100, scratch, 3, &keyed_result) != 0 || keyed_result != 321)
+        return 107;
+    if (keyedFold(search_tree, 8, 1, scratch, 3, &keyed_result) != 0 || keyed_result != 24)
+        return 108;
+    const uint64_t high_tree[] = {0, UINT32_C(0x7fffffff), 0, UINT32_C(0x80000001),
+                                  1, 0, UINT32_C(0x80000000), 1};
+    if (searchTree(high_tree, 8, UINT32_C(0x7fffffff), scratch, 3, &fold_flag.value) != 0 ||
+        !fold_flag.value)
+        return 109;
     const uint64_t blue[] = {2, 41, 1};
     const uint64_t float_bits[] = {3, UINT64_C(0x7fc01234)};
     const uint64_t tree[] = {0, 50, 0, 8, 1, 0, 1};

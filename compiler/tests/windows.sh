@@ -57,13 +57,19 @@ PATH=/nonexistent "$cli" windows-x86_64-object choosePath variant/Leaf:U32,Fork:
     < book/src/examples/variant-choice-tail.sigmal > "$work/variant-choice-tail.obj"
 PATH=/nonexistent "$cli" windows-x86_64-object chooseBool variant/Leaf:Bool,Fork:Self+Self+Bool::Bool \
     < book/src/examples/variant-choice-bool.sigmal > "$work/variant-choice-bool.obj"
-for name in foldList all42 rightPath choosePath chooseBool; do
+PATH=/nonexistent "$cli" windows-x86_64-object searchTree variant/Leaf:U32,Fork:Self+U32+Self::Bool/1 \
+    < book/src/examples/variant-runtime-key.sigmal > "$work/variant-runtime-key.obj"
+PATH=/nonexistent "$cli" windows-x86_64-object keyedFold variant/Leaf:U32,Fork:Self+U32+Self::U32/1 \
+    < book/src/examples/variant-keyed-fold.sigmal > "$work/variant-keyed-fold.obj"
+for name in foldList all42 rightPath choosePath chooseBool searchTree keyedFold; do
     case $name in
         foldList) object="$work/variant-list.obj" ;;
         all42) object="$work/variant-list-bool.obj" ;;
         rightPath) object="$work/variant-right.obj" ;;
         choosePath) object="$work/variant-choice-tail.obj" ;;
         chooseBool) object="$work/variant-choice-bool.obj" ;;
+        searchTree) object="$work/variant-runtime-key.obj" ;;
+        keyedFold) object="$work/variant-keyed-fold.obj" ;;
     esac
     "$llvm_bin/llvm-nm" -u "$object" > "$work/$name-undefined"
     test ! -s "$work/$name-undefined"

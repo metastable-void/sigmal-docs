@@ -1725,6 +1725,33 @@ static void test_variant_export(void) {
     sigmal_artifact_release(artifact);
     sigmal_artifact_release(typed);
     artifact = NULL;
+    const uint8_t search_leaf[] = {SIGMAL_U32};
+    const uint8_t search_fork[] = {SIGMAL_VARIANT_CHILD, SIGMAL_U32, SIGMAL_VARIANT_CHILD};
+    sigmal_variant_case search_cases[] = {
+        {B("Leaf"), {(const uint8_t *)search_leaf, sizeof search_leaf}},
+        {B("Fork"), {(const uint8_t *)search_fork, sizeof search_fork}},
+    };
+    req.source = (sigmal_bytes){variant_runtime_key_source, sizeof variant_runtime_key_source};
+    req.export_name = B("searchTree");
+    req.arity = 1;
+    for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
+        req.target = ir_targets[i];
+        assert(sigmal_build_variant_scalars_into(&req, NULL, search_cases, 2, SIGMAL_BOOL, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *ir = sigmal_artifact_view(artifact, &length);
+        const char *key_arg = "i32 %arg0, ptr %scratch";
+        int found_key_arg = 0;
+        for (size_t j = 0; j + strlen(key_arg) <= length; ++j)
+            if (!memcmp(ir + j, key_arg, strlen(key_arg))) found_key_arg = 1;
+        assert(length > 50 && found_key_arg);
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.arity = 0;
+    assert(sigmal_build_variant_scalars_into(&req, NULL, search_cases, 2, SIGMAL_BOOL, delivery) == SIGMAL_REQUEST_FAILED);
+    req.arity = 2;
+    assert(sigmal_build_variant_scalars_into(&req, NULL, search_cases, 2, SIGMAL_BOOL, delivery) == SIGMAL_REQUEST_FAILED);
+    req.arity = 0;
     req.source = (sigmal_bytes){variant_wide_sum_source, sizeof variant_wide_sum_source};
     req.export_name = B("wideSum");
     for (size_t i = 0; i < sizeof ir_targets / sizeof ir_targets[0]; ++i) {
@@ -1765,7 +1792,11 @@ static void test_variant_export(void) {
     assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
     expr_cases[1].fields = (sigmal_bytes){sub, sizeof sub};
     req.arity = 1;
+    req.source = (sigmal_bytes){variant_expr_source, sizeof variant_expr_source};
+    req.export_name = B("evalExpr");
     assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
+    req.source = B("missing");
+    assert(sigmal_build_variant_results_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);
     req.arity = 0;
     req.import_u32 = B("other");
     assert(sigmal_build_variants_into(&req, NULL, expr_cases, 3, delivery) == SIGMAL_REQUEST_FAILED);

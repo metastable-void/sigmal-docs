@@ -13,6 +13,7 @@ const LIST_BOOL: &str = include_str!("../../book/src/examples/variant-list-bool.
 const RIGHT_PATH: &str = include_str!("../../book/src/examples/variant-right-path.sigmal");
 const CHOICE_TAIL: &str = include_str!("../../book/src/examples/variant-choice-tail.sigmal");
 const CHOICE_BOOL: &str = include_str!("../../book/src/examples/variant-choice-bool.sigmal");
+const RUNTIME_KEY: &str = include_str!("../../book/src/examples/variant-runtime-key.sigmal");
 const MAP: &str = include_str!("../../book/src/examples/variant-map.sigmal");
 const CASES: &[(&str, &[V])] = &[
     ("Red", &[]),
@@ -166,6 +167,47 @@ fn a_choice_cannot_hide_a_non_tail_accumulator_call() {
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported,
+    );
+}
+
+#[test]
+fn a_variant_fold_can_take_one_runtime_u32_key() {
+    let checked = Compiler::new().check(RUNTIME_KEY.as_bytes()).unwrap();
+    let cases = &[
+        ("Leaf", &[WORD][..]),
+        ("Fork", &[V::Child, WORD, V::Child][..]),
+    ];
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("searchTree", 1)
+            .variant_scalar_ir(&checked, cases, Scalar::Bool, target)
+            .unwrap();
+        assert!(ir.contains("i32 %arg0, ptr %scratch"));
+        assert!(ir.contains("store i32 %arg0, ptr %variant_state_slot"));
+    }
+    assert_eq!(
+        Export::new("bad", 0)
+            .variant_scalar_ir(&checked, cases, Scalar::Bool, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("bad", 2)
+            .variant_scalar_ir(&checked, cases, Scalar::Bool, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let wide_key = br"&{ U32; U64; } = .machine;
+        Tree = #@{} { Leaf(value : U32); };
+        \ (tree : Tree) (key : U64) -> U32 = ^ tree { Leaf value => value; }";
+    let checked = Compiler::new().check(wide_key).unwrap();
+    assert_eq!(
+        Export::new("bad", 1)
+            .variant_ir(&checked, &[("Leaf", &[WORD])], Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
     );
 }
 
