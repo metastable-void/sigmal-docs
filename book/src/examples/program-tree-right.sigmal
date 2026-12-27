@@ -1,0 +1,19 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+Tree = #@{} {
+    Leaf(byte : U8);
+    Fork(left : Tree)(right : Tree);
+};
+
+grow = \ (xs : List U8) -> Tree = ^ xs {
+    Nil => Tree.Leaf 7;
+    Cons byte tail => Tree.Fork (grow tail) (Tree.Leaf byte);
+};
+
+rightmost = \ (tree : Tree) -> List U8 = ^ tree {
+    Leaf byte => List.Cons U8 byte (List.Nil U8);
+    Fork _ right => rightmost right;
+};
+
+\ (xs : List U8) -> List U8 = rightmost (grow xs)

@@ -210,6 +210,63 @@ pick = \ (byte : U8) -> Stack U8 = ^ eqWord (widen byte) 0 {
 }
 
 #[test]
+fn an_internal_tree_can_recurse_over_two_children() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-tree.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("treeProgram", target).unwrap();
+        assert!(ir.contains("child_case"));
+        assert!(ir.contains("_answer1"));
+    }
+}
+
+#[test]
+fn an_unused_recursive_child_is_not_evaluated() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-tree-shared.sigmal"
+        ))
+        .unwrap();
+    let ir = unit.program_ir("leftmostProgram", Target::X86_64).unwrap();
+    assert!(!ir.contains("_answer1"));
+}
+
+#[test]
+fn an_unused_first_child_keeps_the_second_answer() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-tree-right.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("rightmostProgram", target).is_ok());
+    }
+}
+
+#[test]
+fn a_function_valued_recursive_child_needs_another_runtime_shape() {
+    let source = br#"&{ List; } = .std.core;
+&{ U8; } = .machine;
+Tree = #@{} { Leaf; Branch(child : U8 -> Tree); };
+make = \ (xs : List U8) -> Tree = ^ xs {
+    Nil => Tree.Leaf;
+    Cons _ tail => Tree.Branch (\ (byte : U8) -> Tree = make tail);
+};
+walk = \ (tree : Tree) -> List U8 = ^ tree {
+    Leaf => List.Nil U8;
+    Branch child => walk (child 0);
+};
+\ (xs : List U8) -> List U8 = walk (make xs)"#;
+    let unit = Compiler::new().check(source).unwrap();
+    let error = unit.program_ir("walkProgram", Target::X86_64).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("direct recursive fields"));
+}
+
+#[test]
 fn portable_package_needs_explicit_export_grants() {
     let original = Compiler::new()
         .check(include_bytes!(

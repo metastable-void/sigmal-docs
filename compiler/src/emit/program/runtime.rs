@@ -219,18 +219,17 @@ after_child:
   %child_case = load i64, ptr %frame_a_ptr, align 1
   %child_cons = load i64, ptr %frame_b_ptr, align 1
   %child_env = load i64, ptr %frame_env_ptr, align 1
-  %child_pop = add i64 %sp, 4
-  store i64 %child_pop, ptr %sp_slot, align 1
+  %child_index_slot = add i64 %sp, 4
+  %child_index_ptr = getelementptr i64, ptr %scratch, i64 %child_index_slot
+  %child_index = load i64, ptr %child_index_ptr, align 1
+  %child_answers_slot = add i64 %sp, 5
+  %child_answers_ptr = getelementptr i64, ptr %scratch, i64 %child_answers_slot
+  %child_answers = load i64, ptr %child_answers_ptr, align 1
   switch i64 %child_case, label %invalid [
 ");
     for (&id, expr) in &program.terms {
-        if matches!(
-            expr,
-            Expr::Case {
-                recursive: Some(_),
-                ..
-            }
-        ) {
+        if matches!(expr, Expr::Case { arms, .. } if arms.iter().any(|arm| !arm.children.is_empty()))
+        {
             writeln!(ir, "    i64 {id}, label %child_case{id}").unwrap();
         }
     }
@@ -298,7 +297,6 @@ fn emit_cases(ir: &mut String, program: &Program) {
         let Expr::Case {
             ref arms,
             ref nullary,
-            recursive,
             ..
         } = *expr
         else {
@@ -317,9 +315,8 @@ fn emit_cases(ir: &mut String, program: &Program) {
         ir.push_str("  ]\n");
         for (index, arm) in arms.iter().enumerate() {
             writeln!(ir, "case{id}_arm{index}:").unwrap();
-            if recursive.is_some_and(|(constructor, _)| constructor == index) {
-                let (_, child) = recursive.expect("recursive arm has a child");
-                writeln!(ir, "  %case{id}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env, i64 4)\n  br i1 %case{id}_pushed, label %case{id}_child, label %exhausted\ncase{id}_child:\n  %case{id}_child_base = sub i64 %case_value, 1\n  %case{id}_child_index = add i64 %case{id}_child_base, {}\n  %case{id}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_child_index\n  %case{id}_child_value = load i64, ptr %case{id}_child_ptr, align 1\n  store i64 %case{id}_child_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  br label %case_dispatch", child + 1).unwrap();
+            if let Some(&child) = arm.children.first() {
+                writeln!(ir, "  %case{id}_arm{index}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env, i64 6)\n  br i1 %case{id}_arm{index}_pushed, label %case{id}_arm{index}_child, label %exhausted\ncase{id}_arm{index}_child:\n  %case{id}_arm{index}_sp = load i64, ptr %sp_slot, align 1\n  %case{id}_arm{index}_index_slot = add i64 %case{id}_arm{index}_sp, 4\n  %case{id}_arm{index}_index_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_index_slot\n  store i64 0, ptr %case{id}_arm{index}_index_ptr, align 1\n  %case{id}_arm{index}_answers_slot = add i64 %case{id}_arm{index}_sp, 5\n  %case{id}_arm{index}_answers_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_answers_slot\n  store i64 %case_env, ptr %case{id}_arm{index}_answers_ptr, align 1\n  %case{id}_arm{index}_child_index = add i64 %case{id}_base, {}\n  %case{id}_arm{index}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_child_index\n  %case{id}_arm{index}_child_value = load i64, ptr %case{id}_arm{index}_child_ptr, align 1\n  store i64 %case{id}_arm{index}_child_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  br label %case_dispatch", child + 1).unwrap();
             } else {
                 emit_case_arm(
                     ir,
@@ -327,32 +324,54 @@ fn emit_cases(ir: &mut String, program: &Program) {
                     arm,
                     "%case_value",
                     "%case_env",
-                    None,
                 );
             }
         }
-        if let Some((constructor, _)) = recursive {
-            writeln!(ir, "child_case{id}:").unwrap();
-            emit_case_arm(
-                ir,
-                &format!("child_case{id}"),
-                &arms[constructor],
-                "%child_cons",
-                "%child_env",
-                Some("%child_answer"),
-            );
+        if arms.iter().any(|arm| !arm.children.is_empty()) {
+            writeln!(ir, "child_case{id}:\n  %child_case{id}_base = sub i64 %child_cons, 1\n  %child_case{id}_tag_ptr = getelementptr i64, ptr %scratch, i64 %child_case{id}_base\n  %child_case{id}_tag = load i64, ptr %child_case{id}_tag_ptr, align 1\n  switch i64 %child_case{id}_tag, label %invalid [").unwrap();
+            for (index, arm) in arms.iter().enumerate() {
+                if !arm.children.is_empty() {
+                    writeln!(ir, "    i64 {index}, label %child_case{id}_arm{index}").unwrap();
+                }
+            }
+            ir.push_str("  ]\n");
+            for (index, arm) in arms.iter().enumerate() {
+                if arm.children.is_empty() {
+                    continue;
+                }
+                writeln!(
+                    ir,
+                    "child_case{id}_arm{index}:\n  switch i64 %child_index, label %invalid ["
+                )
+                .unwrap();
+                for child in 0..arm.children.len() {
+                    writeln!(
+                        ir,
+                        "    i64 {child}, label %child_case{id}_arm{index}_answer{child}"
+                    )
+                    .unwrap();
+                }
+                ir.push_str("  ]\n");
+                for (child, &binder) in arm.answers.iter().enumerate() {
+                    let prefix = format!("child_case{id}_arm{index}_answer{child}");
+                    if child + 1 == arm.answers.len() {
+                        writeln!(ir, "{prefix}:\n  %child_case{id}_arm{index}_pop = add i64 %sp, 6\n  store i64 %child_case{id}_arm{index}_pop, ptr %sp_slot, align 1").unwrap();
+                    } else {
+                        writeln!(ir, "{prefix}:").unwrap();
+                    }
+                    writeln!(ir, "  %{prefix}_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 %child_answer, i64 %child_answers)\n  %{prefix}_ok = icmp ne i64 %{prefix}_env, 0\n  br i1 %{prefix}_ok, label %{prefix}_ready, label %exhausted\n{prefix}_ready:").unwrap();
+                    if let Some(&next) = arm.children.get(child + 1) {
+                        writeln!(ir, "  store i64 %{prefix}_env, ptr %child_answers_ptr, align 1\n  store i64 {}, ptr %child_index_ptr, align 1\n  %{prefix}_next_index = add i64 %child_case{id}_base, {}\n  %{prefix}_next_ptr = getelementptr i64, ptr %scratch, i64 %{prefix}_next_index\n  %{prefix}_next_value = load i64, ptr %{prefix}_next_ptr, align 1\n  store i64 %{prefix}_next_value, ptr %value_slot, align 1\n  store i64 {id}, ptr %pc_slot, align 1\n  store i64 %child_env, ptr %env_slot, align 1\n  br label %case_dispatch", child + 1, next + 1).unwrap();
+                    } else {
+                        emit_case_arm(ir, &prefix, arm, "%child_cons", &format!("%{prefix}_env"));
+                    }
+                }
+            }
         }
     }
 }
 
-fn emit_case_arm(
-    ir: &mut String,
-    prefix: &str,
-    arm: &CaseArm,
-    value_ref: &str,
-    parent_env: &str,
-    answer_value: Option<&str>,
-) {
+fn emit_case_arm(ir: &mut String, prefix: &str, arm: &CaseArm, value_ref: &str, parent_env: &str) {
     let mut env = parent_env.to_string();
     if !arm.fields.is_empty() {
         writeln!(ir, "  %{prefix}_base = sub i64 {value_ref}, 1").unwrap();
@@ -360,11 +379,6 @@ fn emit_case_arm(
     for (index, &binder) in arm.fields.iter().enumerate() {
         writeln!(ir, "  %{prefix}_offset{index} = add i64 %{prefix}_base, {}\n  %{prefix}_field_ptr{index} = getelementptr i64, ptr %scratch, i64 %{prefix}_offset{index}\n  %{prefix}_field{index} = load i64, ptr %{prefix}_field_ptr{index}, align 1\n  %{prefix}_env{index} = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 %{prefix}_field{index}, i64 {env})\n  %{prefix}_ok{index} = icmp ne i64 %{prefix}_env{index}, 0\n  br i1 %{prefix}_ok{index}, label %{prefix}_ready{index}, label %exhausted\n{prefix}_ready{index}:", index + 1).unwrap();
         env = format!("%{prefix}_env{index}");
-    }
-    if let Some(binder) = arm.answer {
-        let answer = answer_value.expect("recursive answer is available");
-        writeln!(ir, "  %{prefix}_answer_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {binder}, i64 {answer}, i64 {env})\n  %{prefix}_answer_ok = icmp ne i64 %{prefix}_answer_env, 0\n  br i1 %{prefix}_answer_ok, label %{prefix}_answer_ready, label %exhausted\n{prefix}_answer_ready:").unwrap();
-        env = format!("%{prefix}_answer_env");
     }
     writeln!(ir, "  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch", arm.body).unwrap();
 }

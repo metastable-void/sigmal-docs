@@ -30,7 +30,6 @@ enum Expr {
         subject: Id,
         arms: Vec<CaseArm>,
         nullary: Vec<usize>,
-        recursive: Option<(usize, usize)>,
     },
 }
 
@@ -38,7 +37,8 @@ enum Expr {
 struct CaseArm {
     body: Id,
     fields: Vec<Id>,
-    answer: Option<Id>,
+    children: Vec<usize>,
+    answers: Vec<Id>,
 }
 
 enum ScalarInputs {
@@ -90,11 +90,7 @@ impl Program {
         let list_u8 = k.apply(list, U8, 0)?;
         let (head, parameters) = k.spine(list_u8)?;
         let family = k.family(head)?;
-        let (nil, cons, parameter_count) = (
-            family.index(&"Nil".into())?,
-            family.index(&"Cons".into())?,
-            family.parameters,
-        );
+        let (cons, parameter_count) = (family.index(&"Cons".into())?, family.parameters);
         if parameters.len() != parameter_count {
             return Err(Diagnostic::unsupported("unsupported List U8 declaration"));
         }
@@ -128,7 +124,7 @@ impl Program {
             if terms.contains_key(&id) {
                 continue;
             }
-            let expr = Self::classify(&mut k, id, list_u8, nil, cons)?;
+            let expr = Self::classify(&mut k, id)?;
             pending.extend(expr.children());
             terms.insert(id, expr);
         }
@@ -205,7 +201,7 @@ impl Program {
         }
     }
 
-    fn classify(k: &mut Kernel, id: Id, list_u8: Id, nil: usize, cons: usize) -> Result<Expr> {
+    fn classify(k: &mut Kernel, id: Id) -> Result<Expr> {
         if matches!(k.get(id), Node::App(..) | Node::Constructor(..)) {
             let (head, args) = k.spine(id)?;
             if let Node::Constructor(owner, index) = *k.get(head) {
@@ -281,21 +277,11 @@ impl Program {
                         "a pure program has an incomplete match",
                     ));
                 }
-                let recursive = if elim.recursive {
-                    if !k.equal(elim.family, list_u8, 0)? || counts[cons] != 2 || counts[nil] != 0 {
-                        return Err(Diagnostic::unsupported(
-                            "a pure program needs one direct recursive List U8 tail",
-                        ));
-                    }
-                    Some((cons, 1))
-                } else {
-                    None
-                };
                 let mut arms = Vec::new();
                 for (index, (&arm, &count)) in elim.arms.iter().zip(&counts).enumerate() {
                     let mut body = k.force_arm(arm, 0)?;
                     let mut binders = Vec::new();
-                    for _ in 0..count + usize::from(recursive.is_some_and(|(c, _)| c == index)) {
+                    for _ in 0..count {
                         let Node::Lam { var, body: next } = *k.get(body) else {
                             return Err(Diagnostic::unsupported(
                                 "a pure program has an incomplete match arm",
@@ -304,22 +290,50 @@ impl Program {
                         binders.push(var);
                         body = next;
                     }
-                    if recursive.is_some_and(|(c, _)| c == index) {
-                        let children = k.children(list_u8, cons, &binders[..count], 0)?;
-                        if !matches!(children.as_slice(), [(_, Children::Leaf(item))] if item.value == binders[1])
-                        {
-                            return Err(Diagnostic::unsupported(
-                                "a pure byte-list program needs one direct recursive tail",
-                            ));
+                    let mut children = Vec::new();
+                    if elim.recursive {
+                        for (value, shape) in k.children(elim.family, index, &binders, 0)? {
+                            let Children::Leaf(_) = shape else {
+                                return Err(Diagnostic::unsupported(
+                                    "a pure program needs direct recursive fields",
+                                ));
+                            };
+                            children.push(
+                                binders
+                                    .iter()
+                                    .position(|&field| field == value)
+                                    .ok_or_else(|| {
+                                        Diagnostic::unsupported(
+                                            "a pure program has an unknown recursive field",
+                                        )
+                                    })?,
+                            );
                         }
                     }
-                    let answer = recursive
-                        .filter(|(c, _)| *c == index)
-                        .map(|_| binders.pop().expect("recursive arm has an answer"));
+                    let mut answers = Vec::new();
+                    for _ in &children {
+                        let Node::Lam { var, body: next } = *k.get(body) else {
+                            return Err(Diagnostic::unsupported(
+                                "a pure program has an incomplete recursive arm",
+                            ));
+                        };
+                        answers.push(var);
+                        body = next;
+                    }
+                    let mut used_children = Vec::new();
+                    let mut used_answers = Vec::new();
+                    // DECISION(2026-12-27): Evaluate only answers referenced by the arm. Why: traversing an unused child of a shared tree can exhaust scratch exponentially.
+                    for (child, answer) in children.into_iter().zip(answers) {
+                        if k.mentions(body, answer)? {
+                            used_children.push(child);
+                            used_answers.push(answer);
+                        }
+                    }
                     arms.push(CaseArm {
                         body,
                         fields: binders,
-                        answer,
+                        children: used_children,
+                        answers: used_answers,
                     });
                 }
                 let nullary = counts
@@ -331,7 +345,6 @@ impl Program {
                     subject,
                     arms,
                     nullary,
-                    recursive,
                 })
             }
             // shortcut: this runtime stores word-sized fields only; extend its checked term cases when an export needs more.
@@ -502,10 +515,7 @@ mod tests {
         assert!(program.terms.contains_key(&program.root));
         assert!(program.terms.values().any(|expr| matches!(
             expr,
-            Expr::Case {
-                recursive: Some(_),
-                ..
-            }
+            Expr::Case { arms, .. } if arms.iter().any(|arm| !arm.children.is_empty())
         )));
         assert!(
             program

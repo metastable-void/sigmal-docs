@@ -36,6 +36,15 @@ extern int floatProgram(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
+extern int treeProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
+extern int leftmostProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                           size_t output_cap, size_t *output_len, uint64_t *scratch,
+                           size_t scratch_words);
+extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                            size_t output_cap, size_t *output_len, uint64_t *scratch,
+                            size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -241,5 +250,39 @@ int main(void) {
                      &length, scratch, 512) != 0 || length != sizeof float_output ||
         memcmp(output, float_output, sizeof float_output) != 0)
         return 37;
+    length = 99;
+    if (treeProgram(input, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 4 || memcmp(output, input, 4) != 0)
+        return 38;
+    length = 99;
+    if (treeProgram(input, 0, output, 8, &length, scratch, 512) != 0 ||
+        length != 0)
+        return 39;
+    for (size_t words = 5; words < 512; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        int status = treeProgram(input, 4, output, 8, &length, scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 40;
+        } else if (status != 0 || length != 4 ||
+                   memcmp(output, input, 4) != 0) {
+            return 41;
+        }
+    }
+    uint8_t shared_input[20] = {0};
+    length = 99;
+    if (leftmostProgram(shared_input, sizeof shared_input, output, 8,
+                        &length, scratch, 512) != 0 || length != 1 ||
+        output[0] != 7)
+        return 42;
+    length = 99;
+    if (rightmostProgram(input, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 1 || output[0] != 1)
+        return 43;
+    length = 99;
+    if (rightmostProgram(input, 0, output, 8, &length, scratch, 512) != 0 ||
+        length != 1 || output[0] != 7)
+        return 44;
     return 0;
 }

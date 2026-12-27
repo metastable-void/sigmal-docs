@@ -1,0 +1,22 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+Tree = #@{} {
+    Empty;
+    Leaf(byte : U8);
+    Fork(left : Tree)(right : Tree);
+};
+
+build = \ (xs : List U8) -> Tree = ^ xs {
+    Nil => Tree.Empty;
+    Cons byte tail => Tree.Fork
+        (Tree.Fork Tree.Empty (Tree.Leaf byte)) (build tail);
+};
+
+flatten = \ (tree : Tree) (rest : List U8) -> List U8 = ^ tree {
+    Empty => rest;
+    Leaf byte => List.Cons U8 byte rest;
+    Fork left right => flatten left (flatten right rest);
+};
+
+\ (xs : List U8) -> List U8 = flatten (build xs) (List.Nil U8)

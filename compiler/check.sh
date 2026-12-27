@@ -508,6 +508,12 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-float-literals.sigmal > "$work/float-program-wasm.o"
 "$cli" wasm32-object variantFields program \
     < book/src/examples/program-variant-fields.sigmal > "$work/fields-program-wasm.o"
+"$cli" wasm32-object treeProgram program \
+    < book/src/examples/program-tree.sigmal > "$work/tree-program-wasm.o"
+"$cli" wasm32-object leftmostProgram program \
+    < book/src/examples/program-tree-shared.sigmal > "$work/tree-shared-program-wasm.o"
+"$cli" wasm32-object rightmostProgram program \
+    < book/src/examples/program-tree-right.sigmal > "$work/tree-right-program-wasm.o"
 cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
 "$cli" wasm32 --link-objects reverseBytes \
     --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
@@ -529,7 +535,10 @@ wasm-validate "$work/tidy-program.wasm"
     --object "filterZeros=$work/filter-program-wasm.o" \
     --object "variantScalar=$work/scalar-variant-program-wasm.o" \
     --object "floatProgram=$work/float-program-wasm.o" \
-    --object "variantFields=$work/fields-program-wasm.o" > "$work/program-caller.wasm"
+    --object "variantFields=$work/fields-program-wasm.o" \
+    --object "treeProgram=$work/tree-program-wasm.o" \
+    --object "leftmostProgram=$work/tree-shared-program-wasm.o" \
+    --object "rightmostProgram=$work/tree-right-program-wasm.o" > "$work/program-caller.wasm"
 test "$(wasm-interp "$work/program-caller.wasm" -r check_programs)" = \
     'check_programs() => i32:0'
 "$cli" wasm32-object program 1 < book/src/examples/add-two.sigmal > "$work/program-name.o"
@@ -577,13 +586,20 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-float-literals.sigmal > "$work/float-program.o"
         "$cli" x86_64-object variantFields program \
             < book/src/examples/program-variant-fields.sigmal > "$work/fields-program.o"
+        "$cli" x86_64-object treeProgram program \
+            < book/src/examples/program-tree.sigmal > "$work/tree-program.o"
+        "$cli" x86_64-object leftmostProgram program \
+            < book/src/examples/program-tree-shared.sigmal > "$work/tree-shared-program.o"
+        "$cli" x86_64-object rightmostProgram program \
+            < book/src/examples/program-tree-right.sigmal > "$work/tree-right-program.o"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/first-byte-program.o" \
             "$work/copy-program.o" "$work/escape-program.o" \
             "$work/tidy-program.o" "$work/choice-program.o" \
             "$work/option-program.o" "$work/filter-program.o" \
             "$work/fields-program.o" "$work/scalar-variant-program.o" \
-            "$work/float-program.o" \
+            "$work/float-program.o" "$work/tree-program.o" \
+            "$work/tree-shared-program.o" "$work/tree-right-program.o" \
             -o "$work/reverse-program"
         "$work/reverse-program"
         ;;

@@ -23,6 +23,15 @@ extern int floatProgram(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int variantFields(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
+extern int treeProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
+extern int leftmostProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                           size_t output_cap, size_t *output_len, uint64_t *scratch,
+                           size_t scratch_words);
+extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                            size_t output_cap, size_t *output_len, uint64_t *scratch,
+                            size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -117,5 +126,42 @@ int check_programs(void) {
         output[3] != 33 || output[4] != 66 || output[5] != 88 ||
         output[6] != 22 || output[7] != 44)
         return 18;
+    static const uint8_t tree_input[] = {5, 8, 13, 21};
+    length = 99;
+    if (treeProgram(tree_input, sizeof tree_input, output, sizeof output,
+                    &length, scratch, 512) != 0 || length != sizeof tree_input)
+        return 19;
+    for (size_t i = 0; i < sizeof tree_input; ++i) {
+        if (output[i] != tree_input[i])
+            return 20;
+    }
+    for (size_t words = 5; words < 512; ++words) {
+        output[0] = 0xa5;
+        length = 99;
+        int status = treeProgram(tree_input, sizeof tree_input, output,
+                                 sizeof output, &length, scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 21;
+        } else {
+            if (status != 0 || length != sizeof tree_input)
+                return 22;
+            for (size_t i = 0; i < sizeof tree_input; ++i) {
+                if (output[i] != tree_input[i])
+                    return 23;
+            }
+        }
+    }
+    static const uint8_t shared_input[20] = {0};
+    length = 99;
+    if (leftmostProgram(shared_input, sizeof shared_input, output, sizeof output,
+                        &length, scratch, 512) != 0 || length != 1 ||
+        output[0] != 7)
+        return 24;
+    length = 99;
+    if (rightmostProgram(tree_input, sizeof tree_input, output, sizeof output,
+                         &length, scratch, 512) != 0 || length != 1 ||
+        output[0] != tree_input[0])
+        return 25;
     return 0;
 }
