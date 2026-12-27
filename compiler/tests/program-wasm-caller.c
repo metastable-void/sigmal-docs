@@ -32,11 +32,14 @@ extern int leftmostProgram(const uint8_t *input, size_t input_len, uint8_t *outp
 extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *output,
                             size_t output_cap, size_t *output_len, uint64_t *scratch,
                             size_t scratch_words);
+extern int recordChoice(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
     uint8_t output[8];
-    uint64_t scratch[512];
+    uint64_t scratch[1024];
     size_t length = 99;
     if (tidyProgram(input, sizeof input, output, sizeof output, &length,
                     scratch, 512) != 0)
@@ -163,5 +166,34 @@ int check_programs(void) {
                          &length, scratch, 512) != 0 || length != 1 ||
         output[0] != tree_input[0])
         return 25;
+    static const uint8_t record_input[] = {0, 1, 2, 255};
+    length = 99;
+    if (recordChoice(record_input, sizeof record_input, output, sizeof output,
+                     &length, scratch, 1024) != 0 || length != sizeof record_input ||
+        output[0] != 0 || output[1] != 3 || output[2] != 5 ||
+        output[3] != 255)
+        return 26;
+    for (size_t words = 5; words < 1024; ++words) {
+        for (size_t i = 0; i < sizeof output; ++i)
+            output[i] = 0xa5;
+        scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = recordChoice(record_input, sizeof record_input, output,
+                                  sizeof output, &length, scratch, words);
+        if (scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 30;
+        if (status == 2) {
+            if (length != 99)
+                return 27;
+            for (size_t i = 0; i < sizeof output; ++i) {
+                if (output[i] != 0xa5)
+                    return 28;
+            }
+        } else if (status != 0 || length != sizeof record_input ||
+                   output[0] != 0 || output[1] != 3 || output[2] != 5 ||
+                   output[3] != 255) {
+            return 29;
+        }
+    }
     return 0;
 }

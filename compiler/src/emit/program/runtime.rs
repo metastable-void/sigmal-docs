@@ -143,6 +143,7 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
             writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %v{id} = call i64 @sigmal.program.closure(ptr %scratch, i64 {var}, i64 {body}, i64 %env{id})\n  %ok{id} = icmp ne i64 %v{id}, 0\n  br i1 %ok{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %v{id}, ptr %value_slot, align 1\n  br label %resume").unwrap();
         }
         Expr::App(function, arg) => emit_push(ir, id, 1, arg, "0", function, 4),
+        Expr::Project(record, key) => emit_push(ir, id, 6, key, "0", record, 4),
         Expr::Case { subject, .. } | Expr::BoolCase { subject, .. } => {
             emit_push(ir, id, 3, id, "0", subject, 4)
         }
@@ -174,6 +175,7 @@ resume_frame:
     i64 3, label %after_subject
     i64 4, label %after_child
     i64 5, label %after_construct
+    i64 6, label %after_project
   ]
 after_function:
   %function_value = load i64, ptr %value_slot, align 1
@@ -233,7 +235,7 @@ after_child:
             writeln!(ir, "    i64 {id}, label %child_case{id}").unwrap();
         }
     }
-    ir.push_str("  ]\nafter_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
+    ir.push_str("  ]\nafter_project:\n  %project_record = load i64, ptr %value_slot, align 1\n  %project_key = load i64, ptr %frame_a_ptr, align 1\n  %project_pop = add i64 %sp, 4\n  store i64 %project_pop, ptr %sp_slot, align 1\n  %project_value = call i64 @sigmal.program.lookup(ptr %scratch, i64 %project_record, i64 %project_key)\n  store i64 %project_value, ptr %value_slot, align 1\n  br label %resume\nafter_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
     for (&id, expr) in &program.terms {
         if let Expr::Construct { fields, .. } = expr {
             for index in 0..fields.len() {

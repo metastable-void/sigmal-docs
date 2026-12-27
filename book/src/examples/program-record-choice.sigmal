@@ -1,0 +1,37 @@
+&{ List; } = .std.core;
+&{ U8; U32; eqWord; widen; lowByte; wrapAdd; } = .machine;
+
+Step = &@{} {
+    run : U8 -> U8;
+    offset : U8;
+    add : U32 -> U32 -> U32;
+    wide : U8 -> U32;
+};
+
+choose = \ (byte : U8) -> Step = ^ eqWord (widen byte) 0 {
+    True => &{
+        run = \ (x : U8) -> U8 = x;
+        offset = 0;
+        add = wrapAdd;
+        wide = widen;
+    };
+    False => &{
+        wide = widen;
+        add = wrapAdd;
+        offset = 1;
+        run = \ (x : U8) -> U8 =
+            lowByte (wrapAdd (widen x) (widen byte));
+    };
+};
+
+map = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => {
+        step = choose byte;
+        List.Cons U8
+            (step.run (lowByte (step.add (step.wide byte) (widen step.offset))))
+            (map tail)
+    };
+};
+
+map

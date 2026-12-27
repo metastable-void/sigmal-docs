@@ -5156,6 +5156,8 @@ The `program` export lowers a checked pure `List U8 -> List U8` function to targ
 
 An [IEEE bit-carrying program](../examples/program-float-literals.sigmal) chooses `Float32` and `Float64` literals at runtime and stores bit-exact float values in internal options. The VM carries their raw bits through `toBits` and compares the full words, including negative zero and signaling NaN payloads. The fixture uses no floating-point arithmetic.
 
+The [record choice program](../examples/program-record-choice.sigmal) selects a nominal record at runtime, projects its function and scalar fields, and calls a stored word operation and cast. The VM stores each concrete record key with its value in caller-owned scratch. An unresolved key cannot be assigned a runtime key ID, so the exporter rejects it. Record fields that need an unsupported runtime value, including `Nat`, text, type and proof values or partially applied constructors, still receive an export diagnostic. The evaluator computes every field of a selected record, including fields the result does not use. Repeated projections can also re-evaluate a receiver after source substitution; the VM does not yet cache that work, so a program with chained record updates may need rapidly increasing scratch.
+
 ```sh
 target/release/sigmalc x86_64-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > reverse.o

@@ -45,11 +45,14 @@ extern int leftmostProgram(const uint8_t *input, size_t input_len, uint8_t *outp
 extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *output,
                             size_t output_cap, size_t *output_len, uint64_t *scratch,
                             size_t scratch_words);
+extern int recordChoice(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
     uint8_t output[8] = {0xa5};
-    uint64_t scratch[512];
+    uint64_t scratch[1024];
     size_t length = 99;
     if (reverseBytes(input, 4, output, 8, &length, scratch, 512) != 0 ||
         length != 4 || output[0] != 4 || output[1] != 3 ||
@@ -284,5 +287,31 @@ int main(void) {
     if (rightmostProgram(input, 0, output, 8, &length, scratch, 512) != 0 ||
         length != 1 || output[0] != 7)
         return 44;
+    const uint8_t record_input[] = {0, 1, 2, 255};
+    const uint8_t record_expected[] = {0, 3, 5, 255};
+    length = 99;
+    if (recordChoice(record_input, 4, output, 8, &length, scratch, 1024) != 0 ||
+        length != 4 || memcmp(output, record_expected, 4) != 0)
+        return 45;
+    for (size_t words = 5; words < 1024; ++words) {
+        memset(output, 0xa5, sizeof output);
+        scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = recordChoice(record_input, 4, output, 8, &length,
+                                  scratch, words);
+        if (scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 49;
+        if (status == 2) {
+            if (length != 99)
+                return 46;
+            for (size_t i = 0; i < sizeof output; ++i) {
+                if (output[i] != 0xa5)
+                    return 47;
+            }
+        } else if (status != 0 || length != 4 ||
+                   memcmp(output, record_expected, 4) != 0) {
+            return 48;
+        }
+    }
     return 0;
 }

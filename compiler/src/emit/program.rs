@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Lower checked pure terms to a scratch-backed runtime program.
 use super::*;
-use crate::kernel::{Children, word_type};
+use crate::kernel::{Children, Symbol, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
@@ -16,6 +16,7 @@ enum Expr {
     },
     Lam(Id, Id),
     App(Id, Id),
+    Project(Id, usize),
     Scalar {
         term: Id,
         ty: Id,
@@ -52,6 +53,7 @@ impl Expr {
             Self::Var(_) | Self::Word(_) | Self::Scalar { .. } => Vec::new(),
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
+            Self::Project(record, _) => vec![record],
             Self::Lam(_, body) => vec![body],
             Self::BoolCase { subject, no, yes } => vec![subject, no, yes],
             Self::Case {
@@ -118,13 +120,14 @@ impl Program {
         }
         let root = k.apply(unit.result.value, input, 0)?;
         let mut terms = BTreeMap::new();
+        let mut keys = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
             k.spend(1)?;
             if terms.contains_key(&id) {
                 continue;
             }
-            let expr = Self::classify(&mut k, id)?;
+            let expr = Self::classify(&mut k, id, &mut keys)?;
             pending.extend(expr.children());
             terms.insert(id, expr);
         }
@@ -201,7 +204,18 @@ impl Program {
         }
     }
 
-    fn classify(k: &mut Kernel, id: Id) -> Result<Expr> {
+    fn key(keys: &mut BTreeMap<Symbol, usize>, key: Symbol) -> Result<usize> {
+        // DECISION(2026-12-27): Give only concrete keys program-local IDs. Why: a fixed ID for an open key could miss an equal runtime record field and trap.
+        if matches!(key, Symbol::Open(_)) {
+            return Err(Diagnostic::unsupported(
+                "a pure program needs concrete record keys",
+            ));
+        }
+        let next = keys.len();
+        Ok(*keys.entry(key).or_insert(next))
+    }
+
+    fn classify(k: &mut Kernel, id: Id, keys: &mut BTreeMap<Symbol, usize>) -> Result<Expr> {
         if matches!(k.get(id), Node::App(..) | Node::Constructor(..)) {
             let (head, args) = k.spine(id)?;
             if let Node::Constructor(owner, index) = *k.get(head) {
@@ -241,6 +255,33 @@ impl Program {
             Node::Float32(bits) => Ok(Expr::Word(u64::from(bits))),
             Node::Float64(bits) => Ok(Expr::Word(bits)),
             Node::Lam { var, body } => Ok(Expr::Lam(var, body)),
+            Node::Builtin(op) => {
+                let a = k.put(Node::Var)?;
+                let b = k.put(Node::Var)?;
+                let body = k.put(Node::Binary(op, a, b))?;
+                let inner = k.put(Node::Lam { var: b, body })?;
+                Ok(Expr::Lam(a, inner))
+            }
+            Node::Cast(_, _) => {
+                let arg = k.put(Node::Var)?;
+                let body = k.put(Node::App(id, arg))?;
+                Ok(Expr::Lam(arg, body))
+            }
+            Node::Record(fields) => {
+                // DECISION(2026-12-27): Represent records with the VM's keyed environment cells. Why: the same key/value/parent layout supports projection without a row-type offset. Rejected: positional fields (a projection term carries no row type).
+                let Some((key, value)) = fields.first() else {
+                    return Ok(Expr::Word(0));
+                };
+                let tag = Self::key(keys, key.clone())?;
+                k.spend(fields.len())?;
+                let rest = k.put(Node::Record(fields[1..].to_vec()))?;
+                Ok(Expr::Construct {
+                    tag,
+                    fields: vec![*value, rest],
+                    nullary: None,
+                })
+            }
+            Node::Projection(record, key) => Ok(Expr::Project(record, Self::key(keys, key)?)),
             Node::App(f, _) if matches!(k.get(f), Node::Cast(..)) => {
                 let Node::Cast(_, dest) = *k.get(f) else {
                     unreachable!()
@@ -429,7 +470,7 @@ impl Program {
                     }
                     pending.push((arg, source, top.or(Some(arg))));
                 }
-                Node::Cases { .. } | Node::App(..) => {
+                Node::Cases { .. } | Node::App(..) | Node::Projection(..) => {
                     return Ok(ScalarInputs::Blocked(top.unwrap_or(id)));
                 }
                 _ => {
@@ -446,7 +487,38 @@ impl Program {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Compiler, Limits};
+    use crate::{Compiler, ErrorKind, Limits};
+
+    #[test]
+    fn a_runtime_record_choice_keeps_its_projection() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-record-choice.sigmal"
+        ))?;
+        let program = Program::build(&unit)?;
+        assert!(
+            program
+                .terms
+                .values()
+                .any(|expr| matches!(expr, Expr::Project(..)))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn open_record_keys_cannot_become_runtime_ids() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let key = k.put(Node::Var)?;
+        let value = k.put(Node::Var)?;
+        let record = k.put(Node::Record(vec![(Symbol::Open(key), value)]))?;
+        let projection = k.put(Node::Projection(record, Symbol::Open(key)))?;
+        let mut keys = BTreeMap::new();
+        for id in [record, projection] {
+            let error = Program::classify(&mut k, id, &mut keys).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Unsupported);
+            assert!(error.message.contains("concrete record keys"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn float_literals_reach_runtime_word_slots_without_losing_bits() -> Result<()> {

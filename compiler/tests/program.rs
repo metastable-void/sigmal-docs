@@ -188,6 +188,20 @@ fn an_internal_variant_can_have_multiple_nullaries_and_three_fields() {
 }
 
 #[test]
+fn a_runtime_record_can_supply_a_closure_field() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-record-choice.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("recordChoice", target).unwrap();
+        assert!(ir.contains("after_project:"));
+        assert!(ir.contains("%project_value = call i64 @sigmal.program.lookup"));
+    }
+}
+
+#[test]
 fn a_list_shaped_branded_family_can_be_used_internally() {
     let source = br#"&{ List; } = .std.core;
 &{ U8; eqWord; widen; } = .machine;
