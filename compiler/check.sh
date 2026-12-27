@@ -490,10 +490,15 @@ check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
 "$cli" wasm32-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > "$work/reverse-program-wasm.o"
+"$cli" wasm32-object escapeProgram program \
+    < book/src/examples/list-byte-escape.sigmal > "$work/escape-program-wasm.o"
 cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
 "$cli" wasm32 --link-objects reverseBytes \
     --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
 wasm-validate "$work/reverse-program.wasm"
+"$cli" wasm32 --link-objects escapeProgram \
+    --object "escapeProgram=$work/escape-program-wasm.o" > "$work/escape-program.wasm"
+wasm-validate "$work/escape-program.wasm"
 "$cli" wasm32-object program 1 < book/src/examples/add-two.sigmal > "$work/program-name.o"
 "$cli" wasm32 --link-objects program \
     --object "entry=$work/program-name.o" > "$work/program-name.wasm"
@@ -502,6 +507,15 @@ test "$(wasm-interp "$work/program-name.wasm" -r program -a i32:3)" = \
 test "$(wasm-interp "$work/reverse-program.wasm" -r reverseBytes \
     -a i32:0 -a i32:0 -a i32:0 -a i32:0 -a i32:512 -a i32:1024 -a i32:512)" = \
     'reverseBytes(i32:0, i32:0, i32:0, i32:0, i32:512, i32:1024, i32:512) => i32:0'
+test "$(wasm-interp "$work/escape-program.wasm" -r escapeProgram \
+    -a i32:0 -a i32:0 -a i32:0 -a i32:0 -a i32:512 -a i32:1024 -a i32:512)" = \
+    'escapeProgram(i32:0, i32:0, i32:0, i32:0, i32:512, i32:1024, i32:512) => i32:0'
+test "$(wasm-interp "$work/escape-program.wasm" -r escapeProgram \
+    -a i32:0 -a i32:1 -a i32:0 -a i32:1 -a i32:512 -a i32:1024 -a i32:512)" = \
+    'escapeProgram(i32:0, i32:1, i32:0, i32:1, i32:512, i32:1024, i32:512) => i32:3'
+test "$(wasm-interp "$work/escape-program.wasm" -r escapeProgram \
+    -a i32:0 -a i32:1 -a i32:0 -a i32:2 -a i32:512 -a i32:1024 -a i32:512)" = \
+    'escapeProgram(i32:0, i32:1, i32:0, i32:2, i32:512, i32:1024, i32:512) => i32:0'
 case $(uname -s):$(uname -m) in
     Linux:x86_64)
         "$cli" x86_64-object reverseBytes program \
@@ -511,9 +525,11 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-first-byte.sigmal > "$work/first-byte-program.o"
         "$cli" x86_64-object copyBytes program \
             < book/src/examples/program-copy.sigmal > "$work/copy-program.o"
+        "$cli" x86_64-object escapeProgram program \
+            < book/src/examples/list-byte-escape.sigmal > "$work/escape-program.o"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/first-byte-program.o" \
-            "$work/copy-program.o" \
+            "$work/copy-program.o" "$work/escape-program.o" \
             -o "$work/reverse-program"
         "$work/reverse-program"
         ;;

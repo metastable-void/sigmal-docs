@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Lower checked pure terms to a scratch-backed runtime program.
 use super::*;
-use crate::kernel::Children;
+use crate::kernel::{Children, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
@@ -13,6 +13,16 @@ enum Expr {
     Cons(Id, Id),
     Lam(Id, Id),
     App(Id, Id),
+    Scalar {
+        term: Id,
+        ty: Id,
+        inputs: Vec<(Id, Id)>,
+    },
+    BoolCase {
+        subject: Id,
+        no: Id,
+        yes: Id,
+    },
     Case {
         subject: Id,
         nil: Id,
@@ -26,9 +36,10 @@ enum Expr {
 impl Expr {
     fn children(&self) -> Vec<Id> {
         match *self {
-            Self::Var(_) | Self::Word(_) | Self::Nil => Vec::new(),
+            Self::Var(_) | Self::Word(_) | Self::Scalar { .. } | Self::Nil => Vec::new(),
             Self::Cons(a, b) | Self::App(a, b) => vec![a, b],
             Self::Lam(_, body) => vec![body],
+            Self::BoolCase { subject, no, yes } => vec![subject, no, yes],
             Self::Case {
                 subject, nil, cons, ..
             } => vec![subject, nil, cons],
@@ -47,7 +58,7 @@ impl Program {
     fn build(unit: &Checked) -> Result<Self> {
         if unit.has_contracts || unit.package_evidence {
             return Err(Diagnostic::unsupported(
-                "a pure program export cannot carry ownership contracts",
+                "a pure program export cannot carry ownership contracts or package evidence",
             ));
         }
         let mut k = unit.kernel.clone();
@@ -146,8 +157,40 @@ impl Program {
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
+            Node::Constructor(BOOL, index)
+                if index == bool_index(false) || index == bool_index(true) =>
+            {
+                Ok(Expr::Word(index as u64))
+            }
             Node::Lam { var, body } => Ok(Expr::Lam(var, body)),
+            Node::App(f, _) if matches!(k.get(f), Node::Cast(..)) => {
+                let Node::Cast(_, dest) = *k.get(f) else {
+                    unreachable!()
+                };
+                Ok(Expr::Scalar {
+                    term: id,
+                    ty: dest,
+                    inputs: Self::scalar_inputs(k, id, dest)?,
+                })
+            }
             Node::App(f, x) => Ok(Expr::App(f, x)),
+            Node::Binary(op, ..) => Ok(Expr::Scalar {
+                term: id,
+                ty: op.result(),
+                inputs: Self::scalar_inputs(k, id, op.result())?,
+            }),
+            Node::Cases { subject, elim } if elim.family == BOOL && !elim.recursive => {
+                if elim.arms.len() != 2 {
+                    return Err(Diagnostic::unsupported(
+                        "a pure program needs both Bool arms",
+                    ));
+                }
+                Ok(Expr::BoolCase {
+                    subject,
+                    no: k.force_arm(elim.arms[bool_index(false)], 0)?,
+                    yes: k.force_arm(elim.arms[bool_index(true)], 0)?,
+                })
+            }
             Node::Cases { subject, elim } if k.equal(elim.family, list_u8, 0)? => {
                 if elim.arms.len() != 2 {
                     return Err(Diagnostic::unsupported(
@@ -193,6 +236,69 @@ impl Program {
                 "a pure byte-list program contains an unsupported runtime term",
             )),
         }
+    }
+
+    fn scalar_inputs(k: &mut Kernel, root: Id, ty: Id) -> Result<Vec<(Id, Id)>> {
+        let mut pending = vec![(root, ty)];
+        let mut seen = BTreeMap::new();
+        let mut inputs = BTreeMap::new();
+        while let Some((id, expected)) = pending.pop() {
+            k.spend(1)?;
+            if let Some(previous) = seen.insert(id, expected) {
+                if previous != expected {
+                    return Err(Diagnostic::unsupported(
+                        "a scalar has inconsistent operand types",
+                    ));
+                }
+                continue;
+            }
+            match *k.get(id) {
+                Node::Var => {
+                    inputs.insert(id, expected);
+                }
+                Node::Word(actual, _) if actual == expected => {}
+                Node::Constructor(BOOL, i)
+                    if expected == BOOL && (i == bool_index(false) || i == bool_index(true)) => {}
+                Node::Binary(op, a, b) if op.result() == expected => {
+                    pending.extend([(a, op.input), (b, op.input)]);
+                }
+                Node::App(f, arg) if matches!(k.get(f), Node::Cast(..)) => {
+                    let Node::Cast(source, dest) = *k.get(f) else {
+                        unreachable!()
+                    };
+                    // shortcut: accept only casts emitted exactly by emit_value; extend both lists together.
+                    let widths = (word_type(source), word_type(dest));
+                    let supported = match widths {
+                        (Some(from), Some(to)) if from.bits == to.bits => true,
+                        (Some(_), Some(_)) => matches!(
+                            (source, dest),
+                            (U8, U32)
+                                | (U32, U8)
+                                | (U16, U32)
+                                | (U32, U16)
+                                | (U32, U64)
+                                | (U64, U32)
+                                | (I8, I32)
+                                | (I16, I32)
+                                | (I32, I64)
+                        ),
+                        _ => false,
+                    };
+                    if !supported || dest != expected {
+                        return Err(Diagnostic::unsupported(
+                            "a pure program contains an unsupported scalar cast",
+                        ));
+                    }
+                    pending.push((arg, source));
+                }
+                _ => {
+                    return Err(Diagnostic::unsupported(
+                        "a pure program contains an unsupported scalar operand",
+                    ));
+                }
+            }
+        }
+        Ok(inputs.into_iter().collect())
     }
 }
 

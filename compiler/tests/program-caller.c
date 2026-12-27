@@ -12,6 +12,9 @@ extern int firstByte(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int copyBytes(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len, uint64_t *scratch,
                      size_t scratch_words);
+extern int escapeProgram(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -65,5 +68,30 @@ int main(void) {
     if (copyBytes(input, 4, output, 8, &length, scratch, 512) != 0 ||
         length != 4 || memcmp(input, output, 4) != 0)
         return 10;
+    const uint8_t escaped_input[] = {0, 128, 0};
+    const uint8_t escaped_expected[] = {0, 0, 128, 0, 0};
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (escapeProgram(escaped_input, 3, output, 8, &length, scratch, 512) != 0 ||
+        length != 5 || memcmp(output, escaped_expected, 5) != 0)
+        return 11;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (escapeProgram(escaped_input, 3, output, 4, &length, scratch, 512) != 3 ||
+        length != 5 || output[0] != 0xa5)
+        return 12;
+    for (size_t words = 5; words < 128; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        int status = escapeProgram(escaped_input, 3, output, 8, &length,
+                                   scratch, words);
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 13;
+        } else if (status != 0 || length != 5 ||
+                   memcmp(output, escaped_expected, 5) != 0) {
+            return 14;
+        }
+    }
     return 0;
 }

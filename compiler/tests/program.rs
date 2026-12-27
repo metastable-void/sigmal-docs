@@ -49,6 +49,32 @@ fn nonrecursive_list_match_and_unsupported_program() {
 }
 
 #[test]
+fn byte_escape_uses_checked_scalar_expression_and_bool_choice() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/list-byte-escape.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("escapeProgram", target).unwrap();
+        assert!(ir.contains("icmp eq i32"));
+        assert!(ir.contains("zext i8 %scalar"));
+    }
+    let unsupported = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/list-byte-state-fold.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        unsupported
+            .program_ir("unsupported", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn portable_package_needs_explicit_export_grants() {
     let original = Compiler::new()
         .check(include_bytes!(

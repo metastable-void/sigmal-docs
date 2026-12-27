@@ -60,8 +60,9 @@ decode_done:
     ir.push_str("  ]\n");
     program.kernel.spend(ir.len())?;
     let mut charged = ir.len();
+    let mut next = program.terms.keys().next_back().copied().unwrap_or(0) + 1;
     for (&id, expr) in &program.terms {
-        emit_term(&mut ir, id, expr);
+        emit_term(&mut ir, id, expr, &mut program.kernel, &mut next)?;
         program.kernel.spend(ir.len() - charged)?;
         charged = ir.len();
     }
@@ -75,7 +76,7 @@ decode_done:
     Ok(ir)
 }
 
-fn emit_term(ir: &mut String, id: Id, expr: &Expr) {
+fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut usize) -> Result<()> {
     writeln!(ir, "term{id}:").unwrap();
     match *expr {
         Expr::Var(var) => {
@@ -88,14 +89,42 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr) {
             )
             .unwrap();
         }
+        Expr::Scalar {
+            term,
+            ty,
+            ref inputs,
+        } => {
+            let mut scalar_inputs = Inputs::new();
+            for &(var, input_ty) in inputs {
+                let wide = format!("%scalar{id}_wide{var}");
+                let value = format!("%scalar{id}_input{var}");
+                writeln!(ir, "  %scalar{id}_env{var} = load i64, ptr %env_slot, align 1\n  {wide} = call i64 @sigmal.program.lookup(ptr %scratch, i64 %scalar{id}_env{var}, i64 {var})").unwrap();
+                let width = scalar_width(input_ty);
+                if width != "i64" {
+                    writeln!(ir, "  {value} = trunc i64 {wide} to {width}").unwrap();
+                }
+                scalar_inputs.insert(var, (input_ty, if width == "i64" { wide } else { value }));
+            }
+            let value = emit_value(k, term, ty, &scalar_inputs, next, ir)?;
+            let width = scalar_width(ty);
+            if width == "i64" {
+                writeln!(ir, "  store i64 {value}, ptr %value_slot, align 1").unwrap();
+            } else {
+                writeln!(ir, "  %scalar{id}_result = zext {width} {value} to i64\n  store i64 %scalar{id}_result, ptr %value_slot, align 1").unwrap();
+            }
+            ir.push_str("  br label %resume\n");
+        }
         Expr::Nil => ir.push_str("  store i64 0, ptr %value_slot, align 1\n  br label %resume\n"),
         Expr::Lam(var, body) => {
             writeln!(ir, "  %env{id} = load i64, ptr %env_slot, align 1\n  %v{id} = call i64 @sigmal.program.closure(ptr %scratch, i64 {var}, i64 {body}, i64 %env{id})\n  %ok{id} = icmp ne i64 %v{id}, 0\n  br i1 %ok{id}, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %v{id}, ptr %value_slot, align 1\n  br label %resume").unwrap();
         }
         Expr::App(function, arg) => emit_push(ir, id, 1, arg, "0", function),
         Expr::Cons(head, tail) => emit_push(ir, id, 5, tail, "0", head),
-        Expr::Case { subject, .. } => emit_push(ir, id, 3, id, "0", subject),
+        Expr::Case { subject, .. } | Expr::BoolCase { subject, .. } => {
+            emit_push(ir, id, 3, id, "0", subject)
+        }
     }
+    Ok(())
 }
 
 fn emit_push(ir: &mut String, id: Id, tag: u8, a: Id, b: &str, next: Id) {
@@ -212,12 +241,16 @@ cons_ready:
 fn emit_cases(ir: &mut String, program: &Program) {
     ir.push_str("case_dispatch:\n  %case_id = load i64, ptr %pc_slot, align 1\n  %case_value = load i64, ptr %value_slot, align 1\n  %case_env = load i64, ptr %env_slot, align 1\n  switch i64 %case_id, label %invalid [\n");
     for (&id, expr) in &program.terms {
-        if matches!(expr, Expr::Case { .. }) {
+        if matches!(expr, Expr::Case { .. } | Expr::BoolCase { .. }) {
             writeln!(ir, "    i64 {id}, label %case{id}").unwrap();
         }
     }
     ir.push_str("  ]\n");
     for (&id, expr) in &program.terms {
+        if let Expr::BoolCase { no, yes, .. } = *expr {
+            writeln!(ir, "case{id}:\n  %case{id}_no = icmp eq i64 %case_value, {}\n  br i1 %case{id}_no, label %case{id}_false, label %case{id}_true\ncase{id}_false:\n  store i64 {no}, ptr %pc_slot, align 1\n  br label %dispatch\ncase{id}_true:\n  store i64 {yes}, ptr %pc_slot, align 1\n  br label %dispatch", bool_index(false)).unwrap();
+            continue;
+        }
         let Expr::Case { nil, answer, .. } = *expr else {
             continue;
         };
