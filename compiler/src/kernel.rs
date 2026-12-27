@@ -26,6 +26,7 @@ use alloc::{
 };
 
 pub type Id = usize;
+pub(crate) const NORMALIZATION_DEPTH_LIMIT: usize = 80;
 
 type Substitution = alloc::rc::Rc<BTreeMap<Id, Id>>;
 type RewriteMemo = BTreeMap<Id, (Substitution, Id)>;
@@ -446,7 +447,7 @@ impl Kernel {
     }
 
     pub fn step(&mut self, depth: usize) -> Result<()> {
-        if depth > 80 {
+        if depth > NORMALIZATION_DEPTH_LIMIT {
             return Err(Diagnostic::limit("normalization depth limit exceeded"));
         }
         self.spend(1)

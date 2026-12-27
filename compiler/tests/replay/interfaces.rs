@@ -694,6 +694,109 @@ fn nested_named_owners_survive_a_sibling_but_pin_captured_values() {
 }
 
 #[test]
+fn nested_named_nominal_owners_survive_a_sibling_but_pin_captured_values() {
+    for nominal in ["&@{} { v : .std.core.Nat; }", "#@{} { A; B; }"] {
+        let source = format!("n = 0; a = {{ T = {nominal}; &{{ T = T; hidden = n; }} }}; a.T");
+        let sibling = format!(
+            "n = 0; unrelated = 42; a = {{ T = {nominal}; ignored = 0; &{{ T = T; hidden = n; }} }}; a.T"
+        );
+        let changed = format!("n = 1; a = {{ T = {nominal}; &{{ T = T; hidden = n; }} }}; a.T");
+        let saved = export(source.as_bytes());
+        assert_eq!(saved, export(sibling.as_bytes()));
+        let mut compiler = Compiler::new();
+        compiler.add_unit("p", sibling.as_bytes()).unwrap();
+        compiler.add_interface("p", saved.clone()).unwrap();
+        compiler.check(b".p").unwrap();
+
+        assert_eq!(judgment(&saved), judgment(&export(changed.as_bytes())));
+        assert_ne!(saved, export(changed.as_bytes()));
+        let mut compiler = Compiler::new();
+        compiler.add_unit("p", changed.as_bytes()).unwrap();
+        compiler.add_interface("p", saved).unwrap();
+        assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn one_named_owner_can_pin_two_nominal_sites() {
+    let source = b"a = { T = &@{} {}; U = #@{} { A; B; }; &{ T = T; U = U; } }; a";
+    let sibling = b"unused = 0; a = { T = &@{} {}; U = #@{} { A; B; }; &{ T = T; U = U; } }; a";
+    let saved = export(source);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+
+    let original = b"a = { S = &@{} {}; T = &@{} {}; U = &@{} {}; &{ s = S; y = T; z = U; } }; a.s";
+    let swapped = b"a = { S = &@{} {}; T = &@{} {}; U = &@{} {}; &{ s = S; y = U; z = T; } }; a.s";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(swapped)));
+    assert_ne!(saved, export(swapped));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", swapped).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn an_erased_middle_owner_still_uses_exact_tokens() {
+    let original = b"n = 0; a = { b = { T = &@{} {}; &{ T = T; m = n; } }; b.T }; a";
+    let changed = b"n = 1; a = { b = { T = &@{} {}; &{ T = T; m = n; } }; b.T }; a";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn a_terminal_nominal_site_in_a_result_field_pins_its_captured_value() {
+    let original = b"n = 0; &{ x = { T = &@{} {}; &{ T = T; m = n; } }; }";
+    let sibling = b"n = 0; unused = 7; &{ x = { T = &@{} {}; &{ T = T; m = n; } }; }";
+    let changed = b"n = 1; &{ x = { T = &@{} {}; &{ T = T; m = n; } }; }";
+    let saved = export(original);
+    assert_eq!(saved, export(sibling));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let projected = b"n = 0; (&{ x = { T = &@{} {}; &{ T = T; m = n; } }; }).x.T";
+    let edited = b"n = 1; (&{ x = { T = &@{} {}; &{ T = T; m = n; } }; }).x.T";
+    assert_eq!(judgment(&export(projected)), judgment(&export(edited)));
+    assert_ne!(export(projected), export(edited));
+}
+
+#[test]
+fn a_long_nominal_owner_chain_uses_exact_tokens() {
+    let mut source = String::new();
+    for i in 0..82 {
+        if i == 0 {
+            source.push_str("a0 = { T = &@{} {}; &{ T = T; } }; ");
+        } else {
+            source.push_str(&format!(
+                "a{i} = {{ T = &@{{}} {{}}; &{{ T = T; k = a{}.T; }} }}; ",
+                i - 1
+            ));
+        }
+    }
+    source.push_str("a81.T");
+    let checked = Compiler::new().check(source.as_bytes()).unwrap();
+    let saved = checked.into_interface().unwrap();
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", source.as_bytes()).unwrap();
+    compiler.add_interface("p", saved.clone()).unwrap();
+    compiler.check(b".p").unwrap();
+    let sibling = format!("unused = 0; {source}");
+    assert_eq!(judgment(&saved), judgment(&export(sibling.as_bytes())));
+    assert_ne!(saved, export(sibling.as_bytes()));
+}
+
+#[test]
 fn generic_owner_site_survives_a_later_sibling() {
     let make = br#"&{ ... } = .std.core.prelude;
         make = \ (K : Sym) -> &{ @{ K } : Sym; } =

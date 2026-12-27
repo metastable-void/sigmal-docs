@@ -204,6 +204,10 @@ impl OwnerEvidence<'_, '_> {
     }
 
     fn owner(&mut self, owner: Item, depth: usize) -> Result<Option<[u8; 32]>> {
+        // DECISION(2026-12-27): Fall back to exact tokens before owner evidence reaches the kernel depth limit. Why: replaying evidence must not reject a source that already checked. Rejected: propagating this derived depth limit (a long nominal owner chain could no longer export).
+        if depth > crate::kernel::NORMALIZATION_DEPTH_LIMIT {
+            return Ok(None);
+        }
         self.kernel.step(depth)?;
         let key = (owner.ty, owner.value);
         if let Some(cached) = self.owners.get(&key) {

@@ -25,12 +25,22 @@ impl Checker<'_> {
                 && parts.iter().all(|part| {
                     !matches!(part, SitePart::Role(role) if !matches!(role, b'R' | b'f' | b'd' | b'v' | b'W' | b'E' | b'i'))
                 });
+            // DECISION(2026-12-27): Let a terminal nominal identity use its named outer owner. Why: replaying that owner pins its checked value and surviving sites. Rejected: a two-owner chain (it excludes owners with several sites).
             let erased_owner = parts.iter().enumerate().any(|(i, part)| match part {
                 SitePart::Role(b'd') => {
                     i != 0
                         && !matches!(
                             parts.get(i..),
-                            Some([SitePart::Role(b'd'), SitePart::BindingKey(..), SitePart::Role(b'v')])
+                            Some(
+                                [SitePart::Role(b'd'), SitePart::BindingKey(..), SitePart::Role(b'v')]
+                                    | [
+                                        SitePart::Role(b'd'),
+                                        SitePart::BindingKey(..),
+                                        SitePart::Role(b'v'),
+                                        SitePart::Role(b'W' | b'E'),
+                                        SitePart::Role(b'i'),
+                                    ]
+                            )
                         )
                 }
                 SitePart::Role(b'R' | b'f' | b'v' | b'W' | b'E' | b'i' | b'L' | b'b' | b'r' | b'p' | b'I' | b's') => false,
