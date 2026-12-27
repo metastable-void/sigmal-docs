@@ -134,6 +134,12 @@ impl OwnerEvidence<'_, '_> {
         if matches!(origin, Origin::Profile) {
             return Ok(false);
         }
+        // DECISION(2026-12-27): Classify imported sites before local owner paths. Why: the dependency transcript pins the producer's token snapshot or portable package bytes. Rejected: local fallback first (harmless client edits invalidated imported sites).
+        if matches!(origin, Origin::Unit(id) if self.context.root != Some(id.as_ref())) {
+            append_site(transcript, origin, path, self.context.root);
+            transcript.push(2);
+            return Ok(true);
+        }
         // DECISION(2026-12-26): Replay each nested named owner before reusing a site. Why: an outer projection can erase a changed captured value.
         if let Some(&count) = self.context.named_chains.get(&site) {
             let Some(owners) = self.context.owner_items.get(&site) else {
@@ -170,10 +176,7 @@ impl OwnerEvidence<'_, '_> {
             return Ok(false);
         }
         append_site(transcript, origin, path, self.context.root);
-        if matches!(origin, Origin::Unit(id) if self.context.root != Some(id.as_ref())) {
-            // The dependency transcript pins the imported producer's source.
-            transcript.push(2);
-        } else if self.context.direct.contains(&site) {
+        if self.context.direct.contains(&site) {
             transcript.push(0);
         } else if within.is_none() && path.starts_with(b"sigmal-local-site-v8\0R\0f") {
             // DECISION(2026-12-26): The exported judgment already pins a final record field's checked value. Why: replaying that field as a second owner adds no evidence. Rejected: exact tokens (unrelated siblings invalidated the interface).

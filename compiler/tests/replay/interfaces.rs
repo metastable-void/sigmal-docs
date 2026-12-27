@@ -445,6 +445,108 @@ fn imported_anonymous_site_uses_its_pinned_dependency() {
 }
 
 #[test]
+fn imported_erased_owner_uses_the_dependency_snapshot() {
+    let dependency = b"n = 0; &{ z = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }";
+    let mut original = Compiler::new();
+    original.add_unit("d", dependency).unwrap();
+    let saved = original.check(b".d.z").unwrap().into_interface().unwrap();
+
+    let mut sibling = Compiler::new();
+    sibling.add_unit("d", dependency).unwrap();
+    let source = b"unused = 0; .d.z";
+    assert_eq!(
+        saved,
+        sibling.check(source).unwrap().into_interface().unwrap()
+    );
+    sibling.add_unit("p", source).unwrap();
+    sibling.add_interface("p", saved.clone()).unwrap();
+    sibling.check(b".p").unwrap();
+
+    let mut changed = Compiler::new();
+    changed
+        .add_unit(
+            "d",
+            b"n = 1; &{ z = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }",
+        )
+        .unwrap();
+    assert_eq!(
+        judgment(&saved),
+        judgment(&changed.check(b".d.z").unwrap().into_interface().unwrap())
+    );
+    changed.add_unit("p", source).unwrap();
+    changed.add_interface("p", saved).unwrap();
+    assert_eq!(changed.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let mut original = Compiler::new();
+    original.add_unit("d", dependency).unwrap();
+    original.add_unit("middle", b".d.z").unwrap();
+    let saved = original
+        .check(b".middle")
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let mut changed = Compiler::new();
+    changed
+        .add_unit(
+            "d",
+            b"n = 1; &{ z = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }",
+        )
+        .unwrap();
+    changed.add_unit("middle", b".d.z").unwrap();
+    assert_eq!(
+        judgment(&saved),
+        judgment(&changed.check(b".middle").unwrap().into_interface().unwrap())
+    );
+    changed.add_unit("p", b".middle").unwrap();
+    changed.add_interface("p", saved).unwrap();
+    assert_eq!(changed.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let mixed =
+        b"n = 0; &{ imported = .d.z; own = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }";
+    let edited =
+        b"n = 1; &{ imported = .d.z; own = (&{ x = { s = @{}; &{ s = s; m = n; } }; }).x.s; }";
+    let mut original = Compiler::new();
+    original.add_unit("d", dependency).unwrap();
+    let saved = original.check(mixed).unwrap().into_interface().unwrap();
+    let mut changed = Compiler::new();
+    changed.add_unit("d", dependency).unwrap();
+    assert_eq!(
+        judgment(&saved),
+        judgment(&changed.check(edited).unwrap().into_interface().unwrap())
+    );
+    changed.add_unit("p", edited).unwrap();
+    changed.add_interface("p", saved).unwrap();
+    assert_eq!(changed.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn swapping_imported_erased_sites_changes_the_interface() {
+    let dependency = b"&{ z = (&{ x = { s = @{}; &{ s = s; } }; }).x.s; w = (&{ x = { s = @{}; &{ s = s; } }; }).x.s; }";
+    for (original, swapped) in [
+        (
+            b"&{ a = .d.z; b = .d.w; }".as_slice(),
+            b"&{ a = .d.w; b = .d.z; }".as_slice(),
+        ),
+        (
+            b"a = { s = @{}; &{ s = s; k = .d.z; } }; a.s".as_slice(),
+            b"a = { s = @{}; &{ s = s; k = .d.w; } }; a.s".as_slice(),
+        ),
+    ] {
+        let mut before = Compiler::new();
+        before.add_unit("d", dependency).unwrap();
+        let saved = before.check(original).unwrap().into_interface().unwrap();
+        let mut after = Compiler::new();
+        after.add_unit("d", dependency).unwrap();
+        let fresh = after.check(swapped).unwrap().into_interface().unwrap();
+        assert_eq!(judgment(&saved), judgment(&fresh));
+        assert_ne!(saved, fresh);
+        after.add_unit("p", swapped).unwrap();
+        after.add_interface("p", saved).unwrap();
+        assert_eq!(after.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
 fn many_sites_in_one_owner_share_the_owner_check() {
     let mut source = String::from("a = { ");
     for i in 0..210 {
