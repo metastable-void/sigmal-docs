@@ -18,6 +18,9 @@ extern int escapeProgram(const uint8_t *input, size_t input_len, uint8_t *output
 extern int tidyProgram(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 
 int main(void) {
     const uint8_t input[] = {1, 2, 3, 4};
@@ -106,5 +109,11 @@ int main(void) {
     if (tidyProgram(untidy, 0, output, 8, &length, scratch, 512) != 0 ||
         length != 0)
         return 16;
+    const uint8_t choices[] = {0, 2, 0, 255};
+    const uint8_t chosen[] = {42, 3, 3, 0};
+    length = 99;
+    if (chooseOperand(choices, 4, output, 8, &length, scratch, 512) != 0 ||
+        length != 4 || memcmp(output, chosen, 4) != 0)
+        return 17;
     return 0;
 }

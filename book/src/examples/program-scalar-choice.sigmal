@@ -1,0 +1,14 @@
+&{ List; } = .std.core;
+&{ U8; U32; eqWord; widen; wrapAdd; lowByte; } = .machine;
+
+choose = \ (xs : List U8) (other : U32) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => List.Cons U8
+        (lowByte (wrapAdd (^ eqWord (widen byte) 0 {
+            True => other;
+            False => widen byte;
+        }) 1))
+        (choose tail (widen byte));
+};
+
+\ (xs : List U8) -> List U8 = choose xs 41

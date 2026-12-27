@@ -494,6 +494,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/list-byte-escape.sigmal > "$work/escape-program-wasm.o"
 "$cli" wasm32-object tidyProgram program \
     < book/src/examples/list-byte-tidy.sigmal > "$work/tidy-program-wasm.o"
+"$cli" wasm32-object chooseOperand program \
+    < book/src/examples/program-scalar-choice.sigmal > "$work/choice-program-wasm.o"
 cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
 "$cli" wasm32 --link-objects reverseBytes \
     --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
@@ -505,13 +507,14 @@ wasm-validate "$work/escape-program.wasm"
     --object "tidyProgram=$work/tidy-program-wasm.o" > "$work/tidy-program.wasm"
 wasm-validate "$work/tidy-program.wasm"
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
-    -std=c11 -Wall -Wextra -Werror -c compiler/tests/program-tidy-wasm.c \
-    -o "$work/tidy-program-caller.o"
-"$cli" wasm32 --link-objects check_tidy_program \
-    --object "caller=$work/tidy-program-caller.o" \
-    --object "tidyProgram=$work/tidy-program-wasm.o" > "$work/tidy-program-caller.wasm"
-test "$(wasm-interp "$work/tidy-program-caller.wasm" -r check_tidy_program)" = \
-    'check_tidy_program() => i32:0'
+    -std=c11 -Wall -Wextra -Werror -c compiler/tests/program-wasm-caller.c \
+    -o "$work/program-wasm-caller.o"
+"$cli" wasm32 --link-objects check_programs \
+    --object "caller=$work/program-wasm-caller.o" \
+    --object "tidyProgram=$work/tidy-program-wasm.o" \
+    --object "chooseOperand=$work/choice-program-wasm.o" > "$work/program-caller.wasm"
+test "$(wasm-interp "$work/program-caller.wasm" -r check_programs)" = \
+    'check_programs() => i32:0'
 "$cli" wasm32-object program 1 < book/src/examples/add-two.sigmal > "$work/program-name.o"
 "$cli" wasm32 --link-objects program \
     --object "entry=$work/program-name.o" > "$work/program-name.wasm"
@@ -545,10 +548,12 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/list-byte-escape.sigmal > "$work/escape-program.o"
         "$cli" x86_64-object tidyProgram program \
             < book/src/examples/list-byte-tidy.sigmal > "$work/tidy-program.o"
+        "$cli" x86_64-object chooseOperand program \
+            < book/src/examples/program-scalar-choice.sigmal > "$work/choice-program.o"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/first-byte-program.o" \
             "$work/copy-program.o" "$work/escape-program.o" \
-            "$work/tidy-program.o" \
+            "$work/tidy-program.o" "$work/choice-program.o" \
             -o "$work/reverse-program"
         "$work/reverse-program"
         ;;

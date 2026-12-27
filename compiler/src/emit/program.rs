@@ -262,6 +262,16 @@ impl Program {
                 Node::Binary(op, a, b) if op.result() == expected => {
                     pending.extend([(a, op.input), (b, op.input)]);
                 }
+                Node::Cases { ref elim, .. }
+                    if elim.family == BOOL && !elim.recursive && elim.arms.len() == 2 =>
+                {
+                    let choice = Choice::find(k, id)?;
+                    pending.extend([
+                        (choice.subject, BOOL),
+                        (choice.yes, expected),
+                        (choice.no, expected),
+                    ]);
+                }
                 Node::App(f, arg) if matches!(k.get(f), Node::Cast(..)) => {
                     let Node::Cast(source, dest) = *k.get(f) else {
                         unreachable!()

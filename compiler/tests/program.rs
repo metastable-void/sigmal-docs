@@ -87,6 +87,31 @@ fn byte_tidy_lowers_for_both_targets() {
 }
 
 #[test]
+fn scalar_operand_choice_lowers_for_both_targets() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-scalar-choice.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("chooseOperand", target).unwrap();
+        assert!(ir.contains("select i1"));
+    }
+    let unsupported = include_str!("../../book/src/examples/program-scalar-choice.sigmal").replace(
+        "False => widen byte;",
+        "False => ^ tail { Nil => 2; Cons b _ => widen b; };",
+    );
+    let checked = Compiler::new().check(unsupported.as_bytes()).unwrap();
+    assert_eq!(
+        checked
+            .program_ir("unsupported", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn portable_package_needs_explicit_export_grants() {
     let original = Compiler::new()
         .check(include_bytes!(
