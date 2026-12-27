@@ -548,6 +548,10 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-constructor-computed-key.sigmal > "$work/constructor-key-program-wasm.o"
 "$cli" wasm32-object branchShare program \
     < book/src/examples/program-share-branch.sigmal > "$work/share-branch-program-wasm.o"
+"$cli" wasm32-object stopAtZero program \
+    < book/src/examples/program-stop-at-zero.sigmal > "$work/stop-at-zero-program-wasm.o"
+"$cli" wasm32-object stopSpecialized program \
+    < book/src/examples/program-stop-specialized.sigmal > "$work/stop-specialized-program-wasm.o"
 "$cli" wasm32-object scalarShare program \
     < book/src/examples/program-share-scalar-branch.sigmal > "$work/share-scalar-branch-program-wasm.o"
 "$cli" wasm32-object olderShare program \
@@ -608,6 +612,8 @@ wasm-validate "$work/tidy-program.wasm"
     --object "filterMade=$work/constructor-program-wasm.o" \
     --object "dynamicKey=$work/constructor-key-program-wasm.o" \
     --object "branchShare=$work/share-branch-program-wasm.o" \
+    --object "stopAtZero=$work/stop-at-zero-program-wasm.o" \
+    --object "stopSpecialized=$work/stop-specialized-program-wasm.o" \
     --object "scalarShare=$work/share-scalar-branch-program-wasm.o" \
     --object "olderShare=$work/share-older-env-program-wasm.o" \
     --object "natLength=$work/nat-length-program-wasm.o" \
@@ -704,6 +710,10 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-constructor-computed-key.sigmal > "$work/constructor-key-program.o"
         "$cli" x86_64-object branchShare program \
             < book/src/examples/program-share-branch.sigmal > "$work/share-branch-program.o"
+        "$cli" x86_64-object stopAtZero program \
+            < book/src/examples/program-stop-at-zero.sigmal > "$work/stop-at-zero-program.o"
+        "$cli" x86_64-object stopSpecialized program \
+            < book/src/examples/program-stop-specialized.sigmal > "$work/stop-specialized-program.o"
         "$cli" x86_64-object scalarShare program \
             < book/src/examples/program-share-scalar-branch.sigmal > "$work/share-scalar-branch-program.o"
         "$cli" x86_64-object olderShare program \
@@ -745,6 +755,8 @@ case $(uname -s):$(uname -m) in
             "$work/type-constructor-program.o" \
             "$work/constructor-program.o" "$work/constructor-key-program.o" \
             "$work/share-branch-program.o" "$work/share-scalar-branch-program.o" \
+            "$work/stop-at-zero-program.o" \
+            "$work/stop-specialized-program.o" \
             "$work/share-older-env-program.o" "$work/nat-length-program.o" \
             "$work/nat-closed-program.o" \
             "$work/state-fold-program.o" \

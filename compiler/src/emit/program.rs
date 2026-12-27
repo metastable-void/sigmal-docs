@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Lower checked pure terms to a scratch-backed runtime program.
 use super::*;
-use crate::kernel::{Children, Nat, Symbol, word_type};
+use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
@@ -169,6 +169,7 @@ impl Program {
         let mut terms = BTreeMap::new();
         let mut keys = BTreeMap::new();
         let mut extra = BTreeMap::new();
+        let mut answer_modes = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
             k.spend(1)?;
@@ -178,7 +179,7 @@ impl Program {
             let expr = if let Some(expr) = extra.remove(&id) {
                 expr
             } else {
-                Self::classify(&mut k, id, &mut keys, &mut extra)?
+                Self::classify(&mut k, id, &mut keys, &mut extra, &mut answer_modes)?
             };
             pending.extend(expr.children());
             terms.insert(id, expr);
@@ -206,6 +207,11 @@ impl Program {
                 )
             {
                 memo.insert(id, k.free_variables(id)?.iter().copied().collect());
+            }
+        }
+        for (&answer, &deferred) in &answer_modes {
+            if deferred && terms.contains_key(&answer) {
+                memo.insert(answer, k.free_variables(answer)?.iter().copied().collect());
             }
         }
         Ok(Self {
@@ -256,8 +262,23 @@ impl Program {
         Ok((arity, counts))
     }
 
-    fn scalar(k: &mut Kernel, id: Id, ty: Id) -> Result<Expr> {
-        match Self::scalar_inputs(k, id, ty)? {
+    fn branch_only_answer(k: &mut Kernel, body: Id, answer: Id) -> Result<bool> {
+        let Node::Cases { subject, elim } = k.get(body).clone() else {
+            return Ok(false);
+        };
+        if elim.family != BOOL || elim.recursive || elim.arms.len() != 2 {
+            return Ok(false);
+        }
+        if k.mentions(subject, answer)? {
+            return Ok(false);
+        }
+        let no = k.force_arm(elim.arms[bool_index(false)], 0)?;
+        let yes = k.force_arm(elim.arms[bool_index(true)], 0)?;
+        Ok(k.mentions(no, answer)? != k.mentions(yes, answer)?)
+    }
+
+    fn scalar(k: &mut Kernel, id: Id, ty: Id, answer_modes: &BTreeMap<Id, bool>) -> Result<Expr> {
+        match Self::scalar_inputs(k, id, ty, answer_modes)? {
             ScalarInputs::Ready(inputs) => Ok(Expr::Scalar {
                 term: id,
                 ty,
@@ -332,6 +353,7 @@ impl Program {
         id: Id,
         keys: &mut BTreeMap<Symbol, usize>,
         extra: &mut BTreeMap<Id, Expr>,
+        answer_modes: &mut BTreeMap<Id, bool>,
     ) -> Result<Expr> {
         if matches!(
             k.get(id),
@@ -460,10 +482,10 @@ impl Program {
                 let Node::Cast(_, dest) = *k.get(f) else {
                     unreachable!()
                 };
-                Self::scalar(k, id, dest)
+                Self::scalar(k, id, dest, answer_modes)
             }
             Node::App(f, x) => Ok(Expr::App(f, x)),
-            Node::Binary(op, ..) => Self::scalar(k, id, op.result()),
+            Node::Binary(op, ..) => Self::scalar(k, id, op.result(), answer_modes),
             Node::Cases { subject, elim } if elim.family == BOOL && !elim.recursive => {
                 if elim.arms.len() != 2 {
                     return Err(Diagnostic::unsupported(
@@ -562,7 +584,7 @@ impl Program {
                     let mut used_answers = Vec::new();
                     let mut functions = Vec::new();
                     // DECISION(2026-12-27): Evaluate only answers referenced by the arm. Why: traversing an unused child of a shared tree can exhaust scratch exponentially.
-                    for (field, mut shape, answer) in leaves {
+                    for (field, mut shape, mut answer) in leaves {
                         if k.mentions(body, answer)? {
                             let mut args = Vec::new();
                             let subject = loop {
@@ -580,20 +602,60 @@ impl Program {
                                 }
                             };
                             if args.is_empty() {
-                                let mut path = Vec::new();
-                                let mut value = subject;
-                                while value != binders[field] {
-                                    let Node::Projection(parent, ref key) = *k.get(value) else {
-                                        return Err(Diagnostic::unsupported(
-                                            "a pure program has an unknown recursive field path",
-                                        ));
-                                    };
-                                    path.push(Self::key(keys, key.clone())?);
-                                    value = parent;
+                                let eligible = replacements.is_empty()
+                                    && Self::branch_only_answer(k, body, answer)?;
+                                if answer_modes
+                                    .get(&answer)
+                                    .is_some_and(|&deferred| deferred != eligible)
+                                {
+                                    // DECISION(2026-12-28): Give conflicting specializations separate answer binders. Why: one generic fold can use a child eagerly in one call and lazily in another.
+                                    // shortcut: nested conflicting folds can copy shared terms; cache rewrites if they reach the checking budget.
+                                    let fresh = k.put(Node::Var)?;
+                                    body = k.replace(body, answer, fresh, 0)?;
+                                    answer = fresh;
                                 }
-                                path.reverse();
-                                used_children.push((field, path));
-                                used_answers.push(answer);
+                                let first = !answer_modes.contains_key(&answer);
+                                let deferred = *answer_modes.entry(answer).or_insert(eligible);
+                                if deferred {
+                                    // DECISION(2026-12-28): Bind a branch-only recursive answer as a closure. Why: an untaken pure branch need not evaluate its child.
+                                    if first {
+                                        let read = k.put(Node::Var)?;
+                                        extra.insert(read, Expr::Var(answer));
+                                        extra.insert(answer, Expr::App(read, UNIT));
+                                    }
+                                    let var = k.put(Node::Var)?;
+                                    let recur = k.put(Node::Var)?;
+                                    extra.insert(
+                                        recur,
+                                        Expr::Recur {
+                                            subject,
+                                            case: id,
+                                            depth: 1,
+                                        },
+                                    );
+                                    functions.push(FunctionChild {
+                                        field,
+                                        answer,
+                                        var,
+                                        body: recur,
+                                    });
+                                } else {
+                                    let mut path = Vec::new();
+                                    let mut value = subject;
+                                    while value != binders[field] {
+                                        let Node::Projection(parent, ref key) = *k.get(value)
+                                        else {
+                                            return Err(Diagnostic::unsupported(
+                                                "a pure program has an unknown recursive field path",
+                                            ));
+                                        };
+                                        path.push(Self::key(keys, key.clone())?);
+                                        value = parent;
+                                    }
+                                    path.reverse();
+                                    used_children.push((field, path));
+                                    used_answers.push(answer);
+                                }
                             } else {
                                 // DECISION(2026-12-28): Re-enter the original case from a closure instead of expanding another recursive case. Why: the finite VM graph must handle function-valued children without growing during compilation.
                                 let recur = k.put(Node::Var)?;
@@ -644,7 +706,12 @@ impl Program {
         }
     }
 
-    fn scalar_inputs(k: &mut Kernel, root: Id, ty: Id) -> Result<ScalarInputs> {
+    fn scalar_inputs(
+        k: &mut Kernel,
+        root: Id,
+        ty: Id,
+        answer_modes: &BTreeMap<Id, bool>,
+    ) -> Result<ScalarInputs> {
         let mut pending = vec![(root, ty, None)];
         let mut seen = BTreeMap::new();
         let mut inputs = BTreeMap::new();
@@ -659,6 +726,9 @@ impl Program {
                 continue;
             }
             match *k.get(id) {
+                Node::Var if answer_modes.get(&id) == Some(&true) => {
+                    return Ok(ScalarInputs::Blocked(top.unwrap_or(id)));
+                }
                 Node::Var => {
                     inputs.insert(id, expected);
                 }
@@ -740,6 +810,28 @@ mod tests {
     use crate::{Compiler, ErrorKind, Limits};
 
     #[test]
+    fn generic_fold_separates_eager_and_deferred_answers() -> Result<()> {
+        let checked = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-stop-specialized.sigmal"
+        ))?;
+        let program = Program::build(&checked)?;
+        let mut eager = BTreeSet::<Id>::new();
+        let mut deferred = BTreeSet::<Id>::new();
+        for term in program.terms.values() {
+            if let Expr::Case { arms, .. } = term {
+                for arm in arms {
+                    eager.extend(arm.answers.iter().copied());
+                    deferred.extend(arm.functions.iter().map(|function| function.answer));
+                }
+            }
+        }
+        assert!(!eager.is_empty());
+        assert!(!deferred.is_empty());
+        assert!(eager.is_disjoint(&deferred));
+        Ok(())
+    }
+
+    #[test]
     fn primitive_and_family_type_values_get_runtime_representations() -> Result<()> {
         let mut k = Compiler::new()
             .check(include_bytes!(
@@ -748,41 +840,48 @@ mod tests {
             .kernel;
         let mut keys = BTreeMap::new();
         let mut extra = BTreeMap::new();
+        let mut answer_modes = BTreeMap::new();
         for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE, TYPE] {
             assert!(matches!(
-                Program::classify(&mut k, id, &mut keys, &mut extra)?,
+                Program::classify(&mut k, id, &mut keys, &mut extra, &mut answer_modes)?,
                 Expr::Word(0)
             ));
         }
         let list = k.sequences.as_ref().unwrap().list.value;
         let list_u8 = k.apply(list, U8, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, list_u8, &mut keys, &mut extra)?,
+            Program::classify(&mut k, list_u8, &mut keys, &mut extra, &mut answer_modes)?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, list, &mut keys, &mut extra)?,
+            Program::classify(&mut k, list, &mut keys, &mut extra, &mut answer_modes)?,
             Expr::Lam(..)
         ));
         let vector = k.indices.as_ref().unwrap().vector.value;
         let vec_u8 = k.apply(vector, U8, 0)?;
         let vec_u8_zero = k.apply(vec_u8, ZERO, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, vec_u8_zero, &mut keys, &mut extra)?,
+            Program::classify(
+                &mut k,
+                vec_u8_zero,
+                &mut keys,
+                &mut extra,
+                &mut answer_modes
+            )?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, vec_u8, &mut keys, &mut extra)?,
+            Program::classify(&mut k, vec_u8, &mut keys, &mut extra, &mut answer_modes)?,
             Expr::Lam(..)
         ));
         let (head, _) = k.spine(list)?;
         assert!(matches!(
-            Program::classify(&mut k, head, &mut keys, &mut extra)?,
+            Program::classify(&mut k, head, &mut keys, &mut extra, &mut answer_modes)?,
             Expr::Lam(..)
         ));
         for id in [MEMORY, FOLD_BYTES] {
             assert_eq!(
-                Program::classify(&mut k, id, &mut keys, &mut extra)
+                Program::classify(&mut k, id, &mut keys, &mut extra, &mut answer_modes)
                     .unwrap_err()
                     .kind,
                 ErrorKind::Unsupported
@@ -969,7 +1068,14 @@ mod tests {
         let projection = k.put(Node::Projection(record, Symbol::Open(key)))?;
         let mut keys = BTreeMap::new();
         for id in [record, projection] {
-            let error = Program::classify(&mut k, id, &mut keys, &mut BTreeMap::new()).unwrap_err();
+            let error = Program::classify(
+                &mut k,
+                id,
+                &mut keys,
+                &mut BTreeMap::new(),
+                &mut BTreeMap::new(),
+            )
+            .unwrap_err();
             assert_eq!(error.kind, ErrorKind::Unsupported);
             assert!(error.message.contains("concrete record keys"));
         }
@@ -999,7 +1105,7 @@ mod tests {
         }
         let mut k = program.kernel;
         let wrong_type = k.put(Node::Float32(0x7fa0_0001))?;
-        assert!(Program::scalar_inputs(&mut k, wrong_type, FLOAT64).is_err());
+        assert!(Program::scalar_inputs(&mut k, wrong_type, FLOAT64, &BTreeMap::new()).is_err());
         Ok(())
     }
 
@@ -1020,7 +1126,8 @@ mod tests {
             input: U32,
         };
         let root = k.put(Node::Binary(add, left, blocked))?;
-        let Expr::App(lambda, operand) = Program::scalar(&mut k, root, U32)? else {
+        let Expr::App(lambda, operand) = Program::scalar(&mut k, root, U32, &BTreeMap::new())?
+        else {
             panic!("a blocked operand should become an application");
         };
         let Node::Lam { var, body } = *k.get(lambda) else {
@@ -1030,7 +1137,8 @@ mod tests {
         assert!(matches!(k.get(body), Node::Binary(_, a, b) if *a == left && *b == var));
         assert!(matches!(k.get(inner), Node::Lam { body, .. } if *body == blocked));
         let repeated = k.put(Node::Binary(add, blocked, blocked))?;
-        let Expr::App(lambda, arg) = Program::scalar(&mut k, repeated, U32)? else {
+        let Expr::App(lambda, arg) = Program::scalar(&mut k, repeated, U32, &BTreeMap::new())?
+        else {
             panic!("a repeated blocked operand should become one application");
         };
         assert_eq!(arg, blocked);
@@ -1042,7 +1150,7 @@ mod tests {
         let ready = k.put(Node::App(cast, bound))?;
         let repeated_ready = k.put(Node::Binary(add, ready, ready))?;
         assert!(matches!(
-            Program::scalar(&mut k, repeated_ready, U32)?,
+            Program::scalar(&mut k, repeated_ready, U32, &BTreeMap::new())?,
             Expr::Scalar { .. }
         ));
         Ok(())

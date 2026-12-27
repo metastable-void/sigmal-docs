@@ -360,6 +360,25 @@ fn a_shared_branch_result_uses_runtime_memoization() {
 }
 
 #[test]
+fn a_branch_only_recursive_answer_lowers_on_both_targets() {
+    for (source, entry) in [
+        (
+            &include_bytes!("../../book/src/examples/program-stop-at-zero.sigmal")[..],
+            "stopAtZero",
+        ),
+        (
+            &include_bytes!("../../book/src/examples/program-stop-specialized.sigmal")[..],
+            "stopSpecialized",
+        ),
+    ] {
+        let unit = Compiler::new().check(source).unwrap();
+        for target in [Target::X86_64, Target::Wasm32] {
+            unit.program_ir(entry, target).unwrap();
+        }
+    }
+}
+
+#[test]
 fn a_natural_in_a_record_drives_a_runtime_match() {
     let unit = Compiler::new()
         .check(include_bytes!(

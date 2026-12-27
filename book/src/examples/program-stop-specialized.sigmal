@@ -1,0 +1,15 @@
+&{ List; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+L = List U8;
+fold = \ (step : U8 -> L -> L) (xs : L) -> L = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => step byte (fold step tail);
+};
+copy = \ (byte : U8) (rest : L) -> L = List.Cons U8 byte rest;
+stop = \ (byte : U8) (rest : L) -> L = ^ eqWord (widen byte) 0 {
+    True => List.Nil U8;
+    False => List.Cons U8 byte rest;
+};
+
+\ (xs : L) -> L = fold copy (fold stop xs)

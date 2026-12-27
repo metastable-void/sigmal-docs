@@ -50,6 +50,12 @@ extern int dynamicKey(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int branchShare(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int stopAtZero(const uint8_t *input, size_t input_len, uint8_t *output,
+                      size_t output_cap, size_t *output_len, uint64_t *scratch,
+                      size_t scratch_words);
+extern int stopSpecialized(const uint8_t *input, size_t input_len,
+                           uint8_t *output, size_t output_cap, size_t *output_len,
+                           uint64_t *scratch, size_t scratch_words);
 extern int scalarShare(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
@@ -345,6 +351,40 @@ int check_programs(void) {
                     &length, share_scratch, 4096) != 0 || length != 1 ||
         output[0] != 40)
         return 37;
+    uint8_t stop_input[201] = {0};
+    for (size_t i = 1; i < sizeof stop_input; ++i)
+        stop_input[i] = 1;
+    length = 99;
+    if (stopAtZero(stop_input, sizeof stop_input, output, sizeof output,
+                   &length, scratch, 1024) != 0 || length != 0)
+        return 213;
+    length = 99;
+    if (stopSpecialized(stop_input, sizeof stop_input, output, sizeof output,
+                        &length, scratch, 1024) != 0 || length != 0)
+        return 217;
+    static const uint8_t stop_mixed[] = {3, 5, 0, 9};
+    length = 99;
+    if (stopAtZero(stop_mixed, sizeof stop_mixed, output, sizeof output,
+                   &length, scratch, 1024) != 0 || length != 2 ||
+        output[0] != 3 || output[1] != 5)
+        return 214;
+    length = 99;
+    if (stopSpecialized(stop_mixed, sizeof stop_mixed, output, sizeof output,
+                        &length, scratch, 1024) != 0 || length != 2 ||
+        output[0] != 3 || output[1] != 5)
+        return 218;
+    for (size_t i = 0; i < sizeof output; ++i)
+        output[i] = 0xa5;
+    scratch[64] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    length = 99;
+    if (stopAtZero(stop_input, sizeof stop_input, output, sizeof output,
+                   &length, scratch, 64) != 2 || length != 99 ||
+        output[0] != 0xa5 ||
+        scratch[64] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+        return 215;
+    for (size_t i = 1; i < sizeof output; ++i)
+        if (output[i] != 0xa5)
+            return 216;
     length = 99;
     if (scalarShare(share_long, sizeof share_long, output, sizeof output,
                     &length, share_scratch, 4096) != 0 || length != 1 ||
