@@ -295,6 +295,20 @@ impl Program {
         Ok(*keys.entry(key).or_insert(next))
     }
 
+    fn eta(k: &mut Kernel, id: Id, supplied: usize, arity: usize) -> Result<Expr> {
+        let mut applied = id;
+        let mut binders = Vec::new();
+        for _ in supplied..arity {
+            let var = k.put(Node::Var)?;
+            applied = k.put(Node::App(applied, var))?;
+            binders.push(var);
+        }
+        for &var in binders.iter().skip(1).rev() {
+            applied = k.put(Node::Lam { var, body: applied })?;
+        }
+        Ok(Expr::Lam(binders[0], applied))
+    }
+
     // DECISION(2026-12-28): Lower the checked standard word-to-Nat conversion by equality. Why: its source algorithm materializes an unaddressable intermediate in the unary VM. Rejected: recognizing a name or a similar shape (either can denote another function).
     fn word_nat(k: &mut Kernel, id: Id) -> Result<Option<Expr>> {
         let Some(word) = word_nat_candidate(k, id) else {
@@ -324,11 +338,16 @@ impl Program {
             Node::App(..) | Node::Constructor(..) | Node::Family(..)
         ) {
             let (head, args) = k.spine(id)?;
-            if matches!(k.get(head), Node::Family(..))
-                && args.len() == Self::family_fields(k, head)?.0
-            {
-                // A complete family application is a type value with no runtime inspection.
-                return Ok(Expr::Word(0));
+            if matches!(k.get(head), Node::Family(..)) {
+                let arity = Self::family_fields(k, head)?.0;
+                if args.len() == arity {
+                    // A complete family application is a type value with no runtime inspection.
+                    return Ok(Expr::Word(0));
+                }
+                if args.len() < arity {
+                    // DECISION(2026-12-28): Keep partial families as closures. Why: a runtime-selected function can apply one to a type argument. Rejected: erasing it to a word (the call would read that word as a closure).
+                    return Self::eta(k, id, args.len(), arity);
+                }
             }
             if let Node::Constructor(owner, index) = *k.get(head) {
                 if owner == BOOL && args.is_empty() {
@@ -362,17 +381,7 @@ impl Program {
                 }
                 if args.len() <= uniform {
                     // DECISION(2026-12-27): Expand constructor arity without reopening field types. Why: types are erased, and a computed key in one can block an otherwise valid runtime program.
-                    let mut applied = id;
-                    let mut binders = Vec::new();
-                    for _ in args.len()..uniform + fields {
-                        let var = k.put(Node::Var)?;
-                        applied = k.put(Node::App(applied, var))?;
-                        binders.push(var);
-                    }
-                    for &var in binders.iter().skip(1).rev() {
-                        applied = k.put(Node::Lam { var, body: applied })?;
-                    }
-                    return Ok(Expr::Lam(binders[0], applied));
+                    return Self::eta(k, id, args.len(), uniform + fields);
                 }
                 // A supplied value field stays in its ordinary application frame.
             }
@@ -729,7 +738,7 @@ mod tests {
     use crate::{Compiler, ErrorKind, Limits};
 
     #[test]
-    fn primitive_and_complete_family_types_get_runtime_placeholders() -> Result<()> {
+    fn primitive_and_family_type_values_get_runtime_representations() -> Result<()> {
         let mut k = Compiler::new()
             .check(include_bytes!(
                 "../../../book/src/examples/program-constructor-value.sigmal"
@@ -751,7 +760,7 @@ mod tests {
         ));
         assert!(matches!(
             Program::classify(&mut k, list, &mut keys, &mut extra)?,
-            Expr::App(..)
+            Expr::Lam(..)
         ));
         let vector = k.indices.as_ref().unwrap().vector.value;
         let vec_u8 = k.apply(vector, U8, 0)?;
@@ -762,10 +771,14 @@ mod tests {
         ));
         assert!(matches!(
             Program::classify(&mut k, vec_u8, &mut keys, &mut extra)?,
-            Expr::App(..)
+            Expr::Lam(..)
         ));
         let (head, _) = k.spine(list)?;
-        for id in [MEMORY, FOLD_BYTES, head] {
+        assert!(matches!(
+            Program::classify(&mut k, head, &mut keys, &mut extra)?,
+            Expr::Lam(..)
+        ));
+        for id in [MEMORY, FOLD_BYTES] {
             assert_eq!(
                 Program::classify(&mut k, id, &mut keys, &mut extra)
                     .unwrap_err()

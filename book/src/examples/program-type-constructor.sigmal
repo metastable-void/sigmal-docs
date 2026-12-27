@@ -1,0 +1,37 @@
+&{ List; Option; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+Maker = &@{} {
+    wrap : \ (A : $ { 0 }) -> A -> Option A;
+    make : \ (F : $ { 0 } -> $ { 0 })
+             (wrap : \ (A : $ { 0 }) -> A -> Option A) ->
+             F U8 -> Option (F U8);
+};
+
+choose = \ (byte : U8) -> Maker = ^ eqWord (widen byte) 0 {
+    True => &{
+        wrap = \ (A : $ { 0 }) (x : A) -> Option A = Option.None A;
+        make = \ (F : $ { 0 } -> $ { 0 })
+                 (wrap : \ (A : $ { 0 }) -> A -> Option A)
+                 (x : F U8) -> Option (F U8) = wrap (F U8) x;
+    };
+    False => &{
+        wrap = Option.Some;
+        make = \ (F : $ { 0 } -> $ { 0 })
+                 (wrap : \ (A : $ { 0 }) -> A -> Option A)
+                 (x : F U8) -> Option (F U8) = wrap (F U8) x;
+    };
+};
+
+map = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => {
+        maker = choose byte;
+        ^ maker.make List maker.wrap tail {
+            None => List.Nil U8;
+            Some value => value;
+        }
+    };
+};
+
+map

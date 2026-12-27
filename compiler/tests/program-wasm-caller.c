@@ -35,6 +35,9 @@ extern int rightmostProgram(const uint8_t *input, size_t input_len, uint8_t *out
 extern int recordChoice(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
+extern int partialFamily(const uint8_t *input, size_t input_len, uint8_t *output,
+                         size_t output_cap, size_t *output_len, uint64_t *scratch,
+                         size_t scratch_words);
 extern int shareScalar(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
@@ -265,6 +268,37 @@ int check_programs(void) {
                    output[0] != 0 || output[1] != 3 || output[2] != 5 ||
                    output[3] != 255) {
             return 29;
+        }
+    }
+    static const uint8_t partial_input[] = {3, 5, 6};
+    length = 99;
+    if (partialFamily(partial_input, sizeof partial_input, output, sizeof output,
+                      &length, scratch, 1024) != 0 || length != 2 ||
+        output[0] != 5 || output[1] != 6)
+        return 208;
+    static const uint8_t partial_stop[] = {0, 5};
+    length = 99;
+    if (partialFamily(partial_stop, sizeof partial_stop, output, sizeof output,
+                      &length, scratch, 1024) != 0 || length != 0)
+        return 209;
+    for (size_t words = 5; words < 1024; ++words) {
+        for (size_t i = 0; i < sizeof output; ++i)
+            output[i] = 0xa5;
+        scratch[words] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+        length = 99;
+        int status = partialFamily(partial_input, sizeof partial_input, output,
+                                   sizeof output, &length, scratch, words);
+        if (scratch[words] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+            return 210;
+        if (status == 2) {
+            if (length != 99)
+                return 211;
+            for (size_t i = 0; i < sizeof output; ++i)
+                if (output[i] != 0xa5)
+                    return 211;
+        } else if (status != 0 || length != 2 ||
+                   output[0] != 5 || output[1] != 6) {
+            return 212;
         }
     }
     static uint64_t share_scratch[16384];

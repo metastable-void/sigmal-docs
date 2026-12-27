@@ -538,6 +538,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-tree-right.sigmal > "$work/tree-right-program-wasm.o"
 "$cli" wasm32-object recordChoice program \
     < book/src/examples/program-record-choice.sigmal > "$work/record-choice-program-wasm.o"
+"$cli" wasm32-object partialFamily program \
+    < book/src/examples/program-type-constructor.sigmal > "$work/type-constructor-program-wasm.o"
 "$cli" wasm32-object shareScalar program \
     < book/src/examples/program-share-scalar.sigmal > "$work/share-scalar-program-wasm.o"
 "$cli" wasm32-object filterMade program \
@@ -601,6 +603,7 @@ wasm-validate "$work/tidy-program.wasm"
     --object "leftmostProgram=$work/tree-shared-program-wasm.o" \
     --object "rightmostProgram=$work/tree-right-program-wasm.o" \
     --object "recordChoice=$work/record-choice-program-wasm.o" \
+    --object "partialFamily=$work/type-constructor-program-wasm.o" \
     --object "shareScalar=$work/share-scalar-program-wasm.o" \
     --object "filterMade=$work/constructor-program-wasm.o" \
     --object "dynamicKey=$work/constructor-key-program-wasm.o" \
@@ -691,6 +694,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-tree-right.sigmal > "$work/tree-right-program.o"
         "$cli" x86_64-object recordChoice program \
             < book/src/examples/program-record-choice.sigmal > "$work/record-choice-program.o"
+        "$cli" x86_64-object partialFamily program \
+            < book/src/examples/program-type-constructor.sigmal > "$work/type-constructor-program.o"
         "$cli" x86_64-object shareScalar program \
             < book/src/examples/program-share-scalar.sigmal > "$work/share-scalar-program.o"
         "$cli" x86_64-object filterMade program \
@@ -737,6 +742,7 @@ case $(uname -s):$(uname -m) in
             "$work/result-error-program.o" \
             "$work/tree-shared-program.o" "$work/tree-right-program.o" \
             "$work/record-choice-program.o" "$work/share-scalar-program.o" \
+            "$work/type-constructor-program.o" \
             "$work/constructor-program.o" "$work/constructor-key-program.o" \
             "$work/share-branch-program.o" "$work/share-scalar-branch-program.o" \
             "$work/share-older-env-program.o" "$work/nat-length-program.o" \

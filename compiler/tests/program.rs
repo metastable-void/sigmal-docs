@@ -135,10 +135,9 @@ fn indexed_vec_match_lowers_to_a_pure_program() {
         "v = list.toVec U8 xs;",
         "v : Vec U8 (list.length U8 xs) = Vec.Nil U8;",
     );
-    assert_eq!(
-        Compiler::new().check(invalid.as_bytes()).unwrap_err().kind,
-        ErrorKind::Invalid
-    );
+    let error = Compiler::new().check(invalid.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(error.message.contains("expected type"));
 }
 
 #[test]
@@ -320,29 +319,23 @@ fn constructor_values_lower_with_erased_type_arguments() {
         }
     }
 
-    let partial_family = br#"&{ List; Option; } = .std.core;
-&{ U8; eqWord; widen; } = .machine;
-Maker = &@{} { make : \ (F : $ { 0 } -> $ { 0 }) -> F U8 -> Option (F U8); };
-choose = \ (byte : U8) -> Maker = ^ eqWord (widen byte) 0 {
-    True => &{ make = \ (F : $ { 0 } -> $ { 0 }) (x : F U8) -> Option (F U8) = Option.None (F U8); };
-    False => &{ make = \ (F : $ { 0 } -> $ { 0 }) (x : F U8) -> Option (F U8) = Option.Some (F U8) x; };
-};
-\ (xs : List U8) -> List U8 = ^ xs {
-    Nil => List.Nil U8;
-    Cons byte tail => {
-        maker = choose byte;
-        ^ maker.make List tail {
-            None => List.Nil U8;
-            Some value => value;
-        }
-    };
-}"#;
-    let unit = Compiler::new().check(partial_family).unwrap();
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-type-constructor.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("partialFamily", target).is_ok());
+    }
+    let invalid = include_str!("../../book/src/examples/program-type-constructor.sigmal")
+        .replace("&{ List; Option; }", "&{ List; Vec; Option; }")
+        .replace(
+            "maker.make List maker.wrap tail",
+            "maker.make Vec maker.wrap tail",
+        );
     assert_eq!(
-        unit.program_ir("partialFamily", Target::X86_64)
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
+        Compiler::new().check(invalid.as_bytes()).unwrap_err().kind,
+        ErrorKind::Invalid
     );
 }
 
