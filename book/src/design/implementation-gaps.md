@@ -503,7 +503,7 @@ The Rust API also [evaluates a checked byte-list program](running-compiler.md#ru
 
 The CLI [runs that evaluator](running-compiler.md#running-a-checked-pure-list-program) on up to 65,536 input bytes from standard input, with source and compile-unit paths supplied explicitly. Its tests check `Ok` output, an `Err` payload, an imported Free program and rejection of oversized input. This gives a usable LLVM-free runner but does not execute the generated object.
 
-The C API exposes the same bounded evaluation with caller-owned source and input bytes, an optional resolver and borrowed or owned output delivery. Its [C caller](../../../compiler/tests/eval-program-caller.c) checks both result tags, resolver delivery and failure paths without LLVM. Every call rechecks the source; no C handle for a reusable checked program exists yet.
+The C API exposes the same bounded evaluation with caller-owned source and input bytes, an optional resolver and borrowed or owned output delivery. Its [C caller](../../../compiler/tests/eval-program-caller.c) checks both result tags, resolver delivery and failure paths without LLVM. The one-shot call rechecks source each time. A reusable checked-program handle now checks source and imports once, then evaluates several inputs without consulting the resolver again. Its caller owns the handle until release and bounds the work of repeated evaluations.
 
 The [bare C guest](../../../compiler/check-minimal-c-api.sh) prepares and links the freestanding C archive into a no-OS x86-64 image and evaluates byte reversal in QEMU. This checks the C entry and host allocation hooks without LLVM or libc. It makes one call; repeated evaluation and target object generation are not covered here.
 

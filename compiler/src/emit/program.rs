@@ -5,6 +5,10 @@ use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
+pub(crate) fn validate_pure_program(unit: &Checked) -> Result<()> {
+    Program::prepare(unit).map(drop)
+}
+
 pub(crate) fn validate_session_program(unit: &Checked) -> Result<()> {
     if Program::prepare(unit)?.result_tags.is_none() {
         return Err(Diagnostic::unsupported(

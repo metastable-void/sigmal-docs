@@ -1760,6 +1760,11 @@ impl Checked {
         emit::eval_program(self, input)
     }
 
+    /// Require the byte-list function signature accepted by pure evaluation.
+    pub fn validate_pure_program(&self) -> Result<()> {
+        emit::validate_pure_program(self)
+    }
+
     /// Require the Result-bearing byte-list signature used by session adapters.
     pub fn validate_session_program(&self) -> Result<()> {
         emit::validate_session_program(self)

@@ -43,7 +43,9 @@ pub(crate) use c_abi::c_abi_ir;
 mod nat;
 pub(crate) use nat::nat_ir;
 mod program;
-pub(crate) use program::{eval_program, program_ir, validate_session_program};
+pub(crate) use program::{
+    eval_program, program_ir, validate_pure_program, validate_session_program,
+};
 mod list;
 pub(crate) use list::list_ir;
 mod variant;

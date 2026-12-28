@@ -384,6 +384,39 @@ sigmal_status sigmal_eval_program_into(sigmal_bytes source,
                                        sigmal_bytes input, int32_t *is_err,
                                        sigmal_delivery delivery);
 
+/* Check one pure byte-list program for repeated evaluation. Open accepts the
+   same source and resolver as sigmal_eval_program_into and rejects other
+   function signatures before returning a handle. Source and resolver bytes
+   need only remain live through open; the handle owns the checked result and
+   pins that resolved snapshot. out must be a fresh, aligned, writable slot disjoint
+   from the source and resolver. It becomes NULL on failure. The diagnostic
+   receiver follows sigmal_build_into and is required. */
+typedef struct sigmal_program sigmal_program;
+sigmal_status sigmal_program_open(sigmal_bytes source,
+                                  const sigmal_resolver *resolver,
+                                  sigmal_program **out,
+                                  sigmal_receiver diagnostic, void *ctx);
+
+/* Evaluate with the sigmal_eval_program_into delivery and result rules.
+   Each call has the kernel budget left after checking; it does not consume
+   the budget of later calls. Each call also allocates temporary checking
+   state, so an allocator that never reclaims frees can exhaust memory under
+   repeated calls. Allocation exhaustion can abort; on a freestanding target
+   it invokes sigmal_abort. The host must bound total work across calls.
+   Keep the handle on the thread that opened it. Keep delivery.out and is_err
+   disjoint from each other, the handle, and input, which must remain readable
+   through return. Do not call the handle concurrently or nest a call on it
+   from a callback. Do not release it from an accept or diagnostic callback.
+   An artifact can outlive the program. A null or misaligned handle reports
+   a request failure; passing any other non-live handle is invalid. */
+sigmal_status sigmal_program_eval_into(const sigmal_program *program,
+                                       sigmal_bytes input, int32_t *is_err,
+                                       sigmal_delivery delivery);
+
+/* Release a live handle once on its opening thread, after all evaluations
+   and callbacks finish. NULL is allowed. */
+void sigmal_program_release(sigmal_program *program);
+
 /* As for sigmal_build_into, with closed packages for selected dependencies.
    CLAIM uses the unit's source as its expected type, from the table or the
    resolver. PORTABLE uses the package's checked claim as its type, in table

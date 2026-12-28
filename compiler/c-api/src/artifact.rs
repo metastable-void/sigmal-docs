@@ -5,7 +5,7 @@ use super::{
 };
 use alloc::{alloc::alloc, boxed::Box};
 use core::{alloc::Layout, ffi::c_void, ptr};
-use sigmal::Artifact;
+use sigmal::{Artifact, Checked};
 
 type Accept = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
 
@@ -18,19 +18,83 @@ pub struct Delivery {
 }
 
 // A failed request drops this box. Publishing it after success cannot allocate.
-fn reserve() -> Result<Box<Artifact>, Failure> {
-    let handle = unsafe { alloc(Layout::new::<Artifact>()).cast::<Artifact>() };
+fn reserve<T>(value: T, message: &'static str) -> Result<Box<T>, Failure> {
+    let handle = unsafe { alloc(Layout::new::<T>()).cast::<T>() };
     if handle.is_null() {
-        return Err(invalid("cannot allocate artifact handle"));
+        return Err(invalid(message));
     }
-    // The global allocator and layout match Box<Artifact> exactly.
+    // The global allocator and layout match Box<T> exactly.
     unsafe {
-        handle.write(Artifact::default());
+        handle.write(value);
         Ok(Box::from_raw(handle))
     }
 }
 
+fn check_program(source: &[u8], resolver: *const Resolver) -> Result<Checked, Failure> {
+    let compiler = sigmal::Compiler::new();
+    if resolver.is_null() {
+        compiler.check(source).map_err(diag)
+    } else {
+        let (entry, lookup, ctx) = unsafe { super::resolver::source(resolver)? };
+        compiler
+            .check_with(source, entry, |query, offer| unsafe {
+                super::resolver::fetch(lookup, ctx, query, offer)
+            })
+            .map_err(diag)
+    }
+}
+
+fn destination(
+    is_err: *mut i32,
+    out: *mut *mut Artifact,
+    accept: Option<Accept>,
+) -> Result<bool, Failure> {
+    if is_err.is_null() || !is_err.is_aligned() {
+        return Err(invalid("invalid program result slot"));
+    }
+    if !out.is_aligned() {
+        return Err(invalid("misaligned artifact output slot"));
+    }
+    match (out.is_null(), accept) {
+        (false, None) => Ok(true),
+        (true, Some(_)) => Ok(false),
+        _ => Err(invalid("select exactly one artifact destination")),
+    }
+}
+
+fn eval_checked(checked: &Checked, input: &[u8]) -> Result<(bool, Artifact), Failure> {
+    let (error, payload) = match checked.eval_program(input).map_err(diag)? {
+        Ok(payload) => (false, payload),
+        Err(payload) => (true, payload),
+    };
+    Ok((error, Artifact::from(payload)))
+}
+
 // DECISION(2026-12-28): Publish the program tag after delivery. Why: a declined callback leaves the result slot unchanged. Rejected: publishing first (failure would expose an outcome).
+fn publish_eval(
+    (error, output): (bool, Artifact),
+    is_err: *mut i32,
+    out: *mut *mut Artifact,
+    accept: Option<Accept>,
+    ctx: *mut c_void,
+    owned: bool,
+) -> Result<(), Failure> {
+    if owned {
+        let handle = reserve(output, "cannot allocate artifact handle")?;
+        unsafe { out.write(Box::into_raw(handle)) };
+    } else if let Some(accept) = accept {
+        output.deliver(|data| {
+            if unsafe { accept(ctx, bytes(data)) } == 0 {
+                Ok(())
+            } else {
+                Err(invalid("artifact delivery declined"))
+            }
+        })?;
+    }
+    unsafe { is_err.write(i32::from(error)) };
+    Ok(())
+}
+
 /// Evaluate a checked pure byte-list function from caller-owned source and input.
 ///
 /// # Safety
@@ -55,51 +119,88 @@ pub unsafe extern "C" fn sigmal_eval_program_into(
     }
     let Some(report) = diagnostic else { return 5 };
     let job = || {
-        if is_err.is_null() || !is_err.is_aligned() {
-            return Err(invalid("invalid program result slot"));
-        }
-        if !out.is_aligned() {
-            return Err(invalid("misaligned artifact output slot"));
-        }
-        let owned = match (out.is_null(), accept) {
-            (false, None) => true,
-            (true, Some(_)) => false,
-            _ => return Err(invalid("select exactly one artifact destination")),
-        };
+        let owned = destination(is_err, out, accept)?;
         let source = unsafe { read(source) }.map_err(invalid)?;
         let input = unsafe { read(input) }.map_err(invalid)?;
-        let compiler = sigmal::Compiler::new();
-        let checked = if resolver.is_null() {
-            compiler.check(source)
-        } else {
-            let (entry, lookup, ctx) = unsafe { super::resolver::source(resolver)? };
-            compiler.check_with(source, entry, |query, offer| unsafe {
-                super::resolver::fetch(lookup, ctx, query, offer)
-            })
+        let checked = check_program(source, resolver)?;
+        let result = eval_checked(&checked, input)?;
+        publish_eval(result, is_err, out, accept, ctx, owned)
+    };
+    unsafe { respond(report, ctx, job) }
+}
+
+/// Check a pure byte-list function once for later evaluations.
+///
+/// # Safety
+/// Follow sigmal.h. The output slot must be writable and disjoint from the
+/// source and resolver. Callbacks must return normally.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_program_open(
+    source: Bytes,
+    resolver: *const Resolver,
+    out: *mut *mut Checked,
+    diagnostic: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(ptr::null_mut()) };
+    }
+    let Some(report) = diagnostic else { return 5 };
+    let job = || {
+        if out.is_null() || !out.is_aligned() {
+            return Err(invalid("invalid program handle slot"));
         }
-        .map_err(diag)?;
-        let (error, payload) = match checked.eval_program(input).map_err(diag)? {
-            Ok(payload) => (false, payload),
-            Err(payload) => (true, payload),
-        };
-        let output = Artifact::from(payload);
-        if owned {
-            let mut handle = reserve()?;
-            *handle = output;
-            unsafe { out.write(Box::into_raw(handle)) };
-        } else if let Some(accept) = accept {
-            output.deliver(|data| {
-                if unsafe { accept(ctx, bytes(data)) } == 0 {
-                    Ok(())
-                } else {
-                    Err(invalid("artifact delivery declined"))
-                }
-            })?;
-        }
-        unsafe { is_err.write(i32::from(error)) };
+        let source = unsafe { read(source) }.map_err(invalid)?;
+        let checked = check_program(source, resolver)?;
+        checked.validate_pure_program().map_err(diag)?;
+        let handle = reserve(checked, "cannot allocate program handle")?;
+        unsafe { out.write(Box::into_raw(handle)) };
         Ok(())
     };
     unsafe { respond(report, ctx, job) }
+}
+
+/// Evaluate a program opened by sigmal_program_open.
+///
+/// # Safety
+/// Follow sigmal.h. The handle must remain live and on its opening thread
+/// through return. Callbacks must return normally.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_program_eval_into(
+    program: *const Checked,
+    input: Bytes,
+    is_err: *mut i32,
+    delivery: Delivery,
+) -> i32 {
+    let Delivery {
+        out,
+        accept,
+        diagnostic,
+        ctx,
+    } = delivery;
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(ptr::null_mut()) };
+    }
+    let Some(report) = diagnostic else { return 5 };
+    let job = || {
+        let owned = destination(is_err, out, accept)?;
+        let input = unsafe { read(input) }.map_err(invalid)?;
+        if program.is_null() || !program.is_aligned() {
+            return Err(invalid("invalid program handle"));
+        }
+        let result = eval_checked(unsafe { &*program }, input)?;
+        publish_eval(result, is_err, out, accept, ctx, owned)
+    };
+    unsafe { respond(report, ctx, job) }
+}
+
+/// # Safety
+/// Pass null or a live handle exactly once on the thread that opened it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_program_release(program: *mut Checked) {
+    if !program.is_null() {
+        unsafe { drop(Box::from_raw(program)) };
+    }
 }
 
 /// Build with either borrowed or owned artifact delivery.
@@ -433,7 +534,10 @@ unsafe fn build_into(
         let owner = match (request.operation, out.is_null(), accept) {
             (0, true, None) => None,
             (0, _, _) => return Err(invalid("a check takes no output destination")),
-            (_, false, None) => Some(reserve()?),
+            (_, false, None) => Some(reserve(
+                Artifact::default(),
+                "cannot allocate artifact handle",
+            )?),
             (_, true, Some(_)) => None,
             _ => return Err(invalid("select exactly one artifact destination")),
         };

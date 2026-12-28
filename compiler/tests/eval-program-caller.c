@@ -12,7 +12,7 @@ static const char wide[] =
     "n = ^ xs { Nil => 340282366920938463463374607431768211456; Cons _ _ => 0; }; "
     "^ n { Zero => List.Nil U8; S earlier => List.Cons U8 7 (List.Nil U8); } }";
 
-struct seen { int diagnostics, status, accepts, decline; uint8_t bytes[8]; size_t length; };
+struct seen { int diagnostics, status, accepts, decline, lookups; uint8_t bytes[8]; size_t length; };
 
 static void diagnostic(void *ctx, int32_t status, sigmal_bytes output,
                        sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
@@ -35,7 +35,7 @@ static sigmal_status accept(void *ctx, sigmal_bytes output) {
 
 static sigmal_status resolve(void *ctx, int32_t kind, sigmal_bytes key,
                              sigmal_bytes site, sigmal_offer offer, void *sink) {
-    (void)ctx;
+    if (ctx) ((struct seen *)ctx)->lookups++;
     assert(!site.len && key.len == 4 && !memcmp(key.ptr, "prog", 4));
     if (kind == SIGMAL_LOOKUP_TEXT) return offer(sink, B("prog"));
     if (kind == SIGMAL_LOOKUP_READ) return offer(sink, B(COPY));
@@ -85,7 +85,7 @@ int main(void) {
 
     is_err = -7;
     seen = (struct seen){0};
-    sigmal_resolver resolver = {B("entry"), resolve, NULL};
+    sigmal_resolver resolver = {B("entry"), resolve, &seen};
     assert(sigmal_eval_program_into(B(".prog"), &resolver, B("\x02\x03"), &is_err, borrowed) == SIGMAL_OK);
     assert(is_err == 0 && seen.accepts == 1 && seen.length == 2);
     assert(!memcmp(seen.bytes, "\x02\x03", 2));
@@ -135,5 +135,65 @@ int main(void) {
     assert(sigmal_eval_program_into(B(COPY), NULL, (sigmal_bytes){huge, sizeof huge}, &is_err, owned)
            == SIGMAL_CHECK_INCOMPLETE);
     assert(artifact == NULL && is_err == -7 && seen.diagnostics == 1);
+
+    char imported[] = ".prog";
+    sigmal_program *program = (sigmal_program *)1;
+    seen = (struct seen){0};
+    assert(sigmal_program_open((sigmal_bytes){(const uint8_t *)imported, 5}, &resolver,
+                               &program, diagnostic, &seen) == SIGMAL_OK);
+    assert(program && seen.lookups >= 2 && !seen.diagnostics);
+    const int lookups = seen.lookups;
+    memset(imported, '!', 5);
+    resolver.lookup = NULL;
+    artifact = (sigmal_artifact *)1;
+    is_err = -7;
+    assert(sigmal_program_eval_into(program, (sigmal_bytes){huge, sizeof huge},
+                                    &is_err, owned) == SIGMAL_CHECK_INCOMPLETE);
+    assert(artifact == NULL && is_err == -7 && seen.lookups == lookups);
+    assert(seen.diagnostics == 1 && seen.status == SIGMAL_CHECK_INCOMPLETE);
+    seen.decline = 1;
+    assert(sigmal_program_eval_into(program, B("x"), &is_err, borrowed)
+           == SIGMAL_REQUEST_FAILED);
+    assert(is_err == -7 && seen.lookups == lookups);
+    seen.decline = 0;
+    artifact = NULL;
+    assert(sigmal_program_eval_into(program, B("\x02\x03"), &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 0 && artifact && seen.lookups == lookups);
+    sigmal_program_release(program);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 2 && !memcmp(view, "\x02\x03", 2));
+    sigmal_artifact_release(artifact);
+    sigmal_program_release(NULL);
+
+    program = NULL;
+    seen = (struct seen){0};
+    assert(sigmal_program_open(B(RESULT), NULL, &program, diagnostic, &seen) == SIGMAL_OK);
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_program_eval_into(program, B("\x05\x06"), &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 1 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 1 && view[0] == 6);
+    sigmal_artifact_release(artifact);
+    sigmal_program_release(program);
+
+    program = (sigmal_program *)1;
+    seen = (struct seen){0};
+    assert(sigmal_program_open(B("42"), NULL, &program, diagnostic, &seen)
+           == SIGMAL_REQUEST_FAILED);
+    assert(program == NULL && seen.diagnostics == 1);
+    program = (sigmal_program *)1;
+    assert(sigmal_program_open(B(COPY), NULL, &program, NULL, &seen)
+           == SIGMAL_REQUEST_FAILED);
+    assert(program == NULL);
+    artifact = (sigmal_artifact *)1;
+    is_err = -7;
+    seen = (struct seen){0};
+    assert(sigmal_program_eval_into(NULL, B(""), &is_err, owned) == SIGMAL_REQUEST_FAILED);
+    assert(artifact == NULL && is_err == -7 && seen.diagnostics == 1);
+    artifact = (sigmal_artifact *)1;
+    assert(sigmal_program_eval_into((const sigmal_program *)1, B(""), &is_err, owned)
+           == SIGMAL_REQUEST_FAILED);
+    assert(artifact == NULL && is_err == -7 && seen.diagnostics == 2);
     return 0;
 }
