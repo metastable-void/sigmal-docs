@@ -86,6 +86,86 @@ fn a_word_fold_with_a_trailing_argument_keeps_recursive_calls_at_that_argument()
 }
 
 #[test]
+fn a_word_fold_with_two_fixed_arguments_uses_the_same_call_at_each_step() {
+    let source = include_str!("../../book/src/examples/word-nat-fixed-pair.sigmal");
+    let bound = Export::new("fixedPair", 3)
+        .with_scalars(&[Scalar::U32, Scalar::U32, Scalar::U32], Scalar::U32)
+        .unwrap();
+    let checked = check(source);
+    let ir = bound.llvm_ir(&checked).unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i32"));
+    let replayed = Compiler::new()
+        .replay(
+            &checked.into_proof_package().unwrap(),
+            b".machine.U32 -> .machine.U32 -> .machine.U32 -> .machine.U32",
+        )
+        .unwrap();
+    assert!(bound.llvm_ir(&replayed).unwrap().contains("nat_test0:"));
+
+    let swapped = source.replace("walk k a b", "walk k b a");
+    assert_ne!(swapped, source);
+    assert!(bound.llvm_ir(&check(&swapped)).is_err());
+
+    let nonrecursive = source.replace(
+        "S k => wrapAdd (wrapMul (walk k a b) 10) (wrapAdd b (low k));",
+        "S k => wrapAdd a b;",
+    );
+    assert_ne!(nonrecursive, source);
+    assert!(
+        bound
+            .llvm_ir(&check(&nonrecursive))
+            .unwrap()
+            .contains("icmp ne i64")
+    );
+
+    let three = r"Nat = .std.core.Nat; &{ U32; wrapAdd; } = .machine;
+        walk = \ (n : Nat) (a : U32) (b : U32) (c : U32) -> U32 = ^ n {
+            Zero => a;
+            S k => wrapAdd (walk k a b c) (wrapAdd b c);
+        };
+        \ (n : U32) (a : U32) (b : U32) (c : U32) -> U32 =
+            walk (.std.low.convert.u32.nat n) a b c";
+    assert!(
+        check(three)
+            .llvm_ir("fixedTriple", 4)
+            .unwrap()
+            .contains("nat_test")
+    );
+}
+
+#[test]
+fn fixed_argument_detection_leaves_open_tail_state_and_function_arguments_intact() {
+    let closed = r"Nat = .std.core.Nat; &{ U32; wrapAdd; wrapMul; } = .machine;
+        pow = \ (x : U32) (n : Nat) -> U32 = ^ n {
+            Zero => 1;
+            S k => wrapMul x (pow x k);
+        };
+        walk = \ (n : Nat) (a : U32) (b : U32) -> U32 = ^ n {
+            Zero => a;
+            S k => walk k (wrapAdd a (pow a (.std.low.convert.u32.nat b))) b;
+        };
+        \ (n : U32) -> U32 = walk (.std.low.convert.u32.nat n) 3 4294967295";
+    let ir = check(closed).llvm_ir("closedTail", 1).unwrap();
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.starts_with("nat_test") && line.ends_with(':'))
+            .count(),
+        2
+    );
+
+    let function = r"Nat = .std.core.Nat; &{ U32; wrapAdd; } = .machine;
+        walk = \ (n : Nat) (f : U32 -> U32) (b : U32) -> U32 = ^ n {
+            Zero => f b;
+            S k => walk k f b;
+        };
+        \ (n : U32) (b : U32) -> U32 =
+            walk (.std.low.convert.u32.nat n) (\ (x : U32) -> U32 = wrapAdd x 1) b";
+    let ir = check(function).llvm_ir("fixedFunction", 2).unwrap();
+    assert!(!ir.contains("nat_test"));
+    assert!(ir.contains("add i32 %arg1, 1"));
+}
+
+#[test]
 fn a_tail_call_with_two_scalar_arguments_uses_one_record_state_loop() {
     let source = include_str!("../../book/src/examples/word-nat-tail-fib.sigmal");
     let bound = Export::new("tailFib", 3)
@@ -141,7 +221,14 @@ fn a_tail_call_with_two_scalar_arguments_uses_one_record_state_loop() {
         "S k => wrapAdd64 (fib k a b) 1;",
     );
     assert_ne!(non_tail, source);
-    assert!(bound.llvm_ir(&check(&non_tail)).is_err());
+    assert!(
+        bound
+            .llvm_ir(&check(&non_tail))
+            .unwrap()
+            .contains("nat_test")
+    );
+    let changed_argument = non_tail.replace("fib k a b", "fib k b a");
+    assert!(bound.llvm_ir(&check(&changed_argument)).is_err());
 
     let index = check(include_str!(
         "../../book/src/examples/word-nat-tail-index.sigmal"

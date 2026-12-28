@@ -613,58 +613,71 @@ fn word_backed_nat(k: &mut Kernel, subject: Id) -> Result<Option<Id>> {
 }
 
 fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFold>> {
-    let (fold, trailing) = match *k.get(result) {
-        Node::Cases { .. } => (result, None),
-        Node::App(fold, arg) if matches!(k.get(fold), Node::Cases { .. }) => (fold, Some(arg)),
-        _ => return Ok(None),
-    };
+    let (fold, trailing) = k.spine(result)?;
     let Node::Cases { subject, elim } = k.get(fold).clone() else {
         return Ok(None);
     };
     if elim.family != NAT {
         return Ok(None);
     }
-    let Some(word) = word_backed_nat(k, subject)? else {
-        return Ok(None);
-    };
     let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
         return Ok(None);
     };
-    if let Some(arg) = trailing {
-        let Node::Pi { var, result, .. } = *k.get(motive) else {
+    let mut result_ty = motive;
+    for &arg in &trailing {
+        let Node::Pi { var, result, .. } = *k.get(result_ty) else {
             return Ok(None);
         };
-        let result = k.replace(result, var, arg, 0)?;
-        if !k.equal(result, output_ty, 0)? {
-            return Ok(None);
-        }
-    } else if motive != output_ty {
+        result_ty = k.replace(result, var, arg, 0)?;
+    }
+    let output_matches = if trailing.is_empty() {
+        result_ty == output_ty
+    } else {
+        k.equal(result_ty, output_ty, 0)?
+    };
+    if !output_matches {
         return Ok(None);
     }
     let family = k.family(NAT)?;
     let mut zero = elim.arms[family.index(&"Zero".into())?];
     let step = elim.arms[family.index(&"S".into())?];
+    if trailing.len() > 1 && tail_word_fold(k, result, output_ty)?.is_some() {
+        return Ok(None);
+    }
+    let Some(word) = word_backed_nat(k, subject)? else {
+        return Ok(None);
+    };
     let pred = k.put(Node::Var)?;
     let acc = k.put(Node::Var)?;
     let mut reverse = false;
-    let next = if let Some(arg) = trailing {
+    let next = if !trailing.is_empty() {
         let zero_branch = zero;
-        zero = k.apply(zero_branch, arg, 0)?;
+        zero = k.specialize(zero_branch, &trailing, 0)?;
         if elim.recursive {
             let ih = k.put(Node::Var)?;
-            let open = k.specialize(step, &[pred, ih, arg], 0)?;
-            let ignored = k.put(Node::Var)?;
-            let constant = k.put(Node::Lam {
-                var: ignored,
-                body: acc,
-            })?;
-            let next = k.specialize(step, &[pred, constant, arg], 0)?;
-            let applied = k.apply(ih, arg, 0)?;
+            let mut args = vec![pred, ih];
+            args.extend_from_slice(&trailing);
+            let open = k.specialize(step, &args, 0)?;
+            let mut constant = acc;
+            for _ in &trailing {
+                let ignored = k.put(Node::Var)?;
+                constant = k.put(Node::Lam {
+                    var: ignored,
+                    body: constant,
+                })?;
+            }
+            args[1] = constant;
+            let next = k.specialize(step, &args, 0)?;
+            let applied = k.specialize(ih, &trailing, 0)?;
             let restored = k.replace(next, acc, applied, 0)?;
-            // DECISION(2026-12-26): Check one trailing argument by conversion before using a scalar accumulator. Why: the step may use its induction hypothesis at another argument. Rejected: distributing application through the match (unsound).
+            // DECISION(2026-12-28): Check fixed trailing arguments by conversion before using a scalar accumulator. Why: the step may use its induction hypothesis at other arguments. Rejected: distributing application through the match (unsound).
             if k.equal(open, restored, 0)? {
                 next
             } else {
+                if trailing.len() != 1 {
+                    return Ok(None);
+                }
+                let arg = trailing[0];
                 // DECISION(2026-12-28): Keep the identity-zero case in the scalar loop when its step passes one independent state to the hypothesis. Why: other zero arms need the final-state path below.
                 let Node::Pi {
                     var,
@@ -693,7 +706,9 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFol
                 next
             }
         } else {
-            k.specialize(step, &[pred, arg], 0)?
+            let mut args = vec![pred];
+            args.extend_from_slice(&trailing);
+            k.specialize(step, &args, 0)?
         }
     } else if elim.recursive {
         k.specialize(step, &[pred, acc], 0)?

@@ -4570,6 +4570,13 @@ target/release/sigmalc ir fibRecord 'U32->U64' \
 
 The backend emits one loop with a header value for each state field. It evaluates each next field against the old state, then advances the loop. Two projections from one bound record state share that loop. The record must be structural and its fields must have fixed scalar types. A `Nat` field and a nominal record state still need other lowering. A step may inspect the predecessor through a nested match or another word-backed fold. The loop computes every state field, including fields the final result does not select. A step that returns the prior state can use its seed directly. A step independent of the prior state selects its zero or successor result without iterating, even for the largest `U64` count.
 
+A direct recursive fold may keep several arguments fixed. In the [pair example](../examples/word-nat-fixed-pair.sigmal), the zero arm returns `3 × a + b`, and each successor multiplies the previous result by ten before adding `b` and the predecessor. Before using one scalar accumulator, the exporter checks by conversion that the step uses the recursive result at arguments equal to the ones supplied at this call. Exchanging two distinct open arguments in the recursive call fails this lowering. At `(a, b) = (7, 9)`, counts zero, one, and two return 30, 309, and 3100. The native and Wasm callers also check wrapping arithmetic.
+
+```sh
+target/release/sigmalc ir fixedPair 'U32,U32,U32->U32' \
+    < book/src/examples/word-nat-fixed-pair.sigmal
+```
+
 Several curried scalar arguments can also serve as one tail-recursive state. This [Fibonacci function](../examples/word-nat-tail-fib.sigmal) passes two changing `U64` values to its recursive call. The compiler checks that the successor arm calls the induction hypothesis once, with the same number of arguments, and that none of the next arguments uses the hypothesis. Each state slot must keep one machine scalar type across updates. The loop advances all values together and applies the zero arm to the final values. The [predecessor example](../examples/word-nat-tail-index.sigmal) reads the decreasing index and combines both final state values; its results for `(n, a, b)` of `(0, 7, 9)`, `(1, 7, 9)`, and `(2, 7, 9)` are 79, 97, and 89. The [constant-step example](../examples/word-nat-tail-constant.sigmal) returns the sum of the final pair; when the step ignores its prior state, a nonzero count needs only one update. An unchanged state, or a zero arm that ignores the state, needs no loop. Native and Wasm callers check all three functions, including a maximum `U32` count for the constant step.
 
 ```sh
