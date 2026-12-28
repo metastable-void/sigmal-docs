@@ -78,6 +78,64 @@ Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } =
     }
 }
 
+#[test]
+fn byte_string_choice_lowers_after_runtime_selection() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-choice.sigmal"
+        ))
+        .unwrap();
+    for (input, output) in [
+        (b"".as_slice(), b"".as_slice()),
+        (b"\0".as_slice(), b"zero\n".as_slice()),
+        (b"\x01".as_slice(), b"other\n".as_slice()),
+        (b"\xff".as_slice(), b"other\n".as_slice()),
+    ] {
+        assert_eq!(unit.eval_program(input).unwrap().unwrap(), output);
+    }
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("byteLabel", target).unwrap().len() < 100_000);
+    }
+
+    let source = include_str!("../../book/src/examples/program-byte-string-choice.sigmal").replace(
+        "False => b\"other\\n\";",
+        "False => ^ eqWord (widen b) 1 { True => b\"\\x00\\xff\"; False => b\"\"; };",
+    );
+    let nested = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(nested.eval_program(b"\x01").unwrap().unwrap(), b"\x00\xff");
+    assert_eq!(nested.eval_program(b"\x02").unwrap().unwrap(), b"");
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(nested.program_ir("byteLabel", target).unwrap().len() < 100_000);
+    }
+
+    let tree = include_str!("../../book/src/examples/program-byte-string-choice.sigmal")
+        .replace(
+            "True => b\"zero\\n\";",
+            "True => ^ eqWord (widen b) 1 { True => b\"one\"; False => b\"zero\\n\"; };",
+        )
+        .replace(
+            "False => b\"other\\n\";",
+            "False => ^ eqWord (widen b) 2 { True => b\"two\"; False => b\"other\\n\"; };",
+        );
+    let tree = Compiler::new().check(tree.as_bytes()).unwrap();
+    assert_eq!(tree.eval_program(b"\x02").unwrap().unwrap(), b"two");
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(tree.program_ir("byteLabel", target).unwrap().len() < 100_000);
+    }
+
+    let shared = include_str!("../../book/src/examples/program-byte-string-choice.sigmal")
+        .replace(
+            "\\ (xs : List U8) -> List U8 =",
+            "dup = \\ (s : ByteString) -> List U8 = ^ s { Wrap _ => bytes.toList s; }; \\ (xs : List U8) -> List U8 =",
+        )
+        .replace("Cons b _ => bytes.toList (label b);", "Cons b _ => dup (label b);");
+    let shared = Compiler::new().check(shared.as_bytes()).unwrap();
+    assert_eq!(shared.eval_program(b"\0").unwrap().unwrap(), b"zero\n");
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(shared.program_ir("byteLabel", target).unwrap().len() < 100_000);
+    }
+}
+
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 #[test]
 fn checked_reverse_emits_objects() {

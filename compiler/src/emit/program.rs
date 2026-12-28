@@ -427,6 +427,63 @@ impl Program {
         Ok(Expr::Lam(binders[0], applied))
     }
 
+    fn selected_choice_path(k: &mut Kernel, mut id: Id, choice: &Choice, yes: bool) -> Result<Id> {
+        enum Step {
+            App(Id),
+            Projection(Symbol),
+            Cases(alloc::boxed::Box<crate::kernel::Eliminator>),
+        }
+        let mut path = Vec::new();
+        while id != choice.id {
+            k.spend(1)?;
+            match k.get(id).clone() {
+                Node::App(f, arg) => {
+                    path.push(Step::App(arg));
+                    id = f;
+                }
+                Node::Projection(receiver, key) => {
+                    path.push(Step::Projection(key));
+                    id = receiver;
+                }
+                Node::Cases { subject, elim } => {
+                    path.push(Step::Cases(elim));
+                    id = subject;
+                }
+                _ => return Err(Diagnostic::unsupported("unsupported literal choice path")),
+            }
+        }
+        let mut value = if yes { choice.yes } else { choice.no };
+        for step in path.into_iter().rev() {
+            value = match step {
+                Step::App(arg) => k.apply(value, arg, 0)?,
+                Step::Projection(key) => k.project(value, &key)?,
+                Step::Cases(elim) => k.cases(value, elim, 0)?,
+            };
+        }
+        Ok(value)
+    }
+
+    fn literal_leaf(k: &mut Kernel, choice: &Choice) -> Result<bool> {
+        let mut pending = vec![choice.yes, choice.no];
+        let mut seen = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            k.spend(1)?;
+            match k.get(id).clone() {
+                Node::Literal(_) => return Ok(true),
+                Node::Cases { elim, .. } if elim.family == BOOL && !elim.recursive => {
+                    for arm in elim.arms {
+                        pending.push(k.force_arm(arm, 0)?);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
     // DECISION(2026-12-28): Lower the checked standard word-to-Nat conversion by equality. Why: its source algorithm materializes an unaddressable intermediate in the unary VM. Rejected: recognizing a name or a similar shape (either can denote another function).
     fn word_nat(k: &mut Kernel, id: Id) -> Result<Option<Expr>> {
         let Some(word) = word_nat_candidate(k, id) else {
@@ -596,6 +653,22 @@ impl Program {
                 })
             }
             Node::Cases { subject, elim } => {
+                // DECISION(2026-12-28): Select a literal choice before its consumer expands the literal. Why: constructing unary octets in the VM exhausts modest program budgets. Rejected: a literal VM layout (it would require duplicate elimination rules).
+                // shortcut: a Bool literal tree can duplicate shared arms; add compact literal cells when this exhausts emission budgets.
+                let choice = match Choice::find(k, id) {
+                    Ok(choice) => Some(choice),
+                    Err(error) if error.kind == crate::ErrorKind::Unsupported => None,
+                    Err(error) => return Err(error),
+                };
+                if let Some(choice) = choice
+                    && Self::literal_leaf(k, &choice)?
+                {
+                    return Ok(Expr::BoolCase {
+                        subject: choice.subject,
+                        yes: Self::selected_choice_path(k, id, &choice, true)?,
+                        no: Self::selected_choice_path(k, id, &choice, false)?,
+                    });
+                }
                 let (head, params) = k.spine(elim.family)?;
                 if head == BOOL {
                     return Err(Diagnostic::unsupported(
