@@ -54,21 +54,21 @@ fn long_closed_byte_list_round_trips_as_a_proof() {
 }
 
 #[test]
-fn long_closed_byte_list_library_reports_its_limit() {
-    for length in [31, 32, 40, 47, 48, 128] {
+fn long_closed_byte_list_library_uses_checked_definitions() {
+    for (length, count) in [(31, 1), (32, 3), (40, 4), (48, 4), (128, 6), (1024, 34)] {
         let source = format!(
             "&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine; bytes.toList b\"{}\"",
             "A".repeat(length)
         );
-        let result = Compiler::new()
+        let library = Compiler::new()
             .check(source.as_bytes())
             .unwrap()
-            .into_proof_library();
-        if length < 48 {
-            result.unwrap();
-        } else {
-            assert_eq!(result.unwrap_err().kind, ErrorKind::Limit);
-        }
+            .into_proof_library()
+            .unwrap();
+        let package = decode(&library).unwrap();
+        let fields = list(&package).unwrap();
+        assert_eq!(list(&fields[5]).unwrap().len(), count);
+        assert_eq!(fields[7], Array(vec![Uint(1), Uint((count - 1) as u64)]));
     }
 }
 

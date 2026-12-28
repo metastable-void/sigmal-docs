@@ -336,7 +336,7 @@ sh compiler/run-guest.sh ir addTwo 1 "$kernel" --unit "twice=$twice_claim" \
     < "$examples/twice-client.sigmal" > "$work/from-ref"
 cmp "$work/direct" "$work/from-ref"
 reject 'proof claim differs' proof-reference "$work/wrong" "$kernel" < "$work/lib"
-reject 'single-definition' proof-reference "$twice_claim" "$kernel" < "$work/twice"
+reject 'exported proof-library definition' proof-reference "$twice_claim" "$kernel" < "$work/twice"
 reject 'digest differs' replay "$twice_claim" "$kernel" --package "$twice_digest=$work/twice" < "$work/ref"
 echo 'Separate boots produced a library and its reference and checked the pinned definition.'
 

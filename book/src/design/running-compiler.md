@@ -1221,7 +1221,7 @@ Compile it twice, changing only `note` from `1` to `2` in the second package. A 
 
 ### Publishing a definition by digest
 
-Use `prove-library` when several clients should refer to the same implementation. It exports the checked result as [definition zero](checked-interfaces.md#importing-another-package). A client with only those bytes and an independently chosen claim can run `proof-reference`. This writes a proof that names the definition by the library’s digest.
+Use `prove-library` when several clients should refer to the same implementation. It exports the checked result as the [last definition](checked-interfaces.md#importing-another-package), which is definition zero when no helper definitions are needed. A client with only those bytes and an independently chosen claim can run `proof-reference`. This writes a proof that names the exported definition by the library’s digest.
 
 ```sh
 src=book/src/examples

@@ -443,8 +443,9 @@ impl Writer<'_> {
         let mut proof = self.term(result.value, Some(result.ty), 0)?;
         let mut definitions = self.definitions;
         if library {
+            let slot = definitions.len() as u64;
             definitions.push(Array(vec![claim.clone(), proof]));
-            proof = Array(vec![Uint(1), Uint(0)]);
+            proof = Array(vec![Uint(1), Uint(slot)]);
         }
         let mut site_paths = Vec::new();
         if let Some(context) = context.filter(|_| !library)

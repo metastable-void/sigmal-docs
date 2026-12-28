@@ -53,16 +53,6 @@ impl Writer<'_> {
                 _ => return Ok(None),
             }
         }
-        if self.sites.is_none() {
-            // shortcut: inline at most 47 cells to avoid writer stack overflow; allow chunks when library imports can remap the exported slot.
-            return if words.len() < 48 {
-                Ok(None)
-            } else {
-                Err(Diagnostic::limit(
-                    "long closed byte-list proof library exceeds writer depth",
-                ))
-            };
-        }
         if let Some(&slot) = self.list_slots.get(&bytes) {
             return Ok(Some(Array(vec![Uint(1), Uint(slot)])));
         }

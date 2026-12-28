@@ -15,7 +15,7 @@ usage() {
        sh compiler/run-guest.sh ir|wasm32|x86_64|x86_64-exe|wasm32-object|x86_64-object|wasm32-ir|x86_64-ir
         --export NAME=SPEC [kernel] [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]...
         [--unit KEY=PATH]... [--object KEY=PATH]...
-prove-library exports definition zero. proof-reference checks its library and writes a pinned reference.
+prove-library exports its final definition. proof-reference checks its library and writes a pinned reference.
 For any source request, pair --evidence ID=PACKAGE with --unit ID=CLAIM to import a checked value.
 Use --portable ID=PACKAGE to import a package at its checked claim without source.
 Supply its imports with --package SHA256=PATH.

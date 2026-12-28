@@ -427,7 +427,7 @@ pub unsafe extern "C" fn sigmal_replay(
     }
 }
 
-/// Build a checked reference to a single-definition proof library.
+/// Build a checked reference to a proof library's exported definition.
 ///
 /// # Safety
 /// Follow sigmal_replay's input and receiver contract.

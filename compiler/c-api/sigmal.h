@@ -51,7 +51,7 @@ enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
    local nominal sites and version 9 for portable producer sites.
    Versions 2 through 9 are experimental.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
-/* PROVE_LIBRARY also exports the result as transparent definition zero. */
+/* PROVE_LIBRARY also exports the result as the last transparent definition. */
 /* INTERFACE saves a judgment up to renaming of local sites. The original
    source must reproduce it. Closed proof readers reject this format. */
 enum { SIGMAL_PROVE = 8, SIGMAL_PROVE_LIBRARY = 9, SIGMAL_INTERFACE = 10 };
@@ -198,7 +198,7 @@ sigmal_status sigmal_replay(sigmal_bytes package, sigmal_bytes expected,
                             sigmal_receiver receiver, void *ctx);
 
 /* Use the same input and receiver rules as sigmal_replay. On success
-   output is a proof that imports definition zero of the supplied
+   output is a proof that imports the last definition of the supplied
    SIGMAL_PROVE_LIBRARY package by its SHA-256 digest. */
 sigmal_status sigmal_proof_reference(sigmal_bytes library, sigmal_bytes expected,
                                      const sigmal_unit *units, size_t count,

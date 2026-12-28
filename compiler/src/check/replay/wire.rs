@@ -18,25 +18,109 @@ pub(super) fn serialize(package: &Item) -> Vec<u8> {
     bytes
 }
 
-// The library's final judgment repeats the type of definition zero and
+// DECISION(2026-12-28): Relocate claim terms by form. Why: a natural-symbol key can also be [1, n]. Rejected: walking every nested array (it would rewrite keys as definitions).
+fn import_claim(claim: &mut Item) -> crate::Result<()> {
+    fn entries<'a>(item: &'a mut Item, pending: &mut Vec<&'a mut Item>) -> crate::Result<()> {
+        let Array(rows) = item else {
+            return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+        };
+        for row in rows {
+            let Array(fields) = row else {
+                return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+            };
+            let [_, value] = fields.as_mut_slice() else {
+                return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+            };
+            pending.push(value);
+        }
+        Ok(())
+    }
+    fn terms<'a>(item: &'a mut Item, pending: &mut Vec<&'a mut Item>) -> crate::Result<()> {
+        let Array(items) = item else {
+            return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+        };
+        pending.extend(items.iter_mut());
+        Ok(())
+    }
+
+    let mut pending = vec![claim];
+    while let Some(term) = pending.pop() {
+        let Array(fields) = term else { continue };
+        let tag = match fields.first() {
+            Some(Uint(tag)) => Some(*tag),
+            _ => None,
+        };
+        match tag {
+            Some(19) => {} // Literal payloads are not terms.
+            Some(tag @ (1 | 10 | 11 | 12)) => {
+                fields[0] = Uint(match tag {
+                    1 => 16,
+                    10 => 14,
+                    11 => 15,
+                    _ => 17,
+                });
+                fields.insert(1, Uint(0));
+                if tag == 12 {
+                    let split = fields
+                        .len()
+                        .checked_sub(5)
+                        .ok_or_else(|| Diagnostic::new(0..0, "invalid proof-library claim"))?;
+                    let (_, tail) = fields.split_at_mut(split);
+                    let [parameters, motive, branches, indices, scrutinee] = tail else {
+                        return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+                    };
+                    pending.push(scrutinee);
+                    terms(indices, &mut pending)?;
+                    entries(branches, &mut pending)?;
+                    pending.push(motive);
+                    terms(parameters, &mut pending)?;
+                }
+            }
+            Some(7) => {
+                let [_, rows] = fields.as_mut_slice() else {
+                    return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+                };
+                entries(rows, &mut pending)?;
+            }
+            Some(8) => {
+                let [_, ty, rows] = fields.as_mut_slice() else {
+                    return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+                };
+                entries(rows, &mut pending)?;
+                pending.push(ty);
+            }
+            Some(9) => {
+                let [_, record, _] = fields.as_mut_slice() else {
+                    return Err(Diagnostic::new(0..0, "invalid proof-library claim"));
+                };
+                pending.push(record);
+            }
+            Some(_) => pending.extend(fields.iter_mut().skip(1)),
+            None => pending.extend(fields.iter_mut()),
+        }
+    }
+    Ok(())
+}
+
+// The library's final judgment repeats the type of its last definition and
 // refers directly to it. Replaying the reference checks that same judgment.
 pub(super) fn reference(bytes: &[u8], kernel: &mut Kernel) -> crate::Result<Vec<u8>> {
     kernel.spend(bytes.len())?;
     let mut input = decode(bytes).map_err(LinkError::from)?;
     let c = validate(&input, &[]).map_err(LinkError::from)?;
-    let expected = || Diagnostic::new(0..0, "expected a single-definition proof library");
-    let [Array(def)] = c.definitions else {
+    let expected = || Diagnostic::new(0..0, "expected an exported proof-library definition");
+    let index = c.definitions.len().checked_sub(1).ok_or_else(expected)?;
+    let export_slot = u64::try_from(index).map_err(|_| expected())?;
+    let Array(def) = &c.definitions[index] else {
         return Err(expected());
     };
     if def.len() != 2
-        || !matches!(list(c.evidence), Ok([Uint(1), Uint(0)]))
+        || !matches!(list(c.evidence), Ok([Uint(1), Uint(slot)]) if *slot == export_slot)
         || serialize(&def[0]) != serialize(c.claim)
     {
         return Err(expected());
     }
 
-    // The first declaration cannot reference a definition. Outside literal
-    // payloads only family, constructor and eliminator terms start with 10..12.
     let Array(root) = &mut input else {
         return Err(expected());
     };
@@ -46,24 +130,8 @@ pub(super) fn reference(bytes: &[u8], kernel: &mut Kernel) -> crate::Result<Vec<
     *imports = Array(vec![Bytes(sha256(bytes).to_vec())]);
     *families = Array(vec![]);
     *definitions = Array(vec![]);
-    *evidence = Array(vec![Uint(16), Uint(0), Uint(0)]);
-    let mut pending = vec![claim];
-    while let Some(term) = pending.pop() {
-        let Array(fields) = term else { continue };
-        match fields.first() {
-            Some(Uint(19)) => continue,
-            Some(Uint(tag @ 10..=12)) => {
-                fields[0] = Uint(match tag {
-                    10 => 14,
-                    11 => 15,
-                    _ => 17,
-                });
-                fields.insert(1, Uint(0));
-            }
-            _ => {}
-        }
-        pending.extend(fields);
-    }
+    *evidence = Array(vec![Uint(16), Uint(0), Uint(export_slot)]);
+    import_claim(claim)?;
     Ok(serialize(&input))
 }
 

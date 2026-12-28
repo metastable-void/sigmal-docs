@@ -84,6 +84,133 @@ fn a_library_exports_its_checked_value_as_definition_zero() {
 }
 
 #[test]
+fn a_long_byte_list_library_imports_its_last_definition() {
+    let source = format!(
+        "&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine; bytes.toList b\"{}\"",
+        "A".repeat(1024)
+    );
+    let claim = b"&{ List; } = .std.core; &{ U8; } = .machine; List U8";
+    let c = Compiler::new();
+    let library = c
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_library()
+        .unwrap();
+    let reference = c
+        .check(claim)
+        .unwrap()
+        .into_proof_reference(&library)
+        .unwrap();
+    assert_eq!(
+        *edit(&mut decode(&reference).unwrap(), &[7]),
+        a![Uint(16), Uint(0), Uint(33)]
+    );
+    let imported = replay(&reference, claim, &[&library]).unwrap();
+    assert_eq!(
+        imported.into_proof_package().unwrap(),
+        c.check(source.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap()
+    );
+    assert_eq!(
+        c.check(b"&{ List; Nat; } = .std.core; List Nat")
+            .unwrap()
+            .into_proof_reference(&library)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn a_library_reference_relocates_lists_in_the_claim() {
+    let literal = "A".repeat(1024);
+    let pre = format!(
+        r#"&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine;
+            Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
+            xs = bytes.toList b"{literal}";"#
+    );
+    let claim = format!("{pre} Eq (List U8) xs xs");
+    let source = format!("{pre} p : Eq (List U8) xs xs = Eq.Refl (List U8) xs; p");
+    let c = Compiler::new();
+    let library = c
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_library()
+        .unwrap();
+    let reference = c
+        .check(claim.as_bytes())
+        .unwrap()
+        .into_proof_reference(&library)
+        .unwrap();
+    replay(&reference, claim.as_bytes(), &[&library]).unwrap();
+    let changed = claim.replace("b\"AAAAAAAA", "b\"BAAAAAAA");
+    assert_eq!(
+        replay(&reference, changed.as_bytes(), &[&library])
+            .unwrap_err()
+            .kind,
+        ErrorKind::Invalid
+    );
+}
+
+#[test]
+fn a_library_reference_preserves_natural_symbol_keys() {
+    let claim = b"&{ List; NatSym; } = .std.core; &{ U8; } = .machine;
+        R = &{ @{ NatSym 0 } : List U8; }; R";
+    let c = Compiler::new();
+    for length in [1, 1024] {
+        let source = format!(
+            "&{{ List; NatSym; bytes; }} = .std.core; &{{ U8; }} = .machine;
+             R = &{{ @{{ NatSym 0 }} : List U8; }};
+             v : R = &{{ @{{ NatSym 0 }} = bytes.toList b\"{}\"; }}; v",
+            "A".repeat(length)
+        );
+        let library = c
+            .check(source.as_bytes())
+            .unwrap()
+            .into_proof_library()
+            .unwrap();
+        let reference = c
+            .check(claim)
+            .unwrap()
+            .into_proof_reference(&library)
+            .unwrap();
+        replay(&reference, claim, &[&library]).unwrap();
+    }
+}
+
+#[test]
+fn a_library_reference_preserves_record_values_and_projection_keys() {
+    let pre = r"&{ Int; NatSym; } = .std.core;
+        R = &{ @{ NatSym 0 } : Int; };
+        r : R = &{ @{ NatSym 0 } = Int.NegativeStep 0; };
+        Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };";
+    let c = Compiler::new();
+    for (claim, source) in [
+        ("Eq R r r", "Eq.Refl R r"),
+        (
+            r"\ (v : R) -> Eq Int v.@{ NatSym 0 } v.@{ NatSym 0 }",
+            r"\ (v : R) -> Eq Int v.@{ NatSym 0 } v.@{ NatSym 0 } = Eq.Refl Int v.@{ NatSym 0 }",
+        ),
+    ] {
+        let claim = format!("{pre} {claim}");
+        let source = format!("{pre} {source}");
+        let library = c
+            .check(source.as_bytes())
+            .unwrap()
+            .into_proof_library()
+            .unwrap();
+        let reference = c
+            .check(claim.as_bytes())
+            .unwrap()
+            .into_proof_reference(&library)
+            .unwrap();
+        replay(&reference, claim.as_bytes(), &[&library]).unwrap();
+    }
+}
+
+#[test]
 fn imported_inferred_level_relocates_its_family() {
     let bound = a![Uint(29), family(0), a![Uint(26), var(0)]];
     let mut library = profile_package("Nat", family(0), ctor("Zero"));
@@ -163,7 +290,7 @@ fn a_reference_uses_the_library_families_and_checks_its_root() {
 }
 
 #[test]
-fn a_reference_requires_one_transparent_definition_and_the_exact_judgment() {
+fn a_reference_requires_the_last_transparent_definition_and_the_exact_judgment() {
     let c = Compiler::new();
     let ty = universe(1);
     let value = universe(0);
@@ -179,6 +306,17 @@ fn a_reference_requires_one_transparent_definition_and_the_exact_judgment() {
     *edit(&mut p, &[5]) = a![def.clone(), a![ty.clone(), a![Uint(1), Uint(0)]]];
     c.replay(&bytes(&p), TYPE).unwrap();
     reject(&bytes(&p));
+    *edit(&mut p, &[7]) = a![Uint(1), Uint(1)];
+    let reference = c
+        .check(TYPE)
+        .unwrap()
+        .into_proof_reference(&bytes(&p))
+        .unwrap();
+    assert_eq!(
+        *edit(&mut decode(&reference).unwrap(), &[7]),
+        a![Uint(16), Uint(0), Uint(1)]
+    );
+    *edit(&mut p, &[7]) = a![Uint(1), Uint(0)];
     *edit(&mut p, &[5]) = a![def];
     let mut trailing = bytes(&p);
     trailing.push(0);
