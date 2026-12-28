@@ -166,6 +166,22 @@ fn byte_string_match_lowers_after_constructor_selection() {
     for target in [Target::X86_64, Target::Wasm32] {
         assert!(enum_unit.program_ir("byteEnum", target).unwrap().len() < 100_000);
     }
+
+    let nested = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-nested-match.sigmal"
+        ))
+        .unwrap();
+    for (input, output) in [
+        (b"".as_slice(), b"empty\n".as_slice()),
+        (b"\x01".as_slice(), b"one\n".as_slice()),
+        (b"\x01\x02".as_slice(), b"many\n".as_slice()),
+    ] {
+        assert_eq!(nested.eval_program(input).unwrap().unwrap(), output);
+    }
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(nested.program_ir("byteNested", target).unwrap().len() < 100_000);
+    }
 }
 
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

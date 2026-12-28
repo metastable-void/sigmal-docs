@@ -502,19 +502,7 @@ impl Program {
                                 if !all_literal {
                                     break;
                                 }
-                                let literal = if matches!(k.get(body), Node::Literal(_)) {
-                                    true
-                                } else if matches!(
-                                    k.get(body),
-                                    Node::Cases { elim, .. }
-                                        if elim.family == BOOL && !elim.recursive && elim.arms.len() == 2
-                                ) {
-                                    let choice = Choice::find(k, body)?;
-                                    Self::literal_leaf(k, &choice)?
-                                } else {
-                                    false
-                                };
-                                if !literal {
+                                if !Self::literal_leaf(k, &[body])? {
                                     all_literal = false;
                                     break;
                                 }
@@ -536,8 +524,8 @@ impl Program {
         }
     }
 
-    fn literal_leaf(k: &mut Kernel, choice: &Choice) -> Result<bool> {
-        let mut pending = vec![choice.yes, choice.no];
+    fn literal_leaf(k: &mut Kernel, roots: &[Id]) -> Result<bool> {
+        let mut pending = roots.to_vec();
         let mut seen = BTreeSet::new();
         while let Some(id) = pending.pop() {
             if !seen.insert(id) {
@@ -546,7 +534,8 @@ impl Program {
             k.spend(1)?;
             match k.get(id).clone() {
                 Node::Literal(_) => return Ok(true),
-                Node::Cases { elim, .. } if elim.family == BOOL && !elim.recursive => {
+                Node::Lam { body, .. } => pending.push(body),
+                Node::Cases { elim, .. } if !elim.recursive => {
                     for arm in elim.arms {
                         pending.push(k.force_arm(arm, 0)?);
                     }
@@ -734,7 +723,7 @@ impl Program {
                     Err(error) => return Err(error),
                 };
                 if let Some(choice) = choice
-                    && Self::literal_leaf(k, &choice)?
+                    && Self::literal_leaf(k, &[choice.yes, choice.no])?
                 {
                     return Ok(Expr::BoolCase {
                         subject: choice.subject,
@@ -743,7 +732,7 @@ impl Program {
                     });
                 }
                 if let Some(mut selected) = Self::literal_match(k, id)? {
-                    // DECISION(2026-12-28): Move a byte-string consumer inside a nonrecursive match whose arms return literals. Why: the selected arm can reduce before runtime octets are built.
+                    // DECISION(2026-12-28): Move a byte-string consumer inside a nonrecursive match whose arms lead to literals. Why: the selected arm can reduce before runtime octets are built.
                     // shortcut: copying the consumer into many arms can exhaust emission budgets; use compact literal cells when needed.
                     let mut arms = Vec::new();
                     for (&arm, &count) in selected.elim.arms.iter().zip(&selected.fields) {
