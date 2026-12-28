@@ -1396,7 +1396,7 @@ An accumulator type may depend on a variable index when the written motive does 
 {{#include ../examples/closed-index-accumulator-motive.sigmal}}
 ```
 
-A constructor can also use a field as its result index and in the type of a recursive child. In the [refined fold](../examples/refined-recursive-fold.sigmal), matching `Tag b t` at `T B.True` fixes `b` to `B.True`. The checker transports both `t` and its recursive answer through that equality, so the call `depth t` checks. The closed example returns `1` and reduces to `ret i32 1`; the open function replays as a checked proof.
+A constructor can also use a field as its result index and in the type of a recursive child. In the [refined fold](../examples/refined-recursive-fold.sigmal), matching `Tag b t` at `T B.True` fixes `b` to `B.True`. The checker transports both `t` and its recursive answer through that equality, so the call `depth t` checks. The closed example returns `1` and reduces to `ret i32 1`; the open function replays as a checked proof. A written constant motive checks the same fold, with an omitted or supplied `Leaf` arm, and its open function replays in a fresh checker. A test also replays field refinement with a motive whose result depends on the matched value.
 
 ```sigmal
 {{#include ../examples/refined-recursive-fold.sigmal}}

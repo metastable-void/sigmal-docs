@@ -689,7 +689,7 @@ fn a_written_motive_inducts_at_a_closed_index() {
 }
 
 #[test]
-fn a_recursive_arm_cannot_retype_the_original_subject() {
+fn a_recursive_arm_retypes_the_original_subject_only_with_checked_refinement() {
     let tagged = r"B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{
             Tag : \ (b : B) -> T b; Node : T B.True -> T B.True;
@@ -699,7 +699,15 @@ fn a_recursive_arm_cannot_retype_the_original_subject() {
             Tag b => x; Node t => f t;
         };
         f";
-    reject_retyped_arm(tagged);
+    let package = compiler()
+        .check(tagged.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = tagged.split("f =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T B.True -> T B.True").as_bytes())
+        .unwrap();
 
     let leaf = r"B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{
@@ -765,6 +773,55 @@ fn a_refined_recursive_field_carries_its_hypothesis() {
             format!("{header}T B.True -> .machine.U32").as_bytes(),
         )
         .unwrap();
+    let written = source
+        .replace(
+            "depth =",
+            "M = \\ (b : B) (_ : T b) -> $ { 0 } = .machine.U32;\ndepth =",
+        )
+        .replace("^ x {", "^ x : M {");
+    let written_result = compiler().check(written.as_bytes()).unwrap();
+    assert_eq!(written_result.as_u32(), Some(1));
+    assert!(
+        written_result
+            .llvm_ir("depth", 0)
+            .unwrap()
+            .contains("ret i32 1")
+    );
+    let open = written.replace("depth (T.Tag B.True T.Done)", "depth");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let header = open.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{header}T B.True -> .machine.U32").as_bytes(),
+        )
+        .unwrap();
+    let omitted = written.replace("Done : T B.True;", "Done : T B.True; Leaf : T B.False;");
+    let complete = omitted.replace("Done => 0;", "Done => 0; Leaf => 0;");
+    for variant in [&omitted, &complete] {
+        assert_eq!(
+            compiler().check(variant.as_bytes()).unwrap().as_u32(),
+            Some(1)
+        );
+        let open = variant.replace("depth (T.Tag B.True T.Done)", "depth");
+        let package = compiler()
+            .check(open.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap();
+        let header = open.split("depth =").next().unwrap();
+        Compiler::new()
+            .replay(
+                &package,
+                format!("{header}T B.True -> .machine.U32").as_bytes(),
+            )
+            .unwrap();
+    }
+    reject(&written.replace("depth t", "depth x"));
     assert_eq!(
         compiler()
             .check(source.replace("Tag b t =>", "Tag _ t =>").as_bytes())
@@ -777,6 +834,39 @@ fn a_refined_recursive_field_carries_its_hypothesis() {
         "Tag : \\ (b : B) -> T b -> T b;",
         "Tag : \\ (b : B) -> T B.False -> T b;",
     ));
+}
+
+#[test]
+fn a_written_subject_motive_refines_a_recursive_child() {
+    let source = r"B = .std.core.Bool;
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Leaf : T B.False;
+    Tag : \ (b : B) -> T b -> T b;
+};
+Good = \ (b : B) (x : T b) -> $ { 0 } = #{
+    Base : Good B.True T.Done;
+    Up : \ (b : B) (t : T b) -> Good b t -> Good b (T.Tag b t);
+};
+M = \ (b : B) (x : T b) -> $ { 0 } = Good b x;
+good = \ (x : T B.True) -> Good B.True x = ^ x : M {
+    Done => Good.Base;
+    Tag b t => Good.Up b t (good t);
+};
+good";
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("good =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (x : T B.True) -> Good B.True x").as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("good t", "good x"));
 }
 
 #[test]

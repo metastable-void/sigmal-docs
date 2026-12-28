@@ -35,6 +35,7 @@ struct Fold {
     retry_motive: Option<Id>,
     trailing: Vec<(Id, Id)>,
     covered: bool,
+    selected: Vec<bool>,
 }
 
 struct Branches<'a, 's> {
@@ -499,6 +500,7 @@ impl Checker<'_> {
             retry_motive,
             trailing,
             covered: closed_index && coverage.specialized(),
+            selected,
         }))
     }
 
@@ -654,6 +656,9 @@ impl Checker<'_> {
             depth,
         };
         let mut called = false;
+        let retryable = |e: &Diagnostic| {
+            e.unit.is_none() && matches!(e.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
+        };
         let Some(
             fold @ Fold {
                 retry_motive: Some(retry_motive),
@@ -661,9 +666,60 @@ impl Checker<'_> {
             },
         ) = fold.as_ref()
         else {
-            return self
-                .check_arms(&plan, motive, fold.as_ref(), &mut called)
-                .map(|item| (item, fold.as_ref().map_or(0, |f| f.trailing.len())));
+            let initial = self.check_arms(&plan, motive, fold.as_ref(), &mut called);
+            if let (Err(error), Some(fold), Some(motive)) = (&initial, fold.as_ref(), motive)
+                && retryable(error)
+                && fold.trailing.is_empty()
+                && fold.selected.contains(&true)
+            {
+                // DECISION(2026-12-28): Refine written motives only after an existing recursive fold fails. Why: changing an ordinary match's motive changes conversion. Rejected: refining every written match (it changes already checked terms).
+                let refined = match self.coverage_selected(
+                    &family,
+                    subject,
+                    Patterns::Match {
+                        arms: &plan.ordered,
+                        explicit_motive: false,
+                    },
+                    Some(&fold.selected),
+                ) {
+                    Ok(value) => Some(value),
+                    Err(error) if retryable(&error) => None,
+                    Err(error) => return Err(error),
+                };
+                if let Some(refined) = refined
+                    && refined.specialized()
+                {
+                    let retry_fold = Fold {
+                        fixed: fold.fixed.clone(),
+                        retry_motive: None,
+                        trailing: Vec::new(),
+                        covered: true,
+                        selected: fold.selected.clone(),
+                    };
+                    let retry_plan = Branches {
+                        family: &family,
+                        subject,
+                        ordered: plan.ordered.clone(),
+                        coverage: refined,
+                        definition: plan.definition,
+                        env,
+                        expected: plan.expected,
+                        depth,
+                    };
+                    let mut refined_call = false;
+                    match self.check_arms(
+                        &retry_plan,
+                        Some(motive),
+                        Some(&retry_fold),
+                        &mut refined_call,
+                    ) {
+                        Ok(item) if refined_call => return Ok((item, 0)),
+                        Err(error) if !retryable(&error) => return Err(error),
+                        _ => {}
+                    }
+                }
+            }
+            return initial.map(|item| (item, fold.as_ref().map_or(0, |f| f.trailing.len())));
         };
 
         // Check an ordinary match at its written motive or fixed result
@@ -671,9 +727,6 @@ impl Checker<'_> {
         let original = match self.check_arms(&plan, motive, None, &mut called) {
             Ok(item) => return Ok((item, 0)),
             Err(e) => e,
-        };
-        let retryable = |e: &Diagnostic| {
-            e.unit.is_none() && matches!(e.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
         };
         if !retryable(&original) {
             return Err(original);
