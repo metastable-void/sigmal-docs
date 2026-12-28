@@ -89,8 +89,8 @@ int main(void) {
     sigmal_artifact_release(artifact);
     seen = (struct seen){0};
     assert(sigmal_compile(B(wide), NULL, 0, SIGMAL_PROGRAM_IR, B("wide"), 0,
-                          SIGMAL_X86_64, diagnostic, &seen) == SIGMAL_CHECK_INCOMPLETE);
-    assert(seen.diagnostics == 1 && seen.status == SIGMAL_CHECK_INCOMPLETE);
+                          SIGMAL_X86_64, compiled, &seen) == SIGMAL_OK);
+    assert(seen.accepts == 1 && !seen.diagnostics);
 
     const uint32_t words[] = {0x12345678u, 0x02345678u};
     artifact = NULL;

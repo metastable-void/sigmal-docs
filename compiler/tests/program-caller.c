@@ -94,6 +94,9 @@ extern int natLength(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int closedNaturals(const uint8_t *input, size_t input_len, uint8_t *output,
                           size_t output_cap, size_t *output_len,
                           uint64_t *scratch, size_t scratch_words);
+extern int wideNat(const uint8_t *input, size_t input_len, uint8_t *output,
+                   size_t output_cap, size_t *output_len,
+                   uint64_t *scratch, size_t scratch_words);
 extern int stateFold(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len,
                      uint64_t *scratch, size_t scratch_words);
@@ -634,6 +637,18 @@ int main(void) {
                        share_scratch, 8) != 2 || length != 99 ||
         output[0] != 0xa5)
         return 122;
+    for (uint8_t b = 0; b < 2; ++b) {
+        length = 99;
+        if (wideNat(&b, 1, output, sizeof output, &length,
+                    share_scratch, 1024) != 0 || length != 1 ||
+            output[0] != (b == 0 ? 7 : 1))
+            return 123;
+    }
+    output[0] = 0xa5;
+    length = 99;
+    if (wideNat(closed_input, 1, output, sizeof output, &length,
+                share_scratch, 64) != 2 || length != 99 || output[0] != 0xa5)
+        return 124;
     static const uint8_t state_input[] = {3, 0, 2};
     length = 99;
     if (stateFold(state_input, 0, output, sizeof output, &length,

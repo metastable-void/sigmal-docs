@@ -544,8 +544,8 @@ fn a_state_fold_uses_the_checked_word_to_natural_conversion() {
         .unwrap();
     for target in [Target::X86_64, Target::Wasm32] {
         let ir = unit.program_ir("stateFold", target).unwrap();
-        assert!(ir.contains("define internal i64 @sigmal.program.nat("));
-        assert!(ir.contains("_count = zext i64 %word"));
+        assert!(ir.contains("define internal i64 @sigmal.program.nat.word("));
+        assert!(ir.contains("call i64 @sigmal.program.nat.word(ptr %scratch, i64 %word"));
         assert!(!ir.contains("i128 9223372036854775808"));
     }
 }
@@ -783,13 +783,14 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
     for target in [Target::X86_64, Target::Wasm32] {
         large.program_ir("closed257", target).unwrap();
         let ir = thousand.program_ir("closed1000", target).unwrap();
-        assert!(ir.contains("i128 1000"));
+        assert!(ir.contains("call i64 @sigmal.program.nat.bytes("));
+        assert!(ir.contains("[2 x i8] [i8 232, i8 3]"));
         assert!(ir.len() < 50_000);
         assert!(
             maximum
                 .program_ir("closedMax", target)
                 .unwrap()
-                .contains("i128 -1")
+                .contains("[16 x i8]")
         );
     }
     let too_wide = Compiler::new()
@@ -804,13 +805,12 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
         .unwrap();
     assert_eq!(too_wide.eval_program(&[]).unwrap(), Ok(vec![7]));
     assert_eq!(too_wide.eval_program(&[1]).unwrap(), Ok(vec![]));
-    let error = too_wide.program_ir("tooWide", Target::X86_64).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Limit);
-    assert!(error.message.contains("closed natural"));
+    let ir = too_wide.program_ir("tooWide", Target::X86_64).unwrap();
+    assert!(ir.contains("[17 x i8]"));
 }
 
 #[test]
-fn several_closed_naturals_use_one_runtime_loop() {
+fn several_closed_naturals_share_one_packed_runtime_helper() {
     let unit = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/program-nat-closed.sigmal"
@@ -819,7 +819,7 @@ fn several_closed_naturals_use_one_runtime_loop() {
     for target in [Target::X86_64, Target::Wasm32] {
         let ir = unit.program_ir("closedNaturals", target).unwrap();
         assert_eq!(
-            ir.matches("define internal i64 @sigmal.program.nat(")
+            ir.matches("define internal i64 @sigmal.program.nat.bytes(")
                 .count(),
             1
         );

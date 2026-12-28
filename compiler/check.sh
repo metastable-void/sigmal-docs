@@ -573,6 +573,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-nat-length.sigmal > "$work/nat-length-program-wasm.o"
 "$cli" wasm32-object closedNaturals program \
     < book/src/examples/program-nat-closed.sigmal > "$work/nat-closed-program-wasm.o"
+"$cli" wasm32-object wideNat program \
+    < book/src/examples/program-nat-wide.sigmal > "$work/nat-wide-program-wasm.o"
 "$cli" wasm32-object stateFold program \
     < book/src/examples/list-byte-state-fold.sigmal > "$work/state-fold-program-wasm.o"
 "$cli" wasm32-object lookalike program \
@@ -635,6 +637,7 @@ wasm-validate "$work/tidy-program.wasm"
     --object "olderShare=$work/share-older-env-program-wasm.o" \
     --object "natLength=$work/nat-length-program-wasm.o" \
     --object "closedNaturals=$work/nat-closed-program-wasm.o" \
+    --object "wideNat=$work/nat-wide-program-wasm.o" \
     --object "stateFold=$work/state-fold-program-wasm.o" \
     --object "lookalike=$work/word-nat-lookalike-wasm.o" \
     --object "vecFirst=$work/vec-first-program-wasm.o" \
@@ -751,6 +754,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-nat-length.sigmal > "$work/nat-length-program.o"
         "$cli" x86_64-object closedNaturals program \
             < book/src/examples/program-nat-closed.sigmal > "$work/nat-closed-program.o"
+        "$cli" x86_64-object wideNat program \
+            < book/src/examples/program-nat-wide.sigmal > "$work/nat-wide-program.o"
         "$cli" x86_64-object stateFold program \
             < book/src/examples/list-byte-state-fold.sigmal > "$work/state-fold-program.o"
         "$cli" x86_64-object lookalike program \
@@ -793,7 +798,7 @@ case $(uname -s):$(uname -m) in
             "$work/stop-nested-program.o" \
             "$work/stop-nested-scalar-program.o" \
             "$work/share-older-env-program.o" "$work/nat-length-program.o" \
-            "$work/nat-closed-program.o" \
+            "$work/nat-closed-program.o" "$work/nat-wide-program.o" \
             "$work/state-fold-program.o" \
             "$work/word-nat-lookalike.o" \
             "$work/vec-first-program.o" "$work/vec-roundtrip-program.o" \

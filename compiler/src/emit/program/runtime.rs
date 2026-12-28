@@ -138,7 +138,11 @@ decode_done:
     if program.terms.values().any(|expr| {
         matches!(
             expr,
-            Expr::ClosedNat { .. } | Expr::ClosedBytes { .. } | Expr::WordNat { .. }
+            Expr::ClosedNat(_)
+                | Expr::NatSucc(_)
+                | Expr::ClosedBytes { .. }
+                | Expr::WordNat { .. }
+                | Expr::Case { nat: Some(_), .. }
         )
     }) {
         emit_nat_helper(&mut ir);
@@ -192,9 +196,10 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
             )
             .unwrap();
         }
-        Expr::ClosedNat { count, tag } => {
-            writeln!(ir, "  %nat{id} = call i64 @sigmal.program.nat(ptr %scratch, i128 {}, i64 {tag})\n  %nat{id}_ok = icmp ne i64 %nat{id}, 0\n  br i1 %nat{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %nat{id}, ptr %value_slot, align 1\n  br label %resume", count as i128).unwrap();
+        Expr::ClosedNat(ref bytes) => {
+            writeln!(ir, "  %nat{id} = call i64 @sigmal.program.nat.bytes(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {})\n  %nat{id}_ok = icmp ne i64 %nat{id}, 0\n  br i1 %nat{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %nat{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
         }
+        Expr::NatSucc(value) => emit_push(ir, id, 8, 0, "0", value, 4),
         Expr::ClosedBytes {
             ref bytes,
             first,
@@ -202,15 +207,14 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
             cons,
             wrap,
             octets,
-            nat,
         } => {
-            writeln!(ir, "  %bytes{id} = call i64 @sigmal.program.bytes(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {}, i64 {first}, i64 {next}, i64 {cons}, i64 {wrap}, i64 {octets}, i64 {nat})\n  %bytes{id}_ok = icmp ne i64 %bytes{id}, 0\n  br i1 %bytes{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %bytes{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
+            writeln!(ir, "  %bytes{id} = call i64 @sigmal.program.bytes(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {}, i64 {first}, i64 {next}, i64 {cons}, i64 {wrap}, i64 {octets})\n  %bytes{id}_ok = icmp ne i64 %bytes{id}, 0\n  br i1 %bytes{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %bytes{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
         }
         Expr::ClosedWords { ref bytes, cons } => {
             writeln!(ir, "  %words{id} = call i64 @sigmal.program.words(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {}, i64 {cons})\n  %words{id}_ok = icmp ne i64 %words{id}, 0\n  br i1 %words{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %words{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
         }
-        Expr::WordNat { var, tag } => {
-            writeln!(ir, "  %word{id}_env = load i64, ptr %env_slot, align 1\n  %word{id} = call i64 @sigmal.program.lookup(ptr %scratch, i64 %word{id}_env, i64 {var})\n  %word{id}_zero = icmp eq i64 %word{id}, 0\n  br i1 %word{id}_zero, label %term{id}_zero, label %term{id}_nonzero\nterm{id}_zero:\n  store i64 0, ptr %value_slot, align 1\n  br label %resume\nterm{id}_nonzero:\n  %word{id}_count = zext i64 %word{id} to i128\n  %word{id}_nat = call i64 @sigmal.program.nat(ptr %scratch, i128 %word{id}_count, i64 {tag})\n  %word{id}_ok = icmp ne i64 %word{id}_nat, 0\n  br i1 %word{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %word{id}_nat, ptr %value_slot, align 1\n  br label %resume").unwrap();
+        Expr::WordNat { var } => {
+            writeln!(ir, "  %word{id}_env = load i64, ptr %env_slot, align 1\n  %word{id} = call i64 @sigmal.program.lookup(ptr %scratch, i64 %word{id}_env, i64 {var})\n  %word{id}_nat = call i64 @sigmal.program.nat.word(ptr %scratch, i64 %word{id})\n  %word{id}_zero = icmp eq i64 %word{id}, 0\n  %word{id}_ok = icmp ne i64 %word{id}_nat, 0\n  %word{id}_ready = or i1 %word{id}_zero, %word{id}_ok\n  br i1 %word{id}_ready, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %word{id}_nat, ptr %value_slot, align 1\n  br label %resume").unwrap();
         }
         Expr::Scalar {
             term,
@@ -292,35 +296,7 @@ fn emit_push(ir: &mut String, id: Id, tag: u8, a: Id, b: &str, next: Id, words: 
 }
 
 fn emit_nat_helper(ir: &mut String) {
-    ir.push_str(
-        r"define internal i64 @sigmal.program.nat(ptr %scratch, i128 %count, i64 %tag) #0 {
-entry:
-  br label %loop
-loop:
-  %remaining = phi i128 [ %count, %entry ], [ %next, %ready ]
-  %tail = phi i64 [ 0, %entry ], [ %reference, %ready ]
-  %done = icmp eq i128 %remaining, 0
-  br i1 %done, label %finish, label %allocate
-allocate:
-  %reference = call i64 @sigmal.program.alloc(ptr %scratch, i64 2)
-  %ok = icmp ne i64 %reference, 0
-  br i1 %ok, label %ready, label %full
-ready:
-  %base = sub i64 %reference, 1
-  %tag_ptr = getelementptr i64, ptr %scratch, i64 %base
-  %field_index = add i64 %base, 1
-  %field_ptr = getelementptr i64, ptr %scratch, i64 %field_index
-  store i64 %tag, ptr %tag_ptr, align 1
-  store i64 %tail, ptr %field_ptr, align 1
-  %next = sub i128 %remaining, 1
-  br label %loop
-finish:
-  ret i64 %tail
-full:
-  ret i64 0
-}
-",
-    );
+    ir.push_str(include_str!("nat.ll"));
 }
 
 fn emit_words_helper(ir: &mut String) {
@@ -355,7 +331,7 @@ full:
 fn emit_bytes_helper(ir: &mut String) {
     // DECISION(2026-12-28): Build the checked Fin and record constructors in scratch. Why: a byte literal can escape a runtime-selected option, where compile-time choice reduction cannot expose its octets.
     ir.push_str(
-        r"define internal i64 @sigmal.program.bytes(ptr %scratch, ptr %data, i64 %length, i64 %first_tag, i64 %next_tag, i64 %cons_tag, i64 %wrap_tag, i64 %octets_key, i64 %nat_tag) #0 {
+        r"define internal i64 @sigmal.program.bytes(ptr %scratch, ptr %data, i64 %length, i64 %first_tag, i64 %next_tag, i64 %cons_tag, i64 %wrap_tag, i64 %octets_key) #0 {
 entry:
   br label %byte_loop
 byte_loop:
@@ -369,8 +345,7 @@ byte_start:
   %byte_narrow = load i8, ptr %byte_ptr, align 1
   %byte = zext i8 %byte_narrow to i64
   %start = sub i64 255, %byte
-  %start_wide = zext i64 %start to i128
-  %bound_first = call i64 @sigmal.program.nat(ptr %scratch, i128 %start_wide, i64 %nat_tag)
+  %bound_first = call i64 @sigmal.program.nat.word(ptr %scratch, i64 %start)
   %zero_start = icmp eq i64 %start, 0
   %bound_ok = icmp ne i64 %bound_first, 0
   %start_ok = or i1 %zero_start, %bound_ok
@@ -394,16 +369,10 @@ step_loop:
   %steps_done = icmp eq i64 %step, %byte
   br i1 %steps_done, label %cons, label %make_bound
 make_bound:
-  %bound_next = call i64 @sigmal.program.alloc(ptr %scratch, i64 2)
+  %bound_next = call i64 @sigmal.program.nat.succ(ptr %scratch, i64 %bound)
   %next_bound_ok = icmp ne i64 %bound_next, 0
   br i1 %next_bound_ok, label %bound_ready, label %full
 bound_ready:
-  %bound_base = sub i64 %bound_next, 1
-  %bound_field_index = add i64 %bound_base, 1
-  %bound_tag_ptr = getelementptr i64, ptr %scratch, i64 %bound_base
-  %bound_field_ptr = getelementptr i64, ptr %scratch, i64 %bound_field_index
-  store i64 %nat_tag, ptr %bound_tag_ptr, align 1
-  store i64 %bound, ptr %bound_field_ptr, align 1
   %next_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
   %next_ok = icmp ne i64 %next_ref, 0
   br i1 %next_ok, label %next_ready, label %full
@@ -506,6 +475,13 @@ resume_frame:
     if !program.memo.is_empty() {
         ir.push_str("    i64 7, label %after_memo\n");
     }
+    let nat_succ = program
+        .terms
+        .values()
+        .any(|expr| matches!(expr, Expr::NatSucc(_)));
+    if nat_succ {
+        ir.push_str("    i64 8, label %after_nat_succ\n");
+    }
     ir.push_str(r"  ]
 after_function:
   %function_value = load i64, ptr %value_slot, align 1
@@ -565,7 +541,11 @@ after_child:
             writeln!(ir, "    i64 {id}, label %child_case{id}").unwrap();
         }
     }
-    ir.push_str("  ]\nafter_project:\n  %project_record = load i64, ptr %value_slot, align 1\n  %project_key = load i64, ptr %frame_a_ptr, align 1\n  %project_pop = add i64 %sp, 4\n  store i64 %project_pop, ptr %sp_slot, align 1\n  %project_value = call i64 @sigmal.program.lookup(ptr %scratch, i64 %project_record, i64 %project_key)\n  store i64 %project_value, ptr %value_slot, align 1\n  br label %resume\nafter_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
+    ir.push_str("  ]\nafter_project:\n  %project_record = load i64, ptr %value_slot, align 1\n  %project_key = load i64, ptr %frame_a_ptr, align 1\n  %project_pop = add i64 %sp, 4\n  store i64 %project_pop, ptr %sp_slot, align 1\n  %project_value = call i64 @sigmal.program.lookup(ptr %scratch, i64 %project_record, i64 %project_key)\n  store i64 %project_value, ptr %value_slot, align 1\n  br label %resume\n");
+    if nat_succ {
+        ir.push_str("after_nat_succ:\n  %nat_succ_input = load i64, ptr %value_slot, align 1\n  %nat_succ_pop = add i64 %sp, 4\n  store i64 %nat_succ_pop, ptr %sp_slot, align 1\n  %nat_succ_value = call i64 @sigmal.program.nat.succ(ptr %scratch, i64 %nat_succ_input)\n  %nat_succ_ok = icmp ne i64 %nat_succ_value, 0\n  br i1 %nat_succ_ok, label %nat_succ_ready, label %exhausted\nnat_succ_ready:\n  store i64 %nat_succ_value, ptr %value_slot, align 1\n  br label %resume\n");
+    }
+    ir.push_str("after_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
     for (&id, expr) in &program.terms {
         if let Expr::Construct { fields, .. } = expr {
             for index in 0..fields.len() {
@@ -657,18 +637,27 @@ fn emit_cases(ir: &mut String, program: &Program) {
         let Expr::Case {
             ref arms,
             ref nullary,
+            nat,
             ..
         } = *expr
         else {
             continue;
         };
-        writeln!(ir, "case{id}:\n  %case{id}_is_cell = icmp sgt i64 %case_value, 0\n  br i1 %case{id}_is_cell, label %case{id}_cell, label %case{id}_immediate\ncase{id}_cell:\n  %case{id}_base = sub i64 %case_value, 1\n  %case{id}_tag_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_base\n  %case{id}_tag = load i64, ptr %case{id}_tag_ptr, align 1\n  switch i64 %case{id}_tag, label %invalid [").unwrap();
+        let case_value = if let Some(succ) = nat {
+            // DECISION(2026-12-28): Unfold a packed Nat only inside its match. Why: the ordinary case machinery can read its predecessor while source bindings retain the packed value.
+            writeln!(ir, "case{id}:\n  %case{id}_positive = icmp ne i64 %case_value, 0\n  br i1 %case{id}_positive, label %case{id}_unfold, label %case{id}_ready\ncase{id}_unfold:\n  %case{id}_wrapper = call i64 @sigmal.program.nat.unfold(ptr %scratch, i64 %case_value, i64 {succ})\n  %case{id}_ok = icmp ne i64 %case{id}_wrapper, 0\n  br i1 %case{id}_ok, label %case{id}_ready, label %exhausted\ncase{id}_ready:\n  %case{id}_value = phi i64 [ 0, %case{id} ], [ %case{id}_wrapper, %case{id}_unfold ]").unwrap();
+            format!("%case{id}_value")
+        } else {
+            writeln!(ir, "case{id}:").unwrap();
+            "%case_value".into()
+        };
+        writeln!(ir, "  %case{id}_is_cell = icmp sgt i64 {case_value}, 0\n  br i1 %case{id}_is_cell, label %case{id}_cell, label %case{id}_immediate\ncase{id}_cell:\n  %case{id}_base = sub i64 {case_value}, 1\n  %case{id}_tag_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_base\n  %case{id}_tag = load i64, ptr %case{id}_tag_ptr, align 1\n  switch i64 %case{id}_tag, label %invalid [").unwrap();
         for (index, arm) in arms.iter().enumerate() {
             if !arm.fields.is_empty() {
                 writeln!(ir, "    i64 {index}, label %case{id}_arm{index}").unwrap();
             }
         }
-        writeln!(ir, "  ]\ncase{id}_immediate:\n  %case{id}_rank = sub i64 0, %case_value\n  switch i64 %case{id}_rank, label %invalid [").unwrap();
+        writeln!(ir, "  ]\ncase{id}_immediate:\n  %case{id}_rank = sub i64 0, {case_value}\n  switch i64 %case{id}_rank, label %invalid [").unwrap();
         for (rank, index) in nullary.iter().enumerate() {
             writeln!(ir, "    i64 {rank}, label %case{id}_arm{index}").unwrap();
         }
@@ -676,7 +665,7 @@ fn emit_cases(ir: &mut String, program: &Program) {
         for (index, arm) in arms.iter().enumerate() {
             writeln!(ir, "case{id}_arm{index}:").unwrap();
             if let Some((field, path)) = arm.children.first() {
-                writeln!(ir, "  %case{id}_arm{index}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 %case_value, i64 %case_env, i64 6)\n  br i1 %case{id}_arm{index}_pushed, label %case{id}_arm{index}_child, label %exhausted\ncase{id}_arm{index}_child:\n  %case{id}_arm{index}_sp = load i64, ptr %sp_slot, align 1\n  %case{id}_arm{index}_index_slot = add i64 %case{id}_arm{index}_sp, 4\n  %case{id}_arm{index}_index_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_index_slot\n  store i64 0, ptr %case{id}_arm{index}_index_ptr, align 1\n  %case{id}_arm{index}_answers_slot = add i64 %case{id}_arm{index}_sp, 5\n  %case{id}_arm{index}_answers_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_answers_slot\n  store i64 %case_env, ptr %case{id}_arm{index}_answers_ptr, align 1\n  %case{id}_arm{index}_child_index = add i64 %case{id}_base, {}\n  %case{id}_arm{index}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_child_index\n  %case{id}_arm{index}_child_value = load i64, ptr %case{id}_arm{index}_child_ptr, align 1", field + 1).unwrap();
+                writeln!(ir, "  %case{id}_arm{index}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 4, i64 {id}, i64 {case_value}, i64 %case_env, i64 6)\n  br i1 %case{id}_arm{index}_pushed, label %case{id}_arm{index}_child, label %exhausted\ncase{id}_arm{index}_child:\n  %case{id}_arm{index}_sp = load i64, ptr %sp_slot, align 1\n  %case{id}_arm{index}_index_slot = add i64 %case{id}_arm{index}_sp, 4\n  %case{id}_arm{index}_index_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_index_slot\n  store i64 0, ptr %case{id}_arm{index}_index_ptr, align 1\n  %case{id}_arm{index}_answers_slot = add i64 %case{id}_arm{index}_sp, 5\n  %case{id}_arm{index}_answers_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_answers_slot\n  store i64 %case_env, ptr %case{id}_arm{index}_answers_ptr, align 1\n  %case{id}_arm{index}_child_index = add i64 %case{id}_base, {}\n  %case{id}_arm{index}_child_ptr = getelementptr i64, ptr %scratch, i64 %case{id}_arm{index}_child_index\n  %case{id}_arm{index}_child_value = load i64, ptr %case{id}_arm{index}_child_ptr, align 1", field + 1).unwrap();
                 let value = emit_child_path(
                     ir,
                     &format!("case{id}_arm{index}"),
@@ -689,7 +678,7 @@ fn emit_cases(ir: &mut String, program: &Program) {
                     ir,
                     &format!("case{id}_arm{index}"),
                     arm,
-                    "%case_value",
+                    &case_value,
                     "%case_env",
                     "%case_env",
                 );

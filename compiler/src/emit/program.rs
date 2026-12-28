@@ -98,10 +98,8 @@ enum Expr {
         fields: Vec<Id>,
         nullary: Option<usize>,
     },
-    ClosedNat {
-        count: u128,
-        tag: usize,
-    },
+    ClosedNat(Vec<u8>),
+    NatSucc(Id),
     ClosedBytes {
         bytes: Vec<u8>,
         first: usize,
@@ -109,7 +107,6 @@ enum Expr {
         cons: usize,
         wrap: usize,
         octets: usize,
-        nat: usize,
     },
     ClosedWords {
         bytes: Vec<u8>,
@@ -117,7 +114,6 @@ enum Expr {
     },
     WordNat {
         var: Id,
-        tag: usize,
     },
     Lam(Id, Id),
     App(Id, Id),
@@ -136,6 +132,7 @@ enum Expr {
         subject: Id,
         arms: Vec<CaseArm>,
         nullary: Vec<usize>,
+        nat: Option<usize>,
     },
     Recur {
         subject: Id,
@@ -176,7 +173,9 @@ enum ScalarInputs {
 impl Expr {
     fn literal_bytes(&self) -> Option<&[u8]> {
         match self {
-            Self::ClosedBytes { bytes, .. } | Self::ClosedWords { bytes, .. } => Some(bytes),
+            Self::ClosedNat(bytes)
+            | Self::ClosedBytes { bytes, .. }
+            | Self::ClosedWords { bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -185,11 +184,12 @@ impl Expr {
         match *self {
             Self::Var(_)
             | Self::Word(_)
-            | Self::ClosedNat { .. }
+            | Self::ClosedNat(_)
             | Self::ClosedBytes { .. }
             | Self::ClosedWords { .. }
             | Self::WordNat { .. }
             | Self::Scalar { .. } => Vec::new(),
+            Self::NatSucc(value) => vec![value],
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
             Self::Project(record, _) => vec![record],
@@ -367,7 +367,8 @@ impl Program {
                             | Expr::Case { .. }
                             | Expr::BoolCase { .. }
                             | Expr::Construct { nullary: None, .. }
-                            | Expr::ClosedNat { .. }
+                            | Expr::NatSucc(_)
+                            | Expr::ClosedNat(_)
                     )
                 )
             {
@@ -682,8 +683,7 @@ impl Program {
             return Ok(None);
         };
         if id == body {
-            let tag = k.family(NAT)?.index(&"S".into())?;
-            return Ok(Some(Expr::WordNat { var, tag }));
+            return Ok(Some(Expr::WordNat { var }));
         }
         let expected = k.apply(from_word, word, 0)?;
         Ok(k.equal(id, expected, 0)?
@@ -797,6 +797,9 @@ impl Program {
                     ));
                 }
                 if args.len() == uniform + fields {
+                    if owner == NAT && fields == 1 {
+                        return Ok(Expr::NatSucc(args[uniform]));
+                    }
                     let nullary =
                         (fields == 0).then(|| counts[..index].iter().filter(|&&n| n == 0).count());
                     return Ok(Expr::Construct {
@@ -815,10 +818,12 @@ impl Program {
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
             // DECISION(2026-12-28): Construct closed successors in one VM loop. Why: predecessor terms make IR size linear in the numeral. Rejected: one term per predecessor (the checking budget stops modest literals).
-            Node::Natural(Nat::Small(n)) => {
+            Node::Natural(n) => {
                 let (tag, fields) = k.select_arm(id, 0)?.expect("natural has a constructor");
-                if n != 0 {
-                    return Ok(Expr::ClosedNat { count: n, tag });
+                let bytes = n.to_bytes();
+                if !bytes.is_empty() {
+                    debug_assert_ne!(bytes.last(), Some(&0));
+                    return Ok(Expr::ClosedNat(bytes));
                 }
                 Ok(Expr::Construct {
                     tag,
@@ -826,16 +831,9 @@ impl Program {
                     fields,
                 })
             }
-            Node::Natural(Nat::Large(_)) => Err(Diagnostic::limit(
-                "a pure program closed natural exceeds u128::MAX",
-            )),
             Node::Next { .. } => {
-                let (tag, fields) = k.select_arm(id, 0)?.expect("successor has a constructor");
-                Ok(Expr::Construct {
-                    tag,
-                    fields,
-                    nullary: None,
-                })
+                let (_, fields) = k.select_arm(id, 0)?.expect("successor has a constructor");
+                Ok(Expr::NatSucc(fields[0]))
             }
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
             Node::Literal(Literal::Bytes(bytes)) => {
@@ -852,7 +850,6 @@ impl Program {
                 let cons = k.family(list)?.index(&"Cons".into())?;
                 let wrap = k.family(byte_string)?.index(&"Wrap".into())?;
                 let octets = Self::key(keys, "octets".into())?;
-                let nat = k.family(NAT)?.index(&"S".into())?;
                 Ok(Expr::ClosedBytes {
                     bytes,
                     first,
@@ -860,7 +857,6 @@ impl Program {
                     cons,
                     wrap,
                     octets,
-                    nat,
                 })
             }
             // Supported primitive type values occupy an inert runtime slot.
@@ -1136,6 +1132,11 @@ impl Program {
                     subject,
                     arms,
                     nullary,
+                    nat: if head == NAT {
+                        Some(k.family(NAT)?.index(&"S".into())?)
+                    } else {
+                        None
+                    },
                 })
             }
             // shortcut: this runtime stores word-sized fields only; extend its checked term cases when an export needs more.
@@ -1620,7 +1621,7 @@ stop";
     }
 
     #[test]
-    fn closed_naturals_keep_their_counts_without_predecessor_terms() -> Result<()> {
+    fn closed_naturals_keep_their_canonical_bytes_without_predecessor_terms() -> Result<()> {
         let unit = Compiler::new().check(include_bytes!(
             "../../../book/src/examples/program-nat-closed.sigmal"
         ))?;
@@ -1636,7 +1637,9 @@ stop";
                 );
             } else {
                 values.insert(*n);
-                assert!(matches!(expr, Expr::ClosedNat { count, tag: 0 } if count == n));
+                assert!(
+                    matches!(expr, Expr::ClosedNat(bytes) if bytes == &Nat::Small(*n).to_bytes())
+                );
             }
         }
         assert_eq!(values, BTreeSet::from([300, 301, 302, 303]));
