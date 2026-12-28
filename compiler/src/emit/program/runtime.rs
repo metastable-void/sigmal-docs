@@ -28,7 +28,7 @@ fn program_ir_prepared(
 ) -> Result<String> {
     // DECISION(2026-12-27): Keep heap cells and continuation frames in caller scratch. Why: recursive checked programs can exhaust a declared buffer without consuming an unbounded target stack. Rejected: recursive LLVM calls (stack exhaustion has no entry status).
     let size = count_type(target);
-    let nat_boundary = program.list_cons.is_none();
+    let nat_input = program.list_cons.is_none();
     let mut params = String::new();
     // DECISION(2026-12-29): Place a second Nat before the output as in the buffered arithmetic ABI. Why: callers can keep the input layout when selecting a VM export.
     if program.second_nat_input.is_some() {
@@ -40,7 +40,7 @@ fn program_ir_prepared(
     let mut ir = format!(
         "define i32 @{name}(ptr %input, {size} %input_len{params}, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_words) #0 {{\nentry:\n"
     );
-    if nat_boundary {
+    if nat_input {
         writeln!(ir, "  %input_nonempty = icmp ne {size} %input_len, 0\n  br i1 %input_nonempty, label %input_check, label %input_valid\ninput_check:\n  %input_last_index = sub {size} %input_len, 1\n  %input_last_ptr = getelementptr i8, ptr %input, {size} %input_last_index\n  %input_last = load i8, ptr %input_last_ptr, align 1\n  %input_bad = icmp eq i8 %input_last, 0\n  br i1 %input_bad, label %noncanonical, label %input_valid\ninput_valid:").unwrap();
         if program.second_nat_input.is_some() {
             writeln!(ir, "  %second_nonempty = icmp ne {size} %second_len, 0\n  br i1 %second_nonempty, label %second_check, label %second_valid\nsecond_check:\n  %second_last_index = sub {size} %second_len, 1\n  %second_last_ptr = getelementptr i8, ptr %second, {size} %second_last_index\n  %second_last = load i8, ptr %second_last_ptr, align 1\n  %second_bad = icmp eq i8 %second_last, 0\n  br i1 %second_bad, label %noncanonical, label %second_valid\nsecond_valid:").unwrap();
@@ -98,7 +98,7 @@ fn program_ir_prepared(
     if memo {
         ir.push_str("  store i64 0, ptr %memo_head_slot, align 1\n");
     }
-    if nat_boundary {
+    if nat_input {
         let next = if program.second_nat_input.is_some() {
             "decode_second"
         } else {
@@ -136,7 +136,7 @@ decode_done:
         ir,
         "  %input_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {}, i64 {}, i64 0)",
         program.input,
-        if nat_boundary { "%nat_input" } else { "%dt" },
+        if nat_input { "%nat_input" } else { "%dt" },
     )
     .unwrap();
     let mut env = String::from("%input_env");
@@ -179,15 +179,18 @@ decode_done:
     }
     emit_resume(&mut ir, &program);
     emit_cases(&mut ir, &program);
-    if nat_boundary {
-        emit_nat_output(&mut ir, size);
+    match program.output {
+        Output::Nat => emit_nat_output(&mut ir, size),
+        Output::List => emit_output(&mut ir, size, None),
+        Output::Result(ok, err) => emit_output(&mut ir, size, Some((ok, err))),
+    }
+    if nat_input {
         ir.push_str("noncanonical:\n  ret i32 1\n");
-    } else {
-        emit_output(&mut ir, size, program.result_tags);
     }
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     emit_helpers(&mut ir, &program.memo);
-    if nat_boundary
+    if nat_input
+        || matches!(program.output, Output::Nat)
         || program.terms.values().any(|expr| {
             matches!(
                 expr,

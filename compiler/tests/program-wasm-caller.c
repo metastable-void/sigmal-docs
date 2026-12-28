@@ -12,6 +12,9 @@ extern int order(const uint8_t *input, size_t input_len, uint32_t a, uint32_t b,
 extern int tidyProgram(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int lengthBytes(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -135,9 +138,30 @@ extern int traceBounds(const uint8_t *input, size_t input_len, uint8_t *output,
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
+    static const uint8_t zeros[256] = {0};
+    static uint64_t large_scratch[16384];
     uint8_t output[8];
     uint64_t scratch[1024];
     size_t length = 99;
+    output[0] = 0xa5;
+    if (lengthBytes(zeros, 0, output, sizeof output, &length,
+                    large_scratch, 16384) != 0 || length != 0 || output[0] != 0xa5)
+        return 240;
+    if (lengthBytes(zeros, 255, output, sizeof output, &length,
+                    large_scratch, 16384) != 0 || length != 1 || output[0] != 255)
+        return 241;
+    if (lengthBytes(zeros, 256, output, sizeof output, &length,
+                    large_scratch, 16384) != 0 || length != 2 ||
+        output[0] != 0 || output[1] != 1)
+        return 242;
+    output[0] = 0xa5;
+    if (lengthBytes(zeros, 256, output, 1, &length,
+                    large_scratch, 16384) != 3 || length != 2 || output[0] != 0xa5)
+        return 243;
+    length = 99;
+    if (lengthBytes(zeros, 1, output, sizeof output, &length,
+                    large_scratch, 5) != 2 || length != 99 || output[0] != 0xa5)
+        return 244;
     static const uint8_t keyed_input[] = {1, 2, 255};
     if (addKey(keyed_input, 3, 1, output, sizeof output, &length,
                scratch, 1024) != 0 || length != 3 || output[0] != 2 ||

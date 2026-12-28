@@ -12,7 +12,7 @@ pub(crate) fn validate_pure_program_with_words(unit: &Checked, words: usize) -> 
 }
 
 pub(crate) fn validate_session_program(unit: &Checked) -> Result<()> {
-    if Program::prepare(unit)?.result_tags.is_none() {
+    if !matches!(Program::prepare(unit)?.output, Output::Result(_, _)) {
         return Err(Diagnostic::unsupported(
             "a session program needs Result (List U8) (List U8) output",
         ));
@@ -47,7 +47,7 @@ pub(crate) fn eval_program_with_words(
     }
     result = k.replace(result, program.input, list, 0)?;
     let mut error = false;
-    if let Some((ok, err)) = program.result_tags {
+    if let Output::Result(ok, err) = program.output {
         let (head, args) = k.spine(result)?;
         let Node::Constructor(_, tag) = *k.get(head) else {
             return Err(Diagnostic::unsupported(
@@ -63,6 +63,14 @@ pub(crate) fn eval_program_with_words(
         result = *args
             .last()
             .ok_or_else(|| Diagnostic::unsupported("missing Result payload"))?;
+    }
+    if matches!(program.output, Output::Nat) {
+        let Node::Natural(n) = k.get(result) else {
+            return Err(Diagnostic::unsupported(
+                "a pure program did not produce a natural",
+            ));
+        };
+        return Ok(Ok(n.to_bytes()));
     }
     let mut bytes = Vec::new();
     loop {
@@ -221,6 +229,13 @@ impl Expr {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Output {
+    List,
+    Result(usize, usize),
+    Nat,
+}
+
 struct Program {
     terms: BTreeMap<Id, Expr>,
     memo: BTreeMap<Id, BTreeSet<Id>>,
@@ -229,7 +244,7 @@ struct Program {
     second_nat_input: Option<Id>,
     word_inputs: Vec<Id>,
     list_cons: Option<usize>,
-    result_tags: Option<(usize, usize)>,
+    output: Output,
     kernel: Kernel,
 }
 
@@ -294,8 +309,10 @@ impl Program {
             root = k.apply(root, word, 0)?;
             word_inputs.push(word);
         }
-        let result_tags = if k.equal(output, list_u8, 0)? {
-            None
+        let output_kind = if k.equal(output, list_u8, 0)? {
+            Output::List
+        } else if k.equal(output, NAT, 0)? {
+            Output::Nat
         } else {
             let result = k
                 .indices
@@ -306,12 +323,12 @@ impl Program {
             let result_list = k.specialize(result, &[list_u8, list_u8], 0)?;
             if !k.equal(output, result_list, 0)? {
                 return Err(Diagnostic::unsupported(
-                    "a pure byte-list program needs List U8 or Result (List U8) (List U8) output",
+                    "a pure byte-list program needs List U8, Nat, or Result (List U8) (List U8) output",
                 ));
             }
             let (head, _) = k.spine(result_list)?;
             let family = k.family(head)?;
-            Some((family.index(&"Ok".into())?, family.index(&"Err".into())?))
+            Output::Result(family.index(&"Ok".into())?, family.index(&"Err".into())?)
         };
         Ok(Self {
             terms: BTreeMap::new(),
@@ -321,7 +338,7 @@ impl Program {
             second_nat_input: None,
             word_inputs,
             list_cons: Some(cons),
-            result_tags,
+            output: output_kind,
             kernel: k,
         })
     }
@@ -376,7 +393,7 @@ impl Program {
             second_nat_input,
             word_inputs: Vec::new(),
             list_cons: None,
-            result_tags: None,
+            output: Output::Nat,
             kernel: k,
         })
     }

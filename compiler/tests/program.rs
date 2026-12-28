@@ -887,6 +887,46 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
 }
 
 #[test]
+fn a_byte_list_can_return_a_canonical_natural() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-list-length.sigmal"
+        ))
+        .unwrap();
+    for (len, expected) in [
+        (0, &[][..]),
+        (1, &[1][..]),
+        (255, &[255][..]),
+        (256, &[0, 1][..]),
+    ] {
+        assert_eq!(unit.eval_program(&vec![0; len]).unwrap().unwrap(), expected);
+    }
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = unit.program_ir("lengthBytes", target).unwrap();
+        assert!(ir.contains("nat_output_check:"));
+        assert!(!ir.contains("noncanonical:"));
+    }
+    assert_eq!(
+        unit.validate_session_program().unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+
+    let wrong = Compiler::new()
+        .check(
+            b"&{ List; Nat; Result; } = .std.core; &{ U8; } = .machine; \
+                 \\ (xs : List U8) -> Result Nat Nat = Result.Ok Nat Nat 0",
+        )
+        .unwrap();
+    assert_eq!(
+        wrong
+            .program_ir("wrongPayload", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn several_closed_naturals_share_one_packed_runtime_helper() {
     let unit = Compiler::new()
         .check(include_bytes!(

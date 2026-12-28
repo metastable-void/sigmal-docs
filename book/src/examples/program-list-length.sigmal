@@ -1,0 +1,9 @@
+&{ Nat; List; } = .std.core;
+&{ U8; } = .machine;
+
+length = \ (xs : List U8) -> Nat = ^ xs {
+    Nil => 0;
+    Cons byte tail => Nat.S (length tail);
+};
+
+length
