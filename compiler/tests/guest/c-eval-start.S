@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: Apache-2.0 OR MPL-2.0 */
+.section .text
+.globl start_runtime
+start_runtime:
+  mov $app_top, %rsp
+  call c_eval_run
+  ud2
+
+.section .rodata
+.globl sigmal_program_source, sigmal_program_source_end
+sigmal_program_source:
+  .incbin "book/src/examples/program-reverse.sigmal"
+sigmal_program_source_end:
+.section .note.GNU-stack,"",@progbits

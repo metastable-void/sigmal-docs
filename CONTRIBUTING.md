@@ -20,6 +20,8 @@ Run `cargo fmt --all -- --check`, `cargo clippy --locked --offline --workspace -
 
 For C API changes, install the Rust `x86_64-unknown-none` target and run `cargo check --locked --offline --target x86_64-unknown-none -p sigmal-c-api`. This catches code that compiles on a hosted target but fails when the C API is embedded in a bare kernel.
 
+Run `sh compiler/check-minimal-c-api.sh` on x86-64 Linux with QEMU to link and boot the bare C API without LLVM or libc. Its C host evaluates a checked byte-list program in memory.
+
 For the C pure-program evaluator, run `sh compiler/tests/check-eval-program.sh`. It builds the C library, compiles a small C caller and runs it without LLVM.
 
 For changes to the language server, run `cargo test --offline -p sigmal-lsp`. The server keeps editor documents in memory and uses LSP over standard input and output.

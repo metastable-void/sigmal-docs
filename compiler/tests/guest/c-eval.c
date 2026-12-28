@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: Apache-2.0 OR MPL-2.0 */
+/* One no-OS C host for the bare compiler archive. */
+#define SIGMAL_FREESTANDING
+#include "sigmal.h"
+
+static _Alignas(4096) uint8_t heap[32 << 20];
+static size_t used, live;
+
+void *sigmal_alloc(size_t size, size_t alignment) {
+    if (!alignment || (alignment & (alignment - 1))) return NULL;
+    if (!size) size = 1;
+    uintptr_t base = (uintptr_t)heap;
+    uintptr_t next = (base + used + alignment - 1) & ~(uintptr_t)(alignment - 1);
+    size_t offset = next - base;
+    if (offset > sizeof heap || size > sizeof heap - offset) return NULL;
+    used = offset + size;
+    live++;
+    return (void *)next;
+}
+
+/* The one-shot guest reserves space for all allocations in this call. */
+void sigmal_free(void *ptr, size_t size, size_t alignment) {
+    (void)ptr;
+    (void)size;
+    (void)alignment;
+    live--;
+}
+
+static _Noreturn void leave(unsigned code) {
+    __asm__ volatile("outl %0, %1" : : "a"(code), "Nd"((uint16_t)0xf4));
+    for (;;) __asm__ volatile("hlt");
+}
+
+_Noreturn void sigmal_abort(void) { leave(1); }
+_Noreturn void host_call(void) { leave(1); }
+
+static void log_text(const char *text) {
+    while (*text) {
+        __asm__ volatile("outb %0, %1" : : "a"(*text++), "Nd"((uint16_t)0xe9));
+    }
+}
+
+static int received, diagnosed;
+extern const uint8_t sigmal_program_source[], sigmal_program_source_end[];
+static sigmal_status accept(void *ctx, sigmal_bytes output) {
+    (void)ctx;
+    received = output.len == 3 && output.ptr[0] == 9 &&
+               output.ptr[1] == 1 && output.ptr[2] == 7;
+    return SIGMAL_OK;
+}
+
+static void diagnostic(void *ctx, int32_t status, sigmal_bytes output,
+                       sigmal_bytes message, sigmal_bytes unit,
+                       size_t start, size_t end) {
+    (void)ctx;
+    (void)status;
+    (void)output;
+    (void)message;
+    (void)unit;
+    (void)start;
+    (void)end;
+    diagnosed = 1;
+}
+
+_Noreturn void c_eval_run(void) {
+    static const uint8_t input[] = {7, 1, 9};
+    sigmal_bytes unit = {sigmal_program_source,
+                         (size_t)((uintptr_t)sigmal_program_source_end -
+                                  (uintptr_t)sigmal_program_source)};
+    sigmal_bytes bytes = {input, sizeof input};
+    sigmal_delivery delivery = {NULL, accept, diagnostic, NULL};
+    int32_t is_err = -1;
+    log_text("Sigmal bare C evaluator\n");
+    sigmal_status status = sigmal_eval_program_into(unit, NULL, bytes, &is_err, delivery);
+    if (status != SIGMAL_OK || is_err != 0 || !received || diagnosed || live) leave(1);
+    log_text("Evaluated byte reversal\n");
+    leave(42);
+}
