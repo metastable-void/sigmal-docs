@@ -1,0 +1,8 @@
+Nat = .std.core.Nat;
+Bool = .std.core.Bool;
+U32 = .machine.U32;
+flip = \ (n : Nat) -> Bool = ^ n {
+    Zero => Bool.False;
+    S k => ^ (flip k) { False => Bool.True; True => Bool.False; };
+};
+\ (n : U32) -> Bool = flip (.std.low.convert.u32.nat n)

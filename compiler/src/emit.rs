@@ -137,6 +137,14 @@ fn scalar_width(ty: Id) -> &'static str {
     }
 }
 
+// DECISION(2026-12-28): Share the fixed-register scalar set across folds. Why: Unit has no loop register, while each listed type has one LLVM bit width.
+fn machine_scalar(ty: Id) -> bool {
+    matches!(
+        ty,
+        BOOL | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | FLOAT32 | FLOAT64
+    )
+}
+
 fn scalar_inputs(
     k: &mut Kernel,
     parameters: impl Iterator<Item = Scalar>,
@@ -745,12 +753,7 @@ fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordW
     else {
         return Ok(None);
     };
-    if fields.iter().any(|field| {
-        !matches!(
-            field.ty,
-            BOOL | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | FLOAT32 | FLOAT64
-        )
-    }) {
+    if fields.iter().any(|field| !machine_scalar(field.ty)) {
         return Ok(None);
     }
     let Some(WordFold {
@@ -784,7 +787,7 @@ enum RecordFoldValue {
 
 // DECISION(2026-12-26): Hoist only strict fold operands. Why: a scalar select evaluates both arms, so hoisting an arm could run an unselected long loop. Rejected: hoisting every fold (it changes branch work).
 enum StrictOperand {
-    Fold(Id, Scalar),
+    Fold(Id, Id),
     RecordFold(Id, Id),
     Choice(Id, Id, bool),
 }
@@ -797,7 +800,7 @@ fn strict_operands(
 ) -> Result<Vec<StrictOperand>> {
     enum Pending {
         Visit(Id, Id),
-        Fold(Id, Scalar),
+        Fold(Id, Id),
         RecordFold(Id, Id),
         Choice(Id, Id, bool),
     }
@@ -812,7 +815,7 @@ fn strict_operands(
                 operands.push(StrictOperand::Choice(id, ty, direct_enum));
             }
             Pending::Visit(id, ty) if seen.insert((id, ty)) => {
-                if matches!(ty, U32 | U64)
+                if machine_scalar(ty)
                     && let Some(WordFold {
                         word: count,
                         zero,
@@ -821,8 +824,7 @@ fn strict_operands(
                         ..
                     }) = word_fold(k, id, ty)?
                 {
-                    let scalar = if ty == U32 { Scalar::U32 } else { Scalar::U64 };
-                    work.push(Pending::Fold(id, scalar));
+                    work.push(Pending::Fold(id, ty));
                     if next == acc || k.mentions(next, acc)? {
                         work.push(Pending::Visit(zero, ty));
                     }
@@ -1237,12 +1239,7 @@ fn fold_function(
         } else if let Node::Row(fields) = k.get(state).clone()
             && !reverse
             && !fields.is_empty()
-            && fields.iter().all(|field| {
-                matches!(
-                    field.ty,
-                    BOOL | U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | FLOAT32 | FLOAT64
-                )
-            })
+            && fields.iter().all(|field| machine_scalar(field.ty))
         {
             Some(ListByteFold::Record {
                 fold,
@@ -1639,10 +1636,9 @@ impl<'a> Body<'a> {
         &mut self,
         k: &mut Kernel,
         result: Id,
-        output: Scalar,
+        output_ty: Id,
         depth: usize,
     ) -> Result<Option<String>> {
-        let output_ty = output.ty();
         let width = scalar_width(output_ty);
         let Some(WordFold {
             word,
@@ -1940,15 +1936,15 @@ impl<'a> Body<'a> {
                 let mut next = None;
                 for operand in operands {
                     next = match operand {
-                        StrictOperand::Fold(id, scalar) => {
+                        StrictOperand::Fold(id, fold_ty) => {
                             let result =
-                                self.nat_fold(k, id, scalar, depth + 1)?.ok_or_else(|| {
+                                self.nat_fold(k, id, fold_ty, depth + 1)?.ok_or_else(|| {
                                     Diagnostic::unsupported(
                                         "word-backed natural fold changed during lowering",
                                     )
                                 })?;
                             self.charge_output(k)?;
-                            Some((id, scalar.ty(), result))
+                            Some((id, fold_ty, result))
                         }
                         StrictOperand::RecordFold(id, field_ty) => {
                             let result = self

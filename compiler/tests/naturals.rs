@@ -124,6 +124,92 @@ fn word_backed_nat_steps_read_the_correct_predecessor() {
 }
 
 #[test]
+fn word_backed_nat_folds_keep_bool_and_byte_state() {
+    let parity = check(include_str!(
+        "../../book/src/examples/word-nat-bool-result.sigmal"
+    ));
+    let ir = Export::new("wordParity", 1)
+        .with_scalars(&[Scalar::U32], Scalar::Bool)
+        .unwrap()
+        .llvm_ir(&parity)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i1 [ false, %entry ]"));
+    assert!(ir.contains("select i1 %nat_acc0"));
+    let package = parity.into_proof_package().unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U32 -> .std.core.Bool")
+        .unwrap();
+    assert!(
+        Export::new("replayedParity", 1)
+            .with_scalars(&[Scalar::U32], Scalar::Bool)
+            .unwrap()
+            .llvm_ir(&replayed)
+            .unwrap()
+            .contains("%nat_acc0 = phi i1")
+    );
+    let source = include_str!("../../book/src/examples/word-nat-bool-result.sigmal");
+    let condition = source.replace(
+        "\\ (n : U32) -> Bool = flip (.std.low.convert.u32.nat n)",
+        "\\ (n : U32) -> U32 = ^ (flip (.std.low.convert.u32.nat n)) { False => 3; True => 5; }",
+    );
+    assert_ne!(condition, source);
+    let ir = check(&condition).llvm_ir("parityChoice", 1).unwrap();
+    assert!(ir.contains("nat_test0:"));
+    assert!(ir.contains("select i1 %nat_acc0"));
+
+    let tail = r"Nat = .std.core.Nat; Bool = .std.core.Bool; U32 = .machine.U32;
+        walk = \ (n : Nat) (b : Bool) -> Bool = ^ n {
+            Zero => b;
+            S k => walk k (^ b { False => Bool.True; True => Bool.False; });
+        };
+        \ (n : U32) (b : Bool) -> Bool = walk (.std.low.convert.u32.nat n) b";
+    let bound = Export::new("tailParity", 2)
+        .with_scalars(&[Scalar::U32, Scalar::Bool], Scalar::Bool)
+        .unwrap();
+    let ir = bound.llvm_ir(&check(tail)).unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i1 [ %arg1, %entry ]"));
+    let changed_zero = tail.replace("Zero => b;", "Zero => Bool.False;");
+    assert!(bound.llvm_ir(&check(&changed_zero)).is_err());
+
+    let byte = check(include_str!(
+        "../../book/src/examples/word-nat-byte-result.sigmal"
+    ));
+    let ir = Export::new("wordByte", 1)
+        .with_scalars(&[Scalar::U32], Scalar::U8)
+        .unwrap()
+        .llvm_ir(&byte)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i8 [ 0, %entry ]"));
+    assert!(ir.contains("trunc i32"));
+
+    let signed = check(
+        r"Nat = .std.core.Nat; &{ U32; I8; fromBitsI8; } = .machine;
+          walk = \ (n : Nat) -> I8 = ^ n { Zero => 0; S _ => fromBitsI8 255; };
+          \ (n : U32) -> I8 = walk (.std.low.convert.u32.nat n)",
+    );
+    let ir = Export::new("wordSigned", 1)
+        .with_scalars(&[Scalar::U32], Scalar::I8)
+        .unwrap()
+        .llvm_ir(&signed)
+        .unwrap();
+    assert!(ir.contains("define signext i8"));
+    assert!(ir.contains("%nat_acc0 = phi i8"));
+
+    let float = check(
+        r"Nat = .std.core.Nat; &{ U32; Float32; } = .machine;
+          walk = \ (n : Nat) -> Float32 = ^ n { Zero => 1.5; S _ => 2.5; };
+          \ (n : U32) -> Float32 = walk (.std.low.convert.u32.nat n)",
+    );
+    let ir = Export::new("wordFloat", 1)
+        .with_scalars(&[Scalar::U32], Scalar::Float32)
+        .unwrap()
+        .llvm_ir(&float)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0 = phi i32"));
+    assert!(ir.contains("bitcast i32 %nat_acc0 to float"));
+}
+
+#[test]
 fn fixed_argument_and_record_tail_steps_keep_their_predecessor_order() {
     let fixed = r"Nat = .std.core.Nat; &{ U32; wrapAdd; wrapMul; } = .machine;
         low = \ (n : Nat) -> U32 = ^ n { Zero => 0; S k => wrapAdd (low k) 1; };

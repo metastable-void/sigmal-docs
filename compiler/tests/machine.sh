@@ -349,6 +349,10 @@ check_word_nat() (
             < book/src/examples/word-nat-index.sigmal > "$work/$target-word-nat-index.o"
         "$cli" "$target-object" wordLast 2 \
             < book/src/examples/word-nat-last.sigmal > "$work/$target-word-nat-last.o"
+        "$cli" "$target-object" wordParity 'U32->Bool' \
+            < book/src/examples/word-nat-bool-result.sigmal > "$work/$target-word-nat-bool-result.o"
+        "$cli" "$target-object" wordByte 'U32->U8' \
+            < book/src/examples/word-nat-byte-result.sigmal > "$work/$target-word-nat-byte-result.o"
         "$cli" "$target-object" wordAfter 2 \
             < book/src/examples/word-nat-after.sigmal > "$work/$target-word-nat-after.o"
         "$cli" "$target-object" wordNested 1 \
@@ -442,6 +446,7 @@ check_word_nat() (
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
         "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-accumulator.o" \
         "$work/x86_64-word-nat-index.o" "$work/x86_64-word-nat-last.o" \
+        "$work/x86_64-word-nat-bool-result.o" "$work/x86_64-word-nat-byte-result.o" \
         "$work/x86_64-word-nat-after.o" \
         "$work/x86_64-word-nat-nested.o" "$work/x86_64-word-nat-test.o" \
         "$work/x86_64-word-nat-bool.o" "$work/x86_64-word-nat64.o" \
@@ -481,6 +486,8 @@ check_word_nat() (
         --object "accumulator=$work/wasm32-word-nat-accumulator.o" \
         --object "index=$work/wasm32-word-nat-index.o" \
         --object "last=$work/wasm32-word-nat-last.o" \
+        --object "bool-result=$work/wasm32-word-nat-bool-result.o" \
+        --object "byte-result=$work/wasm32-word-nat-byte-result.o" \
         --object "after=$work/wasm32-word-nat-after.o" \
         --object "nested=$work/wasm32-word-nat-nested.o" \
         --object "test=$work/wasm32-word-nat-test.o" \
