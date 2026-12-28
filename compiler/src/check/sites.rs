@@ -76,6 +76,7 @@ fn key_expression(key: &Key, path: &mut Paths, index: usize) {
 
 fn binding(binding: &Binding, path: &mut Paths, chain: &mut Chain) {
     let index = chain.anonymous;
+    let before = path.introduced;
     match binding {
         Binding::Define(name, annotation, value) => {
             if let Some(name) = name {
@@ -100,14 +101,21 @@ fn binding(binding: &Binding, path: &mut Paths, chain: &mut Chain) {
         Binding::Open(keys, value) => within(path, [Role(b'o'), Index(index)], |path| {
             within(path, [Role(b'v')], |path| walk(value, path));
             if let Some(keys) = keys {
-                for (i, (key, target, annotation)) in keys.iter().enumerate() {
-                    key_expression(key, path, i);
+                let mut site_bearing = 0;
+                for (key, target, annotation) in keys {
+                    let before = path.introduced;
+                    key_expression(key, path, site_bearing);
                     if let Target::Named(key) = target {
-                        within(path, [Role(b'n')], |path| key_expression(key, path, i));
+                        within(path, [Role(b'n')], |path| {
+                            key_expression(key, path, site_bearing)
+                        });
                     }
                     if let Some(annotation) = annotation {
-                        within(path, [Role(b't'), Index(i)], |path| walk(annotation, path));
+                        within(path, [Role(b't'), Index(site_bearing)], |path| {
+                            walk(annotation, path)
+                        });
                     }
+                    site_bearing += usize::from(path.introduced != before);
                 }
             }
         }),
@@ -127,8 +135,8 @@ fn binding(binding: &Binding, path: &mut Paths, chain: &mut Chain) {
             previous: chain.previous.take(),
         }));
     }
-    // DECISION(2026-12-27): Number site-bearing computed names separately from anonymous bindings. Why: equivalent text-name spelling must not move a later local symbol. Rejected: one counter for all bindings (an unrelated computed name shifted its lookup path).
-    if !matches!(binding, Binding::Define(Some(_), ..)) {
+    // DECISION(2026-12-28): Count only site-bearing anonymous bindings. Why: an unrelated site-free binding must not move a later local symbol. Rejected: counting every anonymous binding (discarding a value changed a later lookup path).
+    if !matches!(binding, Binding::Define(Some(_), ..)) && path.introduced != before {
         chain.anonymous += 1;
     }
 }
@@ -144,8 +152,10 @@ fn pattern_binder(binder: &PatternBinder, path: &mut Paths, index: usize) {
     }
 }
 
-fn arm(arm: &Arm, path: &mut Paths, index: usize) {
+fn arm(arm: &Arm, path: &mut Paths, index: usize) -> bool {
+    let before = path.introduced;
     key_expression(&arm.key, path, index);
+    let key_has_site = path.introduced != before;
     within(
         path,
         [Role(b'a'), Named(arm.key.resolved.clone())],
@@ -156,6 +166,7 @@ fn arm(arm: &Arm, path: &mut Paths, index: usize) {
             within(path, [Role(b'v')], |path| walk(&arm.body, path));
         },
     );
+    key_has_site
 }
 
 fn fields(fields: &[(Key, Expr)], path: &mut Paths) {
@@ -331,8 +342,9 @@ fn walk(expr: &Expr, path: &mut Paths) {
             if let Some(motive) = motive {
                 within(path, [Role(b'm')], |path| walk(motive, path));
             }
-            for (i, arm) in arms.iter().enumerate() {
-                self::arm(arm, path, i);
+            let mut site_bearing = 0;
+            for arm in arms {
+                site_bearing += usize::from(self::arm(arm, path, site_bearing));
             }
         }),
         Form::Literal(_) | Form::Hole | Form::Number(_) | Form::ImplicitResult => (),
@@ -350,7 +362,7 @@ impl Checker<'_> {
             Diagnostic::unsupported("local symbol has no owner path")
                 .at(&(site.offset..site.offset))
         })?;
-        let mut out = b"sigmal-local-site-v9".to_vec();
+        let mut out = b"sigmal-local-site-v10".to_vec();
         for part in parts {
             match part {
                 Role(role) => out.extend_from_slice(&[0, *role]),

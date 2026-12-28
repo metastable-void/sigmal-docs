@@ -152,6 +152,43 @@ fn formatting_and_unrelated_siblings_do_not_change_a_local_resolver_key() {
         lookups(b"&{ t; } = &{ t = { s = @{}; s }; }; .@{ t }"),
         lookups(b"k = @{}; @{ k } = 0; &{ t; } = &{ t = { s = @{}; s }; }; .@{ t }")
     );
+    for prefix in [
+        b"_ = 0; ".as_slice(),
+        b"_ (.std.core.Nat) = 0; ",
+        b"&{ Nat; } = .std.core.prelude; ",
+        b"Only = #{ Wrap(x : .std.core.Nat); }; Wrap _ = Only.Wrap 0; ",
+    ] {
+        let source = [prefix, b"&{ t; } = &{ t = { s = @{}; s }; }; .@{ t }"].concat();
+        assert_eq!(
+            lookups(b"&{ t; } = &{ t = { s = @{}; s }; }; .@{ t }"),
+            lookups(&source),
+            "{source:?}"
+        );
+    }
+    assert_eq!(
+        lookups(
+            br#"r = &{ a = 0; b = 7; };
+                &{ @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "b" } } = q; } = r; q"#
+        ),
+        lookups(
+            br#"r = &{ a = 0; b = 7; };
+                &{ a; @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "b" } } = q; } = r; q"#
+        )
+    );
+    assert_eq!(
+        lookups(
+            br#"^ 0 {
+                @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "S" } } _ => 7;
+                Zero => 7;
+            }"#
+        ),
+        lookups(
+            br#"^ 0 {
+                Zero => 7;
+                @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "S" } } _ => 7;
+            }"#
+        )
+    );
     let two =
         lookups(b"@{ { a = @{}; _ = .@{ a }; a } } = 0; @{ { a = @{}; _ = .@{ a }; a } } = 1; 7");
     assert_eq!(two.len(), 3);
@@ -160,6 +197,64 @@ fn formatting_and_unrelated_siblings_do_not_change_a_local_resolver_key() {
         lookups(b"x = 0; @{ { s = @{}; _ = .@{ s }; s } } = 0; 7"),
         lookups(b"@{ .std.core.TextSym \"x\" } = 0; @{ { s = @{}; _ = .@{ s }; s } } = 0; 7")
     );
+}
+
+#[test]
+fn site_bearing_positions_keep_distinct_paths() {
+    let sites = |source: &[u8]| {
+        let mut paths = Vec::new();
+        Compiler::new()
+            .check_with(source, None, |lookup, offer| {
+                match lookup {
+                    Lookup::Local { site, .. } => {
+                        paths.push(site.to_vec());
+                        offer(b"selected")?;
+                    }
+                    Lookup::Read("selected") => offer(b"7")?,
+                    _ => panic!("{lookup:?}"),
+                }
+                Ok(())
+            })
+            .unwrap();
+        paths
+    };
+    let body = b"&{ k = t; } = &{ k = { s = @{}; s }; }; \
+                 &{ k = u; } = &{ k = { s = @{}; s }; }; \
+                 &{ a = .@{ t }; b = .@{ u }; }";
+    let original = sites(body);
+    assert_eq!(original.len(), 2);
+    assert_ne!(original[0], original[1]);
+    assert_eq!(original, sites(&[b"_ = 0; ".as_slice(), body].concat()));
+    assert_eq!(
+        sites(b"&{ k = u; } = &{ k = { s = @{}; s }; }; &{ b = .@{ u }; }"),
+        [original[0].clone()]
+    );
+    assert_eq!(
+        original,
+        sites(
+            b"{ &{ k = t; } = &{ k = { s = @{}; s }; }; \
+               { _ = 0; &{ k = u; } = &{ k = { s = @{}; s }; }; \
+                 &{ a = .@{ t }; b = .@{ u }; } } }"
+        )
+    );
+    let selectors = sites(
+        br#"r = &{ a = 7; b = 8; };
+            &{
+                @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "a" } } = x;
+                @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "b" } } = y;
+            } = r;
+            &{ x = x; y = y; }"#,
+    );
+    assert_eq!(selectors.len(), 2);
+    assert_ne!(selectors[0], selectors[1]);
+    let arms = sites(
+        br#"^ 0 {
+            @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "Zero" } } => 7;
+            @{ { s = @{}; _ = .@{ s }; .std.core.TextSym "S" } } _ => 7;
+        }"#,
+    );
+    assert_eq!(arms.len(), 2);
+    assert_ne!(arms[0], arms[1]);
 }
 
 #[test]

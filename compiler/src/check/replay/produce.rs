@@ -188,7 +188,7 @@ impl OwnerEvidence<'_, '_> {
         append_site(transcript, origin, path, self.context.root);
         if self.context.direct.contains(&site) {
             transcript.push(0);
-        } else if within.is_none() && path.starts_with(b"sigmal-local-site-v9\0R\0f") {
+        } else if within.is_none() && path.starts_with(b"sigmal-local-site-v10\0R\0f") {
             // DECISION(2026-12-26): The exported judgment already pins a final record field's checked value. Why: replaying that field as a second owner adds no evidence. Rejected: exact tokens (unrelated siblings invalidated the interface).
             transcript.push(3);
         } else if let Some(&owner) = self

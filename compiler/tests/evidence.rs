@@ -420,6 +420,37 @@ fn portable_local_sites_reject_untrusted_identity_claims() {
             sites[0] = Bytes(b"unknown-site-path".to_vec());
         }),
         make(&mut |fields| {
+            let Array(sites) = &mut fields[4] else {
+                panic!("site table")
+            };
+            sites[0] = Bytes(b"sigmal-local-site-v10".to_vec());
+        }),
+        make(&mut |fields| {
+            let Array(sites) = &mut fields[4] else {
+                panic!("site table")
+            };
+            sites[0] = Bytes(b"sigmal-local-site-v100\xff".to_vec());
+        }),
+        make(&mut |fields| {
+            let Array(sites) = &mut fields[4] else {
+                panic!("site table")
+            };
+            sites[0] = Bytes(b"sigmal-local-site-v10\x01".to_vec());
+        }),
+        make(&mut |fields| {
+            let Array(sites) = &mut fields[4] else {
+                panic!("site table")
+            };
+            let Bytes(path) = &mut sites[0] else {
+                panic!("site path")
+            };
+            assert!(path.starts_with(b"sigmal-local-site-v10"));
+            path.splice(
+                ..b"sigmal-local-site-v10".len(),
+                b"sigmal-local-site-v9".iter().copied(),
+            );
+        }),
+        make(&mut |fields| {
             fields[3] = Array(vec![Bytes(vec![0; 32])]);
         }),
         make(&mut |fields| {
@@ -499,7 +530,7 @@ fn portable_local_sites_reject_untrusted_identity_claims() {
                 Lookup::Local {
                     producer: Some("key"),
                     site,
-                } if site.starts_with(b"sigmal-local-site-v9") => offer(b"target"),
+                } if site.starts_with(b"sigmal-local-site-v10") => offer(b"target"),
                 Lookup::Read("target") => offer(b"42"),
                 _ => panic!("unexpected lookup: {query:?}"),
             })
