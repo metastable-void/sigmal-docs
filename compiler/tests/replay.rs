@@ -390,7 +390,7 @@ fn a_general_family_cannot_use_an_imported_inferred_result_level() {
     let error = compiler.check(b"Big : .omega = #{ Mk; }; Big").unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported);
     assert!(
-        error.message.contains("finite input result level"),
+        error.message.contains("cannot retain an inferred bound"),
         "{error}"
     );
     assert!(error.span.start > 0, "{error}");
@@ -422,7 +422,7 @@ fn a_general_family_cannot_use_an_imported_inferred_result_level() {
         .replace("Wrap :", "Other :");
     let error = compiler.check(other.as_bytes()).unwrap_err();
     assert!(
-        error.message.contains("finite input result level"),
+        error.message.contains("cannot retain an inferred bound"),
         "{error}"
     );
 }

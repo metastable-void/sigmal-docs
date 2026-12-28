@@ -57,7 +57,7 @@ impl Header {
             };
             if !wrapper {
                 return Err(Diagnostic::unsupported(
-                    "a declared family needs a finite input result level",
+                    "a declared family result level cannot retain an inferred bound",
                 ));
             }
         }

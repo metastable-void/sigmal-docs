@@ -1668,6 +1668,8 @@ The [list of types](../examples/level-telescope.sigmal) uses the same successor 
 
 The [row family](../examples/level-rows.sigmal) stores a function that returns `P k` for each natural number `k`. Its uniform parameter `u` sets the level of `P` and the family. The client chooses `P 0 = Nat` and `P (Nat.S k) = Bool`, then reads both cases from one row. Another client uses the same family at `u = 1` to select `Nat` as a type in `$ { 0 }`. The final expression reduces to `42`. A family level fixed at zero cannot store the function for arbitrary `u`; passing `0` where the fallback needs `P 1 = Bool` also fails. Run `target/release/sigmalc check < book/src/examples/level-rows.sigmal` to check the source.
 
+The standard accessibility family uses the maximum of two parameter levels. The [inductive test](../../../compiler/tests/inductives.rs) also gives a family a finite maximum inferred from a match arm. It rejects a stored field above that level and a general family whose result level retains an inferred bound, here one that reaches ω.
+
 ### Exchanging fields in a branded record
 
 In this [grid](../examples/grid-level.sigmal), the type of each cell lives at a universe level computed from its row and column. The function `forward` binds the level function itself, so its product type keeps a [symbolic bound over that function](core/universes.md#bounds-over-other-domains). Its dependent level stays at most ω. The function returns its input. The result type lists `column` first, but both types ask for `level row column`.

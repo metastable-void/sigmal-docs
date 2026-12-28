@@ -1138,6 +1138,6 @@ fn replay_rejects_a_family_above_finite_levels() -> Result<()> {
         ty: TYPE,
     });
     let error = reader.declare(&family).unwrap_err();
-    assert!(error.message.contains("finite input result level"));
+    assert!(error.message.contains("cannot retain an inferred bound"));
     Ok(())
 }

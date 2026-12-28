@@ -20,6 +20,27 @@ macro_rules! example {
 }
 
 #[test]
+fn family_result_accepts_a_finite_maximum_but_not_a_retained_bound() {
+    let source = r"&{ Nat; Bool; } = .std.core.prelude;
+        \ (u : Nat) (v : Nat) (A : $ { u }) (B : $ { v }) (b : Bool) -> Nat = {
+            T = ^ b { True => A -> B; False => #{ L(x : A); R(y : B); }; };
+            0
+        }";
+    check(source);
+    let too_high = source.replace("R(y : B)", "R(Y : $ { v })");
+    let error = Compiler::new().check(too_high.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid, "{error}");
+    assert!(error.message.contains("stored field exceeds"), "{error}");
+    let omega = source.replace("True => A -> B", "True => \\ (n : Nat) -> $ { n }");
+    let error = Compiler::new().check(omega.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(
+        error.message.contains("cannot retain an inferred bound"),
+        "{error}"
+    );
+}
+
+#[test]
 fn curried_family_parameters_form_one_checked_header() {
     let source = r"Nat = .std.core.Nat;
         Pair = \ (A : $ { 0 }) -> ($ { 0 } -> $ { 0 }) =
