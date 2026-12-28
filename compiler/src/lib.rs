@@ -1707,6 +1707,26 @@ pub struct Checked {
     package_evidence: bool,
 }
 
+/// A checked pure session. A retained session keeps its state between calls;
+/// a frame session receives its state in each input frame.
+pub struct PureSession<'a> {
+    checked: &'a Checked,
+    retained: Option<emit::RetainedSession>,
+}
+
+impl PureSession<'_> {
+    pub fn is_retained(&self) -> bool {
+        self.retained.is_some()
+    }
+
+    pub fn step(&mut self, input: &[u8]) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
+        match &mut self.retained {
+            Some(retained) => retained.step(input),
+            None => self.checked.eval_program(input),
+        }
+    }
+}
+
 impl Checked {
     /// Export the checked result and its type as a closed proof. The writer
     /// uses version 1 unless it needs a standard family slot (experimental
@@ -1860,9 +1880,22 @@ impl Checked {
         emit::validate_pure_program_with_words(self, count)
     }
 
-    /// Require the Result-bearing byte-list signature used by session adapters.
+    /// Require a frame function or retained record accepted by session adapters.
     pub fn validate_session_program(&self) -> Result<()> {
         emit::validate_session_program(self)
+    }
+
+    /// Start a pure session, retaining checked state when the source returns
+    /// a `start` and `step` record. Each call uses the remaining check budget.
+    pub fn session(&self) -> Result<PureSession<'_>> {
+        let retained = match emit::session_kind(self)? {
+            emit::SessionKind::Replay => None,
+            emit::SessionKind::Retained => Some(emit::RetainedSession::new(self)?),
+        };
+        Ok(PureSession {
+            checked: self,
+            retained,
+        })
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

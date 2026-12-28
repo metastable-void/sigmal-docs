@@ -13,12 +13,58 @@ pub(crate) fn validate_pure_program_with_words(unit: &Checked, words: usize) -> 
 }
 
 pub(crate) fn validate_session_program(unit: &Checked) -> Result<()> {
-    if !matches!(Program::prepare(unit)?.output, Output::Result(_, _)) {
-        return Err(Diagnostic::unsupported(
+    session_kind(unit).map(drop)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionKind {
+    Replay,
+    Retained,
+}
+
+pub(crate) fn session_kind(unit: &Checked) -> Result<SessionKind> {
+    if matches!(unit.kernel.get(unit.result.ty), Node::Row(_)) {
+        Program::prepare_retained(unit)?;
+        Ok(SessionKind::Retained)
+    } else if matches!(Program::prepare(unit)?.output, Output::Result(_, _)) {
+        Ok(SessionKind::Replay)
+    } else {
+        Err(Diagnostic::unsupported(
             "a session program needs Result (List U8) (List U8) output",
-        ));
+        ))
     }
-    Ok(())
+}
+
+pub(crate) struct RetainedSession {
+    program: Program,
+    state: Option<Id>,
+}
+
+impl RetainedSession {
+    pub(crate) fn new(unit: &Checked) -> Result<Self> {
+        Ok(Self {
+            program: Program::prepare_retained(unit)?,
+            state: None,
+        })
+    }
+
+    pub(crate) fn step(&mut self, input: &[u8]) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
+        // shortcut: cloning makes a failed step atomic; replace it if long-running host sessions need cheaper steps.
+        let mut k = self.program.kernel.clone();
+        let list = input_list(&mut k, input)?;
+        let mut frame = self.program.root;
+        if let Some(state) = self.state {
+            let retained = self.program.retained.as_ref().expect("retained program");
+            frame = k.replace(retained.resume_root, retained.state_input, state, 0)?;
+        }
+        frame = k.replace(frame, self.program.input, list, 0)?;
+        let state = k.project(frame, &"state".into())?;
+        let output = k.project(frame, &"output".into())?;
+        let bytes = decode_output(&mut k, output, self.program.output)?;
+        self.program.kernel = k;
+        self.state = Some(state);
+        Ok(bytes)
+    }
 }
 
 pub(crate) fn eval_program_with_words(
@@ -29,6 +75,17 @@ pub(crate) fn eval_program_with_words(
     // DECISION(2026-12-28): Evaluate before target classification. Why: a checked term can exceed an emitter's limits.
     let program = Program::prepare_with_words(unit, words.len())?;
     let mut k = program.kernel;
+    let list = input_list(&mut k, input)?;
+    let mut result = program.root;
+    for (&var, &word) in program.word_inputs.iter().zip(words) {
+        let value = k.put(Node::Word(U32, u64::from(word)))?;
+        result = k.replace(result, var, value, 0)?;
+    }
+    result = k.replace(result, program.input, list, 0)?;
+    decode_output(&mut k, result, program.output)
+}
+
+fn input_list(k: &mut Kernel, input: &[u8]) -> Result<Id> {
     // DECISION(2026-12-28): Construct the checked List U8 family here. Why: the sequence profile's cached constructors belong to its Fin 256 byte carrier.
     let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
     let (head, parameters) = k.spine(list)?;
@@ -41,14 +98,16 @@ pub(crate) fn eval_program_with_words(
         let value = k.put(Node::Word(U8, u64::from(byte)))?;
         list = k.specialize(cons, &[value, list], 0)?;
     }
-    let mut result = program.root;
-    for (&var, &word) in program.word_inputs.iter().zip(words) {
-        let value = k.put(Node::Word(U32, u64::from(word)))?;
-        result = k.replace(result, var, value, 0)?;
-    }
-    result = k.replace(result, program.input, list, 0)?;
+    Ok(list)
+}
+
+fn decode_output(
+    k: &mut Kernel,
+    mut result: Id,
+    output: Output,
+) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
     let mut error = false;
-    if let Output::Result(ok, err) | Output::ResultNatList(ok, err) = program.output {
+    if let Output::Result(ok, err) | Output::ResultNatList(ok, err) = output {
         let (head, args) = k.spine(result)?;
         let Node::Constructor(_, tag) = *k.get(head) else {
             return Err(Diagnostic::unsupported(
@@ -65,7 +124,7 @@ pub(crate) fn eval_program_with_words(
             .last()
             .ok_or_else(|| Diagnostic::unsupported("missing Result payload"))?;
     }
-    if matches!(program.output, Output::Nat | Output::ResultNatList(_, _)) && !error {
+    if matches!(output, Output::Nat | Output::ResultNatList(_, _)) && !error {
         let Node::Natural(n) = k.get(result) else {
             return Err(Diagnostic::unsupported(
                 "a pure program did not produce a natural",
@@ -73,6 +132,12 @@ pub(crate) fn eval_program_with_words(
         };
         return Ok(Ok(n.to_bytes()));
     }
+    let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
+    let (head, parameters) = k.spine(list)?;
+    let family = k.family(head)?;
+    let (nil_index, cons_index) = (family.index(&"Nil".into())?, family.index(&"Cons".into())?);
+    let nil = k.constructor(head, nil_index, &parameters)?.value;
+    let cons = k.constructor(head, cons_index, &parameters)?.value;
     let mut bytes = Vec::new();
     loop {
         if k.equal(result, nil, 0)? {

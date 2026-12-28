@@ -111,6 +111,11 @@ fn main() {
                 .arg("-o")
                 .arg(out.join(format!("{name}.o"))));
         }
+        run(Command::new(&cxx)
+            .args(["-c", "-g0", "-x", "assembler-with-cpp", "-DRETAINED"])
+            .arg("native/linux-session.S")
+            .arg("-o")
+            .arg(out.join("linux-retained-session.o")));
     }
     // The registration functions in llvm-c/Target.h have signature void(void).
     let targets = config_value(&config, "--targets-built");

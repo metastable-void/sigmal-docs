@@ -104,6 +104,44 @@ chmod +x "$work/session-process"
 printf '\007\001\011' | timeout 10 "$work/session-process" > "$work/program-out" 2> "$work/program-err"
 printf '\012\007\001\011\011' | cmp - "$work/program-out"
 test ! -s "$work/program-err"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    < "$examples/program-retained-session.sigmal" > "$work/retained-session"
+LC_ALL=C readelf -hlWd "$work/retained-session" > "$work/retained-session-elf"
+if grep -E 'INTERP|DYNAMIC|NEEDED|GNU_STACK.*RWE' "$work/retained-session-elf"; then
+    echo 'expected a static retained session executable' >&2
+    exit 1
+fi
+chmod +x "$work/retained-session"
+printf '\007\001\011' | timeout 10 "$work/retained-session" \
+    > "$work/program-out" 2> "$work/program-err"
+printf '\012\007\001\011\011' | cmp - "$work/program-out"
+test ! -s "$work/program-err"
+timeout 10 "$work/retained-session" < /dev/null > "$work/program-out"
+printf '\012\000' | cmp - "$work/program-out"
+status=0
+printf '\377' | timeout 10 "$work/retained-session" \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 4
+printf '\012' | cmp - "$work/program-out"
+printf '\377' | cmp - "$work/program-err"
+sed 's/List.Cons U8 request nil/List.Cons U8 request (List.Cons U8 9 nil)/' \
+    "$examples/program-retained-session.sigmal" > "$work/retained-trailing.sigmal"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    < "$work/retained-trailing.sigmal" > "$work/retained-trailing"
+chmod +x "$work/retained-trailing"
+status=0
+timeout 10 "$work/retained-trailing" < /dev/null > "$work/program-out" || status=$?
+test "$status" -eq 1
+test ! -s "$work/program-out"
+sed 's/Nil => done state;/Nil => ask state 10;/' \
+    "$examples/program-retained-session.sigmal" > "$work/retained-after-eof.sigmal"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    < "$work/retained-after-eof.sigmal" > "$work/retained-after-eof"
+chmod +x "$work/retained-after-eof"
+status=0
+timeout 10 "$work/retained-after-eof" < /dev/null > "$work/program-out" || status=$?
+test "$status" -eq 1
+printf '\012' | cmp - "$work/program-out"
 printf '\000\001\377' | timeout 10 "$work/session-process" \
     > "$work/program-out" 2> "$work/program-err"
 printf '\012\000\001\377\377' | cmp - "$work/program-out"

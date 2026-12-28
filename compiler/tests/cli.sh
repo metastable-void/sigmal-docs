@@ -78,6 +78,32 @@ printf '\007\001\011' | "$cli" session "$src/program-stateful-session.sigmal" \
     > "$tmp/out" 2> "$tmp/err"
 printf '\012\007\001\011\011' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
+printf '\007\001\011' | "$cli" session "$src/program-retained-session.sigmal" \
+    > "$tmp/out" 2> "$tmp/err"
+printf '\012\007\001\011\011' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+"$cli" session "$src/program-retained-session.sigmal" \
+    < /dev/null > "$tmp/out" 2> "$tmp/err"
+printf '\012\000' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+status=0
+printf '\377' | "$cli" session "$src/program-retained-session.sigmal" \
+    > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 4
+printf '\012' | cmp - "$tmp/out"
+printf '\377' | cmp - "$tmp/err"
+sed 's/List.Cons U8 request nil/List.Cons U8 request (List.Cons U8 9 nil)/' \
+    "$src/program-retained-session.sigmal" > "$tmp/retained-trailing.sigmal"
+if "$cli" session "$tmp/retained-trailing.sigmal" \
+    < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'retained session request has trailing bytes' "$tmp/err"
+sed 's/Nil => done state;/Nil => ask state 10;/' \
+    "$src/program-retained-session.sigmal" > "$tmp/retained-after-eof.sigmal"
+if "$cli" session "$tmp/retained-after-eof.sigmal" \
+    < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+printf '\012' | cmp - "$tmp/out"
+grep -Fq 'session requested input after EOF' "$tmp/err"
 printf '\000\377' | "$cli" session "$src/program-stateful-session.sigmal" \
     > "$tmp/out" 2> "$tmp/err"
 printf '\012\000\377\377' | cmp - "$tmp/out"

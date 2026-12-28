@@ -3,6 +3,62 @@ use sigmal::{Compiler, ErrorKind, Export, Lookup, Target};
 use std::fmt::Write;
 
 #[test]
+fn retained_session_keeps_state_and_reports_errors() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-retained-session.sigmal"
+        ))
+        .unwrap();
+    let mut session = unit.session().unwrap();
+    assert!(session.is_retained());
+    assert_eq!(session.step(&[]).unwrap(), Ok(vec![1, 1, 0, 10]));
+    assert_eq!(session.step(&[1, 7]).unwrap(), Ok(vec![1, 1, 0, 7]));
+    assert_eq!(session.step(&[1, 255]).unwrap(), Err(vec![255]));
+    assert_eq!(session.step(&[0]).unwrap(), Ok(vec![0, 7]));
+
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "free",
+            include_bytes!("../../book/src/examples/free.sigmal"),
+        )
+        .unwrap();
+    let free = compiler
+        .check(include_bytes!(
+            "../../book/src/examples/program-free-retained.sigmal"
+        ))
+        .unwrap();
+    let mut free_session = free.session().unwrap();
+    assert_eq!(free_session.step(&[]).unwrap(), Ok(vec![1, 10]));
+    assert_eq!(free_session.step(&[7]).unwrap(), Ok(vec![1, 7]));
+    assert_eq!(free_session.step(&[9]).unwrap(), Ok(vec![0, 7, 9]));
+
+    let replay = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-stateful-session.sigmal"
+        ))
+        .unwrap();
+    assert!(!replay.session().unwrap().is_retained());
+
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "handles",
+            include_bytes!("../../book/src/examples/handles.sigmal"),
+        )
+        .unwrap();
+    let contracted = format!(
+        "_ = .handles; {}",
+        include_str!("../../book/src/examples/program-retained-session.sigmal")
+    );
+    let checked = compiler.check(contracted.as_bytes()).unwrap();
+    assert_eq!(
+        checked.session().err().unwrap().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn retained_program_checks_both_entry_paths() {
     let unit = Compiler::new()
         .check(include_bytes!(

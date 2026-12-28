@@ -16,6 +16,18 @@ _start:
     xorl %r12d, %r12d       /* input frame length */
     xorl %ebx, %ebx         /* EOF delivered */
 .Lrun:
+#ifdef RETAINED
+    movl %ebp, %edi          /* resume mode */
+    leaq input(%rip), %rsi
+    movq %r12, %rdx
+    leaq output(%rip), %rcx
+    movl $65536, %r8d
+    leaq output_len(%rip), %r9
+    subq $16, %rsp
+    leaq scratch(%rip), %rax
+    movq %rax, (%rsp)
+    movq $SCRATCH_WORDS, 8(%rsp)
+#else
     leaq input(%rip), %rdi
     movq %r12, %rsi
     leaq output(%rip), %rdx
@@ -24,6 +36,7 @@ _start:
     leaq scratch(%rip), %r9
     subq $16, %rsp          /* stack argument and SysV call alignment */
     movq $SCRATCH_WORDS, (%rsp)
+#endif
     call run
     addq $16, %rsp
     movl %eax, %r14d
@@ -44,13 +57,18 @@ _start:
     cmpq $3, %r15
     jb .Lfail
     movzwl output+1(%rip), %r8d
-    addq $3, %r8           /* first state byte */
+    addq $3, %r8           /* first byte after the request */
     cmpq %r15, %r8
     ja .Lfail
-    testl %ebx, %ebx
-    jne .Lfail             /* never offer a request after EOF */
+#ifdef RETAINED
+    cmpq %r15, %r8          /* retained state has no frame suffix */
+    jne .Lfail
+#else
     subq %r8, %r15         /* state length */
     movq %r15, %r12
+#endif
+    testl %ebx, %ebx
+    jne .Lfail             /* never offer a request after EOF */
     movq %r8, %r15         /* request end */
     movl $1, %r14d
     movl $3, %r13d         /* omit tag and request length */
@@ -97,6 +115,19 @@ _start:
     je .Lread
     testq %rax, %rax
     js .Lfail
+#ifdef RETAINED
+    movl $1, %ebp
+    testq %rax, %rax
+    je .Leof
+    movb $1, input(%rip)
+    movl $2, %r12d
+    jmp .Lrun
+.Leof:
+    movl $1, %ebx
+    movb $0, input(%rip)
+    movl $1, %r12d
+    jmp .Lrun
+#else
     leaq output(%rip), %rsi
     addq %r8, %rsi
     movq %r12, %rcx
@@ -114,6 +145,7 @@ _start:
     incq %r12
     rep movsb
     jmp .Lrun
+#endif
 .Lfail:
     movl $1, %edi
     jmp .Lexit
