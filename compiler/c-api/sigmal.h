@@ -355,6 +355,31 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
                                 const sigmal_binding *bindings, size_t count,
                                 sigmal_delivery delivery);
 
+/* Evaluate a checked List U8 -> List U8 or List U8 -> Result L L function
+   without LLVM or a target runtime. The function must pass the same supported
+   term check as SIGMAL_PROGRAM_IR, then the kernel reduces it. A term the
+   kernel could reduce may still fail that export check. The source and
+   input are borrowed through return. A non-null resolver supplies imports;
+   with a null resolver the source must be self-contained. Follow the resolver
+   and delivery rules of sigmal_build_into. Select exactly one of delivery.out
+   and delivery.accept. is_err must point to a writable, aligned int32_t
+   disjoint from every other argument and callback-owned range.
+   On SIGMAL_OK, *is_err is 0 for a bare List or Result.Ok and 1 for Result.Err.
+   The artifact or accept callback receives the payload bytes. The accept
+   callback runs before *is_err is written; use an owned artifact if the result
+   tag is needed while consuming it. On failure, *is_err is unchanged and an
+   owned output slot is NULL. Unsupported program shapes return
+   SIGMAL_REQUEST_FAILED; checking or evaluation limits return
+   SIGMAL_CHECK_INCOMPLETE. Missing or failed resolver inputs return
+   SIGMAL_INPUT_MISSING or SIGMAL_PROVIDER_FAILED. Each call rechecks source
+   and uses the checker's remaining node and step budget. Allocation
+   exhaustion can abort the process;
+   on freestanding targets it invokes the host's sigmal_abort hook. */
+sigmal_status sigmal_eval_program_into(sigmal_bytes source,
+                                       const sigmal_resolver *resolver,
+                                       sigmal_bytes input, int32_t *is_err,
+                                       sigmal_delivery delivery);
+
 /* As for sigmal_build_into, with closed packages for selected dependencies.
    CLAIM uses the unit's source as its expected type, from the table or the
    resolver. PORTABLE uses the package's checked claim as its type, in table

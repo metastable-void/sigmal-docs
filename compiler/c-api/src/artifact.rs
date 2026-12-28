@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::{
-    Binding, Bindings, Bytes, Failure, Receiver, Request, Resolver, bytes, execute, invalid, run,
+    Binding, Bindings, Bytes, Failure, Receiver, Request, Resolver, bytes, diag, execute, invalid,
+    read, respond, run,
 };
 use alloc::{alloc::alloc, boxed::Box};
 use core::{alloc::Layout, ffi::c_void, ptr};
@@ -16,8 +17,7 @@ pub struct Delivery {
     ctx: *mut c_void,
 }
 
-// Reserve the handle before invoking the provider or backend. A failed
-// request drops this box. Publishing it after success cannot allocate.
+// A failed request drops this box. Publishing it after success cannot allocate.
 fn reserve() -> Result<Box<Artifact>, Failure> {
     let handle = unsafe { alloc(Layout::new::<Artifact>()).cast::<Artifact>() };
     if handle.is_null() {
@@ -28,6 +28,78 @@ fn reserve() -> Result<Box<Artifact>, Failure> {
         handle.write(Artifact::default());
         Ok(Box::from_raw(handle))
     }
+}
+
+// DECISION(2026-12-28): Publish the program tag after delivery. Why: a declined callback leaves the result slot unchanged. Rejected: publishing first (failure would expose an outcome).
+/// Evaluate a checked pure byte-list function from caller-owned source and input.
+///
+/// # Safety
+/// Follow sigmal.h. The result slot is writable and disjoint from the output
+/// slot, inputs, resolver, and callbacks. Callbacks must return normally.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_eval_program_into(
+    source: Bytes,
+    resolver: *const Resolver,
+    input: Bytes,
+    is_err: *mut i32,
+    delivery: Delivery,
+) -> i32 {
+    let Delivery {
+        out,
+        accept,
+        diagnostic,
+        ctx,
+    } = delivery;
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(ptr::null_mut()) };
+    }
+    let Some(report) = diagnostic else { return 5 };
+    let job = || {
+        if is_err.is_null() || !is_err.is_aligned() {
+            return Err(invalid("invalid program result slot"));
+        }
+        if !out.is_aligned() {
+            return Err(invalid("misaligned artifact output slot"));
+        }
+        let owned = match (out.is_null(), accept) {
+            (false, None) => true,
+            (true, Some(_)) => false,
+            _ => return Err(invalid("select exactly one artifact destination")),
+        };
+        let source = unsafe { read(source) }.map_err(invalid)?;
+        let input = unsafe { read(input) }.map_err(invalid)?;
+        let compiler = sigmal::Compiler::new();
+        let checked = if resolver.is_null() {
+            compiler.check(source)
+        } else {
+            let (entry, lookup, ctx) = unsafe { super::resolver::source(resolver)? };
+            compiler.check_with(source, entry, |query, offer| unsafe {
+                super::resolver::fetch(lookup, ctx, query, offer)
+            })
+        }
+        .map_err(diag)?;
+        let (error, payload) = match checked.eval_program(input).map_err(diag)? {
+            Ok(payload) => (false, payload),
+            Err(payload) => (true, payload),
+        };
+        let output = Artifact::from(payload);
+        if owned {
+            let mut handle = reserve()?;
+            *handle = output;
+            unsafe { out.write(Box::into_raw(handle)) };
+        } else if let Some(accept) = accept {
+            output.deliver(|data| {
+                if unsafe { accept(ctx, bytes(data)) } == 0 {
+                    Ok(())
+                } else {
+                    Err(invalid("artifact delivery declined"))
+                }
+            })?;
+        }
+        unsafe { is_err.write(i32::from(error)) };
+        Ok(())
+    };
+    unsafe { respond(report, ctx, job) }
 }
 
 /// Build with either borrowed or owned artifact delivery.

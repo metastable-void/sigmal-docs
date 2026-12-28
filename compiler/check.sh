@@ -137,6 +137,10 @@ check_c() {
     if [ "$coff_test" = yes ]; then set -- -DTEST_COFF "$@"; fi
     "$cc" -std=c11 -Wall -Wextra -Werror -I"$work" compiler/c-api/test.c \
         "$bin/libsigmal_c_api.a" ${LDFLAGS-} "$@" $host_libs -o "$work/client"
+    "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api \
+        compiler/tests/eval-program-caller.c "$bin/libsigmal_c_api.a" \
+        ${LDFLAGS-} "$@" $host_libs -o "$work/eval-program-client"
+    "$work/eval-program-client"
     rm -f "$work/record.o"
     rm -f "$work/record-wasm.o"
     rm -f "$work/record-call-wasm.o"
