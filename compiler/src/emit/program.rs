@@ -4,6 +4,7 @@ use super::*;
 use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 use crate::syntax::Literal;
 mod runtime;
+pub(crate) use runtime::nat_program_ir;
 pub(crate) use runtime::program_ir;
 
 pub(crate) fn validate_pure_program_with_words(unit: &Checked, words: usize) -> Result<()> {
@@ -217,7 +218,7 @@ struct Program {
     root: Id,
     input: Id,
     word_inputs: Vec<Id>,
-    list_cons: usize,
+    list_cons: Option<usize>,
     result_tags: Option<(usize, usize)>,
     kernel: Kernel,
 }
@@ -308,8 +309,39 @@ impl Program {
             root,
             input,
             word_inputs,
-            list_cons: cons,
+            list_cons: Some(cons),
             result_tags,
+            kernel: k,
+        })
+    }
+
+    fn prepare_nat(unit: &Checked) -> Result<Self> {
+        let mut k = unit.kernel.clone();
+        let Node::Pi {
+            domain,
+            var,
+            result,
+        } = *k.get(unit.result.ty)
+        else {
+            return Err(Diagnostic::unsupported("a Nat program needs Nat -> Nat"));
+        };
+        if !k.equal(domain, NAT, 0)? {
+            return Err(Diagnostic::unsupported("a Nat program needs Nat -> Nat"));
+        }
+        let input = k.put(Node::Var)?;
+        let output = k.replace(result, var, input, 0)?;
+        if !k.equal(output, NAT, 0)? {
+            return Err(Diagnostic::unsupported("a Nat program needs Nat -> Nat"));
+        }
+        let root = k.apply(unit.result.value, input, 0)?;
+        Ok(Self {
+            terms: BTreeMap::new(),
+            memo: BTreeMap::new(),
+            root,
+            input,
+            word_inputs: Vec::new(),
+            list_cons: None,
+            result_tags: None,
             kernel: k,
         })
     }
@@ -320,7 +352,14 @@ impl Program {
     }
 
     fn build_with_words(unit: &Checked, arity: usize) -> Result<Self> {
-        let mut program = Self::prepare_with_words(unit, arity)?;
+        Self::build_prepared(Self::prepare_with_words(unit, arity)?)
+    }
+
+    fn build_nat(unit: &Checked) -> Result<Self> {
+        Self::build_prepared(Self::prepare_nat(unit)?)
+    }
+
+    fn build_prepared(mut program: Self) -> Result<Self> {
         let k = &mut program.kernel;
         let root = program.root;
         let mut terms = BTreeMap::new();
@@ -673,7 +712,7 @@ impl Program {
         Ok(Some(k.cases(selected.subject, selected.elim, 0)?))
     }
 
-    // DECISION(2026-12-28): Lower the checked standard word-to-Nat conversion by equality. Why: its source algorithm materializes an unaddressable intermediate in the unary VM. Rejected: recognizing a name or a similar shape (either can denote another function).
+    // DECISION(2026-12-28): Lower the checked standard word-to-Nat conversion by equality. Why: running its source fold would traverse up to the word's numeric value. Rejected: recognizing a name or a similar shape (either can denote another function).
     fn word_nat(k: &mut Kernel, id: Id) -> Result<Option<Expr>> {
         let Some(word) = word_nat_candidate(k, id) else {
             return Ok(None);
@@ -703,7 +742,10 @@ impl Program {
         if !matches!(k.get(head), Node::Constructor(..)) {
             return Ok(None);
         }
-        let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
+        let Some(profile) = k.sequences.as_ref() else {
+            return Ok(None);
+        };
+        let list = k.apply(profile.list.value, U8, 0)?;
         let (list, parameters) = k.spine(list)?;
         let family = k.family(list)?;
         let nil = family.index(&"Nil".into())?;
@@ -817,7 +859,7 @@ impl Program {
         }
         match k.get(id).clone() {
             Node::Var => Ok(Expr::Var(id)),
-            // DECISION(2026-12-28): Construct closed successors in one VM loop. Why: predecessor terms make IR size linear in the numeral. Rejected: one term per predecessor (the checking budget stops modest literals).
+            // DECISION(2026-12-28): Store closed naturals in packed limb cells. Why: one cell handles values beyond u128 without a term or scratch cell per successor. Rejected: unary successors (space grows with the value).
             Node::Natural(n) => {
                 let (tag, fields) = k.select_arm(id, 0)?.expect("natural has a constructor");
                 let bytes = n.to_bytes();
@@ -1141,7 +1183,7 @@ impl Program {
             }
             // shortcut: this runtime stores word-sized fields only; extend its checked term cases when an export needs more.
             _ => Err(Diagnostic::unsupported(
-                "a pure byte-list program contains an unsupported runtime term",
+                "a pure program contains an unsupported runtime term",
             )),
         }
     }

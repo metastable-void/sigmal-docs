@@ -1,0 +1,11 @@
+Nat = .std.core.Nat;
+
+parity = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S k => ^ parity k {
+        Zero => 1;
+        S _ => 0;
+    };
+};
+
+parity

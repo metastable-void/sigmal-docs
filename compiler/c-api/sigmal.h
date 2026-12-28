@@ -118,8 +118,7 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
 /* Checked pure List U8 program export. The result is List U8 or the standard
    Result (List U8) (List U8). Unsupported runtime terms return REQUEST_FAILED.
-   An emitter limit, including a
-   closed Nat above u128, returns CHECK_INCOMPLETE. Use arity 0 through 57,
+   An emitter resource limit returns CHECK_INCOMPLETE. Use arity 0 through 57,
    WASM32, X86_64 or WINDOWS_X86_64, and no bindings, imports or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    The generated entry takes:
@@ -132,13 +131,28 @@ enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
    input, output, and output_len. Input and output may overlap. output_len is
    writable and disjoint from input and output. The entry retains no pointers.
    Status 0 writes a List or Ok payload and its length. Status 4 writes an Err
-   payload and its length. Status 2 means scratch exhausted; an entry with
-   literal data also reports overlapping writable ranges or out-of-range
-   wasm32 scratch. Output and *output_len stay unchanged.
+   payload and its length. Status 2 means scratch exhausted or out-of-range
+   wasm32 scratch; an entry with literal data also reports overlapping writable
+   ranges. Output and *output_len stay unchanged.
    Status 3 writes only the required length to *output_len, for either payload.
    Grow a short buffer or move an overlapping one before retrying. In linked
    Wasm, writable ranges must avoid linked data and the stack. */
 enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
+/* Checked pure Nat -> Nat program export through the scratch-backed VM.
+   Unlike SIGMAL_NAT_IR, this accepts some checked recursive programs, but
+   scratch use can grow with the numeric value. Set arity to 1 and use no imports,
+   objects or bindings. The generated entry takes the buffered Nat arguments
+   documented for SIGMAL_NAT_IR, except scratch is a uint64_t array and its
+   capacity counts words, not bytes. A caller must update that argument when
+   replacing a SIGMAL_NAT object with this one under the same export name.
+   Input and output are shortest little-endian bytes.
+   Status 0 succeeds; 1 rejects a noncanonical input; 2 reports exhausted
+   scratch, a Wasm scratch range above 4 GiB, or writable storage overlapping
+   linked literal data; 3 writes the required output length without changing
+   output bytes. On status 1 or 2, output and its
+   length remain unchanged. Input and output may overlap; scratch and
+   output_len must be disjoint from both and from each other. */
+enum { SIGMAL_NAT_PROGRAM_IR = 18, SIGMAL_NAT_PROGRAM_OBJECT = 19 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation

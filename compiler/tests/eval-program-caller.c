@@ -13,6 +13,7 @@
     "pass = \\ (h : H) -> H = h; _ (Contract 0 (H -> H) pass) = transfer H pass; " \
     "\\ (xs : List U8) -> List U8 = xs"
 #define RESULT "&{ List; Result; } = .std.core; &{ U8; } = .machine; L = List U8; \\ (xs : L) -> Result L L = ^ xs { Nil => Result.Ok L L xs; Cons _ tail => Result.Err L L tail; }"
+#define NAT_NEXT "Nat = .std.core.Nat; \\ (n : Nat) -> Nat = Nat.S n"
 static const char wide[] =
     "&{ Nat; List; } = .std.core; &{ U8; } = .machine; "
     "\\ (xs : List U8) -> List U8 = { "
@@ -90,6 +91,10 @@ int main(void) {
     seen = (struct seen){0};
     assert(sigmal_compile(B(wide), NULL, 0, SIGMAL_PROGRAM_IR, B("wide"), 0,
                           SIGMAL_X86_64, compiled, &seen) == SIGMAL_OK);
+    assert(seen.accepts == 1 && !seen.diagnostics);
+    seen = (struct seen){0};
+    assert(sigmal_compile(B(NAT_NEXT), NULL, 0, SIGMAL_NAT_PROGRAM_IR,
+                          B("nextNat"), 1, SIGMAL_X86_64, compiled, &seen) == SIGMAL_OK);
     assert(seen.accepts == 1 && !seen.diagnostics);
 
     const uint32_t words[] = {0x12345678u, 0x02345678u};

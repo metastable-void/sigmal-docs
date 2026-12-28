@@ -596,6 +596,22 @@ wasm-validate "$work/escape-program.wasm"
     --object "tidyProgram=$work/tidy-program-wasm.o" > "$work/tidy-program.wasm"
 wasm-validate "$work/tidy-program.wasm"
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+    -std=c11 -Wall -Wextra -Werror -c compiler/tests/nat-program-caller.c \
+    -o "$work/nat-program-caller-wasm.o"
+"$cli" wasm32-object parity 'Nat->Nat@program' \
+    < book/src/examples/program-nat-parity.sigmal > "$work/nat-parity-wasm.o"
+"$cli" wasm32-object nextNat 'Nat->Nat@program' \
+    < book/src/examples/runtime-nat-plus1.sigmal > "$work/nat-next-wasm.o"
+"$cli" wasm32-object previousNat 'Nat->Nat@program' \
+    < book/src/examples/runtime-nat-pred.sigmal > "$work/nat-previous-wasm.o"
+"$cli" wasm32 --link-objects check_nat_program \
+    --object "caller=$work/nat-program-caller-wasm.o" \
+    --object "parity=$work/nat-parity-wasm.o" \
+    --object "nextNat=$work/nat-next-wasm.o" \
+    --object "previousNat=$work/nat-previous-wasm.o" > "$work/nat-program-caller.wasm"
+test "$(wasm-interp "$work/nat-program-caller.wasm" -r check_nat_program)" = \
+    'check_nat_program() => i32:0'
+"${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
     -std=c11 -Wall -Wextra -Werror -c compiler/tests/program-wasm-caller.c \
     -o "$work/program-wasm-caller.o"
 "$cli" wasm32 --link-objects check_programs \
@@ -766,6 +782,17 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-vec-roundtrip.sigmal > "$work/vec-roundtrip-program.o"
         "$cli" x86_64-object vecNonempty program \
             < book/src/examples/program-vec-nonempty.sigmal > "$work/vec-nonempty-program.o"
+        "$cli" x86_64-object parity 'Nat->Nat@program' \
+            < book/src/examples/program-nat-parity.sigmal > "$work/nat-parity.o"
+        "$cli" x86_64-object nextNat 'Nat->Nat@program' \
+            < book/src/examples/runtime-nat-plus1.sigmal > "$work/nat-next.o"
+        "$cli" x86_64-object previousNat 'Nat->Nat@program' \
+            < book/src/examples/runtime-nat-pred.sigmal > "$work/nat-previous.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/nat-program-caller.c \
+            "$work/nat-parity.o" "$work/nat-next.o" "$work/nat-previous.o" \
+            -o "$work/nat-program-caller"
+        "$work/nat-program-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/word-program.o" \
             "$work/two-word-program.o" \

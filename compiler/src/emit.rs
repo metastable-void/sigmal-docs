@@ -44,7 +44,8 @@ mod nat;
 pub(crate) use nat::nat_ir;
 mod program;
 pub(crate) use program::{
-    eval_program_with_words, program_ir, validate_pure_program_with_words, validate_session_program,
+    eval_program_with_words, nat_program_ir, program_ir, validate_pure_program_with_words,
+    validate_session_program,
 };
 mod list;
 pub(crate) use list::list_ir;

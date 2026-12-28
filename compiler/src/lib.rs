@@ -822,6 +822,17 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A checked pure Nat program uses caller-owned canonical byte buffers.
+    pub fn validate_nat_program(self) -> Result<()> {
+        self.validate()?;
+        if self.arity != 1 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a Nat program needs one argument and no import",
+            ));
+        }
+        Ok(())
+    }
+
     /// Emit a bounded C entry for a checked List U8 result from List U8 or ByteString.
     pub fn list_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_list()?;
@@ -832,6 +843,27 @@ impl<'a> Export<'a> {
     pub fn program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_program()?;
         emit::program_ir(unit, self.name, self.arity, target)
+    }
+
+    /// Lower a checked Nat -> Nat function through the pure program VM.
+    pub fn nat_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate_nat_program()?;
+        emit::nat_program_ir(unit, self.name, target)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn nat_program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        let object =
+            backend::object(&self.nat_program_ir(unit, target)?, target).map_err(backend_error)?;
+        if target == Target::WindowsX86_64 {
+            let inputs = [LinkInput {
+                key: "entry",
+                bytes: Some(&object),
+            }];
+            unsafe { LinkOptions::default().link_objects(target, self.name, &inputs) }?;
+        }
+        Ok(object)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

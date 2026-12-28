@@ -30,8 +30,11 @@ entry:
 empty:
   ret i64 0
 positive:
-  %rounded = add i64 %length, 7
-  %limbs = lshr i64 %rounded, 3
+  %whole = lshr i64 %length, 3
+  %partial = and i64 %length, 7
+  %has_partial = icmp ne i64 %partial, 0
+  %extra = zext i1 %has_partial to i64
+  %limbs = add i64 %whole, %extra
   %words = add i64 %limbs, 1
   %ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 %words)
   %ok = icmp ne i64 %ref, 0

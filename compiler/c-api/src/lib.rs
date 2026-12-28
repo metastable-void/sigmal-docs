@@ -615,17 +615,23 @@ unsafe fn run(
     const LIST_OBJECT: i32 = 15;
     const PROGRAM_IR: i32 = 16;
     const PROGRAM_OBJECT: i32 = 17;
+    const NAT_PROGRAM_IR: i32 = 18;
+    const NAT_PROGRAM_OBJECT: i32 = 19;
     let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
     let list_export = matches!(operation, LIST_IR | LIST_OBJECT);
     let program_export = matches!(operation, PROGRAM_IR | PROGRAM_OBJECT);
+    let nat_program_export = matches!(operation, NAT_PROGRAM_IR | NAT_PROGRAM_OBJECT);
     let variant_export = matches!(
         &bindings,
         Some((Bindings::Variants(..) | Bindings::VariantMap(..), _))
     );
     let scalar_variant = matches!(&bindings, Some((Bindings::Variants(_, Some(_)), _)));
     let checking = matches!(operation, 0 | PROVE | PROVE_LIBRARY | INTERFACE | NAT_BYTES);
-    let target_required =
-        matches!(operation, 2..=BYTES_LINK) || nat_export || list_export || program_export;
+    let target_required = matches!(operation, 2..=BYTES_LINK)
+        || nat_export
+        || list_export
+        || program_export
+        || nat_program_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
@@ -634,11 +640,12 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=PROGRAM_OBJECT)
+    if !matches!(operation, 0..=NAT_PROGRAM_OBJECT)
         || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
         || (nat_export && !matches!(target, 0 | 1 | 6))
         || (list_export && !matches!(target, 0 | 1 | 6))
         || (program_export && !matches!(target, 0 | 1 | 6))
+        || (nat_program_export && !matches!(target, 0 | 1 | 6))
     {
         return Err(invalid("invalid operation or target"));
     }
@@ -693,6 +700,9 @@ unsafe fn run(
             "pure program exports take no imports, objects or bindings",
         ));
     }
+    if nat_program_export && (import_u32.len != 0 || object_count != 0 || bindings.is_some()) {
+        return Err(invalid("Nat programs take no imports, objects or bindings"));
+    }
     if variant_export
         && (arity > 1
             || (arity == 1 && !scalar_variant)
@@ -740,7 +750,12 @@ unsafe fn run(
     {
         return Err(invalid("C record calls require wasm32 or x86-64 C ABI"));
     }
-    if target_required && !matches!(operation, BYTES_IR | NAT_IR | LIST_IR | PROGRAM_IR) {
+    if target_required
+        && !matches!(
+            operation,
+            BYTES_IR | NAT_IR | LIST_IR | PROGRAM_IR | NAT_PROGRAM_IR
+        )
+    {
         // Another Rust dependency can enable a backend on sigmal without
         // requesting that backend on the C interface.
         match target {
@@ -779,7 +794,9 @@ unsafe fn run(
         if import_u32.len != 0 {
             binding.import_u32 = Some(unsafe { text(import_u32)? });
         }
-        if nat_export {
+        if nat_program_export {
+            binding.validate_nat_program().map_err(diag)?;
+        } else if nat_export {
             binding.validate_nat().map_err(diag)?;
         } else if list_export {
             binding.validate_list().map_err(diag)?;
@@ -1047,6 +1064,13 @@ unsafe fn run(
             .map(Artifact::from)
             .map_err(diag);
     }
+    if operation == NAT_PROGRAM_IR {
+        return binding
+            .nat_program_ir(&checked, target)
+            .map(String::into_bytes)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
     if operation == LIST_IR {
         return binding
             .list_ir(&checked, target)
@@ -1100,6 +1124,13 @@ unsafe fn run(
     if operation == NAT_OBJECT {
         return binding
             .nat_object(&checked, target)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    if operation == NAT_PROGRAM_OBJECT {
+        return binding
+            .nat_program_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }

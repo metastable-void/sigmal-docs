@@ -8,9 +8,22 @@ pub(crate) fn program_ir(
     arity: usize,
     target: Target,
 ) -> Result<String> {
+    program_ir_prepared(Program::build_with_words(unit, arity)?, name, arity, target)
+}
+
+pub(crate) fn nat_program_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+    program_ir_prepared(Program::build_nat(unit)?, name, 0, target)
+}
+
+fn program_ir_prepared(
+    mut program: Program,
+    name: &str,
+    arity: usize,
+    target: Target,
+) -> Result<String> {
     // DECISION(2026-12-27): Keep heap cells and continuation frames in caller scratch. Why: recursive checked programs can exhaust a declared buffer without consuming an unbounded target stack. Rejected: recursive LLVM calls (stack exhaustion has no entry status).
-    let mut program = Program::build_with_words(unit, arity)?;
     let size = count_type(target);
+    let nat_boundary = program.list_cons.is_none();
     let mut params = String::new();
     for i in 0..arity {
         write!(params, ", i32 %arg{i}").unwrap();
@@ -18,17 +31,15 @@ pub(crate) fn program_ir(
     let mut ir = format!(
         "define i32 @{name}(ptr %input, {size} %input_len{params}, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_words) #0 {{\nentry:\n"
     );
+    if nat_boundary {
+        writeln!(ir, "  %input_nonempty = icmp ne {size} %input_len, 0\n  br i1 %input_nonempty, label %input_check, label %input_valid\ninput_check:\n  %input_last_index = sub {size} %input_len, 1\n  %input_last_ptr = getelementptr i8, ptr %input, {size} %input_last_index\n  %input_last = load i8, ptr %input_last_ptr, align 1\n  %input_bad = icmp eq i8 %input_last, 0\n  br i1 %input_bad, label %noncanonical, label %input_valid\ninput_valid:").unwrap();
+    }
     if size == "i32" {
         ir.push_str("  %input_size = zext i32 %input_len to i64\n  %output_size = zext i32 %output_cap to i64\n  %scratch_size = zext i32 %scratch_words to i64\n");
     } else {
         ir.push_str("  %input_size = add i64 %input_len, 0\n  %output_size = add i64 %output_cap, 0\n  %scratch_size = add i64 %scratch_words, 0\n");
     }
-    if size == "i32"
-        && program
-            .terms
-            .values()
-            .any(|expr| expr.literal_bytes().is_some_and(|bytes| !bytes.is_empty()))
-    {
+    if size == "i32" {
         ir.push_str("  %wasm_scratch_start = ptrtoint ptr %scratch to i64\n  %wasm_scratch_span = shl i64 %scratch_size, 3\n  %wasm_scratch_end = add i64 %wasm_scratch_start, %wasm_scratch_span\n  %wasm_scratch_fits = icmp ule i64 %wasm_scratch_end, 4294967296\n  br i1 %wasm_scratch_fits, label %wasm_scratch_ready, label %exhausted\nwasm_scratch_ready:\n");
     }
     // A bare Wasm caller can place a writable range over a literal data segment.
@@ -69,8 +80,11 @@ pub(crate) fn program_ir(
     if memo {
         ir.push_str("  store i64 0, ptr %memo_head_slot, align 1\n");
     }
-    ir.push_str(
-        r"  store i64 %scratch_size, ptr %sp_slot, align 1
+    if nat_boundary {
+        ir.push_str("  store i64 %scratch_size, ptr %sp_slot, align 1\n  %nat_input = call i64 @sigmal.program.nat.bytes(ptr %scratch, ptr %input, i64 %input_size)\n  %nat_input_nonzero = icmp ne i64 %nat_input, 0\n  %nat_input_empty = icmp eq i64 %input_size, 0\n  %nat_input_ok = or i1 %nat_input_nonzero, %nat_input_empty\n  br i1 %nat_input_ok, label %decode_done, label %exhausted\ndecode_done:\n");
+    } else {
+        ir.push_str(
+            r"  store i64 %scratch_size, ptr %sp_slot, align 1
   br label %decode
 decode:
   %di = phi i64 [ %input_size, %decode_start ], [ %di_next, %decode_more ]
@@ -87,13 +101,15 @@ decode_more:
   br i1 %decoded, label %decode, label %exhausted
 decode_done:
 "
-        .replace("PROGRAM_CONS_TAG", &program.list_cons.to_string())
-        .as_str(),
-    );
+            .replace("PROGRAM_CONS_TAG", &program.list_cons.unwrap().to_string())
+            .as_str(),
+        );
+    }
     writeln!(
         ir,
-        "  %input_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {}, i64 %dt, i64 0)",
-        program.input
+        "  %input_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {}, i64 {}, i64 0)",
+        program.input,
+        if nat_boundary { "%nat_input" } else { "%dt" },
     )
     .unwrap();
     let mut env = String::from("%input_env");
@@ -132,19 +148,26 @@ decode_done:
     }
     emit_resume(&mut ir, &program);
     emit_cases(&mut ir, &program);
-    emit_output(&mut ir, size, program.result_tags);
+    if nat_boundary {
+        emit_nat_output(&mut ir, size);
+        ir.push_str("noncanonical:\n  ret i32 1\n");
+    } else {
+        emit_output(&mut ir, size, program.result_tags);
+    }
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     emit_helpers(&mut ir, &program.memo);
-    if program.terms.values().any(|expr| {
-        matches!(
-            expr,
-            Expr::ClosedNat(_)
-                | Expr::NatSucc(_)
-                | Expr::ClosedBytes { .. }
-                | Expr::WordNat { .. }
-                | Expr::Case { nat: Some(_), .. }
-        )
-    }) {
+    if nat_boundary
+        || program.terms.values().any(|expr| {
+            matches!(
+                expr,
+                Expr::ClosedNat(_)
+                    | Expr::NatSucc(_)
+                    | Expr::ClosedBytes { .. }
+                    | Expr::WordNat { .. }
+                    | Expr::Case { nat: Some(_), .. }
+            )
+        })
+    {
         emit_nat_helper(&mut ir);
     }
     if program
@@ -775,6 +798,82 @@ fn emit_case_arm(
         env = format!("%{name}_env");
     }
     writeln!(ir, "  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch", arm.body).unwrap();
+}
+
+fn emit_nat_output(ir: &mut String, size: &str) {
+    ir.push_str(
+        r"output_count_start:
+  %nat_result = load i64, ptr %value_slot, align 1
+  %nat_base = sub i64 %nat_result, 1
+  %nat_zero = icmp eq i64 %nat_result, 0
+  br i1 %nat_zero, label %nat_empty, label %nat_positive
+nat_empty:
+  br label %nat_output_check
+nat_positive:
+  %nat_count_ptr = getelementptr i64, ptr %scratch, i64 %nat_base
+  %nat_count = load i64, ptr %nat_count_ptr, align 1
+  %nat_top_index = add i64 %nat_base, %nat_count
+  %nat_top_ptr = getelementptr i64, ptr %scratch, i64 %nat_top_index
+  %nat_top = load i64, ptr %nat_top_ptr, align 1
+  br label %nat_trim
+nat_trim:
+  %nat_shift = phi i64 [ 56, %nat_positive ], [ %nat_next_shift, %nat_trim_more ]
+  %nat_high = lshr i64 %nat_top, %nat_shift
+  %nat_has_high = icmp ne i64 %nat_high, 0
+  br i1 %nat_has_high, label %nat_length_ready, label %nat_trim_more
+nat_trim_more:
+  %nat_next_shift = sub i64 %nat_shift, 8
+  br label %nat_trim
+nat_length_ready:
+  %nat_top_bytes = lshr i64 %nat_shift, 3
+  %nat_top_length = add i64 %nat_top_bytes, 1
+  %nat_lower_limbs = sub i64 %nat_count, 1
+  %nat_lower_bytes = shl i64 %nat_lower_limbs, 3
+  %nat_length = add i64 %nat_lower_bytes, %nat_top_length
+  br label %nat_output_check
+nat_output_check:
+  %nat_output_length = phi i64 [ 0, %nat_empty ], [ %nat_length, %nat_length_ready ]
+  %nat_short = icmp ugt i64 %nat_output_length, %output_size
+  br i1 %nat_short, label %nat_output_short, label %nat_write_start
+nat_output_short:
+",
+    );
+    if size == "i32" {
+        ir.push_str("  %nat_short_length = trunc i64 %nat_output_length to i32\n  store i32 %nat_short_length, ptr %output_len, align 1\n");
+    } else {
+        ir.push_str("  store i64 %nat_output_length, ptr %output_len, align 1\n");
+    }
+    ir.push_str(
+        r"  ret i32 3
+nat_write_start:
+  br label %nat_write
+nat_write:
+  %nat_write_i = phi i64 [ 0, %nat_write_start ], [ %nat_write_next, %nat_write_byte ]
+  %nat_write_done = icmp eq i64 %nat_write_i, %nat_output_length
+  br i1 %nat_write_done, label %nat_output_success, label %nat_write_byte
+nat_write_byte:
+  %nat_limb = lshr i64 %nat_write_i, 3
+  %nat_limb_first = add i64 %nat_base, 1
+  %nat_limb_index = add i64 %nat_limb_first, %nat_limb
+  %nat_limb_ptr = getelementptr i64, ptr %scratch, i64 %nat_limb_index
+  %nat_limb_value = load i64, ptr %nat_limb_ptr, align 1
+  %nat_byte_offset = and i64 %nat_write_i, 7
+  %nat_byte_shift = shl i64 %nat_byte_offset, 3
+  %nat_byte_wide = lshr i64 %nat_limb_value, %nat_byte_shift
+  %nat_byte = trunc i64 %nat_byte_wide to i8
+  %nat_output_ptr = getelementptr i8, ptr %output, i64 %nat_write_i
+  store i8 %nat_byte, ptr %nat_output_ptr, align 1
+  %nat_write_next = add i64 %nat_write_i, 1
+  br label %nat_write
+nat_output_success:
+",
+    );
+    if size == "i32" {
+        ir.push_str("  %nat_written_length = trunc i64 %nat_output_length to i32\n  store i32 %nat_written_length, ptr %output_len, align 1\n");
+    } else {
+        ir.push_str("  store i64 %nat_output_length, ptr %output_len, align 1\n");
+    }
+    ir.push_str("  ret i32 0\n");
 }
 
 fn emit_output(ir: &mut String, size: &str, result_tags: Option<(usize, usize)>) {

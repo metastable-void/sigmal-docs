@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+
+extern int parity(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                  uint64_t *, size_t);
+extern int nextNat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                   uint64_t *, size_t);
+extern int previousNat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                       uint64_t *, size_t);
+
+#define CHECK(condition)                                                        \
+    do {                                                                        \
+        if (!(condition))                                                        \
+            return __LINE__;                                                    \
+    } while (0)
+
+int check_nat_program(void) {
+    uint64_t scratch[2049];
+    scratch[2048] = UINT64_C(0x71a6d839e4c20b5f);
+    uint8_t output[20] = {0};
+    size_t length = 99;
+    uint8_t even[] = {4};
+    uint8_t odd[] = {5};
+    uint8_t full[16];
+    for (size_t i = 0; i < sizeof full; ++i)
+        full[i] = 0xff;
+
+    CHECK(parity(0, 0, 0, 0, &length, scratch, 2048) == 0);
+    CHECK(length == 0);
+    CHECK(parity(even, 1, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 0);
+    CHECK(parity(odd, 1, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 1);
+
+    CHECK(nextNat(0, 0, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 1);
+    CHECK(nextNat(full, 16, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 17 && output[16] == 1);
+    for (size_t i = 0; i < 16; ++i)
+        CHECK(output[i] == 0);
+    uint8_t power[9] = {0};
+    power[8] = 1;
+    CHECK(previousNat(power, 9, output, sizeof output, &length, scratch,
+                      2048) == 0);
+    CHECK(length == 8);
+    for (size_t i = 0; i < 8; ++i)
+        CHECK(output[i] == 0xff);
+    uint8_t one[] = {1};
+    CHECK(previousNat(one, 1, output, sizeof output, &length, scratch,
+                      2048) == 0);
+    CHECK(length == 0);
+
+    output[0] = 0xaa;
+    length = 99;
+    CHECK(nextNat(full, 16, output, 16, &length, scratch, 2048) == 3);
+    CHECK(length == 17 && output[0] == 0xaa);
+    length = 99;
+    CHECK(nextNat(full, 16, output, sizeof output, &length, scratch, 4) == 2);
+    CHECK(length == 99 && output[0] == 0xaa);
+    uint8_t bad[] = {1, 0};
+    CHECK(nextNat(bad, 2, output, sizeof output, &length, scratch, 0) == 1);
+    CHECK(length == 99 && output[0] == 0xaa);
+
+    uint8_t shared[] = {7, 0xaa};
+    CHECK(nextNat(shared, 1, shared, 2, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && shared[0] == 8 && shared[1] == 0xaa);
+    for (size_t words = 0; words <= 32; ++words) {
+        output[0] = 0xaa;
+        length = 99;
+        int status = nextNat(odd, 1, output, sizeof output, &length, scratch,
+                             words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0)
+            CHECK(length == 1 && output[0] == 6);
+        else
+            CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[2048] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+#ifdef __wasm__
+    length = 99;
+    CHECK(parity(odd, 1, output, sizeof output, &length, scratch, 0x20000000U) ==
+          2);
+    CHECK(length == 99);
+#endif
+    return 0;
+}
+
+#ifndef __wasm__
+int main(void) { return check_nat_program(); }
+#endif

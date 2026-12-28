@@ -2,6 +2,29 @@
 use sigmal::{Compiler, ErrorKind, Export, Lookup, Target};
 use std::fmt::Write;
 
+#[test]
+fn nat_program_accepts_recursive_parity_outside_the_arithmetic_planner() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-nat-parity.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        Export::new("parity", 1)
+            .nat_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("parity", 1)
+            .nat_program_ir(&unit, target)
+            .unwrap();
+        assert!(ir.contains("@sigmal.program.nat.bytes"));
+        assert!(ir.contains("nat_output_check:"));
+    }
+}
+
 #[cfg(feature = "llvm-x86")]
 #[test]
 fn built_in_linux_startup_rejects_program_word_arguments() {
