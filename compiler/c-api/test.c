@@ -1834,6 +1834,21 @@ static void test_int_program_export(void) {
         sigmal_artifact_release(artifact);
         artifact = NULL;
     }
+    req.source = (sigmal_bytes){int_second_source, sizeof int_second_source};
+    req.export_name = B("secondInt");
+    req.arity = 2;
+    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; ++i) {
+        req.target = targets[i];
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *ir = sigmal_artifact_view(artifact, &length);
+        assert(length > 100 && !memcmp(ir, "define i32 @secondInt", 21));
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.source = (sigmal_bytes){int_negate_source, sizeof int_negate_source};
+    req.export_name = B("negate");
+    req.arity = 1;
     req.target = SIGMAL_WASM32;
     req.arity = 0;
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
@@ -1862,6 +1877,19 @@ static void test_int_program_export(void) {
                                       req.target == SIGMAL_X86_64 ? 4 : 2));
         sigmal_artifact_release(artifact);
         artifact = NULL;
+        req.source = (sigmal_bytes){int_second_source, sizeof int_second_source};
+        req.export_name = B("secondInt");
+        req.arity = 2;
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4 && !memcmp(object,
+                                      req.target == SIGMAL_X86_64 ? "\177ELF" : "\x64\x86",
+                                      req.target == SIGMAL_X86_64 ? 4 : 2));
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        req.source = (sigmal_bytes){int_negate_source, sizeof int_negate_source};
+        req.export_name = B("negate");
+        req.arity = 1;
     }
 #else
     req.target = SIGMAL_X86_64;

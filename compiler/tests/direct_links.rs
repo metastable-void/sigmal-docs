@@ -48,6 +48,11 @@ fn buffered_source_links_match_saved_object_links() {
             &include_bytes!("../../book/src/examples/program-int-negate.sigmal")[..],
         ),
         (
+            "secondInt",
+            "Int,Int->Int@program",
+            &include_bytes!("../../book/src/examples/program-int-second.sigmal")[..],
+        ),
+        (
             "keyed",
             "list/2",
             &include_bytes!("../../book/src/examples/list-byte-keyed.sigmal")[..],
@@ -110,6 +115,11 @@ fn buffered_exports_link_directly_to_windows_dlls() {
             "negate",
             "Int->Int@program",
             &include_bytes!("../../book/src/examples/program-int-negate.sigmal")[..],
+        ),
+        (
+            "secondInt",
+            "Int,Int->Int@program",
+            &include_bytes!("../../book/src/examples/program-int-second.sigmal")[..],
         ),
         (
             "reverseBytes",

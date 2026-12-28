@@ -326,7 +326,7 @@ struct Program {
     memo: BTreeMap<Id, BTreeSet<Id>>,
     root: Id,
     input: Id,
-    second_nat_input: Option<Id>,
+    second_input: Option<Id>,
     word_inputs: Vec<Id>,
     list_cons: Option<usize>,
     output: Output,
@@ -426,7 +426,7 @@ impl Program {
             memo: BTreeMap::new(),
             root,
             input,
-            second_nat_input: None,
+            second_input: None,
             word_inputs,
             list_cons: Some(cons),
             output: output_kind,
@@ -451,7 +451,7 @@ impl Program {
         let input = k.put(Node::Var)?;
         let mut output = k.replace(result, var, input, 0)?;
         let mut root = k.apply(unit.result.value, input, 0)?;
-        let second_nat_input = if arity == 2 {
+        let second_input = if arity == 2 {
             let Node::Pi {
                 domain,
                 var,
@@ -482,7 +482,7 @@ impl Program {
             memo: BTreeMap::new(),
             root,
             input,
-            second_nat_input,
+            second_input,
             word_inputs: Vec::new(),
             list_cons: None,
             output: Output::Nat,
@@ -491,24 +491,53 @@ impl Program {
         })
     }
 
-    fn prepare_int(unit: &Checked) -> Result<Self> {
+    fn prepare_int(unit: &Checked, arity: usize) -> Result<Self> {
         let mut k = unit.kernel.clone();
         let int = k
             .int
             .ok_or_else(|| Diagnostic::unsupported("an Int program needs standard Int"))?;
         let Node::Pi {
             domain,
-            var: _,
+            var,
             result,
         } = *k.get(unit.result.ty)
         else {
             return Err(Diagnostic::unsupported("an Int program needs Int -> Int"));
         };
-        if !k.equal(domain, int, 0)? || !k.equal(result, int, 0)? {
+        if !k.equal(domain, int, 0)? {
             return Err(Diagnostic::unsupported("an Int program needs Int -> Int"));
         }
         let input = k.put(Node::Var)?;
-        let root = k.apply(unit.result.value, input, 0)?;
+        let mut output = k.replace(result, var, input, 0)?;
+        let mut root = k.apply(unit.result.value, input, 0)?;
+        let second_input = if arity == 2 {
+            let Node::Pi {
+                domain,
+                var,
+                result,
+            } = *k.get(output)
+            else {
+                return Err(Diagnostic::unsupported(
+                    "an Int program needs Int -> Int -> Int",
+                ));
+            };
+            if !k.equal(domain, int, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "an Int program needs Int -> Int -> Int",
+                ));
+            }
+            let second = k.put(Node::Var)?;
+            output = k.replace(result, var, second, 0)?;
+            root = k.apply(root, second, 0)?;
+            Some(second)
+        } else {
+            None
+        };
+        if !k.equal(output, int, 0)? {
+            return Err(Diagnostic::unsupported(
+                "an Int program needs an Int result",
+            ));
+        }
         let (head, _) = k.spine(int)?;
         let family = k.family(head)?;
         let tags = (
@@ -520,7 +549,7 @@ impl Program {
             memo: BTreeMap::new(),
             root,
             input,
-            second_nat_input: None,
+            second_input,
             word_inputs: Vec::new(),
             list_cons: None,
             output: Output::Int(tags.0, tags.1),
@@ -635,7 +664,7 @@ impl Program {
             memo: BTreeMap::new(),
             root,
             input,
-            second_nat_input: None,
+            second_input: None,
             word_inputs: Vec::new(),
             list_cons: Some(cons),
             output: Output::Result(tags.0, tags.1),
@@ -667,8 +696,8 @@ impl Program {
         Self::build_prepared(Self::prepare_nat(unit, arity)?)
     }
 
-    fn build_int(unit: &Checked) -> Result<Self> {
-        Self::build_prepared(Self::prepare_int(unit)?)
+    fn build_int(unit: &Checked, arity: usize) -> Result<Self> {
+        Self::build_prepared(Self::prepare_int(unit, arity)?)
     }
 
     fn build_prepared(mut program: Self) -> Result<Self> {

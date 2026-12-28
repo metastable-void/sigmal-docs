@@ -4759,18 +4759,26 @@ The evaluator stores positive naturals as packed limbs, so a shallow match can i
 
 ### Running a checked integer program
 
-The pure-program exporter also accepts a checked `Int -> Int` function, such as [negation](../examples/program-int-negate.sigmal). Select it with `Int->Int@program`:
+The pure-program exporter accepts checked `Int -> Int` and `Int -> Int -> Int` functions. Select [negation](../examples/program-int-negate.sigmal) with `Int->Int@program`:
 
 ```sh
 target/release/sigmalc x86_64-object negate 'Int->Int@program' \
     < book/src/examples/program-int-negate.sigmal > negate.o
 ```
 
-Rust callers use `Export::new("negate", 1).int_program_ir(&checked, target)` or `int_program_object`. C embedders request `SIGMAL_INT_PROGRAM_IR` or `SIGMAL_INT_PROGRAM_OBJECT` with arity 1, a C ABI target, and no imports, bindings, or supplemental objects. The generated entry has the same pointer, length, output, and word-counted scratch parameters as the one-input `Nat` program entry.
+For two inputs, the [subtraction fixture](../examples/program-int-sub.sigmal) calls the checked standard arithmetic library:
 
-Input and output start with a tag byte: `0` for `Int.Nonnegative`, `1` for `Int.NegativeStep`. The remaining bytes encode the constructor's `Nat` payload in shortest little-endian form, with an empty payload for zero. Thus `[0]` is zero, `[1]` is −1, and `[1, 1]` is −2. An empty input, another tag, or a payload with a zero most significant byte is invalid. Input and output may overlap; scratch and `output_len` must be disjoint from input, output, and each other.
+```sh
+target/release/sigmalc x86_64-object subtract 'Int,Int->Int@program' \
+    --unit integers=book/src/examples/signed-arithmetic.sigmal \
+    < book/src/examples/program-int-sub.sigmal > subtract.o
+```
 
-Status `0` writes the result and length. Status `1` rejects malformed input, and status `2` reports scratch exhaustion or an invalid writable range; neither changes output or length. Status `3` leaves output bytes unchanged and writes the required length. Scratch use depends on the checked program, as for the natural-number program above.
+Rust callers use `Export::new("negate", 1).int_program_ir(&checked, target)` or `int_program_object`; use arity 2 for subtraction. C embedders request `SIGMAL_INT_PROGRAM_IR` or `SIGMAL_INT_PROGRAM_OBJECT` with arity 1 or 2, a C ABI target, and no imports, bindings, or supplemental objects. The entry has the same input pointer and length pairs, output, and word-counted scratch parameters as the `Nat` program entry at that arity.
+
+Each input and the output start with a tag byte: `0` for `Int.Nonnegative`, `1` for `Int.NegativeStep`. The remaining bytes encode the constructor's `Nat` payload in shortest little-endian form, with an empty payload for zero. Thus `[0]` is zero, `[1]` is −1, and `[1, 1]` is −2. An empty input, another tag, or a payload with a zero most significant byte is invalid. The inputs may overlap each other and the output; scratch and `output_len` must be disjoint from both inputs, output, and each other.
+
+Status `0` writes the result and length. Status `1` rejects a malformed input before scratch use, and status `2` reports scratch exhaustion or an invalid writable range; neither changes output or length. Status `3` leaves output bytes unchanged and writes the required length. The C caller checks subtraction order, zero, malformed second inputs, scratch exhaustion, short output, and output overlapping the second input on both x86-64 and Wasm. Scratch use depends on the checked program. In particular, the signed arithmetic library's `difference` walks the smaller magnitude one successor at a time, so subtracting large same-sign operands can exhaust scratch.
 
 ## Extracting the low bits of an integer
 

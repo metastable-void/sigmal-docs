@@ -842,12 +842,12 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// A checked pure Int program takes one caller-owned tagged byte input.
+    /// A checked pure Int program takes one or two caller-owned tagged byte inputs.
     pub fn validate_int_program(self) -> Result<()> {
         self.validate()?;
-        if self.arity != 1 || self.import_u32.is_some() {
+        if !matches!(self.arity, 1 | 2) || self.import_u32.is_some() {
             return Err(Diagnostic::unsupported(
-                "an Int program needs one argument and no import",
+                "an Int program needs one or two arguments and no import",
             ));
         }
         Ok(())
@@ -883,10 +883,10 @@ impl<'a> Export<'a> {
         emit::nat_program_ir(unit, self.name, self.arity, target)
     }
 
-    /// Lower a checked Int -> Int function through the pure program VM.
+    /// Lower a checked Int -> Int or Int -> Int -> Int function through the pure program VM.
     pub fn int_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_int_program()?;
-        emit::int_program_ir(unit, self.name, target)
+        emit::int_program_ir(unit, self.name, self.arity, target)
     }
 
     /// Emit a pure program that keeps checked state in caller-owned scratch between calls.

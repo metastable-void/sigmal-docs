@@ -247,7 +247,7 @@ fn record_field(spec: &str) -> Result<FieldExport<'_>, Box<dyn Error>> {
     }
     if matches!(
         sig,
-        "Nat->Nat@program" | "Nat,Nat->Nat@program" | "Int->Int@program"
+        "Nat->Nat@program" | "Nat,Nat->Nat@program" | "Int->Int@program" | "Int,Int->Int@program"
     ) {
         return Err("buffered program exports do not support record fields".into());
     }
@@ -454,12 +454,12 @@ impl<'a> Build<'a> {
                 output_bytes,
             });
         }
-        if name != "--export" && spec == "Int->Int@program" {
+        if name != "--export" && matches!(spec, "Int->Int@program" | "Int,Int->Int@program") {
             let (target, output_bytes) = buffered_target(format, options)?;
             if has_objects {
                 return Err("an Int program takes no objects".into());
             }
-            let export = Export::new(name, 1);
+            let export = Export::new(name, if spec == "Int->Int@program" { 1 } else { 2 });
             export.validate_int_program()?;
             if matches!(format, Format::Object(_) | Format::Link(_)) {
                 target.require_backend()?;

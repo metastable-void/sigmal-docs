@@ -158,19 +158,22 @@ enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
    length remain unchanged. Either input and output may overlap; scratch and
    output_len must be disjoint from both inputs, output, and each other. */
 enum { SIGMAL_NAT_PROGRAM_IR = 18, SIGMAL_NAT_PROGRAM_OBJECT = 19 };
-/* Checked pure Int -> Int program through the scratch-backed VM. Set arity
-   to 1 and use no imports, objects or bindings. The entry has the same
-   arguments as SIGMAL_NAT_PROGRAM with one input. Each integer is a sign
+/* Checked pure Int -> Int or Int -> Int -> Int program through the
+   scratch-backed VM. Set arity to 1 or 2 and use no imports, objects or
+   bindings. The entry has the same arguments as SIGMAL_NAT_PROGRAM at the
+   selected arity. Each integer is a sign
    byte (0 for Nonnegative, 1 for NegativeStep) followed by the shortest
    little-endian bytes of that constructor's Nat payload. Zero is {0},
    positive one {0,1}, negative one {1}, and negative two {1,1}.
-   Empty input, other tags, and noncanonical payloads return status 1 before
+   Either input may overlap the other and the output. Empty input, other tags,
+   and noncanonical payloads return status 1 before
    scratch use. Status 2 covers scratch exhaustion, a Wasm scratch range
    above 4 GiB, or writable storage overlapping linked literal data.
    Status 3 is a short output buffer. On 1 or 2, output and *output_len
    remain unchanged; on 3, only the required output length is written.
-   Input and output may overlap;
-   scratch and output_len must be disjoint from them and each other. */
+   Recursive source functions can exhaust scratch for a large numeric value.
+   Scratch and output_len must be disjoint from both inputs, output, and each
+   other. */
 enum { SIGMAL_INT_PROGRAM_IR = 22, SIGMAL_INT_PROGRAM_OBJECT = 23 };
 /* Checked retained pure program. The source result is a structural record
    with exactly start : S and step : S -> List U8 ->

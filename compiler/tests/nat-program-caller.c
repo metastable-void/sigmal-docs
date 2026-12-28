@@ -32,6 +32,8 @@ extern int weightedPair(const uint8_t *, size_t, const uint8_t *, size_t,
                         uint8_t *, size_t, size_t *, uint64_t *, size_t);
 extern int negate(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                   uint64_t *, size_t);
+extern int subtract(const uint8_t *, size_t, const uint8_t *, size_t,
+                    uint8_t *, size_t, size_t *, uint64_t *, size_t);
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -97,6 +99,67 @@ int check_nat_program(void) {
         CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
     }
     CHECK(int_succeeded);
+
+    uint8_t five_int[] = {0, 5}, three_int[] = {0, 3};
+    CHECK(subtract(five_int, 2, three_int, 2, output, sizeof output,
+                   &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 0 && output[1] == 2);
+    CHECK(subtract(three_int, 2, five_int, 2, output, sizeof output,
+                   &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 1 && output[1] == 1);
+    CHECK(subtract(negative_one, 1, negative_one, 1, output, sizeof output,
+                   &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 0);
+    CHECK(subtract(five_int, 2, negative_one, 1, output, sizeof output,
+                   &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 0 && output[1] == 6);
+    CHECK(subtract(negative_one, 1, five_int, 2, output, sizeof output,
+                   &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 1 && output[1] == 5);
+    uint8_t wide_negative[17] = {1};
+    for (size_t i = 1; i < sizeof wide_negative; ++i)
+        wide_negative[i] = 0xff;
+    CHECK(subtract(zero_int, 1, wide_negative, sizeof wide_negative,
+                   output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 18 && output[0] == 0 && output[17] == 1);
+    for (size_t i = 1; i < 17; ++i) CHECK(output[i] == 0);
+    output[0] = 0xaa;
+    length = 99;
+    CHECK(subtract(five_int, 2, 0, 0, output, sizeof output,
+                   &length, scratch, 0) == 1);
+    CHECK(subtract(five_int, 2, bad_tag, 1, output, sizeof output,
+                   &length, scratch, 0) == 1);
+    CHECK(subtract(five_int, 2, bad_payload, 3, output, sizeof output,
+                   &length, scratch, 0) == 1);
+    CHECK(subtract(five_int, 2, bad_zero, 2, output, sizeof output,
+                   &length, scratch, 0) == 1);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(subtract(five_int, 2, three_int, 2, output, sizeof output,
+                   &length, scratch, 0) == 2);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(subtract(five_int, 2, three_int, 2, output, 1,
+                   &length, scratch, 2048) == 3);
+    CHECK(length == 2 && output[0] == 0xaa);
+    uint8_t second_alias[] = {0, 3, 0xaa};
+    CHECK(subtract(five_int, 2, second_alias, 2, second_alias,
+                   sizeof second_alias, &length, scratch, 2048) == 0);
+    CHECK(length == 2 && second_alias[0] == 0 && second_alias[1] == 2);
+    int subtract_succeeded = 0;
+    for (size_t words = 0; words <= 256; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = subtract(zero_int, 1, wide_negative,
+                              sizeof wide_negative, output, sizeof output,
+                              &length, scratch, words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0) {
+            subtract_succeeded = 1;
+            CHECK(length == 18 && output[0] == 0 && output[17] == 1);
+        } else CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    CHECK(subtract_succeeded);
 
     CHECK(weightedPair(0, 0, 0, 0, output, sizeof output, &length,
                        scratch, 2048) == 0);

@@ -168,6 +168,58 @@ fn int_program_uses_the_checked_integer_family() {
             .kind,
         ErrorKind::Unsupported
     );
+
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "integers",
+            include_bytes!("../../book/src/examples/signed-arithmetic.sigmal"),
+        )
+        .unwrap();
+    let binary = compiler
+        .check(include_bytes!(
+            "../../book/src/examples/program-int-sub.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("subtract", 2)
+            .int_program_ir(&binary, target)
+            .unwrap();
+        let size = if target == Target::Wasm32 {
+            "i32"
+        } else {
+            "i64"
+        };
+        assert!(ir.contains(&format!(
+            "define i32 @subtract(ptr %input, {size} %input_len, ptr %second, {size} %second_len, ptr %output"
+        )));
+        assert!(ir.contains("%int_second_tag = load i8"));
+        assert!(ir.contains("%int_second = call i64 @sigmal.program.cons"));
+    }
+    assert_eq!(
+        Export::new("subtract", 3)
+            .int_program_ir(&binary, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("subtract", 1)
+            .int_program_ir(&binary, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let wrong_second = Compiler::new()
+        .check(br"&{ Int; Nat; } = .std.core.prelude; \ (x : Int) (n : Nat) -> Int = x")
+        .unwrap();
+    assert_eq!(
+        Export::new("wrong", 2)
+            .int_program_ir(&wrong_second, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
 }
 
 #[test]

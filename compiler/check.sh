@@ -69,6 +69,7 @@ write_fixture() {
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture program_reverse_source book/src/examples/program-reverse.sigmal
     write_fixture int_negate_source book/src/examples/program-int-negate.sigmal
+    write_fixture int_second_source book/src/examples/program-int-second.sigmal
     write_fixture retained_source book/src/examples/program-retained.sigmal
     write_fixture program_word_source book/src/examples/program-word-argument.sigmal
     write_fixture identity_source "$fixture"
@@ -709,6 +710,9 @@ wasm-validate "$work/tidy-program.wasm"
     < book/src/examples/program-nat-pair.sigmal > "$work/nat-pair-wasm.o"
 "$cli" wasm32-object negate 'Int->Int@program' \
     < book/src/examples/program-int-negate.sigmal > "$work/int-negate-wasm.o"
+"$cli" wasm32-object subtract 'Int,Int->Int@program' \
+    --unit integers=book/src/examples/signed-arithmetic.sigmal \
+    < book/src/examples/program-int-sub.sigmal > "$work/int-sub-wasm.o"
 "$cli" wasm32 --link-objects check_nat_program \
     --object "caller=$work/nat-program-caller-wasm.o" \
     --object "parity=$work/nat-parity-wasm.o" \
@@ -725,7 +729,8 @@ wasm-validate "$work/tidy-program.wasm"
     --object "partialAdd=$work/nat-partial-add-wasm.o" \
     --object "skewAdd=$work/nat-changing-argument-wasm.o" \
     --object "weightedPair=$work/nat-pair-wasm.o" \
-    --object "negate=$work/int-negate-wasm.o" > "$work/nat-program-caller.wasm"
+    --object "negate=$work/int-negate-wasm.o" \
+    --object "subtract=$work/int-sub-wasm.o" > "$work/nat-program-caller.wasm"
 test "$(wasm-interp "$work/nat-program-caller.wasm" -r check_nat_program)" = \
     'check_nat_program() => i32:0'
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
@@ -941,6 +946,9 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-nat-pair.sigmal > "$work/nat-pair.o"
         "$cli" x86_64-object negate 'Int->Int@program' \
             < book/src/examples/program-int-negate.sigmal > "$work/int-negate.o"
+        "$cli" x86_64-object subtract 'Int,Int->Int@program' \
+            --unit integers=book/src/examples/signed-arithmetic.sigmal \
+            < book/src/examples/program-int-sub.sigmal > "$work/int-sub.o"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/nat-program-caller.c \
             "$work/nat-parity.o" "$work/nat-next.o" "$work/nat-previous.o" \
@@ -949,7 +957,8 @@ case $(uname -s):$(uname -m) in
             "$work/nat-stride257.o" "$work/nat-carried257.o" \
             "$work/nat-carried-repeat.o" \
             "$work/nat-applied-add.o" "$work/nat-partial-add.o" \
-            "$work/nat-changing-argument.o" "$work/nat-pair.o" "$work/int-negate.o" \
+            "$work/nat-changing-argument.o" "$work/nat-pair.o" \
+            "$work/int-negate.o" "$work/int-sub.o" \
             -o "$work/nat-program-caller"
         "$work/nat-program-caller"
         "$cli" x86_64-object retained retained \
