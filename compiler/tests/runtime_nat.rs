@@ -197,6 +197,18 @@ fn buffered_nat_export_lowers_two_inputs() {
             0,
         ),
         (
+            include_bytes!("../../book/src/examples/runtime-nat-add-first.sigmal").as_slice(),
+            1,
+            1,
+            0,
+        ),
+        (
+            include_bytes!("../../book/src/examples/runtime-nat-first-stride2.sigmal").as_slice(),
+            2,
+            1,
+            0,
+        ),
+        (
             include_bytes!("../../book/src/examples/runtime-nat-weighted.sigmal").as_slice(),
             2,
             1,
@@ -229,11 +241,33 @@ fn buffered_nat_export_lowers_two_inputs() {
         r"Nat = .std.core.Nat; \ (a : Nat) (b : Nat) (c : Nat) -> Nat = a",
         r"Nat = .std.core.Nat;
           S = Nat.S;
-          add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k b); };
+          add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k (S b)); };
+          add",
+        r"Nat = .std.core.Nat;
+          S = Nat.S;
+          add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k k); };
           add",
     ] {
         let unit = Compiler::new().check(source.as_bytes()).unwrap();
         assert!(export.nat_ir(&unit, Target::X86_64).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn carried_fold_zero_arm_uses_the_recursive_subject() {
+    let source = include_str!("../../book/src/examples/runtime-nat-subject-zero.sigmal");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert!(
+        Export::new("runtimeNat", 2)
+            .nat_ir(&unit, Target::X86_64)
+            .is_ok()
+    );
+    for (a, b) in [(0, 0), (1, 0), (3, 7)] {
+        let call = format!("{source} {a} {b}");
+        assert_eq!(
+            Compiler::new().check(call.as_bytes()).unwrap().as_nat(),
+            Some(a)
+        );
     }
 }
 

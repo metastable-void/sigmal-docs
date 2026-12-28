@@ -95,6 +95,18 @@ fn shape(k: &mut Kernel, id: Id) -> Result<Option<Shape>> {
             offset: 0,
         }));
     }
+    // DECISION(2026-12-29): Lower an applied carried Nat fold through the byte plan. Why: its checked step preserves the argument and adds a fixed stride. Rejected: a second recurrence detector (duplicate proof).
+    if let Node::App(function, arg) = *k.get(id)
+        && let Some((subject, zero, scale)) = k.carried_successor_fold(function)
+    {
+        let seed = k.apply(zero, arg, 0)?;
+        return Ok(Some(Shape::Linear {
+            left: uniform_match(k, subject)?,
+            scale,
+            right: Some(uniform_match(k, seed)?),
+            offset: 0,
+        }));
+    }
     if let Some((a, b)) = k.product_parts(id) {
         return Ok(Some(Shape::Product(
             uniform_match(k, a)?,

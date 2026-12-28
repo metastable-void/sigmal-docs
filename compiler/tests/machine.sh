@@ -772,9 +772,12 @@ check_runtime_nat() (
             undefined=$("$tools/llvm-nm" -u "$work/$target-runtime-$kind.o")
             test -z "$undefined"
         done
-        for kind in add wide-add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
+        for kind in add add-first first-stride2 subject-zero wide-add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
             case $kind in
                 add) name=runtimeAdd ;;
+                add-first) name=runtimeAddFirst ;;
+                first-stride2) name=runtimeFirstStride2 ;;
+                subject-zero) name=runtimeSubjectZero ;;
                 wide-add) name=runtimeWideAdd ;;
                 weighted) name=runtimeWeighted ;;
                 left) name=runtimeLeft ;;
@@ -904,9 +907,12 @@ check_runtime_nat() (
         "$work/runtime-nat-square-affine-optimized.o" \
         -o "$work/runtime-nat-optimized"
     "$work/runtime-nat-optimized"
-    for kind in add wide-add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
+    for kind in add add-first first-stride2 subject-zero wide-add weighted left mul mul-plus1 mul-plus511 product-affine nested-product nested-pred products-sub abs-difference sub sub-swap sub-plus1 sub-swap-plus1 sub-affine sub-swap-affine two-constant two-uniform-match two-choice; do
         case $kind in
             add) name=runtimeAdd ;;
+            add-first) name=runtimeAddFirst ;;
+            first-stride2) name=runtimeFirstStride2 ;;
+            subject-zero) name=runtimeSubjectZero ;;
             wide-add) name=runtimeWideAdd ;;
             weighted) name=runtimeWeighted ;;
             left) name=runtimeLeft ;;

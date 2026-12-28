@@ -8,6 +8,12 @@ typedef uint32_t (*entry)(const uint8_t *, size_t, const uint8_t *, size_t,
                           uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeAdd(const uint8_t *, size_t, const uint8_t *, size_t,
                            uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeAddFirst(const uint8_t *, size_t, const uint8_t *, size_t,
+                                uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeFirstStride2(const uint8_t *, size_t, const uint8_t *, size_t,
+                                    uint8_t *, size_t, size_t *, uint8_t *, size_t);
+extern uint32_t runtimeSubjectZero(const uint8_t *, size_t, const uint8_t *, size_t,
+                                   uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeWideAdd(const uint8_t *, size_t, const uint8_t *, size_t,
                                uint8_t *, size_t, size_t *, uint8_t *, size_t);
 extern uint32_t runtimeWeighted(const uint8_t *, size_t, const uint8_t *, size_t,
@@ -78,6 +84,10 @@ int check_runtime_nat_two(void) {
             size_t alen = encode(a, a_bytes), blen = encode(b, b_bytes);
             CHECK(check(runtimeAdd, a_bytes, alen, b_bytes, blen,
                         expected, encode(a + b, expected)) == 0);
+            CHECK(check(runtimeAddFirst, a_bytes, alen, b_bytes, blen,
+                        expected, encode(a + b, expected)) == 0);
+            CHECK(check(runtimeFirstStride2, a_bytes, alen, b_bytes, blen,
+                        expected, encode(2 * a + b, expected)) == 0);
             CHECK(check(runtimeWeighted, a_bytes, alen, b_bytes, blen,
                         expected, encode(2 * a + b + 1, expected)) == 0);
             CHECK(check(runtimeMul, a_bytes, alen, b_bytes, blen,
@@ -142,6 +152,20 @@ int check_runtime_nat_two(void) {
                 expected, 301) == 0);
     CHECK(check(runtimeAdd, &one, 1, wide, sizeof wide,
                 expected, 301) == 0);
+    CHECK(check(runtimeAddFirst, wide, sizeof wide, &one, 1,
+                expected, 301) == 0);
+    CHECK(check(runtimeAddFirst, &one, 1, wide, sizeof wide,
+                expected, 301) == 0);
+    expected[0] = 1;
+    CHECK(check(runtimeFirstStride2, &one, 1, wide, sizeof wide,
+                expected, 301) == 0);
+    for (size_t i = 0; i < sizeof wide; ++i) expected[i] = 255;
+    CHECK(check(runtimeFirstStride2, wide, sizeof wide, &one, 1,
+                expected, 301) == 0);
+    CHECK(check(runtimeSubjectZero, wide, sizeof wide, &one, 1,
+                wide, sizeof wide) == 0);
+    CHECK(check(runtimeSubjectZero, &one, 1, wide, sizeof wide,
+                &one, 1) == 0);
     for (size_t i = 0; i < sizeof wide; ++i) expected[i] = 255;
     CHECK(check(runtimeWeighted, wide, sizeof wide, NULL, 0,
                 expected, 301) == 0);
