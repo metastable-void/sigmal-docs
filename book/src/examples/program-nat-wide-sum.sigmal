@@ -1,0 +1,8 @@
+Nat = .std.core.Nat;
+
+addConstant = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0xffffffffffffffffffffffffffffffff;
+    S k => Nat.S (addConstant k);
+};
+
+\ (n : Nat) -> Nat = addConstant n

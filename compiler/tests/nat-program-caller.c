@@ -10,6 +10,12 @@ extern int previousNat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
 extern int add2048(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                    uint64_t *, size_t);
+extern int powerTwo(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                    uint64_t *, size_t);
+extern int wideSum(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                   uint64_t *, size_t);
+extern int twiceStride(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                       uint64_t *, size_t);
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -38,6 +44,44 @@ int check_nat_program(void) {
           output[16] == 1);
     for (size_t i = 2; i < 16; ++i)
         CHECK(output[i] == 0);
+    CHECK(powerTwo(0, 0, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 1);
+    uint8_t sixty_four[] = {64};
+    CHECK(powerTwo(sixty_four, 1, output, sizeof output, &length, scratch,
+                   2048) == 0);
+    CHECK(length == 9 && output[8] == 1);
+    for (size_t i = 0; i < 8; ++i)
+        CHECK(output[i] == 0);
+    uint8_t hundred[] = {100};
+    CHECK(powerTwo(hundred, 1, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 13 && output[12] == 16);
+    for (size_t i = 0; i < 12; ++i)
+        CHECK(output[i] == 0);
+    CHECK(wideSum(0, 0, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 16);
+    for (size_t i = 0; i < 16; ++i)
+        CHECK(output[i] == 0xff);
+    uint8_t one_nat[] = {1};
+    CHECK(wideSum(one_nat, 1, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 17 && output[16] == 1);
+    for (size_t i = 0; i < 16; ++i)
+        CHECK(output[i] == 0);
+    uint8_t full32[32];
+    for (size_t i = 0; i < sizeof full32; ++i)
+        full32[i] = 0xff;
+    CHECK(wideSum(full32, sizeof full32, output, sizeof output, &length,
+                  scratch, 2048) == 0);
+    CHECK(length == 33 && output[0] == 0xfe && output[32] == 1);
+    for (size_t i = 1; i < 16; ++i)
+        CHECK(output[i] == 0xff);
+    for (size_t i = 16; i < 32; ++i)
+        CHECK(output[i] == 0);
+    uint8_t five[] = {5};
+    CHECK(twiceStride(five, 1, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 1 && output[0] == 10);
     CHECK(parity(even, 1, output, sizeof output, &length, scratch, 2048) == 0);
     CHECK(length == 0);
     CHECK(parity(odd, 1, output, sizeof output, &length, scratch, 2048) == 0);
@@ -101,9 +145,32 @@ int check_nat_program(void) {
             CHECK(length == 99 && output[0] == 0xaa);
         CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
     }
-    uint8_t full32[32];
-    for (size_t i = 0; i < sizeof full32; ++i)
-        full32[i] = 0xff;
+    for (size_t words = 0; words <= 64; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = wideSum(full32, sizeof full32, output, sizeof output,
+                             &length, scratch, words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0)
+            CHECK(length == 33 && output[0] == 0xfe && output[32] == 1);
+        else
+            CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    for (size_t words = 0; words <= 2048; words += 128) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = powerTwo(sixty_four, 1, output, sizeof output, &length,
+                              scratch, words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0)
+            CHECK(length == 9 && output[0] == 0 && output[8] == 1);
+        else
+            CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
     for (size_t words = 17; words <= 19; ++words) {
         scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
         output[0] = 0xaa;

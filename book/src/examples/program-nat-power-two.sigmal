@@ -1,0 +1,13 @@
+Nat = .std.core.Nat;
+
+add = \ (a : Nat) (b : Nat) -> Nat = ^ b {
+    Zero => a;
+    S k => Nat.S (add a k);
+};
+
+power = \ (n : Nat) -> Nat = ^ n {
+    Zero => 1;
+    S k => add (power k) (power k);
+};
+
+\ (n : Nat) -> Nat = power n

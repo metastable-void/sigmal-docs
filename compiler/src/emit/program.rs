@@ -104,6 +104,10 @@ enum Expr {
         base: Id,
         count: usize,
     },
+    NatSum {
+        subject: Id,
+        seed: Id,
+    },
     ClosedBytes {
         bytes: Vec<u8>,
         first: usize,
@@ -194,6 +198,7 @@ impl Expr {
             | Self::WordNat { .. }
             | Self::Scalar { .. } => Vec::new(),
             Self::NatAdd { base, .. } => vec![base],
+            Self::NatSum { subject, seed } => vec![subject, seed],
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
             Self::Project(record, _) => vec![record],
@@ -410,6 +415,7 @@ impl Program {
                             | Expr::BoolCase { .. }
                             | Expr::Construct { nullary: None, .. }
                             | Expr::NatAdd { .. }
+                            | Expr::NatSum { .. }
                             | Expr::ClosedNat(_)
                     )
                 )
@@ -979,6 +985,11 @@ impl Program {
                 }
                 if let Some(pushed) = Self::push_literal_match(k, id)? {
                     return Self::classify(k, pushed, keys, extra, answer_modes, open_word_lists);
+                }
+                // FAILED(2026-12-29): Treating addition that recurses on an earlier argument as this fold -> its recursive answer is a function. Now: lower only the kernel's direct Nat fold.
+                // DECISION(2026-12-29): Lower a checked stride-one Nat fold to a packed sum. Why: the kernel has established its exact successor equation. Rejected: generalizing fixed_fold here (other exporters rely on its Nat seed).
+                if let Some((subject, seed, 1)) = k.fixed_fold(id) {
+                    return Ok(Expr::NatSum { subject, seed });
                 }
                 let (head, params) = k.spine(elim.family)?;
                 if head == BOOL {
@@ -1646,7 +1657,7 @@ stop";
         }));
         assert!(program.terms.iter().any(|(&id, expr)| {
             matches!(program.kernel.get(id), Node::Cases { elim, .. } if elim.family == NAT && elim.recursive)
-                && matches!(expr, Expr::Case { .. })
+                && matches!(expr, Expr::NatSum { .. })
         }));
         Ok(())
     }

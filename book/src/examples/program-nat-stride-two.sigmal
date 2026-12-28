@@ -1,0 +1,8 @@
+Nat = .std.core.Nat;
+
+twice = \ (n : Nat) -> Nat = ^ n {
+    Zero => 0;
+    S k => Nat.S (Nat.S (twice k));
+};
+
+\ (n : Nat) -> Nat = twice n

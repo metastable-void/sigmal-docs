@@ -140,6 +140,96 @@ length_ready:
 full:
   ret i64 0
 }
+; The first operand is positive. Zero is both the empty Nat and an allocation
+; failure here; a positive sum can never have the empty representation.
+define internal i64 @sigmal.program.nat.sum(ptr %scratch, i64 %left, i64 %right) #0 {
+entry:
+  %right_zero = icmp eq i64 %right, 0
+  br i1 %right_zero, label %unchanged, label %positive
+unchanged:
+  ret i64 %left
+positive:
+  %left_base = sub i64 %left, 1
+  %right_base = sub i64 %right, 1
+  %left_count_ptr = getelementptr i64, ptr %scratch, i64 %left_base
+  %right_count_ptr = getelementptr i64, ptr %scratch, i64 %right_base
+  %left_count = load i64, ptr %left_count_ptr, align 1
+  %right_count = load i64, ptr %right_count_ptr, align 1
+  %left_longer = icmp ugt i64 %left_count, %right_count
+  %count = select i1 %left_longer, i64 %left_count, i64 %right_count
+  %words = add i64 %count, 1
+  %ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 %words)
+  %ok = icmp ne i64 %ref, 0
+  br i1 %ok, label %ready, label %full
+ready:
+  %base = sub i64 %ref, 1
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %ready ], [ %next_i, %write ]
+  %carry = phi i64 [ 0, %ready ], [ %next_carry, %write ]
+  %done = icmp eq i64 %i, %count
+  br i1 %done, label %finish, label %read_left
+read_left:
+  %has_left = icmp ult i64 %i, %left_count
+  br i1 %has_left, label %left_value, label %left_empty
+left_value:
+  %left_first = add i64 %left_base, 1
+  %left_index = add i64 %left_first, %i
+  %left_ptr = getelementptr i64, ptr %scratch, i64 %left_index
+  %left_word = load i64, ptr %left_ptr, align 1
+  br label %read_right
+left_empty:
+  br label %read_right
+read_right:
+  %a = phi i64 [ %left_word, %left_value ], [ 0, %left_empty ]
+  %has_right = icmp ult i64 %i, %right_count
+  br i1 %has_right, label %right_value, label %right_empty
+right_value:
+  %right_first = add i64 %right_base, 1
+  %right_index = add i64 %right_first, %i
+  %right_ptr = getelementptr i64, ptr %scratch, i64 %right_index
+  %right_word = load i64, ptr %right_ptr, align 1
+  br label %add_words
+right_empty:
+  br label %add_words
+add_words:
+  %b = phi i64 [ %right_word, %right_value ], [ 0, %right_empty ]
+  %partial = add i64 %a, %b
+  %first_overflow = icmp ult i64 %partial, %a
+  %sum = add i64 %partial, %carry
+  %second_overflow = icmp ult i64 %sum, %partial
+  %overflow = or i1 %first_overflow, %second_overflow
+  %next_carry = zext i1 %overflow to i64
+  br label %write
+write:
+  %first = add i64 %base, 1
+  %index = add i64 %first, %i
+  %ptr = getelementptr i64, ptr %scratch, i64 %index
+  store i64 %sum, ptr %ptr, align 1
+  %next_i = add i64 %i, 1
+  br label %loop
+finish:
+  %has_carry = icmp ne i64 %carry, 0
+  br i1 %has_carry, label %grow, label %length_ready
+grow:
+  %extra = call i64 @sigmal.program.alloc(ptr %scratch, i64 1)
+  %extra_ok = icmp ne i64 %extra, 0
+  br i1 %extra_ok, label %grown, label %full
+grown:
+  %high_first = add i64 %base, 1
+  %high_index = add i64 %high_first, %count
+  %high_ptr = getelementptr i64, ptr %scratch, i64 %high_index
+  store i64 1, ptr %high_ptr, align 1
+  %grown_length = add i64 %count, 1
+  br label %length_ready
+length_ready:
+  %length = phi i64 [ %count, %finish ], [ %grown_length, %grown ]
+  %count_ptr = getelementptr i64, ptr %scratch, i64 %base
+  store i64 %length, ptr %count_ptr, align 1
+  ret i64 %ref
+full:
+  ret i64 0
+}
 define internal i64 @sigmal.program.nat.pred(ptr %scratch, i64 %value) #0 {
 entry:
   %base = sub i64 %value, 1

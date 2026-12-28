@@ -606,12 +606,21 @@ wasm-validate "$work/tidy-program.wasm"
     < book/src/examples/runtime-nat-pred.sigmal > "$work/nat-previous-wasm.o"
 "$cli" wasm32-object add2048 'Nat->Nat@program' \
     < book/src/examples/program-nat-add-2048.sigmal > "$work/nat-add-2048-wasm.o"
+"$cli" wasm32-object powerTwo 'Nat->Nat@program' \
+    < book/src/examples/program-nat-power-two.sigmal > "$work/nat-power-two-wasm.o"
+"$cli" wasm32-object wideSum 'Nat->Nat@program' \
+    < book/src/examples/program-nat-wide-sum.sigmal > "$work/nat-wide-sum-wasm.o"
+"$cli" wasm32-object twiceStride 'Nat->Nat@program' \
+    < book/src/examples/program-nat-stride-two.sigmal > "$work/nat-stride-two-wasm.o"
 "$cli" wasm32 --link-objects check_nat_program \
     --object "caller=$work/nat-program-caller-wasm.o" \
     --object "parity=$work/nat-parity-wasm.o" \
     --object "nextNat=$work/nat-next-wasm.o" \
     --object "previousNat=$work/nat-previous-wasm.o" \
-    --object "add2048=$work/nat-add-2048-wasm.o" > "$work/nat-program-caller.wasm"
+    --object "add2048=$work/nat-add-2048-wasm.o" \
+    --object "powerTwo=$work/nat-power-two-wasm.o" \
+    --object "wideSum=$work/nat-wide-sum-wasm.o" \
+    --object "twiceStride=$work/nat-stride-two-wasm.o" > "$work/nat-program-caller.wasm"
 test "$(wasm-interp "$work/nat-program-caller.wasm" -r check_nat_program)" = \
     'check_nat_program() => i32:0'
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
@@ -793,10 +802,17 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/runtime-nat-pred.sigmal > "$work/nat-previous.o"
         "$cli" x86_64-object add2048 'Nat->Nat@program' \
             < book/src/examples/program-nat-add-2048.sigmal > "$work/nat-add-2048.o"
+        "$cli" x86_64-object powerTwo 'Nat->Nat@program' \
+            < book/src/examples/program-nat-power-two.sigmal > "$work/nat-power-two.o"
+        "$cli" x86_64-object wideSum 'Nat->Nat@program' \
+            < book/src/examples/program-nat-wide-sum.sigmal > "$work/nat-wide-sum.o"
+        "$cli" x86_64-object twiceStride 'Nat->Nat@program' \
+            < book/src/examples/program-nat-stride-two.sigmal > "$work/nat-stride-two.o"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/nat-program-caller.c \
             "$work/nat-parity.o" "$work/nat-next.o" "$work/nat-previous.o" \
-            "$work/nat-add-2048.o" \
+            "$work/nat-add-2048.o" "$work/nat-power-two.o" \
+            "$work/nat-wide-sum.o" "$work/nat-stride-two.o" \
             -o "$work/nat-program-caller"
         "$work/nat-program-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
