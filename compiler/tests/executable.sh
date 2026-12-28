@@ -176,7 +176,9 @@ for name in program-share-branch program-share-scalar-branch \
     program-nat-length program-vec-roundtrip program-free-bind \
     program-result list-byte-state-fold program-byte-string-choice \
     program-byte-string-match program-byte-string-enum \
-    program-byte-string-nested-match; do
+    program-byte-string-nested-match \
+    program-byte-string-record-choice program-byte-string-nominal-record \
+    program-byte-string-record-match; do
     program_source=$examples/$name.sigmal
     PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
         --unit "free=$examples/free.sigmal" < "$program_source" > "$work/diff-process"
@@ -200,7 +202,7 @@ for name in program-share-branch program-share-scalar-branch \
         fi
     done
 done
-echo 'Fifteen native pure programs matched the checked evaluator on seven inputs each.'
+echo 'Eighteen native pure programs matched the checked evaluator on seven inputs each.'
 PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
     --unit "free=$examples/free.sigmal" \
     < "$examples/program-free-reverse.sigmal" > "$work/free-reverse-process"

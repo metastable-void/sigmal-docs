@@ -535,6 +535,13 @@ impl Program {
             match k.get(id).clone() {
                 Node::Literal(_) => return Ok(true),
                 Node::Lam { body, .. } => pending.push(body),
+                Node::Record(fields) => pending.extend(fields.into_iter().map(|(_, value)| value)),
+                Node::App(..) => {
+                    let (head, args) = k.spine(id)?;
+                    if let Node::Constructor(owner, _) = *k.get(head) {
+                        pending.extend(args.into_iter().skip(k.family(owner)?.parameters));
+                    }
+                }
                 Node::Cases { elim, .. } if !elim.recursive => {
                     for arm in elim.arms {
                         pending.push(k.force_arm(arm, 0)?);
@@ -544,6 +551,49 @@ impl Program {
             }
         }
         Ok(false)
+    }
+
+    // DECISION(2026-12-28): Select a literal-containing arm before constructing its record or consuming its bytes. Why: unary octets can exhaust modest program budgets. Rejected: a literal VM layout (it would require duplicate elimination rules).
+    // shortcut: splitting shared arms can copy code; add compact literal cells when a needed program reaches the emission budget.
+    fn split_literal_choice(k: &mut Kernel, id: Id) -> Result<Option<Expr>> {
+        let choice = match Choice::find(k, id) {
+            Ok(choice) => choice,
+            Err(error) if error.kind == crate::ErrorKind::Unsupported => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !Self::literal_leaf(k, &[choice.yes, choice.no])? {
+            return Ok(None);
+        }
+        Ok(Some(Expr::BoolCase {
+            subject: choice.subject,
+            yes: Self::selected_choice_path(k, id, choice.id, choice.yes)?,
+            no: Self::selected_choice_path(k, id, choice.id, choice.no)?,
+        }))
+    }
+
+    // DECISION(2026-12-28): Move a literal consumer inside a nonrecursive match. Why: each selected arm can reduce before runtime octets are built.
+    // shortcut: copying the consumer into many arms can exhaust emission budgets; use compact literal cells when needed.
+    fn push_literal_match(k: &mut Kernel, id: Id) -> Result<Option<Id>> {
+        let Some(mut selected) = Self::literal_match(k, id)? else {
+            return Ok(None);
+        };
+        let mut arms = Vec::new();
+        for (&arm, &count) in selected.elim.arms.iter().zip(&selected.fields) {
+            let mut value = k.force_arm(arm, 0)?;
+            let mut vars = Vec::new();
+            for _ in 0..count {
+                let var = k.put(Node::Var)?;
+                value = k.apply(value, var, 0)?;
+                vars.push(var);
+            }
+            let mut body = Self::selected_choice_path(k, id, selected.id, value)?;
+            for var in vars.into_iter().rev() {
+                body = k.put(Node::Lam { var, body })?;
+            }
+            arms.push(body);
+        }
+        selected.elim.arms = arms;
+        Ok(Some(k.cases(selected.subject, selected.elim, 0)?))
     }
 
     // DECISION(2026-12-28): Lower the checked standard word-to-Nat conversion by equality. Why: its source algorithm materializes an unaddressable intermediate in the unary VM. Rejected: recognizing a name or a similar shape (either can denote another function).
@@ -690,6 +740,10 @@ impl Program {
             Node::Projection(record, key) => {
                 if let Some(expr) = Self::word_nat(k, id)? {
                     Ok(expr)
+                } else if let Some(expr) = Self::split_literal_choice(k, id)? {
+                    Ok(expr)
+                } else if let Some(pushed) = Self::push_literal_match(k, id)? {
+                    Self::classify(k, pushed, keys, extra, answer_modes)
                 } else {
                     Ok(Expr::Project(record, Self::key(keys, key)?))
                 }
@@ -715,42 +769,10 @@ impl Program {
                 })
             }
             Node::Cases { subject, elim } => {
-                // DECISION(2026-12-28): Select a literal choice before its consumer expands the literal. Why: constructing unary octets in the VM exhausts modest program budgets. Rejected: a literal VM layout (it would require duplicate elimination rules).
-                // shortcut: a Bool literal tree can duplicate shared arms; add compact literal cells when this exhausts emission budgets.
-                let choice = match Choice::find(k, id) {
-                    Ok(choice) => Some(choice),
-                    Err(error) if error.kind == crate::ErrorKind::Unsupported => None,
-                    Err(error) => return Err(error),
-                };
-                if let Some(choice) = choice
-                    && Self::literal_leaf(k, &[choice.yes, choice.no])?
-                {
-                    return Ok(Expr::BoolCase {
-                        subject: choice.subject,
-                        yes: Self::selected_choice_path(k, id, choice.id, choice.yes)?,
-                        no: Self::selected_choice_path(k, id, choice.id, choice.no)?,
-                    });
+                if let Some(expr) = Self::split_literal_choice(k, id)? {
+                    return Ok(expr);
                 }
-                if let Some(mut selected) = Self::literal_match(k, id)? {
-                    // DECISION(2026-12-28): Move a byte-string consumer inside a nonrecursive match whose arms lead to literals. Why: the selected arm can reduce before runtime octets are built.
-                    // shortcut: copying the consumer into many arms can exhaust emission budgets; use compact literal cells when needed.
-                    let mut arms = Vec::new();
-                    for (&arm, &count) in selected.elim.arms.iter().zip(&selected.fields) {
-                        let mut value = k.force_arm(arm, 0)?;
-                        let mut vars = Vec::new();
-                        for _ in 0..count {
-                            let var = k.put(Node::Var)?;
-                            value = k.apply(value, var, 0)?;
-                            vars.push(var);
-                        }
-                        let mut body = Self::selected_choice_path(k, id, selected.id, value)?;
-                        for var in vars.into_iter().rev() {
-                            body = k.put(Node::Lam { var, body })?;
-                        }
-                        arms.push(body);
-                    }
-                    selected.elim.arms = arms;
-                    let pushed = k.cases(selected.subject, selected.elim, 0)?;
+                if let Some(pushed) = Self::push_literal_match(k, id)? {
                     return Self::classify(k, pushed, keys, extra, answer_modes);
                 }
                 let (head, params) = k.spine(elim.family)?;

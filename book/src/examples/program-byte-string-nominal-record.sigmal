@@ -1,0 +1,16 @@
+&{ List; ByteString; bytes; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+Row = &@{} { label : ByteString; mark : U8; };
+row = \ (b : U8) -> Row = ^ eqWord (widen b) 0 {
+    True => &{ label = b"A"; mark = 1; };
+    False => &{ label = b"B"; mark = 2; };
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b _ => {
+        r = row b;
+        List.Cons U8 r.mark (bytes.toList r.label)
+    };
+}

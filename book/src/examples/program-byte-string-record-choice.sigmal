@@ -1,0 +1,12 @@
+&{ List; ByteString; bytes; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+label = \ (b : U8) -> ByteString = (^ eqWord (widen b) 0 {
+    True => &{ label = b"A"; };
+    False => &{ label = b"B"; };
+}).label;
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b _ => bytes.toList (label b);
+}

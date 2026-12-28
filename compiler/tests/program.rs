@@ -184,6 +184,56 @@ fn byte_string_match_lowers_after_constructor_selection() {
     }
 }
 
+#[test]
+fn byte_string_literal_in_selected_record_field_lowers() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-record-choice.sigmal"
+        ))
+        .unwrap();
+    for (input, output) in [
+        (b"".as_slice(), b"".as_slice()),
+        (b"\0".as_slice(), b"A".as_slice()),
+        (b"\x01".as_slice(), b"B".as_slice()),
+    ] {
+        assert_eq!(unit.eval_program(input).unwrap().unwrap(), output);
+    }
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("recordLabel", target).unwrap().len() < 100_000);
+    }
+
+    let nominal = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-nominal-record.sigmal"
+        ))
+        .unwrap();
+    for (input, output) in [
+        (b"".as_slice(), b"".as_slice()),
+        (b"\0".as_slice(), b"\x01A".as_slice()),
+        (b"\x01".as_slice(), b"\x02B".as_slice()),
+    ] {
+        assert_eq!(nominal.eval_program(input).unwrap().unwrap(), output);
+    }
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(nominal.program_ir("nominalLabel", target).unwrap().len() < 100_000);
+    }
+
+    let matched = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-record-match.sigmal"
+        ))
+        .unwrap();
+    for (input, output) in [
+        (b"".as_slice(), b"\x01A".as_slice()),
+        (b"\0".as_slice(), b"\x02B".as_slice()),
+    ] {
+        assert_eq!(matched.eval_program(input).unwrap().unwrap(), output);
+    }
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(matched.program_ir("matchedLabel", target).unwrap().len() < 100_000);
+    }
+}
+
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 #[test]
 fn checked_reverse_emits_objects() {

@@ -1,0 +1,13 @@
+&{ List; ByteString; bytes; } = .std.core;
+&{ U8; } = .machine;
+
+Row = &{ label : ByteString; mark : U8; };
+row = \ (xs : List U8) -> Row = ^ xs {
+    Nil => &{ label = b"A"; mark = 1; };
+    Cons _ _ => &{ label = b"B"; mark = 2; };
+};
+
+\ (xs : List U8) -> List U8 = {
+    r = row xs;
+    List.Cons U8 r.mark (bytes.toList r.label)
+}
