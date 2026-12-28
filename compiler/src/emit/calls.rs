@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 //! Instantiate a pure program with neutral operations and lower each
 //! request on its own control-flow path.
-use super::c_abi::{Passing, indirect_result, passing};
+use super::c_abi::{
+    Passing, direct_result, indirect_result, pack_word_pair, passing, record_align,
+    unpack_word_pair,
+};
 use super::*;
 use crate::{
     Binding, BoundExport, CAbiType, FieldExport,
     kernel::{TYPE, UNIT, UNIT_TYPE},
+    word_pair,
 };
 
 type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding<'a>, Id)>;
@@ -264,15 +268,19 @@ pub(super) fn function<'a>(
         let indirect = indirect_result(fields.len(), record_target)?;
         if indirect {
             ir.push_str("void");
-        } else if fields.len() == 1 {
-            ir.push_str(fields[0].1.abi());
         } else {
-            ir.push_str(&record_type(fields));
+            ir.push_str(&direct_result(fields));
         }
         write!(ir, " @{symbol}(").unwrap();
         let mut first = true;
         if indirect {
-            write!(ir, "ptr sret({}) align 8", record_type(fields)).unwrap();
+            write!(
+                ir,
+                "ptr sret({}) align {}",
+                record_type(fields),
+                record_align(fields)
+            )
+            .unwrap();
             first = false;
         }
         let modes = passing(parameters, indirect, record_target)?;
@@ -291,8 +299,15 @@ pub(super) fn function<'a>(
                         abi_parameter(&mut ir, scalar);
                     }
                 }
+                (CAbiType::Record(_), Passing::WordPair) => ir.push_str("i64"),
                 (CAbiType::Record(fields), Passing::ByValue) => {
-                    write!(ir, "ptr byval({}) align 8", record_type(fields)).unwrap();
+                    write!(
+                        ir,
+                        "ptr byval({}) align {}",
+                        record_type(fields),
+                        record_align(fields)
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -593,7 +608,12 @@ impl Body<'_> {
                     None
                 };
                 if let Some(slot) = &result_slot {
-                    write!(operands, "ptr sret({ty}) align 8 {slot}").unwrap();
+                    write!(
+                        operands,
+                        "ptr sret({ty}) align {} {slot}",
+                        record_align(fields)
+                    )
+                    .unwrap();
                 }
                 let modes = passing(parameters, indirect, self.target)?;
                 for (i, (arg, (&ty, mode))) in op
@@ -622,6 +642,20 @@ impl Body<'_> {
                                 write!(operands, " {value}").unwrap();
                             }
                         }
+                        (CAbiType::Record(fields), Passing::WordPair) => {
+                            let mut values = Vec::new();
+                            for &(name, scalar) in fields {
+                                let field = k.project(arg, &name.into())?;
+                                values.push(self.scalar_with_folds(k, field, scalar)?);
+                            }
+                            let word = pack_word_pair(
+                                self.ir,
+                                &values[0],
+                                &values[1],
+                                &format!("record_arg{n}_{i}_word"),
+                            );
+                            write!(operands, "i64 {word}").unwrap();
+                        }
                         (CAbiType::Record(fields), Passing::ByValue) => {
                             let ty = record_type(fields);
                             let slot = self.record_slot(k, &ty, n, Some(i))?;
@@ -636,33 +670,37 @@ impl Body<'_> {
                                 .unwrap();
                                 writeln!(
                                     self.ir,
-                                    "  store {} {value}, ptr {ptr}, align 8",
-                                    scalar.abi()
+                                    "  store {} {value}, ptr {ptr}, align {}",
+                                    scalar.abi(),
+                                    record_align(fields)
                                 )
                                 .unwrap();
                             }
-                            write!(operands, "ptr byval({ty}) align 8 {slot}").unwrap();
+                            write!(
+                                operands,
+                                "ptr byval({ty}) align {} {slot}",
+                                record_align(fields)
+                            )
+                            .unwrap();
                         }
                     }
                 }
                 if indirect {
                     writeln!(self.ir, "  call void @{}({operands}) nobuiltin", op.name).unwrap();
-                } else if fields.len() == 1 {
-                    writeln!(
-                        self.ir,
-                        "  {reg} = call {} @{}({operands}) nobuiltin",
-                        fields[0].1.abi(),
-                        op.name
-                    )
-                    .unwrap();
                 } else {
                     writeln!(
                         self.ir,
-                        "  {reg} = call {ty} @{}({operands}) nobuiltin",
+                        "  {reg} = call {} @{}({operands}) nobuiltin",
+                        direct_result(fields),
                         op.name
                     )
                     .unwrap();
                 }
+                let word_values = if !indirect && word_pair(fields) {
+                    Some(unpack_word_pair(self.ir, &reg, &format!("record{n}_word")))
+                } else {
+                    None
+                };
                 let mut values = Vec::new();
                 for (i, (name, scalar)) in fields.iter().enumerate() {
                     let field = format!("%record{n}_{i}");
@@ -675,13 +713,16 @@ impl Body<'_> {
                         .unwrap();
                         writeln!(
                             self.ir,
-                            "  {field} = load {}, ptr {ptr}, align 8",
-                            scalar.abi()
+                            "  {field} = load {}, ptr {ptr}, align {}",
+                            scalar.abi(),
+                            record_align(fields)
                         )
                         .unwrap();
                         field
                     } else if fields.len() == 1 {
                         reg.clone()
+                    } else if let Some(word_values) = &word_values {
+                        word_values[i].clone()
                     } else {
                         writeln!(self.ir, "  {field} = extractvalue {ty} {reg}, {i}").unwrap();
                         field

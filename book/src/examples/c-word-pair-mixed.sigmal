@@ -1,0 +1,3 @@
+&{ U32; I32; } = .machine;
+Pair = &{ code : U32; len : I32; };
+\ (pair : Pair) -> Pair = pair

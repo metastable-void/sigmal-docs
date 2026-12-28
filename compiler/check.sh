@@ -48,6 +48,9 @@ write_fixture() {
     write_fixture c_abi_bump_source book/src/examples/c-abi-bump.sigmal
     write_fixture checked_byte_c_record_source book/src/examples/checked-byte-c-record.sigmal
     write_fixture c_record_argument_source book/src/examples/c-record-argument.sigmal
+    write_fixture c_word_pair_swap_source book/src/examples/c-word-pair-swap.sigmal
+    write_fixture c_word_pair_call_source book/src/examples/c-word-pair-call.sigmal
+    write_fixture c_word_pair_mixed_source book/src/examples/c-word-pair-mixed.sigmal
     write_fixture variant_expr_source book/src/examples/variant-expr.sigmal
     write_fixture variant_map_source book/src/examples/variant-map.sigmal
     write_fixture variant_choice_source book/src/examples/variant-choice-head.sigmal
@@ -145,6 +148,7 @@ check_c() {
     rm -f "$work/record.o"
     rm -f "$work/record-wasm.o"
     rm -f "$work/record-call-wasm.o"
+    rm -f "$work"/word-pair-*.o
     rm -f "$work/record-call-exe"
     rm -f "$work/checked-byte.o"
     rm -f "$work"/variant-*-c-api-*.o
@@ -158,6 +162,14 @@ check_c() {
         cmp sentinel sigmal-output
         test ! -e unwanted.tar
         if [ "$expect_llvm" = yes ]; then test -f record.o; fi
+        if [ "$expect_llvm" = yes ]; then
+            test -f word-pair-export-x86.o
+            test -f word-pair-import-x86.o
+            test -f word-pair-mixed-x86.o
+            test -f word-pair-export-wasm.o
+            test -f word-pair-import-wasm.o
+            test -f word-pair-mixed-wasm.o
+        fi
         if [ "$expect_llvm" = yes ]; then
             test -f variant-score-c-api-x86.o
             test -f variant-expr-c-api-x86.o
@@ -209,6 +221,11 @@ check_c() {
                         "$repo/book/src/examples/c-api-record-caller.c" record.o \
                         -o record-client
                     ./record-client
+                    "$cc" -std=c11 -Wall -Wextra -Werror \
+                        "$repo/book/src/examples/c-word-pair-caller.c" \
+                        word-pair-export-x86.o word-pair-import-x86.o word-pair-mixed-x86.o \
+                        -o word-pair-client
+                    ./word-pair-client
                     "$cc" -std=c11 -Wall -Wextra -Werror \
                         "$repo/book/src/examples/checked-byte-c-record.c" checked-byte.o \
                         -o checked-byte-client
@@ -275,6 +292,16 @@ check_c() {
                 record-call-caller-wasm.o record-call-wasm.o -o record-call-client.wasm
             test "$(wasm-interp record-call-client.wasm -r check_record_call)" = \
                 'check_record_call() => i32:0'
+
+            "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
+                -std=c11 -O2 -Dmain=check_word_pair \
+                -c "$repo/book/src/examples/c-word-pair-caller.c" \
+                -o word-pair-caller-wasm.o
+            "$wasm_ld" --no-entry --export=check_word_pair word-pair-caller-wasm.o \
+                word-pair-export-wasm.o word-pair-import-wasm.o word-pair-mixed-wasm.o \
+                -o word-pair-client.wasm
+            test "$(wasm-interp word-pair-client.wasm -r check_word_pair)" = \
+                'check_word_pair() => i32:0'
 
             "${CLANG:-$llvm_tools/clang}" --target=wasm32-unknown-unknown -ffreestanding \
                 -std=c11 -O2 -Dmain=check_variant_export \

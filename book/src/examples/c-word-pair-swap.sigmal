@@ -1,0 +1,3 @@
+&{ U32; wrapSub; } = .machine;
+Pair = &{ code : U32; len : U32; };
+\ (pair : Pair) -> Pair = &{ code = wrapSub pair.len pair.code; len = pair.code; }

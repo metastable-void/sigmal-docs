@@ -1178,6 +1178,74 @@ static void test_c_record_call(int32_t operation) {
 #endif
 }
 
+static void test_word_pair(int32_t operation) {
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){c_word_pair_swap_source, sizeof c_word_pair_swap_source};
+    request.operation = operation;
+    request.export_name = B("swap");
+    request.arity = 1;
+    sigmal_c_field fields[] = {{B("code"), SIGMAL_U32}, {B("len"), SIGMAL_U32}};
+    sigmal_c_type records[] = {
+        {SIGMAL_C_RECORD, 0, fields, 2}, {SIGMAL_C_RECORD, 0, fields, 2}
+    };
+    const uint8_t signature_bytes[] = {SIGMAL_U32, SIGMAL_U32};
+    sigmal_bytes signature = {signature_bytes, sizeof signature_bytes};
+    sigmal_typed_binding binding = {
+        B("echo"), SIGMAL_RECORD_CALL, {0}, records, 2
+    };
+    struct observed obs = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery output = {&artifact, NULL, report, &obs};
+    for (int target = 0; target < 2; ++target) {
+        request.target = target ? SIGMAL_WASM32 : SIGMAL_X86_64;
+        assert(sigmal_build_c_records_into(&request, NULL, records, 2, output) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *bytes = sigmal_artifact_view(artifact, &length);
+        assert(bytes && length);
+#ifdef TEST_LLVM
+        if (operation == SIGMAL_OBJECT) {
+            const char *path = target ? "word-pair-export-wasm.o" : "word-pair-export-x86.o";
+            FILE *file = fopen(path, "wb");
+            assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        request.source = (sigmal_bytes){c_word_pair_call_source, sizeof c_word_pair_call_source};
+        request.export_name = B("run");
+        assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_OK);
+        bytes = sigmal_artifact_view(artifact, &length);
+        assert(bytes && length);
+#ifdef TEST_LLVM
+        if (operation == SIGMAL_OBJECT) {
+            const char *path = target ? "word-pair-import-wasm.o" : "word-pair-import-x86.o";
+            FILE *file = fopen(path, "wb");
+            assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        request.source = (sigmal_bytes){c_word_pair_mixed_source, sizeof c_word_pair_mixed_source};
+        request.export_name = B("mixed");
+        fields[1].scalar = SIGMAL_I32;
+        assert(sigmal_build_c_records_into(&request, NULL, records, 2, output) == SIGMAL_OK);
+        bytes = sigmal_artifact_view(artifact, &length);
+        assert(bytes && length);
+#ifdef TEST_LLVM
+        if (operation == SIGMAL_OBJECT) {
+            const char *path = target ? "word-pair-mixed-wasm.o" : "word-pair-mixed-x86.o";
+            FILE *file = fopen(path, "wb");
+            assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        fields[1].scalar = SIGMAL_U32;
+        request.source = (sigmal_bytes){c_word_pair_swap_source, sizeof c_word_pair_swap_source};
+        request.export_name = B("swap");
+    }
+}
+
 #ifdef TEST_LLVM
 static sigmal_status read_object(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
     struct row *row = ctx;
@@ -2230,6 +2298,7 @@ int main(void) {
     test_portable_local_brands();
     test_c_records(SIGMAL_IR);
     test_c_record_call(SIGMAL_IR);
+    test_word_pair(SIGMAL_IR);
     test_interface();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_nat_fields(SIGMAL_IR, SIGMAL_WASM32);
@@ -2241,6 +2310,7 @@ int main(void) {
 #ifdef TEST_LLVM
     test_c_records(SIGMAL_OBJECT);
     test_c_record_call(SIGMAL_OBJECT);
+    test_word_pair(SIGMAL_OBJECT);
     test_executable();
     test_startup(SIGMAL_X86_64_LINUX);
     test_startup(SIGMAL_X86_64_QEMU_PVH);

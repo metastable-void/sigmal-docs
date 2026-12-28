@@ -26,9 +26,40 @@ const TRIPLE_SOURCE: &str = include_str!("../../book/src/examples/c-record-call-
 const ARG_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument.sigmal");
 const STACK_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument-stack.sigmal");
 const SRET_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument-sret.sigmal");
+const WORD_CALL: &str = include_str!("../../book/src/examples/c-word-pair-call.sigmal");
+const WORD_PAIR: &[(&str, Scalar)] = &[("code", Scalar::U32), ("len", Scalar::U32)];
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new().check(source.as_bytes()).unwrap()
+}
+
+#[test]
+fn two_32_bit_record_fields_use_one_word_on_sysv_and_indirection_on_wasm() {
+    let entry = Export::new("run", 1)
+        .with_scalars(&[Scalar::U32], Scalar::U32)
+        .unwrap()
+        .with_record_call("echo", &[CAbiType::Record(WORD_PAIR)], WORD_PAIR)
+        .unwrap();
+    let unit = checked(WORD_CALL);
+    let sysv = entry.llvm_ir(&unit).unwrap();
+    assert!(sysv.contains("declare hidden i64 @echo(i64)"), "{sysv}");
+    assert!(sysv.contains("call i64 @echo(i64 "), "{sysv}");
+    assert!(sysv.contains("%record0_word_lo = trunc i64"), "{sysv}");
+    let wasm = entry.llvm_ir_for(&unit, Target::Wasm32).unwrap();
+    assert!(wasm.contains("declare hidden void @echo(ptr sret({ i32, i32 }) align 4, ptr byval({ i32, i32 }) align 4)"), "{wasm}");
+    assert!(wasm.contains("store i32 "), "{wasm}");
+    assert!(wasm.contains("align 4"), "{wasm}");
+    assert!(
+        Export::new("bad", 1)
+            .with_scalars(&[Scalar::U32], Scalar::U32)
+            .unwrap()
+            .with_record_call(
+                "echo",
+                &[CAbiType::Record(&[("only", Scalar::U32)])],
+                WORD_PAIR
+            )
+            .is_err()
+    );
 }
 
 #[test]

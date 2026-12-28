@@ -23,11 +23,76 @@ const BRANDED_PAIR_ARGUMENT: &str =
 const CHECKED_BYTE_RECORD: &str =
     include_str!("../../book/src/examples/checked-byte-c-record.sigmal");
 const CHECKED_BYTE_FIELDS: [(&str, Scalar); 2] = [("status", Scalar::U64), ("value", Scalar::U64)];
+const WORD_PAIR: [(&str, Scalar); 2] = [("code", Scalar::U32), ("len", Scalar::U32)];
+const WORD_SWAP: &str = include_str!("../../book/src/examples/c-word-pair-swap.sigmal");
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new()
         .check(source.as_bytes())
         .unwrap_or_else(|err| panic!("{err}: {source}"))
+}
+
+#[test]
+fn two_32_bit_fields_share_one_sysv_word_and_use_wasm_indirection() {
+    let export = Export::new("swap", 1)
+        .with_c_abi(&[C::Record(&WORD_PAIR)], C::Record(&WORD_PAIR))
+        .unwrap();
+    let unit = checked(WORD_SWAP);
+    let sysv = export.llvm_ir(&unit).unwrap();
+    assert!(sysv.contains("define i64 @swap(i64 %arg0)"), "{sysv}");
+    assert!(sysv.contains("%arg0_lo = trunc i64 %arg0 to i32"), "{sysv}");
+    assert!(sysv.contains("%result_pair = or i64"), "{sysv}");
+    let wasm = export.llvm_ir_for(&unit, Target::Wasm32).unwrap();
+    assert!(wasm.contains("define void @swap(ptr sret(%sigmal_result) align 4 %out, ptr byval(%sigmal_arg0) align 4 %arg0)"), "{wasm}");
+    assert!(wasm.contains("load i32, ptr %field0, align 4"), "{wasm}");
+    assert!(
+        wasm.contains("store i32 %result1, ptr %out_field1, align 4"),
+        "{wasm}"
+    );
+    assert!(!wasm.contains("align 8"), "{wasm}");
+
+    let signed = WORD_SWAP
+        .replace("U32", "I32")
+        .replace("wrapSub", "wrapSubI32");
+    let signed_fields = [("code", Scalar::I32), ("len", Scalar::I32)];
+    Export::new("swap_signed", 1)
+        .with_c_abi(&[C::Record(&signed_fields)], C::Record(&signed_fields))
+        .unwrap()
+        .llvm_ir(&checked(&signed))
+        .unwrap();
+
+    let exhausted = checked(
+        "&{ U32; U64; } = .machine; Pair = &{ code : U32; len : U32; }; \
+         \\ (a : U64) (b : U64) (c : U64) (d : U64) (e : U64) (f : U64) \
+         (p : Pair) (tail : U64) -> Pair = p",
+    );
+    let mut params = vec![C::Scalar(Scalar::U64); 6];
+    params.push(C::Record(&WORD_PAIR));
+    params.push(C::Scalar(Scalar::U64));
+    let ir = Export::new("stack_pair", params.len())
+        .with_c_abi(&params, C::Record(&WORD_PAIR))
+        .unwrap()
+        .llvm_ir(&exhausted)
+        .unwrap();
+    assert!(ir.contains("i64 %arg6, i64 %flat8)"), "{ir}");
+    assert!(!ir.contains("byval"), "{ir}");
+
+    for fields in [
+        vec![("code", Scalar::U32)],
+        vec![("code", Scalar::U32), ("len", Scalar::U64)],
+        vec![("code", Scalar::U64), ("len", Scalar::U32)],
+        vec![
+            ("code", Scalar::U32),
+            ("len", Scalar::U32),
+            ("other", Scalar::U32),
+        ],
+    ] {
+        assert!(
+            Export::new("bad", 1)
+                .with_c_abi(&[C::Record(&fields)], C::Record(&WORD_PAIR))
+                .is_err()
+        );
+    }
 }
 
 #[test]

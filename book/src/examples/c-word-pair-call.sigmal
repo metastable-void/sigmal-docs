@@ -1,0 +1,8 @@
+&{ U32; wrapSub; } = .machine;
+Pair = &{ code : U32; len : U32; };
+Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
+    echo : Pair -> (Pair -> R) -> R;
+};
+\ (R : $ { 0 }) (done : U32 -> R) (io : Calls R) (x : U32) -> R =
+    io.echo &{ code = x; len = 5; } \ (pair : Pair) -> R =
+        done (wrapSub pair.code pair.len)
