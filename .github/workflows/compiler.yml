@@ -22,3 +22,22 @@ jobs:
       - run: rustup target add x86_64-unknown-none
       - run: cargo check --locked --offline --target x86_64-unknown-none -p sigmal-c-api
       - run: sh compiler/check.sh
+
+  generated-code:
+    runs-on: ubuntu-26.04
+    env:
+      LLVM_CONFIG: llvm-config-20
+      CLANG: clang-20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install backend tools
+        shell: sh
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-20 llvm-20-dev lld-20 liblld-20-dev libpolly-20-dev musl-dev wabt g++ libzstd-dev zlib1g-dev libxml2-dev
+          printf '%s\n' /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo fetch --locked
+      - run: sh compiler/check.sh --llvm
