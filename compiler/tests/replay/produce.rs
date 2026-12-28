@@ -3,6 +3,161 @@ use super::*;
 
 const SOURCE: &[u8] = include_bytes!("../../../book/src/examples/closed-identity.sigmal");
 
+#[test]
+fn long_closed_byte_list_round_trips_as_a_proof() {
+    use std::fmt::Write;
+    let mut source =
+        String::from("&{ List; bytes; } = .std.core; &{ U8; } = .machine; bytes.toList b\"");
+    for _ in 0..4 {
+        for byte in 0..=255u8 {
+            write!(source, "\\x{byte:02x}").unwrap();
+        }
+    }
+    source.push('"');
+    let proof = round_trip(
+        &source,
+        "&{ List; } = .std.core; &{ U8; } = .machine; List U8",
+    );
+    let package = decode(&proof).unwrap();
+    let fields = list(&package).unwrap();
+    assert_eq!(fields[1], Uint(2));
+    assert_eq!(list(&fields[5]).unwrap().len(), 33);
+    assert_eq!(fields[7], Array(vec![Uint(1), Uint(32)]));
+    for (length, definitions) in [(31, 0), (32, 2), (33, 3)] {
+        let shorter = format!(
+            "&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine; bytes.toList b\"{}\"",
+            "A".repeat(length)
+        );
+        let package = round_trip(
+            &shorter,
+            "&{ List; } = .std.core; &{ U8; } = .machine; List U8",
+        );
+        assert_eq!(
+            list(&list(&decode(&package).unwrap()).unwrap()[5])
+                .unwrap()
+                .len(),
+            definitions
+        );
+    }
+    let saved = Compiler::new()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let mut consumer = Compiler::new();
+    consumer.add_unit("p", source.as_bytes()).unwrap();
+    consumer.add_interface("p", saved).unwrap();
+    assert_eq!(
+        consumer.check(b".p").unwrap().into_proof_package().unwrap(),
+        proof
+    );
+}
+
+#[test]
+fn long_closed_byte_list_library_reports_its_limit() {
+    for length in [31, 32, 40, 47, 48, 128] {
+        let source = format!(
+            "&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine; bytes.toList b\"{}\"",
+            "A".repeat(length)
+        );
+        let result = Compiler::new()
+            .check(source.as_bytes())
+            .unwrap()
+            .into_proof_library();
+        if length < 48 {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().kind, ErrorKind::Limit);
+        }
+    }
+}
+
+#[test]
+fn repeated_long_byte_list_in_equality_replays() {
+    let mut prefix = String::from(
+        r#"&{ List; bytes; } = .std.core; &{ U8; } = .machine;
+            Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+            xs = bytes.toList b""#,
+    );
+    prefix.push_str(&"A".repeat(1024));
+    prefix.push_str("\"; ");
+    let proof = round_trip(
+        &format!("{prefix} Eq.Refl (List U8) xs"),
+        &format!("{prefix} Eq (List U8) xs xs"),
+    );
+    assert_eq!(
+        list(&list(&decode(&proof).unwrap()).unwrap()[5])
+            .unwrap()
+            .len(),
+        33
+    );
+    let literal = format!("(bytes.toList b\"{}\")", "A".repeat(1024));
+    let pre = r"&{ List; bytes; } = .std.core; &{ U8; } = .machine;
+        Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };";
+    let source =
+        format!("{pre} p : Eq (List U8) {literal} {literal} = Eq.Refl (List U8) {literal}; p");
+    let claim = format!("{pre} Eq (List U8) {literal} {literal}");
+    let proof = round_trip(&source, &claim);
+    assert_eq!(
+        list(&list(&decode(&proof).unwrap()).unwrap()[5])
+            .unwrap()
+            .len(),
+        33
+    );
+}
+
+#[test]
+fn equal_byte_lists_share_the_same_proof_definition() {
+    let pre = "&{ List; bytes; } = .std.core; &{ U8; } = .machine;";
+    let literal = format!("bytes.toList b\"{}\"", "A".repeat(32));
+    let shared = format!("{pre} xs = {literal}; &{{ a = xs; b = xs; }}");
+    let separate = format!("{pre} &{{ a = {literal}; b = {literal}; }}");
+    let shared = Compiler::new()
+        .check(shared.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let separate = Compiler::new()
+        .check(separate.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert_eq!(shared, separate);
+}
+
+#[test]
+fn family_with_closed_byte_list_does_not_insert_definitions() {
+    let contents = "A".repeat(32);
+    let source = format!(
+        r#"&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine;
+            Eq = \ (A : $ {{ 0 }}) (x : A) (y : A) -> $ {{ 0 }} = #{{ Refl : Eq A x x; }};
+            xs = bytes.toList b"{contents}";
+            T = #{{ Keep(p : Eq (List U8) xs xs); }}; T"#
+    );
+    let package = Compiler::new()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert!(
+        list(&list(&decode(&package).unwrap()).unwrap()[5])
+            .unwrap()
+            .is_empty()
+    );
+    let cached_source = format!("{}&{{ a = xs; t = T; }}", source.strip_suffix('T').unwrap());
+    let package = Compiler::new()
+        .check(cached_source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert_eq!(
+        list(&list(&decode(&package).unwrap()).unwrap()[5])
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
 pub(super) fn round_trip(source: &str, claim: &str) -> Vec<u8> {
     let bytes = Compiler::new()
         .check(source.as_bytes())

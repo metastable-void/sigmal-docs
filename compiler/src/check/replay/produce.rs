@@ -282,6 +282,8 @@ fn verified_package(
         site_slots: BTreeMap::new(),
         locals: Vec::new(),
         families: Vec::new(),
+        definitions: Vec::new(),
+        list_slots: BTreeMap::new(),
         version: 1,
         slots: BTreeMap::new(),
         self_var: None,
@@ -322,6 +324,8 @@ struct Writer<'a> {
     site_slots: BTreeMap<Id, u64>,
     locals: Vec<Item>,
     families: Vec<Term>,
+    definitions: Vec<Term>,
+    list_slots: BTreeMap<Vec<u8>, u64>,
     version: u64,
     slots: BTreeMap<Id, u64>,
     self_var: Option<Id>,
@@ -437,7 +441,7 @@ impl Writer<'_> {
     ) -> Result<Vec<u8>> {
         let claim = self.term(result.ty, None, 0)?;
         let mut proof = self.term(result.value, Some(result.ty), 0)?;
-        let mut definitions = Vec::new();
+        let mut definitions = self.definitions;
         if library {
             definitions.push(Array(vec![claim.clone(), proof]));
             proof = Array(vec![Uint(1), Uint(0)]);

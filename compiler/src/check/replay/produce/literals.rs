@@ -7,6 +7,99 @@ fn literal(tag: u64, payload: Term) -> Term {
 }
 
 impl Writer<'_> {
+    // DECISION(2026-12-28): Split long closed word lists across existing transparent definitions. Why: each definition restarts replay depth without adding a trusted wire form. Rejected: a new compact literal carrier (it changes the package profile).
+    fn list_chunks(&mut self, value: Id, d: usize) -> Result<Option<Term>> {
+        // shortcut: only closed standard List U8 is split; extend this if other long values need shallow replay.
+        if self.self_var.is_some() {
+            return Ok(None);
+        }
+        let list = self.k.apply(self.k.sequence_profile()?.list.value, U8, d)?;
+        let (family, parameters) = self.k.spine(list)?;
+        let (cons_index, nil_index) = {
+            let definition = self.k.family(family)?;
+            (
+                definition.index(&"Cons".into())?,
+                definition.index(&"Nil".into())?,
+            )
+        };
+        let mut words = Vec::new();
+        let mut bytes = Vec::new();
+        let mut tail = value;
+        loop {
+            self.k.step(d)?;
+            let (head, args) = self.k.spine(tail)?;
+            match self.k.get(head) {
+                Node::Constructor(owner, index) if *owner == family && *index == cons_index => {
+                    if !args.starts_with(&parameters) || args.len() != parameters.len() + 2 {
+                        return Ok(None);
+                    }
+                    let word = args[parameters.len()];
+                    let Node::Word(U8, byte) = *self.k.get(word) else {
+                        return Ok(None);
+                    };
+                    let Ok(byte) = u8::try_from(byte) else {
+                        return Ok(None);
+                    };
+                    words.push(word);
+                    bytes.push(byte);
+                    tail = args[parameters.len() + 1];
+                }
+                Node::Constructor(owner, index) if *owner == family && *index == nil_index => {
+                    if args != parameters || words.len() < 32 {
+                        return Ok(None);
+                    }
+                    break;
+                }
+                _ => return Ok(None),
+            }
+        }
+        if self.sites.is_none() {
+            // shortcut: inline at most 47 cells to avoid writer stack overflow; allow chunks when library imports can remap the exported slot.
+            return if words.len() < 48 {
+                Ok(None)
+            } else {
+                Err(Diagnostic::limit(
+                    "long closed byte-list proof library exceeds writer depth",
+                ))
+            };
+        }
+        if let Some(&slot) = self.list_slots.get(&bytes) {
+            return Ok(Some(Array(vec![Uint(1), Uint(slot)])));
+        }
+        let list_type = self.term(list, None, d)?;
+        let mut part = self.term(tail, Some(list), d)?;
+        let cons = self.k.constructor(family, cons_index, &parameters)?;
+        let cons_type = self.term(cons.ty, None, d)?;
+        let cons_value = self.term(cons.value, Some(cons.ty), d)?;
+        let cons_slot = self.definitions.len() as u64;
+        self.definitions.push(Array(vec![cons_type, cons_value]));
+        let cons_ref = Array(vec![Uint(1), Uint(cons_slot)]);
+        let mut count = 0;
+        for word in words.into_iter().rev() {
+            let word = self.term(word, Some(U8), d)?;
+            part = Array(vec![
+                Uint(5),
+                Array(vec![Uint(5), cons_ref.clone(), word]),
+                part,
+            ]);
+            count += 1;
+            if count == 32 {
+                let slot = self.definitions.len() as u64;
+                self.definitions.push(Array(vec![list_type.clone(), part]));
+                part = Array(vec![Uint(1), Uint(slot)]);
+                count = 0;
+            }
+        }
+        if count != 0 {
+            let slot = self.definitions.len() as u64;
+            self.definitions.push(Array(vec![list_type, part]));
+            part = Array(vec![Uint(1), Uint(slot)]);
+        }
+        self.list_slots
+            .insert(bytes, (self.definitions.len() - 1) as u64);
+        Ok(Some(part))
+    }
+
     pub(super) fn string(&mut self, value: Literal) -> Result<Term> {
         let (tag, size, payload) = match value {
             Literal::Text(s) => (4, s.len(), Text(s)),
@@ -176,6 +269,9 @@ impl Writer<'_> {
         };
         let term = match (self.profile(ty), name.as_str(), fields) {
             (Some(Fin), "Next", &[_, previous]) => self.position(previous, d)?,
+            (Some(List), "Cons", &[a, _, _]) if a == crate::kernel::U8 => {
+                self.list_chunks(value, d)?
+            }
             (Some(Int), _, [_]) => self.integer(value)?.map(|p| literal(1, p)),
             (Some(Rat), "Make", &[p, q, h]) => {
                 let Node::Natural(q) = self.k.get(q) else {
