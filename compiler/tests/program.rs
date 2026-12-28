@@ -757,7 +757,7 @@ fn grouped_record_children_lower_to_individual_answers() {
 }
 
 #[test]
-fn portable_package_evaluates_but_needs_explicit_export_grants() {
+fn portable_package_evaluates_and_compiles() {
     let original = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/program-reverse.sigmal"
@@ -771,9 +771,21 @@ fn portable_package_evaluates_but_needs_explicit_export_grants() {
         replayed.eval_program(&[7, 1, 9]).unwrap().unwrap(),
         [9, 1, 7]
     );
+    for target in [Target::X86_64, Target::Wasm32] {
+        replayed.program_ir("reverseBytes", target).unwrap();
+    }
+
+    let wrapped = Compiler::new()
+        .check(b"&{ List; } = .std.core; &{ U8; } = .machine; L = List U8; W = &@{} { value : L; }; wrap = \\ (xs : L) -> W = &{ value = xs; }; wrap")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let mut imported = Compiler::new();
+    imported.add_portable_package("wrapped", wrapped).unwrap();
+    let replayed = imported.check(b".wrapped").unwrap();
     assert_eq!(
         replayed
-            .program_ir("reverseBytes", Target::X86_64)
+            .program_ir("wrongOutput", Target::X86_64)
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported
@@ -781,7 +793,7 @@ fn portable_package_evaluates_but_needs_explicit_export_grants() {
 }
 
 #[test]
-fn checked_ownership_contracts_do_not_block_pure_evaluation() {
+fn checked_ownership_contracts_allow_pure_program_export() {
     let source = include_str!("../../book/src/examples/program-owned-byte.sigmal");
     let mut compiler = Compiler::new();
     compiler
@@ -792,13 +804,9 @@ fn checked_ownership_contracts_do_not_block_pure_evaluation() {
         .unwrap();
     let checked = compiler.check(source.as_bytes()).unwrap();
     assert_eq!(checked.eval_program(b"ab").unwrap().unwrap(), b"bb");
-    assert_eq!(
-        checked
-            .program_ir("ownedByte", Target::X86_64)
-            .unwrap_err()
-            .kind,
-        ErrorKind::Unsupported
-    );
+    for target in [Target::X86_64, Target::Wasm32] {
+        checked.program_ir("ownedByte", target).unwrap();
+    }
     let stale = source.replace("pass moved", "pass h");
     assert!(
         compiler
@@ -806,6 +814,28 @@ fn checked_ownership_contracts_do_not_block_pure_evaluation() {
             .unwrap_err()
             .message
             .contains("moved handle")
+    );
+
+    for grant in ["transfer", "share"] {
+        let source = format!(
+            "&{{ Contract; {grant}; }} = .std.ownership; &{{ List; }} = .std.core; \
+             &{{ U8; }} = .machine; L = List U8; copy = \\ (xs : L) -> L = xs; \
+             _ (Contract 0 (L -> L) copy) = {grant} L copy; copy"
+        );
+        let checked = Compiler::new().check(source.as_bytes()).unwrap();
+        assert_eq!(checked.eval_program(b"ab").unwrap().unwrap(), b"ab");
+        for target in [Target::X86_64, Target::Wasm32] {
+            checked.program_ir("contractedEntry", target).unwrap();
+        }
+    }
+
+    let handle_entry = compiler.check(b".handles.pass").unwrap();
+    assert_eq!(
+        handle_entry
+            .program_ir("wrongInput", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
     );
 }
 

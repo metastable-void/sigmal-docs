@@ -81,6 +81,18 @@ chmod +x "$work/reverse-process"
 printf '\007\001\011' | "$cli" eval "$examples/program-reverse.sigmal" > "$work/reference"
 printf '\007\001\011' | timeout 10 "$work/reverse-process" > "$work/program-out"
 cmp "$work/reference" "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    --unit "handles=$examples/handles.sigmal" \
+    < "$examples/program-owned-byte.sigmal" > "$work/owned-process"
+chmod +x "$work/owned-process"
+printf ab | timeout 10 "$work/owned-process" > "$work/program-out"
+printf bb | cmp - "$work/program-out"
+"$cli" prove < "$examples/program-reverse.sigmal" > "$work/reverse.cbor"
+printf '.p\n' | PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+    --portable "p=$work/reverse.cbor" > "$work/portable-process"
+chmod +x "$work/portable-process"
+printf '\007\001\011' | timeout 10 "$work/portable-process" > "$work/program-out"
+cmp "$work/reference" "$work/program-out"
 PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
     < "$examples/program-stateful-session.sigmal" > "$work/session-process"
 LC_ALL=C readelf -hlWd "$work/session-process" > "$work/session-elf"

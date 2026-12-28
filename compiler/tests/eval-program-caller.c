@@ -28,6 +28,15 @@ static void diagnostic(void *ctx, int32_t status, sigmal_bytes output,
     seen->status = status;
 }
 
+static void compiled(void *ctx, int32_t status, sigmal_bytes output,
+                     sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    struct seen *seen = ctx;
+    (void)start;
+    (void)end;
+    assert(status == SIGMAL_OK && output.len && !message.len && !unit.len);
+    seen->accepts++;
+}
+
 static sigmal_status accept(void *ctx, sigmal_bytes output) {
     struct seen *seen = ctx;
     assert(output.len <= sizeof seen->bytes);
@@ -101,8 +110,8 @@ int main(void) {
     assert(!memcmp(seen.bytes, "xy", 2));
     seen = (struct seen){0};
     assert(sigmal_compile(B(CONTRACT_COPY), NULL, 0, SIGMAL_PROGRAM_IR, B("noGrant"), 0,
-                          SIGMAL_X86_64, diagnostic, &seen) == SIGMAL_REQUEST_FAILED);
-    assert(seen.diagnostics == 1 && seen.status == SIGMAL_REQUEST_FAILED);
+                          SIGMAL_X86_64, compiled, &seen) == SIGMAL_OK);
+    assert(seen.accepts == 1 && !seen.diagnostics);
     sigmal_program *contract_program = NULL;
     seen = (struct seen){0};
     assert(sigmal_program_open(B(CONTRACT_COPY), NULL, &contract_program,

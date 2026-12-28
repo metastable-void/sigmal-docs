@@ -186,6 +186,7 @@ struct Program {
 }
 
 impl Program {
+    // DECISION(2026-12-28): Compile checked contracts and packages through the byte-copy program boundary. Why: they change checking evidence, not the pure runtime term. Rejected: a whole-unit export gate (it rejects valid pure programs).
     fn prepare(unit: &Checked) -> Result<Self> {
         let mut k = unit.kernel.clone();
         let list = k
@@ -250,12 +251,6 @@ impl Program {
     }
 
     fn build(unit: &Checked) -> Result<Self> {
-        // DECISION(2026-12-28): Permit checked contracts and evidence in pure evaluation. Why: they add no executable effect. Rejected: rejecting the whole unit (blocks valid kernel replay).
-        if unit.has_contracts || unit.package_evidence {
-            return Err(Diagnostic::unsupported(
-                "a target program cannot carry ownership contracts or package evidence without export grants",
-            ));
-        }
         let mut program = Self::prepare(unit)?;
         let k = &mut program.kernel;
         let root = program.root;
