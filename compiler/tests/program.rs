@@ -158,6 +158,7 @@ fn byte_string_match_lowers_after_constructor_selection() {
         (b"".as_slice(), b"".as_slice()),
         (b"\x00".as_slice(), b"\x00zero\n".as_slice()),
         (b"\x01".as_slice(), b"\x01one\n".as_slice()),
+        (b"\x02".as_slice(), b"\x02many\n".as_slice()),
         (b"\xff".as_slice(), b"\xffother\n".as_slice()),
     ] {
         assert_eq!(enum_unit.eval_program(input).unwrap().unwrap(), output);

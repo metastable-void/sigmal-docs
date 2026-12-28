@@ -499,7 +499,22 @@ impl Program {
                                     };
                                     body = next;
                                 }
-                                if !all_literal || !matches!(k.get(body), Node::Literal(_)) {
+                                if !all_literal {
+                                    break;
+                                }
+                                let literal = if matches!(k.get(body), Node::Literal(_)) {
+                                    true
+                                } else if matches!(
+                                    k.get(body),
+                                    Node::Cases { elim, .. }
+                                        if elim.family == BOOL && !elim.recursive && elim.arms.len() == 2
+                                ) {
+                                    let choice = Choice::find(k, body)?;
+                                    Self::literal_leaf(k, &choice)?
+                                } else {
+                                    false
+                                };
+                                if !literal {
                                     all_literal = false;
                                     break;
                                 }

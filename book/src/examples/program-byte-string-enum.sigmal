@@ -4,14 +4,17 @@
 Mode = #@{} { Zero(value : U8); One(value : U8); Other(value : U8); };
 mode = \ (b : U8) -> Mode = ^ eqWord (widen b) 0 {
     True => Mode.Zero b;
-    False => ^ eqWord (widen b) 1 {
-        True => Mode.One b;
-        False => Mode.Other b;
+    False => ^ eqWord (widen b) 255 {
+        True => Mode.Other b;
+        False => Mode.One b;
     };
 };
 describe = \ (b : U8) -> ByteString = ^ mode b {
     Zero _ => b"zero\n";
-    One _ => b"one\n";
+    One value => ^ eqWord (widen value) 1 {
+        True => b"one\n";
+        False => b"many\n";
+    };
     Other _ => b"other\n";
 };
 

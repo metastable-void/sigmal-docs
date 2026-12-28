@@ -180,7 +180,7 @@ for name in program-share-branch program-share-scalar-branch \
     PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
         --unit "free=$examples/free.sigmal" < "$program_source" > "$work/diff-process"
     chmod +x "$work/diff-process"
-    for bytes in '' '\000' '\001' '\0377' '\001\002\000\011' '\0377\0200\000\001'; do
+    for bytes in '' '\000' '\001' '\002' '\0377' '\001\002\000\011' '\0377\0200\000\001'; do
         expected=0
         actual=0
         printf '%b' "$bytes" | "$cli" eval "$program_source" --unit "free=$examples/free.sigmal" \
@@ -199,7 +199,7 @@ for name in program-share-branch program-share-scalar-branch \
         fi
     done
 done
-echo 'Fourteen native pure programs matched the checked evaluator on six inputs each.'
+echo 'Fourteen native pure programs matched the checked evaluator on seven inputs each.'
 PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
     --unit "free=$examples/free.sigmal" \
     < "$examples/program-free-reverse.sigmal" > "$work/free-reverse-process"
