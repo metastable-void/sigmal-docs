@@ -226,6 +226,7 @@ struct Program {
     memo: BTreeMap<Id, BTreeSet<Id>>,
     root: Id,
     input: Id,
+    second_nat_input: Option<Id>,
     word_inputs: Vec<Id>,
     list_cons: Option<usize>,
     result_tags: Option<(usize, usize)>,
@@ -317,6 +318,7 @@ impl Program {
             memo: BTreeMap::new(),
             root,
             input,
+            second_nat_input: None,
             word_inputs,
             list_cons: Some(cons),
             result_tags,
@@ -324,7 +326,7 @@ impl Program {
         })
     }
 
-    fn prepare_nat(unit: &Checked) -> Result<Self> {
+    fn prepare_nat(unit: &Checked, arity: usize) -> Result<Self> {
         let mut k = unit.kernel.clone();
         let Node::Pi {
             domain,
@@ -338,16 +340,40 @@ impl Program {
             return Err(Diagnostic::unsupported("a Nat program needs Nat -> Nat"));
         }
         let input = k.put(Node::Var)?;
-        let output = k.replace(result, var, input, 0)?;
+        let mut output = k.replace(result, var, input, 0)?;
+        let mut root = k.apply(unit.result.value, input, 0)?;
+        let second_nat_input = if arity == 2 {
+            let Node::Pi {
+                domain,
+                var,
+                result,
+            } = *k.get(output)
+            else {
+                return Err(Diagnostic::unsupported(
+                    "a Nat program needs Nat -> Nat -> Nat",
+                ));
+            };
+            if !k.equal(domain, NAT, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "a Nat program needs Nat -> Nat -> Nat",
+                ));
+            }
+            let second = k.put(Node::Var)?;
+            output = k.replace(result, var, second, 0)?;
+            root = k.apply(root, second, 0)?;
+            Some(second)
+        } else {
+            None
+        };
         if !k.equal(output, NAT, 0)? {
-            return Err(Diagnostic::unsupported("a Nat program needs Nat -> Nat"));
+            return Err(Diagnostic::unsupported("a Nat program needs a Nat result"));
         }
-        let root = k.apply(unit.result.value, input, 0)?;
         Ok(Self {
             terms: BTreeMap::new(),
             memo: BTreeMap::new(),
             root,
             input,
+            second_nat_input,
             word_inputs: Vec::new(),
             list_cons: None,
             result_tags: None,
@@ -364,8 +390,8 @@ impl Program {
         Self::build_prepared(Self::prepare_with_words(unit, arity)?)
     }
 
-    fn build_nat(unit: &Checked) -> Result<Self> {
-        Self::build_prepared(Self::prepare_nat(unit)?)
+    fn build_nat(unit: &Checked, arity: usize) -> Result<Self> {
+        Self::build_prepared(Self::prepare_nat(unit, arity)?)
     }
 
     fn build_prepared(mut program: Self) -> Result<Self> {
@@ -1694,7 +1720,7 @@ stop";
         let unit = Compiler::new().check(include_bytes!(
             "../../../book/src/examples/program-nat-carried-repeat.sigmal"
         ))?;
-        let program = Program::build_nat(&unit)?;
+        let program = Program::build_nat(&unit, 1)?;
         assert!(program.terms.iter().any(|(&id, expr)| {
             matches!(expr, Expr::NatSum { stride: 257, .. })
                 && matches!(program.kernel.get(id), Node::Var)

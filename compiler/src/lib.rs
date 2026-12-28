@@ -822,12 +822,12 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// A checked pure Nat program uses caller-owned canonical byte buffers.
+    /// A checked pure Nat program takes one or two caller-owned canonical byte inputs.
     pub fn validate_nat_program(self) -> Result<()> {
         self.validate()?;
-        if self.arity != 1 || self.import_u32.is_some() {
+        if !matches!(self.arity, 1 | 2) || self.import_u32.is_some() {
             return Err(Diagnostic::unsupported(
-                "a Nat program needs one argument and no import",
+                "a Nat program needs one or two arguments and no import",
             ));
         }
         Ok(())
@@ -845,10 +845,10 @@ impl<'a> Export<'a> {
         emit::program_ir(unit, self.name, self.arity, target)
     }
 
-    /// Lower a checked Nat -> Nat function through the pure program VM.
+    /// Lower a checked Nat -> Nat or Nat -> Nat -> Nat function through the pure program VM.
     pub fn nat_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat_program()?;
-        emit::nat_program_ir(unit, self.name, target)
+        emit::nat_program_ir(unit, self.name, self.arity, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

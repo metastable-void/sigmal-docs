@@ -28,6 +28,8 @@ extern int partialAdd(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                       uint64_t *, size_t);
 extern int skewAdd(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                    uint64_t *, size_t);
+extern int weightedPair(const uint8_t *, size_t, const uint8_t *, size_t,
+                        uint8_t *, size_t, size_t *, uint64_t *, size_t);
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -45,6 +47,67 @@ int check_nat_program(void) {
     uint8_t full[16];
     for (size_t i = 0; i < sizeof full; ++i)
         full[i] = 0xff;
+
+    CHECK(weightedPair(0, 0, 0, 0, output, sizeof output, &length,
+                       scratch, 2048) == 0);
+    CHECK(length == 0);
+    uint8_t five_nat[] = {5};
+    CHECK(weightedPair(five_nat, 1, 0, 0, output, sizeof output, &length,
+                       scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 10);
+    CHECK(weightedPair(0, 0, five_nat, 1, output, sizeof output, &length,
+                       scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 5);
+    CHECK(weightedPair(five_nat, 1, five_nat, 1, output, sizeof output,
+                       &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 15);
+    uint8_t pair_shared[] = {7, 0xaa};
+    CHECK(weightedPair(pair_shared, 1, five_nat, 1, pair_shared,
+                       sizeof pair_shared, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && pair_shared[0] == 19 && pair_shared[1] == 0xaa);
+    uint8_t one_nat[] = {1};
+    CHECK(weightedPair(full, sizeof full, one_nat, 1, output,
+                       sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 17 && output[16] == 1);
+    for (size_t i = 0; i < 16; ++i)
+        CHECK(output[i] == 0xff);
+    CHECK(weightedPair(one_nat, 1, full, sizeof full, output,
+                       sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 17 && output[0] == 1 && output[16] == 1);
+    for (size_t i = 1; i < 16; ++i)
+        CHECK(output[i] == 0);
+    output[0] = 0xaa;
+    length = 99;
+    uint8_t bad_pair[] = {1, 0};
+    CHECK(weightedPair(one_nat, 1, bad_pair, 2, output, sizeof output,
+                       &length, scratch, 0) == 1);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(weightedPair(bad_pair, 2, one_nat, 1, output, sizeof output,
+                       &length, scratch, 0) == 1);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(weightedPair(one_nat, 1, one_nat, 1, output, sizeof output,
+                       &length, scratch, 0) == 2);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(weightedPair(full, sizeof full, one_nat, 1, output, 16,
+                       &length, scratch, 2048) == 3);
+    CHECK(length == 17 && output[0] == 0xaa);
+    int pair_succeeded = 0;
+    for (size_t words = 0; words < 256; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = weightedPair(one_nat, 1, full, sizeof full, output,
+                                  sizeof output, &length, scratch, words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0) {
+            pair_succeeded = 1;
+            CHECK(length == 17 && output[0] == 1 && output[16] == 1);
+        } else {
+            CHECK(length == 99 && output[0] == 0xaa);
+        }
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    CHECK(pair_succeeded);
 
     CHECK(parity(0, 0, 0, 0, &length, scratch, 2048) == 0);
     CHECK(length == 0);
@@ -79,7 +142,6 @@ int check_nat_program(void) {
     CHECK(length == 16);
     for (size_t i = 0; i < 16; ++i)
         CHECK(output[i] == 0xff);
-    uint8_t one_nat[] = {1};
     CHECK(wideSum(one_nat, 1, output, sizeof output, &length, scratch, 2048) ==
           0);
     CHECK(length == 17 && output[16] == 1);

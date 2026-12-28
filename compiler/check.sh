@@ -624,6 +624,8 @@ wasm-validate "$work/tidy-program.wasm"
     < book/src/examples/program-nat-partial-add.sigmal > "$work/nat-partial-add-wasm.o"
 "$cli" wasm32-object skewAdd 'Nat->Nat@program' \
     < book/src/examples/program-nat-changing-argument.sigmal > "$work/nat-changing-argument-wasm.o"
+"$cli" wasm32-object weightedPair 'Nat,Nat->Nat@program' \
+    < book/src/examples/program-nat-pair.sigmal > "$work/nat-pair-wasm.o"
 "$cli" wasm32 --link-objects check_nat_program \
     --object "caller=$work/nat-program-caller-wasm.o" \
     --object "parity=$work/nat-parity-wasm.o" \
@@ -638,7 +640,8 @@ wasm-validate "$work/tidy-program.wasm"
     --object "carriedRepeat=$work/nat-carried-repeat-wasm.o" \
     --object "powerFirst=$work/nat-applied-add-wasm.o" \
     --object "partialAdd=$work/nat-partial-add-wasm.o" \
-    --object "skewAdd=$work/nat-changing-argument-wasm.o" > "$work/nat-program-caller.wasm"
+    --object "skewAdd=$work/nat-changing-argument-wasm.o" \
+    --object "weightedPair=$work/nat-pair-wasm.o" > "$work/nat-program-caller.wasm"
 test "$(wasm-interp "$work/nat-program-caller.wasm" -r check_nat_program)" = \
     'check_nat_program() => i32:0'
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
@@ -838,6 +841,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-nat-partial-add.sigmal > "$work/nat-partial-add.o"
         "$cli" x86_64-object skewAdd 'Nat->Nat@program' \
             < book/src/examples/program-nat-changing-argument.sigmal > "$work/nat-changing-argument.o"
+        "$cli" x86_64-object weightedPair 'Nat,Nat->Nat@program' \
+            < book/src/examples/program-nat-pair.sigmal > "$work/nat-pair.o"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/nat-program-caller.c \
             "$work/nat-parity.o" "$work/nat-next.o" "$work/nat-previous.o" \
@@ -846,7 +851,7 @@ case $(uname -s):$(uname -m) in
             "$work/nat-stride257.o" "$work/nat-carried257.o" \
             "$work/nat-carried-repeat.o" \
             "$work/nat-applied-add.o" "$work/nat-partial-add.o" \
-            "$work/nat-changing-argument.o" \
+            "$work/nat-changing-argument.o" "$work/nat-pair.o" \
             -o "$work/nat-program-caller"
         "$work/nat-program-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \

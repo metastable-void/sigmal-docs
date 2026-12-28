@@ -138,20 +138,23 @@ enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
    Grow a short buffer or move an overlapping one before retrying. In linked
    Wasm, writable ranges must avoid linked data and the stack. */
 enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
-/* Checked pure Nat -> Nat program export through the scratch-backed VM.
+/* Checked pure Nat -> Nat or Nat -> Nat -> Nat program export through the
+   scratch-backed VM.
    Unlike SIGMAL_NAT_IR, this accepts some checked recursive programs, but
-   scratch use can grow with the numeric value. Set arity to 1 and use no imports,
-   objects or bindings. The generated entry takes the buffered Nat arguments
-   documented for SIGMAL_NAT_IR, except scratch is a uint64_t array and its
-   capacity counts words, not bytes. A caller must update that argument when
-   replacing a SIGMAL_NAT object with this one under the same export name.
-   Input and output are shortest little-endian bytes.
-   Status 0 succeeds; 1 rejects a noncanonical input; 2 reports exhausted
+   scratch use can grow with the numeric value. Set arity to 1 or 2 and use no
+   imports, objects or bindings. The generated entry takes the buffered Nat
+   arguments documented for SIGMAL_NAT_IR, including the second input pointer
+   and length at arity 2, except scratch is a uint64_t array and its capacity
+   counts words, not bytes. A caller must update that argument when replacing
+   a SIGMAL_NAT object with this one under the same export name.
+   Inputs and output are shortest little-endian bytes. Both inputs are checked
+   for canonical encoding before scratch is used. The inputs may overlap.
+   Status 0 succeeds; 1 rejects either noncanonical input; 2 reports exhausted
    scratch, a Wasm scratch range above 4 GiB, or writable storage overlapping
    linked literal data; 3 writes the required output length without changing
    output bytes. On status 1 or 2, output and its
-   length remain unchanged. Input and output may overlap; scratch and
-   output_len must be disjoint from both and from each other. */
+   length remain unchanged. Either input and output may overlap; scratch and
+   output_len must be disjoint from both inputs, output, and each other. */
 enum { SIGMAL_NAT_PROGRAM_IR = 18, SIGMAL_NAT_PROGRAM_OBJECT = 19 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,

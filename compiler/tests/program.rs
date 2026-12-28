@@ -26,6 +26,43 @@ fn nat_program_accepts_recursive_parity_outside_the_arithmetic_planner() {
 }
 
 #[test]
+fn nat_program_accepts_two_independent_runtime_naturals() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-nat-pair.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("weighted", 2)
+            .nat_program_ir(&unit, target)
+            .unwrap();
+        let size = if target == Target::Wasm32 {
+            "i32"
+        } else {
+            "i64"
+        };
+        assert!(ir.contains(&format!(
+            "define i32 @weighted(ptr %input, {size} %input_len, ptr %second, {size} %second_len, ptr %output"
+        )));
+        assert!(ir.contains("%nat_second = call i64 @sigmal.program.nat.bytes"));
+    }
+    assert_eq!(
+        Export::new("weighted", 1)
+            .nat_program_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("weighted", 3)
+            .nat_program_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn nat_program_packs_an_open_successor_chain() {
     let unit = Compiler::new()
         .check(include_bytes!(

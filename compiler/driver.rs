@@ -387,7 +387,7 @@ impl<'a> Build<'a> {
                 output_bytes: limit.unwrap_or(usize::MAX),
             });
         }
-        if name != "--export" && spec == "Nat->Nat@program" {
+        if name != "--export" && (spec == "Nat->Nat@program" || spec == "Nat,Nat->Nat@program") {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target) => target,
                 _ => return Err("a Nat program needs target-specific IR or an object".into()),
@@ -395,7 +395,7 @@ impl<'a> Build<'a> {
             if has_objects || !options.is_empty() {
                 return Err("a Nat program takes no options or objects".into());
             }
-            let export = Export::new(name, 1);
+            let export = Export::new(name, if spec == "Nat->Nat@program" { 1 } else { 2 });
             export.validate_nat_program()?;
             if matches!(format, Format::Object(_)) {
                 target.require_backend()?;
