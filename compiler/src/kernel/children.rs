@@ -153,7 +153,7 @@ impl Kernel {
 
     // A checked fold can return a function whose one argument passes unchanged
     // to the recursive answer. Its zero arm remains a function until called.
-    pub(crate) fn carried_successor_fold(&self, value: Id) -> Option<(Id, Id)> {
+    pub(crate) fn carried_successor_fold(&self, value: Id) -> Option<(Id, Id, u32)> {
         let Node::Cases { subject, elim } = self.get(value) else {
             return None;
         };
@@ -164,8 +164,8 @@ impl Kernel {
         let (answer, step) = self.lambda(step)?;
         let (arg, body) = self.lambda(step)?;
         let (base, len) = self.open_successors(body);
-        (len == 1 && matches!(self.get(base), Node::App(f, x) if *f == answer && *x == arg))
-            .then_some((*subject, *elim.arms.get(NAT_ZERO)?))
+        (len > 0 && matches!(self.get(base), Node::App(f, x) if *f == answer && *x == arg))
+            .then_some((*subject, *elim.arms.get(NAT_ZERO)?, len.try_into().ok()?))
     }
 
     // DECISION(2026-12-26): Recognize only the checked standard Nat predecessor equation. Why: arbitrary-width byte subtraction must preserve zero and the constructor field exactly.

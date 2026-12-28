@@ -612,6 +612,12 @@ wasm-validate "$work/tidy-program.wasm"
     < book/src/examples/program-nat-wide-sum.sigmal > "$work/nat-wide-sum-wasm.o"
 "$cli" wasm32-object twiceStride 'Nat->Nat@program' \
     < book/src/examples/program-nat-stride-two.sigmal > "$work/nat-stride-two-wasm.o"
+"$cli" wasm32-object stride257 'Nat->Nat@program' \
+    < book/src/examples/runtime-nat-stride257.sigmal > "$work/nat-stride257-wasm.o"
+"$cli" wasm32-object carried257 'Nat->Nat@program' \
+    < book/src/examples/program-nat-carried-stride-257.sigmal > "$work/nat-carried257-wasm.o"
+"$cli" wasm32-object carriedRepeat 'Nat->Nat@program' \
+    < book/src/examples/program-nat-carried-repeat.sigmal > "$work/nat-carried-repeat-wasm.o"
 "$cli" wasm32-object powerFirst 'Nat->Nat@program' \
     < book/src/examples/program-nat-applied-add.sigmal > "$work/nat-applied-add-wasm.o"
 "$cli" wasm32-object partialAdd 'Nat->Nat@program' \
@@ -627,6 +633,9 @@ wasm-validate "$work/tidy-program.wasm"
     --object "powerTwo=$work/nat-power-two-wasm.o" \
     --object "wideSum=$work/nat-wide-sum-wasm.o" \
     --object "twiceStride=$work/nat-stride-two-wasm.o" \
+    --object "stride257=$work/nat-stride257-wasm.o" \
+    --object "carried257=$work/nat-carried257-wasm.o" \
+    --object "carriedRepeat=$work/nat-carried-repeat-wasm.o" \
     --object "powerFirst=$work/nat-applied-add-wasm.o" \
     --object "partialAdd=$work/nat-partial-add-wasm.o" \
     --object "skewAdd=$work/nat-changing-argument-wasm.o" > "$work/nat-program-caller.wasm"
@@ -817,6 +826,12 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-nat-wide-sum.sigmal > "$work/nat-wide-sum.o"
         "$cli" x86_64-object twiceStride 'Nat->Nat@program' \
             < book/src/examples/program-nat-stride-two.sigmal > "$work/nat-stride-two.o"
+        "$cli" x86_64-object stride257 'Nat->Nat@program' \
+            < book/src/examples/runtime-nat-stride257.sigmal > "$work/nat-stride257.o"
+        "$cli" x86_64-object carried257 'Nat->Nat@program' \
+            < book/src/examples/program-nat-carried-stride-257.sigmal > "$work/nat-carried257.o"
+        "$cli" x86_64-object carriedRepeat 'Nat->Nat@program' \
+            < book/src/examples/program-nat-carried-repeat.sigmal > "$work/nat-carried-repeat.o"
         "$cli" x86_64-object powerFirst 'Nat->Nat@program' \
             < book/src/examples/program-nat-applied-add.sigmal > "$work/nat-applied-add.o"
         "$cli" x86_64-object partialAdd 'Nat->Nat@program' \
@@ -828,6 +843,8 @@ case $(uname -s):$(uname -m) in
             "$work/nat-parity.o" "$work/nat-next.o" "$work/nat-previous.o" \
             "$work/nat-add-2048.o" "$work/nat-power-two.o" \
             "$work/nat-wide-sum.o" "$work/nat-stride-two.o" \
+            "$work/nat-stride257.o" "$work/nat-carried257.o" \
+            "$work/nat-carried-repeat.o" \
             "$work/nat-applied-add.o" "$work/nat-partial-add.o" \
             "$work/nat-changing-argument.o" \
             -o "$work/nat-program-caller"

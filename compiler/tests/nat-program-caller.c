@@ -16,6 +16,12 @@ extern int wideSum(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                    uint64_t *, size_t);
 extern int twiceStride(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
+extern int stride257(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                     uint64_t *, size_t);
+extern int carried257(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                      uint64_t *, size_t);
+extern int carriedRepeat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                         uint64_t *, size_t);
 extern int powerFirst(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                       uint64_t *, size_t);
 extern int partialAdd(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
@@ -103,6 +109,33 @@ int check_nat_program(void) {
     CHECK(twiceStride(five, 1, output, sizeof output, &length, scratch, 2048) ==
           0);
     CHECK(length == 1 && output[0] == 10);
+    CHECK(twiceStride(full32, sizeof full32, output, sizeof output, &length,
+                      scratch, 2048) == 0);
+    CHECK(length == 33 && output[0] == 0xfe && output[32] == 1);
+    for (size_t i = 1; i < 32; ++i)
+        CHECK(output[i] == 0xff);
+    CHECK(stride257(0, 0, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 0);
+    CHECK(stride257(full32, sizeof full32, output, sizeof output, &length,
+                    scratch, 2048) == 0);
+    CHECK(length == 34 && output[0] == 0xff && output[1] == 0xfe &&
+          output[32] == 0 && output[33] == 1);
+    for (size_t i = 2; i < 32; ++i)
+        CHECK(output[i] == 0xff);
+    CHECK(carried257(0, 0, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 2 && output[0] == 1 && output[1] == 1);
+    CHECK(carried257(full32, sizeof full32, output, sizeof output, &length,
+                     scratch, 2048) == 0);
+    CHECK(length == 34 && output[32] == 1 && output[33] == 1);
+    for (size_t i = 0; i < 32; ++i)
+        CHECK(output[i] == 0);
+    CHECK(carriedRepeat(0, 0, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 2 && output[0] == 3 && output[1] == 1);
+    CHECK(carriedRepeat(one_nat, 1, output, sizeof output, &length, scratch,
+                        2048) == 0);
+    CHECK(length == 3 && output[0] == 5 && output[1] == 4 && output[2] == 1);
     CHECK(skewAdd(five, 1, output, sizeof output, &length, scratch, 2048) == 0);
     CHECK(length == 1 && output[0] == 15);
     CHECK(parity(even, 1, output, sizeof output, &length, scratch, 2048) == 0);
@@ -181,6 +214,28 @@ int check_nat_program(void) {
             CHECK(length == 99 && output[0] == 0xaa);
         CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
     }
+    int stride_succeeded = 0;
+    for (size_t words = 0; words <= 40; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = stride257(full32, sizeof full32, output, sizeof output,
+                               &length, scratch, words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0) {
+            stride_succeeded = 1;
+            CHECK(length == 34 && output[0] == 0xff && output[1] == 0xfe &&
+                  output[33] == 1);
+        } else
+            CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    CHECK(stride_succeeded);
+    output[0] = 0xaa;
+    length = 99;
+    CHECK(carried257(one_nat, 1, output, sizeof output, &length, scratch, 0) ==
+          2);
+    CHECK(length == 99 && output[0] == 0xaa);
     for (size_t words = 0; words <= 2048; words += 128) {
         scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
         output[0] = 0xaa;

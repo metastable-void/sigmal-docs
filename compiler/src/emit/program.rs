@@ -107,6 +107,7 @@ enum Expr {
     NatSum {
         subject: Id,
         seed: Id,
+        stride: u32,
     },
     ClosedBytes {
         bytes: Vec<u8>,
@@ -198,7 +199,7 @@ impl Expr {
             | Self::WordNat { .. }
             | Self::Scalar { .. } => Vec::new(),
             Self::NatAdd { base, .. } => vec![base],
-            Self::NatSum { subject, seed } => vec![subject, seed],
+            Self::NatSum { subject, seed, .. } => vec![subject, seed],
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
             Self::Project(record, _) => vec![record],
@@ -987,14 +988,19 @@ impl Program {
                     return Self::classify(k, pushed, keys, extra, answer_modes, open_word_lists);
                 }
                 // FAILED(2026-12-29): Matching earlier-argument addition with fixed_fold -> its recursive answer is a function. Now: check that function and its unchanged argument separately below.
-                // DECISION(2026-12-29): Lower a checked stride-one Nat fold to a packed sum. Why: the kernel has established its exact successor equation. Rejected: generalizing fixed_fold here (other exporters rely on its Nat seed).
-                if let Some((subject, seed, 1)) = k.fixed_fold(id) {
-                    return Ok(Expr::NatSum { subject, seed });
+                // DECISION(2026-12-29): Lower a checked positive-stride Nat fold to a packed multiply-add. Why: the kernel has established its exact successor equation. Rejected: expanding a DAG of sums (synthetic nodes can have invalid memo keys).
+                if let Some((subject, seed, stride)) = k.fixed_fold(id) {
+                    return Ok(Expr::NatSum {
+                        subject,
+                        seed,
+                        stride,
+                    });
                 }
-                // DECISION(2026-12-29): Capture the subject of a function-valued fold before its carried argument. Why: a stored partial application must reuse the checked subject and its zero arm on every call.
-                if let Some((subject, zero)) = k.carried_successor_fold(id) {
+                // DECISION(2026-12-29): Capture the subject of a function-valued fold before its carried argument. Why: a stored partial application keeps its subject while each call supplies a distinct carried argument.
+                if let Some((subject, zero, stride)) = k.carried_successor_fold(id) {
                     let subject_var = k.put(Node::Var)?;
                     let arg = k.put(Node::Var)?;
+                    // shortcut: a computed zero arm may run again for each call; capture it if scratch use becomes excessive.
                     let seed = k.apply(zero, arg, 0)?;
                     let body = k.put(Node::Var)?;
                     extra.insert(
@@ -1002,6 +1008,7 @@ impl Program {
                         Expr::NatSum {
                             subject: subject_var,
                             seed,
+                            stride,
                         },
                     );
                     let inner = k.put(Node::Lam { var: arg, body })?;
@@ -1678,6 +1685,20 @@ stop";
         assert!(program.terms.iter().any(|(&id, expr)| {
             matches!(program.kernel.get(id), Node::Cases { elim, .. } if elim.family == NAT && elim.recursive)
                 && matches!(expr, Expr::NatSum { .. })
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn a_reused_carried_nat_stride_keeps_its_call_environment() -> Result<()> {
+        let unit = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-nat-carried-repeat.sigmal"
+        ))?;
+        let program = Program::build_nat(&unit)?;
+        assert!(program.terms.iter().any(|(&id, expr)| {
+            matches!(expr, Expr::NatSum { stride: 257, .. })
+                && matches!(program.kernel.get(id), Node::Var)
+                && !program.memo.contains_key(&id)
         }));
         Ok(())
     }

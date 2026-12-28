@@ -578,7 +578,7 @@ after_child:
         ir.push_str("after_nat_add:\n  %nat_add_input = load i64, ptr %value_slot, align 1\n  %nat_add_count = load i64, ptr %frame_a_ptr, align 1\n  %nat_add_pop = add i64 %sp, 4\n  store i64 %nat_add_pop, ptr %sp_slot, align 1\n  %nat_add_value = call i64 @sigmal.program.nat.add(ptr %scratch, i64 %nat_add_input, i64 %nat_add_count)\n  %nat_add_ok = icmp ne i64 %nat_add_value, 0\n  br i1 %nat_add_ok, label %nat_add_ready, label %exhausted\nnat_add_ready:\n  store i64 %nat_add_value, ptr %value_slot, align 1\n  br label %resume\n");
     }
     if nat_sum {
-        ir.push_str("after_nat_sum:\n  %nat_sum_seed = load i64, ptr %value_slot, align 1\n  %nat_sum_subject = load i64, ptr %frame_a_ptr, align 1\n  %nat_sum_pop = add i64 %sp, 4\n  store i64 %nat_sum_pop, ptr %sp_slot, align 1\n  %nat_sum_value = call i64 @sigmal.program.nat.sum(ptr %scratch, i64 %nat_sum_subject, i64 %nat_sum_seed)\n  %nat_sum_ok = icmp ne i64 %nat_sum_value, 0\n  br i1 %nat_sum_ok, label %nat_sum_ready, label %exhausted\nnat_sum_ready:\n  store i64 %nat_sum_value, ptr %value_slot, align 1\n  br label %resume\n");
+        ir.push_str("after_nat_sum:\n  %nat_sum_seed = load i64, ptr %value_slot, align 1\n  %nat_sum_subject = load i64, ptr %frame_a_ptr, align 1\n  %nat_sum_stride = load i64, ptr %frame_b_ptr, align 1\n  %nat_sum_pop = add i64 %sp, 4\n  store i64 %nat_sum_pop, ptr %sp_slot, align 1\n  %nat_sum_value = call i64 @sigmal.program.nat.sum(ptr %scratch, i64 %nat_sum_subject, i64 %nat_sum_seed, i64 %nat_sum_stride)\n  %nat_sum_ok = icmp ne i64 %nat_sum_value, 0\n  br i1 %nat_sum_ok, label %nat_sum_ready, label %exhausted\nnat_sum_ready:\n  store i64 %nat_sum_value, ptr %value_slot, align 1\n  br label %resume\n");
     }
     ir.push_str("after_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
     for (&id, expr) in &program.terms {
@@ -668,8 +668,8 @@ fn emit_cases(ir: &mut String, program: &Program) {
     }
     ir.push_str("  ]\n");
     for (&id, expr) in &program.terms {
-        if let Expr::NatSum { seed, .. } = *expr {
-            writeln!(ir, "case{id}:\n  %case{id}_positive = icmp ne i64 %case_value, 0\n  br i1 %case{id}_positive, label %case{id}_sum, label %case{id}_zero\ncase{id}_zero:\n  store i64 {seed}, ptr %pc_slot, align 1\n  br label %dispatch\ncase{id}_sum:\n  %case{id}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 9, i64 %case_value, i64 0, i64 %case_env, i64 4)\n  br i1 %case{id}_pushed, label %case{id}_seed, label %exhausted\ncase{id}_seed:\n  store i64 {seed}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
+        if let Expr::NatSum { seed, stride, .. } = *expr {
+            writeln!(ir, "case{id}:\n  %case{id}_positive = icmp ne i64 %case_value, 0\n  br i1 %case{id}_positive, label %case{id}_sum, label %case{id}_zero\ncase{id}_zero:\n  store i64 {seed}, ptr %pc_slot, align 1\n  br label %dispatch\ncase{id}_sum:\n  %case{id}_pushed = call i1 @sigmal.program.push(ptr %scratch, i64 9, i64 %case_value, i64 {stride}, i64 %case_env, i64 4)\n  br i1 %case{id}_pushed, label %case{id}_seed, label %exhausted\ncase{id}_seed:\n  store i64 {seed}, ptr %pc_slot, align 1\n  br label %dispatch").unwrap();
             continue;
         }
         if let Expr::BoolCase { no, yes, .. } = *expr {

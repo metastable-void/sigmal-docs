@@ -140,21 +140,25 @@ length_ready:
 full:
   ret i64 0
 }
-; The first operand is positive. Zero is both the empty Nat and an allocation
-; failure here; a positive sum can never have the empty representation.
-define internal i64 @sigmal.program.nat.sum(ptr %scratch, i64 %left, i64 %right) #0 {
+; The first operand and stride are positive, so zero remains an allocation
+; failure sentinel. Split limbs into 32-bit halves to avoid a Wasm i128 helper.
+define internal i64 @sigmal.program.nat.sum(ptr %scratch, i64 %left, i64 %right, i64 %stride) #0 {
 entry:
   %right_zero = icmp eq i64 %right, 0
-  br i1 %right_zero, label %unchanged, label %positive
-unchanged:
+  %unit_stride = icmp eq i64 %stride, 1
+  %unchanged = and i1 %right_zero, %unit_stride
+  br i1 %unchanged, label %return_left, label %positive
+return_left:
   ret i64 %left
 positive:
   %left_base = sub i64 %left, 1
-  %right_base = sub i64 %right, 1
+  %right_ref = select i1 %right_zero, i64 %left, i64 %right
+  %right_base = sub i64 %right_ref, 1
   %left_count_ptr = getelementptr i64, ptr %scratch, i64 %left_base
   %right_count_ptr = getelementptr i64, ptr %scratch, i64 %right_base
   %left_count = load i64, ptr %left_count_ptr, align 1
-  %right_count = load i64, ptr %right_count_ptr, align 1
+  %right_count_raw = load i64, ptr %right_count_ptr, align 1
+  %right_count = select i1 %right_zero, i64 0, i64 %right_count_raw
   %left_longer = icmp ugt i64 %left_count, %right_count
   %count = select i1 %left_longer, i64 %left_count, i64 %right_count
   %words = add i64 %count, 1
@@ -194,12 +198,21 @@ right_empty:
   br label %add_words
 add_words:
   %b = phi i64 [ %right_word, %right_value ], [ 0, %right_empty ]
-  %partial = add i64 %a, %b
-  %first_overflow = icmp ult i64 %partial, %a
-  %sum = add i64 %partial, %carry
-  %second_overflow = icmp ult i64 %sum, %partial
-  %overflow = or i1 %first_overflow, %second_overflow
-  %next_carry = zext i1 %overflow to i64
+  %lo = and i64 %a, 4294967295
+  %hi = lshr i64 %a, 32
+  %p0 = mul i64 %lo, %stride
+  %q0 = add i64 %p0, %carry
+  %w0 = and i64 %q0, 4294967295
+  %c0 = lshr i64 %q0, 32
+  %p1 = mul i64 %hi, %stride
+  %q1 = add i64 %p1, %c0
+  %w1 = shl i64 %q1, 32
+  %prod = or i64 %w1, %w0
+  %c1 = lshr i64 %q1, 32
+  %sum = add i64 %prod, %b
+  %overflow = icmp ult i64 %sum, %b
+  %overflow_word = zext i1 %overflow to i64
+  %next_carry = add i64 %c1, %overflow_word
   br label %write
 write:
   %first = add i64 %base, 1
@@ -219,7 +232,7 @@ grown:
   %high_first = add i64 %base, 1
   %high_index = add i64 %high_first, %count
   %high_ptr = getelementptr i64, ptr %scratch, i64 %high_index
-  store i64 1, ptr %high_ptr, align 1
+  store i64 %carry, ptr %high_ptr, align 1
   %grown_length = add i64 %count, 1
   br label %length_ready
 length_ready:
