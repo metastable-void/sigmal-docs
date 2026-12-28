@@ -157,9 +157,9 @@ fn scalar_branch(
             }
             // DECISION(2026-12-27): Follow a Boolean selection only when every leaf is a bound answer. Why: unrelated matches need their existing scalar path. Rejected: walking every non-Nat match subject (it regresses existing programs).
             Node::Cases { subject, ref elim } if elim.family != NAT => {
-                if matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL)
-                    && selects_answers(k, subject, |id| answers.contains_key(&id))?
-                {
+                let subject_is_bool =
+                    matches!(k.get(subject), Node::Cases { elim, .. } if elim.family == BOOL);
+                if subject_is_bool && selects_answers(k, subject, |id| answers.contains_key(&id))? {
                     work.push((subject, operand, operand_ty, false));
                 }
             }
