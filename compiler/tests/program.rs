@@ -757,7 +757,7 @@ fn grouped_record_children_lower_to_individual_answers() {
 }
 
 #[test]
-fn portable_package_needs_explicit_export_grants() {
+fn portable_package_evaluates_but_needs_explicit_export_grants() {
     let original = Compiler::new()
         .check(include_bytes!(
             "../../book/src/examples/program-reverse.sigmal"
@@ -768,8 +768,8 @@ fn portable_package_needs_explicit_export_grants() {
     imported.add_portable_package("p", package).unwrap();
     let replayed = imported.check(b".p").unwrap();
     assert_eq!(
-        replayed.eval_program(&[7, 1, 9]).unwrap_err().kind,
-        ErrorKind::Unsupported
+        replayed.eval_program(&[7, 1, 9]).unwrap().unwrap(),
+        [9, 1, 7]
     );
     assert_eq!(
         replayed
@@ -777,6 +777,35 @@ fn portable_package_needs_explicit_export_grants() {
             .unwrap_err()
             .kind,
         ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn checked_ownership_contracts_do_not_block_pure_evaluation() {
+    let source = include_str!("../../book/src/examples/program-owned-byte.sigmal");
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "handles",
+            include_bytes!("../../book/src/examples/handles.sigmal"),
+        )
+        .unwrap();
+    let checked = compiler.check(source.as_bytes()).unwrap();
+    assert_eq!(checked.eval_program(b"ab").unwrap().unwrap(), b"bb");
+    assert_eq!(
+        checked
+            .program_ir("ownedByte", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let stale = source.replace("pass moved", "pass h");
+    assert!(
+        compiler
+            .check(stale.as_bytes())
+            .unwrap_err()
+            .message
+            .contains("moved handle")
     );
 }
 

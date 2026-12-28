@@ -1,0 +1,15 @@
+&{ Contract; transfer; } = .std.ownership;
+&{ H; pass; tag; } = .handles;
+&{ List; } = .std.core;
+&{ U8; widen; lowByte; wrapAdd; } = .machine;
+
+forward = \ (h : H) -> H = { moved = pass h; pass moved };
+_ (Contract 0 (H -> H) forward) = transfer H forward;
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b tail => {
+        h : H = &{ number = widen b; };
+        List.Cons U8 (lowByte (wrapAdd (tag (forward h)) 1)) tail
+    };
+}

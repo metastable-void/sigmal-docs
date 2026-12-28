@@ -361,12 +361,12 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
 /* Evaluate a checked List U8 -> List U8 or
    List U8 -> Result (List U8) (List U8) function
    without LLVM or a target runtime. The kernel reduces the checked function
-   without running SIGMAL_PROGRAM_IR's target-lowering check. Units carrying
-   ownership contracts or package evidence are unsupported. The source and
-   input are borrowed through return. A non-null resolver supplies imports;
-   with a null resolver the source must be self-contained. Follow the resolver
-   and delivery rules of sigmal_build_into. Select exactly one of delivery.out
-   and delivery.accept. is_err must point to a writable, aligned int32_t
+   without running SIGMAL_PROGRAM_IR's target-lowering check. Checked ownership
+   contracts may accompany pure evaluation. This entry takes no proof packages.
+   The source and input are borrowed through return. A non-null resolver
+   supplies imports; with a null resolver the source must be self-contained.
+   Follow the resolver and delivery rules of sigmal_build_into. Select exactly
+   one of delivery.out and delivery.accept. is_err must point to a writable, aligned int32_t
    disjoint from every other argument and callback-owned range.
    On SIGMAL_OK, *is_err is 0 for a bare List or Result.Ok and 1 for Result.Err.
    The artifact or accept callback receives the payload bytes. The accept

@@ -5,6 +5,10 @@
 
 #define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
 #define COPY "&{ List; } = .std.core; &{ U8; } = .machine; \\ (xs : List U8) -> List U8 = xs"
+#define CONTRACT_COPY "&{ Contract; transfer; } = .std.ownership; &{ List; } = .std.core; " \
+    "&{ U8; } = .machine; H = &@{} { number : U8; }; " \
+    "pass = \\ (h : H) -> H = h; _ (Contract 0 (H -> H) pass) = transfer H pass; " \
+    "\\ (xs : List U8) -> List U8 = xs"
 #define RESULT "&{ List; Result; } = .std.core; &{ U8; } = .machine; L = List U8; \\ (xs : L) -> Result L L = ^ xs { Nil => Result.Ok L L xs; Cons _ tail => Result.Err L L tail; }"
 static const char wide[] =
     "&{ Nat; List; } = .std.core; &{ U8; } = .machine; "
@@ -89,6 +93,25 @@ int main(void) {
     assert(sigmal_eval_program_into(B(".prog"), &resolver, B("\x02\x03"), &is_err, borrowed) == SIGMAL_OK);
     assert(is_err == 0 && seen.accepts == 1 && seen.length == 2);
     assert(!memcmp(seen.bytes, "\x02\x03", 2));
+
+    is_err = -7;
+    seen = (struct seen){0};
+    assert(sigmal_eval_program_into(B(CONTRACT_COPY), NULL, B("xy"), &is_err, borrowed) == SIGMAL_OK);
+    assert(is_err == 0 && seen.accepts == 1 && seen.length == 2);
+    assert(!memcmp(seen.bytes, "xy", 2));
+    seen = (struct seen){0};
+    assert(sigmal_compile(B(CONTRACT_COPY), NULL, 0, SIGMAL_PROGRAM_IR, B("noGrant"), 0,
+                          SIGMAL_X86_64, diagnostic, &seen) == SIGMAL_REQUEST_FAILED);
+    assert(seen.diagnostics == 1 && seen.status == SIGMAL_REQUEST_FAILED);
+    sigmal_program *contract_program = NULL;
+    seen = (struct seen){0};
+    assert(sigmal_program_open(B(CONTRACT_COPY), NULL, &contract_program,
+                               diagnostic, &seen) == SIGMAL_OK);
+    assert(contract_program && !seen.diagnostics);
+    is_err = -7;
+    assert(sigmal_program_eval_into(contract_program, B("z"), &is_err, borrowed) == SIGMAL_OK);
+    assert(is_err == 0 && seen.accepts == 1 && seen.length == 1 && seen.bytes[0] == 'z');
+    sigmal_program_release(contract_program);
 
     is_err = -7;
     seen = (struct seen){0};

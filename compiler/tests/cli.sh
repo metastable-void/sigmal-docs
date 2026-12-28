@@ -19,6 +19,36 @@ printf 'abc' | "$cli" eval "$src/program-free-bind.sigmal" \
     --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
 printf 'aabdc' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
+printf ab | "$cli" eval "$src/program-owned-byte.sigmal" \
+    --unit "handles=$src/handles.sigmal" > "$tmp/out" 2> "$tmp/err"
+printf bb | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+sed 's/pass moved/pass h/' "$src/program-owned-byte.sigmal" > "$tmp/moved.sigmal"
+if printf ab | "$cli" eval "$tmp/moved.sigmal" \
+    --unit "handles=$src/handles.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'moved handle' "$tmp/err"
+"$cli" prove < "$src/program-reverse.sigmal" > "$tmp/reverse-proof"
+printf '.p' > "$tmp/import.sigmal"
+printf '\007\001\011' | "$cli" eval "$tmp/import.sigmal" \
+    --portable "p=$tmp/reverse-proof" > "$tmp/out" 2> "$tmp/err"
+printf '\011\001\007' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+printf '&{ List; } = .std.core; &{ U8; } = .machine; List U8 -> List U8' > "$tmp/claim"
+printf '\007\001\011' | "$cli" eval "$tmp/import.sigmal" \
+    --unit "p=$tmp/claim" --evidence "p=$tmp/reverse-proof" > "$tmp/out" 2> "$tmp/err"
+printf '\011\001\007' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+printf '&{ List; Nat; } = .std.core; &{ U8; } = .machine; List U8 -> Nat' > "$tmp/claim"
+if "$cli" eval "$tmp/import.sigmal" --unit "p=$tmp/claim" \
+    --evidence "p=$tmp/reverse-proof" < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'proof claim differs from the requested type' "$tmp/err"
+"$cli" prove < "$src/program-stateful-session.sigmal" > "$tmp/session-proof"
+printf '\007' | "$cli" session "$tmp/import.sigmal" \
+    --portable "p=$tmp/session-proof" > "$tmp/out" 2> "$tmp/err"
+printf '\012\007\007' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
 printf '\007\001\011' | "$cli" session "$src/program-stateful-session.sigmal" \
     > "$tmp/out" 2> "$tmp/err"
 printf '\012\007\001\011\011' | cmp - "$tmp/out"
