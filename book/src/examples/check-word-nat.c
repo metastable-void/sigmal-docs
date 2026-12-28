@@ -4,6 +4,8 @@
 
 extern uint32_t wordPower(uint32_t base, uint32_t count);
 extern uint32_t wordAcc(uint32_t count, uint32_t seed);
+extern uint32_t wordIndex(uint32_t count, uint32_t seed);
+extern uint32_t wordLast(uint32_t count, uint32_t seed);
 extern uint32_t wordAfter(uint32_t base, uint32_t count);
 extern uint32_t wordNested(uint32_t count);
 extern uint32_t wordTest(uint32_t base, uint32_t count);
@@ -93,6 +95,19 @@ int check_word_nat(void) {
     }
     const uint32_t bases[] = {0, 1, 2, 257, UINT32_MAX};
     const uint32_t counts[] = {0, 1, 2, 10, 255, 256, 257, 65536};
+    for (uint32_t n = 0; n <= 8; ++n) {
+        for (unsigned i = 0; i < sizeof bases / sizeof bases[0]; ++i) {
+            uint32_t up = 0, down = bases[i];
+            for (uint32_t k = 0; k < n; ++k) {
+                up = up * 10u + k;
+                down = down * 10u + (n - 1u - k);
+            }
+            if (wordIndex(n, bases[i]) != up * 1000u + down) return 144;
+            uint32_t prev = n ? n - 1u : bases[i];
+            uint32_t last = n ? 0 : bases[i];
+            if (wordLast(n, bases[i]) != prev * 1000u + last) return 145;
+        }
+    }
     for (unsigned i = 0; i < sizeof bases / sizeof bases[0]; ++i) {
         for (unsigned j = 0; j < sizeof counts / sizeof counts[0]; ++j) {
             uint32_t expected = 1;

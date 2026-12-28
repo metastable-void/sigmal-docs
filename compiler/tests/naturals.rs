@@ -97,6 +97,60 @@ fn a_tail_recursive_record_updates_its_fields_from_the_same_old_state() {
 }
 
 #[test]
+fn word_backed_nat_steps_read_the_correct_predecessor() {
+    let bound = Export::new("wordIndex", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U32], Scalar::U32)
+        .unwrap();
+    let checked = check(include_str!(
+        "../../book/src/examples/word-nat-index.sigmal"
+    ));
+    let ir = bound.llvm_ir(&checked).unwrap();
+    assert!(ir.contains("%nat_more1 = icmp ult i64 %nat_i1, %nat_i0"));
+    assert!(ir.contains("%nat_remaining2 = sub i64 %v4, %nat_i2"));
+    let package = checked.into_proof_package().unwrap();
+    let replayed = Compiler::new()
+        .replay(&package, b".machine.U32 -> .machine.U32 -> .machine.U32")
+        .unwrap();
+    assert!(bound.llvm_ir(&replayed).unwrap().contains("%nat_pred2"));
+
+    let last = check(include_str!("../../book/src/examples/word-nat-last.sigmal"));
+    let ir = Export::new("wordLast", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U32], Scalar::U32)
+        .unwrap()
+        .llvm_ir(&last)
+        .unwrap();
+    assert!(ir.contains("%nat_pred0 = sub i64 %v0, 1"));
+    assert!(ir.contains("%nat_more3 = icmp ult i64 %nat_i3, 0"));
+}
+
+#[test]
+fn fixed_argument_and_record_tail_steps_keep_their_predecessor_order() {
+    let fixed = r"Nat = .std.core.Nat; &{ U32; wrapAdd; wrapMul; } = .machine;
+        low = \ (n : Nat) -> U32 = ^ n { Zero => 0; S k => wrapAdd (low k) 1; };
+        walk = \ (n : Nat) (m : U32) -> U32 = ^ n {
+            Zero => m;
+            S k => wrapAdd (wrapMul (walk k m) 10) (low k);
+        };
+        \ (n : U32) (m : U32) -> U32 = walk (.std.low.convert.u32.nat n) m";
+    let ir = check(fixed).llvm_ir("fixedIndex", 2).unwrap();
+    assert!(ir.contains("icmp ult i64 %nat_i1, %nat_i0"));
+    assert!(!ir.contains("nat_remaining"));
+
+    let record = r"Nat = .std.core.Nat; &{ U32; wrapAdd; } = .machine;
+        low = \ (n : Nat) -> U32 = ^ n { Zero => 0; S k => wrapAdd (low k) 1; };
+        State = &{ a : U32; b : U32; };
+        walk = \ (n : Nat) (s : State) -> State = ^ n {
+            Zero => s;
+            S k => walk k (&{ a = s.b; b = wrapAdd s.a (low k); });
+        };
+        \ (n : U32) (seed : U32) -> U32 =
+            (walk (.std.low.convert.u32.nat n) (&{ a = seed; b = 1; })).a";
+    let ir = check(record).llvm_ir("recordIndex", 2).unwrap();
+    assert!(ir.contains("nat_remaining"));
+    assert!(ir.contains("%nat_acc0_0 = phi i32 [ %arg1, %entry ]"));
+}
+
+#[test]
 fn a_scalar_nat_step_can_run_nested_scalar_and_record_folds() {
     let checked = check(include_str!(
         "../../book/src/examples/word-nat-scalar-nested-step.sigmal"
@@ -203,7 +257,7 @@ fn a_record_fold_with_a_fixed_trailing_argument_shares_its_applied_state() {
 }
 
 #[test]
-fn record_fold_lowering_keeps_its_flat_state_and_predecessor_limits() {
+fn record_fold_lowering_keeps_its_flat_state_limits() {
     let bound = Export::new("unsupportedRecord", 1)
         .with_scalars(&[Scalar::U32], Scalar::U64)
         .unwrap();
@@ -222,7 +276,10 @@ fn record_fold_lowering_keeps_its_flat_state_and_predecessor_limits() {
               S k => { s = walk k; &{ a = s.b; b = wrapAdd64 s.a s.b; } };
           };
           \ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).a",
-        r"Nat = .std.core.Nat; &{ U32; U64; wrapAdd64; } = .machine;
+    ] {
+        assert!(bound.llvm_ir(&check(source)).is_err(), "{source}");
+    }
+    let predecessor = r"Nat = .std.core.Nat; &{ U32; U64; wrapAdd64; } = .machine;
           State = &{ a : U64; b : U64; };
           walk = \ (n : Nat) -> State = ^ n {
               Zero => &{ a = 0; b = 1; };
@@ -231,10 +288,10 @@ fn record_fold_lowering_keeps_its_flat_state_and_predecessor_limits() {
                   S j => { s = walk k; &{ a = s.b; b = wrapAdd64 s.a s.b; } };
               };
           };
-          \ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).a",
-    ] {
-        assert!(bound.llvm_ir(&check(source)).is_err(), "{source}");
-    }
+          \ (n : U32) -> U64 = (walk (.std.low.convert.u32.nat n)).a";
+    let ir = bound.llvm_ir(&check(predecessor)).unwrap();
+    assert!(ir.contains("%nat_i0"));
+    assert!(ir.contains("icmp ne i64 %nat_i0, 0"));
 }
 
 #[test]
@@ -298,15 +355,12 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
             S k => ^ k { Zero => 1; S _ => wrapAdd64 (inspect k) 1; };
         };
         \ (n : U64) -> U64 = inspect (.std.low.convert.u64.nat n)";
-    assert_eq!(
-        Export::new("inspectWord64", 1)
-            .with_scalars(&[Scalar::U64], Scalar::U64)
-            .unwrap()
-            .llvm_ir(&check(predecessor))
-            .unwrap_err()
-            .kind,
-        ErrorKind::Limit
-    );
+    let ir = Export::new("inspectWord64", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(predecessor))
+        .unwrap();
+    assert!(ir.contains("icmp ne i64 %nat_i0, 0"));
 
     let direct = r"Nat = .std.core.Nat;
         &{ U64; U32; wrapMul; } = .machine;
@@ -435,13 +489,8 @@ fn a_word_backed_natural_recursor_uses_a_finite_loop() {
             S k => ^ k { Zero => 1; S _ => wrapAdd (inspect k) 1; };
         };
         \ (n : U32) -> U32 = inspect (.std.low.convert.u32.nat n)";
-    assert_eq!(
-        check(predecessor)
-            .llvm_ir("inspectWord", 1)
-            .unwrap_err()
-            .kind,
-        ErrorKind::Limit
-    );
+    let ir = check(predecessor).llvm_ir("inspectWord", 1).unwrap();
+    assert!(ir.contains("icmp ne i64 %nat_i0, 0"));
 
     let package = check(include_str!(
         "../../book/src/examples/word-nat-power.sigmal"

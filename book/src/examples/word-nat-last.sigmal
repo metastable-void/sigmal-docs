@@ -1,0 +1,18 @@
+Nat = .std.core.Nat;
+&{ U32; wrapAdd; wrapMul; } = .machine;
+low = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (low k) 1;
+};
+prev = \ (n : Nat) (m : U32) -> U32 = ^ n {
+    Zero => m;
+    S k => low k;
+};
+last = \ (n : Nat) (m : U32) -> U32 = ^ n {
+    Zero => m;
+    S k => last k (low k);
+};
+\ (n : U32) (m : U32) -> U32 = {
+    count = .std.low.convert.u32.nat n;
+    wrapAdd (wrapMul (prev count m) 1000) (last count m)
+}

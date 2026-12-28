@@ -21,13 +21,14 @@ fn two_word_backed_folds_supply_ordered_repeat_state() {
     for target in [sigmal::Target::X86_64, sigmal::Target::Wasm32] {
         binding.object(&entry, target).unwrap();
     }
-    let unsupported = WORD_NAT.replace(
+    let predecessor = WORD_NAT.replace(
         "S k => wrapAdd (twice k) 2;",
         "S k => ^ k { Zero => 1; S _ => wrapAdd (twice k) 2; };",
     );
-    assert_ne!(unsupported, WORD_NAT);
-    let entry = Compiler::new().check(unsupported.as_bytes()).unwrap();
-    assert_eq!(binding.llvm_ir(&entry).unwrap_err().kind, ErrorKind::Limit);
+    assert_ne!(predecessor, WORD_NAT);
+    let entry = Compiler::new().check(predecessor.as_bytes()).unwrap();
+    let ir = binding.llvm_ir(&entry).unwrap();
+    assert!(ir.contains("icmp ne i64 %nat_i1, 0"));
 }
 
 #[test]

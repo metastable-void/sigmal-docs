@@ -926,19 +926,14 @@ fn a_slice_fold_step_can_run_a_word_backed_fold() {
         #[cfg(feature = "llvm")]
         binding.byte_fold_object(&unit, target).unwrap();
     }
-    let unsupported = source.replace(
+    let predecessor = source.replace(
         "S k => wrapAdd (weigh sum k) sum;",
         "S k => ^ k { Zero => 1; S _ => wrapAdd (weigh sum k) sum; };",
     );
-    assert_ne!(unsupported, source);
-    let unit = Compiler::new().check(unsupported.as_bytes()).unwrap();
-    assert_eq!(
-        binding
-            .byte_fold_ir(&unit, Target::X86_64)
-            .unwrap_err()
-            .kind,
-        ErrorKind::Limit
-    );
+    assert_ne!(predecessor, source);
+    let unit = Compiler::new().check(predecessor.as_bytes()).unwrap();
+    let ir = binding.byte_fold_ir(&unit, Target::X86_64).unwrap();
+    assert!(ir.contains("icmp ne i64 %nat_i"));
 }
 
 #[test]

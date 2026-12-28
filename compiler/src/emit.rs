@@ -586,7 +586,16 @@ fn word_nat_candidate(k: &Kernel, mut id: Id) -> Option<Id> {
     None
 }
 
-fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id, Id, Id)>> {
+struct WordFold {
+    word: Id,
+    zero: Id,
+    next: Id,
+    acc: Id,
+    pred: Id,
+    reverse: bool,
+}
+
+fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFold>> {
     let (fold, trailing) = match *k.get(result) {
         Node::Cases { .. } => (result, None),
         Node::App(fold, arg) if matches!(k.get(fold), Node::Cases { .. }) => (fold, Some(arg)),
@@ -625,6 +634,7 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
     let step = elim.arms[family.index(&"S".into())?];
     let pred = k.put(Node::Var)?;
     let acc = k.put(Node::Var)?;
+    let mut reverse = false;
     let next = if let Some(arg) = trailing {
         let zero_branch = zero;
         zero = k.apply(zero_branch, arg, 0)?;
@@ -667,6 +677,7 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
                     return Ok(None);
                 }
                 zero = arg;
+                reverse = true;
                 next
             }
         } else {
@@ -677,10 +688,14 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
     } else {
         k.specialize(step, &[pred], 0)?
     };
-    if k.mentions(next, pred)? {
-        return Ok(None);
-    }
-    Ok(Some((word, zero, next, acc)))
+    Ok(Some(WordFold {
+        word,
+        zero,
+        next,
+        acc,
+        pred,
+        reverse,
+    }))
 }
 
 struct RecordWordFold {
@@ -689,6 +704,8 @@ struct RecordWordFold {
     zero: Id,
     next: Id,
     acc: Id,
+    pred: Id,
+    reverse: bool,
     fields: Vec<Field>,
     selected: usize,
 }
@@ -736,7 +753,15 @@ fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordW
     }) {
         return Ok(None);
     }
-    let Some((word, zero, next, acc)) = word_fold(k, fold, row)? else {
+    let Some(WordFold {
+        word,
+        zero,
+        next,
+        acc,
+        pred,
+        reverse,
+    }) = word_fold(k, fold, row)?
+    else {
         return Ok(None);
     };
     Ok(Some(RecordWordFold {
@@ -745,6 +770,8 @@ fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordW
         zero,
         next,
         acc,
+        pred,
+        reverse,
         fields,
         selected,
     }))
@@ -786,7 +813,13 @@ fn strict_operands(
             }
             Pending::Visit(id, ty) if seen.insert((id, ty)) => {
                 if matches!(ty, U32 | U64)
-                    && let Some((count, zero, next, acc)) = word_fold(k, id, ty)?
+                    && let Some(WordFold {
+                        word: count,
+                        zero,
+                        next,
+                        acc,
+                        ..
+                    }) = word_fold(k, id, ty)?
                 {
                     let scalar = if ty == U32 { Scalar::U32 } else { Scalar::U64 };
                     work.push(Pending::Fold(id, scalar));
@@ -1560,6 +1593,48 @@ impl<'a> Body<'a> {
         Ok(values)
     }
 
+    fn nat_predecessor(
+        &mut self,
+        k: &mut Kernel,
+        step: Id,
+        predecessor: (Id, bool),
+        count: &str,
+        position: (usize, Option<&str>),
+        depth: usize,
+    ) -> Result<(Id, Option<Id>)> {
+        let (pred, reverse) = predecessor;
+        let (n, loop_index) = position;
+        if !k.mentions(step, pred)? {
+            return Ok((step, None));
+        }
+        // DECISION(2026-12-28): Give a tail call the descending predecessor and a direct recursor the ascending predecessor. Why: the finite loop must preserve each checked successor arm's argument.
+        let index = match (reverse, loop_index) {
+            (false, Some(index)) => index.to_string(),
+            (true, None) => "0".into(),
+            (false, None) => {
+                let index = format!("%nat_pred{n}");
+                writeln!(self.ir, "  {index} = sub i64 {count}, 1").unwrap();
+                index
+            }
+            (true, Some(index)) => {
+                let remaining = format!("%nat_remaining{n}");
+                let predecessor = format!("%nat_pred{n}");
+                writeln!(
+                    self.ir,
+                    "  {remaining} = sub i64 {count}, {index}\n  {predecessor} = sub i64 {remaining}, 1"
+                )
+                .unwrap();
+                predecessor
+            }
+        };
+        let input = k.put(Node::Var)?;
+        let conversion = crate::check::word_nat_u64(k)?;
+        let natural = k.apply(conversion, input, 0)?;
+        let step = k.replace(step, pred, natural, depth)?;
+        self.inputs.insert(input, (U64, index));
+        Ok((step, Some(input)))
+    }
+
     fn nat_fold(
         &mut self,
         k: &mut Kernel,
@@ -1569,7 +1644,15 @@ impl<'a> Body<'a> {
     ) -> Result<Option<String>> {
         let output_ty = output.ty();
         let width = scalar_width(output_ty);
-        let Some((word, zero, next, acc)) = word_fold(k, result, output_ty)? else {
+        let Some(WordFold {
+            word,
+            zero,
+            next,
+            acc,
+            pred,
+            reverse,
+        }) = word_fold(k, result, output_ty)?
+        else {
             return Ok(None);
         };
         if next == acc {
@@ -1592,7 +1675,13 @@ impl<'a> Body<'a> {
             let zero_exit = self.block.clone();
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_step{n}"));
-            let stepped = self.scalar_bits_with_folds(k, next, output_ty, depth + 1)?;
+            let (next, pred_input) =
+                self.nat_predecessor(k, next, (pred, reverse), &count, (n, None), depth)?;
+            let stepped = self.scalar_bits_with_folds(k, next, output_ty, depth + 1);
+            if let Some(input) = pred_input {
+                self.inputs.remove(&input);
+            }
+            let stepped = stepped?;
             let step_exit = self.block.clone();
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_done{n}"));
@@ -1613,10 +1702,21 @@ impl<'a> Body<'a> {
         )
         .unwrap();
         self.label(format!("nat_step{n}"));
+        let (next, pred_input) = self.nat_predecessor(
+            k,
+            next,
+            (pred, reverse),
+            &count,
+            (n, Some(&format!("%nat_i{n}"))),
+            depth,
+        )?;
         self.inputs.insert(acc, (output_ty, answer.clone()));
         // shortcut: invariant inner folds rerun here; hoist them only with their execution condition.
         let stepped = self.scalar_bits_with_folds(k, next, output_ty, depth + 1);
         self.inputs.remove(&acc);
+        if let Some(input) = pred_input {
+            self.inputs.remove(&input);
+        }
         let stepped = stepped?;
         let step_exit = self.block.clone();
         writeln!(self.ir, "  br label %nat_latch{n}").unwrap();
@@ -1662,8 +1762,20 @@ impl<'a> Body<'a> {
             let zero_exit = self.block.clone();
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_step{n}"));
-            let step = k.project(fold.next, &selected.name)?;
-            let step = self.scalar_bits_with_folds(k, step, ty, depth + 1)?;
+            let (next, pred_input) = self.nat_predecessor(
+                k,
+                fold.next,
+                (fold.pred, fold.reverse),
+                &count,
+                (n, None),
+                depth,
+            )?;
+            let step = k.project(next, &selected.name)?;
+            let step = self.scalar_bits_with_folds(k, step, ty, depth + 1);
+            if let Some(input) = pred_input {
+                self.inputs.remove(&input);
+            }
+            let step = step?;
             let step_exit = self.block.clone();
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
             self.label(format!("nat_done{n}"));
@@ -1714,6 +1826,14 @@ impl<'a> Body<'a> {
                 .collect(),
         ))?;
         let step = k.replace(fold.next, fold.acc, previous, depth)?;
+        let (step, pred_input) = self.nat_predecessor(
+            k,
+            step,
+            (fold.pred, fold.reverse),
+            &count,
+            (n, Some(&format!("%nat_i{n}"))),
+            depth,
+        )?;
         for (_, var, field_ty, answer) in &vars {
             self.inputs.insert(*var, (*field_ty, answer.clone()));
         }
@@ -1728,6 +1848,9 @@ impl<'a> Body<'a> {
         })();
         for (_, var, _, _) in &vars {
             self.inputs.remove(var);
+        }
+        if let Some(input) = pred_input {
+            self.inputs.remove(&input);
         }
         let stepped = stepped?;
         let step_exit = self.block.clone();
