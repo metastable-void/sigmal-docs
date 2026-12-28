@@ -64,6 +64,18 @@ extern "C" fn run() -> ! {
         Compiler::new().check(source.as_bytes()).unwrap();
     }
     log(b"Checked 8192 bindings twice\n");
+    assert_eq!(
+        Compiler::new()
+            .check(include_bytes!(
+                "../../../book/src/examples/program-reverse.sigmal"
+            ))
+            .unwrap()
+            .eval_program(&[7, 1, 9])
+            .unwrap()
+            .unwrap(),
+        [9, 1, 7]
+    );
+    log(b"Evaluated byte reversal\n");
     let mut compiler = Compiler::new();
     compiler
         .add_unit(
