@@ -314,6 +314,64 @@ fn an_inferred_motive_level_cannot_depend_on_the_scrutinee() {
     );
 }
 
+fn omega_row() -> Item {
+    a![
+        Uint(7),
+        a![a![key("n"), family(0)], a![key("A"), a![Uint(20), var(0)]]]
+    ]
+}
+
+#[test]
+fn version_five_replays_an_inferred_omega_motive() {
+    let row = omega_row();
+    let answer = a![
+        Uint(8),
+        row.clone(),
+        a![a![key("n"), ctor("Zero")], a![key("A"), family(0)]]
+    ];
+    let proof = a![
+        Uint(12),
+        Uint(0),
+        a![],
+        lam(family(0), row.clone()),
+        a![
+            a![key("Zero"), answer.clone()],
+            a![key("S"), lam(family(0), lam(row.clone(), answer))]
+        ],
+        a![],
+        ctor("Zero")
+    ];
+    let mut package = profile_package("Nat", row, proof);
+    *edit(&mut package, &[1]) = Uint(5);
+    Compiler::new()
+        .replay(&bytes(&package), b"&{ n : .std.core.Nat; A : $ { n }; }")
+        .unwrap();
+}
+
+#[test]
+fn an_imported_written_omega_motive_is_rejected() {
+    let nat = family(0);
+    let claim = pi(
+        nat.clone(),
+        a![Uint(25), a![Uint(29), nat.clone(), a![Uint(26), var(0)]]],
+    );
+    let mut package = profile_package("Nat", claim, lam(nat, omega_row()));
+    *edit(&mut package, &[1]) = Uint(6);
+    let mut compiler = Compiler::new();
+    compiler.add_portable_package("m", bytes(&package)).unwrap();
+    let source = br"Nat = .std.core.Nat;
+        \ (x : Nat) -> .m x = ^ x : .m {
+            Zero => &{ n = 0; A = Nat; };
+            S y => &{ n = 0; A = Nat; };
+        }";
+    let error = compiler.check(source).unwrap_err();
+    assert!(error.message.contains("finite motive universe"), "{error}");
+    let omitted = std::str::from_utf8(source)
+        .unwrap()
+        .replace("^ x : .m {", "^ x {");
+    compiler.check(omitted.as_bytes()).unwrap();
+}
+
 #[test]
 fn a_replayed_step_can_receive_its_function_after_the_fold() {
     // The step is still a variable when the eliminator sees the constructor.

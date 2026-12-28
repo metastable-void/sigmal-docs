@@ -1,6 +1,6 @@
 # Constructors and recursors
 
-A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. The motive takes values in one universe, independent of the indices and the subject. A caller can supply a finite level that depends on an enclosing static parameter. For a [nominal record](#expansion-of-a-nominal-record), the checker can infer the level of the payload and of a match on the wrapper. [Inductive families](type-system.md#inductive-families-and-elimination)
+A match or structurally recursive function elaborates to a recursor for a checked inductive family. The constructor key selects the branch. The recursor supplies a recursive result for each child specified by the family. The rules below give the types and computation equations for the families used in the book. The motive takes values in one universe, independent of the indices and the subject. A caller can supply a finite level that depends on an enclosing static parameter. An unwritten motive may use a checker-inferred level. For a [nominal record](#expansion-of-a-nominal-record), the checker can infer the payload and wrapper match levels even with a written motive. [Inductive families](type-system.md#inductive-families-and-elimination)
 
 ## Core forms
 

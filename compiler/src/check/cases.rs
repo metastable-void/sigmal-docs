@@ -115,8 +115,16 @@ impl Checker<'_> {
         depth: usize,
     ) -> Result<Id> {
         let motive = self.term(source, env, None, depth)?;
-        self.motive_level(family, motive)
+        let level = self
+            .motive_level(family, motive)
             .map_err(|e| e.at(&source.span))?;
+        // DECISION(2026-12-28): Require finite levels for written motives. Why: omitted motives and nominal wrappers may use inferred higher levels.
+        if !self.kernel.finite_level(level)? && self.wrapper(family.input.ty)?.is_none() {
+            return Err(Diagnostic::new(
+                source.span.clone(),
+                "a caller-supplied match needs a finite motive universe",
+            ));
+        }
         Ok(motive.value)
     }
 
