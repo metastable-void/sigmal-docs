@@ -1,0 +1,14 @@
+B = .std.core.Bool;
+N = .std.core.Nat;
+T = \ (b : B) (n : N) -> $ { 0 } = #{
+    Done : T B.True 0;
+    FalseDone : T B.False 0;
+    Step : \ (n : N) -> T B.True n -> T B.True (N.S n);
+};
+M = \ (b : B) (n : N) (_ : T b n) -> $ { 0 } = N;
+sum = \ (n : N) (x : T B.True n) (acc : T B.True n) -> N =
+    ^ x : M {
+        Done => 0;
+        Step m t => sum m t t;
+    };
+sum 1 (T.Step 0 T.Done) (T.Step 0 T.Done)

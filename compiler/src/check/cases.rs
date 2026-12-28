@@ -271,7 +271,7 @@ impl Checker<'_> {
             if !self.kernel.finite_level(level)? {
                 return Ok(None);
             }
-            // DECISION(2026-12-28): Lift only motives and accumulator domains independent of the original subject and variable indices. Why: each recursive child needs its own indices and subject; the product rebinds accumulator IDs. Rejected: lifting captured source indices (it can change a child's claim).
+            // DECISION(2026-12-28): Reindex accumulator domains only when the motive leaves changed binders alone and each used generic index keeps its type. Why: substitution then preserves the checked domains at every child. Rejected: reindexing a captured changed binder (the motive may use its original type).
             if self.kernel.mentions(motive, family.input.value)? {
                 return Ok(None);
             }
@@ -281,17 +281,35 @@ impl Checker<'_> {
                 }
             }
             for &index in indices {
-                if matches!(self.kernel.get(index), Node::Var) {
-                    if self.kernel.mentions(motive, index)? {
-                        return Ok(None);
-                    }
-                    for &(_, domain) in trailing {
-                        if self.kernel.mentions(domain, index)? {
-                            return Ok(None);
-                        }
-                    }
+                if matches!(self.kernel.get(index), Node::Var)
+                    && self.kernel.mentions(motive, index)?
+                {
+                    return Ok(None);
                 }
             }
+            let mut changing = Vec::new();
+            for &(var, domain) in trailing {
+                let mut depends = false;
+                for &index in indices {
+                    if matches!(self.kernel.get(index), Node::Var)
+                        && self.kernel.mentions(domain, index)?
+                    {
+                        depends = true;
+                    }
+                }
+                for &previous in &changing {
+                    if self.kernel.mentions(domain, previous)? {
+                        depends = true;
+                    }
+                }
+                if depends {
+                    if self.kernel.mentions(motive, var)? {
+                        return Ok(None);
+                    }
+                    changing.push(var);
+                }
+            }
+            let indexed_trailing = !changing.is_empty();
             let written = self.kernel.apply_motive(motive, family.input, 0)?;
             if !self.kernel.equal(written, f.result, 0)? {
                 return Err(Diagnostic::new(
@@ -302,6 +320,7 @@ impl Checker<'_> {
             let mut family_ty = self.kernel.family(family.head)?.head_type;
             let mut instance = family.head;
             let mut generic = Vec::new();
+            let mut reindex = BTreeMap::new();
             for (i, &arg) in family.args.iter().enumerate() {
                 let Node::Pi {
                     var,
@@ -315,11 +334,33 @@ impl Checker<'_> {
                     arg
                 } else {
                     let var = self.kernel.put(Node::Var)?;
+                    if indexed_trailing
+                        && let Some(&(_, original_domain)) = f.binders[..subject_index]
+                            .iter()
+                            .find(|&&(candidate, _)| candidate == arg)
+                    {
+                        let original_domain = self.kernel.rewrite(original_domain, &reindex, 0)?;
+                        if self.kernel.equal(original_domain, domain, 0)? {
+                            reindex.insert(arg, var);
+                        }
+                    }
                     generic.push((var, domain));
                     var
                 };
                 family_ty = self.kernel.replace(result, var, arg, 0)?;
                 instance = self.kernel.apply(instance, arg, 0)?;
+            }
+            if indexed_trailing {
+                for &index in indices {
+                    if matches!(self.kernel.get(index), Node::Var) && !reindex.contains_key(&index)
+                    {
+                        for &(_, domain) in trailing {
+                            if self.kernel.mentions(domain, index)? {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                }
             }
             let child = self.kernel.put(Node::Var)?;
             let at_child = self.kernel.apply_motive(
@@ -330,7 +371,15 @@ impl Checker<'_> {
                 },
                 0,
             )?;
-            let body = self.kernel.products(trailing, at_child)?;
+            let body = if indexed_trailing {
+                let mut rewritten = Vec::with_capacity(trailing.len());
+                for &(var, domain) in trailing {
+                    rewritten.push((var, self.kernel.rewrite(domain, &reindex, 0)?));
+                }
+                self.kernel.products(&rewritten, at_child)?
+            } else {
+                self.kernel.products(trailing, at_child)?
+            };
             let body = self.kernel.put(Node::Lam { var: child, body })?;
             Some(self.kernel.lambdas(&generic, body)?)
         } else {

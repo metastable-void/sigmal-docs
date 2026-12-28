@@ -511,6 +511,166 @@ fn a_written_motive_rebinds_a_captured_accumulator_for_each_child() {
 }
 
 #[test]
+fn a_written_motive_reindexes_an_accumulator_domain() {
+    let source = include_str!("../../book/src/examples/closed-index-indexed-accumulator.sigmal");
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let prefix = source.split("sum =").next().unwrap();
+    let call = "sum 1 (T.Step 0 T.Done) (T.Step 0 T.Done)";
+    let open = source.replace(call, "sum");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (n : N) (x : T B.True n) (acc : T B.True n) -> N").as_bytes(),
+        )
+        .unwrap();
+    let complete = source.replace("Done => 0;", "Done => 0; FalseDone => 0;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let complete = complete.replace(call, "sum");
+    let package = compiler()
+        .check(complete.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (n : N) (x : T B.True n) (acc : T B.True n) -> N").as_bytes(),
+        )
+        .unwrap();
+    let captured = format!(
+        "{prefix}{}",
+        r"keep = \ (n : N) (x : T B.True n) (A : $ { 0 }) (a : A) (acc : T B.True n) -> A =
+    ^ x : (\ (b : B) (k : N) (_ : T b k) -> $ { 0 } = A) {
+        Done => a;
+        Step m t => keep m t A a t;
+    };
+keep 1 (T.Step 0 T.Done) N 3 (T.Step 0 T.Done)"
+    );
+    assert_eq!(
+        compiler().check(captured.as_bytes()).unwrap().as_nat(),
+        Some(3)
+    );
+    let open = captured.replace("keep 1 (T.Step 0 T.Done) N 3 (T.Step 0 T.Done)", "keep");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!(
+                "{prefix}\\ (n : N) (x : T B.True n) (A : $ {{ 0 }}) (a : A) (acc : T B.True n) -> A"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("sum m t t", "sum m t acc"));
+    let dependent_index = r"B = .std.core.Bool;
+N = .std.core.Nat;
+At = \ (b : B) -> $ { 0 } = ^ b { True => N; False => B; };
+T = \ (b : B) (n : At b) -> $ { 0 } = #{
+    Done : T B.True 0;
+    FalseDone : T B.False B.False;
+    Step : \ (n : N) -> T B.True n -> T B.True (N.S n);
+};
+M = \ (b : B) (n : At b) (_ : T b n) -> $ { 0 } = N;
+sum = \ (n : N) (x : T B.True n) (acc : T B.True n) -> N =
+    ^ x : M { Done => 0; Step m t => sum m t t; };
+sum 0 T.Done T.Done";
+    let error = compiler().check(dependent_index.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("recursive calls need"), "{error}");
+}
+
+#[test]
+fn an_unrelated_dependent_index_does_not_block_a_written_motive() {
+    let source = r"B = .std.core.Bool;
+N = .std.core.Nat;
+At = \ (b : B) -> $ { 0 } = #{ Zero : At B.True; Off : At B.False; };
+T = \ (b : B) (i : At b) (n : N) -> $ { 0 } = #{
+    Done : T B.True At.Zero 0;
+    No : T B.False At.Off 0;
+    Step : \ (m : N) -> T B.True At.Zero m -> T B.True At.Zero (N.S m);
+};
+M = \ (b : B) (i : At b) (n : N) (_ : T b i n) -> $ { 0 } = N;
+sum = \ (i : At B.True) (n : N) (x : T B.True i n) (acc : T B.True At.Zero n) -> N =
+    ^ x : M { Done => 0; Step m t => sum At.Zero m t t; };
+sum At.Zero 1 (T.Step 0 T.Done) (T.Step 0 T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let prefix = source.split("sum =").next().unwrap();
+    let open = source.replace("sum At.Zero 1 (T.Step 0 T.Done) (T.Step 0 T.Done)", "sum");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!(
+                "{prefix}\\ (i : At B.True) (n : N) (x : T B.True i n) (acc : T B.True At.Zero n) -> N"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_written_motive_reindexes_two_dependent_indices_together() {
+    let source = r"B = .std.core.Bool;
+N = .std.core.Nat;
+W = \ (n : N) -> $ { 0 } = #{
+    Zero : W 0;
+    Next : \ (m : N) -> W m -> W (N.S m);
+};
+T = \ (b : B) (n : N) (w : W n) -> $ { 0 } = #{
+    Done : T B.True 0 W.Zero;
+    Off : T B.False 0 W.Zero;
+    Step : \ (m : N) (j : W m) -> T B.True m j -> T B.True (N.S m) (W.Next m j);
+};
+M = \ (b : B) (n : N) (w : W n) (_ : T b n w) -> $ { 0 } = N;
+f = \ (n : N) (w : W n) (x : T B.True n w) (acc : T B.True n w) -> N =
+    ^ x : M { Done => 0; Step m j t => f m j t t; };
+f 1 (W.Next 0 W.Zero) (T.Step 0 W.Zero T.Done) (T.Step 0 W.Zero T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let prefix = source.split("f =").next().unwrap();
+    let open = source.replace(
+        "f 1 (W.Next 0 W.Zero) (T.Step 0 W.Zero T.Done) (T.Step 0 W.Zero T.Done)",
+        "f",
+    );
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (n : N) (w : W n) (x : T B.True n w) (acc : T B.True n w) -> N")
+                .as_bytes(),
+        )
+        .unwrap();
+}
+
+#[test]
 fn a_written_motive_inducts_at_a_closed_index() {
     let source = include_str!("../../book/src/examples/closed-index-induction.sigmal");
     let package = compiler()
