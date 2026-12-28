@@ -170,8 +170,34 @@ F = \ (b : Bool) -> $ { 0 } = T b -> U32;
 }";
     let c = Compiler::new();
     let ir = |s: &str| c.check(s.as_bytes()).unwrap().llvm_ir("choose", 1).unwrap();
+    // DECISION(2026-12-29): Compare expanded pure SSA results. Why: equivalent branches can share instructions without changing their wiring. Rejected: exact IR text (it depends on instruction sharing).
+    let expanded = |source: &str| {
+        let code = ir(source);
+        let mut definitions = Vec::new();
+        let mut result = None;
+        for line in code.lines().map(str::trim) {
+            if let Some((name, rhs)) = line.split_once(" = ") {
+                assert_eq!(name, format!("%v{}", definitions.len()));
+                assert!(
+                    ["icmp ", "trunc ", "zext ", "add ", "select "]
+                        .iter()
+                        .any(|op| rhs.starts_with(op))
+                );
+                definitions.push(rhs.to_owned());
+            } else if let Some(value) = line.strip_prefix("ret i32 ") {
+                result = Some(value.to_owned());
+            } else {
+                assert!(line.starts_with("define i32 ") || line == "entry:" || line == "}");
+            }
+        }
+        let mut result = result.unwrap();
+        for (index, rhs) in definitions.iter().enumerate().rev() {
+            result = result.replace(&format!("%v{index}"), &format!("({rhs})"));
+        }
+        result
+    };
     for src in [&nested, &reversed] {
-        assert_eq!(ir(src), ir(direct));
+        assert_eq!(expanded(src), expanded(direct));
         for (input, expected) in [(298, 42), (299, 300), (600, 88), (601, 602)] {
             let applied = format!("{{ {src} }} {input}");
             assert_eq!(
@@ -180,10 +206,15 @@ F = \ (b : Bool) -> $ { 0 } = T b -> U32;
             );
         }
     }
-    assert_eq!(
-        ir(&operand),
-        ir(&direct.replace("eqWord x 600", "eqWord (wrapAdd 1 x) 298"))
-    );
+    let expected = direct.replace("eqWord x 600", "eqWord (wrapAdd 1 x) 298");
+    assert_eq!(expanded(&operand), expanded(&expected));
+    for input in [297, 298, 600, 601] {
+        let applied = |source: &str| format!("{{ {source} }} {input}");
+        assert_eq!(
+            c.check(applied(&operand).as_bytes()).unwrap().as_u32(),
+            c.check(applied(&expected).as_bytes()).unwrap().as_u32()
+        );
+    }
 }
 
 #[test]

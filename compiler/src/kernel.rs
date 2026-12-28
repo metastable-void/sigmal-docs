@@ -1459,7 +1459,17 @@ impl Kernel {
                         value = match *self.get(parent) {
                             Node::Binary(op, ..) => self.binary(op, lhs, value)?,
                             Node::App(..) => match self.prepare_application(lhs, value, d)? {
-                                Evaluation::Value(v) => v,
+                                Evaluation::Value(v) => {
+                                    // DECISION(2026-12-29): Reuse an unchanged stuck application after substitution. Why: fresh IDs duplicate shared arithmetic plans. Rejected: skipping application preparation (it can beta-reduce).
+                                    match (self.get(parent), self.get(v)) {
+                                        (Node::App(old_f, old_arg), Node::App(f, arg))
+                                            if old_f == f && old_arg == arg =>
+                                        {
+                                            parent
+                                        }
+                                        _ => v,
+                                    }
+                                }
                                 Evaluation::Body(body, bindings) => {
                                     pending.push(Pending::Save(parent));
                                     pending
@@ -2937,6 +2947,29 @@ mod tests {
         let closed = k.replace(open, y, ZERO, 0)?;
         let expected = k.bound(y, NAT, y)?;
         assert!(k.equal(closed, expected, 0)?);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unchanged_open_application_keeps_its_identity_after_rewriting() -> Result<()> {
+        let mut k = Kernel::new(Limits::default())?;
+        let f = k.put(Node::Var)?;
+        let x = k.put(Node::Var)?;
+        let y = k.put(Node::Var)?;
+        let unrelated_app = k.put(Node::App(f, f))?;
+        let app = k.put(Node::App(f, x))?;
+        assert_eq!(k.replace(app, unrelated_app, ZERO, 0)?, app);
+        let unchanged = k.rewrite(app, &BTreeMap::from([(y, ZERO)]), 0)?;
+        assert_eq!(unchanged, app);
+        assert_eq!(k.replace(unchanged, app, ZERO, 0)?, ZERO);
+
+        let changed = k.rewrite(app, &BTreeMap::from([(x, ZERO)]), 0)?;
+        assert_ne!(changed, app);
+        assert!(matches!(k.get(changed), Node::App(head, ZERO) if *head == f));
+
+        let identity = k.put(Node::Lam { var: x, body: x })?;
+        let redex = k.put(Node::App(identity, y))?;
+        assert_eq!(k.rewrite(redex, &BTreeMap::from([(f, ZERO)]), 0)?, y);
         Ok(())
     }
 

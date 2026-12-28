@@ -425,6 +425,27 @@ fn buffered_nat_choices_reuse_shared_open_arms() {
 }
 
 #[test]
+fn buffered_nat_choices_reuse_shared_carried_folds() {
+    let mut source = String::from(
+        r"Nat = .std.core.Nat; S = Nat.S;
+        add = \ (a : Nat) (b : Nat) -> Nat = ^ a { Zero => b; S k => S (add k b); };
+        \ (n : Nat) -> Nat = { p0 = S n; ",
+    );
+    for i in 1..=20 {
+        let previous = i - 1;
+        source.push_str(&format!(
+            "p{i} = ^ n {{ Zero => add p{previous} n; S k => add p{previous} k; }}; "
+        ));
+    }
+    source.push_str("p20 }");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    let ir = Export::new("sharedCarried", 1)
+        .nat_ir(&unit, Target::X86_64)
+        .unwrap();
+    assert_eq!(ir.matches("_is_zero = icmp eq").count(), 20);
+}
+
+#[test]
 fn buffered_nat_export_lowers_only_checked_predecessor() {
     let source = include_bytes!("../../book/src/examples/runtime-nat-pred.sigmal");
     let unit = Compiler::new().check(source).unwrap();
