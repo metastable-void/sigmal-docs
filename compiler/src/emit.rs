@@ -43,7 +43,7 @@ pub(crate) use c_abi::c_abi_ir;
 mod nat;
 pub(crate) use nat::nat_ir;
 mod program;
-pub(crate) use program::program_ir;
+pub(crate) use program::{eval_program, program_ir};
 mod list;
 pub(crate) use list::list_ir;
 mod variant;

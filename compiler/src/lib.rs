@@ -1753,6 +1753,13 @@ impl Checked {
         Export::new(export, 0).program_ir(self, target)
     }
 
+    /// Evaluate a checked pure byte-list program without target code generation.
+    /// The inner result distinguishes the standard Result's Ok and Err payloads;
+    /// a bare List U8 result is Ok. Evaluation uses the budget left by checking.
+    pub fn eval_program(&self, input: &[u8]) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
+        emit::eval_program(self, input)
+    }
+
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn program_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
         Export::new(export, 0).program_object(self, target)

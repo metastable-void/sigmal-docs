@@ -5,6 +5,69 @@ use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
+pub(crate) fn eval_program(
+    unit: &Checked,
+    input: &[u8],
+) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
+    let program = Program::build(unit)?;
+    let mut k = program.kernel;
+    // DECISION(2026-12-28): Construct the checked List U8 family here. Why: the sequence profile's cached constructors belong to its Fin 256 byte carrier.
+    let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
+    let (head, parameters) = k.spine(list)?;
+    let family = k.family(head)?;
+    let (nil_index, cons_index) = (family.index(&"Nil".into())?, family.index(&"Cons".into())?);
+    let nil = k.constructor(head, nil_index, &parameters)?.value;
+    let cons = k.constructor(head, cons_index, &parameters)?.value;
+    let mut list = nil;
+    for &byte in input.iter().rev() {
+        let value = k.put(Node::Word(U8, u64::from(byte)))?;
+        list = k.specialize(cons, &[value, list], 0)?;
+    }
+    let mut result = k.replace(program.root, program.input, list, 0)?;
+    let mut error = false;
+    if let Some((ok, err)) = program.result_tags {
+        let (head, args) = k.spine(result)?;
+        let Node::Constructor(_, tag) = *k.get(head) else {
+            return Err(Diagnostic::unsupported(
+                "a pure program did not produce a Result",
+            ));
+        };
+        error = tag == err;
+        if tag != ok && !error {
+            return Err(Diagnostic::unsupported(
+                "a pure program produced another Result constructor",
+            ));
+        }
+        result = *args
+            .last()
+            .ok_or_else(|| Diagnostic::unsupported("missing Result payload"))?;
+    }
+    let mut bytes = Vec::new();
+    loop {
+        if k.equal(result, nil, 0)? {
+            break;
+        }
+        let Some((head, [value, tail])) = k.split_args::<2>(result) else {
+            return Err(Diagnostic::unsupported(
+                "a pure program did not produce a byte list",
+            ));
+        };
+        if !k.equal(head, cons, 0)? {
+            return Err(Diagnostic::unsupported(
+                "a pure program produced another list constructor",
+            ));
+        }
+        let Node::Word(U8, byte) = *k.get(value) else {
+            return Err(Diagnostic::unsupported(
+                "a pure program produced a non-byte element",
+            ));
+        };
+        bytes.push(byte as u8);
+        result = tail;
+    }
+    Ok(if error { Err(bytes) } else { Ok(bytes) })
+}
+
 #[derive(Clone, Debug)]
 enum Expr {
     Var(Id),

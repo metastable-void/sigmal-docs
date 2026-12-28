@@ -630,6 +630,15 @@ fn external_free_replies_replay_through_checked_decoders() {
     for target in [Target::X86_64, Target::Wasm32] {
         unit.program_ir("freeReplay", target).unwrap();
     }
+    for (replies, expected) in [
+        (&[][..], Ok(vec![1, 10])),
+        (&[7][..], Ok(vec![1, 7])),
+        (&[7, 1][..], Ok(vec![1, 12])),
+        (&[7, 1, 9][..], Ok(vec![0, 9])),
+        (&[7, 2][..], Err(Vec::new())),
+    ] {
+        assert_eq!(unit.eval_program(replies).unwrap(), expected);
+    }
     let (before, after) = core::str::from_utf8(source)
         .unwrap()
         .rsplit_once("decode = decodeU8;")
@@ -638,6 +647,40 @@ fn external_free_replies_replay_through_checked_decoders() {
     let error = check(invalid.as_bytes()).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Invalid);
     assert_eq!(error.message, "expression does not have the expected type");
+}
+
+#[test]
+fn pure_program_evaluator_checks_its_input_shape() {
+    let copy = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-copy.sigmal"
+        ))
+        .unwrap();
+    let input: Vec<_> = (0..100).collect();
+    assert_eq!(copy.eval_program(&input).unwrap(), Ok(input));
+    let reverse = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-reverse.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(reverse.eval_program(&[9, 5, 6]).unwrap(), Ok(vec![6, 5, 9]));
+    let result = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-result.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(result.eval_program(&[0]).unwrap(), Err(vec![63]));
+    assert_eq!(
+        copy.eval_program(&vec![0; 50_000]).unwrap_err().kind,
+        ErrorKind::Limit
+    );
+    let scalar = Compiler::new()
+        .check(b"\\ (n : .std.core.Nat) -> .std.core.Nat = n")
+        .unwrap();
+    assert_eq!(
+        scalar.eval_program(&[]).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
 }
 
 #[test]
