@@ -670,8 +670,9 @@ sigmal_status sigmal_build_variant_maps_into(const sigmal_request *request,
    and SIGMAL_REPEAT. REPEAT uses all scalar inputs of this export.
    Pointers precede scalar arguments in table order as for sigmal_build_operations.
    SIGMAL_RECORD_CALL binds a linked x86-64 System V or wasm32 C function returning a flat
-   record. Set signature empty and types to its parameter types followed by
-   one record result type, using sigmal_c_type above. Scalar parameters may
+   structural record. Source code can use a nominal type's public Wrap
+   constructor to convert it. Set signature empty and types to its parameter
+   types followed by one record result type, using sigmal_c_type above. Scalar parameters may
    use any scalar tag except UNIT. Record fields use U64/I64/FLOAT64, or
    exactly two U32/I32 fields.
    Use SIGMAL_X86_64 or SIGMAL_WASM32 for IR and objects. An x86-64 executable

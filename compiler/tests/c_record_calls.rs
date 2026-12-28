@@ -27,10 +27,39 @@ const ARG_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument
 const STACK_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument-stack.sigmal");
 const SRET_SOURCE: &str = include_str!("../../book/src/examples/c-record-argument-sret.sigmal");
 const WORD_CALL: &str = include_str!("../../book/src/examples/c-word-pair-call.sigmal");
+const NOMINAL_ADAPTER: &str =
+    include_str!("../../book/src/examples/c-record-call-nominal-adapter.sigmal");
 const WORD_PAIR: &[(&str, Scalar)] = &[("code", Scalar::U32), ("len", Scalar::U32)];
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new().check(source.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_c_record_reply_can_be_wrapped_explicitly_as_a_nominal_value() {
+    let entry = Export::new("runPair", 1)
+        .with_scalars(&[Scalar::U64], Scalar::U64)
+        .unwrap()
+        .with_record_call("makePair", U64_PARAM, PAIR)
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = entry
+            .llvm_ir_for(&checked(NOMINAL_ADAPTER), target)
+            .unwrap();
+        assert_eq!(ir.matches("@makePair(").count(), 2, "{ir}");
+    }
+
+    let implicit = NOMINAL_ADAPTER
+        .replace(
+            "makePair : U64 -> (Payload -> R) -> R",
+            "makePair : U64 -> (Pair -> R) -> R",
+        )
+        .replace("row : Payload", "row : Pair")
+        .replace("Pair.Wrap row", "row");
+    assert_eq!(
+        entry.llvm_ir(&checked(&implicit)).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
 }
 
 #[test]

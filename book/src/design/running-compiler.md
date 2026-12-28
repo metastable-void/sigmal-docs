@@ -2568,7 +2568,7 @@ request.arity = 2;
 sigmal_status status = sigmal_build_c_records_into(&request, NULL, types, 3, delivery);
 ```
 
-Here `B` constructs a `sigmal_bytes` view of a string literal, as in the [C test](../../../compiler/c-api/test.c). This record uses the three full-width scalar types. Scalar entries outside records accept the ordinary scalar tags, with `Unit` only as a result. The [C embedding caller](../examples/c-api-record-caller.c) links the object returned by this call and checks its result.
+Here `B` constructs a `sigmal_bytes` view of a string literal, as in the [C test](../../../compiler/c-api/test.c). This record uses `U64` and `Float64`; `I64` is also supported. Scalar entries outside records accept the ordinary scalar tags, with `Unit` only as a result. The [C embedding caller](../examples/c-api-record-caller.c) links the object returned by this call and checks its result.
 
 `object` returns ELF object bytes in memory. The embedding can pass them to the [in-memory linker](#linking-a-separately-compiled-function) or store them through its own provider. The [C caller](../examples/source-record-caller.c) checks this return, a three-field result, two-register results, and a call in which a two-field argument moves wholly to the stack so a following scalar still gets the last integer register. The Rust test links and runs that caller on x86-64 Linux. The C ABI rule is [specified separately](ffi-layout.md#passing-records-by-value-on-x86-64-system-v).
 
@@ -2620,7 +2620,7 @@ let entry = Export::new("runPair", 1)
 let object = entry.object(&unit, Target::X86_64)?;
 ```
 
-The target calls `makePair` once and supplies its result as a Sigmal record. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. The same test supplies a C object to the embedded linker, then runs a client against the resulting shared library.
+The target calls `makePair` once and supplies its result as a structural Sigmal record. A nominal type can be introduced explicitly with its public `Wrap` constructor. The [nominal adapter](../examples/c-record-call-nominal-adapter.sigmal) receives the same C payload, constructs `Pair.Wrap row`, and passes the resulting `Pair` to a function requiring its brand. The compiler checks the record fields and rejects an operation signature that claims to return `Pair` directly. A [three-field version](../examples/c-record-call-wide.sigmal) uses the C hidden result pointer. The [C caller](../examples/c-record-call-caller.c) counts calls and checks both results. The same test supplies a C object to the embedded linker, then runs a client against the resulting shared library.
 
 Select `Target::Wasm32` in `object` or `llvm_ir_for` for the [wasm32 C ABI](ffi-layout.md#passing-records-by-value-on-wasm32). A record with one full-width field travels as that scalar. A record with two or more fields uses an indirect argument or hidden result pointer, regardless of earlier scalar arguments. The [Rust IR test](../../../compiler/tests/c_record_calls.rs) checks these cases and keeps the targetless `llvm_ir` spelling equivalent to x86-64 System V.
 

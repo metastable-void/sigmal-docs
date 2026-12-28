@@ -1,0 +1,11 @@
+&{ U64; Float64; toBits64; wrapAdd64; } = .machine;
+
+Pair = &@{} { left : U64; right : Float64; };
+Payload = &{ left : U64; right : Float64; };
+Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
+    makePair : U64 -> (Payload -> R) -> R;
+};
+read = \ (pair : Pair) -> U64 = wrapAdd64 pair.left (toBits64 pair.right);
+
+\ (R : $ { 0 }) (done : U64 -> R) (io : Calls R) (x : U64) -> R =
+    io.makePair x \ (row : Payload) -> R = done (read (Pair.Wrap row))

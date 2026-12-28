@@ -1365,7 +1365,8 @@ impl<'a> BoundExport<'a> {
 
     /// Bind a linked x86-64 System V or wasm32 C function returning a flat record.
     /// Parameters can be scalars or flat records. The checked operation
-    /// receives the result record once through its continuation.
+    /// receives a structural result record once through its continuation.
+    /// Source code can wrap it with a nominal type's public `Wrap` constructor.
     pub fn with_record_call(
         self,
         name: &'a str,
