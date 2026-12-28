@@ -7,6 +7,34 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
+printf 'ab' | "$cli" eval "$src/program-result.sigmal" > "$tmp/out" 2> "$tmp/err"
+printf 'ab' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+status=0
+printf 'a\000b' | "$cli" eval "$src/program-result.sigmal" > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 4
+test ! -s "$tmp/out"
+printf '?' | cmp - "$tmp/err"
+printf 'abc' | "$cli" eval "$src/program-free-bind.sigmal" \
+    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
+printf 'aabdc' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+printf '\\ (n : .std.core.Nat) -> .std.core.Nat = n\n' > "$tmp/not-list"
+if "$cli" eval "$tmp/not-list" < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq "$tmp/not-list: a pure byte-list program needs List U8 input" "$tmp/err"
+if [ -c /dev/full ]; then
+    if printf 'ab' | "$cli" eval "$src/program-result.sigmal" > /dev/full 2> "$tmp/err"; then
+        exit 1
+    fi
+    grep -Fq 'sigmalc:' "$tmp/err"
+fi
+status=0
+dd if=/dev/zero bs=65537 count=1 2>/dev/null |
+    "$cli" eval "$src/program-copy.sigmal" > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 1
+test ! -s "$tmp/out"
+grep -Fq 'program input exceeds 65536 bytes' "$tmp/err"
 for target in x86_64-ir wasm32-ir windows-x86_64-ir; do
     "$cli" "$target" runtimePlus1 'Nat->Nat' \
         < "$src/runtime-nat-plus1.sigmal" > "$tmp/runtime-nat.ll"
