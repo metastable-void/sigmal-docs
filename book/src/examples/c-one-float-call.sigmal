@@ -1,0 +1,7 @@
+&{ Float32; } = .machine;
+F = &{ value : Float32; };
+Calls = \ (R : $ { 0 }) -> $ { 0 } = &{
+    bounce : F -> (F -> R) -> R;
+};
+\ (R : $ { 0 }) (done : Float32 -> R) (io : Calls R) (x : Float32) -> R =
+    io.bounce &{ value = x; } \ (r : F) -> R = done r.value

@@ -1,0 +1,5 @@
+&{ U32; Float32; toBits; wrapAdd; } = .machine;
+F = &{ value : Float32; };
+\ (_a : Float32) (_b : Float32) (_c : Float32) (_d : Float32)
+  (_e : Float32) (_f : Float32) (_g : Float32) (_h : Float32)
+  (input : F) (tail : U32) -> U32 = wrapAdd (toBits input.value) tail

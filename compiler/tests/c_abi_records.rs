@@ -25,11 +25,60 @@ const CHECKED_BYTE_RECORD: &str =
 const CHECKED_BYTE_FIELDS: [(&str, Scalar); 2] = [("status", Scalar::U64), ("value", Scalar::U64)];
 const WORD_PAIR: [(&str, Scalar); 2] = [("code", Scalar::U32), ("len", Scalar::U32)];
 const WORD_SWAP: &str = include_str!("../../book/src/examples/c-word-pair-swap.sigmal");
+const FLOAT_AFTER_WORDS: &str =
+    include_str!("../../book/src/examples/c-one-float-after-words.sigmal");
+const FLOAT_STACK: &str = include_str!("../../book/src/examples/c-one-float-stack.sigmal");
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new()
         .check(source.as_bytes())
         .unwrap_or_else(|err| panic!("{err}: {source}"))
+}
+
+#[test]
+fn one_32_bit_field_uses_its_scalar_c_abi_on_both_targets() {
+    for (name, scalar, abi) in [
+        ("U32", Scalar::U32, "i32"),
+        ("I32", Scalar::I32, "i32"),
+        ("Float32", Scalar::Float32, "float"),
+    ] {
+        let source = format!("T = .machine.{name}; R = &{{ value : T; }}; \\ (r : R) -> R = r");
+        let fields = [("value", scalar)];
+        let entry = Export::new("echo", 1)
+            .with_c_abi(&[C::Record(&fields)], C::Record(&fields))
+            .unwrap();
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = entry.llvm_ir_for(&checked(&source), target).unwrap();
+            assert!(
+                ir.contains(&format!("define {abi} @echo({abi} %flat0)")),
+                "{ir}"
+            );
+        }
+    }
+
+    let float_field = [("value", Scalar::Float32)];
+    let mut parameters = vec![C::Scalar(Scalar::U64); 6];
+    parameters.push(C::Record(&float_field));
+    let ir = Export::new("six_then_float", 7)
+        .with_c_abi(&parameters, C::Scalar(Scalar::U32))
+        .unwrap()
+        .llvm_ir(&checked(FLOAT_AFTER_WORDS))
+        .unwrap();
+    assert!(ir.contains("i64 %flat5, float %flat6)"), "{ir}");
+    assert!(!ir.contains("byval"), "{ir}");
+
+    let mut parameters = vec![C::Scalar(Scalar::Float32); 8];
+    parameters.push(C::Record(&float_field));
+    parameters.push(C::Scalar(Scalar::U32));
+    let ir = Export::new("eight_then_float", 10)
+        .with_c_abi(&parameters, C::Scalar(Scalar::U32))
+        .unwrap()
+        .llvm_ir(&checked(FLOAT_STACK))
+        .unwrap();
+    assert!(
+        ir.contains("ptr byval(%sigmal_arg8) align 8 %arg8, i32 %flat9)"),
+        "{ir}"
+    );
 }
 
 #[test]
@@ -78,9 +127,11 @@ fn two_32_bit_fields_share_one_sysv_word_and_use_wasm_indirection() {
     assert!(!ir.contains("byval"), "{ir}");
 
     for fields in [
-        vec![("code", Scalar::U32)],
+        vec![("code", Scalar::U8)],
         vec![("code", Scalar::U32), ("len", Scalar::U64)],
         vec![("code", Scalar::U64), ("len", Scalar::U32)],
+        vec![("code", Scalar::Float32), ("len", Scalar::Float32)],
+        vec![("code", Scalar::U32), ("len", Scalar::Float32)],
         vec![
             ("code", Scalar::U32),
             ("len", Scalar::U32),

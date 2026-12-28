@@ -1246,6 +1246,90 @@ static void test_word_pair(int32_t operation) {
     }
 }
 
+static void test_one_float_record(int32_t operation) {
+    sigmal_request request = {0};
+    request.source = (sigmal_bytes){c_one_float_after_words_source, sizeof c_one_float_after_words_source};
+    request.operation = operation;
+    request.export_name = B("six_then_float");
+    request.arity = 7;
+    sigmal_c_field field = {B("value"), SIGMAL_FLOAT32};
+    sigmal_c_type types[] = {
+        {SIGMAL_C_SCALAR, SIGMAL_U64, NULL, 0},
+        {SIGMAL_C_SCALAR, SIGMAL_U64, NULL, 0},
+        {SIGMAL_C_SCALAR, SIGMAL_U64, NULL, 0},
+        {SIGMAL_C_SCALAR, SIGMAL_U64, NULL, 0},
+        {SIGMAL_C_SCALAR, SIGMAL_U64, NULL, 0},
+        {SIGMAL_C_SCALAR, SIGMAL_U64, NULL, 0},
+        {SIGMAL_C_RECORD, 0, &field, 1},
+        {SIGMAL_C_SCALAR, SIGMAL_U32, NULL, 0}
+    };
+    sigmal_c_type record_types[] = {
+        {SIGMAL_C_RECORD, 0, &field, 1},
+        {SIGMAL_C_RECORD, 0, &field, 1}
+    };
+    sigmal_c_type stack_types[11] = {0};
+    for (size_t i = 0; i < 8; ++i)
+        stack_types[i] = (sigmal_c_type){SIGMAL_C_SCALAR, SIGMAL_FLOAT32, NULL, 0};
+    stack_types[8] = types[6];
+    stack_types[9] = types[7];
+    stack_types[10] = types[7];
+    sigmal_typed_binding binding = {B("bounce"), SIGMAL_RECORD_CALL, {0}, record_types, 2};
+    const uint8_t scalar_tags[] = {SIGMAL_FLOAT32, SIGMAL_FLOAT32};
+    sigmal_bytes signature = {scalar_tags, sizeof scalar_tags};
+    struct observed obs = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery output = {&artifact, NULL, report, &obs};
+    for (int target = 0; target < 2; ++target) {
+        request.target = target ? SIGMAL_WASM32 : SIGMAL_X86_64;
+        assert(sigmal_build_c_records_into(&request, NULL, types, 8, output) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *bytes = sigmal_artifact_view(artifact, &length);
+        assert(bytes && length);
+#ifdef TEST_LLVM
+        if (operation == SIGMAL_OBJECT) {
+            const char *path = target ? "one-float-export-wasm.o" : "one-float-export-x86.o";
+            FILE *file = fopen(path, "wb");
+            assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        request.source = (sigmal_bytes){c_one_float_stack_source, sizeof c_one_float_stack_source};
+        request.export_name = B("eight_then_float");
+        request.arity = 10;
+        assert(sigmal_build_c_records_into(&request, NULL, stack_types, 11, output) == SIGMAL_OK);
+        bytes = sigmal_artifact_view(artifact, &length);
+        assert(bytes && length);
+#ifdef TEST_LLVM
+        if (operation == SIGMAL_OBJECT) {
+            const char *path = target ? "one-float-stack-wasm.o" : "one-float-stack-x86.o";
+            FILE *file = fopen(path, "wb");
+            assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        request.source = (sigmal_bytes){c_one_float_call_source, sizeof c_one_float_call_source};
+        request.export_name = B("runFloat");
+        request.arity = 1;
+        assert(sigmal_build_typed_into(&request, NULL, signature, &binding, 1, output) == SIGMAL_OK);
+        bytes = sigmal_artifact_view(artifact, &length);
+        assert(bytes && length);
+#ifdef TEST_LLVM
+        if (operation == SIGMAL_OBJECT) {
+            const char *path = target ? "one-float-import-wasm.o" : "one-float-import-x86.o";
+            FILE *file = fopen(path, "wb");
+            assert(file && fwrite(bytes, 1, length, file) == length && fclose(file) == 0);
+        }
+#endif
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+        request.source = (sigmal_bytes){c_one_float_after_words_source, sizeof c_one_float_after_words_source};
+        request.export_name = B("six_then_float");
+        request.arity = 7;
+    }
+}
+
 #ifdef TEST_LLVM
 static sigmal_status read_object(void *ctx, sigmal_bytes key, sigmal_offer offer, void *sink) {
     struct row *row = ctx;
@@ -2299,6 +2383,7 @@ int main(void) {
     test_c_records(SIGMAL_IR);
     test_c_record_call(SIGMAL_IR);
     test_word_pair(SIGMAL_IR);
+    test_one_float_record(SIGMAL_IR);
     test_interface();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_nat_fields(SIGMAL_IR, SIGMAL_WASM32);
@@ -2311,6 +2396,7 @@ int main(void) {
     test_c_records(SIGMAL_OBJECT);
     test_c_record_call(SIGMAL_OBJECT);
     test_word_pair(SIGMAL_OBJECT);
+    test_one_float_record(SIGMAL_OBJECT);
     test_executable();
     test_startup(SIGMAL_X86_64_LINUX);
     test_startup(SIGMAL_X86_64_QEMU_PVH);

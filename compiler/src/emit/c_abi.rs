@@ -182,7 +182,7 @@ pub(super) fn passing(
                 }
                 let integers = fields
                     .iter()
-                    .filter(|(_, ty)| *ty != Scalar::Float64)
+                    .filter(|(_, ty)| !matches!(ty, Scalar::Float32 | Scalar::Float64))
                     .count();
                 let floats = fields.len() - integers;
                 if fields.len() <= 2 && gpr + integers <= 6 && xmm + floats <= 8 {

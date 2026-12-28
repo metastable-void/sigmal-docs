@@ -538,8 +538,8 @@ sigmal_status sigmal_build_scalars_into(const sigmal_request *request,
    tag except UNIT in an argument, with null fields and zero field_count;
    UNIT is valid as a result. A record type has scalar zero and 1 to 64
    fields in C declaration order. Each field key must match exactly one Sigmal
-   field; each record uses U64/I64/FLOAT64 fields, or exactly two U32/I32
-   fields. No nested or padded fields.
+   field; each record uses U64/I64/FLOAT64 fields, one U32/I32/FLOAT32
+   field, or exactly two U32/I32 fields. No nested or padded fields.
    Use IR or OBJECT and SIGMAL_X86_64 or SIGMAL_WASM32; link
    returned object bytes with LINK_OBJECTS or another compatible linker.
    Keep all tables and keys readable and unchanged until return. Resolver and
@@ -673,8 +673,8 @@ sigmal_status sigmal_build_variant_maps_into(const sigmal_request *request,
    structural record. Source code can use a nominal type's public Wrap
    constructor to convert it. Set signature empty and types to its parameter
    types followed by one record result type, using sigmal_c_type above. Scalar parameters may
-   use any scalar tag except UNIT. Record fields use U64/I64/FLOAT64, or
-   exactly two U32/I32 fields.
+   use any scalar tag except UNIT. Record fields use U64/I64/FLOAT64,
+   one U32/I32/FLOAT32 field, or exactly two U32/I32 fields.
    Use SIGMAL_X86_64 or SIGMAL_WASM32 for IR and objects. An x86-64 executable
    with caller-supplied startup may use SIGMAL_X86_64_EXE. For all other kinds,
    set types to NULL and type_count to zero. The 64-argument limit includes

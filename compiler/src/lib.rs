@@ -715,7 +715,7 @@ pub enum VariantField {
 
 /// An x86-64 System V or wasm32 C argument or result. Fields are in C declaration
 /// order; their text keys identify fields in the Sigmal record. The first
-/// record profile admits full-width fields or exactly two 32-bit integer fields.
+/// record profile admits full-width fields, one 32-bit field, or two 32-bit integer fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CAbiType<'a> {
     Scalar(Scalar),
@@ -1098,7 +1098,7 @@ impl<'a> Export<'a> {
         })
     }
 
-    /// Bind a target C signature with full-width records or two 32-bit integer fields.
+    /// Bind a target C signature with full-width records, one 32-bit field, or two 32-bit integer fields.
     /// Fields map to C members in declaration order.
     pub fn with_c_abi(
         self,
@@ -1201,15 +1201,16 @@ fn validate_c_abi_type(ty: CAbiType<'_>, result: bool) -> Result<()> {
         )),
         CAbiType::Scalar(_) => Ok(()),
         CAbiType::Record(fields) if !fields.is_empty() && fields.len() <= 64 => {
-            let narrow_pair = word_pair(fields);
+            let narrow = word_pair(fields)
+                || matches!(fields, [(_, Scalar::U32 | Scalar::I32 | Scalar::Float32)]);
             let mut names = BTreeSet::new();
             for &(name, field) in fields {
                 if !names.insert(name) {
                     return Err(Diagnostic::unsupported("duplicate C record field key"));
                 }
-                if !narrow_pair && !full_width(field) {
+                if !narrow && !full_width(field) {
                     return Err(Diagnostic::unsupported(
-                        "C records need full-width fields or exactly two U32/I32 fields",
+                        "C records need full-width fields, one U32/I32/Float32 field, or two U32/I32 fields",
                     ));
                 }
             }

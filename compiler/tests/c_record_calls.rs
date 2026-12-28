@@ -29,10 +29,27 @@ const SRET_SOURCE: &str = include_str!("../../book/src/examples/c-record-argumen
 const WORD_CALL: &str = include_str!("../../book/src/examples/c-word-pair-call.sigmal");
 const NOMINAL_ADAPTER: &str =
     include_str!("../../book/src/examples/c-record-call-nominal-adapter.sigmal");
+const ONE_FLOAT_CALL: &str = include_str!("../../book/src/examples/c-one-float-call.sigmal");
 const WORD_PAIR: &[(&str, Scalar)] = &[("code", Scalar::U32), ("len", Scalar::U32)];
 
 fn checked(source: &str) -> sigmal::Checked {
     Compiler::new().check(source.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_single_float_field_uses_the_sse_class_for_c_calls() {
+    let source = checked(ONE_FLOAT_CALL);
+    let fields = [("value", Scalar::Float32)];
+    let entry = Export::new("run", 1)
+        .with_scalars(&[Scalar::Float32], Scalar::Float32)
+        .unwrap()
+        .with_record_call("bounce", &[CAbiType::Record(&fields)], &fields)
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = entry.llvm_ir_for(&source, target).unwrap();
+        assert!(ir.contains("declare hidden float @bounce(float)"), "{ir}");
+        assert!(ir.contains("call float @bounce(float "), "{ir}");
+    }
 }
 
 #[test]
@@ -84,7 +101,7 @@ fn two_32_bit_record_fields_use_one_word_on_sysv_and_indirection_on_wasm() {
             .unwrap()
             .with_record_call(
                 "echo",
-                &[CAbiType::Record(&[("only", Scalar::U32)])],
+                &[CAbiType::Record(&[("only", Scalar::U8)])],
                 WORD_PAIR
             )
             .is_err()

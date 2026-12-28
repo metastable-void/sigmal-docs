@@ -482,11 +482,13 @@ The conformance caller checks both layouts, then calls both functions. Its `bump
 
 A record containing exactly two `uint32_t` or `int32_t` fields occupies one eight-byte INTEGER class. The compiler passes and returns it as one `i64` in LLVM IR, including when that argument falls on the stack after the integer registers are exhausted. Each field keeps its low or high 32 bits; signed fields use the same bits. The [C caller](../examples/c-word-pair-caller.c) checks the two positions and a linked call in both directions.
 
+A record containing one 32-bit integer field uses one INTEGER argument register or stack slot. A record containing one `float` field uses one SSE argument register or stack slot. The two register classes are counted independently. The [float after six integer arguments](../examples/c-one-float-after-words.sigmal) remains in an XMM register, while the [float after eight float arguments](../examples/c-one-float-stack.sigmal) goes on the stack with the following scalar in its next slot. The C caller checks both.
+
 ## Passing records by value on wasm32
 
 The wasm32 Basic C ABI passes a nonempty struct containing one scalar directly as that scalar. It passes a struct with two or more scalars through an address in linear memory. For a result, that address is an extra first parameter supplied by the caller. An indirect argument still has C value semantics: the caller makes a copy if it needs to keep its original object unchanged, because the callee may write through the address. [WebAssembly Basic C ABI, function arguments and return values](https://github.com/WebAssembly/tool-conventions/blob/main/BasicCABI.md#function-arguments-and-return-values)
 
-The compiler's record adapter accepts `U64`, `I64`, and `Float64` fields, each at an eight-byte offset, or exactly two `U32`/`I32` fields with alignment four. For `struct Sample { double value; uint64_t count; }`, `bump(Sample, double) -> Sample` has the Wasm parameter and result shape `(out: i32, sample: i32, bias: f64) -> void`. The generated LLVM IR uses `sret` on `out` and `byval` on `sample`. The two-word record uses those same indirect parameters with alignment four. A one-field full-width record returns or takes its `i64` or `f64` directly, even after earlier arguments exhaust the x86-64 register classes.
+The compiler's record adapter accepts `U64`, `I64`, and `Float64` fields, each at an eight-byte offset, one `U32`/`I32`/`Float32` field, or exactly two `U32`/`I32` fields with alignment four. For `struct Sample { double value; uint64_t count; }`, `bump(Sample, double) -> Sample` has the Wasm parameter and result shape `(out: i32, sample: i32, bias: f64) -> void`. The generated LLVM IR uses `sret` on `out` and `byval` on `sample`. The two-word record uses those same indirect parameters with alignment four. A one-field record takes and returns its scalar directly on wasm32, whether the field is full-width or 32-bit.
 
 ## Serializing a layout
 

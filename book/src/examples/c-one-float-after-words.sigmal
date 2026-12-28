@@ -1,0 +1,4 @@
+&{ U64; U32; Float32; toBits; } = .machine;
+F = &{ value : Float32; };
+\ (a : U64) (b : U64) (c : U64) (d : U64) (e : U64) (f : U64)
+  (input : F) -> U32 = toBits input.value
