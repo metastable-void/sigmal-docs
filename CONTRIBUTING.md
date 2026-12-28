@@ -16,6 +16,8 @@ Treat compile units, imports, and target facilities as abstract inputs. The core
 
 The Rust implementation lives in `compiler/`. When you add a feature, update [Running the compiler](book/src/design/running-compiler.md) and the [remaining gaps](book/src/design/implementation-gaps.md). Test a program that uses it and one that should fail. Reuse examples from `book/src/examples/` where possible so changes to the book reach the tests.
 
+When a checker change constructs or rewrites a pure term, export an open example with `into_proof_package` and replay it with a fresh `Compiler` at its declared type. A closed evaluation can hide an ill-typed branch.
+
 Run `cargo fmt --all -- --check`, `cargo clippy --locked --offline --workspace --features cli --all-targets -- -D warnings`, and `sh compiler/check.sh` from the repository root. For changes to code generation or linking, also run `sh compiler/check.sh --llvm` on a supported host. Run `sh compiler/check-guest.sh` when changing the bare backend or C archive. Run `sh compiler/check.sh --musl-core` with a [musl toolchain](book/src/design/running-compiler.md#building-the-compiler-for-musl) to check static and dynamic Rust tools and C clients; use `--musl` for the embedded backends. Add `--release` to check optimized builds. The [build instructions](book/src/design/running-compiler.md#building-the-embedded-backends) list the tools you need.
 
 For C API changes, install the Rust `x86_64-unknown-none` target and run `cargo check --locked --offline --target x86_64-unknown-none -p sigmal-c-api`. This catches code that compiles on a hosted target but fails when the C API is embedded in a bare kernel.
