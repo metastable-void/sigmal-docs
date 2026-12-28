@@ -1892,6 +1892,17 @@ static void test_program_export(void) {
 #else
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
 #endif
+    req.operation = SIGMAL_RETAINED_PROGRAM_IR;
+    req.source = (sigmal_bytes){retained_source, sizeof retained_source};
+    req.export_name = B("retained");
+    req.target = SIGMAL_WASM32;
+    req.arity = 0;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    req.arity = 1;
+    req.source = B("missing");
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
 }
 
 static void test_variant_export(void) {

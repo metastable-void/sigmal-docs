@@ -1,0 +1,9 @@
+&{ List; Result; } = .std.core;
+&{ U8; } = .machine;
+
+L = List U8;
+&{
+    start = List.Nil U8;
+    step = \ (previous : L) (input : L) -> &{ state : L; output : Result L L; } =
+        &{ state = input; output = Result.Ok L L previous; };
+}

@@ -68,6 +68,7 @@ write_fixture() {
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture program_reverse_source book/src/examples/program-reverse.sigmal
+    write_fixture retained_source book/src/examples/program-retained.sigmal
     write_fixture program_word_source book/src/examples/program-word-argument.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
@@ -534,6 +535,26 @@ check_variant_win64_abi
 check_runtime_nat_win64_abi
 check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
+"$cli" wasm32-object retained retained \
+    < book/src/examples/program-retained.sigmal > "$work/retained-wasm.o"
+"${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+    -std=c11 -Wall -Wextra -Werror -c compiler/tests/program-retained-caller.c \
+    -o "$work/retained-caller-wasm.o"
+"$cli" wasm32 --link-objects check_retained \
+    --object "caller=$work/retained-caller-wasm.o" \
+    --object "retained=$work/retained-wasm.o" > "$work/retained.wasm"
+test "$(wasm-interp "$work/retained.wasm" -r check_retained)" = \
+    'check_retained() => i32:0'
+"$cli" wasm32-object freeRetained retained --unit free=book/src/examples/free.sigmal \
+    < book/src/examples/program-free-retained.sigmal > "$work/free-retained-wasm.o"
+"${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+    -std=c11 -Wall -Wextra -Werror -c compiler/tests/program-free-retained-caller.c \
+    -o "$work/free-retained-caller-wasm.o"
+"$cli" wasm32 --link-objects check_free_retained \
+    --object "caller=$work/free-retained-caller-wasm.o" \
+    --object "freeRetained=$work/free-retained-wasm.o" > "$work/free-retained.wasm"
+test "$(wasm-interp "$work/free-retained.wasm" -r check_free_retained)" = \
+    'check_free_retained() => i32:0'
 "$cli" wasm32-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > "$work/reverse-program-wasm.o"
 "$cli" wasm32-object lengthBytes program \
@@ -916,6 +937,19 @@ case $(uname -s):$(uname -m) in
             "$work/nat-changing-argument.o" "$work/nat-pair.o" \
             -o "$work/nat-program-caller"
         "$work/nat-program-caller"
+        "$cli" x86_64-object retained retained \
+            < book/src/examples/program-retained.sigmal > "$work/retained.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-retained-caller.c "$work/retained.o" \
+            -o "$work/retained-caller"
+        "$work/retained-caller"
+        "$cli" x86_64-object freeRetained retained \
+            --unit free=book/src/examples/free.sigmal \
+            < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-free-retained-caller.c "$work/free-retained.o" \
+            -o "$work/free-retained-caller"
+        "$work/free-retained-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/list-length-program.o" \
             "$work/word-nat-result.o" "$work/list-wide-nat.o" "$work/word-program.o" \

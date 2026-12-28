@@ -833,6 +833,17 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A retained pure program has one byte-list input and no scalar words or imports.
+    pub fn validate_retained_program(self) -> Result<()> {
+        self.validate()?;
+        if self.arity != 0 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "a retained program needs zero scalar arguments and no import",
+            ));
+        }
+        Ok(())
+    }
+
     /// Emit a bounded C entry for a checked List U8 result from List U8 or ByteString.
     pub fn list_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_list()?;
@@ -850,6 +861,12 @@ impl<'a> Export<'a> {
     pub fn nat_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_nat_program()?;
         emit::nat_program_ir(unit, self.name, self.arity, target)
+    }
+
+    /// Emit a pure program that keeps checked state in caller-owned scratch between calls.
+    pub fn retained_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate_retained_program()?;
+        emit::retained_program_ir(unit, self.name, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -878,6 +895,21 @@ impl<'a> Export<'a> {
                 bytes: Some(&object),
             }];
             // The generated object is a trusted link input.
+            unsafe { LinkOptions::default().link_objects(target, self.name, &inputs) }?;
+        }
+        Ok(object)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn retained_program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        let object = backend::object(&self.retained_program_ir(unit, target)?, target)
+            .map_err(backend_error)?;
+        if target == Target::WindowsX86_64 {
+            let inputs = [LinkInput {
+                key: "entry",
+                bytes: Some(&object),
+            }];
             unsafe { LinkOptions::default().link_objects(target, self.name, &inputs) }?;
         }
         Ok(object)

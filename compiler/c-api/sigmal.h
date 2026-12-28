@@ -158,6 +158,34 @@ enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
    length remain unchanged. Either input and output may overlap; scratch and
    output_len must be disjoint from both inputs, output, and each other. */
 enum { SIGMAL_NAT_PROGRAM_IR = 18, SIGMAL_NAT_PROGRAM_OBJECT = 19 };
+/* Checked retained pure program. The source result is a structural record
+   with exactly start : S and step : S -> List U8 ->
+   &{ state : S; output : Result (List U8) (List U8); }. S is inferred from
+   start. Ownership contracts are unsupported. Use arity 0, no imports,
+   objects or binding tables; IR and OBJECT have the same backend rules as
+   SIGMAL_PROGRAM_IR and SIGMAL_PROGRAM_OBJECT.
+   The entry has the SIGMAL_PROGRAM entry parameters with a leading uint32_t
+   resume_mode. Zero begins a fresh run and ignores old scratch. Nonzero
+   resumes the last committed state from scratch. The first successful call
+   processes its input with start; later calls process their input with the
+   saved state. The returned payload is output; status 0 means Ok, 4 Err.
+   Both statuses commit the new state. Status 2 covers scratch exhaustion,
+   out-of-range Wasm scratch, or overlap with linked literal data; it leaves
+   output and *output_len unchanged. Status 3 reports the required
+   length and leaves output unchanged. Neither failure commits a new state.
+   After either failure, correct the buffer and retry with the same mode and
+   input. A caller may copy
+   scratch words [0, scratch[5]) to a larger buffer before a resume or retry;
+   the first successful call makes scratch[5] at least 7. Never shrink below
+   scratch[5]. Preserve the saved prefix exactly, keep it private to one
+   execution, and resume only with the same compiled object and target.
+   Scratch is writable, disjoint from input, output and output_len, and must
+   not overlap linked object data. Input and output may overlap. A resumed
+   state may contain compiler VM references, so it is not a serialized format
+   and must not be modified by the caller. This interface retains pure values,
+   not borrowed memory or OS grants. Committed scratch is append-only and is
+   not reclaimed during a run; long sessions can exhaust it. */
+enum { SIGMAL_RETAINED_PROGRAM_IR = 20, SIGMAL_RETAINED_PROGRAM_OBJECT = 21 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
    result U32, no objects and no import_u32. An optional linked operation

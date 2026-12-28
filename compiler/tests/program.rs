@@ -3,6 +3,62 @@ use sigmal::{Compiler, ErrorKind, Export, Lookup, Target};
 use std::fmt::Write;
 
 #[test]
+fn retained_program_checks_both_entry_paths() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-retained.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("retain", 0)
+            .retained_program_ir(&unit, target)
+            .unwrap();
+        assert!(ir.contains("i32 %resume_mode, ptr %input"));
+        assert!(ir.contains("retained_unpack:"));
+        assert!(ir.contains("%committed_heap_slot"));
+    }
+    assert_eq!(
+        Export::new("retain", 1)
+            .retained_program_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let nonrecord = Compiler::new().check(b".std.core.unit").unwrap();
+    assert_eq!(
+        Export::new("retain", 0)
+            .retained_program_ir(&nonrecord, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let dependent = Compiler::new()
+        .check(
+            br#"
+&{ List; Result; Bool; Nat; } = .std.core;
+&{ U8; } = .machine;
+L = List U8;
+R = Result L L;
+T = \ (b : Bool) -> $ { 0 } = ^ b { True => R; False => Nat; };
+F = &{ state : Bool; output : T state; };
+step = \ (s : Bool) (x : L) -> F = ^ s {
+    False => &{ state = Bool.True; output = Result.Ok L L x; };
+    True => &{ state = Bool.False; output = 1099511627776; };
+};
+&{ start = Bool.False; step = step; }
+"#,
+        )
+        .unwrap();
+    assert_eq!(
+        Export::new("retain", 0)
+            .retained_program_ir(&dependent, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn nat_program_accepts_recursive_parity_outside_the_arithmetic_planner() {
     let unit = Compiler::new()
         .check(include_bytes!(

@@ -20,6 +20,10 @@ pub(crate) fn nat_program_ir(
     program_ir_prepared(Program::build_nat(unit, arity)?, name, 0, target)
 }
 
+pub(crate) fn retained_program_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+    program_ir_prepared(Program::build_retained(unit)?, name, 0, target)
+}
+
 fn program_ir_prepared(
     mut program: Program,
     name: &str,
@@ -37,8 +41,13 @@ fn program_ir_prepared(
     for i in 0..arity {
         write!(params, ", i32 %arg{i}").unwrap();
     }
+    let resume_param = if program.retained.is_some() {
+        "i32 %resume_mode, "
+    } else {
+        ""
+    };
     let mut ir = format!(
-        "define i32 @{name}(ptr %input, {size} %input_len{params}, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_words) #0 {{\nentry:\n"
+        "define i32 @{name}({resume_param}ptr %input, {size} %input_len{params}, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_words) #0 {{\nentry:\n"
     );
     if nat_input {
         writeln!(ir, "  %input_nonempty = icmp ne {size} %input_len, 0\n  br i1 %input_nonempty, label %input_check, label %input_valid\ninput_check:\n  %input_last_index = sub {size} %input_len, 1\n  %input_last_ptr = getelementptr i8, ptr %input, {size} %input_last_index\n  %input_last = load i8, ptr %input_last_ptr, align 1\n  %input_bad = icmp eq i8 %input_last, 0\n  br i1 %input_bad, label %noncanonical, label %input_valid\ninput_valid:").unwrap();
@@ -82,7 +91,13 @@ fn program_ir_prepared(
         }
     }
     let memo = !program.memo.is_empty();
-    let header = if memo { 6 } else { 5 };
+    let header = if program.retained.is_some() {
+        7
+    } else if memo {
+        6
+    } else {
+        5
+    };
     ir.push_str(
         r"  %heap_slot = getelementptr i64, ptr %scratch, i64 0
   %sp_slot = getelementptr i64, ptr %scratch, i64 1
@@ -94,7 +109,24 @@ fn program_ir_prepared(
     if memo {
         ir.push_str("  %memo_head_slot = getelementptr i64, ptr %scratch, i64 5\n");
     }
-    writeln!(ir, "  %enough = icmp uge i64 %scratch_size, {header}\n  br i1 %enough, label %decode_start, label %exhausted\ndecode_start:\n  store i64 {header}, ptr %heap_slot, align 1").unwrap();
+    if program.retained.is_some() {
+        ir.push_str("  %committed_heap_slot = getelementptr i64, ptr %scratch, i64 5\n  %state_slot = getelementptr i64, ptr %scratch, i64 6\n");
+    }
+    let start = if program.retained.is_some() {
+        "retained_start"
+    } else {
+        "decode_start"
+    };
+    writeln!(ir, "  %enough = icmp uge i64 %scratch_size, {header}\n  br i1 %enough, label %{start}, label %exhausted\n").unwrap();
+    if program.retained.is_some() {
+        ir.push_str("retained_start:\n  %resume_flag = icmp ne i32 %resume_mode, 0\n  br i1 %resume_flag, label %retained_resume, label %retained_reset\nretained_resume:\n  %committed_heap = load i64, ptr %committed_heap_slot, align 1\n  %committed_low = icmp uge i64 %committed_heap, 7\n  %committed_high = icmp ule i64 %committed_heap, %scratch_size\n  %committed_valid = and i1 %committed_low, %committed_high\n  br i1 %committed_valid, label %retained_ready, label %exhausted\nretained_ready:\n  store i64 %committed_heap, ptr %heap_slot, align 1\n  br label %decode_start\nretained_reset:\n  store i64 7, ptr %heap_slot, align 1\n  store i64 0, ptr %committed_heap_slot, align 1\n  store i64 0, ptr %state_slot, align 1\n  br label %decode_start\ndecode_start:\n");
+    } else {
+        writeln!(
+            ir,
+            "decode_start:\n  store i64 {header}, ptr %heap_slot, align 1"
+        )
+        .unwrap();
+    }
     if memo {
         ir.push_str("  store i64 0, ptr %memo_head_slot, align 1\n");
     }
@@ -140,6 +172,10 @@ decode_done:
     )
     .unwrap();
     let mut env = String::from("%input_env");
+    if let Some(retained) = &program.retained {
+        writeln!(ir, "  %retained_state_input = load i64, ptr %state_slot, align 1\n  %state_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {}, i64 %retained_state_input, i64 %input_env)", retained.state_input).unwrap();
+        env = String::from("%state_env");
+    }
     if let Some(second) = program.second_nat_input {
         writeln!(ir, "  %input_bound = icmp ne i64 %input_env, 0\n  br i1 %input_bound, label %second_bind, label %exhausted\nsecond_bind:\n  %second_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {second}, i64 %nat_second, i64 %input_env)").unwrap();
         env = String::from("%second_env");
@@ -148,10 +184,21 @@ decode_done:
         writeln!(ir, "  %arg{i}_bound = icmp ne i64 {env}, 0\n  br i1 %arg{i}_bound, label %arg{i}_start, label %exhausted\narg{i}_start:\n  %arg{i}_wide = zext i32 %arg{i} to i64\n  %arg{i}_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {word}, i64 %arg{i}_wide, i64 {env})").unwrap();
         env = format!("%arg{i}_env");
     }
+    let root = if let Some(retained) = &program.retained {
+        writeln!(
+            ir,
+            "  %run_root = select i1 %resume_flag, i64 {}, i64 {}",
+            retained.resume_root, program.root
+        )
+        .unwrap();
+        "%run_root".to_string()
+    } else {
+        program.root.to_string()
+    };
     writeln!(
         ir,
         "  %bound = icmp ne i64 {env}, 0\n  br i1 %bound, label %run_start, label %exhausted\nrun_start:\n  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch\ndispatch:\n  %pc = load i64, ptr %pc_slot, align 1",
-        program.root
+        root
     )
     .unwrap();
     if memo {
@@ -179,16 +226,24 @@ decode_done:
     }
     emit_resume(&mut ir, &program);
     emit_cases(&mut ir, &program);
+    if let Some(retained) = &program.retained {
+        writeln!(ir, "retained_unpack:\n  %frame_ref = load i64, ptr %value_slot, align 1\n  %retained_state = call i64 @sigmal.program.lookup(ptr %scratch, i64 %frame_ref, i64 {})\n  %frame_output = call i64 @sigmal.program.lookup(ptr %scratch, i64 %frame_ref, i64 {})\n  store i64 %frame_output, ptr %value_slot, align 1\n  br label %output_count_start", retained.state_key, retained.output_key).unwrap();
+    }
     match program.output {
         Output::Nat => emit_nat_output(&mut ir, size, "output_count_start"),
-        Output::List => emit_output(&mut ir, size, None, "output_count_start", "0"),
-        Output::Result(ok, err) => {
-            emit_output(&mut ir, size, Some((ok, err)), "output_count_start", "0")
-        }
+        Output::List => emit_output(&mut ir, size, None, "output_count_start", "0", false),
+        Output::Result(ok, err) => emit_output(
+            &mut ir,
+            size,
+            Some((ok, err)),
+            "output_count_start",
+            "0",
+            program.retained.is_some(),
+        ),
         Output::ResultNatList(ok, err) => {
             emit_mixed_result_dispatch(&mut ir, ok, err);
             emit_nat_output(&mut ir, size, "nat_output_start");
-            emit_output(&mut ir, size, None, "list_output_start", "4");
+            emit_output(&mut ir, size, None, "list_output_start", "4", false);
         }
     }
     if nat_input {
@@ -515,11 +570,16 @@ memo_miss:
 }
 
 fn emit_resume(ir: &mut String, program: &Program) {
+    let output = if program.retained.is_some() {
+        "retained_unpack"
+    } else {
+        "output_count_start"
+    };
     ir.push_str(
         r"resume:
   %sp = load i64, ptr %sp_slot, align 1
   %empty_stack = icmp eq i64 %sp, %scratch_size
-  br i1 %empty_stack, label %output_count_start, label %resume_frame
+  br i1 %empty_stack, label %OUTPUT, label %resume_frame
 resume_frame:
   %frame_tag_ptr = getelementptr i64, ptr %scratch, i64 %sp
   %frame_a_index = add i64 %sp, 1
@@ -536,7 +596,9 @@ resume_frame:
     i64 4, label %after_child
     i64 5, label %after_construct
     i64 6, label %after_project
-",
+"
+        .replace("OUTPUT", output)
+        .as_str(),
     );
     if !program.memo.is_empty() {
         ir.push_str("    i64 7, label %after_memo\n");
@@ -947,6 +1009,7 @@ fn emit_output(
     result_tags: Option<(usize, usize)>,
     start: &str,
     plain_status: &str,
+    retained: bool,
 ) {
     writeln!(ir, "{start}:").unwrap();
     if let Some((ok, err)) = result_tags {
@@ -1012,12 +1075,16 @@ output_write_more:
     } else {
         plain_status
     };
+    if retained {
+        ir.push_str("output_success:\n  %retained_heap = load i64, ptr %heap_slot, align 1\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %retained_heap, ptr %committed_heap_slot, align 1\n");
+    }
+    let label = if retained { "" } else { "output_success:\n" };
     if size == "i32" {
-        writeln!(ir, "output_success:\n  %written_len = trunc i64 %count_i to i32\n  store i32 %written_len, ptr %output_len, align 1\n  ret i32 {status}").unwrap();
+        writeln!(ir, "{label}  %written_len = trunc i64 %count_i to i32\n  store i32 %written_len, ptr %output_len, align 1\n  ret i32 {status}").unwrap();
     } else {
         writeln!(
             ir,
-            "output_success:\n  store i64 %count_i, ptr %output_len, align 1\n  ret i32 {status}"
+            "{label}  store i64 %count_i, ptr %output_len, align 1\n  ret i32 {status}"
         )
         .unwrap();
     }

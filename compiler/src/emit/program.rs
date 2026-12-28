@@ -6,6 +6,7 @@ use crate::syntax::Literal;
 mod runtime;
 pub(crate) use runtime::nat_program_ir;
 pub(crate) use runtime::program_ir;
+pub(crate) use runtime::retained_program_ir;
 
 pub(crate) fn validate_pure_program_with_words(unit: &Checked, words: usize) -> Result<()> {
     Program::prepare_with_words(unit, words).map(drop)
@@ -237,6 +238,13 @@ enum Output {
     Nat,
 }
 
+struct Retained {
+    resume_root: Id,
+    state_input: Id,
+    state_key: usize,
+    output_key: usize,
+}
+
 struct Program {
     terms: BTreeMap<Id, Expr>,
     memo: BTreeMap<Id, BTreeSet<Id>>,
@@ -246,6 +254,7 @@ struct Program {
     word_inputs: Vec<Id>,
     list_cons: Option<usize>,
     output: Output,
+    retained: Option<Retained>,
     kernel: Kernel,
 }
 
@@ -345,6 +354,7 @@ impl Program {
             word_inputs,
             list_cons: Some(cons),
             output: output_kind,
+            retained: None,
             kernel: k,
         })
     }
@@ -400,8 +410,133 @@ impl Program {
             word_inputs: Vec::new(),
             list_cons: None,
             output: Output::Nat,
+            retained: None,
             kernel: k,
         })
+    }
+
+    fn prepare_retained(unit: &Checked) -> Result<Self> {
+        if unit.has_contracts {
+            return Err(Diagnostic::unsupported(
+                "a retained pure state cannot carry ownership contracts",
+            ));
+        }
+        let mut k = unit.kernel.clone();
+        let list = k
+            .sequences
+            .as_ref()
+            .ok_or_else(|| Diagnostic::unsupported("a retained program needs List"))?
+            .list
+            .value;
+        let list_u8 = k.apply(list, U8, 0)?;
+        let (head, parameters) = k.spine(list_u8)?;
+        let family = k.family(head)?;
+        let (cons, parameter_count) = (family.index(&"Cons".into())?, family.parameters);
+        if parameters.len() != parameter_count {
+            return Err(Diagnostic::unsupported("unsupported List U8 declaration"));
+        }
+        let Node::Row(row) = k.get(unit.result.ty).clone() else {
+            return Err(Diagnostic::unsupported("a retained program needs a record"));
+        };
+        if row.len() != 2
+            || !row.iter().any(|f| f.name == "start".into())
+            || !row.iter().any(|f| f.name == "step".into())
+        {
+            return Err(Diagnostic::unsupported(
+                "a retained program needs exactly start and step fields",
+            ));
+        }
+        let start = k.project(unit.result.value, &"start".into())?;
+        let step = k.project(unit.result.value, &"step".into())?;
+        let state_ty = k.field_type(&row, unit.result.value, &"start".into(), 0)?;
+        let step_ty = k.field_type(&row, unit.result.value, &"step".into(), 0)?;
+        let Node::Pi {
+            domain,
+            var,
+            result,
+        } = *k.get(step_ty)
+        else {
+            return Err(Diagnostic::unsupported("step must take the state"));
+        };
+        if !k.equal(domain, state_ty, 0)? {
+            return Err(Diagnostic::unsupported("step must take the state"));
+        }
+        let state_input = k.put(Node::Var)?;
+        let after_state = k.replace(result, var, state_input, 0)?;
+        let Node::Pi {
+            domain,
+            var,
+            result,
+        } = *k.get(after_state)
+        else {
+            return Err(Diagnostic::unsupported("step must take List U8 input"));
+        };
+        if !k.equal(domain, list_u8, 0)? {
+            return Err(Diagnostic::unsupported("step must take List U8 input"));
+        }
+        let input = k.put(Node::Var)?;
+        let frame_ty = k.replace(result, var, input, 0)?;
+        let initial = k.apply(step, start, 0)?;
+        let root = k.apply(initial, input, 0)?;
+        let resumed = k.apply(step, state_input, 0)?;
+        let resume_root = k.apply(resumed, input, 0)?;
+        let Node::Row(frame) = k.get(frame_ty).clone() else {
+            return Err(Diagnostic::unsupported("step must return a frame record"));
+        };
+        if frame.len() != 2
+            || !frame.iter().any(|f| f.name == "state".into())
+            || !frame.iter().any(|f| f.name == "output".into())
+        {
+            return Err(Diagnostic::unsupported(
+                "a retained frame needs exactly state and output fields",
+            ));
+        }
+        let state_result = k.field_type(&frame, resume_root, &"state".into(), 0)?;
+        if !k.equal(state_result, state_ty, 0)? {
+            return Err(Diagnostic::unsupported(
+                "a retained frame must return its state type",
+            ));
+        }
+        let output_ty = k.field_type(&frame, resume_root, &"output".into(), 0)?;
+        let result = k
+            .indices
+            .as_ref()
+            .ok_or_else(|| Diagnostic::unsupported("a retained program needs Result"))?
+            .result
+            .value;
+        let result_list = k.specialize(result, &[list_u8, list_u8], 0)?;
+        if !k.equal(output_ty, result_list, 0)? {
+            return Err(Diagnostic::unsupported(
+                "a retained frame needs Result (List U8) (List U8) output",
+            ));
+        }
+        let (head, _) = k.spine(result_list)?;
+        let family = k.family(head)?;
+        let tags = (family.index(&"Ok".into())?, family.index(&"Err".into())?);
+        Ok(Self {
+            terms: BTreeMap::new(),
+            memo: BTreeMap::new(),
+            root,
+            input,
+            second_nat_input: None,
+            word_inputs: Vec::new(),
+            list_cons: Some(cons),
+            output: Output::Result(tags.0, tags.1),
+            retained: Some(Retained {
+                resume_root,
+                state_input,
+                state_key: 0,
+                output_key: 0,
+            }),
+            kernel: k,
+        })
+    }
+
+    fn build_retained(unit: &Checked) -> Result<Self> {
+        let mut program = Self::build_prepared(Self::prepare_retained(unit)?)?;
+        // shortcut: memoization writes to prior heap cells; keep retained attempts append-only until transactional memo entries are implemented.
+        program.memo.clear();
+        Ok(program)
     }
 
     #[cfg(test)]
@@ -426,6 +561,9 @@ impl Program {
         let mut answer_modes = BTreeMap::new();
         let mut open_word_lists = BTreeSet::new();
         let mut pending = vec![root];
+        if let Some(retained) = &program.retained {
+            pending.push(retained.resume_root);
+        }
         while let Some(id) = pending.pop() {
             k.spend(1)?;
             if terms.contains_key(&id) {
@@ -486,6 +624,14 @@ impl Program {
         }
         program.terms = terms;
         program.memo = memo;
+        if let Some(retained) = &mut program.retained {
+            retained.state_key = *keys
+                .get(&"state".into())
+                .ok_or_else(|| Diagnostic::unsupported("missing retained state key"))?;
+            retained.output_key = *keys
+                .get(&"output".into())
+                .ok_or_else(|| Diagnostic::unsupported("missing retained output key"))?;
+        }
         Ok(program)
     }
 

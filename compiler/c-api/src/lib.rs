@@ -617,10 +617,14 @@ unsafe fn run(
     const PROGRAM_OBJECT: i32 = 17;
     const NAT_PROGRAM_IR: i32 = 18;
     const NAT_PROGRAM_OBJECT: i32 = 19;
+    const RETAINED_PROGRAM_IR: i32 = 20;
+    const RETAINED_PROGRAM_OBJECT: i32 = 21;
     let nat_export = matches!(operation, NAT_IR | NAT_OBJECT);
     let list_export = matches!(operation, LIST_IR | LIST_OBJECT);
     let program_export = matches!(operation, PROGRAM_IR | PROGRAM_OBJECT);
     let nat_program_export = matches!(operation, NAT_PROGRAM_IR | NAT_PROGRAM_OBJECT);
+    let retained_program_export =
+        matches!(operation, RETAINED_PROGRAM_IR | RETAINED_PROGRAM_OBJECT);
     let variant_export = matches!(
         &bindings,
         Some((Bindings::Variants(..) | Bindings::VariantMap(..), _))
@@ -631,7 +635,8 @@ unsafe fn run(
         || nat_export
         || list_export
         || program_export
-        || nat_program_export;
+        || nat_program_export
+        || retained_program_export;
     let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
@@ -640,12 +645,13 @@ unsafe fn run(
         (3, 5) => return Err(invalid("UEFI backend unavailable")),
         _ => None,
     };
-    if !matches!(operation, 0..=NAT_PROGRAM_OBJECT)
+    if !matches!(operation, 0..=RETAINED_PROGRAM_OBJECT)
         || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
         || (nat_export && !matches!(target, 0 | 1 | 6))
         || (list_export && !matches!(target, 0 | 1 | 6))
         || (program_export && !matches!(target, 0 | 1 | 6))
         || (nat_program_export && !matches!(target, 0 | 1 | 6))
+        || (retained_program_export && !matches!(target, 0 | 1 | 6))
     {
         return Err(invalid("invalid operation or target"));
     }
@@ -703,6 +709,11 @@ unsafe fn run(
     if nat_program_export && (import_u32.len != 0 || object_count != 0 || bindings.is_some()) {
         return Err(invalid("Nat programs take no imports, objects or bindings"));
     }
+    if retained_program_export && (import_u32.len != 0 || object_count != 0 || bindings.is_some()) {
+        return Err(invalid(
+            "retained programs take no imports, objects or bindings",
+        ));
+    }
     if variant_export
         && (arity > 1
             || (arity == 1 && !scalar_variant)
@@ -753,7 +764,7 @@ unsafe fn run(
     if target_required
         && !matches!(
             operation,
-            BYTES_IR | NAT_IR | LIST_IR | PROGRAM_IR | NAT_PROGRAM_IR
+            BYTES_IR | NAT_IR | LIST_IR | PROGRAM_IR | NAT_PROGRAM_IR | RETAINED_PROGRAM_IR
         )
     {
         // Another Rust dependency can enable a backend on sigmal without
@@ -796,6 +807,8 @@ unsafe fn run(
         }
         if nat_program_export {
             binding.validate_nat_program().map_err(diag)?;
+        } else if retained_program_export {
+            binding.validate_retained_program().map_err(diag)?;
         } else if nat_export {
             binding.validate_nat().map_err(diag)?;
         } else if list_export {
@@ -1085,6 +1098,13 @@ unsafe fn run(
             .map(Artifact::from)
             .map_err(diag);
     }
+    if operation == RETAINED_PROGRAM_IR {
+        return binding
+            .retained_program_ir(&checked, target)
+            .map(String::into_bytes)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
     if let Some(cases) = variant_cases {
         let cases: Vec<_> = cases
             .iter()
@@ -1145,6 +1165,13 @@ unsafe fn run(
     if operation == PROGRAM_OBJECT {
         return binding
             .program_object(&checked, target)
+            .map(Artifact::from)
+            .map_err(diag);
+    }
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    if operation == RETAINED_PROGRAM_OBJECT {
+        return binding
+            .retained_program_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }

@@ -1,0 +1,50 @@
+&{ Free; } = .free;
+&{ List; Option; Result; } = .std.core;
+&{ U8; } = .machine;
+
+L = List U8;
+R = Result L L;
+Op = \ (X : $ { 0 }) -> $ { 0 } = &{
+    request : L;
+    decode : U8 -> Option X;
+};
+State = Free Op L;
+Frame = &{ state : State; output : R; };
+empty : L = List.Nil U8;
+one = \ (byte : U8) -> L = List.Cons U8 byte empty;
+ask = \ (request : L) -> R = Result.Ok L L (List.Cons U8 1 request);
+done = \ (value : L) -> R = Result.Ok L L (List.Cons U8 0 value);
+bad : R = Result.Err L L empty;
+decode = \ (byte : U8) -> Option U8 = Option.Some U8 byte;
+
+script : State = Free.Step Op L (&{
+    X = U8;
+    op = &{ request = one 10; decode = decode; };
+    k = \ (first : U8) -> State = Free.Step Op L (&{
+        X = U8;
+        op = &{ request = one first; decode = decode; };
+        k = \ (second : U8) -> State =
+            Free.Pure Op L (List.Cons U8 first (one second));
+    });
+});
+
+see = \ (p : State) -> Frame = ^ p {
+    Pure value => &{ state = p; output = done value; };
+    Step f => &{ state = p; output = ask f.op.request; };
+};
+
+step = \ (p : State) (reply : L) -> Frame = ^ reply {
+    Nil => see p;
+    Cons byte rest => ^ rest {
+        Nil => ^ p {
+            Pure _ => &{ state = p; output = bad; };
+            Step f => ^ (f.op.decode byte) {
+                None => &{ state = p; output = bad; };
+                Some value => see (f.k value);
+            };
+        };
+        Cons _ _ => &{ state = p; output = bad; };
+    };
+};
+
+&{ start = script; step = step; }
