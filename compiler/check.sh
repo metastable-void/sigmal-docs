@@ -589,6 +589,9 @@ cmp "$work/reverse-program-c-api-wasm.o" "$work/reverse-program-wasm.o"
 "$cli" wasm32 --link-objects reverseBytes \
     --object "reverseBytes=$work/reverse-program-wasm.o" > "$work/reverse-program.wasm"
 wasm-validate "$work/reverse-program.wasm"
+"$cli" wasm32 reverseBytes program \
+    < book/src/examples/program-reverse.sigmal > "$work/reverse-program-direct.wasm"
+cmp "$work/reverse-program.wasm" "$work/reverse-program-direct.wasm"
 "$cli" wasm32 --link-objects escapeProgram \
     --object "escapeProgram=$work/escape-program-wasm.o" > "$work/escape-program.wasm"
 wasm-validate "$work/escape-program.wasm"

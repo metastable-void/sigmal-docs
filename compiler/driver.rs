@@ -131,6 +131,31 @@ fn digits(text: &str, error: &'static str) -> Result<usize, &'static str> {
     text.parse().map_err(|_| error)
 }
 
+fn buffered_target(
+    format: Format,
+    options: &[(&str, &str)],
+) -> Result<(Target, usize), Box<dyn Error>> {
+    let target = match format {
+        Format::SliceIr(target) | Format::Object(target) | Format::Link(target) => target,
+        _ => {
+            return Err(
+                "a buffered export needs target-specific IR, an object, or linked output".into(),
+            );
+        }
+    };
+    let limit = match options {
+        [] => usize::MAX,
+        [("--max-link-bytes", value)] if matches!(format, Format::Link(_)) => {
+            digits(value, "invalid link size limit")?
+        }
+        _ if matches!(format, Format::Link(_)) => {
+            return Err("a buffered link accepts only one --max-link-bytes option".into());
+        }
+        _ => return Err("a buffered IR or object export takes no options".into()),
+    };
+    Ok((target, limit))
+}
+
 fn operation<'a>(option: &str, value: &'a str) -> Result<(&'a str, Operation), &'static str> {
     Ok(match option {
         "--load-u8" => (value, Operation::LoadU8),
@@ -306,23 +331,20 @@ impl<'a> Build<'a> {
             } else {
                 digits(&spec[5..], "invalid list export arity")?
             };
-            let target = match format {
-                Format::SliceIr(target) | Format::Object(target) => target,
-                _ => return Err("a list export needs target-specific IR or an object".into()),
-            };
-            if has_objects || !options.is_empty() {
-                return Err("a list export takes no options or objects".into());
+            let (target, output_bytes) = buffered_target(format, options)?;
+            if has_objects {
+                return Err("a list export takes no objects".into());
             }
             let export = Export::new(name, words);
             export.validate_list()?;
-            if matches!(format, Format::Object(_)) {
+            if matches!(format, Format::Object(_) | Format::Link(_)) {
                 target.require_backend()?;
             }
             return Ok(Self {
                 format,
                 binding: Binding::List(export),
                 startup: None,
-                output_bytes: usize::MAX,
+                output_bytes,
             });
         }
         if name != "--export"
@@ -358,11 +380,12 @@ impl<'a> Build<'a> {
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target)
                     if !session && startup.is_none() && limit.is_none() => target,
+                Format::Link(target) if !session && startup.is_none() => target,
                 Format::Executable(Target::X86_64) if startup.is_some() && words == 0 => {
                     Target::X86_64
                 }
                 _ if session => return Err("a session needs x86-64 Linux executable startup".into()),
-                _ => return Err("a pure program needs target-specific IR, an object, or Linux executable startup".into()),
+                _ => return Err("a pure program needs target-specific IR, an object, linked output, or Linux executable startup".into()),
             };
             if has_objects {
                 return Err("a pure program takes no objects".into());
@@ -373,7 +396,10 @@ impl<'a> Build<'a> {
             } else {
                 export.validate_program()?;
             }
-            if matches!(format, Format::Object(_) | Format::Executable(_)) {
+            if matches!(
+                format,
+                Format::Object(_) | Format::Link(_) | Format::Executable(_)
+            ) {
                 target.require_backend()?;
             }
             return Ok(Self {
@@ -388,45 +414,37 @@ impl<'a> Build<'a> {
             });
         }
         if name != "--export" && (spec == "Nat->Nat@program" || spec == "Nat,Nat->Nat@program") {
-            let target = match format {
-                Format::SliceIr(target) | Format::Object(target) => target,
-                _ => return Err("a Nat program needs target-specific IR or an object".into()),
-            };
-            if has_objects || !options.is_empty() {
-                return Err("a Nat program takes no options or objects".into());
+            let (target, output_bytes) = buffered_target(format, options)?;
+            if has_objects {
+                return Err("a Nat program takes no objects".into());
             }
             let export = Export::new(name, if spec == "Nat->Nat@program" { 1 } else { 2 });
             export.validate_nat_program()?;
-            if matches!(format, Format::Object(_)) {
+            if matches!(format, Format::Object(_) | Format::Link(_)) {
                 target.require_backend()?;
             }
             return Ok(Self {
                 format,
                 binding: Binding::NatProgram(export),
                 startup: None,
-                output_bytes: usize::MAX,
+                output_bytes,
             });
         }
         if name != "--export" && (spec == "Nat->Nat" || spec == "Nat,Nat->Nat") {
-            let target = match format {
-                Format::SliceIr(target) | Format::Object(target) => target,
-                _ => return Err("a Nat export needs target-specific IR or an object".into()),
-            };
-            if has_objects || !options.is_empty() {
-                return Err(
-                    "a Nat export needs target-specific IR or an object and no options".into(),
-                );
+            let (target, output_bytes) = buffered_target(format, options)?;
+            if has_objects {
+                return Err("a Nat export takes no objects".into());
             }
             let export = Export::new(name, if spec == "Nat->Nat" { 1 } else { 2 });
             export.validate_nat()?;
-            if matches!(format, Format::Object(_)) {
+            if matches!(format, Format::Object(_) | Format::Link(_)) {
                 target.require_backend()?;
             }
             return Ok(Self {
                 format,
                 binding: Binding::Nat(export),
                 startup: None,
-                output_bytes: usize::MAX,
+                output_bytes,
             });
         }
         if name == "--link-objects" {
@@ -723,6 +741,25 @@ impl<'a> Build<'a> {
                     link.link_record_with(fields, u, t, &plan)
                 },
                 (Format::Link(t), Slice(f), Some(u)) => link.link_byte_fold(*f, u, t),
+                (
+                    Format::Link(t),
+                    binding @ (List(_) | Nat(_) | NatProgram(_) | Program(_)),
+                    Some(u),
+                ) => {
+                    let (name, object) = match binding {
+                        List(f) => (f.name, f.list_object(u, t)?),
+                        Nat(f) => (f.name, f.nat_object(u, t)?),
+                        NatProgram(f) => (f.name, f.nat_program_object(u, t)?),
+                        Program(f) => (f.name, f.program_object(u, t)?),
+                        _ => unreachable!(),
+                    };
+                    let input = [LinkInput {
+                        key: "sigmal.o",
+                        bytes: Some(&object),
+                    }];
+                    // This object was emitted from checked source by this compiler.
+                    unsafe { link.link_objects(t, name, &input) }
+                }
                 (Format::Link(t), Function(f), Some(u)) => unsafe { link.link(f, u, t, &plan) },
                 (Format::Executable(t), binding, Some(u)) => {
                     use sigmal::ExecutableExports;

@@ -165,12 +165,10 @@ for target in x86_64-ir wasm32-ir windows-x86_64-ir; do
         < "$src/runtime-nat-add.sigmal" > "$tmp/runtime-nat-two.ll"
     grep -Fq 'define i32 @runtimeAdd(ptr %a' "$tmp/runtime-nat-two.ll"
 done
-for target in ir x86_64 wasm32 windows-x86_64; do
-    if "$cli" "$target" runtimePlus1 'Nat->Nat' \
-        < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
-    test ! -s "$tmp/out"
-    test -s "$tmp/err"
-done
+if "$cli" ir runtimePlus1 'Nat->Nat' \
+    < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+test -s "$tmp/err"
 if "$cli" x86_64-ir runtimePlus1 'Nat->Nat' --import-u32 read \
     < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
