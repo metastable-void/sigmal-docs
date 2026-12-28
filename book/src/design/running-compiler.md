@@ -457,6 +457,29 @@ The checker reports `exclusive borrow is suspended` at `view`. It checks the fun
 
 Assigning an exclusive view to another name transfers access. To keep using the original view later, lend it in a nested block. You can also end an exclusive reborrow early. After `child = lend parent;` and the last use of `child`, writing `_ = child;` consumes that view and restores access through `parent`. A shared reborrow permits reads through the parent but prevents exclusive use. A shared view can never grant exclusive access. If a result might borrow either of two inputs, the checker protects [both possible sources](#checking-a-view-with-two-possible-sources).
 
+### Holding a loan in a record result
+
+A returned record can hold a `Release` loan even when its type differs from the borrowed input. This [producer](../examples/retained-action.sigmal) returns an `Action` with a borrowed `H` field and a copied word. The record is a pure value; running a device operation would require a separate effect handler.
+
+```sigmal
+{{#include ../examples/retained-action.sigmal}}
+```
+
+The [client](../examples/use-retained-action.sigmal) reads through the record inside a block. The block releases the loan before `pass h` moves the original handle.
+
+```sigmal
+{{#include ../examples/use-retained-action.sigmal}}
+```
+
+```sh
+ex=book/src/examples
+target/release/sigmalc check --unit "handles=$ex/handles.sigmal" \
+    --unit "action=$ex/retained-action.sigmal" \
+    < "$ex/use-retained-action.sigmal"
+```
+
+The checker requires at least one direct borrowed field; the other fields must be copied values. The result type must differ from the borrowed argument's type, and the record must keep the whole borrowed extent. It rejects a fabricated handle field, a narrowed byte loan in this record shape, a loan from an undeclared source, or a move of `h` while the record is live. It does not yet keep a loan after the result is released for an operation that is still pending.
+
 ### Borrowing disjoint bytes of a vector
 
 An eight-byte packet starts with a two-byte header. The [reader](../examples/read-borrowed-byte.sigmal) keeps both the header and the body on exclusive loan while it reads the first byte of the body.

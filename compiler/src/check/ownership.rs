@@ -148,6 +148,7 @@ pub(super) struct Contract {
     value: Id,
     inputs: Vec<Input>,
     result: Grant,
+    distinct_record_result: bool,
     // Check the producer against the original grant. Restrict it at each call.
     narrowed: [Option<Rc<Extent>>; 2],
 }
@@ -464,6 +465,11 @@ impl Checker<'_> {
             (View(actual), View(allowed)) | (Unique(actual), Unique(allowed)) => {
                 actual.is_subset(allowed)
             }
+            (Parts(actual), expected @ (View(_) | Unique(_)))
+                if contract.distinct_record_result =>
+            {
+                actual.retains(expected)
+            }
             (Parts(actual), Parts(allowed)) => actual.fields == allowed.fields,
             (Sum(actual), Sum(allowed)) => {
                 if let Some(i) = allowed.kept_owner() {
@@ -595,6 +601,26 @@ fn add_byte_field(
 }
 
 impl RecordGrants {
+    // DECISION(2026-12-28): Check each field before publishing one loan grant for the record. Why: an untracked field could fabricate authority.
+    fn retains(&self, expected: &Grant) -> bool {
+        if !self.owners.is_empty() || self.incomplete {
+            return false;
+        }
+        let mut held = false;
+        for field in self.fields.values() {
+            match (field, expected) {
+                (Scalar, _) => {}
+                (View(actual), View(allowed)) | (Unique(actual), Unique(allowed))
+                    if !actual.is_empty() && actual.is_subset(allowed) =>
+                {
+                    held = true;
+                }
+                _ => return false,
+            }
+        }
+        held
+    }
+
     fn loan_cost(&self) -> usize {
         self.loans.len()
             + self.exclusive.len()
@@ -1077,9 +1103,21 @@ fn outcome(
         }
         retained_access = Some(mode);
         if !k.equal(domains[i], ty, 0)? {
-            return Err(Diagnostic::unsupported(
-                "expected a view of the whole argument",
-            ));
+            let (head, args) = k.spine(ty)?;
+            let row = match args.as_slice() {
+                [_, row] if nominal::wrapper_level(k, head, *row)?.is_some() => *row,
+                _ => ty,
+            };
+            if !matches!(k.get(row), Node::Row(_)) {
+                return Err(Diagnostic::unsupported(
+                    "expected a view of the whole argument or a record holding it",
+                ));
+            }
+            if loan.narrowed.is_some() {
+                return Err(Diagnostic::unsupported(
+                    "record result cannot narrow its retained loan",
+                ));
+            }
         }
     }
     match retained_access {
@@ -1213,10 +1251,22 @@ impl Contract {
             Extent::narrowing(k, &retained, &inputs, &domains)?,
             Extent::narrowing(k, &failed, &inputs, &domains)?,
         ];
+        // DECISION(2026-12-28): Extend record loans only across a result type boundary. Why: preserve the existing same-type view rule until record field provenance is specified.
+        let mut distinct_record_result =
+            !retained.is_empty() && matches!(&result, View(_) | Unique(_));
+        if distinct_record_result {
+            for loan in &retained {
+                if k.equal(domains[loan.from], ty, 0)? {
+                    distinct_record_result = false;
+                    break;
+                }
+            }
+        }
         Ok(Self {
             value,
             inputs,
             result,
+            distinct_record_result,
             narrowed,
         })
     }

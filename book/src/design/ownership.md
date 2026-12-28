@@ -265,7 +265,7 @@ _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
         Entries.NoCallbacks;
 ```
 
-This is the intended contract shape. The current Rust checker accepts a direct retained view only when its type matches the borrowed argument, or when that view is carried by a supported `Result` or `Option` payload. It cannot yet publish this `ByteRef -> WriteAction` contract. It also rejects `Until.Completion` loans: a pending loan must survive release of the ticket and needs checked evidence of completion before the source can be used again.
+This is the intended contract shape. The current Rust checker accepts a direct retained view at the borrowed argument's type and a [record of direct loan and copied fields](running-compiler.md#holding-a-loan-in-a-record-result) at another type. A record result keeps the whole borrowed extent; a narrowed byte loan in that shape is rejected. The checker handles supported `Result` and `Option` payloads separately. The record example establishes a `Release` loan, but it does not implement a deferred write or publish a callable action. The checker still rejects `Until.Completion` loans: a pending loan must survive release of the ticket and needs checked evidence of completion before the source can be used again.
 
 Two functions that convert to each other at the same type also give convertible contract types. Registering both in one scope would violate the [duplicate default rule](core/lexical-defaults.md#lexical-defaults). The ownership checker still needs the link to the checked declaration.
 

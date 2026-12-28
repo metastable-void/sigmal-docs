@@ -1,0 +1,11 @@
+&{ Contract; transfer; } = .std.ownership;
+&{ H; pass; tag; } = .handles;
+&{ make; } = .action;
+
+forward = \ (h : H) -> H = {
+    seen = { a = make h; tag a.target };
+    pass h
+};
+_ (Contract 0 (H -> H) forward) = transfer H forward;
+
+forward
