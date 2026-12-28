@@ -18,13 +18,13 @@ pub(crate) fn program_ir(unit: &Checked, name: &str, target: Target) -> Result<S
         && program
             .terms
             .values()
-            .any(|expr| matches!(expr, Expr::ClosedBytes { bytes, .. } if !bytes.is_empty()))
+            .any(|expr| expr.literal_bytes().is_some_and(|bytes| !bytes.is_empty()))
     {
         ir.push_str("  %wasm_scratch_start = ptrtoint ptr %scratch to i64\n  %wasm_scratch_span = shl i64 %scratch_size, 3\n  %wasm_scratch_end = add i64 %wasm_scratch_start, %wasm_scratch_span\n  %wasm_scratch_fits = icmp ule i64 %wasm_scratch_end, 4294967296\n  br i1 %wasm_scratch_fits, label %wasm_scratch_ready, label %exhausted\nwasm_scratch_ready:\n");
     }
     // A bare Wasm caller can place a writable range over a literal data segment.
     for (&id, expr) in &program.terms {
-        if let Expr::ClosedBytes { bytes, .. } = expr
+        if let Some(bytes) = expr.literal_bytes()
             && !bytes.is_empty()
         {
             writeln!(ir, "  %literal{id}_start = ptrtoint ptr @sigmal.program.literal{id} to i64\n  %literal{id}_end = add i64 %literal{id}_start, {}", bytes.len()).unwrap();
@@ -136,8 +136,15 @@ decode_done:
     {
         emit_bytes_helper(&mut ir);
     }
+    if program
+        .terms
+        .values()
+        .any(|expr| matches!(expr, Expr::ClosedWords { .. }))
+    {
+        emit_words_helper(&mut ir);
+    }
     for (&id, expr) in &program.terms {
-        if let Expr::ClosedBytes { bytes, .. } = expr {
+        if let Some(bytes) = expr.literal_bytes() {
             write!(
                 ir,
                 "@sigmal.program.literal{id} = private constant [{} x i8] [",
@@ -184,6 +191,9 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
             nat,
         } => {
             writeln!(ir, "  %bytes{id} = call i64 @sigmal.program.bytes(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {}, i64 {first}, i64 {next}, i64 {cons}, i64 {wrap}, i64 {octets}, i64 {nat})\n  %bytes{id}_ok = icmp ne i64 %bytes{id}, 0\n  br i1 %bytes{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %bytes{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
+        }
+        Expr::ClosedWords { ref bytes, cons } => {
+            writeln!(ir, "  %words{id} = call i64 @sigmal.program.words(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {}, i64 {cons})\n  %words{id}_ok = icmp ne i64 %words{id}, 0\n  br i1 %words{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %words{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
         }
         Expr::WordNat { var, tag } => {
             writeln!(ir, "  %word{id}_env = load i64, ptr %env_slot, align 1\n  %word{id} = call i64 @sigmal.program.lookup(ptr %scratch, i64 %word{id}_env, i64 {var})\n  %word{id}_zero = icmp eq i64 %word{id}, 0\n  br i1 %word{id}_zero, label %term{id}_zero, label %term{id}_nonzero\nterm{id}_zero:\n  store i64 0, ptr %value_slot, align 1\n  br label %resume\nterm{id}_nonzero:\n  %word{id}_count = zext i64 %word{id} to i128\n  %word{id}_nat = call i64 @sigmal.program.nat(ptr %scratch, i128 %word{id}_count, i64 {tag})\n  %word{id}_ok = icmp ne i64 %word{id}_nat, 0\n  br i1 %word{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %word{id}_nat, ptr %value_slot, align 1\n  br label %resume").unwrap();
@@ -291,6 +301,35 @@ ready:
   %next = sub i128 %remaining, 1
   br label %loop
 finish:
+  ret i64 %tail
+full:
+  ret i64 0
+}
+",
+    );
+}
+
+fn emit_words_helper(ir: &mut String) {
+    ir.push_str(
+        r"define internal i64 @sigmal.program.words(ptr %scratch, ptr %data, i64 %length, i64 %cons_tag) #0 {
+entry:
+  br label %loop
+loop:
+  %index = phi i64 [ %length, %entry ], [ %previous, %ready ]
+  %tail = phi i64 [ 0, %entry ], [ %node, %ready ]
+  %done = icmp eq i64 %index, 0
+  br i1 %done, label %complete, label %more
+more:
+  %previous = sub i64 %index, 1
+  %source = getelementptr i8, ptr %data, i64 %previous
+  %byte = load i8, ptr %source, align 1
+  %word = zext i8 %byte to i64
+  %node = call i64 @sigmal.program.cons(ptr %scratch, i64 %word, i64 %tail, i64 %cons_tag)
+  %ok = icmp ne i64 %node, 0
+  br i1 %ok, label %ready, label %full
+ready:
+  br label %loop
+complete:
   ret i64 %tail
 full:
   ret i64 0

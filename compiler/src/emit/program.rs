@@ -105,6 +105,10 @@ enum Expr {
         octets: usize,
         nat: usize,
     },
+    ClosedWords {
+        bytes: Vec<u8>,
+        cons: usize,
+    },
     WordNat {
         var: Id,
         tag: usize,
@@ -164,12 +168,20 @@ enum ScalarInputs {
 }
 
 impl Expr {
+    fn literal_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::ClosedBytes { bytes, .. } | Self::ClosedWords { bytes, .. } => Some(bytes),
+            _ => None,
+        }
+    }
+
     fn children(&self) -> Vec<Id> {
         match *self {
             Self::Var(_)
             | Self::Word(_)
             | Self::ClosedNat { .. }
             | Self::ClosedBytes { .. }
+            | Self::ClosedWords { .. }
             | Self::WordNat { .. }
             | Self::Scalar { .. } => Vec::new(),
             Self::Construct { ref fields, .. } => fields.clone(),
@@ -276,6 +288,7 @@ impl Program {
         let mut keys = BTreeMap::new();
         let mut extra = BTreeMap::new();
         let mut answer_modes = BTreeMap::new();
+        let mut open_word_lists = BTreeSet::new();
         let mut pending = vec![root];
         while let Some(id) = pending.pop() {
             k.spend(1)?;
@@ -285,7 +298,14 @@ impl Program {
             let expr = if let Some(expr) = extra.remove(&id) {
                 expr
             } else {
-                Self::classify(k, id, &mut keys, &mut extra, &mut answer_modes)?
+                Self::classify(
+                    k,
+                    id,
+                    &mut keys,
+                    &mut extra,
+                    &mut answer_modes,
+                    &mut open_word_lists,
+                )?
             };
             pending.extend(expr.children());
             terms.insert(id, expr);
@@ -315,9 +335,9 @@ impl Program {
                 memo.insert(id, k.free_variables(id)?.iter().copied().collect());
             }
         }
-        // DECISION(2026-12-28): Share each closed byte string across calls. Why: rebuilding its Fin bounds for every input byte can exhaust caller scratch on a valid bounded input.
+        // DECISION(2026-12-28): Share closed literals across calls. Why: rebuilding them for every input byte can exhaust caller scratch on a valid bounded input.
         for (&id, expr) in &terms {
-            if matches!(expr, Expr::ClosedBytes { .. }) {
+            if expr.literal_bytes().is_some() {
                 memo.insert(id, BTreeSet::new());
             }
         }
@@ -631,13 +651,75 @@ impl Program {
             .then_some(Expr::App(from_word, word)))
     }
 
+    fn closed_words(
+        k: &mut Kernel,
+        id: Id,
+        open: &mut BTreeSet<Id>,
+    ) -> Result<Option<(Vec<u8>, usize)>> {
+        // shortcut: pack only closed runs of at least four words; thread an open tail if long prefixes need this path.
+        if open.contains(&id) || !matches!(k.get(id), Node::App(..)) {
+            return Ok(None);
+        }
+        let (head, _) = k.spine(id)?;
+        if !matches!(k.get(head), Node::Constructor(..)) {
+            return Ok(None);
+        }
+        let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
+        let (list, parameters) = k.spine(list)?;
+        let family = k.family(list)?;
+        let nil = family.index(&"Nil".into())?;
+        let cons = family.index(&"Cons".into())?;
+        let mut seen = Vec::new();
+        let mut bytes = Vec::new();
+        let mut current = id;
+        loop {
+            k.spend(1)?;
+            if open.contains(&current) {
+                break;
+            }
+            let (head, args) = k.spine(current)?;
+            match k.get(head) {
+                Node::Constructor(owner, tag) if *owner == list && *tag == cons => {
+                    if !args.starts_with(&parameters) {
+                        break;
+                    }
+                    let [value, tail] = &args[parameters.len()..] else {
+                        break;
+                    };
+                    let Node::Word(U8, byte) = *k.get(*value) else {
+                        break;
+                    };
+                    if byte > u8::MAX.into() {
+                        break;
+                    }
+                    seen.push(current);
+                    bytes.push(byte as u8);
+                    current = *tail;
+                }
+                Node::Constructor(owner, tag) if *owner == list && *tag == nil => {
+                    if args == parameters {
+                        return Ok((bytes.len() >= 4).then_some((bytes, cons)));
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        open.extend(seen);
+        Ok(None)
+    }
+
     fn classify(
         k: &mut Kernel,
         id: Id,
         keys: &mut BTreeMap<Symbol, usize>,
         extra: &mut BTreeMap<Id, Expr>,
         answer_modes: &mut BTreeMap<Id, bool>,
+        open_word_lists: &mut BTreeSet<Id>,
     ) -> Result<Expr> {
+        if let Some((bytes, cons)) = Self::closed_words(k, id, open_word_lists)? {
+            return Ok(Expr::ClosedWords { bytes, cons });
+        }
         if matches!(
             k.get(id),
             Node::App(..) | Node::Constructor(..) | Node::Family(..)
@@ -785,7 +867,7 @@ impl Program {
                 } else if let Some(expr) = Self::split_literal_choice(k, id)? {
                     Ok(expr)
                 } else if let Some(pushed) = Self::push_literal_match(k, id)? {
-                    Self::classify(k, pushed, keys, extra, answer_modes)
+                    Self::classify(k, pushed, keys, extra, answer_modes, open_word_lists)
                 } else {
                     Ok(Expr::Project(record, Self::key(keys, key)?))
                 }
@@ -815,7 +897,7 @@ impl Program {
                     return Ok(expr);
                 }
                 if let Some(pushed) = Self::push_literal_match(k, id)? {
-                    return Self::classify(k, pushed, keys, extra, answer_modes);
+                    return Self::classify(k, pushed, keys, extra, answer_modes, open_word_lists);
                 }
                 let (head, params) = k.spine(elim.family)?;
                 if head == BOOL {
@@ -1128,6 +1210,45 @@ mod tests {
     use crate::{Compiler, ErrorKind, Limits};
 
     #[test]
+    fn closed_words_can_extend_a_short_shared_tail() -> Result<()> {
+        let checked = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-reverse.sigmal"
+        ))?;
+        let mut k = checked.kernel;
+        let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
+        let (head, parameters) = k.spine(list)?;
+        let family = k.family(head)?;
+        let (nil_index, cons_index) = (family.index(&"Nil".into())?, family.index(&"Cons".into())?);
+        let nil = k.constructor(head, nil_index, &parameters)?.value;
+        let cons = k.constructor(head, cons_index, &parameters)?.value;
+        let word = k.put(Node::Word(U8, 65))?;
+        let short = k.specialize(cons, &[word, nil], 0)?;
+        let mut long = short;
+        for _ in 0..40 {
+            long = k.specialize(cons, &[word, long], 0)?;
+        }
+        let mut open = BTreeSet::new();
+        assert!(Program::closed_words(&mut k, short, &mut open)?.is_none());
+        assert_eq!(
+            Program::closed_words(&mut k, long, &mut open)?
+                .unwrap()
+                .0
+                .len(),
+            41
+        );
+        let mut reverse = BTreeSet::new();
+        assert_eq!(
+            Program::closed_words(&mut k, long, &mut reverse)?
+                .unwrap()
+                .0
+                .len(),
+            41
+        );
+        assert!(Program::closed_words(&mut k, short, &mut reverse)?.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn generic_fold_separates_eager_and_deferred_answers() -> Result<()> {
         let checked = Compiler::new().check(include_bytes!(
             "../../../book/src/examples/program-stop-specialized.sigmal"
@@ -1273,20 +1394,42 @@ stop";
         let mut keys = BTreeMap::new();
         let mut extra = BTreeMap::new();
         let mut answer_modes = BTreeMap::new();
+        let mut open_word_lists = BTreeSet::new();
         for id in [U8, U32, I64, FLOAT32, FLOAT64, NAT, BOOL, UNIT_TYPE, TYPE] {
             assert!(matches!(
-                Program::classify(&mut k, id, &mut keys, &mut extra, &mut answer_modes)?,
+                Program::classify(
+                    &mut k,
+                    id,
+                    &mut keys,
+                    &mut extra,
+                    &mut answer_modes,
+                    &mut open_word_lists
+                )?,
                 Expr::Word(0)
             ));
         }
         let list = k.sequences.as_ref().unwrap().list.value;
         let list_u8 = k.apply(list, U8, 0)?;
         assert!(matches!(
-            Program::classify(&mut k, list_u8, &mut keys, &mut extra, &mut answer_modes)?,
+            Program::classify(
+                &mut k,
+                list_u8,
+                &mut keys,
+                &mut extra,
+                &mut answer_modes,
+                &mut open_word_lists
+            )?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, list, &mut keys, &mut extra, &mut answer_modes)?,
+            Program::classify(
+                &mut k,
+                list,
+                &mut keys,
+                &mut extra,
+                &mut answer_modes,
+                &mut open_word_lists
+            )?,
             Expr::Lam(..)
         ));
         let vector = k.indices.as_ref().unwrap().vector.value;
@@ -1298,24 +1441,46 @@ stop";
                 vec_u8_zero,
                 &mut keys,
                 &mut extra,
-                &mut answer_modes
+                &mut answer_modes,
+                &mut open_word_lists
             )?,
             Expr::Word(0)
         ));
         assert!(matches!(
-            Program::classify(&mut k, vec_u8, &mut keys, &mut extra, &mut answer_modes)?,
+            Program::classify(
+                &mut k,
+                vec_u8,
+                &mut keys,
+                &mut extra,
+                &mut answer_modes,
+                &mut open_word_lists
+            )?,
             Expr::Lam(..)
         ));
         let (head, _) = k.spine(list)?;
         assert!(matches!(
-            Program::classify(&mut k, head, &mut keys, &mut extra, &mut answer_modes)?,
+            Program::classify(
+                &mut k,
+                head,
+                &mut keys,
+                &mut extra,
+                &mut answer_modes,
+                &mut open_word_lists
+            )?,
             Expr::Lam(..)
         ));
         for id in [MEMORY, FOLD_BYTES] {
             assert_eq!(
-                Program::classify(&mut k, id, &mut keys, &mut extra, &mut answer_modes)
-                    .unwrap_err()
-                    .kind,
+                Program::classify(
+                    &mut k,
+                    id,
+                    &mut keys,
+                    &mut extra,
+                    &mut answer_modes,
+                    &mut open_word_lists
+                )
+                .unwrap_err()
+                .kind,
                 ErrorKind::Unsupported
             );
         }
@@ -1506,6 +1671,7 @@ stop";
                 &mut keys,
                 &mut BTreeMap::new(),
                 &mut BTreeMap::new(),
+                &mut BTreeSet::new(),
             )
             .unwrap_err();
             assert_eq!(error.kind, ErrorKind::Unsupported);

@@ -843,6 +843,36 @@ int main(void) {
 }
 EOF
         "$work/literal-overlap"
+        {
+            printf '%s' '&{ List; bytes; } = .std.core; &{ U8; } = .machine; \ (xs : List U8) -> List U8 = ^ xs { Nil => bytes.toList b"'
+            awk 'BEGIN { for (i = 0; i < 1024; i++) printf "A" }'
+            printf '%s\n' '"; Cons _ _ => xs; }'
+        } > "$work/long-literal.sigmal"
+        "$cli" x86_64-ir longLiteral program \
+            < "$work/long-literal.sigmal" > "$work/long-literal.ll"
+        "$llvm_bin/llc" -filetype=obj -o "$work/long-literal.o" \
+            "$work/long-literal.ll"
+        "$cc" -no-pie -std=c11 -Wall -Wextra -Werror -x c - -x none \
+            "$work/long-literal.o" -o "$work/long-literal" <<'EOF'
+#include <stddef.h>
+#include <stdint.h>
+extern int longLiteral(const uint8_t *, size_t, uint8_t *, size_t,
+                       size_t *, uint64_t *, size_t);
+static uint64_t scratch[8192];
+int main(void) {
+    uint8_t input = 0, output[1024];
+    size_t length = 99;
+    for (size_t i = 0; i < sizeof output; i++) output[i] = 0xa5;
+    if (longLiteral(&input, 0, output, sizeof output, &length,
+                    scratch, 1) != 2 || length != 99) return 1;
+    for (size_t i = 0; i < sizeof output; i++) if (output[i] != 0xa5) return 2;
+    if (longLiteral(&input, 0, output, sizeof output, &length,
+                    scratch, 8192) != 0 || length != sizeof output) return 3;
+    for (size_t i = 0; i < sizeof output; i++) if (output[i] != 'A') return 4;
+    return 0;
+}
+EOF
+        "$work/long-literal"
         ;;
 esac
 printf '%s\n' '!<arch>' > "$work/empty.a"

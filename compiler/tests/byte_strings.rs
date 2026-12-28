@@ -143,6 +143,15 @@ fn all_octets_agree_with_the_checked_definition_and_vector_constructors() {
         )
         .unwrap();
         assert_eq!(c.check(src.as_bytes()).unwrap().as_nat(), Some(42));
+        if start == 0 {
+            reject(
+                &c,
+                &src.replace(
+                    "Eq L (bytes.toList s) l16 =",
+                    "Eq L (bytes.toList s) (List.Nil U8) =",
+                ),
+            );
+        }
     }
 }
 

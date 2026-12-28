@@ -199,6 +199,11 @@ impl Checker<'_> {
         }
         let list = self.kernel.sequence_profile()?.list.value;
         let list_u8 = self.kernel.apply(list, U8, 0)?;
+        let list = exports.names[&Symbol::from("List")];
+        let list_nil = self.field(list, &"Nil".into())?;
+        let list_cons = self.field(list, &"Cons".into())?;
+        let list_nil = self.kernel.apply(list_nil.value, U8, 0)?;
+        let list_cons = self.kernel.apply(list_cons.value, U8, 0)?;
         let Node::Pi { domain, result, .. } = *self.kernel.get(to_list.ty) else {
             return Err(Diagnostic::new(0..0, "invalid bytes.toList signature"));
         };
@@ -217,6 +222,10 @@ impl Checker<'_> {
             convert: convert.value,
             nil,
             cons,
+            to_list: to_list.value,
+            list_u8,
+            list_nil,
+            list_cons,
         });
         Ok(())
     }
@@ -232,6 +241,10 @@ pub(super) struct ByteVector {
     convert: Id,
     nil: Id,
     cons: Id,
+    to_list: Id,
+    list_u8: Id,
+    list_nil: Id,
+    list_cons: Id,
 }
 
 impl ByteVector {
@@ -242,7 +255,7 @@ impl ByteVector {
         arg: Id,
         len: usize,
     ) -> Result<Option<Item>> {
-        if f != self.length && f != self.convert {
+        if f != self.length && f != self.convert && f != self.to_list {
             return Ok(None);
         }
         k.step(0)?;
@@ -251,6 +264,19 @@ impl ByteVector {
             return Ok(Some(Item { value: n, ty: NAT }));
         }
         k.spend(len)?;
+        if f == self.to_list {
+            // DECISION(2026-12-28): Build the checked literal conversion with ordinary word constructors. Why: repeating its Fin fold for each byte exceeds the checking budget. Rejected: a new kernel value (it would change conversion behavior).
+            let mut value = self.list_nil;
+            for i in (0..len).rev() {
+                let byte = k.byte_at(arg, i);
+                let word = k.put(Node::Word(U8, byte.into()))?;
+                value = k.specialize(self.list_cons, &[word, value], 0)?;
+            }
+            return Ok(Some(Item {
+                value,
+                ty: self.list_u8,
+            }));
+        }
         let mut value = self.nil;
         for i in 0..len {
             let tail_len = k.natural(Nat::Small(i as u128))?;

@@ -1,5 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use sigmal::{Compiler, ErrorKind, Export, Lookup, Target};
+use std::fmt::Write;
+
+#[test]
+fn long_literal_byte_list_checks_and_lowers_compactly() {
+    let mut source = String::from(
+        "&{ List; bytes; } = .std.core; &{ U8; } = .machine; \\ (xs : List U8) -> List U8 = ^ xs { Nil => bytes.toList b\"",
+    );
+    let expected: Vec<u8> = (0..4).flat_map(|_| 0..=255u8).collect();
+    for byte in &expected {
+        write!(source, "\\x{byte:02x}").unwrap();
+    }
+    source.push_str("\"; Cons _ _ => xs; }");
+    let unit = Compiler::new().check(source.as_bytes()).unwrap();
+    assert_eq!(unit.eval_program(b"").unwrap().unwrap(), expected);
+    assert_eq!(unit.eval_program(b"\0\xff").unwrap().unwrap(), b"\0\xff");
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = unit.program_ir("longLiteral", target).unwrap();
+        assert!(ir.len() < 100_000);
+        assert!(ir.contains("@sigmal.program.words"));
+        assert!(ir.contains("_scratch_overlap"));
+    }
+}
 
 #[test]
 fn checked_reverse_uses_structural_program_lowering() {
