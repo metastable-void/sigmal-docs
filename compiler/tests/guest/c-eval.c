@@ -18,7 +18,7 @@ void *sigmal_alloc(size_t size, size_t alignment) {
     return (void *)next;
 }
 
-/* The one-shot guest reserves space for all allocations in this call. */
+/* This guest reserves space for one check and evaluation at a time. */
 void sigmal_free(void *ptr, size_t size, size_t alignment) {
     (void)ptr;
     (void)size;
@@ -69,9 +69,18 @@ _Noreturn void c_eval_run(void) {
                                   (uintptr_t)sigmal_program_source)};
     sigmal_bytes bytes = {input, sizeof input};
     sigmal_delivery delivery = {NULL, accept, diagnostic, NULL};
+    sigmal_program *program = NULL;
     int32_t is_err = -1;
     log_text("Sigmal bare C evaluator\n");
     sigmal_status status = sigmal_eval_program_into(unit, NULL, bytes, &is_err, delivery);
+    if (status != SIGMAL_OK || is_err != 0 || !received || diagnosed || live) leave(1);
+    used = 0;
+    received = diagnosed = 0;
+    is_err = -1;
+    status = sigmal_program_open(unit, NULL, &program, diagnostic, NULL);
+    if (status != SIGMAL_OK || !program || diagnosed) leave(1);
+    status = sigmal_program_eval_into(program, bytes, &is_err, delivery);
+    sigmal_program_release(program);
     if (status != SIGMAL_OK || is_err != 0 || !received || diagnosed || live) leave(1);
     log_text("Evaluated byte reversal\n");
     leave(42);
