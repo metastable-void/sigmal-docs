@@ -68,15 +68,23 @@ impl Checker<'_> {
                 .as_chunks::<3>()
                 .0
                 .iter()
-                .map(|chunk| match chunk {
+                .enumerate()
+                .map(|(i, chunk)| match chunk {
                     [
                         SitePart::Role(b'd'),
                         SitePart::BindingKey(key, _),
                         SitePart::Role(b'v'),
-                    ] if matches!(key.get(), Some(Symbol::Text(_))) => Some(key.clone()),
+                    ] if matches!(key.get(), Some(Symbol::Text(_))) => Some(Some(key.clone())),
+                    // DECISION(2026-12-28): Let a nested named owner pin one text-keyed record field. Why: replaying that owner checks its full record value. Rejected: trusting the field path alone (it can erase a changed owner).
+                    [
+                        SitePart::Role(b'R'),
+                        SitePart::Role(b'f'),
+                        SitePart::Key(key) | SitePart::ComputedKey(key, _),
+                    ] if i > 1 && matches!(key.get(), Some(Symbol::Text(_))) => Some(None),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
+                .map(|chain| chain.into_iter().flatten().collect::<Vec<_>>())
         });
         if let Some(chain) = named_chain {
             self.inputs.named_chains.insert(id, chain.len());

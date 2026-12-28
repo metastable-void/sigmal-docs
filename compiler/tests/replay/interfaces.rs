@@ -649,10 +649,6 @@ fn erased_intermediate_owners_use_exact_tokens() {
             b"n = 1; &{ z = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; }".as_slice(),
         ),
         (
-            b"n = 0; a = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; a".as_slice(),
-            b"n = 1; a = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; a".as_slice(),
-        ),
-        (
             b"n = 0; a = { &{ s; } = { t = @{}; &{ s = t; m = n; } }; s }; a".as_slice(),
             b"n = 1; a = { &{ s; } = { t = @{}; &{ s = t; m = n; } }; s }; a".as_slice(),
         ),
@@ -665,6 +661,63 @@ fn erased_intermediate_owners_use_exact_tokens() {
         compiler.add_interface("p", saved).unwrap();
         assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
     }
+}
+
+#[test]
+fn named_record_field_owner_survives_siblings_and_pins_its_value() {
+    let original = b"a = { r = &{ x = { s = @{}; s }; m = 0; }; r.x }; a";
+    let sibling = b"u = 0; a = { r = &{ m = 0; x = { s = @{}; s }; }; r.x }; a";
+    let saved = export(original);
+    assert_eq!(saved, export(sibling));
+    let computed =
+        b"a = { r = &{ @{ .std.core.TextSym \"x\" } = { s = @{}; s }; m = 0; }; r.x }; a";
+    assert_eq!(saved, export(computed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved.clone()).unwrap();
+    compiler.check(b".p").unwrap();
+
+    let changed = b"a = { r = &{ x = { s = @{}; s }; m = 1; }; r.x }; a";
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved.clone()).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let renamed = b"a = { r = &{ y = { s = @{}; s }; m = 0; }; r.y }; a";
+    assert_ne!(saved, export(renamed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", renamed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let two_sites = b"a = { r = &{ x = { s = @{}; s }; y = { t = @{}; t }; }; r.x }; a";
+    let reordered = b"a = { r = &{ y = { t = @{}; t }; x = { s = @{}; s }; }; r.x }; a";
+    assert_eq!(judgment(&export(two_sites)), judgment(&export(reordered)));
+    assert_ne!(export(two_sites), export(reordered));
+
+    let nested =
+        b"n = 0; a = { r = &{ g = &{ x = { s = @{}; &{ s = s; m = n; } }; }; }; r.g.x.s }; a";
+    let nested_changed =
+        b"n = 1; a = { r = &{ g = &{ x = { s = @{}; &{ s = s; m = n; } }; }; }; r.g.x.s }; a";
+    let nested_saved = export(nested);
+    assert_eq!(judgment(&nested_saved), judgment(&export(nested_changed)));
+    assert_ne!(nested_saved, export(nested_changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", nested_changed).unwrap();
+    compiler.add_interface("p", nested_saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+
+    let original = b"n = 0; a = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; a";
+    let changed = b"n = 1; a = { r = &{ x = { s = @{}; &{ s = s; m = n; } }; }; r.x.s }; a";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
 }
 
 #[test]
