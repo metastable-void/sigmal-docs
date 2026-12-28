@@ -1,0 +1,17 @@
+B = .std.core.Bool;
+N = .std.core.Nat;
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Leaf : T B.False;
+    Node : T B.True -> T B.True;
+};
+Eq = \ (n : N) (m : N) -> $ { 0 } = #{
+    Refl : \ (k : N) -> Eq k k;
+};
+lower = \ (n : N) (_ : Eq (N.S n) (N.S n)) -> Eq n n = Eq.Refl n;
+f = \ (x : T B.True) (acc : N) -> Eq acc acc =
+    ^ x : (\ (b : B) (_ : T b) -> $ { 0 } = Eq acc acc) {
+        Done => Eq.Refl acc;
+        Node t => lower acc (f t (N.S acc));
+    };
+f

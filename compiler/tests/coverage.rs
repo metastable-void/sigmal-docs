@@ -484,6 +484,33 @@ fn a_written_motive_supports_a_closed_index_fold_with_an_accumulator() {
 }
 
 #[test]
+fn a_written_motive_rebinds_a_captured_accumulator_for_each_child() {
+    let source = include_str!("../../book/src/examples/closed-index-accumulator-proof.sigmal");
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("f =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (x : T B.True) (acc : N) -> Eq acc acc").as_bytes(),
+        )
+        .unwrap();
+    let closed = source.replace("\nf\n", "\nf (T.Node T.Done) 0\n");
+    let package = compiler()
+        .check(closed.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}Eq 0 0").as_bytes())
+        .unwrap();
+    reject(&source.replace("f t (N.S acc)", "f t acc"));
+}
+
+#[test]
 fn a_written_motive_inducts_at_a_closed_index() {
     let source = include_str!("../../book/src/examples/closed-index-induction.sigmal");
     let package = compiler()
