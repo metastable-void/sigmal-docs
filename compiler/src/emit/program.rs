@@ -9,7 +9,8 @@ pub(crate) fn eval_program(
     unit: &Checked,
     input: &[u8],
 ) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
-    let program = Program::build(unit)?;
+    // DECISION(2026-12-28): Evaluate before target classification. Why: a checked term can exceed an emitter's limits.
+    let program = Program::prepare(unit)?;
     let mut k = program.kernel;
     // DECISION(2026-12-28): Construct the checked List U8 family here. Why: the sequence profile's cached constructors belong to its Fin 256 byte carrier.
     let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
@@ -172,10 +173,10 @@ struct Program {
 }
 
 impl Program {
-    fn build(unit: &Checked) -> Result<Self> {
+    fn prepare(unit: &Checked) -> Result<Self> {
         if unit.has_contracts || unit.package_evidence {
             return Err(Diagnostic::unsupported(
-                "a pure program export cannot carry ownership contracts or package evidence",
+                "a pure program cannot carry ownership contracts or package evidence",
             ));
         }
         let mut k = unit.kernel.clone();
@@ -229,6 +230,21 @@ impl Program {
             Some((family.index(&"Ok".into())?, family.index(&"Err".into())?))
         };
         let root = k.apply(unit.result.value, input, 0)?;
+        Ok(Self {
+            terms: BTreeMap::new(),
+            memo: BTreeMap::new(),
+            root,
+            input,
+            list_cons: cons,
+            result_tags,
+            kernel: k,
+        })
+    }
+
+    fn build(unit: &Checked) -> Result<Self> {
+        let mut program = Self::prepare(unit)?;
+        let k = &mut program.kernel;
+        let root = program.root;
         let mut terms = BTreeMap::new();
         let mut keys = BTreeMap::new();
         let mut extra = BTreeMap::new();
@@ -242,7 +258,7 @@ impl Program {
             let expr = if let Some(expr) = extra.remove(&id) {
                 expr
             } else {
-                Self::classify(&mut k, id, &mut keys, &mut extra, &mut answer_modes)?
+                Self::classify(k, id, &mut keys, &mut extra, &mut answer_modes)?
             };
             pending.extend(expr.children());
             terms.insert(id, expr);
@@ -277,15 +293,9 @@ impl Program {
                 memo.insert(answer, k.free_variables(answer)?.iter().copied().collect());
             }
         }
-        Ok(Self {
-            terms,
-            memo,
-            root,
-            input,
-            list_cons: cons,
-            result_tags,
-            kernel: k,
-        })
+        program.terms = terms;
+        program.memo = memo;
+        Ok(program)
     }
 
     fn family_fields(k: &Kernel, head: Id) -> Result<(usize, Vec<usize>)> {

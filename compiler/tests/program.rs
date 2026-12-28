@@ -66,6 +66,10 @@ Result = \ (A : $ { 0 }) (E : $ { 0 }) -> $ { 0 } =
     ] {
         let unit = Compiler::new().check(source).unwrap();
         assert_eq!(
+            unit.eval_program(&[]).unwrap_err().kind,
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
             unit.program_ir("wrongResult", Target::X86_64)
                 .unwrap_err()
                 .kind,
@@ -432,10 +436,12 @@ fn a_natural_in_a_record_drives_a_runtime_match() {
 &{ U8; } = .machine;
 \ (xs : List U8) -> List U8 = {
     n = ^ xs { Nil => 340282366920938463463374607431768211456; Cons byte tail => 0; };
-    ^ n { Zero => List.Nil U8; S earlier => List.Nil U8; }
+    ^ n { Zero => List.Nil U8; S earlier => List.Cons U8 7 (List.Nil U8); }
 }"#,
         )
         .unwrap();
+    assert_eq!(too_wide.eval_program(&[]).unwrap(), Ok(vec![7]));
+    assert_eq!(too_wide.eval_program(&[1]).unwrap(), Ok(vec![]));
     let error = too_wide.program_ir("tooWide", Target::X86_64).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
     assert!(error.message.contains("closed natural"));
@@ -761,6 +767,10 @@ fn portable_package_needs_explicit_export_grants() {
     let mut imported = Compiler::new();
     imported.add_portable_package("p", package).unwrap();
     let replayed = imported.check(b".p").unwrap();
+    assert_eq!(
+        replayed.eval_program(&[7, 1, 9]).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
     assert_eq!(
         replayed
             .program_ir("reverseBytes", Target::X86_64)
