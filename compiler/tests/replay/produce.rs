@@ -156,6 +156,33 @@ fn family_with_closed_byte_list_does_not_insert_definitions() {
             .len(),
         2
     );
+    for length in [40, 48, 128] {
+        let longer = source.replace(&contents, &"A".repeat(length));
+        let result = Compiler::new()
+            .check(longer.as_bytes())
+            .unwrap()
+            .into_proof_package();
+        if length == 40 {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().kind, ErrorKind::Limit);
+        }
+    }
+}
+
+#[test]
+fn a_variable_head_can_precede_a_chunked_byte_tail() {
+    for length in [46, 47, 100] {
+        let source = format!(
+            r#"&{{ List; bytes; }} = .std.core; &{{ U8; }} = .machine;
+               \ (x : U8) -> List U8 = List.Cons U8 x (bytes.toList b"{}")"#,
+            "A".repeat(length)
+        );
+        round_trip(
+            &source,
+            "&{ List; } = .std.core; &{ U8; } = .machine; U8 -> List U8",
+        );
+    }
 }
 
 pub(super) fn round_trip(source: &str, claim: &str) -> Vec<u8> {

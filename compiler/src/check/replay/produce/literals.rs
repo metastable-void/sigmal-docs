@@ -2,6 +2,9 @@
 //! Express values with form 19 or an ordinary checked application.
 use super::*;
 
+// shortcut: cap lists inside family declarations at 47 cells; use iterative inline export to raise it.
+const FAMILY_LIST_LIMIT: usize = 48;
+
 fn literal(tag: u64, payload: Term) -> Term {
     Array(vec![Uint(19), Array(vec![Uint(tag)]), payload])
 }
@@ -9,10 +12,8 @@ fn literal(tag: u64, payload: Term) -> Term {
 impl Writer<'_> {
     // DECISION(2026-12-28): Split long closed word lists across existing transparent definitions. Why: each definition restarts replay depth without adding a trusted wire form. Rejected: a new compact literal carrier (it changes the package profile).
     fn list_chunks(&mut self, value: Id, d: usize) -> Result<Option<Term>> {
-        // shortcut: only closed standard List U8 is split; extend this if other long values need shallow replay.
-        if self.self_var.is_some() {
-            return Ok(None);
-        }
+        // shortcut: only closed standard List U8 with word heads is split; extend this if other long values need shallow replay.
+        let inline_only = self.self_var.is_some();
         let list = self.k.apply(self.k.sequence_profile()?.list.value, U8, d)?;
         let (family, parameters) = self.k.spine(list)?;
         let (cons_index, nil_index) = {
@@ -24,6 +25,7 @@ impl Writer<'_> {
         };
         let mut words = Vec::new();
         let mut bytes = Vec::new();
+        let mut count = 0;
         let mut tail = value;
         loop {
             self.k.step(d)?;
@@ -32,6 +34,16 @@ impl Writer<'_> {
                 Node::Constructor(owner, index) if *owner == family && *index == cons_index => {
                     if !args.starts_with(&parameters) || args.len() != parameters.len() + 2 {
                         return Ok(None);
+                    }
+                    if inline_only {
+                        count += 1;
+                        if count >= FAMILY_LIST_LIMIT {
+                            return Err(Diagnostic::limit(
+                                "long byte list inside family exceeds writer depth",
+                            ));
+                        }
+                        tail = args[parameters.len() + 1];
+                        continue;
                     }
                     let word = args[parameters.len()];
                     let Node::Word(U8, byte) = *self.k.get(word) else {
@@ -45,7 +57,7 @@ impl Writer<'_> {
                     tail = args[parameters.len() + 1];
                 }
                 Node::Constructor(owner, index) if *owner == family && *index == nil_index => {
-                    if args != parameters || words.len() < 32 {
+                    if args != parameters || inline_only || words.len() < 32 {
                         return Ok(None);
                     }
                     break;
