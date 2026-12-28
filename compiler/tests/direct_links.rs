@@ -43,6 +43,11 @@ fn buffered_source_links_match_saved_object_links() {
             &include_bytes!("../../book/src/examples/program-nat-parity.sigmal")[..],
         ),
         (
+            "negate",
+            "Int->Int@program",
+            &include_bytes!("../../book/src/examples/program-int-negate.sigmal")[..],
+        ),
+        (
             "keyed",
             "list/2",
             &include_bytes!("../../book/src/examples/list-byte-keyed.sigmal")[..],
@@ -100,6 +105,11 @@ fn buffered_exports_link_directly_to_windows_dlls() {
             "weightedPair",
             "Nat,Nat->Nat@program",
             &include_bytes!("../../book/src/examples/program-nat-pair.sigmal")[..],
+        ),
+        (
+            "negate",
+            "Int->Int@program",
+            &include_bytes!("../../book/src/examples/program-int-negate.sigmal")[..],
         ),
         (
             "reverseBytes",

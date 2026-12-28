@@ -4,6 +4,7 @@ use super::*;
 use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 use crate::syntax::Literal;
 mod runtime;
+pub(crate) use runtime::int_program_ir;
 pub(crate) use runtime::nat_program_ir;
 pub(crate) use runtime::program_ir;
 pub(crate) use runtime::retained_program_ir;
@@ -309,6 +310,7 @@ enum Output {
     Result(usize, usize),
     ResultNatList(usize, usize),
     Nat,
+    Int(usize, usize),
 }
 
 struct Retained {
@@ -489,6 +491,44 @@ impl Program {
         })
     }
 
+    fn prepare_int(unit: &Checked) -> Result<Self> {
+        let mut k = unit.kernel.clone();
+        let int = k
+            .int
+            .ok_or_else(|| Diagnostic::unsupported("an Int program needs standard Int"))?;
+        let Node::Pi {
+            domain,
+            var: _,
+            result,
+        } = *k.get(unit.result.ty)
+        else {
+            return Err(Diagnostic::unsupported("an Int program needs Int -> Int"));
+        };
+        if !k.equal(domain, int, 0)? || !k.equal(result, int, 0)? {
+            return Err(Diagnostic::unsupported("an Int program needs Int -> Int"));
+        }
+        let input = k.put(Node::Var)?;
+        let root = k.apply(unit.result.value, input, 0)?;
+        let (head, _) = k.spine(int)?;
+        let family = k.family(head)?;
+        let tags = (
+            family.index(&"Nonnegative".into())?,
+            family.index(&"NegativeStep".into())?,
+        );
+        Ok(Self {
+            terms: BTreeMap::new(),
+            memo: BTreeMap::new(),
+            root,
+            input,
+            second_nat_input: None,
+            word_inputs: Vec::new(),
+            list_cons: None,
+            output: Output::Int(tags.0, tags.1),
+            retained: None,
+            kernel: k,
+        })
+    }
+
     fn prepare_retained(unit: &Checked) -> Result<Self> {
         if unit.has_contracts {
             return Err(Diagnostic::unsupported(
@@ -625,6 +665,10 @@ impl Program {
 
     fn build_nat(unit: &Checked, arity: usize) -> Result<Self> {
         Self::build_prepared(Self::prepare_nat(unit, arity)?)
+    }
+
+    fn build_int(unit: &Checked) -> Result<Self> {
+        Self::build_prepared(Self::prepare_int(unit)?)
     }
 
     fn build_prepared(mut program: Self) -> Result<Self> {

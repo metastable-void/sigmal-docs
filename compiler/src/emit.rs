@@ -45,8 +45,8 @@ pub(crate) use nat::nat_ir;
 mod program;
 pub use program::RetainedSession;
 pub(crate) use program::{
-    SessionKind, eval_program_with_words, nat_program_ir, program_ir, retained_program_ir,
-    session_kind, validate_pure_program_with_words, validate_session_program,
+    SessionKind, eval_program_with_words, int_program_ir, nat_program_ir, program_ir,
+    retained_program_ir, session_kind, validate_pure_program_with_words, validate_session_program,
 };
 mod list;
 pub(crate) use list::list_ir;

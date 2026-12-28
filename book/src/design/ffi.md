@@ -370,6 +370,8 @@ The adapter can return either the decoded option or an explicit decoding error. 
 
 An unbounded `Nat` also needs an explicit representation. A scalar export that promises a `uint32_t` result must establish the value fits or expose an error path. For example, 4,294,967,295 fits, and 4,294,967,296 does not. Taking the low 32 bits is valid only for an interface promising that conversion. [Integer conversions](core/numbers.md#integer-conversions)
 
+The [checked integer program export](running-compiler.md#running-a-checked-integer-program) uses a tag byte followed by a shortest little-endian `Nat` constructor payload. Tag `0` selects `Int.Nonnegative`; tag `1` selects `Int.NegativeStep`, whose payload is one less than the negative magnitude. For example, `[0]` represents zero and `[1]` represents −1. The generated entry validates this encoding before evaluation and reports malformed input through its status.
+
 ## Published ABI versions
 
 For a given target, a published ABI version fixes the mapping from each exposed field key to its foreign representation and position, together with the record’s size and alignment. For a bit-field, this fixes which bits encode its value and which access rights the caller must grant. Every implementation offering that version must honor those mappings for both arguments and results. Reordering independent fields in Sigmal is compatible if the foreign layout stays the same. Moving a field in the published layout requires a distinct ABI version.

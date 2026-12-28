@@ -138,6 +138,39 @@ fn nat_program_accepts_recursive_parity_outside_the_arithmetic_planner() {
 }
 
 #[test]
+fn int_program_uses_the_checked_integer_family() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-int-negate.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("negateInt", 1)
+            .int_program_ir(&unit, target)
+            .unwrap();
+        assert!(ir.contains("%int_input_tag = load i8"));
+        assert!(ir.contains("%int_sign = zext i1"));
+    }
+    assert_eq!(
+        Export::new("negateInt", 2)
+            .int_program_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let lookalike = Compiler::new()
+        .check(br"Nat = .std.core.Nat; Fake = #@{} { Nonnegative(n : Nat); NegativeStep(n : Nat); }; \ (x : Fake) -> Fake = x")
+        .unwrap();
+    assert_eq!(
+        Export::new("fake", 1)
+            .int_program_ir(&lookalike, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn nat_program_accepts_two_independent_runtime_naturals() {
     let unit = Compiler::new()
         .check(include_bytes!(

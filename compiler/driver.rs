@@ -108,6 +108,7 @@ enum Binding<'a> {
     Slice(Export<'a>),
     Nat(Export<'a>),
     NatProgram(Export<'a>),
+    IntProgram(Export<'a>),
     List(Export<'a>),
     Program(Export<'a>),
     Retained(Export<'a>),
@@ -242,8 +243,11 @@ fn record_field(spec: &str) -> Result<FieldExport<'_>, Box<dyn Error>> {
             arity: if sig == "Nat->Nat" { 1 } else { 2 },
         });
     }
-    if sig == "Nat->Nat@program" {
-        return Err("Nat program exports do not support record fields".into());
+    if matches!(
+        sig,
+        "Nat->Nat@program" | "Nat,Nat->Nat@program" | "Int->Int@program"
+    ) {
+        return Err("buffered program exports do not support record fields".into());
     }
     Ok(FieldExport::Scalar(
         if let Some((parameters, result)) = sig.split_once("->") {
@@ -448,6 +452,23 @@ impl<'a> Build<'a> {
                 output_bytes,
             });
         }
+        if name != "--export" && spec == "Int->Int@program" {
+            let (target, output_bytes) = buffered_target(format, options)?;
+            if has_objects {
+                return Err("an Int program takes no objects".into());
+            }
+            let export = Export::new(name, 1);
+            export.validate_int_program()?;
+            if matches!(format, Format::Object(_) | Format::Link(_)) {
+                target.require_backend()?;
+            }
+            return Ok(Self {
+                format,
+                binding: Binding::IntProgram(export),
+                startup: None,
+                output_bytes,
+            });
+        }
         if name != "--export" && (spec == "Nat->Nat" || spec == "Nat,Nat->Nat") {
             let (target, output_bytes) = buffered_target(format, options)?;
             if has_objects {
@@ -630,8 +651,8 @@ impl<'a> Build<'a> {
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
         use Binding::{
-            Function, List, Nat, NatProgram, Program, Record, Retained, Session, Slice, Variant,
-            VariantMap, VariantResult,
+            Function, IntProgram, List, Nat, NatProgram, Program, Record, Retained, Session, Slice,
+            Variant, VariantMap, VariantResult,
         };
         match (self.format, &self.binding, unit) {
             (Format::Ir, Record(fields), Some(unit)) => {
@@ -649,6 +670,9 @@ impl<'a> Build<'a> {
             }
             (Format::SliceIr(t), NatProgram(f), Some(unit)) => {
                 return Ok(f.nat_program_ir(unit, t)?.into_bytes());
+            }
+            (Format::SliceIr(t), IntProgram(f), Some(unit)) => {
+                return Ok(f.int_program_ir(unit, t)?.into_bytes());
             }
             (Format::SliceIr(t), List(f), Some(unit)) => {
                 return Ok(f.list_ir(unit, t)?.into_bytes());
@@ -696,6 +720,7 @@ impl<'a> Build<'a> {
                 (Format::Object(t), Slice(f), Some(u)) => return f.byte_fold_object(u, t),
                 (Format::Object(t), Nat(f), Some(u)) => return f.nat_object(u, t),
                 (Format::Object(t), NatProgram(f), Some(u)) => return f.nat_program_object(u, t),
+                (Format::Object(t), IntProgram(f), Some(u)) => return f.int_program_object(u, t),
                 (Format::Object(t), List(f), Some(u)) => return f.list_object(u, t),
                 (Format::Object(t), Program(f), Some(u)) => return f.program_object(u, t),
                 (Format::Object(t), Retained(f), Some(u)) => {
@@ -767,13 +792,15 @@ impl<'a> Build<'a> {
                 (Format::Link(t), Slice(f), Some(u)) => link.link_byte_fold(*f, u, t),
                 (
                     Format::Link(t),
-                    binding @ (List(_) | Nat(_) | NatProgram(_) | Program(_) | Retained(_)),
+                    binding @ (List(_) | Nat(_) | NatProgram(_) | IntProgram(_) | Program(_)
+                    | Retained(_)),
                     Some(u),
                 ) => {
                     let (name, object) = match binding {
                         List(f) => (f.name, f.list_object(u, t)?),
                         Nat(f) => (f.name, f.nat_object(u, t)?),
                         NatProgram(f) => (f.name, f.nat_program_object(u, t)?),
+                        IntProgram(f) => (f.name, f.int_program_object(u, t)?),
                         Program(f) => (f.name, f.program_object(u, t)?),
                         Retained(f) => (f.name, f.retained_program_object(u, t)?),
                         _ => unreachable!(),
@@ -797,8 +824,9 @@ impl<'a> Build<'a> {
                         Session(f) if self.startup == Some(Startup::Linux) => {
                             return link.link_pure_session(f, u).map(sigmal::Artifact::into_vec);
                         }
-                        Nat(_) | NatProgram(_) | List(_) | Program(_) | Retained(_)
-                        | Session(_) | Variant(..) | VariantResult(..) | VariantMap(..) => {
+                        Nat(_) | NatProgram(_) | IntProgram(_) | List(_) | Program(_)
+                        | Retained(_) | Session(_) | Variant(..) | VariantResult(..)
+                        | VariantMap(..) => {
                             unreachable!("buffered exports accept object output only")
                         }
                         Function(f) => {

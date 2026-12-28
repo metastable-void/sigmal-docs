@@ -30,6 +30,8 @@ extern int skewAdd(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                    uint64_t *, size_t);
 extern int weightedPair(const uint8_t *, size_t, const uint8_t *, size_t,
                         uint8_t *, size_t, size_t *, uint64_t *, size_t);
+extern int negate(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                  uint64_t *, size_t);
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -47,6 +49,54 @@ int check_nat_program(void) {
     uint8_t full[16];
     for (size_t i = 0; i < sizeof full; ++i)
         full[i] = 0xff;
+
+    uint8_t zero_int[] = {0}, negative_one[] = {1}, positive_one[] = {0, 1};
+    uint8_t negative_two[] = {1, 1}, positive_two[] = {0, 2};
+    CHECK(negate(zero_int, 1, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 0);
+    CHECK(negate(negative_one, 1, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 0 && output[1] == 1);
+    CHECK(negate(positive_one, 2, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 1);
+    CHECK(negate(negative_two, 2, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 0 && output[1] == 2);
+    CHECK(negate(positive_two, 2, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 1 && output[1] == 1);
+    uint8_t big_int[18] = {0};
+    for (size_t i = 1; i < sizeof big_int; ++i) big_int[i] = 0xff;
+    CHECK(negate(big_int, sizeof big_int, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == sizeof big_int && output[0] == 1 && output[1] == 0xfe);
+    for (size_t i = 2; i < sizeof big_int; ++i) CHECK(output[i] == 0xff);
+    uint8_t bad_tag[] = {2}, bad_payload[] = {0, 1, 0}, bad_zero[] = {1, 0};
+    output[0] = 0xaa;
+    length = 99;
+    CHECK(negate(0, 0, output, sizeof output, &length, scratch, 0) == 1);
+    CHECK(negate(bad_tag, 1, output, sizeof output, &length, scratch, 0) == 1);
+    CHECK(negate(bad_payload, 3, output, sizeof output, &length, scratch, 0) == 1);
+    CHECK(negate(bad_zero, 2, output, sizeof output, &length, scratch, 0) == 1);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(negate(positive_one, 2, output, sizeof output, &length, scratch, 0) == 2);
+    CHECK(length == 99 && output[0] == 0xaa);
+    CHECK(negate(negative_one, 1, output, 1, &length, scratch, 2048) == 3);
+    CHECK(length == 2 && output[0] == 0xaa);
+    uint8_t shared_int[] = {1, 0xaa};
+    CHECK(negate(shared_int, 1, shared_int, sizeof shared_int, &length, scratch, 2048) == 0);
+    CHECK(length == 2 && shared_int[0] == 0 && shared_int[1] == 1);
+    int int_succeeded = 0;
+    for (size_t words = 0; words <= 256; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = negate(big_int, sizeof big_int, output, sizeof output,
+                            &length, scratch, words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0) {
+            int_succeeded = 1;
+            CHECK(length == sizeof big_int && output[0] == 1 && output[1] == 0xfe);
+        } else CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    CHECK(int_succeeded);
 
     CHECK(weightedPair(0, 0, 0, 0, output, sizeof output, &length,
                        scratch, 2048) == 0);
@@ -335,5 +385,5 @@ int check_nat_program(void) {
 }
 
 #ifndef __wasm__
-int main(void) { return check_nat_program(); }
+int main(void) { return check_nat_program() != 0; }
 #endif

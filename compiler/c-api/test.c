@@ -1814,6 +1814,61 @@ static void test_list_export(void) {
 #endif
 }
 
+static void test_int_program_export(void) {
+    sigmal_request req = {0};
+    req.source = (sigmal_bytes){int_negate_source, sizeof int_negate_source};
+    req.operation = SIGMAL_INT_PROGRAM_IR;
+    req.export_name = B("negate");
+    req.arity = 1;
+    struct observed errors = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery delivery = {&artifact, NULL, report, &errors};
+    const int targets[] = {SIGMAL_WASM32, SIGMAL_X86_64,
+                           SIGMAL_WINDOWS_X86_64};
+    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; ++i) {
+        req.target = targets[i];
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *ir = sigmal_artifact_view(artifact, &length);
+        assert(length > 100 && !memcmp(ir, "define i32 @negate", 18));
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+    req.target = SIGMAL_WASM32;
+    req.arity = 0;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.arity = 1;
+    req.import_u32 = B("read");
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.import_u32 = (sigmal_bytes){0};
+    sigmal_binding binding = {B("read"), SIGMAL_CALL_U32, 0};
+    assert(sigmal_build_into(&req, NULL, &binding, 1, delivery) == SIGMAL_REQUEST_FAILED);
+    req.target = SIGMAL_X86_64_EXE;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.operation = SIGMAL_INT_PROGRAM_OBJECT;
+#ifdef TEST_LLVM
+    const int object_targets[] = {SIGMAL_X86_64,
+#ifdef TEST_COFF
+                                  SIGMAL_WINDOWS_X86_64,
+#endif
+    };
+    for (size_t i = 0; i < sizeof object_targets / sizeof object_targets[0]; ++i) {
+        req.target = object_targets[i];
+        assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+        size_t length;
+        const uint8_t *object = sigmal_artifact_view(artifact, &length);
+        assert(length >= 4 && !memcmp(object,
+                                      req.target == SIGMAL_X86_64 ? "\177ELF" : "\x64\x86",
+                                      req.target == SIGMAL_X86_64 ? 4 : 2));
+        sigmal_artifact_release(artifact);
+        artifact = NULL;
+    }
+#else
+    req.target = SIGMAL_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+#endif
+}
+
 static void test_program_export(void) {
     sigmal_request req = {0};
     req.source = (sigmal_bytes){program_reverse_source, sizeof program_reverse_source};
@@ -2386,6 +2441,7 @@ static void test_variant_export(void) {
 int main(void) {
     test_nat_bytes();
     test_nat_export();
+    test_int_program_export();
     test_list_export();
     test_program_export();
     test_variant_export();

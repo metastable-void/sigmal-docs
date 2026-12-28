@@ -1,0 +1,10 @@
+:: SPDX-License-Identifier: CC0-1.0
+&{ Nat; Int; } = .std.core.prelude;
+negate = \ (x : Int) -> Int = ^ x {
+    Nonnegative n => ^ n {
+        Zero => Int.Nonnegative 0;
+        S p => Int.NegativeStep p;
+    };
+    NegativeStep n => Int.Nonnegative (Nat.S n);
+};
+negate

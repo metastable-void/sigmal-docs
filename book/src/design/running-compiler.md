@@ -4751,6 +4751,21 @@ The [power-of-two program](../examples/program-nat-power-two.sigmal) uses a two-
 
 The evaluator stores positive naturals as packed limbs, so a shallow match can inspect a very wide value. Other recursive programs can still need scratch proportional to the **numeric value**, rather than its byte length. Parity on a huge input is therefore likely to return status `2` with any practical buffer. Accumulator updates outside the recognized fixed-stride forms still use the ordinary recursive path. The arithmetic exporter remains the appropriate path for its recognized wide operations. This program boundary accepts one or two `Nat` inputs and one `Nat` output; other signatures and unsupported runtime terms remain open.
 
+### Running a checked integer program
+
+The pure-program exporter also accepts a checked `Int -> Int` function, such as [negation](../examples/program-int-negate.sigmal). Select it with `Int->Int@program`:
+
+```sh
+target/release/sigmalc x86_64-object negate 'Int->Int@program' \
+    < book/src/examples/program-int-negate.sigmal > negate.o
+```
+
+Rust callers use `Export::new("negate", 1).int_program_ir(&checked, target)` or `int_program_object`. C embedders request `SIGMAL_INT_PROGRAM_IR` or `SIGMAL_INT_PROGRAM_OBJECT` with arity 1, a C ABI target, and no imports, bindings, or supplemental objects. The generated entry has the same pointer, length, output, and word-counted scratch parameters as the one-input `Nat` program entry.
+
+Input and output start with a tag byte: `0` for `Int.Nonnegative`, `1` for `Int.NegativeStep`. The remaining bytes encode the constructor's `Nat` payload in shortest little-endian form, with an empty payload for zero. Thus `[0]` is zero, `[1]` is −1, and `[1, 1]` is −2. An empty input, another tag, or a payload with a zero most significant byte is invalid. Input and output may overlap; scratch and `output_len` must be disjoint from input, output, and each other.
+
+Status `0` writes the result and length. Status `1` rejects malformed input, and status `2` reports scratch exhaustion or an invalid writable range; neither changes output or length. Status `3` leaves output bytes unchanged and writes the required length. Scratch use depends on the checked program, as for the natural-number program above.
+
 ## Extracting the low bits of an integer
 
 A checked [conversion](#converting-between-integer-types) of −255 to `U8` reports `Below`. A caller that needs just the low byte can ask for the low eight bits instead. The result is 1 because −255 and 1 differ by 256.

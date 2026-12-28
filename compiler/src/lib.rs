@@ -833,6 +833,17 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
+    /// A checked pure Int program takes one caller-owned tagged byte input.
+    pub fn validate_int_program(self) -> Result<()> {
+        self.validate()?;
+        if self.arity != 1 || self.import_u32.is_some() {
+            return Err(Diagnostic::unsupported(
+                "an Int program needs one argument and no import",
+            ));
+        }
+        Ok(())
+    }
+
     /// A retained pure program has one byte-list input and no scalar words or imports.
     pub fn validate_retained_program(self) -> Result<()> {
         self.validate()?;
@@ -863,6 +874,12 @@ impl<'a> Export<'a> {
         emit::nat_program_ir(unit, self.name, self.arity, target)
     }
 
+    /// Lower a checked Int -> Int function through the pure program VM.
+    pub fn int_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
+        self.validate_int_program()?;
+        emit::int_program_ir(unit, self.name, target)
+    }
+
     /// Emit a pure program that keeps checked state in caller-owned scratch between calls.
     pub fn retained_program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_retained_program()?;
@@ -874,6 +891,21 @@ impl<'a> Export<'a> {
         target.require_backend()?;
         let object =
             backend::object(&self.nat_program_ir(unit, target)?, target).map_err(backend_error)?;
+        if target == Target::WindowsX86_64 {
+            let inputs = [LinkInput {
+                key: "entry",
+                bytes: Some(&object),
+            }];
+            unsafe { LinkOptions::default().link_objects(target, self.name, &inputs) }?;
+        }
+        Ok(object)
+    }
+
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    pub fn int_program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
+        target.require_backend()?;
+        let object =
+            backend::object(&self.int_program_ir(unit, target)?, target).map_err(backend_error)?;
         if target == Target::WindowsX86_64 {
             let inputs = [LinkInput {
                 key: "entry",
