@@ -32,7 +32,7 @@ pub(super) struct DeferredMatch {
 
 struct Fold {
     fixed: Rc<[usize]>,
-    inferred: Option<Id>,
+    retry_motive: Option<Id>,
     trailing: Vec<(Id, Id)>,
     covered: bool,
 }
@@ -259,10 +259,6 @@ impl Checker<'_> {
         varying.push(f.binders[subject_index]);
         let arity = subject_index + 1;
         let trailing = &f.binders[arity..];
-        // shortcut: a closed-index written motive with accumulators needs a lifted product motive.
-        if closed_index && motive.is_some() && !trailing.is_empty() {
-            return Ok(None);
-        }
         // A changing accumulator may itself be a type. Close the universe
         // of the entire product just as for an explicit function result.
         let mut level = f.level;
@@ -271,6 +267,75 @@ impl Checker<'_> {
             level = self.kernel.max(a, bound)?;
         }
         let result = self.kernel.products(trailing, f.result)?;
+        let lifted = if let Some(motive) = motive.filter(|_| closed_index && !trailing.is_empty()) {
+            if !self.kernel.finite_level(level)? {
+                return Ok(None);
+            }
+            // DECISION(2026-12-28): Lift only motives and accumulator domains independent of the original subject and variable indices. Why: each recursive child needs its own indices and subject; the product rebinds accumulator IDs. Rejected: lifting captured source indices (it can change a child's claim).
+            if self.kernel.mentions(motive, family.input.value)? {
+                return Ok(None);
+            }
+            for &(_, domain) in trailing {
+                if self.kernel.mentions(domain, family.input.value)? {
+                    return Ok(None);
+                }
+            }
+            for &index in indices {
+                if matches!(self.kernel.get(index), Node::Var) {
+                    if self.kernel.mentions(motive, index)? {
+                        return Ok(None);
+                    }
+                    for &(_, domain) in trailing {
+                        if self.kernel.mentions(domain, index)? {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+            let written = self.kernel.apply_motive(motive, family.input, 0)?;
+            if !self.kernel.equal(written, f.result, 0)? {
+                return Err(Diagnostic::new(
+                    subject.span.clone(),
+                    "match does not have the declared result type",
+                ));
+            }
+            let mut family_ty = self.kernel.family(family.head)?.head_type;
+            let mut instance = family.head;
+            let mut generic = Vec::new();
+            for (i, &arg) in family.args.iter().enumerate() {
+                let Node::Pi {
+                    var,
+                    domain,
+                    result,
+                } = *self.kernel.get(family_ty)
+                else {
+                    return Err(Diagnostic::new(subject.span.clone(), "wrong family arity"));
+                };
+                let arg = if i < family.parameters {
+                    arg
+                } else {
+                    let var = self.kernel.put(Node::Var)?;
+                    generic.push((var, domain));
+                    var
+                };
+                family_ty = self.kernel.replace(result, var, arg, 0)?;
+                instance = self.kernel.apply(instance, arg, 0)?;
+            }
+            let child = self.kernel.put(Node::Var)?;
+            let at_child = self.kernel.apply_motive(
+                motive,
+                Item {
+                    value: child,
+                    ty: instance,
+                },
+                0,
+            )?;
+            let body = self.kernel.products(trailing, at_child)?;
+            let body = self.kernel.put(Node::Lam { var: child, body })?;
+            Some(self.kernel.lambdas(&generic, body)?)
+        } else {
+            None
+        };
         // DECISION(2026-12-23): Keep an independent trailing product as a closed-index fold result. Why: the recursor already returns the accumulator function. Rejected: abstracting it again (that blocks fixed-index coverage).
         let mut abstract_result = !trailing.is_empty() && !closed_index;
         for &(var, _) in &varying {
@@ -353,7 +418,9 @@ impl Checker<'_> {
             }
             *coverage = selected_coverage;
         }
-        let inferred = if abstract_result {
+        let retry_motive = if let Some(lifted) = lifted {
+            Some(lifted)
+        } else if abstract_result {
             if closed_index {
                 // DECISION(2026-12-23): Reindex the result over the full family telescope before packing fixed-index evidence. Why: a recursive child can change another index. Rejected: abstracting only source binders (the kernel motive needs every family index).
                 let Some(binders) = coverage.index_binders() else {
@@ -380,7 +447,7 @@ impl Checker<'_> {
         f.result = result;
         Ok(Some(Fold {
             fixed: fixed.into_values().collect(),
-            inferred,
+            retry_motive,
             trailing,
             covered: closed_index && coverage.specialized(),
         }))
@@ -521,7 +588,7 @@ impl Checker<'_> {
         };
         let fold_expected = if fold
             .as_ref()
-            .is_some_and(|f| !f.trailing.is_empty() && f.inferred.is_none())
+            .is_some_and(|f| !f.trailing.is_empty() && f.retry_motive.is_none())
         {
             definition.as_ref().map(|(f, _)| f.result)
         } else {
@@ -540,7 +607,7 @@ impl Checker<'_> {
         let mut called = false;
         let Some(
             fold @ Fold {
-                inferred: Some(inferred),
+                retry_motive: Some(retry_motive),
                 ..
             },
         ) = fold.as_ref()
@@ -579,7 +646,7 @@ impl Checker<'_> {
         // Only a call resolved to this definition justifies the fold.
         // A shadowing binder can have exactly the same spelling.
         let mut recursive_call = false;
-        match self.check_arms(&plan, Some(*inferred), Some(fold), &mut recursive_call) {
+        match self.check_arms(&plan, Some(*retry_motive), Some(fold), &mut recursive_call) {
             // Preserve failures in dependencies and interrupted lookups
             // even if only the second check reaches that unit.
             Err(e) if called || !retryable(&e) => Err(e),

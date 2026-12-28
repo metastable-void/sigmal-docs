@@ -353,6 +353,137 @@ fn a_written_motive_supports_a_recursive_fold_at_a_closed_index() {
 }
 
 #[test]
+fn a_written_motive_supports_a_closed_index_fold_with_an_accumulator() {
+    let source = include_str!("../../book/src/examples/closed-index-accumulator-motive.sigmal");
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(7)
+    );
+    let open = source.replace("sum (T.Node (T.Node T.Done)) 5", "sum");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("sum =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T B.True -> N -> N").as_bytes())
+        .unwrap();
+    let complete = source.replace("Done => acc;", "Done => acc; Leaf => acc;");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_nat(),
+        Some(7)
+    );
+    let indexed = source.replace(
+        "M = \\ (b : B) (_ : T b) -> $ { 0 } = N;",
+        "M = \\ (b : B) (_ : T b) -> $ { 0 } = ^ b { True => N; False => B; };",
+    );
+    let indexed_open = indexed.replace("sum (T.Node (T.Node T.Done)) 5", "sum");
+    let package = compiler()
+        .check(indexed_open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = indexed.split("sum =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T B.True -> N -> N").as_bytes())
+        .unwrap();
+    let indexed_complete = indexed.replace("Done => acc;", "Done => acc; Leaf => B.True;");
+    assert_eq!(
+        compiler()
+            .check(indexed_complete.as_bytes())
+            .unwrap()
+            .as_nat(),
+        Some(7)
+    );
+    let type_acc = source
+        .replace("(acc : N) -> N", "(acc : $ { 0 }) -> N")
+        .replace("Done => acc;", "Done => 0;")
+        .replace("sum (T.Node (T.Node T.Done)) 5", "sum (T.Node T.Done) N");
+    assert_eq!(
+        compiler().check(type_acc.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    let type_acc_open = type_acc.replace("sum (T.Node T.Done) N", "sum");
+    let package = compiler()
+        .check(type_acc_open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = type_acc.split("sum =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}T B.True -> $ {{ 0 }} -> N").as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace(
+        "M = \\ (b : B) (_ : T b) -> $ { 0 } = N;",
+        "M = \\ (b : B) (_ : T b) -> $ { 0 } = B;",
+    ));
+    let scoped = source
+        .replace(
+            "M = \\ (b : B)",
+            "count = \\ (x : T B.True) -> N = ^ x { Done => 0; Node t => N.S (count t); };\nM = \\ (b : B)",
+        )
+        .replace(
+            "Node t => N.S (sum t acc);",
+            "Node t => N.S (sum t (count x));",
+        );
+    assert_eq!(
+        compiler().check(scoped.as_bytes()).unwrap().as_nat(),
+        Some(3)
+    );
+    let scoped_open = scoped.replace("sum (T.Node (T.Node T.Done)) 5", "sum");
+    let package = compiler()
+        .check(scoped_open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = scoped.split("sum =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T B.True -> N -> N").as_bytes())
+        .unwrap();
+    let definitions = source.split("M =").next().unwrap();
+    let captured = format!(
+        "{definitions}{}",
+        r"keep = \ (x : T B.True) (A : $ { 0 }) (a : A) -> A =
+            ^ x : (\ (b : B) (_ : T b) -> $ { 0 } = A) {
+                Done => a; Node t => keep t A a;
+            };
+          keep (T.Node T.Done) N 7"
+    );
+    assert_eq!(
+        compiler().check(captured.as_bytes()).unwrap().as_nat(),
+        Some(7)
+    );
+    let captured_open = captured.replace("keep (T.Node T.Done) N 7", "keep");
+    let package = compiler()
+        .check(captured_open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{definitions}T B.True -> \\ (A : $ {{ 0 }}) -> A -> A").as_bytes(),
+        )
+        .unwrap();
+    let header = source.split("sum =").next().unwrap();
+    let nonrecursive = format!(
+        "{header}{}",
+        r"f = \ (x : T B.True) (u : N) (A : $ { u }) (a : A) -> N = ^ x : M {
+            Done => 0; Node t => 1;
+        };
+        f (T.Node T.Done) 0 N 7"
+    );
+    assert_eq!(
+        compiler().check(nonrecursive.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+}
+
+#[test]
 fn a_written_motive_inducts_at_a_closed_index() {
     let source = include_str!("../../book/src/examples/closed-index-induction.sigmal");
     let package = compiler()

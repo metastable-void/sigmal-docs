@@ -1,0 +1,13 @@
+B = .std.core.Bool;
+N = .std.core.Nat;
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Leaf : T B.False;
+    Node : T B.True -> T B.True;
+};
+M = \ (b : B) (_ : T b) -> $ { 0 } = N;
+sum = \ (x : T B.True) (acc : N) -> N = ^ x : M {
+    Done => acc;
+    Node t => N.S (sum t acc);
+};
+sum (T.Node (T.Node T.Done)) 5

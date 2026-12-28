@@ -1386,7 +1386,13 @@ A written motive can state a result that depends on the matched value at a close
 {{#include ../examples/closed-index-induction.sigmal}}
 ```
 
-The first compiler profile does not yet lift a written motive over accumulator parameters after the matched value at a closed index. Use an inferred motive for that fold shape.
+A written motive also works with trailing accumulators when it captures neither the original subject nor variable indices, and the accumulator types do not depend on them. The motive may refer to trailing accumulator values or types: the lifted product rebinds those names for each recursive answer. The checker confirms that the motive at the original subject gives the declared result, then applies it at each constructor's indices and subject. An omitted impossible arm still needs the checked index equality. The product must have a finite universe, even when an accumulator is itself a type.
+
+The [accumulator example](../examples/closed-index-accumulator-motive.sigmal) returns `7`. Its open `sum` function replays at `T True -> Nat -> Nat` in a fresh checker. A second check makes the motive select `Nat` at `True` and `Bool` at `False`; the omitted `Leaf` arm is still justified. Tests also replay a motive that names a trailing type parameter. Motives that capture the original subject or a variable index, and accumulator types that depend on them, still need a more general lift. A nonrecursive match keeps its written motive even when closing its trailing parameters would have an inferred infinite level.
+
+```sigmal
+{{#include ../examples/closed-index-accumulator-motive.sigmal}}
+```
 
 A constructor can also use a field as its result index and in the type of a recursive child. In the [refined fold](../examples/refined-recursive-fold.sigmal), matching `Tag b t` at `T B.True` fixes `b` to `B.True`. The checker transports both `t` and its recursive answer through that equality, so the call `depth t` checks. The closed example returns `1` and reduces to `ret i32 1`; the open function replays as a checked proof.
 
