@@ -370,11 +370,24 @@ fn a_branch_only_recursive_answer_lowers_on_both_targets() {
             &include_bytes!("../../book/src/examples/program-stop-specialized.sigmal")[..],
             "stopSpecialized",
         ),
+        (
+            &include_bytes!("../../book/src/examples/program-stop-nested.sigmal")[..],
+            "nestedStop",
+        ),
     ] {
         let unit = Compiler::new().check(source).unwrap();
         for target in [Target::X86_64, Target::Wasm32] {
             unit.program_ir(entry, target).unwrap();
         }
+    }
+}
+
+#[test]
+fn a_nested_skip_keeps_scalar_recursive_operands() {
+    let source = include_bytes!("../../book/src/examples/program-stop-nested-scalar.sigmal");
+    let unit = Compiler::new().check(source).unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        unit.program_ir("sumStop", target).unwrap();
     }
 }
 

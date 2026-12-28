@@ -714,6 +714,10 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-stop-at-zero.sigmal > "$work/stop-at-zero-program.o"
         "$cli" x86_64-object stopSpecialized program \
             < book/src/examples/program-stop-specialized.sigmal > "$work/stop-specialized-program.o"
+        "$cli" x86_64-object nestedStop program \
+            < book/src/examples/program-stop-nested.sigmal > "$work/stop-nested-program.o"
+        "$cli" x86_64-object sumStop program \
+            < book/src/examples/program-stop-nested-scalar.sigmal > "$work/stop-nested-scalar-program.o"
         "$cli" x86_64-object scalarShare program \
             < book/src/examples/program-share-scalar-branch.sigmal > "$work/share-scalar-branch-program.o"
         "$cli" x86_64-object olderShare program \
@@ -757,6 +761,8 @@ case $(uname -s):$(uname -m) in
             "$work/share-branch-program.o" "$work/share-scalar-branch-program.o" \
             "$work/stop-at-zero-program.o" \
             "$work/stop-specialized-program.o" \
+            "$work/stop-nested-program.o" \
+            "$work/stop-nested-scalar-program.o" \
             "$work/share-older-env-program.o" "$work/nat-length-program.o" \
             "$work/nat-closed-program.o" \
             "$work/state-fold-program.o" \

@@ -1,0 +1,15 @@
+&{ List; } = .std.core;
+&{ U8; U32; eqWord; widen; lowByte; wrapAdd; } = .machine;
+
+sum = \ (xs : List U8) -> U32 = ^ xs {
+    Nil => 0;
+    Cons byte tail => ^ eqWord (widen byte) 1 {
+        True => wrapAdd (widen byte) (sum tail);
+        False => ^ eqWord (widen byte) 0 {
+            True => 0;
+            False => wrapAdd (widen byte) (sum tail);
+        };
+    };
+};
+
+\ (xs : List U8) -> List U8 = List.Cons U8 (lowByte (sum xs)) (List.Nil U8)

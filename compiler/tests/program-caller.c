@@ -69,6 +69,12 @@ extern int stopAtZero(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int stopSpecialized(const uint8_t *input, size_t input_len,
                            uint8_t *output, size_t output_cap, size_t *output_len,
                            uint64_t *scratch, size_t scratch_words);
+extern int nestedStop(const uint8_t *input, size_t input_len, uint8_t *output,
+                      size_t output_cap, size_t *output_len, uint64_t *scratch,
+                      size_t scratch_words);
+extern int sumStop(const uint8_t *input, size_t input_len, uint8_t *output,
+                   size_t output_cap, size_t *output_len, uint64_t *scratch,
+                   size_t scratch_words);
 extern int scalarShare(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
@@ -472,6 +478,38 @@ int main(void) {
     if (stopSpecialized(stop_input, sizeof stop_input, output, 8, &length,
                         scratch, 1024) != 0 || length != 0)
         return 217;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (nestedStop(stop_input, sizeof stop_input, output, 8, &length,
+                   scratch, 1024) != 0 || length != 0 || output[0] != 0xa5)
+        return 230;
+    const uint8_t nested_input[] = {1, 2, 0, 9};
+    length = 99;
+    if (nestedStop(nested_input, sizeof nested_input, output, 8, &length,
+                   scratch, 1024) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 2)
+        return 231;
+    const uint8_t nested_shared_input[] = {2, 3, 0, 9};
+    length = 99;
+    if (nestedStop(nested_shared_input, sizeof nested_shared_input, output, 8, &length,
+                   scratch, 1024) != 0 || length != 2 ||
+        output[0] != 2 || output[1] != 3)
+        return 235;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (sumStop(stop_input, sizeof stop_input, output, 8, &length,
+                scratch, 1024) != 0 || length != 1 ||
+        output[0] != 0 || output[1] != 0xa5)
+        return 232;
+    length = 99;
+    if (sumStop(nested_input, sizeof nested_input, output, 8, &length,
+                scratch, 1024) != 0 || length != 1 || output[0] != 3)
+        return 233;
+    const uint8_t wrapping_input[] = {255, 2};
+    length = 99;
+    if (sumStop(wrapping_input, sizeof wrapping_input, output, 8, &length,
+                scratch, 1024) != 0 || length != 1 || output[0] != 1)
+        return 234;
     const uint8_t stop_mixed[] = {3, 5, 0, 9};
     length = 99;
     if (stopAtZero(stop_mixed, sizeof stop_mixed, output, 8, &length,

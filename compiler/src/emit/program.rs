@@ -263,18 +263,32 @@ impl Program {
     }
 
     fn branch_only_answer(k: &mut Kernel, body: Id, answer: Id) -> Result<bool> {
-        let Node::Cases { subject, elim } = k.get(body).clone() else {
-            return Ok(false);
-        };
-        if elim.family != BOOL || elim.recursive || elim.arms.len() != 2 {
-            return Ok(false);
+        // DECISION(2026-12-28): Defer an answer if a nested Boolean path avoids it. Why: eager traversal can exhaust scratch before selecting an empty result.
+        let mut pending = vec![body];
+        let mut seen = BTreeSet::new();
+        while let Some(term) = pending.pop() {
+            k.spend(1)?;
+            if !seen.insert(term) {
+                continue;
+            }
+            if !k.mentions(term, answer)? {
+                return Ok(true);
+            }
+            let Node::Cases { subject, elim } = k.get(term).clone() else {
+                continue;
+            };
+            if elim.family != BOOL
+                || elim.recursive
+                || elim.arms.len() != 2
+                || k.mentions(subject, answer)?
+            {
+                continue;
+            }
+            for arm in elim.arms {
+                pending.push(k.force_arm(arm, 0)?);
+            }
         }
-        if k.mentions(subject, answer)? {
-            return Ok(false);
-        }
-        let no = k.force_arm(elim.arms[bool_index(false)], 0)?;
-        let yes = k.force_arm(elim.arms[bool_index(true)], 0)?;
-        Ok(k.mentions(no, answer)? != k.mentions(yes, answer)?)
+        Ok(false)
     }
 
     fn scalar(k: &mut Kernel, id: Id, ty: Id, answer_modes: &BTreeMap<Id, bool>) -> Result<Expr> {
@@ -828,6 +842,62 @@ mod tests {
         assert!(!eager.is_empty());
         assert!(!deferred.is_empty());
         assert!(eager.is_disjoint(&deferred));
+        Ok(())
+    }
+
+    #[test]
+    fn nested_boolean_skip_defers_a_recursive_answer() -> Result<()> {
+        let source = include_str!("../../../book/src/examples/program-stop-nested.sigmal");
+        let checked = Compiler::new().check(source.as_bytes())?;
+        let program = Program::build(&checked)?;
+        assert!(
+            program
+                .terms
+                .values()
+                .any(|term| matches!(term, Expr::Recur { depth: 1, .. }))
+        );
+        let eager = source.replace(
+            "True => List.Nil U8;",
+            "True => List.Cons U8 byte (stop tail);",
+        );
+        let checked = Compiler::new().check(eager.as_bytes())?;
+        let program = Program::build(&checked)?;
+        assert!(
+            !program
+                .terms
+                .values()
+                .any(|term| matches!(term, Expr::Recur { depth: 1, .. }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn answer_dependent_boolean_subject_stays_eager() -> Result<()> {
+        let source = br"&{ List; Bool; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+empty = \ (ys : List U8) -> Bool = ^ ys {
+    Nil => Bool.True;
+    Cons _ _ => Bool.False;
+};
+stop = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ eqWord (widen byte) 1 {
+        True => List.Cons U8 byte (stop tail);
+        False => ^ (empty (stop tail)) {
+            True => List.Nil U8;
+            False => List.Cons U8 byte (stop tail);
+        };
+    };
+};
+stop";
+        let checked = Compiler::new().check(source)?;
+        let program = Program::build(&checked)?;
+        assert!(
+            !program
+                .terms
+                .values()
+                .any(|term| matches!(term, Expr::Recur { depth: 1, .. }))
+        );
         Ok(())
     }
 
