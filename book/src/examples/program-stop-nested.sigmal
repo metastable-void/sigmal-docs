@@ -1,15 +1,23 @@
-&{ List; } = .std.core;
+&{ List; Option; } = .std.core;
 &{ U8; eqWord; widen; } = .machine;
+
+choice = \ (byte : U8) -> Option U8 = ^ eqWord (widen byte) 0 {
+    True => Option.Some U8 byte;
+    False => Option.None U8;
+};
 
 stop = \ (xs : List U8) -> List U8 = ^ xs {
     Nil => List.Nil U8;
     Cons byte tail => ^ eqWord (widen byte) 1 {
         True => List.Cons U8 byte (stop tail);
-        False => ^ eqWord (widen byte) 0 {
-            True => List.Nil U8;
-            False => ^ stop tail {
+        False => ^ choice byte {
+            None => ^ stop tail {
                 Nil => List.Cons U8 byte (List.Nil U8);
                 Cons _ _ => List.Cons U8 byte (stop tail);
+            };
+            Some value => ^ eqWord (widen value) 0 {
+                True => List.Nil U8;
+                False => List.Cons U8 byte (stop tail);
             };
         };
     };

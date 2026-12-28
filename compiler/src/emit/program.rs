@@ -262,8 +262,8 @@ impl Program {
         Ok((arity, counts))
     }
 
-    fn branch_only_answer(k: &mut Kernel, body: Id, answer: Id) -> Result<bool> {
-        // DECISION(2026-12-28): Defer an answer if a nested Boolean path avoids it. Why: eager traversal can exhaust scratch before selecting an empty result.
+    fn branch_only_answer(k: &mut Kernel, body: Id, answer: Id, child: Id) -> Result<bool> {
+        // DECISION(2026-12-28): Defer an answer if a nested constructor path avoids it. Why: eager traversal can exhaust scratch before selecting an empty result.
         let mut pending = vec![body];
         let mut seen = BTreeSet::new();
         while let Some(term) = pending.pop() {
@@ -274,14 +274,15 @@ impl Program {
             if !k.mentions(term, answer)? {
                 return Ok(true);
             }
+            if let Node::Lam { body, .. } = k.get(term) {
+                pending.push(*body);
+                continue;
+            }
             let Node::Cases { subject, elim } = k.get(term).clone() else {
                 continue;
             };
-            if elim.family != BOOL
-                || elim.recursive
-                || elim.arms.len() != 2
-                || k.mentions(subject, answer)?
-            {
+            // DECISION(2026-12-28): Keep direct child inspection eager. Why: deferral saves little at a terminal child but adds scratch to continuing paths.
+            if elim.recursive || subject == child || k.mentions(subject, answer)? {
                 continue;
             }
             for arm in elim.arms {
@@ -617,7 +618,7 @@ impl Program {
                             };
                             if args.is_empty() {
                                 let eligible = replacements.is_empty()
-                                    && Self::branch_only_answer(k, body, answer)?;
+                                    && Self::branch_only_answer(k, body, answer, subject)?;
                                 if answer_modes
                                     .get(&answer)
                                     .is_some_and(|&deferred| deferred != eligible)
@@ -846,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_boolean_skip_defers_a_recursive_answer() -> Result<()> {
+    fn nested_constructor_skip_defers_a_recursive_answer() -> Result<()> {
         let source = include_str!("../../../book/src/examples/program-stop-nested.sigmal");
         let checked = Compiler::new().check(source.as_bytes())?;
         let program = Program::build(&checked)?;
@@ -861,6 +862,64 @@ mod tests {
             "True => List.Cons U8 byte (stop tail);",
         );
         let checked = Compiler::new().check(eager.as_bytes())?;
+        let program = Program::build(&checked)?;
+        assert!(
+            !program
+                .terms
+                .values()
+                .any(|term| matches!(term, Expr::Recur { depth: 1, .. }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn three_way_nominal_choice_defers_a_recursive_answer() -> Result<()> {
+        let source = br"&{ List; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+Mode = #@{} { Keep(value : U8); Skip; Stop; };
+choose = \ (byte : U8) -> Mode = ^ eqWord (widen byte) 0 {
+    True => Mode.Stop;
+    False => ^ eqWord (widen byte) 1 {
+        True => Mode.Skip;
+        False => Mode.Keep byte;
+    };
+};
+run = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ choose byte {
+        Keep value => List.Cons U8 value (run tail);
+        Skip => run tail;
+        Stop => List.Nil U8;
+    };
+};
+run";
+        let checked = Compiler::new().check(source)?;
+        let program = Program::build(&checked)?;
+        assert!(
+            program
+                .terms
+                .values()
+                .any(|term| matches!(term, Expr::Recur { depth: 1, .. }))
+        );
+        for target in [Target::X86_64, Target::Wasm32] {
+            checked.program_ir("modeChoice", target)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inspecting_the_child_stays_eager() -> Result<()> {
+        let source = br"&{ List; } = .std.core;
+&{ U8; } = .machine;
+run = \ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons byte tail => ^ tail {
+        Nil => List.Cons U8 byte (List.Nil U8);
+        Cons _ _ => List.Cons U8 byte (run tail);
+    };
+};
+run";
+        let checked = Compiler::new().check(source)?;
         let program = Program::build(&checked)?;
         assert!(
             !program
