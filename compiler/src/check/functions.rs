@@ -314,7 +314,7 @@ impl Checker<'_> {
             return Err(Diagnostic {
                 span: expr.span.clone(),
                 ..Diagnostic::unsupported(
-                    "recursive calls need a matched parameter with distinct index parameters, independent fixed arguments and a uniform motive",
+                    "recursive calls need a matched parameter with independent variable indices or closed indices, independent fixed arguments and a uniform motive",
                 )
             });
         };

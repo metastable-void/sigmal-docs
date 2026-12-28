@@ -37,6 +37,17 @@ fn reject(source: &str) {
     );
 }
 
+fn reject_retyped_arm(source: &str) {
+    let err = compiler().check(source.as_bytes()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Invalid);
+    assert!(err.span.end > err.span.start && err.span.end <= source.len());
+    assert!(
+        err.message
+            .contains("recursive arm substitutes a value of the wrong type"),
+        "{err}"
+    );
+}
+
 #[test]
 fn both_lookup_equations_compute_for_open_elements() {
     compiler().check(PROOF.as_bytes()).unwrap();
@@ -272,6 +283,118 @@ fn a_fixed_index_can_omit_an_unreachable_arm_in_a_recursive_fold() {
 }
 
 #[test]
+fn a_closed_natural_index_does_not_replace_unrelated_zeroes() {
+    let source = r"N = .std.core.Nat;
+        D = \ (n : N) -> $ { 0 } = #{ Stop : D 0; Go : D 0 -> D 0; Off : D 1; };
+        depth = \ (x : D 0) -> N = ^ x {
+            Stop => 0; Go t => N.S (depth t);
+        };
+        depth (D.Go D.Stop)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    let open = source.replace("depth (D.Go D.Stop)", "depth");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = open.split("depth =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}D 0 -> N").as_bytes())
+        .unwrap();
+    reject(&source.replace("depth t", "depth x"));
+}
+
+#[test]
+fn a_closed_index_alias_keeps_its_identity_in_recursive_arms() {
+    let source = r"B = .std.core.Bool; yes = B.True;
+        Eq = \ (x : B) (y : B) -> $ { 0 } = #{ Refl : Eq x x; };
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True; Leaf : T B.False; Node : T B.True -> T B.True;
+        };
+        f = \ (x : T yes) -> Eq yes yes = ^ x {
+            Done => Eq.Refl yes; Leaf => Eq.Refl yes; Node t => f t;
+        };
+        f";
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("f =").next().unwrap();
+    Compiler::new()
+        .replay(&package, format!("{prefix}T yes -> Eq yes yes").as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn a_written_motive_supports_a_recursive_fold_at_a_closed_index() {
+    let source = r"B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True; Leaf : T B.False; Node : T B.True -> T B.True;
+        };
+        M = \ (b : B) (_ : T b) -> $ { 0 } = .std.core.Nat;
+        depth = \ (x : T B.True) -> .std.core.Nat = ^ x : M {
+            Done => 0; Node t => .std.core.Nat.S (depth t);
+        };
+        depth (T.Node T.Done)";
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    let complete = source.replace("Done => 0; Node", "Done => 0; Leaf => 0; Node");
+    assert_eq!(
+        compiler().check(complete.as_bytes()).unwrap().as_nat(),
+        Some(1)
+    );
+    reject(&source.replace("depth t", "depth x"));
+}
+
+#[test]
+fn a_written_motive_inducts_at_a_closed_index() {
+    let source = include_str!("../../book/src/examples/closed-index-induction.sigmal");
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("good =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (x : T B.True) -> Good B.True x").as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("good t", "good x"));
+}
+
+#[test]
+fn a_recursive_arm_cannot_retype_the_original_subject() {
+    let tagged = r"B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Tag : \ (b : B) -> T b; Node : T B.True -> T B.True;
+        };
+        M = \ (b : B) (_ : T b) -> $ { 0 } = T B.True;
+        f = \ (x : T B.True) -> T B.True = ^ x : M {
+            Tag b => x; Node t => f t;
+        };
+        f";
+    reject_retyped_arm(tagged);
+
+    let leaf = r"B = .std.core.Bool;
+        T = \ (b : B) -> $ { 0 } = #{
+            Done : T B.True; Leaf : T B.False; Node : T B.True -> T B.True;
+        };
+        f = \ (x : T B.True) -> T B.True = ^ x {
+            Done => x; Leaf => x; Node t => f t;
+        };
+        f";
+    reject_retyped_arm(leaf);
+}
+
+#[test]
 fn an_unreachable_recursive_constructor_still_has_a_complete_branch() {
     let source = include_str!("../../book/src/examples/fixed-index-fold.sigmal")
         .replace("Leaf : T B.False;", "Leaf : T B.False -> T B.False;")
@@ -470,9 +593,44 @@ fn recursive_coverage_packs_two_closed_indices_together() {
 #[test]
 fn a_fixed_index_and_a_varying_index_share_one_recursive_motive() {
     let source = include_str!("../../book/src/examples/mixed-index-fold.sigmal");
+    let family = source.split("depth =").next().unwrap();
+    let same_type = format!(
+        "{family}count = \\ (n : N) (x : T B.True n) -> N = ^ x {{
+            Done => n; FalseDone => n;
+            Step m t => count m t; Cross m t => n;
+            Grow m t => count (N.S m) t;
+        }}; count 0 T.Done"
+    );
+    assert_eq!(
+        compiler().check(same_type.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let open_same_type = same_type.replace("count 0 T.Done", "count");
+    let package = compiler()
+        .check(open_same_type.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{family}\\ (n : N) -> T B.True n -> N").as_bytes(),
+        )
+        .unwrap();
     let result = compiler().check(source.as_bytes()).unwrap();
     assert_eq!(result.as_u32(), Some(2));
     assert!(result.llvm_ir("depth", 0).unwrap().contains("ret i32 2"));
+    let written = source
+        .replacen(
+            "depth = ",
+            "M = \\ (b : B) (n : N) (_ : T b n) -> $ { 0 } = .machine.U32;\ndepth = ",
+            1,
+        )
+        .replacen("= ^ x {\n    Done => 0;", "= ^ x : M {\n    Done => 0;", 1);
+    assert_eq!(
+        compiler().check(written.as_bytes()).unwrap().as_u32(),
+        Some(2)
+    );
     let complete = source.replace("Done => 0;", "Done => 0; FalseDone => 0;");
     assert_eq!(
         compiler().check(complete.as_bytes()).unwrap().as_u32(),
@@ -841,6 +999,12 @@ fn a_varying_index_can_have_a_fixed_index_in_its_type() {
         Some(1)
     );
     let family = source.split("depth =").next().unwrap();
+    let changed_type = format!(
+        "{family}f = \\ (i : At B.True) (x : T B.True i) -> At B.True = ^ x {{
+            Done => i; FalseDone => i; Step j t => f j t;
+        }}; f"
+    );
+    reject_retyped_arm(&changed_type);
     let dependent = format!(
         "{family}copy = \\ (i : At B.True) (x : T B.True i) -> T B.True i = ^ x {{
             Done => T.Done;

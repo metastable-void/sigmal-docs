@@ -246,7 +246,7 @@ impl Checker<'_> {
         let mut selected = Vec::with_capacity(indices.len());
         for index in indices {
             let Some(i) = fixed.remove(index) else {
-                if motive.is_some() || !self.kernel.free_variables(*index)?.is_empty() {
+                if !self.kernel.free_variables(*index)?.is_empty() {
                     return Ok(None);
                 }
                 selected.push(true);
@@ -259,6 +259,10 @@ impl Checker<'_> {
         varying.push(f.binders[subject_index]);
         let arity = subject_index + 1;
         let trailing = &f.binders[arity..];
+        // shortcut: a closed-index written motive with accumulators needs a lifted product motive.
+        if closed_index && motive.is_some() && !trailing.is_empty() {
+            return Ok(None);
+        }
         // A changing accumulator may itself be a type. Close the universe
         // of the entire product just as for an explicit function result.
         let mut level = f.level;
@@ -309,7 +313,11 @@ impl Checker<'_> {
                 }
             }
         }
-        for &index in indices {
+        // DECISION(2026-12-28): Check fixed-argument independence only against variable indices. Why: a closed index may share an arena ID with an unrelated numeral or type. Rejected: treating every index as a binder (it rejects valid folds).
+        for (&index, &closed) in indices.iter().zip(&selected) {
+            if closed {
+                continue;
+            }
             // A fixed argument must keep its type at every child index.
             for &i in fixed.values() {
                 if self.kernel.mentions(f.binders[i].1, index)? {
@@ -794,22 +802,65 @@ impl Checker<'_> {
                 }
             }
             let body = self.kernel.lambdas(&accumulators, item.value)?;
-            checked.push((pattern, slots, body));
+            checked.push((pattern, slots, body, arm.body.span.clone()));
         }
         let mut values = Vec::with_capacity(checked.len());
-        for (mut pattern, slots, mut body) in checked {
+        for (mut pattern, slots, mut body, at) in checked {
             if recursive {
                 // Each unfolding sees its own constructor, even when an arm
                 // refers to the original parameter by name.
                 let (_, args) = self.kernel.spine(pattern.constructor.ty)?;
                 let mut map = BTreeMap::from([(input.value, pattern.constructor.value)]);
                 let uniform = family.parameters;
-                map.extend(
-                    family.args[uniform..]
-                        .iter()
-                        .copied()
-                        .zip(args[uniform..].iter().copied()),
-                );
+                // DECISION(2026-12-28): Rewrite only variable indices in recursive arms. Why: a closed index is a value and shared occurrences must retain that value. Rejected: rewriting every index by arena ID (it changes unrelated proof terms).
+                for (&old, &new) in family.args[uniform..].iter().zip(&args[uniform..]) {
+                    if matches!(self.kernel.get(old), Node::Var) {
+                        map.insert(old, new);
+                    }
+                }
+                // DECISION(2026-12-28): Check each referenced parameter before recursive-arm substitution. Why: a constructor at another index may change its type. Rejected: checking only the subject (a varying index can also change type).
+                // shortcut: require conversion here; admit other cases only with checked transport.
+                if self.kernel.mentions(body, input.value)? {
+                    let ty = self.kernel.rewrite(input.ty, &map, 0)?;
+                    if !self.kernel.equal(ty, pattern.constructor.ty, 0)? {
+                        return Err(Diagnostic::new(
+                            at,
+                            "recursive arm substitutes a value of the wrong type",
+                        ));
+                    }
+                }
+                if let Some(f) = definition {
+                    let mut ty = self.kernel.family(family.head)?.head_type;
+                    for (i, &new) in args.iter().enumerate() {
+                        let Node::Pi {
+                            var,
+                            domain,
+                            result,
+                        } = *self.kernel.get(ty)
+                        else {
+                            return Err(Diagnostic::new(at, "invalid family index arguments"));
+                        };
+                        if i >= uniform {
+                            let old = family.args[i];
+                            if matches!(self.kernel.get(old), Node::Var)
+                                && self.kernel.mentions(body, old)?
+                            {
+                                let Some(&(_, old_ty)) = f.binders.iter().find(|&&(v, _)| v == old)
+                                else {
+                                    return Err(Diagnostic::new(at, "missing index binder"));
+                                };
+                                let rewritten = self.kernel.rewrite(old_ty, &map, 0)?;
+                                if !self.kernel.equal(rewritten, domain, 0)? {
+                                    return Err(Diagnostic::new(
+                                        at,
+                                        "recursive arm substitutes a value of the wrong type",
+                                    ));
+                                }
+                            }
+                        }
+                        ty = self.kernel.replace(result, var, new, 0)?;
+                    }
+                }
                 body = self.kernel.rewrite(body, &map, 0)?;
                 pattern.vars.extend(slots);
             }

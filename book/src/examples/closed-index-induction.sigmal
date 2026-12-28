@@ -1,0 +1,16 @@
+B = .std.core.Bool;
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Leaf : T B.False;
+    Node : T B.True -> T B.True;
+};
+Good = \ (b : B) (x : T b) -> $ { 0 } = #{
+    Base : Good B.True T.Done;
+    Up : \ (t : T B.True) -> Good B.True t -> Good B.True (T.Node t);
+};
+M = \ (b : B) (x : T b) -> $ { 0 } = Good b x;
+good = \ (x : T B.True) -> Good B.True x = ^ x : M {
+    Done => Good.Base;
+    Node t => Good.Up t (good t);
+};
+good
