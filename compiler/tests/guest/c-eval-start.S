@@ -15,4 +15,8 @@ sigmal_program_source_end:
 sigmal_word_source:
   .incbin "book/src/examples/program-word-argument.sigmal"
 sigmal_word_source_end:
+.globl sigmal_retained_source, sigmal_retained_source_end
+sigmal_retained_source:
+  .incbin "book/src/examples/program-retained.sigmal"
+sigmal_retained_source_end:
 .section .note.GNU-stack,"",@progbits

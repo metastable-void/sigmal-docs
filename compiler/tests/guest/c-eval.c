@@ -5,6 +5,8 @@
 
 static _Alignas(4096) uint8_t heap[32 << 20];
 static size_t used, live;
+static int poison_frees;
+static _Noreturn void leave(unsigned code);
 
 void *sigmal_alloc(size_t size, size_t alignment) {
     if (!alignment || (alignment & (alignment - 1))) return NULL;
@@ -20,9 +22,13 @@ void *sigmal_alloc(size_t size, size_t alignment) {
 
 /* This guest reserves space for one check and evaluation at a time. */
 void sigmal_free(void *ptr, size_t size, size_t alignment) {
-    (void)ptr;
-    (void)size;
     (void)alignment;
+    uintptr_t offset = (uintptr_t)ptr - (uintptr_t)heap;
+    if (!live || offset > sizeof heap || size > sizeof heap - offset) leave(1);
+    if (poison_frees) {
+        volatile uint8_t *bytes = ptr;
+        for (size_t i = 0; i < size; ++i) bytes[i] = 0xa5;
+    }
     live--;
 }
 
@@ -43,6 +49,7 @@ static void log_text(const char *text) {
 static int received, diagnosed;
 extern const uint8_t sigmal_program_source[], sigmal_program_source_end[];
 extern const uint8_t sigmal_word_source[], sigmal_word_source_end[];
+extern const uint8_t sigmal_retained_source[], sigmal_retained_source_end[];
 static sigmal_status accept(void *ctx, sigmal_bytes output) {
     (void)ctx;
     received = output.len == 3 && output.ptr[0] == 9 &&
@@ -116,5 +123,37 @@ _Noreturn void c_eval_run(void) {
     sigmal_artifact_release(artifact);
     if (live) leave(1);
     log_text("Evaluated caller word\n");
+    used = 0;
+    sigmal_bytes retained_unit = {sigmal_retained_source,
+        (size_t)((uintptr_t)sigmal_retained_source_end -
+                 (uintptr_t)sigmal_retained_source)};
+    sigmal_session *session = NULL;
+    uint8_t retained_input[] = {7, 1, 9};
+    sigmal_bytes retained_bytes = {retained_input, sizeof retained_input};
+    artifact = NULL;
+    is_err = -1;
+    status = sigmal_session_open(retained_unit, NULL, &session, diagnostic, NULL);
+    if (status != SIGMAL_OK || !session || diagnosed) leave(1);
+    status = sigmal_session_step(session, retained_bytes, &is_err, &artifact,
+                                 diagnostic, NULL);
+    if (status != SIGMAL_OK || is_err != 0 || !artifact || diagnosed) leave(1);
+    view = sigmal_artifact_view(artifact, &length);
+    if (view || length) leave(1);
+    sigmal_artifact_release(artifact);
+    retained_input[0] = retained_input[1] = retained_input[2] = 0xa5;
+    static const uint8_t next[] = {4};
+    artifact = NULL;
+    is_err = -1;
+    status = sigmal_session_step(session, (sigmal_bytes){next, sizeof next},
+                                 &is_err, &artifact, diagnostic, NULL);
+    if (status != SIGMAL_OK || is_err != 0 || !artifact || diagnosed) leave(1);
+    poison_frees = 1;
+    sigmal_session_release(session);
+    view = sigmal_artifact_view(artifact, &length);
+    if (!view || length != 3 || view[0] != 7 || view[1] != 1 || view[2] != 9) leave(1);
+    sigmal_artifact_release(artifact);
+    poison_frees = 0;
+    if (live) leave(1);
+    log_text("Evaluated retained session\n");
     leave(42);
 }

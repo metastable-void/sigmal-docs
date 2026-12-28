@@ -49,3 +49,4 @@ cat "$image.log"
 test "$status" -eq 85
 grep -Fxq 'Evaluated byte reversal' "$image.log"
 grep -Fxq 'Evaluated caller word' "$image.log"
+grep -Fxq 'Evaluated retained session' "$image.log"
