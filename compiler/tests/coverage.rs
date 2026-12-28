@@ -595,6 +595,32 @@ sum 0 T.Done T.Done";
 }
 
 #[test]
+fn a_variable_index_fold_rebinds_a_subject_dependent_accumulator() {
+    let source =
+        include_str!("../../book/src/examples/variable-index-dependent-accumulator.sigmal");
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(0)
+    );
+    let call =
+        "descend 2 (T.Step 1 (T.Step 0 T.Zero))\n    (Eq.Refl (T 2) (T.Step 1 (T.Step 0 T.Zero)))";
+    let open = source.replace(call, "descend");
+    let package = compiler()
+        .check(open.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("descend =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (n : N) (x : T n) (a : Eq (T n) x x) -> N").as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("Eq.Refl (T k) t", "Eq.Refl (T (N.S k)) (T.Step k t)"));
+}
+
+#[test]
 fn an_unrelated_dependent_index_does_not_block_a_written_motive() {
     let source = r"B = .std.core.Bool;
 N = .std.core.Nat;

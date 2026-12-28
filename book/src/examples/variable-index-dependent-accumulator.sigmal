@@ -1,0 +1,15 @@
+N = .std.core.Nat;
+T = \ (n : N) -> $ { 0 } = #{
+    Zero : T 0;
+    Step : \ (k : N) -> T k -> T (N.S k);
+};
+Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{
+    Refl : \ (z : A) -> Eq A z z;
+};
+M = \ (n : N) (_ : T n) -> $ { 0 } = N;
+descend = \ (n : N) (x : T n) (a : Eq (T n) x x) -> N = ^ x : M {
+    Zero => 0;
+    Step k t => descend k t (Eq.Refl (T k) t);
+};
+descend 2 (T.Step 1 (T.Step 0 T.Zero))
+    (Eq.Refl (T 2) (T.Step 1 (T.Step 0 T.Zero)))
