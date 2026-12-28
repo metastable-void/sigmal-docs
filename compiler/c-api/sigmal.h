@@ -388,6 +388,18 @@ sigmal_status sigmal_eval_program_into(sigmal_bytes source,
                                        sigmal_bytes input, int32_t *is_err,
                                        sigmal_delivery delivery);
 
+/* As above, with word_count trailing U32 values after the input list.
+   words may be NULL when word_count is zero; otherwise it points to an aligned,
+   readable range disjoint from writable outputs through return. The count must
+   match the checked function's trailing parameters. Pure evaluation has no
+   target ABI limit of 57 words. */
+sigmal_status sigmal_eval_program_words_into(sigmal_bytes source,
+                                             const sigmal_resolver *resolver,
+                                             sigmal_bytes input,
+                                             const uint32_t *words,
+                                             size_t word_count, int32_t *is_err,
+                                             sigmal_delivery delivery);
+
 /* Check one pure byte-list program for repeated evaluation. Open accepts the
    same source and resolver as sigmal_eval_program_into and rejects other
    function signatures before returning a handle. Source and resolver bytes
@@ -400,6 +412,11 @@ sigmal_status sigmal_program_open(sigmal_bytes source,
                                   const sigmal_resolver *resolver,
                                   sigmal_program **out,
                                   sigmal_receiver diagnostic, void *ctx);
+/* Check the same program with word_count trailing U32 parameters. */
+sigmal_status sigmal_program_open_words(sigmal_bytes source,
+                                        const sigmal_resolver *resolver,
+                                        size_t word_count, sigmal_program **out,
+                                        sigmal_receiver diagnostic, void *ctx);
 
 /* Evaluate with the sigmal_eval_program_into delivery and result rules.
    Each call has the kernel budget left after checking; it does not consume
@@ -416,6 +433,13 @@ sigmal_status sigmal_program_open(sigmal_bytes source,
 sigmal_status sigmal_program_eval_into(const sigmal_program *program,
                                        sigmal_bytes input, int32_t *is_err,
                                        sigmal_delivery delivery);
+/* Evaluate with caller words. The count must match the checked signature;
+   words follows the readable-range rule of sigmal_eval_program_words_into. */
+sigmal_status sigmal_program_eval_words_into(const sigmal_program *program,
+                                             sigmal_bytes input,
+                                             const uint32_t *words,
+                                             size_t word_count, int32_t *is_err,
+                                             sigmal_delivery delivery);
 
 /* Release a live handle once on its opening thread, after all evaluations
    and callbacks finish. NULL is allowed. */

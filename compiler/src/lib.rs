@@ -1758,12 +1758,26 @@ impl Checked {
     /// The inner result distinguishes the standard Result's Ok and Err payloads;
     /// a bare List U8 result is Ok. Evaluation uses the budget left by checking.
     pub fn eval_program(&self, input: &[u8]) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
-        emit::eval_program(self, input)
+        emit::eval_program_with_words(self, input, &[])
+    }
+
+    /// Evaluate a checked pure byte-list program with trailing U32 values.
+    pub fn eval_program_with_words(
+        &self,
+        input: &[u8],
+        words: &[u32],
+    ) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
+        emit::eval_program_with_words(self, input, words)
     }
 
     /// Require the byte-list function signature accepted by pure evaluation.
     pub fn validate_pure_program(&self) -> Result<()> {
-        emit::validate_pure_program(self)
+        emit::validate_pure_program_with_words(self, 0)
+    }
+
+    /// Require the byte-list signature with the requested trailing U32 arguments.
+    pub fn validate_pure_program_with_words(&self, count: usize) -> Result<()> {
+        emit::validate_pure_program_with_words(self, count)
     }
 
     /// Require the Result-bearing byte-list signature used by session adapters.

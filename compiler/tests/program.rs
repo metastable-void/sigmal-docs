@@ -90,6 +90,60 @@ fn pure_program_keeps_two_word_order_and_width() {
 }
 
 #[test]
+fn reference_evaluator_applies_caller_words_in_order() {
+    let one = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-word-argument.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        one.eval_program_with_words(&[1, 2, 255], &[1])
+            .unwrap()
+            .unwrap(),
+        [2, 3, 0]
+    );
+    assert_eq!(
+        one.eval_program_with_words(&[], &[42]).unwrap().unwrap(),
+        []
+    );
+    assert_eq!(
+        one.eval_program_with_words(&[1], &[1, 2]).unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    let two = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-two-words.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        two.eval_program_with_words(&[0x78], &[0x12345678, 0x02345678])
+            .unwrap()
+            .unwrap(),
+        [16, 0x78]
+    );
+    assert_eq!(
+        two.eval_program_with_words(&[0x78], &[0x02345678, 0x12345678])
+            .unwrap()
+            .unwrap(),
+        [240, 0x78]
+    );
+    let branched = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/list-byte-keyed.sigmal"
+        ))
+        .unwrap();
+    let mut expected = vec![b'a'; 20];
+    expected.push(20);
+    assert_eq!(
+        branched
+            .eval_program_with_words(&[b'a'; 20], &[98, 0])
+            .unwrap()
+            .unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn long_literal_byte_list_checks_and_lowers_compactly() {
     let mut source = String::from(
         "&{ List; bytes; } = .std.core; &{ U8; } = .machine; \\ (xs : List U8) -> List U8 = ^ xs { Nil => bytes.toList b\"",

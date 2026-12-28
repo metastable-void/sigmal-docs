@@ -499,7 +499,7 @@ In a [curried call](owned-fields.md#passing-an-owned-argument-before-the-last-ca
 
 ### O4. Allocation and collections
 
-The [pure program export](running-compiler.md#running-a-checked-pure-list-program) now accepts up to 57 trailing `U32` words in object and IR output. The [word argument example](../examples/program-word-argument.sigmal) has native and Wasm callers. The built-in Linux adapter and kernel evaluator still take only the input list.
+The [pure program export](running-compiler.md#running-a-checked-pure-list-program) now accepts up to 57 trailing `U32` words in object and IR output. The [word argument example](../examples/program-word-argument.sigmal) has native and Wasm callers. The built-in Linux adapter still takes only the input list; the Rust, CLI and C reference evaluators now accept caller words.
 
 The [Result program](../examples/program-result.sigmal) now exports the standard `Result (List U8) (List U8)` from a checked pure byte-list function. The C boundary returns status `0` for `Ok` and `4` for `Err`, with either list in caller-owned output. The static Linux adapter writes the `Err` list to stderr and exits `4`; a returned write error exits `1`, while `SIGPIPE` may terminate a write to a pipe without readers. Native and Wasm callers check both variants, short output, and scratch exhaustion during evaluation. The [error fixture](../examples/program-result-error.sigmal) checks empty and overlapping outputs, a full 64 KiB error, and an oversized error that exits `3` before either stream is written. Other result types still need an explicit export representation.
 

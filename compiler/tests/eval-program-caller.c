@@ -5,6 +5,9 @@
 
 #define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
 #define COPY "&{ List; } = .std.core; &{ U8; } = .machine; \\ (xs : List U8) -> List U8 = xs"
+#define WORD_PROGRAM "&{ List; } = .std.core; &{ U8; U32; wrapSub; shiftRight; lowByte; } = .machine; " \
+    "\\ (xs : List U8) (a : U32) (b : U32) -> List U8 = " \
+    "List.Cons U8 (lowByte (shiftRight (wrapSub a b) 24)) xs"
 #define CONTRACT_COPY "&{ Contract; transfer; } = .std.ownership; &{ List; } = .std.core; " \
     "&{ U8; } = .machine; H = &@{} { number : U8; }; " \
     "pass = \\ (h : H) -> H = h; _ (Contract 0 (H -> H) pass) = transfer H pass; " \
@@ -88,6 +91,42 @@ int main(void) {
     assert(sigmal_compile(B(wide), NULL, 0, SIGMAL_PROGRAM_IR, B("wide"), 0,
                           SIGMAL_X86_64, diagnostic, &seen) == SIGMAL_CHECK_INCOMPLETE);
     assert(seen.diagnostics == 1 && seen.status == SIGMAL_CHECK_INCOMPLETE);
+
+    const uint32_t words[] = {0x12345678u, 0x02345678u};
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_eval_program_words_into(B(WORD_PROGRAM), NULL, B("x"),
+                                          words, 2, &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 0 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 2 && view[0] == 16 && view[1] == 'x');
+    sigmal_artifact_release(artifact);
+    artifact = (sigmal_artifact *)1;
+    is_err = -7;
+    seen = (struct seen){0};
+    assert(sigmal_eval_program_words_into(B(WORD_PROGRAM), NULL, B("x"),
+                                          words, 1, &is_err, owned) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact && is_err == -7 && seen.diagnostics == 1 &&
+           seen.status == SIGMAL_REQUEST_FAILED);
+    assert(sigmal_eval_program_words_into(B(WORD_PROGRAM), NULL, B("x"),
+                                          (const uint32_t *)1, 1, &is_err, owned) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact && is_err == -7);
+    sigmal_program *word_program = NULL;
+    assert(sigmal_program_open_words(B(WORD_PROGRAM), NULL, 2, &word_program,
+                                     diagnostic, &seen) == SIGMAL_OK);
+    assert(word_program);
+    assert(sigmal_program_eval_words_into(word_program, B("z"), words, 2,
+                                          &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 0 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 2 && view[0] == 16 && view[1] == 'z');
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_program_eval_words_into(word_program, B("z"), words, 1,
+                                          &is_err, owned) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact && is_err == -7);
+    sigmal_program_release(word_program);
 
     is_err = -7;
     seen = (struct seen){0};

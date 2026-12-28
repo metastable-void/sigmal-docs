@@ -23,6 +23,31 @@ printf ab | "$cli" eval "$src/program-owned-byte.sigmal" \
     --unit "handles=$src/handles.sigmal" > "$tmp/out" 2> "$tmp/err"
 printf bb | cmp - "$tmp/out"
 test ! -s "$tmp/err"
+printf '\001\002\377' | "$cli" eval "$src/program-word-argument.sigmal" \
+    --word 1 > "$tmp/out" 2> "$tmp/err"
+printf '\002\003\000' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+printf '\170' | "$cli" eval "$src/program-two-words.sigmal" \
+    --word 305419896 --word 36984440 > "$tmp/out" 2> "$tmp/err"
+printf '\020\170' | cmp - "$tmp/out"
+printf '\170' | "$cli" eval "$src/program-two-words.sigmal" \
+    --word 36984440 --word 305419896 > "$tmp/out" 2> "$tmp/err"
+printf '\360\170' | cmp - "$tmp/out"
+printf aaaaaaaaaaaaaaaaaaaa | "$cli" eval "$src/list-byte-keyed.sigmal" \
+    --word 98 --word 0 > "$tmp/out" 2> "$tmp/err"
+printf 'aaaaaaaaaaaaaaaaaaaa\024' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+if printf '\001' | "$cli" eval "$src/program-word-argument.sigmal" \
+    --word 1 --word 2 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'a pure program needs the requested U32 arguments' "$tmp/err"
+if printf '\001' | "$cli" eval "$src/program-word-argument.sigmal" \
+    --word 4294967296 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'word exceeds U32' "$tmp/err"
+if printf '\001' | "$cli" eval "$src/program-word-argument.sigmal" \
+    --word '' > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'expected a decimal U32 after --word' "$tmp/err"
 sed 's/pass moved/pass h/' "$src/program-owned-byte.sigmal" > "$tmp/moved.sigmal"
 if printf ab | "$cli" eval "$tmp/moved.sigmal" \
     --unit "handles=$src/handles.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi

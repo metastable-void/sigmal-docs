@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::{
     Binding, Bindings, Bytes, Failure, Receiver, Request, Resolver, bytes, diag, execute, invalid,
-    read, respond, run,
+    read, respond, run, table,
 };
 use alloc::{alloc::alloc, boxed::Box};
 use core::{alloc::Layout, ffi::c_void, ptr};
@@ -62,8 +62,15 @@ fn destination(
     }
 }
 
-fn eval_checked(checked: &Checked, input: &[u8]) -> Result<(bool, Artifact), Failure> {
-    let (error, payload) = match checked.eval_program(input).map_err(diag)? {
+fn eval_checked(
+    checked: &Checked,
+    input: &[u8],
+    words: &[u32],
+) -> Result<(bool, Artifact), Failure> {
+    let (error, payload) = match checked
+        .eval_program_with_words(input, words)
+        .map_err(diag)?
+    {
         Ok(payload) => (false, payload),
         Err(payload) => (true, payload),
     };
@@ -108,6 +115,25 @@ pub unsafe extern "C" fn sigmal_eval_program_into(
     is_err: *mut i32,
     delivery: Delivery,
 ) -> i32 {
+    unsafe {
+        sigmal_eval_program_words_into(source, resolver, input, ptr::null(), 0, is_err, delivery)
+    }
+}
+
+/// Evaluate a checked pure byte-list function with trailing U32 arguments.
+///
+/// # Safety
+/// Follow sigmal.h. The word range must be readable through return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_eval_program_words_into(
+    source: Bytes,
+    resolver: *const Resolver,
+    input: Bytes,
+    words: *const u32,
+    word_count: usize,
+    is_err: *mut i32,
+    delivery: Delivery,
+) -> i32 {
     let Delivery {
         out,
         accept,
@@ -122,8 +148,9 @@ pub unsafe extern "C" fn sigmal_eval_program_into(
         let owned = destination(is_err, out, accept)?;
         let source = unsafe { read(source) }.map_err(invalid)?;
         let input = unsafe { read(input) }.map_err(invalid)?;
+        let words = unsafe { table(words, word_count) }?;
         let checked = check_program(source, resolver)?;
-        let result = eval_checked(&checked, input)?;
+        let result = eval_checked(&checked, input, words)?;
         publish_eval(result, is_err, out, accept, ctx, owned)
     };
     unsafe { respond(report, ctx, job) }
@@ -142,6 +169,22 @@ pub unsafe extern "C" fn sigmal_program_open(
     diagnostic: Option<Receiver>,
     ctx: *mut c_void,
 ) -> i32 {
+    unsafe { sigmal_program_open_words(source, resolver, 0, out, diagnostic, ctx) }
+}
+
+/// Check a byte-list function with trailing U32 parameters once for later evaluation.
+///
+/// # Safety
+/// Follow sigmal.h. The output slot must be writable and disjoint from source and resolver.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_program_open_words(
+    source: Bytes,
+    resolver: *const Resolver,
+    word_count: usize,
+    out: *mut *mut Checked,
+    diagnostic: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
     if !out.is_null() && out.is_aligned() {
         unsafe { out.write(ptr::null_mut()) };
     }
@@ -152,7 +195,9 @@ pub unsafe extern "C" fn sigmal_program_open(
         }
         let source = unsafe { read(source) }.map_err(invalid)?;
         let checked = check_program(source, resolver)?;
-        checked.validate_pure_program().map_err(diag)?;
+        checked
+            .validate_pure_program_with_words(word_count)
+            .map_err(diag)?;
         let handle = reserve(checked, "cannot allocate program handle")?;
         unsafe { out.write(Box::into_raw(handle)) };
         Ok(())
@@ -172,6 +217,22 @@ pub unsafe extern "C" fn sigmal_program_eval_into(
     is_err: *mut i32,
     delivery: Delivery,
 ) -> i32 {
+    unsafe { sigmal_program_eval_words_into(program, input, ptr::null(), 0, is_err, delivery) }
+}
+
+/// Evaluate a checked program with trailing U32 arguments.
+///
+/// # Safety
+/// Follow sigmal.h. The handle and word range must remain live through return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_program_eval_words_into(
+    program: *const Checked,
+    input: Bytes,
+    words: *const u32,
+    word_count: usize,
+    is_err: *mut i32,
+    delivery: Delivery,
+) -> i32 {
     let Delivery {
         out,
         accept,
@@ -185,10 +246,11 @@ pub unsafe extern "C" fn sigmal_program_eval_into(
     let job = || {
         let owned = destination(is_err, out, accept)?;
         let input = unsafe { read(input) }.map_err(invalid)?;
+        let words = unsafe { table(words, word_count) }?;
         if program.is_null() || !program.is_aligned() {
             return Err(invalid("invalid program handle"));
         }
-        let result = eval_checked(unsafe { &*program }, input)?;
+        let result = eval_checked(unsafe { &*program }, input, words)?;
         publish_eval(result, is_err, out, accept, ctx, owned)
     };
     unsafe { respond(report, ctx, job) }

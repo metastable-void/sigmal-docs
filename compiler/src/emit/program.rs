@@ -6,8 +6,8 @@ use crate::syntax::Literal;
 mod runtime;
 pub(crate) use runtime::program_ir;
 
-pub(crate) fn validate_pure_program(unit: &Checked) -> Result<()> {
-    Program::prepare(unit).map(drop)
+pub(crate) fn validate_pure_program_with_words(unit: &Checked, words: usize) -> Result<()> {
+    Program::prepare_with_words(unit, words).map(drop)
 }
 
 pub(crate) fn validate_session_program(unit: &Checked) -> Result<()> {
@@ -19,12 +19,13 @@ pub(crate) fn validate_session_program(unit: &Checked) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn eval_program(
+pub(crate) fn eval_program_with_words(
     unit: &Checked,
     input: &[u8],
+    words: &[u32],
 ) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
     // DECISION(2026-12-28): Evaluate before target classification. Why: a checked term can exceed an emitter's limits.
-    let program = Program::prepare(unit)?;
+    let program = Program::prepare_with_words(unit, words.len())?;
     let mut k = program.kernel;
     // DECISION(2026-12-28): Construct the checked List U8 family here. Why: the sequence profile's cached constructors belong to its Fin 256 byte carrier.
     let list = k.apply(k.sequence_profile()?.list.value, U8, 0)?;
@@ -38,7 +39,12 @@ pub(crate) fn eval_program(
         let value = k.put(Node::Word(U8, u64::from(byte)))?;
         list = k.specialize(cons, &[value, list], 0)?;
     }
-    let mut result = k.replace(program.root, program.input, list, 0)?;
+    let mut result = program.root;
+    for (&var, &word) in program.word_inputs.iter().zip(words) {
+        let value = k.put(Node::Word(U32, u64::from(word)))?;
+        result = k.replace(result, var, value, 0)?;
+    }
+    result = k.replace(result, program.input, list, 0)?;
     let mut error = false;
     if let Some((ok, err)) = program.result_tags {
         let (head, args) = k.spine(result)?;
