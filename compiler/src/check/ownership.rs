@@ -411,13 +411,19 @@ impl Checker<'_> {
         let body = bodies.get(&subject).ok_or_else(|| {
             Diagnostic::unsupported("publish a named function in its defining block")
         })?;
-        // Adjacent lambdas are the expansion of a single binder group.
+        // Adjacent lambdas and checked ascriptions share one binder group.
         // A computation between binders would need its own capture contract.
         let mut expr = body.lambda;
         let mut params = Vec::with_capacity(contract.inputs.len());
-        while let Form::Lambda(group, _, tail) = &expr.kind {
-            params.extend(group.iter().map(|(name, _)| name.as_ref()));
-            expr = tail;
+        loop {
+            match &expr.kind {
+                Form::Ascribe(inner, _) => expr = inner,
+                Form::Lambda(group, _, tail) => {
+                    params.extend(group.iter().map(|(name, _)| name.as_ref()));
+                    expr = tail;
+                }
+                _ => break,
+            }
         }
         if params.len() != contract.inputs.len() {
             return Err(Diagnostic::new(
@@ -1403,7 +1409,14 @@ impl<'a> Usage<'a> {
     fn closure(&mut self, lambda: &Expr, d: usize) -> Result<Grant> {
         let mut body = lambda;
         let mut params = Vec::new();
-        while let Form::Lambda(group, _, tail) = &body.kind {
+        loop {
+            let Form::Lambda(group, _, tail) = &body.kind else {
+                if let Form::Ascribe(inner, _) = &body.kind {
+                    body = inner;
+                    continue;
+                }
+                break;
+            };
             let Some(&Fact::Lambda(mut ty)) = self.facts.get(&body.span.start) else {
                 return Err(Diagnostic::unsupported("missing lambda type").at(&body.span));
             };

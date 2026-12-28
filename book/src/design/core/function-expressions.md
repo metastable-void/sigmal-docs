@@ -120,7 +120,7 @@ In `\ (x : A) (y : B) -> C = e`, resolve `B` with `x` in scope and resolve `C` a
 
 The [compiler example](../running-compiler.md#checking-two-spellings-of-the-same-function) uses `Eq.Refl` to check that a two-parameter lambda and two explicitly nested lambdas give the same function. With separate lambdas the checker must also check the inner function against the outer result annotation.
 
-The same expansion applies to a named recursive function when the innermost body is its defining match. Check each written result annotation before using the match's recursive hypotheses.
+The same expansion applies to a named recursive function when the innermost body is its defining match. A typed phrase around an inner lambda or the match checks its type and keeps the same defining header. Check each written result annotation and ascription before using the match's recursive hypotheses.
 
 For instance, suppose `P : A -> $ { 0 }` and `make : \ (z : A) -> P z`. The term `\ (x : A) (y : A) -> P y = make y` checks. If the outer product accidentally refers to `x` in its result while the inner lambda still returns `P y`, the check fails for an opaque `P`. Both variables have type `A`.
 

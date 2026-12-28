@@ -148,33 +148,42 @@ impl<'a> Navigator<'a> {
         let Identity::Text(_) = &name.name else {
             return false;
         };
-        let mut lambda = value;
-        while let Form::Ascribe(inner, _) = &lambda.kind {
-            lambda = inner;
+        let mut tail = value;
+        let mut has_lambda = false;
+        loop {
+            tail = match &tail.kind {
+                Form::Ascribe(inner, _) => inner,
+                Form::Lambda(_, _, body) => {
+                    has_lambda = true;
+                    body
+                }
+                _ => break,
+            };
         }
-        let mut tail = lambda;
-        while let Form::Lambda(_, _, body) = &tail.kind {
-            tail = body;
-        }
-        if !matches!(tail.kind, Form::Match(..)) {
+        if !has_lambda || !matches!(tail.kind, Form::Match(..)) {
             return false;
         }
         let base = self.scope.len();
         let mut outer = value;
-        while let Form::Ascribe(inner, annotation) = &outer.kind {
-            self.expr(annotation);
-            outer = inner;
-        }
-        while let Form::Lambda(parameters, result, body) = &outer.kind {
-            for (parameter, domain) in parameters {
-                self.expr(domain);
-                if let Some(parameter) = parameter {
-                    self.key(parameter);
-                    self.bind(parameter);
+        loop {
+            match &outer.kind {
+                Form::Ascribe(inner, annotation) => {
+                    self.expr(annotation);
+                    outer = inner;
                 }
+                Form::Lambda(parameters, result, body) => {
+                    for (parameter, domain) in parameters {
+                        self.expr(domain);
+                        if let Some(parameter) = parameter {
+                            self.key(parameter);
+                            self.bind(parameter);
+                        }
+                    }
+                    self.expr(result);
+                    outer = body;
+                }
+                _ => break,
             }
-            self.expr(result);
-            outer = body;
         }
         let Form::Match(subject, motive, arms) = &outer.kind else {
             unreachable!()

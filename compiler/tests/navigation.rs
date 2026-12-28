@@ -144,6 +144,17 @@ fn recursive_self_references_follow_their_definition_without_using_an_outer_spel
         Some(definition..definition + 5)
     );
 
+    let ascribed = source
+        .replace("= \\ (n : N) -> N = ^ n {", "= ((\\ (n : N) -> N = ^ n {")
+        .replace("};", "}) : N -> N);");
+    assert!(ascribed.contains("}) : N -> N);"));
+    Compiler::new().check(ascribed.as_bytes()).unwrap();
+    let recursive = ascribed.find("count k i").unwrap();
+    assert_eq!(
+        source_definition_at(&ascribed, recursive).unwrap(),
+        Some(definition..definition + 5)
+    );
+
     let source = r"N = .std.core.Nat;
         count = (\ (n : N) -> N = ^ n { Zero => 0; S k => N.S (count k); }) : N -> N;";
     Compiler::new().check(source.as_bytes()).unwrap();

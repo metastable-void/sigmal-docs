@@ -50,6 +50,34 @@ fn nested_lambda_spelling_keeps_the_defining_recursive_name() {
                 S i => count k i;
             };";
     assert_eq!(nat(&format!("{curried} count 5 2")), 5);
+    let ascribed = r"Nat = .std.core.Nat;
+        count = \ (k : Nat) -> (Nat -> Nat) =
+            ((\ (n : Nat) -> Nat = ^ n {
+                Zero => k;
+                S i => count k i;
+            }) : Nat -> Nat);
+        count 5 2";
+    assert_eq!(nat(ascribed), 5);
+    let twice = ascribed
+        .replace("((\\ (n : Nat)", "(((\\ (n : Nat)")
+        .replace("}) : Nat -> Nat);", "}) : Nat -> Nat) : Nat -> Nat);");
+    assert_eq!(nat(&twice), 5);
+    reject(&ascribed.replace("}) : Nat -> Nat);", "}) : Nat -> $ { 0 });"));
+    let match_ascribed = r"Nat = .std.core.Nat;
+        count = \ (n : Nat) -> Nat = ((^ n {
+            Zero => 0;
+            S i => count i;
+        }) : Nat);
+        count 3";
+    assert_eq!(nat(match_ascribed), 0);
+    reject(&match_ascribed.replace("}) : Nat);", "}) : $ { 0 });"));
+    let shadowed_match = r"Nat = .std.core.Nat;
+        count = \ (count : Nat) -> Nat = ((^ count {
+            Zero => 0;
+            S i => i;
+        }) : Nat);
+        count 2";
+    assert_eq!(nat(shadowed_match), 1);
     let shadowed = format!(
         "Nat = .std.core.Nat; count = \\ (_ : Nat) (_ : Nat) -> Nat = 99; {{ {} count 5 2 }}",
         curried.strip_prefix("Nat = .std.core.Nat;").unwrap()

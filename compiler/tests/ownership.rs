@@ -268,6 +268,10 @@ fn nested_lambda_keeps_ownership_types_for_each_segment() {
         "pick = \\ (a : N) -> (N -> N) = \\ (b : N) -> N = ^ b { Zero => a; S k => k; }; seen = pick 2 3; pass h",
     )
     .unwrap();
+    transfer(
+        "pick = \\ (a : N) -> (N -> N) = ((\\ (b : N) -> N = ^ b { Zero => a; S k => k; }) : N -> N); seen = pick 2 3; pass h",
+    )
+    .unwrap();
 }
 
 #[test]
@@ -515,6 +519,11 @@ fn a_recursive_call_checks_its_own_contract_before_the_answer_reduces() {
     let mut c = Compiler::new();
     c.add_unit("handles", HANDLES.as_bytes()).unwrap();
     c.add_unit("walk", src.as_bytes()).unwrap();
+    let ascribed = src
+        .replace("-> H = ^ xs {", "-> H = ((^ xs {")
+        .replace("};\nread =", "}) : H);\nread =");
+    assert!(ascribed.contains("}) : H);"));
+    client(HANDLES, &ascribed).unwrap();
     let ok = c
         .check(
             br"&{ List; Nat; } = .std.core;

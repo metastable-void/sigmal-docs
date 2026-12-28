@@ -158,21 +158,28 @@ impl Checker<'_> {
             unreachable!()
         };
         let mut last = expr;
-        while let Form::Lambda(_, _, body) = &last.kind {
-            last = body;
+        loop {
+            last = match &last.kind {
+                Form::Lambda(_, _, body) | Form::Ascribe(body, _) => body,
+                _ => break,
+            };
         }
-        // DECISION(2026-12-28): Flatten a named lambda chain ending in a match. Why: direct-child calls need one parameter header across both spellings.
+        // DECISION(2026-12-28): Flatten named lambdas and checked ascriptions ending in a match. Why: direct-child calls need one parameter header across both spellings.
         let flatten = name.is_some() && matches!(last.kind, Form::Match(..));
         let mut scope = env.clone();
         let mut binders = Vec::new();
         let mut levels = Vec::new();
         let mut annotations = Vec::new();
+        let mut inner_lambdas = Vec::new();
         let mut source = expr;
         let mut current_depth = depth;
         let (body, result, level) = loop {
             let Form::Lambda(parameters, annotation, body) = &source.kind else {
                 unreachable!()
             };
+            if !core::ptr::eq(source, expr) {
+                inner_lambdas.push((source, binders.len()));
+            }
             for (param, domain) in parameters {
                 let (ty, level) = self.type_of(domain, &mut scope, current_depth)?;
                 if name.is_some() && (flatten || matches!(body.kind, Form::Match(..))) {
@@ -191,30 +198,42 @@ impl Checker<'_> {
                 binders.push((var, ty));
             }
             let (result, level) = self.type_of(annotation, &mut scope, current_depth)?;
-            if flatten && matches!(body.kind, Form::Lambda(..)) {
-                annotations.push((
-                    result,
-                    binders.len(),
-                    annotation.span.clone(),
-                    body.as_ref(),
-                ));
+            if flatten && matches!(body.kind, Form::Lambda(..) | Form::Ascribe(..)) {
+                annotations.push((result, binders.len(), annotation.span.clone()));
                 self.source_step(current_depth)?;
                 current_depth += 1;
-                source = body;
-                continue;
+                let mut next = body.as_ref();
+                while let Form::Ascribe(inner, annotation) = &next.kind {
+                    let written = self.type_of(annotation, &mut scope, current_depth)?.0;
+                    annotations.push((written, binders.len(), annotation.span.clone()));
+                    next = inner;
+                    if matches!(next.kind, Form::Match(..)) {
+                        break;
+                    }
+                    self.source_step(current_depth)?;
+                    current_depth += 1;
+                }
+                if matches!(next.kind, Form::Lambda(..)) {
+                    source = next;
+                    continue;
+                }
+                break (next, result, level);
             }
             break (body.as_ref(), result, level);
         };
-        for (written, after, span, inner) in annotations {
+        for (written, after, span) in annotations {
             let expanded = self.kernel.products(&binders[after..], result)?;
             if !self.kernel.equal(written, expanded, 0)? {
                 return Err(Diagnostic::new(
                     span,
-                    "nested lambda has a different result type",
+                    "function type does not match its annotation",
                 ));
             }
-            if let Some(trace) = &scope.usage {
-                trace.lambda(inner, expanded);
+        }
+        if let Some(trace) = &scope.usage {
+            for (inner, after) in inner_lambdas {
+                let ty = self.kernel.products(&binders[after..], result)?;
+                trace.lambda(inner, ty);
             }
         }
         let ty = self.kernel.products(&binders, result)?;
