@@ -81,6 +81,54 @@ chmod +x "$work/reverse-process"
 printf '\007\001\011' | "$cli" eval "$examples/program-reverse.sigmal" > "$work/reference"
 printf '\007\001\011' | timeout 10 "$work/reverse-process" > "$work/program-out"
 cmp "$work/reference" "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    --unit "free=$examples/free.sigmal" \
+    < "$examples/program-free-external-replay.sigmal" > "$work/session-process"
+LC_ALL=C readelf -hlWd "$work/session-process" > "$work/session-elf"
+if grep -E 'INTERP|DYNAMIC|NEEDED|GNU_STACK.*RWE' "$work/session-elf"; then
+    echo 'expected a static session executable' >&2
+    exit 1
+fi
+chmod +x "$work/session-process"
+printf '\007\001\011' | timeout 10 "$work/session-process" > "$work/program-out" 2> "$work/program-err"
+printf '\012\007\014\011' | cmp - "$work/program-out"
+test ! -s "$work/program-err"
+printf '\000\001\377' | timeout 10 "$work/session-process" \
+    > "$work/program-out" 2> "$work/program-err"
+printf '\012\000\014\377' | cmp - "$work/program-out"
+test ! -s "$work/program-err"
+status=0
+printf '\007\002' | timeout 10 "$work/session-process" \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 4
+printf '\012\007' | cmp - "$work/program-out"
+test ! -s "$work/program-err"
+status=0
+timeout 10 "$work/session-process" < /dev/null > "$work/program-out" || status=$?
+test "$status" -eq 1
+printf '\012' | cmp - "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    < "$examples/program-result.sigmal" > "$work/session-invalid"
+chmod +x "$work/session-invalid"
+status=0
+timeout 10 "$work/session-invalid" < /dev/null > "$work/program-out" || status=$?
+test "$status" -eq 1
+test ! -s "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    < "$examples/program-session-error.sigmal" > "$work/session-error"
+chmod +x "$work/session-error"
+status=0
+timeout 10 "$work/session-error" < /dev/null \
+    > "$work/program-out" 2> "$work/program-err" || status=$?
+test "$status" -eq 4
+test ! -s "$work/program-out"
+printf '?!' | cmp - "$work/program-err"
+if "$cli" x86_64-exe run session --startup linux \
+    < "$examples/program-copy.sigmal" > "$work/rejected" 2> "$work/diagnostic"; then
+    exit 1
+fi
+test ! -s "$work/rejected"
+grep -Fq 'a session program needs Result (List U8) (List U8) output' "$work/diagnostic"
 awk 'BEGIN { printf "a"; for (i = 0; i < 65535; i++) printf "b" }' > "$work/program-reverse-limit"
 timeout 20 "$work/reverse-process" < "$work/program-reverse-limit" > "$work/program-out"
 awk 'BEGIN { for (i = 0; i < 65535; i++) printf "b"; printf "a" }' | cmp - "$work/program-out"

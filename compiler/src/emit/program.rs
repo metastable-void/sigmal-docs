@@ -5,6 +5,15 @@ use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
 mod runtime;
 pub(crate) use runtime::program_ir;
 
+pub(crate) fn validate_session_program(unit: &Checked) -> Result<()> {
+    if Program::prepare(unit)?.result_tags.is_none() {
+        return Err(Diagnostic::unsupported(
+            "a session program needs Result (List U8) (List U8) output",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn eval_program(
     unit: &Checked,
     input: &[u8],

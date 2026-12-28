@@ -103,7 +103,7 @@ fn main() {
     if cfg!(feature = "llvm-x86") {
         // Assemble once. The compiler can link either object from memory.
         println!("cargo:rerun-if-changed=native/boot.S");
-        for name in ["linux", "linux-program", "qemu-pvh"] {
+        for name in ["linux", "linux-program", "linux-session", "qemu-pvh"] {
             println!("cargo:rerun-if-changed=native/{name}.S");
             run(Command::new(&cxx)
                 .args(["-c", "-g0", "-x", "assembler-with-cpp"])

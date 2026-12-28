@@ -1760,6 +1760,11 @@ impl Checked {
         emit::eval_program(self, input)
     }
 
+    /// Require the Result-bearing byte-list signature used by session adapters.
+    pub fn validate_session_program(&self) -> Result<()> {
+        emit::validate_session_program(self)
+    }
+
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
     pub fn program_object(&self, export: &str, target: Target) -> Result<Vec<u8>> {
         Export::new(export, 0).program_object(self, target)

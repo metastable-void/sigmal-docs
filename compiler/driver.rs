@@ -109,6 +109,7 @@ enum Binding<'a> {
     Nat(Export<'a>),
     List(Export<'a>),
     Program(Export<'a>),
+    Session(Export<'a>),
     Variant(Export<'a>, VariantCases<'a>, Scalar),
     VariantResult(Export<'a>, VariantCases<'a>),
     VariantMap(Export<'a>, VariantCases<'a>, VariantCases<'a>),
@@ -320,7 +321,8 @@ impl<'a> Build<'a> {
                 output_bytes: usize::MAX,
             });
         }
-        if name != "--export" && name != "--link-objects" && spec == "program" {
+        if name != "--export" && name != "--link-objects" && matches!(spec, "program" | "session") {
+            let session = spec == "session";
             let mut startup = None;
             let mut limit = None;
             for &(option, value) in options {
@@ -340,8 +342,9 @@ impl<'a> Build<'a> {
             }
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target)
-                    if startup.is_none() && limit.is_none() => target,
+                    if !session && startup.is_none() && limit.is_none() => target,
                 Format::Executable(Target::X86_64) if startup.is_some() => Target::X86_64,
+                _ if session => return Err("a session needs x86-64 Linux executable startup".into()),
                 _ => return Err("a pure program needs target-specific IR, an object, or Linux executable startup".into()),
             };
             if has_objects {
@@ -354,7 +357,11 @@ impl<'a> Build<'a> {
             }
             return Ok(Self {
                 format,
-                binding: Binding::Program(export),
+                binding: if session {
+                    Binding::Session(export)
+                } else {
+                    Binding::Program(export)
+                },
                 startup,
                 output_bytes: limit.unwrap_or(usize::MAX),
             });
@@ -546,7 +553,8 @@ impl<'a> Build<'a> {
         read: impl Fn(&T, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Vec<u8>, Diagnostic> {
         use Binding::{
-            Function, List, Nat, Program, Record, Slice, Variant, VariantMap, VariantResult,
+            Function, List, Nat, Program, Record, Session, Slice, Variant, VariantMap,
+            VariantResult,
         };
         match (self.format, &self.binding, unit) {
             (Format::Ir, Record(fields), Some(unit)) => {
@@ -565,7 +573,7 @@ impl<'a> Build<'a> {
             (Format::SliceIr(t), List(f), Some(unit)) => {
                 return Ok(f.list_ir(unit, t)?.into_bytes());
             }
-            (Format::SliceIr(t), Program(f), Some(unit)) => {
+            (Format::SliceIr(t), Program(f) | Session(f), Some(unit)) => {
                 return Ok(f.program_ir(unit, t)?.into_bytes());
             }
             (Format::SliceIr(t), Variant(f, tags, result), Some(unit)) => {
@@ -679,8 +687,11 @@ impl<'a> Build<'a> {
                         Program(f) if self.startup == Some(Startup::Linux) => {
                             return link.link_pure_program(f, u).map(sigmal::Artifact::into_vec);
                         }
-                        Nat(_) | List(_) | Program(_) | Variant(..) | VariantResult(..)
-                        | VariantMap(..) => {
+                        Session(f) if self.startup == Some(Startup::Linux) => {
+                            return link.link_pure_session(f, u).map(sigmal::Artifact::into_vec);
+                        }
+                        Nat(_) | List(_) | Program(_) | Session(_) | Variant(..)
+                        | VariantResult(..) | VariantMap(..) => {
                             unreachable!("buffered exports accept object output only")
                         }
                         Function(f) => {

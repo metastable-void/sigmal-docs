@@ -222,6 +222,25 @@ impl LinkOptions<'_> {
         entry: &crate::Export<'_>,
         unit: &Checked,
     ) -> crate::Result<Artifact> {
+        self.link_pure_stream(entry, unit, false)
+    }
+
+    /// Link a checked reply-log program with the built-in Linux session adapter.
+    pub fn link_pure_session(
+        self,
+        entry: &crate::Export<'_>,
+        unit: &Checked,
+    ) -> crate::Result<Artifact> {
+        unit.validate_session_program()?;
+        self.link_pure_stream(entry, unit, true)
+    }
+
+    fn link_pure_stream(
+        self,
+        entry: &crate::Export<'_>,
+        unit: &Checked,
+        session: bool,
+    ) -> crate::Result<Artifact> {
         Target::X86_64.require_backend()?;
         entry.validate_program()?;
         if entry.name != "run" {
@@ -232,6 +251,11 @@ impl LinkOptions<'_> {
         #[cfg(feature = "llvm-x86")]
         {
             let object = entry.program_object(unit, Target::X86_64)?;
+            let startup = if session {
+                include_bytes!(concat!(env!("OUT_DIR"), "/linux-session.o")).as_slice()
+            } else {
+                include_bytes!(concat!(env!("OUT_DIR"), "/linux-program.o")).as_slice()
+            };
             let inputs = [
                 LinkInput {
                     key: "sigmal.o",
@@ -239,14 +263,14 @@ impl LinkOptions<'_> {
                 },
                 LinkInput {
                     key: "startup.o",
-                    bytes: Some(include_bytes!(concat!(env!("OUT_DIR"), "/linux-program.o"))),
+                    bytes: Some(startup),
                 },
             ];
             unsafe { self.finish(Target::X86_64, &[entry.name], &inputs, LinkMode::Executable) }
         }
         #[cfg(not(feature = "llvm-x86"))]
         {
-            let _ = (entry, unit);
+            let _ = (entry, unit, session);
             unreachable!("require_backend rejected x86-64")
         }
     }

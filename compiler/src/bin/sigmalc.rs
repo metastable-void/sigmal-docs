@@ -17,7 +17,7 @@ use std::io::{self, Read, Write};
 #[link(name = "gcc_eh", kind = "static", modifiers = "+whole-archive")]
 unsafe extern "C" {}
 
-const USAGE: &str = "Usage: sigmalc {check|prove|prove-library|interface} [--unit KEY=PATH]...\n       sigmalc eval SOURCE.sigmal [--unit KEY=PATH]... < input\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc proof-reference EXPECTED.sigmal [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|windows-x86_64|windows-x86_64-exe|x86_64-exe|wasm32-object|x86_64-object|windows-x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|windows-x86_64|windows-x86_64-exe|x86_64-exe} --link-objects NAME[,NAME...] --object ENTRY=PATH [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|windows-x86_64|windows-x86_64-exe|x86_64-exe|wasm32-object|x86_64-object|windows-x86_64-object|wasm32-ir|x86_64-ir|windows-x86_64-ir} --export NAME=SPEC [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]... [--unit KEY=PATH]... [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|windows-x86_64}[-ir|-object] EXPORT {bytes[/ARITY]|list[/ARITY]|program} [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nx86_64-exe run program --startup linux links a checked pure byte-list function with bounded stdin, stdout, and stderr without libc.\nx86_64-exe run 'U64->U64' --startup uefi links an EFI application (requires llvm-uefi) with optional --callback 'outputChar=U32->U64'.\nwindows-x86_64 links a PE32+ DLL without an entry point, SDK or implicit runtime (requires llvm-coff).\nwindows-x86_64-exe links a console PE with explicit sigmal_entry and import objects (requires llvm-coff).\nFor custom ELF startup supply --object KEY=PATH defining _start instead. For Windows supply an object defining sigmal_entry that exits the process explicitly. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are Bool, U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64. A Unit result corresponds to C void.\nEach field SPEC is an arity, a scalar signature, bytes[/ARITY], Nat->Nat or Nat,Nat->Nat. Operations apply to the preceding scalar field. Use target-specific IR for byte folds, list producers, and buffered Nat exports.\nThe program object form runs a checked List U8 function returning List U8 or Result (List U8) (List U8) with caller-supplied scratch; the Linux executable form supplies bounded buffers and scratch. The list form exports List U8 or ByteString followed by up to 59 U32 words to a List U8 result in caller-owned output. The words follow the input length and precede the output pointer.\nThe variant/KEY[:TYPE+TYPE][,KEY...] form declares scalar or Self child fields for a checked scalar fold over caller nodes; append ::RESULT for a machine scalar other than Unit (default U32), or ::RESULT/1 for one runtime U32 argument. variant-result/ with the same cases writes a checked same-family result to caller nodes. variant-map/INPUT::OUTPUT uses separate case tables for a result in another family.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY, --fold-u8 KEY or --repeat KEY.\nThe repeat field starts another step with all new scalar arguments and the same pointers.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nExcept for eval, reads the entry source (binary proof package for replay or proof-reference) from stdin and writes generated output to stdout.\neval reads source from SOURCE.sigmal and at most 65536 input bytes from stdin; the kernel budget may stop sooner. Ok writes raw bytes to stdout and exits 0; Err writes raw bytes to stderr and exits 4.\nprove-library exports definition zero. proof-reference checks its library and writes a pinned reference.\n--evidence ID=PATH supplies a proof package for --unit ID=CLAIM on source requests other than eval.\n--portable ID=PATH imports a proof package at its checked claim without a source unit.\n--interface ID=PATH checks a saved interface against --unit ID=SOURCE.\n--package SHA256=PATH supplies a pinned import of that package or the proof being replayed.\nReplay checks the type. Pin the bytes to select a particular implementation.\n--link-objects skips stdin. The first object must define all named exports.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (ELF x86_64), llvm-coff (Windows x86_64 PE) or llvm (Wasm and ELF). Use only trusted relocatable object files.";
+const USAGE: &str = "Usage: sigmalc {check|prove|prove-library|interface} [--unit KEY=PATH]...\n       sigmalc eval SOURCE.sigmal [--unit KEY=PATH]... < input\n       sigmalc session SOURCE.sigmal [--unit KEY=PATH]... < replies\n       sigmalc replay EXPECTED.sigmal [--unit KEY=PATH]... [--package SHA256=PATH]...\n       sigmalc proof-reference EXPECTED.sigmal [--unit KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|windows-x86_64|windows-x86_64-exe|x86_64-exe|wasm32-object|x86_64-object|windows-x86_64-object} EXPORT ARITY [--unit KEY=PATH]... [--import-u32 NAME | OPERATION ...] [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|windows-x86_64|windows-x86_64-exe|x86_64-exe} --link-objects NAME[,NAME...] --object ENTRY=PATH [--object KEY=PATH]...\n       sigmalc {ir|wasm32|x86_64|windows-x86_64|windows-x86_64-exe|x86_64-exe|wasm32-object|x86_64-object|windows-x86_64-object|wasm32-ir|x86_64-ir|windows-x86_64-ir} --export NAME=SPEC [OPERATION ...] [--export NAME=SPEC [OPERATION ...]]... [--unit KEY=PATH]... [--object KEY=PATH]...\n       sigmalc {wasm32|x86_64|windows-x86_64}[-ir|-object] EXPORT {bytes[/ARITY]|list[/ARITY]|program} [--unit KEY=PATH]...\nx86_64-exe run 0 --startup linux|qemu-pvh links a static ELF with an optional --call-u32 emitByte/1.\nx86_64-exe run program --startup linux links a checked pure byte-list function with bounded stdin, stdout, and stderr without libc.\nx86_64-exe run session --startup linux links a Result-bearing replay function to a byte-at-a-time request adapter.\nx86_64-exe run 'U64->U64' --startup uefi links an EFI application (requires llvm-uefi) with optional --callback 'outputChar=U32->U64'.\nwindows-x86_64 links a PE32+ DLL without an entry point, SDK or implicit runtime (requires llvm-coff).\nwindows-x86_64-exe links a console PE with explicit sigmal_entry and import objects (requires llvm-coff).\nFor custom ELF startup supply --object KEY=PATH defining _start instead. For Windows supply an object defining sigmal_entry that exits the process explicitly. Custom startup also accepts record exports and byte folds.\nFor a scalar export, ARITY can be a quoted signature such as 'U32,Float64->Float64' or '->U64'. Types are Bool, U8, U16, U32, U64, I8, I16, I32, I64, Float32 and Float64. A Unit result corresponds to C void.\nEach field SPEC is an arity, a scalar signature, bytes[/ARITY], Nat->Nat or Nat,Nat->Nat. Operations apply to the preceding scalar field. Use target-specific IR for byte folds, list producers, and buffered Nat exports.\nThe program object form runs a checked List U8 function returning List U8 or Result (List U8) (List U8) with caller-supplied scratch; the Linux executable form supplies bounded buffers and scratch. The list form exports List U8 or ByteString followed by up to 59 U32 words to a List U8 result in caller-owned output. The words follow the input length and precede the output pointer.\nThe variant/KEY[:TYPE+TYPE][,KEY...] form declares scalar or Self child fields for a checked scalar fold over caller nodes; append ::RESULT for a machine scalar other than Unit (default U32), or ::RESULT/1 for one runtime U32 argument. variant-result/ with the same cases writes a checked same-family result to caller nodes. variant-map/INPUT::OUTPUT uses separate case tables for a result in another family.\nThe bytes form takes a pointer and length, then ARITY words (default 0, maximum 62).\nOPERATION is --call NAME=SIGNATURE, --callback KEY=SIGNATURE, --call-u32 NAME/ARITY, --callback-u32 KEY/ARITY, --load-u8 KEY, --store-u8 KEY, --fold-u8 KEY or --repeat KEY.\nThe repeat field starts another step with all new scalar arguments and the same pointers.\nEach RAM operation adds one base pointer. Pointers precede word arguments in option order. Callers must supply valid RAM and callbacks.\nExcept for eval and session, reads the entry source (binary proof package for replay or proof-reference) from stdin and writes generated output to stdout.\neval reads source from SOURCE.sigmal and at most 65536 input bytes from stdin; the kernel budget may stop sooner. Ok writes raw bytes to stdout and exits 0; Err writes raw bytes to stderr and exits 4.\nsession re-evaluates a checked Result program after each reply byte. Ok [1,request...] writes a request and waits for one byte; Ok [0,final...] finishes. Err writes its payload to stderr and exits 4.\nprove-library exports definition zero. proof-reference checks its library and writes a pinned reference.\n--evidence ID=PATH supplies a proof package for --unit ID=CLAIM on source requests other than eval or session.\n--portable ID=PATH imports a proof package at its checked claim without a source unit.\n--interface ID=PATH checks a saved interface against --unit ID=SOURCE.\n--package SHA256=PATH supplies a pinned import of that package or the proof being replayed.\nReplay checks the type. Pin the bytes to select a particular implementation.\n--link-objects skips stdin. The first object must define all named exports.\nFor linked outputs, --max-link-bytes N limits the final image to N bytes.\nObject and linked output require llvm-wasm (wasm32), llvm-x86 (ELF x86_64), llvm-coff (Windows x86_64 PE) or llvm (Wasm and ELF). Use only trusted relocatable object files.";
 
 // Keep one extra byte so the checker can reject an oversized input
 // without waiting for EOF or accepting a truncated unit.
@@ -104,14 +104,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let command = args.first().ok_or(USAGE)?;
-    let evaluating = command == "eval";
+    let session = command == "session";
+    let evaluating = command == "eval" || session;
     let checking = matches!(
         command.as_str(),
-        "check" | "prove" | "prove-library" | "interface" | "replay" | "proof-reference" | "eval"
+        "check"
+            | "prove"
+            | "prove-library"
+            | "interface"
+            | "replay"
+            | "proof-reference"
+            | "eval"
+            | "session"
     );
     let mut pos = match command.as_str() {
         "check" | "prove" | "prove-library" | "interface" => 1,
-        "replay" | "proof-reference" | "eval" if args.len() >= 2 => 2,
+        "replay" | "proof-reference" | "eval" | "session" if args.len() >= 2 => 2,
         _ if !checking && args.len() >= 3 => 3,
         _ => return Err(USAGE.into()),
     };
@@ -231,6 +239,51 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         (source_path, &source),
         &unit_sources,
     )?;
+    if session {
+        source_result(
+            checked.validate_session_program(),
+            (source_path, &source),
+            &unit_sources,
+        )?;
+        let mut replies = Vec::new();
+        let mut input = io::stdin().lock();
+        // shortcut: replay repeats prior work; use a retained continuation once its ownership contract is checked.
+        loop {
+            match source_result(
+                checked.eval_program(&replies),
+                (source_path, &source),
+                &unit_sources,
+            )? {
+                Ok(bytes) => match bytes.split_first() {
+                    Some((&0, final_bytes)) => {
+                        io::stdout().lock().write_all(final_bytes)?;
+                        return Ok(());
+                    }
+                    Some((&1, request)) => {
+                        if replies.len() == 65_536 {
+                            return Err("session reply limit exceeded".into());
+                        }
+                        let mut output = io::stdout().lock();
+                        output.write_all(request)?;
+                        output.flush()?;
+                        let mut reply = [0];
+                        if let Err(error) = input.read_exact(&mut reply) {
+                            if error.kind() == io::ErrorKind::UnexpectedEof {
+                                return Err("session input ended before a reply".into());
+                            }
+                            return Err(error.into());
+                        }
+                        replies.push(reply[0]);
+                    }
+                    _ => return Err("session program needs a 0 or 1 result tag".into()),
+                },
+                Err(bytes) => {
+                    io::stderr().lock().write_all(&bytes)?;
+                    std::process::exit(4);
+                }
+            }
+        }
+    }
     if evaluating {
         let input = read_input(io::stdin().lock(), 65_536)?;
         if input.len() > 65_536 {

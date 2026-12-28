@@ -19,6 +19,44 @@ printf 'abc' | "$cli" eval "$src/program-free-bind.sigmal" \
     --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
 printf 'aabdc' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
+printf '\007\001\011' | "$cli" session "$src/program-free-external-replay.sigmal" \
+    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
+printf '\012\007\014\011' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+printf '\007\000\001' | "$cli" session "$src/program-free-external-replay.sigmal" \
+    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
+printf '\012\007\013\007' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+status=0
+printf '\007\002' | "$cli" session "$src/program-free-external-replay.sigmal" \
+    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 4
+printf '\012\007' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+status=0
+"$cli" session "$src/program-free-external-replay.sigmal" \
+    --unit "free=$src/free.sigmal" < /dev/null > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 1
+printf '\012' | cmp - "$tmp/out"
+grep -Fq 'session input ended before a reply' "$tmp/err"
+status=0
+"$cli" session "$src/program-result.sigmal" < /dev/null > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 1
+test ! -s "$tmp/out"
+grep -Fq 'session program needs a 0 or 1 result tag' "$tmp/err"
+status=0
+"$cli" session "$src/program-session-error.sigmal" < /dev/null \
+    > "$tmp/out" 2> "$tmp/err" || status=$?
+test "$status" -eq 4
+test ! -s "$tmp/out"
+printf '?!' | cmp - "$tmp/err"
+if "$cli" session "$src/program-copy.sigmal" < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'a session program needs Result (List U8) (List U8) output' "$tmp/err"
+if "$cli" x86_64-ir run session < "$src/program-result.sigmal" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'a session needs x86-64 Linux executable startup' "$tmp/err"
 printf '\\ (n : .std.core.Nat) -> .std.core.Nat = n\n' > "$tmp/not-list"
 if "$cli" eval "$tmp/not-list" < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
