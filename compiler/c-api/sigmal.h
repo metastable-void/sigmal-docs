@@ -48,7 +48,8 @@ enum { SIGMAL_CHECK = 0, SIGMAL_IR = 1, SIGMAL_OBJECT = 2, SIGMAL_LINK = 3 };
 enum { SIGMAL_BYTES_IR = 5, SIGMAL_BYTES_OBJECT = 6, SIGMAL_BYTES_LINK = 7 };
 /* Check the source and return a closed proof. The writer uses version 1
    unless its terms need a later format, up to version 8 for the unit's own
-   local nominal sites. Versions 2 through 8 are experimental.
+   local nominal sites and version 9 for portable producer sites.
+   Versions 2 through 9 are experimental.
    Leave import_u32 and objects empty. No LLVM backend is needed. */
 /* PROVE_LIBRARY also exports the result as transparent definition zero. */
 /* INTERFACE saves a judgment up to renaming of local sites. The original
@@ -117,7 +118,8 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
 /* Checked pure List U8 program export. The result is List U8 or the standard
    Result (List U8) (List U8). Unsupported runtime terms, ownership contracts,
-   and package evidence return REQUEST_FAILED. Use arity zero, WASM32, X86_64
+   and package evidence return REQUEST_FAILED. An emitter limit, including a
+   closed Nat above u128, returns CHECK_INCOMPLETE. Use arity zero, WASM32, X86_64
    or WINDOWS_X86_64, and no bindings, imports or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    The generated entry takes:
@@ -184,8 +186,9 @@ sigmal_status sigmal_compile(sigmal_bytes source, const sigmal_unit *units, size
                        int32_t target, sigmal_receiver receiver, void *ctx);
 
 /* Replay a closed proof (version 1 or experimental versions 2 through 7) against a
-   Sigmal type supplied as source. Version 8 needs a selected owner and is not
-   accepted here. Only that type uses the unit table. Follow the
+   Sigmal type supplied as source. Versions 8 and 9 carry local sites and need
+   a selected owner or portable producer evidence; they are not accepted here.
+   Only that type uses the unit table. Follow the
    borrowing and receiver rules of sigmal_compile. Success has empty output.
    Proof diagnostics name <proof> and span the package. */
 sigmal_status sigmal_replay(sigmal_bytes package, sigmal_bytes expected,
@@ -355,10 +358,11 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
                                 const sigmal_binding *bindings, size_t count,
                                 sigmal_delivery delivery);
 
-/* Evaluate a checked List U8 -> List U8 or List U8 -> Result L L function
-   without LLVM or a target runtime. The function must pass the same supported
-   term check as SIGMAL_PROGRAM_IR, then the kernel reduces it. A term the
-   kernel could reduce may still fail that export check. The source and
+/* Evaluate a checked List U8 -> List U8 or
+   List U8 -> Result (List U8) (List U8) function
+   without LLVM or a target runtime. The kernel reduces the checked function
+   without running SIGMAL_PROGRAM_IR's target-lowering check. Units carrying
+   ownership contracts or package evidence are unsupported. The source and
    input are borrowed through return. A non-null resolver supplies imports;
    with a null resolver the source must be self-contained. Follow the resolver
    and delivery rules of sigmal_build_into. Select exactly one of delivery.out

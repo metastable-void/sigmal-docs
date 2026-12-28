@@ -84,6 +84,37 @@ cmp "$work/reference" "$work/program-out"
 awk 'BEGIN { printf "a"; for (i = 0; i < 65535; i++) printf "b" }' > "$work/program-reverse-limit"
 timeout 20 "$work/reverse-process" < "$work/program-reverse-limit" > "$work/program-out"
 awk 'BEGIN { for (i = 0; i < 65535; i++) printf "b"; printf "a" }' | cmp - "$work/program-out"
+
+# Compare lowering paths that select, defer, share or rebuild checked values.
+for name in program-share-branch program-share-scalar-branch \
+    program-stop-nested program-record-grouped-children \
+    program-record-grouped-function program-word-nat-lookalike \
+    program-nat-length program-vec-roundtrip program-free-bind \
+    program-result list-byte-state-fold; do
+    program_source=$examples/$name.sigmal
+    PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
+        --unit "free=$examples/free.sigmal" < "$program_source" > "$work/diff-process"
+    chmod +x "$work/diff-process"
+    for bytes in '' '\000' '\001' '\0377' '\001\002\000\011' '\0377\0200\000\001'; do
+        expected=0
+        actual=0
+        printf '%b' "$bytes" | "$cli" eval "$program_source" --unit "free=$examples/free.sigmal" \
+            > "$work/reference" 2> "$work/reference-err" || expected=$?
+        printf '%b' "$bytes" | timeout 10 "$work/diff-process" \
+            > "$work/program-out" 2> "$work/program-err" || actual=$?
+        case $expected in
+            0|4) ;;
+            *) cat "$work/reference-err" >&2; exit 1 ;;
+        esac
+        if ! test "$expected" -eq "$actual" ||
+            ! cmp "$work/reference" "$work/program-out" ||
+            ! cmp "$work/reference-err" "$work/program-err"; then
+            printf 'pure program differs: %s, input %s\n' "$name" "$bytes" >&2
+            exit 1
+        fi
+    done
+done
+echo 'Eleven native pure programs matched the checked evaluator on six inputs each.'
 PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
     --unit "free=$examples/free.sigmal" \
     < "$examples/program-free-reverse.sigmal" > "$work/free-reverse-process"

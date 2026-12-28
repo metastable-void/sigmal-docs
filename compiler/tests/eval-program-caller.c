@@ -6,6 +6,11 @@
 #define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
 #define COPY "&{ List; } = .std.core; &{ U8; } = .machine; \\ (xs : List U8) -> List U8 = xs"
 #define RESULT "&{ List; Result; } = .std.core; &{ U8; } = .machine; L = List U8; \\ (xs : L) -> Result L L = ^ xs { Nil => Result.Ok L L xs; Cons _ tail => Result.Err L L tail; }"
+static const char wide[] =
+    "&{ Nat; List; } = .std.core; &{ U8; } = .machine; "
+    "\\ (xs : List U8) -> List U8 = { "
+    "n = ^ xs { Nil => 340282366920938463463374607431768211456; Cons _ _ => 0; }; "
+    "^ n { Zero => List.Nil U8; S earlier => List.Cons U8 7 (List.Nil U8); } }";
 
 struct seen { int diagnostics, status, accepts, decline; uint8_t bytes[8]; size_t length; };
 
@@ -58,6 +63,18 @@ int main(void) {
     view = sigmal_artifact_view(artifact, &length);
     assert(view == NULL && length == 0);
     sigmal_artifact_release(artifact);
+
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_eval_program_into(B(wide), NULL, B(""), &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 0 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 1 && view[0] == 7);
+    sigmal_artifact_release(artifact);
+    seen = (struct seen){0};
+    assert(sigmal_compile(B(wide), NULL, 0, SIGMAL_PROGRAM_IR, B("wide"), 0,
+                          SIGMAL_X86_64, diagnostic, &seen) == SIGMAL_CHECK_INCOMPLETE);
+    assert(seen.diagnostics == 1 && seen.status == SIGMAL_CHECK_INCOMPLETE);
 
     is_err = -7;
     seen = (struct seen){0};
