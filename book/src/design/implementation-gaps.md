@@ -4,17 +4,19 @@ This chapter tracks where two implementations could still disagree about a token
 
 See [Running the compiler](running-compiler.md) for the subset the Rust implementation can already compile. The examples below also include independent proofs and tests of rules the compiler still needs to implement.
 
-## What to settle first
+## Implementation priorities
 
-| To implement | First dependency | A result we could check |
+The Rust prototype already checks source and proofs, emits native and Wasm code, and can link in a freestanding host. The remaining work concerns the full contracts, not the existence of those entry points.
+
+| Area | Working reference case | Remaining gate |
 | --- | --- | --- |
-| An independent core checker | [Core judgments, primitives, and universes](#k1-a-checkable-core) | [Replay the closed identity proof](core/kernel.md#replaying-a-closed-identity-proof). Accept the witness when both endpoints reduce to zero. Reject it when the last endpoint is the successor of zero. |
-| Source elaboration | [Source grammar and elaboration](#source-text-and-elaboration), then [resolution](#u1-resolver-contract) | Two frontends produce equivalent checkable terms for the same source, including across compile units. |
-| The unsafe execution layer | [Target primitives and memory](#m1-machine-primitives-and-authority), plus [execution](#e1-running-a-description) | A model and a target handler agree on the result of a read through an overlapping view and the trace of two consuming reads. |
-| The safe libraries | [Ownership contracts](#o1-enforcing-safe-authority) and the lifetime of pending requests | A separately checked client cannot duplicate an exclusive action or free bytes while a device can still use them. |
-| A distributable compiler | [Foreign bindings, lowering, and build inputs](#foreign-interfaces-lowering-and-artifacts) | A Rust or C kernel host obtains linked bytes in memory. A target caller invokes the checksum export. |
+| [Core checking](#k1-a-checkable-core) | The checker replays [closed proof evidence](running-compiler.md#checking-a-proof-across-boots) without LLVM. | Complete the independent checker and its coverage of the specified core judgments. |
+| [Source elaboration](#source-text-and-elaboration) and [resolution](#u1-resolver-contract) | The compiler checks imported source through an abstract resolver. | Make separately produced checked terms and interfaces agree across the full source profile. |
+| [Unsafe execution](#m1-machine-primitives-and-authority) | Native and Wasm callers exercise overlapping memory views and consuming callbacks. | Specify and check each target handler's memory and effect contract. |
+| [Safe libraries](#o1-enforcing-safe-authority) | The ownership checker rejects duplicate exclusive uses and tracks local loans. | Publish complete usage evidence and retain grants through pending work and cleanup. |
+| [Compiler delivery](#foreign-interfaces-lowering-and-artifacts) | Rust and C kernel hosts obtain linked bytes in memory and run the checksum export. | Finish the outstanding backend, recovery, and cross-target cases before a complete release. |
 
-The pure checker can be specified independently of LLVM. The raw target can be exercised before the safe libraries exist. Optional features and later targets are listed at the end.
+The pure checker has no LLVM dependency. The raw target can be exercised before the safe libraries exist. Optional features and later targets are listed at the end.
 
 ## Source text and elaboration
 
