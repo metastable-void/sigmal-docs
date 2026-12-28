@@ -839,7 +839,8 @@ impl<'a> Export<'a> {
         emit::list_ir(unit, self.name, self.arity, target)
     }
 
-    /// A checked List U8 function returns a list, Nat, or a standard Result of two lists.
+    /// A checked List U8 function returns a list, Nat, Result of two lists,
+    /// or Result of Nat and a list error.
     pub fn program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_program()?;
         emit::program_ir(unit, self.name, self.arity, target)
@@ -1781,7 +1782,7 @@ impl Checked {
         Export::new(export, 0).list_ir(self, target)
     }
 
-    /// Lower a checked List U8 function returning List U8, Nat, or Result of lists.
+    /// Lower a checked List U8 function returning a list, Nat, or a supported Result.
     pub fn program_ir(&self, export: &str, target: Target) -> Result<String> {
         Export::new(export, 0).program_ir(self, target)
     }

@@ -1,0 +1,16 @@
+&{ List; Nat; Result; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+L = List U8;
+count = \ (xs : L) -> Result Nat L = ^ xs {
+    Nil => Result.Ok Nat L 0;
+    Cons byte tail => ^ eqWord (widen byte) 0 {
+        True => Result.Err Nat L (List.Cons U8 63 (List.Nil U8));
+        False => ^ count tail {
+            Ok n => Result.Ok Nat L (Nat.S n);
+            Err reason => Result.Err Nat L reason;
+        };
+    };
+};
+
+count

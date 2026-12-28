@@ -180,9 +180,16 @@ decode_done:
     emit_resume(&mut ir, &program);
     emit_cases(&mut ir, &program);
     match program.output {
-        Output::Nat => emit_nat_output(&mut ir, size),
-        Output::List => emit_output(&mut ir, size, None),
-        Output::Result(ok, err) => emit_output(&mut ir, size, Some((ok, err))),
+        Output::Nat => emit_nat_output(&mut ir, size, "output_count_start"),
+        Output::List => emit_output(&mut ir, size, None, "output_count_start", "0"),
+        Output::Result(ok, err) => {
+            emit_output(&mut ir, size, Some((ok, err)), "output_count_start", "0")
+        }
+        Output::ResultNatList(ok, err) => {
+            emit_mixed_result_dispatch(&mut ir, ok, err);
+            emit_nat_output(&mut ir, size, "nat_output_start");
+            emit_output(&mut ir, size, None, "list_output_start", "4");
+        }
     }
     if nat_input {
         ir.push_str("noncanonical:\n  ret i32 1\n");
@@ -190,7 +197,7 @@ decode_done:
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     emit_helpers(&mut ir, &program.memo);
     if nat_input
-        || matches!(program.output, Output::Nat)
+        || matches!(program.output, Output::Nat | Output::ResultNatList(_, _))
         || program.terms.values().any(|expr| {
             matches!(
                 expr,
@@ -853,10 +860,15 @@ fn emit_case_arm(
     writeln!(ir, "  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch", arm.body).unwrap();
 }
 
-fn emit_nat_output(ir: &mut String, size: &str) {
+fn emit_mixed_result_dispatch(ir: &mut String, ok: usize, err: usize) {
+    ir.push_str("output_count_start:\n  %result_ref = load i64, ptr %value_slot, align 1\n  %result_cell = icmp sgt i64 %result_ref, 0\n  br i1 %result_cell, label %result_read, label %invalid\nresult_read:\n  %result_base = sub i64 %result_ref, 1\n  %result_tag_ptr = getelementptr i64, ptr %scratch, i64 %result_base\n  %result_tag = load i64, ptr %result_tag_ptr, align 1\n  %result_payload_index = add i64 %result_base, 1\n  %result_payload_ptr = getelementptr i64, ptr %scratch, i64 %result_payload_index\n  %result_payload = load i64, ptr %result_payload_ptr, align 1\n  store i64 %result_payload, ptr %value_slot, align 1\n");
+    writeln!(ir, "  switch i64 %result_tag, label %invalid [\n    i64 {ok}, label %nat_output_start\n    i64 {err}, label %list_output_start\n  ]").unwrap();
+}
+
+fn emit_nat_output(ir: &mut String, size: &str, start: &str) {
+    writeln!(ir, "{start}:").unwrap();
     ir.push_str(
-        r"output_count_start:
-  %nat_result = load i64, ptr %value_slot, align 1
+        r"  %nat_result = load i64, ptr %value_slot, align 1
   %nat_base = sub i64 %nat_result, 1
   %nat_zero = icmp eq i64 %nat_result, 0
   br i1 %nat_zero, label %nat_empty, label %nat_positive
@@ -929,18 +941,27 @@ nat_output_success:
     ir.push_str("  ret i32 0\n");
 }
 
-fn emit_output(ir: &mut String, size: &str, result_tags: Option<(usize, usize)>) {
+fn emit_output(
+    ir: &mut String,
+    size: &str,
+    result_tags: Option<(usize, usize)>,
+    start: &str,
+    plain_status: &str,
+) {
+    writeln!(ir, "{start}:").unwrap();
     if let Some((ok, err)) = result_tags {
-        ir.push_str("output_count_start:\n  %result_ref = load i64, ptr %value_slot, align 1\n  %result_cell = icmp sgt i64 %result_ref, 0\n  br i1 %result_cell, label %result_read, label %invalid\nresult_read:\n  %result_base = sub i64 %result_ref, 1\n  %result_tag_ptr = getelementptr i64, ptr %scratch, i64 %result_base\n  %result_tag = load i64, ptr %result_tag_ptr, align 1\n");
+        ir.push_str("  %result_ref = load i64, ptr %value_slot, align 1\n  %result_cell = icmp sgt i64 %result_ref, 0\n  br i1 %result_cell, label %result_read, label %invalid\nresult_read:\n  %result_base = sub i64 %result_ref, 1\n  %result_tag_ptr = getelementptr i64, ptr %scratch, i64 %result_base\n  %result_tag = load i64, ptr %result_tag_ptr, align 1\n");
         writeln!(ir, "  %result_ok = icmp eq i64 %result_tag, {ok}\n  %result_err = icmp eq i64 %result_tag, {err}").unwrap();
         ir.push_str("  %result_valid = or i1 %result_ok, %result_err\n  br i1 %result_valid, label %result_ready, label %invalid\nresult_ready:\n  %output_status = select i1 %result_err, i32 4, i32 0\n  %result_payload_index = add i64 %result_base, 1\n  %result_payload_ptr = getelementptr i64, ptr %scratch, i64 %result_payload_index\n  %output_result = load i64, ptr %result_payload_ptr, align 1\n  br label %output_count\n");
     } else {
-        ir.push_str("output_count_start:\n  %output_result = load i64, ptr %value_slot, align 1\n  br label %output_count\n");
+        ir.push_str(
+            "  %output_result = load i64, ptr %value_slot, align 1\n  br label %output_count\n",
+        );
     }
     let predecessor = if result_tags.is_some() {
         "result_ready"
     } else {
-        "output_count_start"
+        start
     };
     writeln!(ir, "output_count:\n  %count_ref = phi i64 [ %output_result, %{predecessor} ], [ %count_tail, %output_count_more ]\n  %count_i = phi i64 [ 0, %{predecessor} ], [ %count_next, %output_count_more ]").unwrap();
     ir.push_str(
@@ -989,7 +1010,7 @@ output_write_more:
     let status = if result_tags.is_some() {
         "%output_status"
     } else {
-        "0"
+        plain_status
     };
     if size == "i32" {
         writeln!(ir, "output_success:\n  %written_len = trunc i64 %count_i to i32\n  store i32 %written_len, ptr %output_len, align 1\n  ret i32 {status}").unwrap();

@@ -47,7 +47,7 @@ pub(crate) fn eval_program_with_words(
     }
     result = k.replace(result, program.input, list, 0)?;
     let mut error = false;
-    if let Output::Result(ok, err) = program.output {
+    if let Output::Result(ok, err) | Output::ResultNatList(ok, err) = program.output {
         let (head, args) = k.spine(result)?;
         let Node::Constructor(_, tag) = *k.get(head) else {
             return Err(Diagnostic::unsupported(
@@ -64,7 +64,7 @@ pub(crate) fn eval_program_with_words(
             .last()
             .ok_or_else(|| Diagnostic::unsupported("missing Result payload"))?;
     }
-    if matches!(program.output, Output::Nat) {
+    if matches!(program.output, Output::Nat | Output::ResultNatList(_, _)) && !error {
         let Node::Natural(n) = k.get(result) else {
             return Err(Diagnostic::unsupported(
                 "a pure program did not produce a natural",
@@ -233,6 +233,7 @@ impl Expr {
 enum Output {
     List,
     Result(usize, usize),
+    ResultNatList(usize, usize),
     Nat,
 }
 
@@ -321,14 +322,19 @@ impl Program {
                 .result
                 .value;
             let result_list = k.specialize(result, &[list_u8, list_u8], 0)?;
-            if !k.equal(output, result_list, 0)? {
-                return Err(Diagnostic::unsupported(
-                    "a pure byte-list program needs List U8, Nat, or Result (List U8) (List U8) output",
-                ));
-            }
+            let result_nat_list = k.specialize(result, &[NAT, list_u8], 0)?;
             let (head, _) = k.spine(result_list)?;
             let family = k.family(head)?;
-            Output::Result(family.index(&"Ok".into())?, family.index(&"Err".into())?)
+            let tags = (family.index(&"Ok".into())?, family.index(&"Err".into())?);
+            if k.equal(output, result_list, 0)? {
+                Output::Result(tags.0, tags.1)
+            } else if k.equal(output, result_nat_list, 0)? {
+                Output::ResultNatList(tags.0, tags.1)
+            } else {
+                return Err(Diagnostic::unsupported(
+                    "a pure byte-list program needs List U8, Nat, Result (List U8) (List U8), or Result Nat (List U8) output",
+                ));
+            }
         };
         Ok(Self {
             terms: BTreeMap::new(),

@@ -966,6 +966,34 @@ fn a_byte_list_can_return_a_wide_natural() {
 }
 
 #[test]
+fn a_fallible_count_returns_naturals_or_list_errors() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-fallible-count.sigmal"
+        ))
+        .unwrap();
+    for (input, expected) in [
+        (&[][..], &[][..]),
+        (&b"ab"[..], &[2][..]),
+        (&vec![b'a'; 255], &[255][..]),
+        (&vec![b'a'; 256], &[0, 1][..]),
+    ] {
+        assert_eq!(unit.eval_program(input).unwrap(), Ok(expected.to_vec()));
+    }
+    assert_eq!(unit.eval_program(b"a\0b").unwrap(), Err(b"?".to_vec()));
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = unit.program_ir("countOrError", target).unwrap();
+        assert!(ir.contains("label %nat_output_start"));
+        assert!(ir.contains("label %list_output_start"));
+        assert!(ir.contains("ret i32 4"));
+    }
+    assert_eq!(
+        unit.validate_session_program().unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
 fn several_closed_naturals_share_one_packed_runtime_helper() {
     let unit = Compiler::new()
         .check(include_bytes!(

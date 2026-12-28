@@ -116,9 +116,9 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    A source whose body neither reduces to its checked input view nor matches
    the checked forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
-/* Checked pure List U8 program export. The result is List U8, Nat, or the
-   standard Result (List U8) (List U8). A Nat result uses shortest unsigned
-   little-endian bytes, with zero encoded as an empty output. Unsupported
+/* Checked pure List U8 program export. The result is List U8, Nat,
+   Result (List U8) (List U8), or Result Nat (List U8). A Nat payload uses
+   shortest unsigned little-endian bytes, with zero encoded as empty. Unsupported
    runtime terms return REQUEST_FAILED.
    An emitter resource limit returns CHECK_INCOMPLETE. Use arity 0 through 57,
    WASM32, X86_64 or WINDOWS_X86_64, and no bindings, imports or objects.
@@ -132,10 +132,10 @@ enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
    All nonempty ranges must be valid. Scratch is writable and disjoint from
    input, output, and output_len. Input and output may overlap. output_len is
    writable and disjoint from input and output. The entry retains no pointers.
-   Status 0 writes a List, Nat, or Ok payload and its length. Status 4 writes an Err
-   payload and its length. Status 2 means scratch exhausted or out-of-range
-   wasm32 scratch; an entry with literal data also reports overlapping writable
-   ranges. Output and *output_len stay unchanged.
+   Status 0 writes a List, Nat, or Ok payload and its length. Status 4 writes
+   a List U8 Err payload and its length. Status 2 means scratch exhausted or
+   out-of-range wasm32 scratch; an entry with literal data also reports
+   overlapping writable ranges. Output and *output_len stay unchanged.
    Status 3 writes only the required length to *output_len, for either payload.
    Grow a short buffer or move an overlapping one before retrying. In linked
    Wasm, writable ranges must avoid linked data and the stack. */
@@ -381,10 +381,11 @@ sigmal_status sigmal_build_into(const sigmal_request *request,
                                 const sigmal_binding *bindings, size_t count,
                                 sigmal_delivery delivery);
 
-/* Evaluate a checked List U8 function returning List U8, Nat, or
-   Result (List U8) (List U8), without LLVM or a target runtime. Nat uses
-   shortest unsigned little-endian bytes; zero yields an empty artifact with
-   is_err set to zero. The kernel reduces the checked function
+/* Evaluate a checked List U8 function returning List U8, Nat,
+   Result (List U8) (List U8), or Result Nat (List U8), without LLVM or a
+   target runtime. A Nat payload uses shortest unsigned little-endian bytes;
+   zero yields an empty artifact with is_err set to zero. The kernel reduces
+   the checked function
    without running SIGMAL_PROGRAM_IR's target-lowering check. Checked ownership
    contracts may accompany pure evaluation. This entry takes no proof packages.
    The source and input are borrowed through return. A non-null resolver

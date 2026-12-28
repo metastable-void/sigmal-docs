@@ -18,6 +18,10 @@
 #define LIST_LENGTH "&{ Nat; List; } = .std.core; &{ U8; } = .machine; " \
     "length = \\ (xs : List U8) -> Nat = ^ xs { Nil => 0; " \
     "Cons byte tail => Nat.S (length tail); }; length"
+#define FALLIBLE_COUNT "&{ Nat; List; Result; } = .std.core; &{ U8; } = .machine; " \
+    "L = List U8; \\ (xs : L) -> Result Nat L = ^ xs { " \
+    "Nil => Result.Ok Nat L 0; " \
+    "Cons _ _ => Result.Err Nat L (List.Cons U8 63 (List.Nil U8)); }"
 static const char wide[] =
     "&{ Nat; List; } = .std.core; &{ U8; } = .machine; "
     "\\ (xs : List U8) -> List U8 = { "
@@ -78,6 +82,21 @@ int main(void) {
     sigmal_artifact_release(artifact);
     artifact = NULL;
     is_err = -7;
+
+    assert(sigmal_eval_program_into(B(FALLIBLE_COUNT), NULL, B(""), &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 0 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(view == NULL && length == 0);
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_eval_program_into(B(FALLIBLE_COUNT), NULL, B("a"), &is_err, owned) == SIGMAL_OK);
+    assert(is_err == 1 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 1 && view[0] == '?');
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    is_err = -7;
     assert(sigmal_eval_program_into(B(LIST_LENGTH), NULL, B("\0\0"), &is_err, owned) == SIGMAL_OK);
     assert(is_err == 0 && artifact);
     view = sigmal_artifact_view(artifact, &length);
@@ -114,6 +133,10 @@ int main(void) {
     seen = (struct seen){0};
     assert(sigmal_compile(B(LIST_LENGTH), NULL, 0, SIGMAL_PROGRAM_IR,
                           B("lengthBytes"), 0, SIGMAL_X86_64, compiled, &seen) == SIGMAL_OK);
+    assert(seen.accepts == 1 && !seen.diagnostics);
+    seen = (struct seen){0};
+    assert(sigmal_compile(B(FALLIBLE_COUNT), NULL, 0, SIGMAL_PROGRAM_IR,
+                          B("countOrError"), 0, SIGMAL_X86_64, compiled, &seen) == SIGMAL_OK);
     assert(seen.accepts == 1 && !seen.diagnostics);
     seen = (struct seen){0};
     assert(sigmal_compile(B(NAT_NEXT), NULL, 0, SIGMAL_NAT_PROGRAM_IR,

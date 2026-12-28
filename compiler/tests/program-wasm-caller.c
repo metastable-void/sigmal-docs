@@ -21,6 +21,9 @@ extern int wordNat(const uint8_t *input, size_t input_len, uint32_t word,
 extern int listWideNat(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int countOrError(const uint8_t *input, size_t input_len, uint8_t *output,
+                        size_t output_cap, size_t *output_len, uint64_t *scratch,
+                        size_t scratch_words);
 extern int chooseOperand(const uint8_t *input, size_t input_len, uint8_t *output,
                          size_t output_cap, size_t *output_len, uint64_t *scratch,
                          size_t scratch_words);
@@ -183,6 +186,54 @@ int check_programs(void) {
     for (size_t i = 0; i < 16; ++i)
         if (wide_output[i] != 0)
             return 248;
+    uint8_t letters[256];
+    for (size_t i = 0; i < sizeof letters; ++i)
+        letters[i] = 'a';
+    output[0] = 0xa5;
+    if (countOrError(letters, 0, output, sizeof output, &length,
+                     large_scratch, 16384) != 0 || length != 0 || output[0] != 0xa5)
+        return 249;
+    if (countOrError(letters, 2, output, sizeof output, &length,
+                     large_scratch, 16384) != 0 || length != 1 || output[0] != 2)
+        return 250;
+    if (countOrError(letters, 256, output, sizeof output, &length,
+                     large_scratch, 16384) != 0 || length != 2 ||
+        output[0] != 0 || output[1] != 1)
+        return 251;
+    if (countOrError(letters, 255, output, sizeof output, &length,
+                     large_scratch, 16384) != 0 || length != 1 || output[0] != 0xff)
+        return 254;
+    const uint8_t invalid[] = {'a', 0, 'b'};
+    if (countOrError(invalid, sizeof invalid, output, sizeof output, &length,
+                     large_scratch, 16384) != 4 || length != 1 || output[0] != '?')
+        return 252;
+    output[0] = 0xa5;
+    if (countOrError(letters, 256, output, 1, &length,
+                     large_scratch, 16384) != 3 || length != 2 || output[0] != 0xa5)
+        return 253;
+    length = 99;
+    if (countOrError(invalid, sizeof invalid, output, 0, &length,
+                     large_scratch, 16384) != 3 || length != 1 || output[0] != 0xa5)
+        return 255;
+    int count_succeeded = 0;
+    for (size_t words = 5; words < 512; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xa5;
+        length = 99;
+        int status = countOrError(letters, 2, output, sizeof output, &length,
+                                  scratch, words);
+        if (status == 0) {
+            count_succeeded = 1;
+            if (length != 1 || output[0] != 2)
+                return 254;
+        } else if (status != 2 || length != 99 || output[0] != 0xa5) {
+            return 254;
+        }
+        if (scratch[words] != UINT64_C(0x71a6d839e4c20b5f))
+            return 254;
+    }
+    if (!count_succeeded)
+        return 254;
     static const uint8_t keyed_input[] = {1, 2, 255};
     if (addKey(keyed_input, 3, 1, output, sizeof output, &length,
                scratch, 1024) != 0 || length != 3 || output[0] != 2 ||

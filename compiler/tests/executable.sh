@@ -173,7 +173,8 @@ awk 'BEGIN { for (i = 0; i < 65535; i++) printf "b"; printf "a" }' | cmp - "$wor
 for name in program-share-branch program-share-scalar-branch \
     program-stop-nested program-record-grouped-children \
     program-record-grouped-function program-word-nat-lookalike \
-    program-nat-length program-list-length program-vec-roundtrip program-free-bind \
+    program-nat-length program-list-length program-fallible-count \
+    program-vec-roundtrip program-free-bind \
     program-result list-byte-state-fold program-byte-string-choice \
     program-byte-string-match program-byte-string-enum \
     program-byte-string-nested-match \
@@ -202,7 +203,7 @@ for name in program-share-branch program-share-scalar-branch \
         fi
     done
 done
-echo 'Nineteen native pure programs matched the checked evaluator on seven inputs each.'
+echo 'Twenty native pure programs matched the checked evaluator on seven inputs each.'
 PATH=/nonexistent "$cli" x86_64-exe run program --startup linux \
     --unit "free=$examples/free.sigmal" \
     < "$examples/program-free-reverse.sigmal" > "$work/free-reverse-process"
