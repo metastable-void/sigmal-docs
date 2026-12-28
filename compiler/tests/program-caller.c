@@ -19,6 +19,9 @@ extern int lengthBytes(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int wordNat(const uint8_t *input, size_t input_len, uint32_t word,
                    uint8_t *output, size_t output_cap, size_t *output_len,
                    uint64_t *scratch, size_t scratch_words);
+extern int listWideNat(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 extern int firstByte(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len, uint64_t *scratch,
                      size_t scratch_words);
@@ -191,6 +194,13 @@ int main(void) {
         output[0] != 0xff || output[1] != 0xff ||
         output[2] != 0xff || output[3] != 0xff)
         return 246;
+    uint8_t wide_output[17] = {0};
+    if (listWideNat(zeros, 1, wide_output, sizeof wide_output, &length,
+                scratch, 1024) != 0 || length != 17 || wide_output[16] != 1)
+        return 247;
+    for (size_t i = 0; i < 16; ++i)
+        if (wide_output[i] != 0)
+            return 248;
     const uint8_t keyed[] = {2, 3, 4, 5};
     if (addKey(input, 4, 1, output, 8, &length, scratch, 1024) != 0 ||
         length != 4 || memcmp(output, keyed, 4) != 0)

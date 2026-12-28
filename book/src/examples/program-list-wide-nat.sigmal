@@ -1,0 +1,7 @@
+&{ Nat; List; } = .std.core;
+&{ U8; } = .machine;
+
+\ (xs : List U8) -> Nat = ^ xs {
+    Nil => 0;
+    Cons _ _ => 0x1_00000000_00000000_00000000_00000000;
+}

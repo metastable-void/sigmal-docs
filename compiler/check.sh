@@ -501,6 +501,8 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-list-length.sigmal > "$work/list-length-program-wasm.o"
 "$cli" wasm32-object wordNat program/1 \
     < book/src/examples/program-word-nat-result.sigmal > "$work/word-nat-result-wasm.o"
+"$cli" wasm32-object listWideNat program \
+    < book/src/examples/program-list-wide-nat.sigmal > "$work/list-wide-nat-wasm.o"
 "$cli" wasm32-object addKey program/1 \
     < book/src/examples/program-word-argument.sigmal > "$work/word-program-wasm.o"
 "$cli" wasm32-object order program/2 \
@@ -658,6 +660,7 @@ test "$(wasm-interp "$work/nat-program-caller.wasm" -r check_nat_program)" = \
     --object "caller=$work/program-wasm-caller.o" \
     --object "lengthBytes=$work/list-length-program-wasm.o" \
     --object "wordNat=$work/word-nat-result-wasm.o" \
+    --object "listWideNat=$work/list-wide-nat-wasm.o" \
     --object "addKey=$work/word-program-wasm.o" \
     --object "order=$work/two-word-program-wasm.o" \
     --object "tidyProgram=$work/tidy-program-wasm.o" \
@@ -731,6 +734,8 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-list-length.sigmal > "$work/list-length-program.o"
         "$cli" x86_64-object wordNat program/1 \
             < book/src/examples/program-word-nat-result.sigmal > "$work/word-nat-result.o"
+        "$cli" x86_64-object listWideNat program \
+            < book/src/examples/program-list-wide-nat.sigmal > "$work/list-wide-nat.o"
         "$cli" x86_64-object addKey program/1 \
             < book/src/examples/program-word-argument.sigmal > "$work/word-program.o"
         "$cli" x86_64-object order program/2 \
@@ -869,7 +874,7 @@ case $(uname -s):$(uname -m) in
         "$work/nat-program-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
             "$work/reverse-program.o" "$work/list-length-program.o" \
-            "$work/word-nat-result.o" "$work/word-program.o" \
+            "$work/word-nat-result.o" "$work/list-wide-nat.o" "$work/word-program.o" \
             "$work/two-word-program.o" \
             "$work/first-byte-program.o" \
             "$work/copy-program.o" "$work/escape-program.o" \

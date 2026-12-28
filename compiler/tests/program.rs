@@ -950,6 +950,22 @@ fn a_trailing_word_can_become_the_natural_result() {
 }
 
 #[test]
+fn a_byte_list_can_return_a_wide_natural() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-list-wide-nat.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(unit.eval_program(&[]).unwrap().unwrap(), []);
+    let mut wide = vec![0; 17];
+    wide[16] = 1;
+    assert_eq!(unit.eval_program(&[0]).unwrap().unwrap(), wide);
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        assert!(unit.program_ir("listWideNat", target).is_ok());
+    }
+}
+
+#[test]
 fn several_closed_naturals_share_one_packed_runtime_helper() {
     let unit = Compiler::new()
         .check(include_bytes!(
