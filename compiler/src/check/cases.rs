@@ -649,6 +649,10 @@ impl Checker<'_> {
         let names = self.pattern_names(&arm.binders, &mut scope, plan.depth)?;
         scope.binders.truncate(scope.binders.len() - trailing);
         if let Some(f) = plan.definition {
+            // DECISION(2026-12-28): Forget the outer holder under a recursive name. Why: the recursive answer cannot inherit an outer ownership contract.
+            if let Some(trace) = &mut scope.usage {
+                trace.shadow(&f.name);
+            }
             scope.names.insert(f.name.clone(), f.marker);
         }
         let mut defined = BTreeSet::new();

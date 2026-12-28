@@ -42,6 +42,24 @@ fn child_answers_use_current_input_and_fixed_arguments() {
 }
 
 #[test]
+fn nested_lambda_spelling_keeps_the_defining_recursive_name() {
+    let curried = r"Nat = .std.core.Nat;
+        count = \ (k : Nat) -> (Nat -> Nat) =
+            \ (n : Nat) -> Nat = ^ n {
+                Zero => k;
+                S i => count k i;
+            };";
+    assert_eq!(nat(&format!("{curried} count 5 2")), 5);
+    let shadowed = format!(
+        "Nat = .std.core.Nat; count = \\ (_ : Nat) (_ : Nat) -> Nat = 99; {{ {} count 5 2 }}",
+        curried.strip_prefix("Nat = .std.core.Nat;").unwrap()
+    );
+    assert_eq!(nat(&shadowed), 5);
+    reject(&curried.replace("count k i", "count k n"));
+    reject(&curried.replace("(Nat -> Nat)", "(Nat -> $ { 0 })"));
+}
+
+#[test]
 fn no_self_value_or_nonchild_even_in_discarded_source() {
     for bad in [
         "count k a",

@@ -228,6 +228,10 @@ impl Trace {
             .insert(symbol.clone(), Slot::Local(key.span.start));
     }
 
+    pub(super) fn shadow(&mut self, symbol: &Symbol) {
+        self.holders.remove(symbol);
+    }
+
     pub(super) fn initializer(&mut self, name: &Symbol, expr: &Expr) {
         self.holders
             .insert(name.clone(), Slot::Local(expr.span.start));
@@ -253,6 +257,10 @@ impl Trace {
 
     pub(super) fn definition(&self, body: &Expr, marker: Id) {
         self.note(body.span.start, Fact::Definition(marker));
+    }
+
+    pub(super) fn lambda(&self, expr: &Expr, ty: Id) {
+        self.note(expr.span.start, Fact::Lambda(ty));
     }
 
     pub(super) fn selected(&self, hole: &Range<usize>, registration: &Range<usize>) {

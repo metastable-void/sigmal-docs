@@ -154,30 +154,69 @@ impl Checker<'_> {
         env: &Env,
         depth: usize,
     ) -> Result<Item> {
-        let Form::Lambda(parameters, annotation, body) = &expr.kind else {
+        let Form::Lambda(..) = &expr.kind else {
             unreachable!()
         };
-        let mut scope = env.clone();
-        let mut binders = Vec::with_capacity(parameters.len());
-        let mut levels = Vec::new();
-        for (param, domain) in parameters {
-            let (ty, level) = self.type_of(domain, &mut scope, depth)?;
-            if name.is_some() && matches!(body.kind, Form::Match(..)) {
-                levels.push(level);
-            }
-            let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
-            if let Some(key) = self.binder(param, &mut scope, depth)? {
-                if name == Some(&key) {
-                    name = None;
-                }
-                if let (Some(trace), Some(param)) = (&mut scope.usage, param) {
-                    trace.bind(&key, param);
-                }
-                scope.names.insert(key, Item { value: var, ty });
-            }
-            binders.push((var, ty));
+        let mut last = expr;
+        while let Form::Lambda(_, _, body) = &last.kind {
+            last = body;
         }
-        let (result, level) = self.type_of(annotation, &mut scope, depth)?;
+        // DECISION(2026-12-28): Flatten a named lambda chain ending in a match. Why: direct-child calls need one parameter header across both spellings.
+        let flatten = name.is_some() && matches!(last.kind, Form::Match(..));
+        let mut scope = env.clone();
+        let mut binders = Vec::new();
+        let mut levels = Vec::new();
+        let mut annotations = Vec::new();
+        let mut source = expr;
+        let mut current_depth = depth;
+        let (body, result, level) = loop {
+            let Form::Lambda(parameters, annotation, body) = &source.kind else {
+                unreachable!()
+            };
+            for (param, domain) in parameters {
+                let (ty, level) = self.type_of(domain, &mut scope, current_depth)?;
+                if name.is_some() && (flatten || matches!(body.kind, Form::Match(..))) {
+                    levels.push(level);
+                }
+                let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
+                if let Some(key) = self.binder(param, &mut scope, current_depth)? {
+                    if name == Some(&key) {
+                        name = None;
+                    }
+                    if let (Some(trace), Some(param)) = (&mut scope.usage, param) {
+                        trace.bind(&key, param);
+                    }
+                    scope.names.insert(key, Item { value: var, ty });
+                }
+                binders.push((var, ty));
+            }
+            let (result, level) = self.type_of(annotation, &mut scope, current_depth)?;
+            if flatten && matches!(body.kind, Form::Lambda(..)) {
+                annotations.push((
+                    result,
+                    binders.len(),
+                    annotation.span.clone(),
+                    body.as_ref(),
+                ));
+                self.source_step(current_depth)?;
+                current_depth += 1;
+                source = body;
+                continue;
+            }
+            break (body.as_ref(), result, level);
+        };
+        for (written, after, span, inner) in annotations {
+            let expanded = self.kernel.products(&binders[after..], result)?;
+            if !self.kernel.equal(written, expanded, 0)? {
+                return Err(Diagnostic::new(
+                    span,
+                    "nested lambda has a different result type",
+                ));
+            }
+            if let Some(trace) = &scope.usage {
+                trace.lambda(inner, expanded);
+            }
+        }
         let ty = self.kernel.products(&binders, result)?;
         // A defining match owns the name in its arms even if this version
         // cannot yet elaborate a recursive call with its particular header.
@@ -188,7 +227,7 @@ impl Checker<'_> {
                 *binders.last().unwrap(),
                 result,
                 level,
-                depth,
+                current_depth,
             )?
         } else if let Some(name) = name
             && matches!(body.kind, Form::Match(..))
@@ -210,7 +249,7 @@ impl Checker<'_> {
                 body,
                 &mut scope,
                 Some(result),
-                depth,
+                current_depth,
                 Some((definition, &levels)),
             )?;
             // The recursor already returns the function of these arguments.
@@ -225,7 +264,7 @@ impl Checker<'_> {
             }
             item
         } else {
-            self.term(body, &mut scope, Some(result), depth)?
+            self.term(body, &mut scope, Some(result), current_depth)?
         };
         let value = self.kernel.lambdas(&binders, item.value)?;
         Ok(Item { value, ty })

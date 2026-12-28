@@ -119,6 +119,7 @@ fn recursive_self_references_follow_their_definition_without_using_an_outer_spel
         source_definition_at(source, recursive).unwrap(),
         Some(definition..definition + 5)
     );
+
     let call = source.rfind("count 1").unwrap();
     assert_eq!(
         source_definition_at(source, call).unwrap(),
@@ -129,6 +130,18 @@ fn recursive_self_references_follow_their_definition_without_using_an_outer_spel
     assert_eq!(
         source_definition_at(source, outer).unwrap(),
         Some(outer_definition..outer_definition + 5)
+    );
+
+    let source = r"N = .std.core.Nat;
+        count = \ (k : N) -> (N -> N) = \ (n : N) -> N = ^ n {
+            Zero => k; S i => count k i;
+        };";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let definition = source.find("count =").unwrap();
+    let recursive = source.find("count k i").unwrap();
+    assert_eq!(
+        source_definition_at(source, recursive).unwrap(),
+        Some(definition..definition + 5)
     );
 
     let source = r"N = .std.core.Nat;

@@ -263,6 +263,42 @@ fn transfer(body: &str) -> Result<sigmal::Checked, Diagnostic> {
 }
 
 #[test]
+fn nested_lambda_keeps_ownership_types_for_each_segment() {
+    transfer(
+        "pick = \\ (a : N) -> (N -> N) = \\ (b : N) -> N = ^ b { Zero => a; S k => k; }; seen = pick 2 3; pass h",
+    )
+    .unwrap();
+}
+
+#[test]
+fn recursive_name_does_not_reuse_an_outer_ownership_contract() {
+    let source = r"&{ ... } = .std.ownership;
+        &{ List; Nat; } = .std.core;
+        T = .machine.U32;
+        done : Outcome = &{ retains = List.Nil Loan; keeps = List.Nil Nat; };
+        read = Use.Borrow Access.Shared Extent.Whole;
+        peek = \ (_ : Nat) (_ : T) -> T = 0;
+        _ (Contract 0 (Nat -> T -> T) peek) = Contract.Publish 0 (Nat -> T -> T) peek
+            (List.Cons Use Use.Copy (List.Cons Use read (List.Nil Use))) done done Entries.NoCallbacks;
+        leak = \ (h : T) -> T = { f = peek; {
+            f = \ (n : Nat) -> (T -> T) = \ (x : T) -> T = ^ n {
+                Zero => x; S k => f k h;
+            };
+            f 1 0
+        } };
+        _ (Contract 0 (T -> T) leak) = inspect T T leak;
+        leak";
+    let grouped = source.replace(
+        "\\ (n : Nat) -> (T -> T) = \\ (x : T) -> T",
+        "\\ (n : Nat) (x : T) -> T",
+    );
+    for spelling in [source, &grouped] {
+        let err = Compiler::new().check(spelling.as_bytes()).unwrap_err();
+        assert!(err.message.contains("ownership"), "{err}");
+    }
+}
+
+#[test]
 fn loans_end_at_call_return_or_when_the_last_view_leaves_scope() {
     transfer("u = pass h; pass (u : H)").unwrap();
     assert!(

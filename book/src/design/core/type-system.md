@@ -184,6 +184,8 @@ A constructor can also store a family of children in a record. In [`Free Op A`](
 
 A named function can use its own name in a constructor arm to refer to the recursive result for a child. For example, this [right fold](../../examples/fold-right.sigmal) imports the vector family as `.vector`. It keeps its element type, accumulator type, combining function, and seed fixed. It recurses on the tail of the vector.
 
+A directly nested chain of lambdas whose final body is the defining match forms the same parameter header as a grouped lambda. Each outer result annotation must agree with the function type formed by the later binders and final result. The direct-child check applies to either spelling. A parameter that shadows the function name remains an ordinary local binding.
+
 ```sigmal
 {{#include ../../examples/fold-right.sigmal}}
 ```

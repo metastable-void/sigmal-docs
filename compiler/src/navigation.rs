@@ -152,26 +152,33 @@ impl<'a> Navigator<'a> {
         while let Form::Ascribe(inner, _) = &lambda.kind {
             lambda = inner;
         }
-        let Form::Lambda(parameters, result, body) = &lambda.kind else {
+        let mut tail = lambda;
+        while let Form::Lambda(_, _, body) = &tail.kind {
+            tail = body;
+        }
+        if !matches!(tail.kind, Form::Match(..)) {
             return false;
-        };
-        let Form::Match(subject, motive, arms) = &body.kind else {
-            return false;
-        };
+        }
         let base = self.scope.len();
         let mut outer = value;
         while let Form::Ascribe(inner, annotation) = &outer.kind {
             self.expr(annotation);
             outer = inner;
         }
-        for (parameter, domain) in parameters {
-            self.expr(domain);
-            if let Some(parameter) = parameter {
-                self.key(parameter);
-                self.bind(parameter);
+        while let Form::Lambda(parameters, result, body) = &outer.kind {
+            for (parameter, domain) in parameters {
+                self.expr(domain);
+                if let Some(parameter) = parameter {
+                    self.key(parameter);
+                    self.bind(parameter);
+                }
             }
+            self.expr(result);
+            outer = body;
         }
-        self.expr(result);
+        let Form::Match(subject, motive, arms) = &outer.kind else {
+            unreachable!()
+        };
         self.expr(subject);
         if let Some(motive) = motive {
             self.expr(motive);
