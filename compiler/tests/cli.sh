@@ -757,6 +757,12 @@ test ! -s "$tmp/out"
 grep -Fq 'getelementptr i8, ptr %ptr1' "$tmp/out"
 test "$(grep -c 'load i8' "$tmp/out")" -eq 2
 test "$(grep -c 'store i8' "$tmp/out")" -eq 1
+src=book/src/examples/register-u32.sigmal
+"$cli" ir registerU32 0 --read-register-u32 read --write-register-u32 write < "$src" > "$tmp/out"
+test "$(grep -c 'load volatile i32.*align 4' "$tmp/out")" -eq 1
+test "$(grep -c 'store volatile i32.*align 4' "$tmp/out")" -eq 1
+if "$cli" ir registerU32 0 --load-u8 read --write-register-u32 write < "$src" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
 src=book/src/examples/fold-patch.sigmal
 "$cli" ir patchDelta 3 --fold-u8 scan --store-u8 store < "$src" > "$tmp/out"
 test "$(grep -c 'load i8' "$tmp/out")" -eq 2

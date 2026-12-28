@@ -4396,6 +4396,8 @@ Use the same generic entry shape as for [linked calls](#calling-foreign-function
 | `--load-u8 key` | `LoadU8` | `U32 -> (U8 -> R) -> R` | Readable base pointer |
 | `--fold-u8 key` | `FoldU8` | `U32 -> U32 -> (U32 -> U8 -> U32) -> U32 -> (U32 -> R) -> R` | Readable base pointer |
 | `--store-u8 key` | `StoreU8` | `U32 -> U8 -> (Unit -> R) -> R` | Writable base pointer |
+| `--read-register-u32 key` | `ReadRegisterU32` | `U32 -> (U32 -> R) -> R` | x86-64 register base pointer |
+| `--write-register-u32 key` | `WriteRegisterU32` | `U32 -> U32 -> (Unit -> R) -> R` | x86-64 register base pointer |
 | `--callback-u32 key/n` | `CallbackU32(n)` | `(U32 -> R) -> R` | Function pointer, then state pointer |
 | `--call-u32 name/n` | `CallU32(n)` | `(U32 -> R) -> R` | None |
 | `--callback key=…->T` | `with_callback` | `(T -> R) -> R` | Function pointer, then state pointer |
@@ -4415,17 +4417,21 @@ let entry = Export::new("store_delta", 0).with_operations(&[
 let ir = entry.llvm_ir(&checked)?;
 ```
 
-The [C API](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h) takes an ordered array of `sigmal_binding` entries through `sigmal_build_operations`. Leave `import_u32` empty and set `arity` to zero for memory and repeat bindings.
+The [C API](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h) takes an ordered array of `sigmal_binding` entries through `sigmal_build_operations`. Register read and write use `SIGMAL_READ_REGISTER_U32` and `SIGMAL_WRITE_REGISTER_U32`. Leave `import_u32` empty and set `arity` to zero for memory and repeat bindings.
 
 To relink saved objects, put the entry first. Use [`--link-objects`](#relinking-a-saved-entry) on the CLI, `sigmal::link_objects` in Rust or `sigmal_build` with `SIGMAL_LINK_OBJECTS` in C. Leave the C request’s source, units and `import_u32` empty and set `arity` to zero, even if the entry takes word arguments. Keep the original signature with the object. The linker cannot reconstruct the Sigmal type or verify pointer order.
 
 ### What the caller grants
 
-These raw operations access ordinary RAM. For each access that execution reaches, the caller must supply a non-null base and grant access to the addressed byte. The unsigned offset counts bytes from the corresponding base. The base and the addressed byte must lie in the same live allocation, with no address wrap. Loads need initialized readable bytes. Stores need writable bytes. The views may overlap. An integer offset alone grants no access. The adapter supplies no implicit length check or synchronization.
+The byte operations access ordinary RAM. For each access that execution reaches, the caller must supply a non-null base and grant access to the addressed byte. The unsigned offset counts bytes from the corresponding base. The base and the addressed byte must lie in the same live allocation, with no address wrap. Loads need initialized readable bytes. Stores need writable bytes. The views may overlap. An integer offset alone grants no access. The adapter supplies no implicit length check or synchronization.
 
 A fold has the same access requirements as loading each byte in the range. Every offset must fit in `U32`. For a nonempty range, check `start + count ≤ 2³²` in widened arithmetic as well as the allocation bounds. Keep the range readable and unchanged for that request. A zero count allows any offset and a null base. A store or callback between folds may change the bytes. Keep the bases and allocations needed by later requests live at their original addresses.
 
-LLVM can remove an unused load or an overwritten store. If reading a device consumes a byte, use a callback or a linked function that performs the device access.
+LLVM can remove an unused ordinary RAM load or an overwritten store. For a consuming 8-bit device, use a callback or linked function that performs the device access.
+
+Each register binding adds one base pointer and requires an x86-64 target. Its `U32` offset counts bytes from that base. For every executed request, the caller must grant access to a valid mapped four-byte register at the resulting address, aligned to four bytes, with no address wrap. The mapping attributes must preserve the width, count, and order of register accesses; an uncached x86 mapping is one way to satisfy this precondition. Reads and writes lower to LLVM `load volatile i32` and `store volatile i32` with alignment 4. [LLVM preserves their count and order relative to other volatile accesses](https://llvm.org/docs/LangRef.html#volatile-memory-accesses). This contract promises no ordering against ordinary RAM accesses. The first profile rejects these bindings for Wasm32 because core Wasm memory has no device-access contract.
+
+The [register example](../examples/register-u32.sigmal) reads at byte offset 4, writes the successor at offset 8, and returns the value read. Its native caller passes the same base for both operations.
 
 The [visitor](../examples/visit-byte.sigmal) checks the offset before making a request. The caller supplies the actual length. Passing a null base and callback for an empty range works because this branch reaches neither operation.
 

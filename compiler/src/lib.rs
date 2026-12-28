@@ -654,6 +654,13 @@ pub enum Operation {
     LoadU8,
     /// One writable RAM pointer. Store a U8 at a U32 byte offset, returning Unit.
     StoreU8,
+    /// One x86-64 mapped device base. Read one aligned volatile U32 register
+    /// at a U32 byte offset. The caller supplies mapping attributes that
+    /// preserve access width, count, and order.
+    ReadRegisterU32,
+    /// One x86-64 mapped device base. Write one aligned volatile U32 register
+    /// at a U32 byte offset under the same mapping contract.
+    WriteRegisterU32,
     /// One RAM base. Fold a U32 count of bytes from a U32 offset using
     /// a pure step and seed. Each offset must fit in U32. Grant stable,
     /// initialized RAM for this request. An empty fold permits a null base.
@@ -678,6 +685,8 @@ enum Binding<'a> {
     },
     LoadU8(usize),
     StoreU8(usize),
+    ReadRegisterU32(usize),
+    WriteRegisterU32(usize),
     FoldU8(usize),
 }
 
@@ -1396,6 +1405,8 @@ impl<'a> BoundExport<'a> {
             }
             Operation::LoadU8 => Binding::LoadU8(first),
             Operation::StoreU8 => Binding::StoreU8(first),
+            Operation::ReadRegisterU32 => Binding::ReadRegisterU32(first),
+            Operation::WriteRegisterU32 => Binding::WriteRegisterU32(first),
             Operation::FoldU8 => Binding::FoldU8(first),
             Operation::Repeat => {
                 self.check_key(name)?;

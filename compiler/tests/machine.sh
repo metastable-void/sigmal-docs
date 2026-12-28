@@ -33,6 +33,37 @@ check_machine() (
         fi
     done
 
+    "$cli" x86_64-object registerU32 0 --read-register-u32 read --write-register-u32 write \
+        < "$examples/register-u32.sigmal" > "$work/register.o"
+    "$cli" ir registerU32 0 --read-register-u32 read --write-register-u32 write \
+        < "$examples/register-u32.sigmal" > "$work/register.ll"
+    "$tools/opt" -S -passes='default<O3>' -verify-each "$work/register.ll" -o "$work/register-opt.ll"
+    test "$(grep -c 'load volatile i32.*align 4' "$work/register-opt.ll")" -eq 1
+    test "$(grep -c 'store volatile i32.*align 4' "$work/register-opt.ll")" -eq 1
+    sed -e 's/(wrapAdd value 1)/0/' -e 's/done value/done 0/' \
+        "$examples/register-u32.sigmal" > "$work/register-unused.sigmal"
+    "$cli" ir registerU32 0 --read-register-u32 read --write-register-u32 write \
+        < "$work/register-unused.sigmal" > "$work/register-unused.ll"
+    "$tools/opt" -S -passes='default<O3>' -verify-each "$work/register-unused.ll" -o "$work/register-unused-opt.ll"
+    test "$(grep -c 'load volatile i32.*align 4' "$work/register-unused-opt.ll")" -eq 1
+    "$tools/llc" -O=3 -relocation-model=pic -filetype=obj "$work/register-opt.ll" -o "$work/register-opt.o"
+    cat > "$work/register.c" <<'EOF'
+#include <stdint.h>
+extern uint32_t registerU32(const volatile uint32_t *, volatile uint32_t *);
+int main(void) {
+    volatile uint32_t words[] = { 11, 0xffffffffu, 33 };
+    volatile uint32_t output[] = { 91, 92, 93 };
+    if (registerU32(words, output) != 0xffffffffu || output[2] != 0 || words[2] != 33) return 1;
+    words[1] = 41;
+    if (registerU32(words, words) != 41 || words[2] != 42) return 2;
+    return words[0] != 11 || output[0] != 91 || output[1] != 92;
+}
+EOF
+    for object in register.o register-opt.o; do
+        "$cc" -std=c11 -Wall -Wextra -Werror "$work/register.c" "$work/$object" -o "$work/register"
+        "$work/register"
+    done
+
     # Check each request before updating the state shared by both callbacks.
     "$cc" -std=c11 -Wall -Wextra -Werror -x c - -x none "$work/${prefix}countdown.so" \
         "$work/${prefix}bounded.so" -o "$work/countdown" <<'EOF'

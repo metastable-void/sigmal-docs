@@ -161,9 +161,11 @@ fn buffered_target(
 fn operation<'a>(option: &str, value: &'a str) -> Result<(&'a str, Operation), &'static str> {
     Ok(match option {
         "--load-u8" => (value, Operation::LoadU8),
+        "--read-register-u32" => (value, Operation::ReadRegisterU32),
         "--fold-u8" => (value, Operation::FoldU8),
         "--repeat" => (value, Operation::Repeat),
         "--store-u8" => (value, Operation::StoreU8),
+        "--write-register-u32" => (value, Operation::WriteRegisterU32),
         "--call-u32" | "--callback-u32" => {
             let (name, count) = value.rsplit_once('/').ok_or("expected NAME/ARITY")?;
             let arity = digits(count, "invalid call arity")?;

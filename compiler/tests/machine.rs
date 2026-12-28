@@ -762,3 +762,90 @@ fn an_unused_scan_still_needs_the_exact_field_type() {
         );
     }
 }
+
+#[test]
+fn register_requests_are_volatile_words_with_exact_types() {
+    let source = include_bytes!("../../book/src/examples/register-u32.sigmal");
+    let mut compiler = Compiler::new();
+    compiler.add_unit("register", source).unwrap();
+    let proof = br"&{ Unit; unit; } = .std.core.prelude;
+        &{ U32; } = .machine;
+        Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };
+        Result = &{ read : U32; writeAt : U32; written : U32; };
+        State = U32 -> U32 -> Result;
+        run = .register State
+            (\ (read : U32) (writeAt : U32) (written : U32) -> Result =
+                &{ read = read; writeAt = writeAt; written = written; })
+            (&{
+                read = \ (offset : U32) (k : U32 -> State) -> State = k offset;
+                write = \ (offset : U32) (value : U32) (k : Unit -> State) -> State =
+                    \ (_ : U32) (_ : U32) -> Result = k unit offset value;
+            }) 0 0;
+        witness : Eq Result run (&{ read = 4; writeAt = 8; written = 5; }) = Eq.Refl Result run;
+        witness";
+    compiler.check(proof).unwrap();
+    let mut wrong = Compiler::new();
+    let wrong_source = include_str!("../../book/src/examples/register-u32.sigmal")
+        .replace("registers.write 8", "registers.write 4");
+    wrong.add_unit("register", wrong_source.as_bytes()).unwrap();
+    assert_eq!(wrong.check(proof).unwrap_err().kind, ErrorKind::Invalid);
+    let unit = compiler.check(source).unwrap();
+    let export = Export::new("registerU32", 0);
+    let ops = [("read", ReadRegisterU32), ("write", WriteRegisterU32)];
+    let ir = export
+        .with_operations(&ops)
+        .unwrap()
+        .llvm_ir(&unit)
+        .unwrap();
+    assert_eq!(ir.matches("load volatile i32").count(), 1);
+    assert_eq!(ir.matches("store volatile i32").count(), 1);
+    assert!(ir.contains("getelementptr i8, ptr %ptr0"));
+    assert!(ir.contains("getelementptr i8, ptr %ptr1"));
+    for line in ir.lines().filter(|line| line.contains("volatile i32")) {
+        assert!(line.contains("align 4"), "{line}");
+    }
+    let windows = export
+        .with_operations(&ops)
+        .unwrap()
+        .llvm_ir_for(&unit, sigmal::Target::WindowsX86_64)
+        .unwrap();
+    assert_eq!(windows.matches("load volatile i32").count(), 1);
+    assert_eq!(windows.matches("store volatile i32").count(), 1);
+    assert_eq!(
+        export
+            .with_operations(&ops)
+            .unwrap()
+            .llvm_ir_for(&unit, sigmal::Target::Wasm32)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    for wrong in [
+        [("read", LoadU8), ("write", WriteRegisterU32)],
+        [("read", ReadRegisterU32), ("write", StoreU8)],
+    ] {
+        assert_eq!(
+            export
+                .with_operations(&wrong)
+                .unwrap()
+                .llvm_ir(&unit)
+                .unwrap_err()
+                .kind,
+            ErrorKind::Unsupported
+        );
+    }
+    #[cfg(feature = "llvm")]
+    export
+        .with_operations(&ops)
+        .unwrap()
+        .object(&unit, sigmal::Target::X86_64)
+        .unwrap();
+    #[cfg(feature = "llvm-coff")]
+    {
+        export
+            .with_operations(&ops)
+            .unwrap()
+            .object(&unit, sigmal::Target::WindowsX86_64)
+            .unwrap();
+    }
+}

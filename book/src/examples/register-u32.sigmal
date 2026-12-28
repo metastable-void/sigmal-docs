@@ -1,0 +1,10 @@
+:: SPDX-License-Identifier: CC0-1.0
+&{ Unit; } = .std.core.prelude;
+&{ U32; wrapAdd; } = .machine;
+\ (R : $ { 0 }) (done : U32 -> R) (registers : &{
+    read : U32 -> (U32 -> R) -> R;
+    write : U32 -> U32 -> (Unit -> R) -> R;
+}) -> R =
+    registers.read 4 \ (value : U32) -> R =
+    registers.write 8 (wrapAdd value 1) \ (_ : Unit) -> R =
+    done value

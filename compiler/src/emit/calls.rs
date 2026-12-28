@@ -141,6 +141,18 @@ pub(super) fn function<'a>(
     let record_target = target.unwrap_or(Target::X86_64);
     let export = bound.export;
     let calls = &bound.imports;
+    if record_target == Target::Wasm32
+        && calls.values().any(|binding| {
+            matches!(
+                binding,
+                Binding::ReadRegisterU32(_) | Binding::WriteRegisterU32(_)
+            )
+        })
+    {
+        return Err(Diagnostic::unsupported(
+            "device register operations require an x86-64 target",
+        ));
+    }
     let mut ir = String::new();
     let done = k.put(Node::Var)?;
     let mut imports = Imports::new();
@@ -164,8 +176,9 @@ pub(super) fn function<'a>(
                     let step = k.arrows(&[U32, U8], U32)?;
                     k.arrows(&[U32, U32, step, U32, reply], r)?
                 }
-                Binding::LoadU8(_) => k.arrows(&[U32, reply], r)?,
+                Binding::LoadU8(_) | Binding::ReadRegisterU32(_) => k.arrows(&[U32, reply], r)?,
                 Binding::StoreU8(_) => k.arrows(&[U32, U8, reply], r)?,
+                Binding::WriteRegisterU32(_) => k.arrows(&[U32, U32, reply], r)?,
                 Binding::Call { parameters, .. } => {
                     let mut args: Vec<_> = parameters.iter().map(|p| p.ty()).collect();
                     args.push(reply);
@@ -417,7 +430,8 @@ impl Binding<'_> {
     fn reply_type(&self, k: &mut Kernel) -> Result<Id> {
         match self {
             Self::LoadU8(_) => Ok(U8),
-            Self::StoreU8(_) => Ok(UNIT_TYPE),
+            Self::ReadRegisterU32(_) => Ok(U32),
+            Self::StoreU8(_) | Self::WriteRegisterU32(_) => Ok(UNIT_TYPE),
             Self::FoldU8(_) => Ok(U32),
             Self::Call { result, .. } => Ok(result.ty()),
             Self::RecordCall { fields, .. } => record_row(k, fields),
@@ -430,8 +444,8 @@ fn request<'a>(imports: &Imports<'a>, head: Id, mut args: Vec<Id>) -> Result<Opt
         return Ok(None);
     };
     let arity = match binding {
-        Binding::LoadU8(_) => 1,
-        Binding::StoreU8(_) => 2,
+        Binding::LoadU8(_) | Binding::ReadRegisterU32(_) => 1,
+        Binding::StoreU8(_) | Binding::WriteRegisterU32(_) => 2,
         Binding::FoldU8(_) => 4,
         Binding::Call { parameters, .. } => parameters.len(),
         Binding::RecordCall { parameters, .. } => parameters.len(),
@@ -537,7 +551,10 @@ impl Body<'_> {
                 let result = self.fold(k, op.args[2], op.args[3], range, false)?;
                 Ok(Reply::Scalar(U32, result))
             }
-            Binding::LoadU8(first) | Binding::StoreU8(first) => {
+            Binding::LoadU8(first)
+            | Binding::StoreU8(first)
+            | Binding::ReadRegisterU32(first)
+            | Binding::WriteRegisterU32(first) => {
                 let index = self.scalar_with_folds(k, op.args[0], Scalar::U32)?;
                 // GEP sign-extends narrower indices. Widen the unsigned
                 // offset first. Wasm32 takes the low 32 bits of the i64.
@@ -547,13 +564,33 @@ impl Body<'_> {
                     "  %addr{n} = getelementptr i8, ptr %ptr{first}, i64 %offset{n}"
                 )
                 .unwrap();
-                if matches!(op.binding, Binding::StoreU8(_)) {
-                    let byte = self.scalar_with_folds(k, op.args[1], Scalar::U8)?;
-                    writeln!(self.ir, "  store i8 {byte}, ptr %addr{n}, align 1").unwrap();
+                let register = matches!(
+                    op.binding,
+                    Binding::ReadRegisterU32(_) | Binding::WriteRegisterU32(_)
+                );
+                let (scalar, width, volatile, align) = if register {
+                    (Scalar::U32, "i32", "volatile ", 4)
+                } else {
+                    (Scalar::U8, "i8", "", 1)
+                };
+                if matches!(
+                    op.binding,
+                    Binding::StoreU8(_) | Binding::WriteRegisterU32(_)
+                ) {
+                    let value = self.scalar_with_folds(k, op.args[1], scalar)?;
+                    writeln!(
+                        self.ir,
+                        "  store {volatile}{width} {value}, ptr %addr{n}, align {align}"
+                    )
+                    .unwrap();
                     Ok(Reply::Unit)
                 } else {
-                    writeln!(self.ir, "  {reg} = load i8, ptr %addr{n}, align 1").unwrap();
-                    Ok(Reply::Scalar(U8, reg))
+                    writeln!(
+                        self.ir,
+                        "  {reg} = load {volatile}{width}, ptr %addr{n}, align {align}"
+                    )
+                    .unwrap();
+                    Ok(Reply::Scalar(scalar.ty(), reg))
                 }
             }
             Binding::Call {

@@ -315,16 +315,23 @@ sigmal_status sigmal_build_calls(const sigmal_request *request,
    fold also records its one-page memory requirement. If selecting a fold,
    supply only the original unmodified object. Use the same compiler build
    for both steps. Older linkers can miss lists of multiple fold names.
-   Each LOAD_U8, STORE_U8 or FOLD_U8 adds a base pointer. Each CALLBACK_U32 adds a
+   Each LOAD_U8, STORE_U8, FOLD_U8, READ_REGISTER_U32 or WRITE_REGISTER_U32
+   adds a base pointer. Each CALLBACK_U32 adds a
    function pointer followed by a state pointer. Pointers are passed in
    table order before the request's arity ordinary uint32_t arguments.
-   Set each memory binding's arity to zero. For each reached access, supply
-   a non-null base and grant the byte at its unsigned offset without address
-   wrap. Loads need initialized readable RAM and stores need writable RAM.
+   Set each memory binding's arity to zero. For each reached byte RAM access,
+   supply a non-null base and grant the byte at its unsigned offset without
+   address wrap. Loads need initialized readable RAM; stores need writable RAM.
    FOLD_U8 takes a U32 offset, U32 byte count, pure step, seed and continuation.
    Each byte offset must fit in U32. Grant initialized ordinary RAM, readable
    and unchanged for the duration of the fold. Count zero permits a null
    pointer at any offset. Views may overlap.
+   READ_REGISTER_U32 and WRITE_REGISTER_U32 require an x86-64 target and take
+   a U32 byte offset. The caller grants a mapped register address at base plus
+   offset, aligned to four bytes, without address wrap. Its mapping attributes
+   must preserve one 32-bit access per request and order register accesses;
+   an uncached x86 mapping is one way to satisfy this. LLVM emits one volatile
+   access per request. No ordering against ordinary RAM is promised.
    REPEAT has descriptor arity zero and adds no ABI argument. It takes
    every ordinary scalar in export order and starts the next step with
    those values. The field takes no continuation. Bind it at most once.
@@ -332,7 +339,7 @@ sigmal_status sigmal_build_calls(const sigmal_request *request,
    For calls, arity counts uint32_t arguments. Callbacks take the state
    before those arguments. Both kinds of call return uint32_t. */
 enum { SIGMAL_CALL_U32, SIGMAL_CALLBACK_U32, SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8,
-       SIGMAL_REPEAT = 7 };
+       SIGMAL_REPEAT = 7, SIGMAL_READ_REGISTER_U32 = 9, SIGMAL_WRITE_REGISTER_U32 = 10 };
 typedef struct { sigmal_bytes name; int32_t kind; size_t arity; } sigmal_binding;
 sigmal_status sigmal_build_operations(const sigmal_request *request,
                                       const sigmal_binding *bindings, size_t count,
@@ -744,8 +751,9 @@ sigmal_status sigmal_build_variant_maps_into(const sigmal_request *request,
    has a signature of its own, with the result last. A linked function
    uses the field name as its external symbol. A callback receives a state
    pointer before its scalar arguments. Omit that pointer from its signature.
-   Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8
-   and SIGMAL_REPEAT. REPEAT uses all scalar inputs of this export.
+   Use an empty signature for SIGMAL_LOAD_U8, SIGMAL_STORE_U8, SIGMAL_FOLD_U8,
+   SIGMAL_READ_REGISTER_U32, SIGMAL_WRITE_REGISTER_U32 and SIGMAL_REPEAT.
+   REPEAT uses all scalar inputs of this export.
    Pointers precede scalar arguments in table order as for sigmal_build_operations.
    SIGMAL_RECORD_CALL binds a linked x86-64 System V or wasm32 C function returning a flat
    structural record. Source code can use a nominal type's public Wrap

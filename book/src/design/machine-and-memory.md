@@ -116,6 +116,8 @@ For example, let an ordinary RAM grant start at a four-byte-aligned address. Byt
 
 A device register can require a single access of a specified width. Four byte reads may acknowledge or consume four events. The adapter needs a target operation satisfying the register's width, alignment, and observable access count. When the target provides no such operation, it cannot implement that interface by silently splitting the access.
 
+The reference compiler provides [x86-64 32-bit register operations](running-compiler.md#binding-an-operation-record) for a four-byte-aligned mapped register. LLVM preserves one volatile access per executed request, in program order with other register requests. The caller supplies a mapping whose attributes preserve that width, count, and order at the device. Core Wasm has no equivalent device-access contract in this profile.
+
 ## Storage identity and overlapping regions
 
 A memory value identifies storage. Passing it to a function preserves that identity. Deriving a subregion changes the range of offsets in view and preserves the identity of each byte in that range.

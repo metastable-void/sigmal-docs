@@ -2438,7 +2438,69 @@ static void test_variant_export(void) {
 #endif
 }
 
+static void register_ir(void *ctx, int32_t status, sigmal_bytes output,
+                        sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
+    int *seen = ctx;
+    const char *needles[] = {"load volatile i32", "store volatile i32"};
+    (void)message; (void)unit; (void)start; (void)end;
+    assert(status == SIGMAL_OK);
+    for (size_t n = 0; n < 2; ++n)
+        for (size_t i = 0; i + strlen(needles[n]) <= output.len; ++i)
+            if (!memcmp(output.ptr + i, needles[n], strlen(needles[n]))) *seen |= 1 << n;
+}
+
+static void test_register_u32(void) {
+    sigmal_request request = {0};
+    request.source = B("&{ Unit; } = .std.core.prelude; &{ U32; } = .machine; "
+        "\\ (R : $ { 0 }) (done : U32 -> R) (ops : &{ "
+        "read : U32 -> (U32 -> R) -> R; write : U32 -> U32 -> (Unit -> R) -> R; }) -> R = "
+        "ops.read 4 \\ (v : U32) -> R = ops.write 8 v \\ (_ : Unit) -> R = done v");
+    request.operation = SIGMAL_IR;
+    request.target = SIGMAL_X86_64;
+    request.export_name = B("registers");
+    sigmal_binding bindings[] = {{B("read"), SIGMAL_READ_REGISTER_U32, 0},
+                                 {B("write"), SIGMAL_WRITE_REGISTER_U32, 0}};
+    int seen = 0;
+    assert(sigmal_build_operations(&request, bindings, 2, register_ir, &seen) == SIGMAL_OK);
+    assert(seen == 3);
+    request.target = SIGMAL_WASM32;
+    result unsupported = {0};
+    assert(sigmal_build_operations(&request, bindings, 2, receive, &unsupported) != SIGMAL_OK);
+    request.target = SIGMAL_X86_64;
+    for (size_t i = 0; i < 2; ++i) {
+        result r = {0};
+        bindings[i].arity = 1;
+        assert(sigmal_build_operations(&request, bindings, 2, receive, &r) == SIGMAL_REQUEST_FAILED);
+        bindings[i].arity = 0;
+    }
+    sigmal_typed_binding fields[] = {{B("read"), SIGMAL_READ_REGISTER_U32, {0}, NULL, 0},
+                                      {B("write"), SIGMAL_WRITE_REGISTER_U32, {0}, NULL, 0}};
+    const uint8_t entry[] = {SIGMAL_U32};
+    sigmal_bytes signature = {entry, sizeof entry};
+    struct observed obs = {0};
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery output = {&artifact, NULL, report, &obs};
+    assert(sigmal_build_typed_into(&request, NULL, signature, fields, 2, output) == SIGMAL_OK);
+    size_t length;
+    const uint8_t *bytes = sigmal_artifact_view(artifact, &length);
+    sigmal_bytes ir = {bytes, length};
+    seen = 0;
+    register_ir(&seen, SIGMAL_OK, ir, (sigmal_bytes){0}, (sigmal_bytes){0}, 0, 0);
+    assert(seen == 3);
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    for (size_t i = 0; i < 2; ++i) {
+        fields[i].signature = signature;
+        assert(sigmal_build_typed_into(&request, NULL, signature, fields, 2, output) == SIGMAL_REQUEST_FAILED);
+        fields[i].signature = (sigmal_bytes){0};
+    }
+    fields[0].kind = SIGMAL_WRITE_REGISTER_U32;
+    fields[1].kind = SIGMAL_READ_REGISTER_U32;
+    assert(sigmal_build_typed_into(&request, NULL, signature, fields, 2, output) != SIGMAL_OK);
+}
+
 int main(void) {
+    test_register_u32();
     test_nat_bytes();
     test_nat_export();
     test_int_program_export();

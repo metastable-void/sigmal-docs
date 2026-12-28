@@ -329,10 +329,12 @@ unsafe fn bind_operations<'a>(
                 let parameters: Vec<_> = parameters.iter().map(c_abi_type).collect();
                 bound.with_record_call(name, &parameters, result)
             }
-            2..=4 if field.signature.len == 0 => {
+            2..=4 | 9..=10 if field.signature.len == 0 => {
                 let op = match field.kind {
                     2 => Operation::LoadU8,
                     3 => Operation::StoreU8,
+                    9 => Operation::ReadRegisterU32,
+                    10 => Operation::WriteRegisterU32,
                     _ => Operation::FoldU8,
                 };
                 bound.with_operation(name, op)
@@ -932,6 +934,8 @@ unsafe fn run(
                         (2, 0) => Operation::LoadU8,
                         (3, 0) => Operation::StoreU8,
                         (4, 0) => Operation::FoldU8,
+                        (9, 0) => Operation::ReadRegisterU32,
+                        (10, 0) => Operation::WriteRegisterU32,
                         (7, 0) => Operation::Repeat,
                         _ => return Err(invalid("invalid operation kind or arity")),
                     };
