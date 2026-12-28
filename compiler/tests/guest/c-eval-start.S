@@ -11,4 +11,8 @@ start_runtime:
 sigmal_program_source:
   .incbin "book/src/examples/program-reverse.sigmal"
 sigmal_program_source_end:
+.globl sigmal_word_source, sigmal_word_source_end
+sigmal_word_source:
+  .incbin "book/src/examples/program-word-argument.sigmal"
+sigmal_word_source_end:
 .section .note.GNU-stack,"",@progbits

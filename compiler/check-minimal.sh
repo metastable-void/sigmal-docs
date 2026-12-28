@@ -26,6 +26,7 @@ cat "$image.log"
 test "$status" -eq 85
 grep -Fxq 'Checked 8192 bindings twice' "$image.log"
 grep -Fxq 'Evaluated byte reversal' "$image.log"
+grep -Fxq 'Evaluated caller word' "$image.log"
 grep -Fxq 'Vector proof replayed' "$image.log"
 grep -Fq 'add i32 %arg0, %arg1' "$image.log"
 grep -Fxq 'Payload sum is 42' "$image.log"

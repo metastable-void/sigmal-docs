@@ -48,3 +48,4 @@ timeout 30 qemu-system-x86_64 -accel tcg -cpu qemu64 -m 64M -smp 1 \
 cat "$image.log"
 test "$status" -eq 85
 grep -Fxq 'Evaluated byte reversal' "$image.log"
+grep -Fxq 'Evaluated caller word' "$image.log"

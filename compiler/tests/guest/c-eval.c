@@ -42,6 +42,7 @@ static void log_text(const char *text) {
 
 static int received, diagnosed;
 extern const uint8_t sigmal_program_source[], sigmal_program_source_end[];
+extern const uint8_t sigmal_word_source[], sigmal_word_source_end[];
 static sigmal_status accept(void *ctx, sigmal_bytes output) {
     (void)ctx;
     received = output.len == 3 && output.ptr[0] == 9 &&
@@ -83,5 +84,37 @@ _Noreturn void c_eval_run(void) {
     sigmal_program_release(program);
     if (status != SIGMAL_OK || is_err != 0 || !received || diagnosed || live) leave(1);
     log_text("Evaluated byte reversal\n");
+    used = 0;
+    sigmal_bytes word_unit = {sigmal_word_source,
+                              (size_t)((uintptr_t)sigmal_word_source_end -
+                                       (uintptr_t)sigmal_word_source)};
+    const uint32_t key = 250;
+    sigmal_artifact *artifact = NULL;
+    sigmal_delivery owned = {&artifact, NULL, diagnostic, NULL};
+    is_err = -1;
+    status = sigmal_eval_program_words_into(word_unit, NULL, bytes, &key, 1,
+                                            &is_err, owned);
+    if (status != SIGMAL_OK || is_err != 0 || !artifact || diagnosed) leave(1);
+    size_t length = 0;
+    const uint8_t *view = sigmal_artifact_view(artifact, &length);
+    if (!view || length != 3 || view[0] != 1 || view[1] != 251 || view[2] != 3) leave(1);
+    sigmal_artifact_release(artifact);
+    if (live) leave(1);
+    used = 0;
+    program = NULL;
+    artifact = NULL;
+    status = sigmal_program_open_words(word_unit, NULL, 1, &program,
+                                       diagnostic, NULL);
+    if (status != SIGMAL_OK || !program || diagnosed) leave(1);
+    is_err = -1;
+    status = sigmal_program_eval_words_into(program, bytes, &key, 1,
+                                            &is_err, owned);
+    sigmal_program_release(program);
+    if (status != SIGMAL_OK || is_err != 0 || !artifact || diagnosed) leave(1);
+    view = sigmal_artifact_view(artifact, &length);
+    if (!view || length != 3 || view[0] != 1 || view[1] != 251 || view[2] != 3) leave(1);
+    sigmal_artifact_release(artifact);
+    if (live) leave(1);
+    log_text("Evaluated caller word\n");
     leave(42);
 }

@@ -76,6 +76,18 @@ extern "C" fn run() -> ! {
         [9, 1, 7]
     );
     log(b"Evaluated byte reversal\n");
+    assert_eq!(
+        Compiler::new()
+            .check(include_bytes!(
+                "../../../book/src/examples/program-word-argument.sigmal"
+            ))
+            .unwrap()
+            .eval_program_with_words(&[7, 1, 9], &[1])
+            .unwrap()
+            .unwrap(),
+        [8, 2, 10]
+    );
+    log(b"Evaluated caller word\n");
     let mut compiler = Compiler::new();
     compiler
         .add_unit(
