@@ -2,5 +2,5 @@
 &{ U8; } = .machine;
 
 L = List U8;
-\ (_replies : L) -> Result L L =
+\ (_frame : L) -> Result L L =
     Result.Err L L (List.Cons U8 63 (List.Cons U8 33 (List.Nil U8)))

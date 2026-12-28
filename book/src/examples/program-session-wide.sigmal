@@ -1,0 +1,34 @@
+&{ List; Nat; Result; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+L = List U8;
+R = Result L L;
+nil = List.Nil U8;
+
+repeat = \ (n : Nat) (tail : L) -> L = ^ n {
+    Zero => tail;
+    S k => List.Cons U8 42 (repeat k tail);
+};
+start : R = Result.Ok L L (List.Cons U8 1 (List.Cons U8 0
+    (List.Cons U8 1 (repeat 256 (List.Cons U8 11 (List.Cons U8 22 nil))))));
+finish = \ (reply : U8) (a : U8) (b : U8) -> R = Result.Ok L L
+    (List.Cons U8 0 (List.Cons U8 reply
+        (List.Cons U8 a (List.Cons U8 b nil))));
+bad : R = Result.Err L L nil;
+
+\ (frame : L) -> R = ^ frame {
+    Nil => start;
+    Cons event rest => ^ eqWord (widen event) 1 {
+        True => ^ rest {
+            Nil => bad;
+            Cons reply state => ^ state {
+                Nil => bad;
+                Cons a tail => ^ tail {
+                    Nil => bad;
+                    Cons b _ => finish reply a b;
+                };
+            };
+        };
+        False => bad;
+    };
+}

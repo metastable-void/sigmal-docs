@@ -13,7 +13,8 @@ scratch: .skip SCRATCH_WORDS * 8
 .type _start,@function
 _start:
     xorl %ebp, %ebp
-    xorl %r12d, %r12d       /* reply count */
+    xorl %r12d, %r12d       /* input frame length */
+    xorl %ebx, %ebx         /* EOF delivered */
 .Lrun:
     leaq input(%rip), %rdi
     movq %r12, %rsi
@@ -40,13 +41,22 @@ _start:
     je .Lfinal
     cmpl $1, %eax
     jne .Lfail
-    cmpq $65536, %r12
-    je .Lfail               /* never offer a request without reply capacity */
+    cmpq $3, %r15
+    jb .Lfail
+    movzwl output+1(%rip), %r8d
+    addq $3, %r8           /* first state byte */
+    cmpq %r15, %r8
+    ja .Lfail
+    testl %ebx, %ebx
+    jne .Lfail             /* never offer a request after EOF */
+    subq %r8, %r15         /* state length */
+    movq %r15, %r12
+    movq %r8, %r15         /* request end */
     movl $1, %r14d
-    jmp .Ldeliver
+    movl $3, %r13d         /* omit tag and request length */
+    jmp .Lwrite
 .Lfinal:
     xorl %r14d, %r14d
-.Ldeliver:
     movl $1, %r13d         /* omit the protocol tag */
     jmp .Lwrite
 .Lerror:
@@ -80,15 +90,29 @@ _start:
 .Lread:
     xorl %eax, %eax
     xorl %edi, %edi
-    leaq input(%rip), %rsi
-    addq %r12, %rsi
+    leaq input+1(%rip), %rsi
     movl $1, %edx
     syscall
     cmpq $-4, %rax
     je .Lread
-    cmpq $1, %rax
-    jne .Lfail
+    testq %rax, %rax
+    js .Lfail
+    leaq output(%rip), %rsi
+    addq %r8, %rsi
+    movq %r12, %rcx
+    testq %rax, %rax
+    je .Leof
+    movb $1, input(%rip)
+    leaq input+2(%rip), %rdi
+    addq $2, %r12
+    rep movsb
+    jmp .Lrun
+.Leof:
+    movl $1, %ebx
+    movb $0, input(%rip)
+    leaq input+1(%rip), %rdi
     incq %r12
+    rep movsb
     jmp .Lrun
 .Lfail:
     movl $1, %edi

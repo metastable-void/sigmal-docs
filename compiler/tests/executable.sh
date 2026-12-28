@@ -82,8 +82,7 @@ printf '\007\001\011' | "$cli" eval "$examples/program-reverse.sigmal" > "$work/
 printf '\007\001\011' | timeout 10 "$work/reverse-process" > "$work/program-out"
 cmp "$work/reference" "$work/program-out"
 PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
-    --unit "free=$examples/free.sigmal" \
-    < "$examples/program-free-external-replay.sigmal" > "$work/session-process"
+    < "$examples/program-stateful-session.sigmal" > "$work/session-process"
 LC_ALL=C readelf -hlWd "$work/session-process" > "$work/session-elf"
 if grep -E 'INTERP|DYNAMIC|NEEDED|GNU_STACK.*RWE' "$work/session-elf"; then
     echo 'expected a static session executable' >&2
@@ -91,22 +90,47 @@ if grep -E 'INTERP|DYNAMIC|NEEDED|GNU_STACK.*RWE' "$work/session-elf"; then
 fi
 chmod +x "$work/session-process"
 printf '\007\001\011' | timeout 10 "$work/session-process" > "$work/program-out" 2> "$work/program-err"
-printf '\012\007\014\011' | cmp - "$work/program-out"
+printf '\012\007\001\011\011' | cmp - "$work/program-out"
 test ! -s "$work/program-err"
 printf '\000\001\377' | timeout 10 "$work/session-process" \
     > "$work/program-out" 2> "$work/program-err"
-printf '\012\000\014\377' | cmp - "$work/program-out"
+printf '\012\000\001\377\377' | cmp - "$work/program-out"
 test ! -s "$work/program-err"
-status=0
-printf '\007\002' | timeout 10 "$work/session-process" \
-    > "$work/program-out" 2> "$work/program-err" || status=$?
-test "$status" -eq 4
-printf '\012\007' | cmp - "$work/program-out"
-test ! -s "$work/program-err"
-status=0
-timeout 10 "$work/session-process" < /dev/null > "$work/program-out" || status=$?
-test "$status" -eq 1
-printf '\012' | cmp - "$work/program-out"
+PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+    < "$examples/program-session-wide.sigmal" > "$work/session-wide"
+chmod +x "$work/session-wide"
+printf '\177' | timeout 10 "$work/session-wide" > "$work/program-out"
+awk 'BEGIN { for (i = 0; i < 256; i++) printf "%c", 42; printf "%c%c%c", 127, 11, 22 }' |
+    cmp - "$work/program-out"
+mkfifo "$work/session-in" "$work/session-out"
+timeout 10 "$work/session-process" < "$work/session-in" > "$work/session-out" &
+session_pid=$!
+exec 3>"$work/session-in"
+exec 4<"$work/session-out"
+dd bs=1 count=1 <&4 > "$work/byte" 2> /dev/null
+printf '\012' | cmp - "$work/byte"
+printf '\007' >&3
+dd bs=1 count=1 <&4 > "$work/byte" 2> /dev/null
+printf '\007' | cmp - "$work/byte"
+printf '\001' >&3
+dd bs=1 count=1 <&4 > "$work/byte" 2> /dev/null
+printf '\001' | cmp - "$work/byte"
+exec 3>&-
+dd bs=1 count=1 <&4 > "$work/byte" 2> /dev/null
+printf '\001' | cmp - "$work/byte"
+exec 4<&-
+wait "$session_pid"
+timeout 10 "$work/session-process" < /dev/null > "$work/program-out"
+printf '\012\000' | cmp - "$work/program-out"
+for name in program-session-short program-session-length program-session-zero; do
+    PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
+        < "$examples/$name.sigmal" > "$work/$name"
+    chmod +x "$work/$name"
+    status=0
+    timeout 10 "$work/$name" < /dev/null > "$work/program-out" || status=$?
+    test "$status" -eq 1
+    test ! -s "$work/program-out"
+done
 PATH=/nonexistent "$cli" x86_64-exe run session --startup linux \
     < "$examples/program-result.sigmal" > "$work/session-invalid"
 chmod +x "$work/session-invalid"

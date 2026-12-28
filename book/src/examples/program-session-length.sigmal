@@ -1,0 +1,6 @@
+&{ List; Result; } = .std.core;
+&{ U8; } = .machine;
+L = List U8;
+\ (_ : L) -> Result L L = Result.Ok L L
+    (List.Cons U8 1 (List.Cons U8 2 (List.Cons U8 0
+        (List.Cons U8 42 (List.Nil U8)))))

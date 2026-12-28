@@ -1,0 +1,33 @@
+&{ Bool; List; Result; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+L = List U8;
+R = Result L L;
+nil = List.Nil U8;
+
+ask = \ (request : U8) (state : U8) -> R = Result.Ok L L
+    (List.Cons U8 1 (List.Cons U8 1 (List.Cons U8 0
+        (List.Cons U8 request (List.Cons U8 state nil)))));
+done = \ (state : U8) -> R = Result.Ok L L
+    (List.Cons U8 0 (List.Cons U8 state nil));
+bad : R = Result.Err L L nil;
+
+\ (frame : L) -> R = ^ frame {
+    Nil => ask 10 0;
+    Cons tag rest => ^ eqWord (widen tag) 0 {
+        True => ^ rest {
+            Nil => bad;
+            Cons state _ => done state;
+        };
+        False => ^ eqWord (widen tag) 1 {
+            True => ^ rest {
+                Nil => bad;
+                Cons byte state => ^ state {
+                    Nil => bad;
+                    Cons _ _ => ask byte byte;
+                };
+            };
+            False => bad;
+        };
+    };
+}

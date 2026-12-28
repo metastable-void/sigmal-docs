@@ -19,26 +19,55 @@ printf 'abc' | "$cli" eval "$src/program-free-bind.sigmal" \
     --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
 printf 'aabdc' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
-printf '\007\001\011' | "$cli" session "$src/program-free-external-replay.sigmal" \
-    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
-printf '\012\007\014\011' | cmp - "$tmp/out"
+printf '\007\001\011' | "$cli" session "$src/program-stateful-session.sigmal" \
+    > "$tmp/out" 2> "$tmp/err"
+printf '\012\007\001\011\011' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
-printf '\007\000\001' | "$cli" session "$src/program-free-external-replay.sigmal" \
-    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err"
-printf '\012\007\013\007' | cmp - "$tmp/out"
+printf '\000\377' | "$cli" session "$src/program-stateful-session.sigmal" \
+    > "$tmp/out" 2> "$tmp/err"
+printf '\012\000\377\377' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
-status=0
-printf '\007\002' | "$cli" session "$src/program-free-external-replay.sigmal" \
-    --unit "free=$src/free.sigmal" > "$tmp/out" 2> "$tmp/err" || status=$?
-test "$status" -eq 4
-printf '\012\007' | cmp - "$tmp/out"
+printf '\177' | "$cli" session "$src/program-session-wide.sigmal" \
+    > "$tmp/out" 2> "$tmp/err"
+awk 'BEGIN { for (i = 0; i < 256; i++) printf "%c", 42; printf "%c%c%c", 127, 11, 22 }' |
+    cmp - "$tmp/out"
 test ! -s "$tmp/err"
-status=0
-"$cli" session "$src/program-free-external-replay.sigmal" \
-    --unit "free=$src/free.sigmal" < /dev/null > "$tmp/out" 2> "$tmp/err" || status=$?
-test "$status" -eq 1
-printf '\012' | cmp - "$tmp/out"
-grep -Fq 'session input ended before a reply' "$tmp/err"
+mkfifo "$tmp/session-in" "$tmp/session-out"
+timeout 10 "$cli" session "$src/program-stateful-session.sigmal" \
+    < "$tmp/session-in" > "$tmp/session-out" &
+session_pid=$!
+exec 3>"$tmp/session-in"
+exec 4<"$tmp/session-out"
+dd bs=1 count=1 <&4 > "$tmp/byte" 2> /dev/null
+printf '\012' | cmp - "$tmp/byte"
+printf '\007' >&3
+dd bs=1 count=1 <&4 > "$tmp/byte" 2> /dev/null
+printf '\007' | cmp - "$tmp/byte"
+printf '\001' >&3
+dd bs=1 count=1 <&4 > "$tmp/byte" 2> /dev/null
+printf '\001' | cmp - "$tmp/byte"
+exec 3>&-
+dd bs=1 count=1 <&4 > "$tmp/byte" 2> /dev/null
+printf '\001' | cmp - "$tmp/byte"
+exec 4<&-
+wait "$session_pid"
+"$cli" session "$src/program-stateful-session.sigmal" \
+    < /dev/null > "$tmp/out" 2> "$tmp/err"
+printf '\012\000' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+for name in program-session-short program-session-length program-session-zero; do
+    status=0
+    "$cli" session "$src/$name.sigmal" < /dev/null \
+        > "$tmp/out" 2> "$tmp/err" || status=$?
+    test "$status" -eq 1
+    test ! -s "$tmp/out"
+    case "$name" in
+        program-session-short) message='session request needs a two-byte length' ;;
+        program-session-length) message='session request length exceeds its frame' ;;
+        program-session-zero) message='session requested input after EOF' ;;
+    esac
+    grep -Fq "$message" "$tmp/err"
+done
 status=0
 "$cli" session "$src/program-result.sigmal" < /dev/null > "$tmp/out" 2> "$tmp/err" || status=$?
 test "$status" -eq 1

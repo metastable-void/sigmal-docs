@@ -225,7 +225,7 @@ impl LinkOptions<'_> {
         self.link_pure_stream(entry, unit, false)
     }
 
-    /// Link a checked reply-log program with the built-in Linux session adapter.
+    /// Link a checked byte-state program with the built-in Linux session adapter.
     pub fn link_pure_session(
         self,
         entry: &crate::Export<'_>,
