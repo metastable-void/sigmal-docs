@@ -1,0 +1,23 @@
+&{ Nat; Fin; List; Option; ByteString; } = .std.core;
+&{ U8; U32; wrapAdd; lowByte; } = .machine;
+
+count = \ (n : Nat) -> U32 = ^ n {
+    Zero => 0;
+    S k => wrapAdd (count k) 1;
+};
+trace = \ (n : Nat) (i : Fin n) -> List U8 = ^ i {
+    First k => List.Cons U8 (lowByte (count k)) (List.Nil U8);
+    Next k previous => List.Cons U8 (lowByte (count k)) (trace k previous);
+};
+label = \ (xs : List U8) -> Option ByteString = ^ xs {
+    Nil => Option.None ByteString;
+    Cons _ _ => Option.Some ByteString b"\x02";
+};
+
+\ (xs : List U8) -> List U8 = ^ label xs {
+    None => List.Nil U8;
+    Some s => ^ s.octets {
+        Nil => List.Nil U8;
+        Cons first _ => trace 256 first;
+    };
+}

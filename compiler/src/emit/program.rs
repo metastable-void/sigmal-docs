@@ -2,6 +2,7 @@
 //! Lower checked pure terms to a scratch-backed runtime program.
 use super::*;
 use crate::kernel::{Children, Nat, Symbol, UNIT, word_type};
+use crate::syntax::Literal;
 mod runtime;
 pub(crate) use runtime::program_ir;
 
@@ -95,6 +96,15 @@ enum Expr {
         count: u128,
         tag: usize,
     },
+    ClosedBytes {
+        bytes: Vec<u8>,
+        first: usize,
+        next: usize,
+        cons: usize,
+        wrap: usize,
+        octets: usize,
+        nat: usize,
+    },
     WordNat {
         var: Id,
         tag: usize,
@@ -159,6 +169,7 @@ impl Expr {
             Self::Var(_)
             | Self::Word(_)
             | Self::ClosedNat { .. }
+            | Self::ClosedBytes { .. }
             | Self::WordNat { .. }
             | Self::Scalar { .. } => Vec::new(),
             Self::Construct { ref fields, .. } => fields.clone(),
@@ -302,6 +313,12 @@ impl Program {
                 )
             {
                 memo.insert(id, k.free_variables(id)?.iter().copied().collect());
+            }
+        }
+        // DECISION(2026-12-28): Share each closed byte string across calls. Why: rebuilding its Fin bounds for every input byte can exhaust caller scratch on a valid bounded input.
+        for (&id, expr) in &terms {
+            if matches!(expr, Expr::ClosedBytes { .. }) {
+                memo.insert(id, BTreeSet::new());
             }
         }
         for (&answer, &deferred) in &answer_modes {
@@ -700,6 +717,31 @@ impl Program {
                 })
             }
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
+            Node::Literal(Literal::Bytes(bytes)) => {
+                let p = k.sequence_profile()?;
+                let (fin, list, byte_string) = (p.fin.value, p.list.value, p.byte_string);
+                let bound = k.natural(Nat::Small(256))?;
+                let fin = k.apply(fin, bound, 0)?;
+                let (fin, _) = k.spine(fin)?;
+                let list = k.apply(list, U8, 0)?;
+                let (list, _) = k.spine(list)?;
+                let (byte_string, _) = k.spine(byte_string)?;
+                let first = k.family(fin)?.index(&"First".into())?;
+                let next = k.family(fin)?.index(&"Next".into())?;
+                let cons = k.family(list)?.index(&"Cons".into())?;
+                let wrap = k.family(byte_string)?.index(&"Wrap".into())?;
+                let octets = Self::key(keys, "octets".into())?;
+                let nat = k.family(NAT)?.index(&"S".into())?;
+                Ok(Expr::ClosedBytes {
+                    bytes,
+                    first,
+                    next,
+                    cons,
+                    wrap,
+                    octets,
+                    nat,
+                })
+            }
             // Supported primitive type values occupy an inert runtime slot.
             // A stored constructor still binds its uniform argument before a value field.
             Node::Atom if word_type(id).is_some() || matches!(id, FLOAT32 | FLOAT64) => {

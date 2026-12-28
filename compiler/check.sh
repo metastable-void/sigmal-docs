@@ -532,6 +532,10 @@ sh compiler/tests/list-output.sh "$cli" "$work"
     < book/src/examples/program-free-external-replay.sigmal > "$work/free-replay-program-wasm.o"
 "$cli" wasm32-object decreaseProgram program \
     < book/src/examples/program-decrease.sigmal > "$work/decrease-program-wasm.o"
+"$cli" wasm32-object byteLabel program \
+    < book/src/examples/program-byte-string-value.sigmal > "$work/byte-value-program-wasm.o"
+"$cli" wasm32-object traceBounds program \
+    < book/src/examples/program-byte-string-bound.sigmal > "$work/byte-bound-program-wasm.o"
 "$cli" wasm32-object checkedFilter program \
     < book/src/examples/program-result.sigmal > "$work/result-program-wasm.o"
 "$cli" wasm32-object errorTwice program \
@@ -606,6 +610,8 @@ wasm-validate "$work/tidy-program.wasm"
     --object "freeBound=$work/free-bind-program-wasm.o" \
     --object "freeReplay=$work/free-replay-program-wasm.o" \
     --object "decreaseProgram=$work/decrease-program-wasm.o" \
+    --object "byteLabel=$work/byte-value-program-wasm.o" \
+    --object "traceBounds=$work/byte-bound-program-wasm.o" \
     --object "checkedFilter=$work/result-program-wasm.o" \
     --object "errorTwice=$work/result-error-program-wasm.o" \
     --object "leftmostProgram=$work/tree-shared-program-wasm.o" \
@@ -694,6 +700,10 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-free-external-replay.sigmal > "$work/free-replay-program.o"
         "$cli" x86_64-object decreaseProgram program \
             < book/src/examples/program-decrease.sigmal > "$work/decrease-program.o"
+        "$cli" x86_64-object byteLabel program \
+            < book/src/examples/program-byte-string-value.sigmal > "$work/byte-value-program.o"
+        "$cli" x86_64-object traceBounds program \
+            < book/src/examples/program-byte-string-bound.sigmal > "$work/byte-bound-program.o"
         "$cli" x86_64-object checkedFilter program \
             < book/src/examples/program-result.sigmal > "$work/result-program.o"
         "$cli" x86_64-object errorTwice program \
@@ -756,6 +766,8 @@ case $(uname -s):$(uname -m) in
             "$work/free-bind-program.o" \
             "$work/free-replay-program.o" \
             "$work/decrease-program.o" \
+            "$work/byte-value-program.o" \
+            "$work/byte-bound-program.o" \
             "$work/result-program.o" \
             "$work/result-error-program.o" \
             "$work/tree-shared-program.o" "$work/tree-right-program.o" \

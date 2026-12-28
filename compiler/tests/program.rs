@@ -137,6 +137,43 @@ fn byte_string_choice_lowers_after_runtime_selection() {
 }
 
 #[test]
+fn byte_string_value_lowers_through_an_option() {
+    let source = include_str!("../../book/src/examples/program-byte-string-value.sigmal");
+    for (literal, expected) in [
+        ("b\"\\x00\\xffdata\\n\"", b"\x00\xffdata\n".as_slice()),
+        ("b\"\"", b"".as_slice()),
+        ("b\"\\x00\"", b"\x00".as_slice()),
+        ("b\"\\xff\"", b"\xff".as_slice()),
+    ] {
+        let source = source.replace("b\"\\x00\\xffdata\\n\"", literal);
+        let unit = Compiler::new().check(source.as_bytes()).unwrap();
+        assert_eq!(unit.eval_program(b"").unwrap().unwrap(), b"");
+        assert_eq!(unit.eval_program(b"A").unwrap().unwrap(), expected);
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = unit.program_ir("byteLabel", target).unwrap();
+            assert!(ir.contains("@sigmal.program.bytes"));
+            if literal != "b\"\"" {
+                assert!(ir.contains("_overlap = and i1"));
+            }
+            assert!(ir.len() < 100_000);
+        }
+    }
+}
+
+#[test]
+fn byte_string_runtime_position_keeps_its_checked_bounds() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-bound.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(unit.eval_program(b"A").unwrap().unwrap(), [255, 254, 253]);
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("traceBounds", target).is_ok());
+    }
+}
+
+#[test]
 fn byte_string_match_lowers_after_constructor_selection() {
     let unit = Compiler::new()
         .check(include_bytes!(

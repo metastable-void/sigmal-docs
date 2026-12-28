@@ -14,6 +14,14 @@ pub(crate) fn program_ir(unit: &Checked, name: &str, target: Target) -> Result<S
     } else {
         ir.push_str("  %input_size = add i64 %input_len, 0\n  %output_size = add i64 %output_cap, 0\n  %scratch_size = add i64 %scratch_words, 0\n");
     }
+    // A bare Wasm caller can otherwise place scratch over a literal data segment.
+    for (&id, expr) in &program.terms {
+        if let Expr::ClosedBytes { bytes, .. } = expr
+            && !bytes.is_empty()
+        {
+            writeln!(ir, "  %literal{id}_start = ptrtoint ptr @sigmal.program.literal{id} to i64\n  %literal{id}_end = add i64 %literal{id}_start, {}\n  %literal{id}_scratch = ptrtoint ptr %scratch to i64\n  %literal{id}_span = shl i64 %scratch_size, 3\n  %literal{id}_scratch_end = add i64 %literal{id}_scratch, %literal{id}_span\n  %literal{id}_before = icmp ult i64 %literal{id}_scratch, %literal{id}_end\n  %literal{id}_after = icmp ult i64 %literal{id}_start, %literal{id}_scratch_end\n  %literal{id}_overlap = and i1 %literal{id}_before, %literal{id}_after\n  br i1 %literal{id}_overlap, label %exhausted, label %literal{id}_ready\nliteral{id}_ready:", bytes.len()).unwrap();
+        }
+    }
     let memo = !program.memo.is_empty();
     let header = if memo { 6 } else { 5 };
     ir.push_str(
@@ -92,12 +100,37 @@ decode_done:
     emit_output(&mut ir, size, program.result_tags);
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
     emit_helpers(&mut ir, &program.memo);
+    if program.terms.values().any(|expr| {
+        matches!(
+            expr,
+            Expr::ClosedNat { .. } | Expr::ClosedBytes { .. } | Expr::WordNat { .. }
+        )
+    }) {
+        emit_nat_helper(&mut ir);
+    }
     if program
         .terms
         .values()
-        .any(|expr| matches!(expr, Expr::ClosedNat { .. } | Expr::WordNat { .. }))
+        .any(|expr| matches!(expr, Expr::ClosedBytes { .. }))
     {
-        emit_nat_helper(&mut ir);
+        emit_bytes_helper(&mut ir);
+    }
+    for (&id, expr) in &program.terms {
+        if let Expr::ClosedBytes { bytes, .. } = expr {
+            write!(
+                ir,
+                "@sigmal.program.literal{id} = private constant [{} x i8] [",
+                bytes.len()
+            )
+            .unwrap();
+            for (index, byte) in bytes.iter().enumerate() {
+                if index != 0 {
+                    ir.push_str(", ");
+                }
+                write!(ir, "i8 {byte}").unwrap();
+            }
+            ir.push_str("]\n");
+        }
     }
     ir.push_str("declare void @llvm.trap()\nattributes #0 = { \"no-builtins\" }\n");
     program.kernel.spend(ir.len() - charged)?;
@@ -119,6 +152,17 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
         }
         Expr::ClosedNat { count, tag } => {
             writeln!(ir, "  %nat{id} = call i64 @sigmal.program.nat(ptr %scratch, i128 {}, i64 {tag})\n  %nat{id}_ok = icmp ne i64 %nat{id}, 0\n  br i1 %nat{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %nat{id}, ptr %value_slot, align 1\n  br label %resume", count as i128).unwrap();
+        }
+        Expr::ClosedBytes {
+            ref bytes,
+            first,
+            next,
+            cons,
+            wrap,
+            octets,
+            nat,
+        } => {
+            writeln!(ir, "  %bytes{id} = call i64 @sigmal.program.bytes(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {}, i64 {first}, i64 {next}, i64 {cons}, i64 {wrap}, i64 {octets}, i64 {nat})\n  %bytes{id}_ok = icmp ne i64 %bytes{id}, 0\n  br i1 %bytes{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %bytes{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
         }
         Expr::WordNat { var, tag } => {
             writeln!(ir, "  %word{id}_env = load i64, ptr %env_slot, align 1\n  %word{id} = call i64 @sigmal.program.lookup(ptr %scratch, i64 %word{id}_env, i64 {var})\n  %word{id}_zero = icmp eq i64 %word{id}, 0\n  br i1 %word{id}_zero, label %term{id}_zero, label %term{id}_nonzero\nterm{id}_zero:\n  store i64 0, ptr %value_slot, align 1\n  br label %resume\nterm{id}_nonzero:\n  %word{id}_count = zext i64 %word{id} to i128\n  %word{id}_nat = call i64 @sigmal.program.nat(ptr %scratch, i128 %word{id}_count, i64 {tag})\n  %word{id}_ok = icmp ne i64 %word{id}_nat, 0\n  br i1 %word{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %word{id}_nat, ptr %value_slot, align 1\n  br label %resume").unwrap();
@@ -227,6 +271,111 @@ ready:
   br label %loop
 finish:
   ret i64 %tail
+full:
+  ret i64 0
+}
+",
+    );
+}
+
+fn emit_bytes_helper(ir: &mut String) {
+    // DECISION(2026-12-28): Build the checked Fin and record constructors in scratch. Why: a byte literal can escape a runtime-selected option, where compile-time choice reduction cannot expose its octets.
+    ir.push_str(
+        r"define internal i64 @sigmal.program.bytes(ptr %scratch, ptr %data, i64 %length, i64 %first_tag, i64 %next_tag, i64 %cons_tag, i64 %wrap_tag, i64 %octets_key, i64 %nat_tag) #0 {
+entry:
+  br label %byte_loop
+byte_loop:
+  %index = phi i64 [ %length, %entry ], [ %previous, %cons_ready ]
+  %tail = phi i64 [ 0, %entry ], [ %cons_ref, %cons_ready ]
+  %finished = icmp eq i64 %index, 0
+  br i1 %finished, label %row, label %byte_start
+byte_start:
+  %previous = sub i64 %index, 1
+  %byte_ptr = getelementptr i8, ptr %data, i64 %previous
+  %byte_narrow = load i8, ptr %byte_ptr, align 1
+  %byte = zext i8 %byte_narrow to i64
+  %start = sub i64 255, %byte
+  %start_wide = zext i64 %start to i128
+  %bound_first = call i64 @sigmal.program.nat(ptr %scratch, i128 %start_wide, i64 %nat_tag)
+  %zero_start = icmp eq i64 %start, 0
+  %bound_ok = icmp ne i64 %bound_first, 0
+  %start_ok = or i1 %zero_start, %bound_ok
+  br i1 %start_ok, label %first, label %full
+first:
+  %first_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 2)
+  %first_ok = icmp ne i64 %first_ref, 0
+  br i1 %first_ok, label %first_ready, label %full
+first_ready:
+  %first_base = sub i64 %first_ref, 1
+  %first_bound_index = add i64 %first_base, 1
+  %first_tag_ptr = getelementptr i64, ptr %scratch, i64 %first_base
+  %first_bound_ptr = getelementptr i64, ptr %scratch, i64 %first_bound_index
+  store i64 %first_tag, ptr %first_tag_ptr, align 1
+  store i64 %bound_first, ptr %first_bound_ptr, align 1
+  br label %step_loop
+step_loop:
+  %step = phi i64 [ 0, %first_ready ], [ %step_next, %next_ready ]
+  %bound = phi i64 [ %bound_first, %first_ready ], [ %bound_next, %next_ready ]
+  %position = phi i64 [ %first_ref, %first_ready ], [ %next_ref, %next_ready ]
+  %steps_done = icmp eq i64 %step, %byte
+  br i1 %steps_done, label %cons, label %make_bound
+make_bound:
+  %bound_next = call i64 @sigmal.program.alloc(ptr %scratch, i64 2)
+  %next_bound_ok = icmp ne i64 %bound_next, 0
+  br i1 %next_bound_ok, label %bound_ready, label %full
+bound_ready:
+  %bound_base = sub i64 %bound_next, 1
+  %bound_field_index = add i64 %bound_base, 1
+  %bound_tag_ptr = getelementptr i64, ptr %scratch, i64 %bound_base
+  %bound_field_ptr = getelementptr i64, ptr %scratch, i64 %bound_field_index
+  store i64 %nat_tag, ptr %bound_tag_ptr, align 1
+  store i64 %bound, ptr %bound_field_ptr, align 1
+  %next_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
+  %next_ok = icmp ne i64 %next_ref, 0
+  br i1 %next_ok, label %next_ready, label %full
+next_ready:
+  %next_base = sub i64 %next_ref, 1
+  %next_bound_index = add i64 %next_base, 1
+  %next_position_index = add i64 %next_base, 2
+  %next_tag_ptr = getelementptr i64, ptr %scratch, i64 %next_base
+  %next_bound_ptr = getelementptr i64, ptr %scratch, i64 %next_bound_index
+  %next_position_ptr = getelementptr i64, ptr %scratch, i64 %next_position_index
+  store i64 %next_tag, ptr %next_tag_ptr, align 1
+  store i64 %bound_next, ptr %next_bound_ptr, align 1
+  store i64 %position, ptr %next_position_ptr, align 1
+  %step_next = add i64 %step, 1
+  br label %step_loop
+cons:
+  %cons_ref = call i64 @sigmal.program.cons(ptr %scratch, i64 %position, i64 %tail, i64 %cons_tag)
+  %cons_ok = icmp ne i64 %cons_ref, 0
+  br i1 %cons_ok, label %cons_ready, label %full
+cons_ready:
+  br label %byte_loop
+row:
+  %row_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
+  %row_ok = icmp ne i64 %row_ref, 0
+  br i1 %row_ok, label %row_ready, label %full
+row_ready:
+  %row_base = sub i64 %row_ref, 1
+  %row_value_index = add i64 %row_base, 1
+  %row_rest_index = add i64 %row_base, 2
+  %row_key_ptr = getelementptr i64, ptr %scratch, i64 %row_base
+  %row_value_ptr = getelementptr i64, ptr %scratch, i64 %row_value_index
+  %row_rest_ptr = getelementptr i64, ptr %scratch, i64 %row_rest_index
+  store i64 %octets_key, ptr %row_key_ptr, align 1
+  store i64 %tail, ptr %row_value_ptr, align 1
+  store i64 0, ptr %row_rest_ptr, align 1
+  %wrap_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 2)
+  %wrap_ok = icmp ne i64 %wrap_ref, 0
+  br i1 %wrap_ok, label %wrap_ready, label %full
+wrap_ready:
+  %wrap_base = sub i64 %wrap_ref, 1
+  %wrap_field_index = add i64 %wrap_base, 1
+  %wrap_tag_ptr = getelementptr i64, ptr %scratch, i64 %wrap_base
+  %wrap_field_ptr = getelementptr i64, ptr %scratch, i64 %wrap_field_index
+  store i64 %wrap_tag, ptr %wrap_tag_ptr, align 1
+  store i64 %row_ref, ptr %wrap_field_ptr, align 1
+  ret i64 %wrap_ref
 full:
   ret i64 0
 }

@@ -116,6 +116,12 @@ extern int errorTwice(const uint8_t *input, size_t input_len,
 extern int decreaseProgram(const uint8_t *input, size_t input_len,
                            uint8_t *output, size_t output_cap, size_t *output_len,
                            uint64_t *scratch, size_t scratch_words);
+extern int byteLabel(const uint8_t *input, size_t input_len, uint8_t *output,
+                     size_t output_cap, size_t *output_len, uint64_t *scratch,
+                     size_t scratch_words);
+extern int traceBounds(const uint8_t *input, size_t input_len, uint8_t *output,
+                       size_t output_cap, size_t *output_len, uint64_t *scratch,
+                       size_t scratch_words);
 
 int check_programs(void) {
     static const uint8_t input[] = {10, 'a', 10, 10, 'b'};
@@ -993,5 +999,35 @@ int check_programs(void) {
     if (decreaseProgram(decrease_input, 5, output, sizeof output, &length,
                         share_scratch, 5) != 2 || length != 99 || output[0] != 0xa5)
         return 64;
+    static const uint8_t label_input[] = {'A'};
+    static const uint8_t label_expected[] = {0, 255, 'd', 'a', 't', 'a', '\n'};
+    length = 99;
+    if (byteLabel(label_input, 0, output, sizeof output, &length,
+                  share_scratch, 16384) != 0 || length != 0)
+        return 65;
+    length = 99;
+    if (byteLabel(label_input, 1, output, sizeof output, &length,
+                  share_scratch, 16384) != 0 || length != sizeof label_expected)
+        return 66;
+    for (size_t i = 0; i < sizeof label_expected; ++i) {
+        if (output[i] != label_expected[i])
+            return 67;
+    }
+    output[0] = 0xa5;
+    share_scratch[1024] = UINT64_C(0xa5a5a5a5a5a5a5a5);
+    length = 99;
+    if (byteLabel(label_input, 1, output, sizeof output, &length,
+                  share_scratch, 1024) != 2 || length != 99 || output[0] != 0xa5 ||
+        share_scratch[1024] != UINT64_C(0xa5a5a5a5a5a5a5a5))
+        return 68;
+    static const uint8_t bounds_expected[] = {255, 254, 253};
+    length = 99;
+    if (traceBounds(label_input, 1, output, sizeof output, &length,
+                    share_scratch, 16384) != 0 || length != sizeof bounds_expected)
+        return 69;
+    for (size_t i = 0; i < sizeof bounds_expected; ++i) {
+        if (output[i] != bounds_expected[i])
+            return 70;
+    }
     return 0;
 }

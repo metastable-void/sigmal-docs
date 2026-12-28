@@ -1,0 +1,12 @@
+&{ List; Option; ByteString; bytes; } = .std.core;
+&{ U8; } = .machine;
+
+label = \ (xs : List U8) -> Option ByteString = ^ xs {
+    Nil => Option.None ByteString;
+    Cons _ _ => Option.Some ByteString b"\x00\xffdata\n";
+};
+
+\ (xs : List U8) -> List U8 = ^ label xs {
+    None => List.Nil U8;
+    Some s => bytes.toList s;
+}
