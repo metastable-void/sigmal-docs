@@ -1,0 +1,9 @@
+Nat = .std.core.Nat;
+&{ U32; U64; wrapAdd64; } = .machine;
+State = &{ a : U64; b : U64; };
+walk = \ (n : Nat) (s : State) -> State = ^ n {
+    Zero => s;
+    S k => walk k (&{ a = s.b; b = wrapAdd64 s.a s.b; });
+};
+\ (n : U32) (m : U64) -> U64 =
+    (walk (.std.low.convert.u32.nat n) (&{ a = m; b = 1; })).a

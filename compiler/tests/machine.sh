@@ -343,6 +343,8 @@ check_word_nat() (
     fi
     for target in x86_64 wasm32; do
         "$cli" "$target-object" wordPower 2 < "$src" > "$work/$target-word-nat.o"
+        "$cli" "$target-object" wordAcc 2 \
+            < book/src/examples/word-nat-accumulator.sigmal > "$work/$target-word-nat-accumulator.o"
         "$cli" "$target-object" wordAfter 2 \
             < book/src/examples/word-nat-after.sigmal > "$work/$target-word-nat-after.o"
         "$cli" "$target-object" wordNested 1 \
@@ -417,6 +419,8 @@ check_word_nat() (
             < book/src/examples/word-nat-record-constant.sigmal > "$work/$target-word-nat-record-constant.o"
         "$cli" "$target-object" trailingRecord 'U32,U64->U64' \
             < book/src/examples/word-nat-record-trailing.sigmal > "$work/$target-word-nat-record-trailing.o"
+        "$cli" "$target-object" recordAcc 'U32,U64->U64' \
+            < book/src/examples/word-nat-record-accumulator.sigmal > "$work/$target-word-nat-record-accumulator.o"
         "$cli" "$target-object" scalarNestedStep 'U32,U32->U64' \
             < book/src/examples/word-nat-scalar-nested-step.sigmal > "$work/$target-word-nat-scalar-nested-step.o"
     done
@@ -432,7 +436,8 @@ check_word_nat() (
     cmp "$work/variant-bool-c-api-x86.o" "$work/x86_64-variant-bool.o"
     cmp "$work/variant-bool-c-api-wasm.o" "$work/wasm32-variant-bool.o"
     "$cc" -std=c11 -O2 -Wall -Wextra -Werror "$caller" \
-        "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-after.o" \
+        "$work/x86_64-word-nat.o" "$work/x86_64-word-nat-accumulator.o" \
+        "$work/x86_64-word-nat-after.o" \
         "$work/x86_64-word-nat-nested.o" "$work/x86_64-word-nat-test.o" \
         "$work/x86_64-word-nat-bool.o" "$work/x86_64-word-nat64.o" \
         "$work/x86_64-word-nat-constant.o" "$work/x86_64-word-nat-constant64.o" \
@@ -451,6 +456,7 @@ check_word_nat() (
         "$work/x86_64-word-nat-record-mixed.o" \
         "$work/x86_64-word-nat-record-constant.o" \
         "$work/x86_64-word-nat-record-trailing.o" \
+        "$work/x86_64-word-nat-record-accumulator.o" \
         "$work/x86_64-word-nat-scalar-nested-step.o" \
         "$work/x86_64-repeat-word-nat.o" \
         "$work/x86_64-ram-fold-bounds.o" \
@@ -467,6 +473,7 @@ check_word_nat() (
         -Wall -Wextra -Werror -DTEST_WASM -c "$caller" -o "$work/word-nat-caller.o"
     "$cli" wasm32 checkWordNat 0 --import-u32 check_word_nat \
         --object "power=$work/wasm32-word-nat.o" \
+        --object "accumulator=$work/wasm32-word-nat-accumulator.o" \
         --object "after=$work/wasm32-word-nat-after.o" \
         --object "nested=$work/wasm32-word-nat-nested.o" \
         --object "test=$work/wasm32-word-nat-test.o" \
@@ -490,6 +497,7 @@ check_word_nat() (
         --object "record-mixed=$work/wasm32-word-nat-record-mixed.o" \
         --object "record-constant=$work/wasm32-word-nat-record-constant.o" \
         --object "record-trailing=$work/wasm32-word-nat-record-trailing.o" \
+        --object "record-accumulator=$work/wasm32-word-nat-record-accumulator.o" \
         --object "scalar-nested-step=$work/wasm32-word-nat-scalar-nested-step.o" \
         --object "repeat-word-nat=$work/wasm32-repeat-word-nat.o" \
         --object "ram-fold-bounds=$work/wasm32-ram-fold-bounds.o" \

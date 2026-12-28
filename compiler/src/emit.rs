@@ -626,7 +626,8 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
     let pred = k.put(Node::Var)?;
     let acc = k.put(Node::Var)?;
     let next = if let Some(arg) = trailing {
-        zero = k.apply(zero, arg, 0)?;
+        let zero_branch = zero;
+        zero = k.apply(zero_branch, arg, 0)?;
         if elim.recursive {
             let ih = k.put(Node::Var)?;
             let open = k.specialize(step, &[pred, ih, arg], 0)?;
@@ -639,10 +640,35 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<(Id, Id
             let applied = k.apply(ih, arg, 0)?;
             let restored = k.replace(next, acc, applied, 0)?;
             // DECISION(2026-12-26): Check one trailing argument by conversion before using a scalar accumulator. Why: the step may use its induction hypothesis at another argument. Rejected: distributing application through the match (unsound).
-            if !k.equal(open, restored, 0)? {
-                return Ok(None);
+            if k.equal(open, restored, 0)? {
+                next
+            } else {
+                // DECISION(2026-12-28): Lower a tail call only when its zero arm is identity and its step passes one independent state to the hypothesis. Why: the checked recursor then matches one finite scalar loop.
+                let Node::Pi {
+                    var,
+                    domain,
+                    result,
+                } = *k.get(motive)
+                else {
+                    return Ok(None);
+                };
+                let at_acc = k.replace(result, var, acc, 0)?;
+                let at_zero = k.apply(zero_branch, acc, 0)?;
+                let body = k.specialize(step, &[pred, ih, acc], 0)?;
+                let Node::App(callee, next) = *k.get(body) else {
+                    return Ok(None);
+                };
+                if !k.equal(domain, output_ty, 0)?
+                    || !k.equal(at_acc, output_ty, 0)?
+                    || !k.equal(at_zero, acc, 0)?
+                    || callee != ih
+                    || k.mentions(next, ih)?
+                {
+                    return Ok(None);
+                }
+                zero = arg;
+                next
             }
-            next
         } else {
             k.specialize(step, &[pred, arg], 0)?
         }

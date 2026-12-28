@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 extern uint32_t wordPower(uint32_t base, uint32_t count);
+extern uint32_t wordAcc(uint32_t count, uint32_t seed);
 extern uint32_t wordAfter(uint32_t base, uint32_t count);
 extern uint32_t wordNested(uint32_t count);
 extern uint32_t wordTest(uint32_t base, uint32_t count);
@@ -26,6 +27,7 @@ extern uint64_t nestedRecord(uint32_t count);
 extern uint64_t mixedRecord(uint32_t count);
 extern uint64_t constantRecord(uint64_t count);
 extern uint64_t trailingRecord(uint32_t count, uint64_t seed);
+extern uint64_t recordAcc(uint32_t count, uint64_t seed);
 extern uint64_t scalarNestedStep(uint32_t count, uint32_t inner);
 extern uint32_t repeatFold(uint32_t current, uint32_t count);
 extern uint32_t ramFoldBounds(const uint8_t *data, uint32_t start,
@@ -71,6 +73,7 @@ int check_word_nat(void) {
     for (unsigned i = 0; i < sizeof record_seeds / sizeof record_seeds[0]; ++i) {
         uint64_t x = record_seeds[i], y = 1;
         for (uint32_t n = 0; n <= 20; ++n) {
+            if (recordAcc(n, record_seeds[i]) != x) return 143;
             if (trailingRecord(n, record_seeds[i]) != x + y) return 132;
             uint64_t next = x + y;
             x = y;
@@ -95,6 +98,10 @@ int check_word_nat(void) {
             uint32_t expected = 1;
             for (uint32_t k = 0; k < counts[j]; ++k) expected *= bases[i];
             if (wordPower(bases[i], counts[j]) != expected) return 1 + i * 8 + j;
+            uint32_t tail_expected = bases[i];
+            for (uint32_t k = 0; k < counts[j]; ++k)
+                tail_expected = tail_expected * 3u + 1u;
+            if (wordAcc(counts[j], bases[i]) != tail_expected) return 142;
             if (wordAfter(bases[i], counts[j]) != expected * 3u + 1u)
                 return 200 + i * 8 + j;
             uint32_t power3 = 1;

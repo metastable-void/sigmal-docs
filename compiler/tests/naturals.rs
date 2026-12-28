@@ -46,13 +46,54 @@ fn a_word_fold_with_a_trailing_argument_keeps_recursive_calls_at_that_argument()
             .unwrap()
             .contains("icmp ne i64")
     );
-    for step in [
+    let tail = source.replace(
+        "S k => wrapAdd64 (walk k m) 1;",
         "S k => walk k (wrapAdd64 m 1);",
+    );
+    let tail_checked = check(&tail);
+    assert!(
+        bound
+            .llvm_ir(&tail_checked)
+            .unwrap()
+            .contains("%nat_acc0 = phi i64 [ %arg1, %entry ]")
+    );
+    let tail_package = tail_checked.into_proof_package().unwrap();
+    let tail_replayed = Compiler::new()
+        .replay(
+            &tail_package,
+            b".machine.U32 -> .machine.U64 -> .machine.U64",
+        )
+        .unwrap();
+    assert!(
+        bound
+            .llvm_ir(&tail_replayed)
+            .unwrap()
+            .contains("nat_latch0:")
+    );
+    let changed_zero = tail.replace("Zero => m;", "Zero => wrapAdd64 m 7;");
+    assert_ne!(changed_zero, tail);
+    assert!(bound.llvm_ir(&check(&changed_zero)).is_err());
+    let duplicate = source.replace(
+        "S k => wrapAdd64 (walk k m) 1;",
         "S k => wrapAdd64 (walk k m) (walk k (wrapAdd64 m 1));",
-    ] {
-        let changed = source.replace("S k => wrapAdd64 (walk k m) 1;", step);
-        assert!(bound.llvm_ir(&check(&changed)).is_err(), "{step}");
-    }
+    );
+    assert!(bound.llvm_ir(&check(&duplicate)).is_err());
+}
+
+#[test]
+fn a_tail_recursive_record_updates_its_fields_from_the_same_old_state() {
+    let checked = check(include_str!(
+        "../../book/src/examples/word-nat-record-accumulator.sigmal"
+    ));
+    let ir = Export::new("recordAcc", 2)
+        .with_scalars(&[Scalar::U32, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&checked)
+        .unwrap();
+    assert!(ir.contains("%nat_acc0_0 = phi i64 [ %arg1, %entry ]"));
+    assert!(ir.contains("%nat_acc0_1 = phi i64 [ 1, %entry ]"));
+    assert!(ir.contains("%nat_fold_step0_0 = phi i64 [ %nat_acc0_1, %nat_step0 ]"));
+    assert!(ir.contains("add i64 %nat_acc0_0, %nat_acc0_1"));
 }
 
 #[test]

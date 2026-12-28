@@ -1,0 +1,7 @@
+Nat = .std.core.Nat;
+&{ U32; wrapAdd; wrapMul; } = .machine;
+walk = \ (n : Nat) (m : U32) -> U32 = ^ n {
+    Zero => m;
+    S k => walk k (wrapAdd (wrapMul m 3) 1);
+};
+\ (n : U32) (m : U32) -> U32 = walk (.std.low.convert.u32.nat n) m
