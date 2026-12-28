@@ -3,6 +3,13 @@
 #include <stdint.h>
 #include <string.h>
 
+extern int addKey(const uint8_t *input, size_t input_len, uint32_t key,
+                  uint8_t *output, size_t output_cap, size_t *output_len,
+                  uint64_t *scratch, size_t scratch_words);
+extern int order(const uint8_t *input, size_t input_len, uint32_t a, uint32_t b,
+                 uint8_t *output, size_t output_cap, size_t *output_len,
+                 uint64_t *scratch, size_t scratch_words);
+
 extern int reverseBytes(const uint8_t *input, size_t input_len, uint8_t *output,
                         size_t output_cap, size_t *output_len, uint64_t *scratch,
                         size_t scratch_words);
@@ -147,6 +154,39 @@ int main(void) {
     uint8_t output[8] = {0xa5};
     uint64_t scratch[1024];
     size_t length = 99;
+    const uint8_t keyed[] = {2, 3, 4, 5};
+    if (addKey(input, 4, 1, output, 8, &length, scratch, 1024) != 0 ||
+        length != 4 || memcmp(output, keyed, 4) != 0)
+        return 101;
+    memset(output, 0xa5, sizeof output);
+    length = 99;
+    if (addKey(input, 4, 1, output, 8, &length, scratch, 1) != 2 ||
+        length != 99 || output[0] != 0xa5)
+        return 102;
+    for (size_t words = 5; words < 128; ++words) {
+        memset(output, 0xa5, sizeof output);
+        length = 99;
+        scratch[words] = UINT64_MAX;
+        int status = addKey(input, 4, 1, output, 8, &length, scratch, words);
+        if (scratch[words] != UINT64_MAX)
+            return 105;
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 106;
+        } else if (status != 0 || length != 4 ||
+                   memcmp(output, keyed, 4) != 0) {
+            return 107;
+        }
+    }
+    length = 99;
+    if (addKey(input, 0, 42, output, 8, &length, scratch, 1024) != 0 ||
+        length != 0)
+        return 103;
+    length = 99;
+    if (order(input, 4, 0x12345678u, 0x02345678u, output, 8,
+              &length, scratch, 1024) != 0 || length != 5 ||
+        output[0] != 16 || memcmp(output + 1, input, 4) != 0)
+        return 104;
     if (reverseBytes(input, 4, output, 8, &length, scratch, 512) != 0 ||
         length != 4 || output[0] != 4 || output[1] != 3 ||
         output[2] != 2 || output[3] != 1)

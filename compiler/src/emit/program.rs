@@ -210,6 +210,7 @@ struct Program {
     memo: BTreeMap<Id, BTreeSet<Id>>,
     root: Id,
     input: Id,
+    word_inputs: Vec<Id>,
     list_cons: usize,
     result_tags: Option<(usize, usize)>,
     kernel: Kernel,
@@ -218,6 +219,10 @@ struct Program {
 impl Program {
     // DECISION(2026-12-28): Compile checked contracts and packages through the byte-copy program boundary. Why: they change checking evidence, not the pure runtime term. Rejected: a whole-unit export gate (it rejects valid pure programs).
     fn prepare(unit: &Checked) -> Result<Self> {
+        Self::prepare_with_words(unit, 0)
+    }
+
+    fn prepare_with_words(unit: &Checked, arity: usize) -> Result<Self> {
         let mut k = unit.kernel.clone();
         let list = k
             .sequences
@@ -248,7 +253,30 @@ impl Program {
             ));
         }
         let input = k.put(Node::Var)?;
-        let output = k.replace(result, var, input, 0)?;
+        let mut output = k.replace(result, var, input, 0)?;
+        let mut root = k.apply(unit.result.value, input, 0)?;
+        let mut word_inputs = Vec::new();
+        for _ in 0..arity {
+            let Node::Pi {
+                domain,
+                var,
+                result,
+            } = *k.get(output)
+            else {
+                return Err(Diagnostic::unsupported(
+                    "a pure program needs the requested U32 arguments",
+                ));
+            };
+            if !k.equal(domain, U32, 0)? {
+                return Err(Diagnostic::unsupported(
+                    "a pure program needs the requested U32 arguments",
+                ));
+            }
+            let word = k.put(Node::Var)?;
+            output = k.replace(result, var, word, 0)?;
+            root = k.apply(root, word, 0)?;
+            word_inputs.push(word);
+        }
         let result_tags = if k.equal(output, list_u8, 0)? {
             None
         } else {
@@ -268,20 +296,25 @@ impl Program {
             let family = k.family(head)?;
             Some((family.index(&"Ok".into())?, family.index(&"Err".into())?))
         };
-        let root = k.apply(unit.result.value, input, 0)?;
         Ok(Self {
             terms: BTreeMap::new(),
             memo: BTreeMap::new(),
             root,
             input,
+            word_inputs,
             list_cons: cons,
             result_tags,
             kernel: k,
         })
     }
 
+    #[cfg(test)]
     fn build(unit: &Checked) -> Result<Self> {
-        let mut program = Self::prepare(unit)?;
+        Self::build_with_words(unit, 0)
+    }
+
+    fn build_with_words(unit: &Checked, arity: usize) -> Result<Self> {
+        let mut program = Self::prepare_with_words(unit, arity)?;
         let k = &mut program.kernel;
         let root = program.root;
         let mut terms = BTreeMap::new();

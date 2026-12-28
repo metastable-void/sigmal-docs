@@ -2,6 +2,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+extern int addKey(const uint8_t *input, size_t input_len, uint32_t key,
+                  uint8_t *output, size_t output_cap, size_t *output_len,
+                  uint64_t *scratch, size_t scratch_words);
+extern int order(const uint8_t *input, size_t input_len, uint32_t a, uint32_t b,
+                 uint8_t *output, size_t output_cap, size_t *output_len,
+                 uint64_t *scratch, size_t scratch_words);
+
 extern int tidyProgram(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
@@ -128,6 +135,38 @@ int check_programs(void) {
     uint8_t output[8];
     uint64_t scratch[1024];
     size_t length = 99;
+    static const uint8_t keyed_input[] = {1, 2, 255};
+    if (addKey(keyed_input, 3, 1, output, sizeof output, &length,
+               scratch, 1024) != 0 || length != 3 || output[0] != 2 ||
+        output[1] != 3 || output[2] != 0)
+        return 101;
+    length = 99;
+    output[0] = 0xa5;
+    if (addKey(keyed_input, 3, 1, output, sizeof output, &length,
+               scratch, 1) != 2 || length != 99 || output[0] != 0xa5)
+        return 102;
+    for (size_t words = 5; words < 128; ++words) {
+        length = 99;
+        output[0] = 0xa5;
+        scratch[words] = UINT64_MAX;
+        int status = addKey(keyed_input, 3, 1, output, sizeof output, &length,
+                            scratch, words);
+        if (scratch[words] != UINT64_MAX)
+            return 104;
+        if (status == 2) {
+            if (length != 99 || output[0] != 0xa5)
+                return 105;
+        } else if (status != 0 || length != 3 || output[0] != 2 ||
+                   output[1] != 3 || output[2] != 0) {
+            return 106;
+        }
+    }
+    length = 99;
+    if (order(keyed_input, 3, 0x12345678u, 0x02345678u, output,
+              sizeof output, &length, scratch, 1024) != 0 || length != 4 ||
+        output[0] != 16 || output[1] != 1 || output[2] != 2 ||
+        output[3] != 255)
+        return 103;
     if (tidyProgram(input, sizeof input, output, sizeof output, &length,
                     scratch, 512) != 0)
         return 1;

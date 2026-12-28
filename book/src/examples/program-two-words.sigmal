@@ -1,0 +1,5 @@
+&{ List; } = .std.core;
+&{ U8; U32; wrapSub; shiftRight; lowByte; } = .machine;
+
+\ (xs : List U8) (a : U32) (b : U32) -> List U8 =
+    List.Cons U8 (lowByte (shiftRight (wrapSub a b) 24)) xs

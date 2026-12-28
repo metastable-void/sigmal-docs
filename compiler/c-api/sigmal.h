@@ -117,15 +117,17 @@ enum { SIGMAL_NAT_IR = 12, SIGMAL_NAT_OBJECT = 13 };
    the checked forward-producer shape fails the request. */
 enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
 /* Checked pure List U8 program export. The result is List U8 or the standard
-   Result (List U8) (List U8). Unsupported runtime terms, ownership contracts,
-   and package evidence return REQUEST_FAILED. An emitter limit, including a
-   closed Nat above u128, returns CHECK_INCOMPLETE. Use arity zero, WASM32, X86_64
-   or WINDOWS_X86_64, and no bindings, imports or objects.
+   Result (List U8) (List U8). Unsupported runtime terms return REQUEST_FAILED.
+   An emitter limit, including a
+   closed Nat above u128, returns CHECK_INCOMPLETE. Use arity 0 through 57,
+   WASM32, X86_64 or WINDOWS_X86_64, and no bindings, imports or objects.
    IR needs no LLVM backend; OBJECT needs the selected embedded backend.
    The generated entry takes:
      uint32_t entry(const uint8_t *input, size_t input_len,
+                    uint32_t arg0, ...,
                     uint8_t *output, size_t output_cap, size_t *output_len,
                     uint64_t *scratch, size_t scratch_words);
+   The arg0, ... sequence has exactly arity words and is absent at arity zero.
    All nonempty ranges must be valid. Scratch is writable and disjoint from
    input, output, and output_len. Input and output may overlap. output_len is
    writable and disjoint from input and output. The entry retains no pointers.

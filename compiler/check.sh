@@ -62,6 +62,7 @@ write_fixture() {
     write_fixture variant_nat_source book/src/examples/variant-nat-bump.sigmal
     write_fixture variant_score_source book/src/examples/variant-score.sigmal
     write_fixture program_reverse_source book/src/examples/program-reverse.sigmal
+    write_fixture program_word_source book/src/examples/program-word-argument.sigmal
     write_fixture identity_source "$fixture"
     write_fixture identity_consumer book/src/examples/imported-identity.sigmal
     write_fixture invalid_identity_source "$work/invalid.sigmal"
@@ -496,6 +497,10 @@ check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
 "$cli" wasm32-object reverseBytes program \
     < book/src/examples/program-reverse.sigmal > "$work/reverse-program-wasm.o"
+"$cli" wasm32-object addKey program/1 \
+    < book/src/examples/program-word-argument.sigmal > "$work/word-program-wasm.o"
+"$cli" wasm32-object order program/2 \
+    < book/src/examples/program-two-words.sigmal > "$work/two-word-program-wasm.o"
 "$cli" wasm32-object escapeProgram program \
     < book/src/examples/list-byte-escape.sigmal > "$work/escape-program-wasm.o"
 "$cli" wasm32-object tidyProgram program \
@@ -593,6 +598,8 @@ wasm-validate "$work/tidy-program.wasm"
     -o "$work/program-wasm-caller.o"
 "$cli" wasm32 --link-objects check_programs \
     --object "caller=$work/program-wasm-caller.o" \
+    --object "addKey=$work/word-program-wasm.o" \
+    --object "order=$work/two-word-program-wasm.o" \
     --object "tidyProgram=$work/tidy-program-wasm.o" \
     --object "chooseOperand=$work/choice-program-wasm.o" \
     --object "optionChoice=$work/option-program-wasm.o" \
@@ -659,6 +666,10 @@ case $(uname -s):$(uname -m) in
     Linux:x86_64)
         "$cli" x86_64-object reverseBytes program \
             < book/src/examples/program-reverse.sigmal > "$work/reverse-program.o"
+        "$cli" x86_64-object addKey program/1 \
+            < book/src/examples/program-word-argument.sigmal > "$work/word-program.o"
+        "$cli" x86_64-object order program/2 \
+            < book/src/examples/program-two-words.sigmal > "$work/two-word-program.o"
         cmp "$work/reverse-program-c-api-x86.o" "$work/reverse-program.o"
         "$cli" x86_64-object firstByte program \
             < book/src/examples/program-first-byte.sigmal > "$work/first-byte-program.o"
@@ -751,7 +762,9 @@ case $(uname -s):$(uname -m) in
         "$cli" x86_64-object vecNonempty program \
             < book/src/examples/program-vec-nonempty.sigmal > "$work/vec-nonempty-program.o"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \
-            "$work/reverse-program.o" "$work/first-byte-program.o" \
+            "$work/reverse-program.o" "$work/word-program.o" \
+            "$work/two-word-program.o" \
+            "$work/first-byte-program.o" \
             "$work/copy-program.o" "$work/escape-program.o" \
             "$work/tidy-program.o" "$work/choice-program.o" \
             "$work/option-program.o" "$work/filter-program.o" \

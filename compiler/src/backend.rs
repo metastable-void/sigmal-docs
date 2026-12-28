@@ -243,6 +243,11 @@ impl LinkOptions<'_> {
     ) -> crate::Result<Artifact> {
         Target::X86_64.require_backend()?;
         entry.validate_program()?;
+        if entry.arity != 0 {
+            return Err(Diagnostic::unsupported(
+                "built-in Linux pure-program startup takes no U32 arguments",
+            ));
+        }
         if entry.name != "run" {
             return Err(Diagnostic::unsupported(
                 "built-in Linux pure-program startup requires run",

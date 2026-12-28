@@ -783,6 +783,29 @@ for target in wasm32 x86_64; do
     test ! -s "$tmp/out"
 done
 
+for target in wasm32 x86_64; do
+    case $target in wasm32) width=32 ;; x86_64) width=64 ;; esac
+    "$cli" "$target-ir" addKey program/1 \
+        < book/src/examples/program-word-argument.sigmal > "$tmp/program-word"
+    grep -Fq "define i32 @addKey(ptr %input, i$width %input_len, i32 %arg0, ptr %output" \
+        "$tmp/program-word"
+    "$cli" "$target-ir" reverseBytes program \
+        < book/src/examples/program-reverse.sigmal > "$tmp/program-zero"
+    "$cli" "$target-ir" reverseBytes program/0 \
+        < book/src/examples/program-reverse.sigmal > "$tmp/program-zero-explicit"
+    cmp "$tmp/program-zero" "$tmp/program-zero-explicit"
+    if "$cli" "$target-ir" addKey program/58 < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+    grep -Fq 'at most 57 U32 arguments' "$tmp/err"
+    for bad in program/ program/-1 program/+1 program/1/1; do
+        if "$cli" "$target-ir" addKey "$bad" \
+            < book/src/examples/program-word-argument.sigmal > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+        test ! -s "$tmp/out"
+    done
+done
+if "$cli" x86_64-exe run program/1 --startup linux \
+    < book/src/examples/program-word-argument.sigmal > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'startup takes no U32 arguments' "$tmp/err"
+
 for value in 256.0 4294967551 18446744073709551871; do
     if printf '.machine.widen %s\n' "$value" | "$cli" check > "$tmp/out" 2> "$tmp/err"; then
         exit 1

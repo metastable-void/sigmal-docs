@@ -2,12 +2,21 @@
 //! A small explicit evaluator for the checked List U8 term graph.
 use super::*;
 
-pub(crate) fn program_ir(unit: &Checked, name: &str, target: Target) -> Result<String> {
+pub(crate) fn program_ir(
+    unit: &Checked,
+    name: &str,
+    arity: usize,
+    target: Target,
+) -> Result<String> {
     // DECISION(2026-12-27): Keep heap cells and continuation frames in caller scratch. Why: recursive checked programs can exhaust a declared buffer without consuming an unbounded target stack. Rejected: recursive LLVM calls (stack exhaustion has no entry status).
-    let mut program = Program::build(unit)?;
+    let mut program = Program::build_with_words(unit, arity)?;
     let size = count_type(target);
+    let mut params = String::new();
+    for i in 0..arity {
+        write!(params, ", i32 %arg{i}").unwrap();
+    }
     let mut ir = format!(
-        "define i32 @{name}(ptr %input, {size} %input_len, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_words) #0 {{\nentry:\n"
+        "define i32 @{name}(ptr %input, {size} %input_len{params}, ptr %output, {size} %output_cap, ptr %output_len, ptr %scratch, {size} %scratch_words) #0 {{\nentry:\n"
     );
     if size == "i32" {
         ir.push_str("  %input_size = zext i32 %input_len to i64\n  %output_size = zext i32 %output_cap to i64\n  %scratch_size = zext i32 %scratch_words to i64\n");
@@ -87,9 +96,14 @@ decode_done:
         program.input
     )
     .unwrap();
+    let mut env = String::from("%input_env");
+    for (i, &word) in program.word_inputs.iter().enumerate() {
+        writeln!(ir, "  %arg{i}_bound = icmp ne i64 {env}, 0\n  br i1 %arg{i}_bound, label %arg{i}_start, label %exhausted\narg{i}_start:\n  %arg{i}_wide = zext i32 %arg{i} to i64\n  %arg{i}_env = call i64 @sigmal.program.bind(ptr %scratch, i64 {word}, i64 %arg{i}_wide, i64 {env})").unwrap();
+        env = format!("%arg{i}_env");
+    }
     writeln!(
         ir,
-        "  %bound = icmp ne i64 %input_env, 0\n  br i1 %bound, label %run_start, label %exhausted\nrun_start:\n  store i64 {}, ptr %pc_slot, align 1\n  store i64 %input_env, ptr %env_slot, align 1\n  br label %dispatch\ndispatch:\n  %pc = load i64, ptr %pc_slot, align 1",
+        "  %bound = icmp ne i64 {env}, 0\n  br i1 %bound, label %run_start, label %exhausted\nrun_start:\n  store i64 {}, ptr %pc_slot, align 1\n  store i64 {env}, ptr %env_slot, align 1\n  br label %dispatch\ndispatch:\n  %pc = load i64, ptr %pc_slot, align 1",
         program.root
     )
     .unwrap();

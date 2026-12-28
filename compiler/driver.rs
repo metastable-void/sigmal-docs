@@ -321,8 +321,16 @@ impl<'a> Build<'a> {
                 output_bytes: usize::MAX,
             });
         }
-        if name != "--export" && name != "--link-objects" && matches!(spec, "program" | "session") {
+        if name != "--export"
+            && name != "--link-objects"
+            && (matches!(spec, "program" | "session") || spec.starts_with("program/"))
+        {
             let session = spec == "session";
+            let words = if let Some(count) = spec.strip_prefix("program/") {
+                digits(count, "invalid program export arity")?
+            } else {
+                0
+            };
             let mut startup = None;
             let mut limit = None;
             for &(option, value) in options {
@@ -340,18 +348,27 @@ impl<'a> Build<'a> {
                     }
                 }
             }
+            if words != 0 && startup.is_some() {
+                return Err("built-in Linux pure-program startup takes no U32 arguments".into());
+            }
             let target = match format {
                 Format::SliceIr(target) | Format::Object(target)
                     if !session && startup.is_none() && limit.is_none() => target,
-                Format::Executable(Target::X86_64) if startup.is_some() => Target::X86_64,
+                Format::Executable(Target::X86_64) if startup.is_some() && words == 0 => {
+                    Target::X86_64
+                }
                 _ if session => return Err("a session needs x86-64 Linux executable startup".into()),
                 _ => return Err("a pure program needs target-specific IR, an object, or Linux executable startup".into()),
             };
             if has_objects {
                 return Err("a pure program takes no objects".into());
             }
-            let export = Export::new(name, 0);
-            export.validate()?;
+            let export = Export::new(name, words);
+            if session {
+                export.validate()?;
+            } else {
+                export.validate_program()?;
+            }
             if matches!(format, Format::Object(_) | Format::Executable(_)) {
                 target.require_backend()?;
             }

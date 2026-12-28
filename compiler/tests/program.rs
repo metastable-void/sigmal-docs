@@ -2,6 +2,93 @@
 use sigmal::{Compiler, ErrorKind, Export, Lookup, Target};
 use std::fmt::Write;
 
+#[cfg(feature = "llvm-x86")]
+#[test]
+fn built_in_linux_startup_rejects_program_word_arguments() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-word-argument.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        sigmal::LinkOptions::default()
+            .link_pure_program(&Export::new("run", 1), &unit)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn pure_program_accepts_a_trailing_word_argument() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-word-argument.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        unit.eval_program(b"\x01").unwrap_err().kind,
+        ErrorKind::Unsupported
+    );
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("addKey", 1).program_ir(&unit, target).unwrap();
+        let size = if target == Target::Wasm32 {
+            "i32"
+        } else {
+            "i64"
+        };
+        assert!(ir.contains(&format!(
+            "define i32 @addKey(ptr %input, {size} %input_len, i32 %arg0, ptr %output"
+        )));
+        assert!(ir.contains("%arg0_env = call i64 @sigmal.program.bind"));
+    }
+    assert_eq!(
+        Export::new("addKey", 0)
+            .program_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("addKey", 2)
+            .program_ir(&unit, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        Export::new("addKey", 58)
+            .validate_program()
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+    let wrong = Compiler::new()
+        .check(b"&{ List; } = .std.core; &{ U8; } = .machine; \\ (xs : List U8) (_ : U8) -> List U8 = xs")
+        .unwrap();
+    assert_eq!(
+        Export::new("wrong", 1)
+            .program_ir(&wrong, Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Unsupported
+    );
+}
+
+#[test]
+fn pure_program_keeps_two_word_order_and_width() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-two-words.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("order", 2).program_ir(&unit, target).unwrap();
+        assert!(ir.contains("i32 %arg0, i32 %arg1, ptr %output"));
+        assert!(ir.contains("%arg1_env = call i64 @sigmal.program.bind"));
+    }
+}
+
 #[test]
 fn long_literal_byte_list_checks_and_lowers_compactly() {
     let mut source = String::from(

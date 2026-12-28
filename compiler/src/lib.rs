@@ -810,12 +810,13 @@ impl<'a> Export<'a> {
         Ok(())
     }
 
-    /// A structural pure program takes one list argument and no import.
+    /// A structural pure program takes one list argument, up to 57 U32 words, and no import.
     pub fn validate_program(self) -> Result<()> {
         self.validate()?;
-        if self.arity != 0 || self.import_u32.is_some() {
+        // DECISION(2026-12-28): Cap pure-program words at 57. Why: Seven buffer slots plus 57 words fit the 64-slot C export limit.
+        if self.arity > 57 || self.import_u32.is_some() {
             return Err(Diagnostic::unsupported(
-                "a pure program export takes one List U8 input and no imports",
+                "a pure program export permits at most 57 U32 arguments and no imports",
             ));
         }
         Ok(())
@@ -830,7 +831,7 @@ impl<'a> Export<'a> {
     /// A checked List U8 function returns a list or a standard Result of two lists.
     pub fn program_ir(self, unit: &Checked, target: Target) -> Result<String> {
         self.validate_program()?;
-        emit::program_ir(unit, self.name, target)
+        emit::program_ir(unit, self.name, self.arity, target)
     }
 
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]

@@ -688,11 +688,9 @@ unsafe fn run(
             "byte-list exports take no imports, objects or bindings",
         ));
     }
-    if program_export
-        && (arity != 0 || import_u32.len != 0 || object_count != 0 || bindings.is_some())
-    {
+    if program_export && (import_u32.len != 0 || object_count != 0 || bindings.is_some()) {
         return Err(invalid(
-            "pure program exports take no extra arguments, imports, objects or bindings",
+            "pure program exports take no imports, objects or bindings",
         ));
     }
     if variant_export

@@ -1680,9 +1680,21 @@ static void test_program_export(void) {
         sigmal_artifact_release(artifact);
         artifact = NULL;
     }
-    req.source = B("missing");
+    req.source = (sigmal_bytes){program_word_source, sizeof program_word_source};
+    req.export_name = B("addKey");
+    req.arity = 1;
+    req.target = SIGMAL_X86_64;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    req.arity = 58;
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.export_name = B("reverseBytes");
+    req.source = (sigmal_bytes){program_reverse_source, sizeof program_reverse_source};
     req.arity = 1;
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);
+    req.source = B("missing");
+    assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REJECTED);
     req.arity = 0;
     req.import_u32 = B("read");
     assert(sigmal_build_into(&req, NULL, NULL, 0, delivery) == SIGMAL_REQUEST_FAILED);

@@ -1,0 +1,11 @@
+&{ List; } = .std.core;
+&{ U8; U32; widen; wrapAdd; lowByte; } = .machine;
+
+map = \ (xs : List U8) (key : U32) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b tail => List.Cons U8
+        (lowByte (wrapAdd (widen b) key))
+        (map tail key);
+};
+
+\ (xs : List U8) (key : U32) -> List U8 = map xs key
