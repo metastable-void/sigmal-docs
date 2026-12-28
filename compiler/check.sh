@@ -538,6 +538,8 @@ check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
 "$cli" wasm32-object retained retained \
     < book/src/examples/program-retained.sigmal > "$work/retained-wasm.o"
+"$cli" wasm32-object retainedInitial retained \
+    < book/src/examples/program-retained-initial.sigmal > "$work/retained-initial-wasm.o"
 "$cli" wasm32-object retainedShared retained \
     < book/src/examples/program-retained-shared.sigmal > "$work/retained-shared-wasm.o"
 "$cli" wasm32-object retainedClosure retained \
@@ -548,6 +550,7 @@ sh compiler/tests/list-output.sh "$cli" "$work"
 "$cli" wasm32 --link-objects check_retained \
     --object "caller=$work/retained-caller-wasm.o" \
     --object "retained=$work/retained-wasm.o" \
+    --object "retainedInitial=$work/retained-initial-wasm.o" \
     --object "retainedShared=$work/retained-shared-wasm.o" \
     --object "retainedClosure=$work/retained-closure-wasm.o" > "$work/retained.wasm"
 test "$(wasm-interp "$work/retained.wasm" -r check_retained)" = \
