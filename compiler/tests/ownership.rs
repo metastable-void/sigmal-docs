@@ -275,6 +275,38 @@ fn nested_lambda_keeps_ownership_types_for_each_segment() {
 }
 
 #[test]
+fn type_annotations_do_not_inherit_the_enclosing_ownership_trace() {
+    let source = r"&{ Contract; transfer; } = .std.ownership;
+        H = .machine.U32;
+        f = (\ (h : H) -> H = h) : {
+            g = \ (x : H) -> H = x;
+            _ (Contract 0 (H -> H) g) = transfer H g;
+            H -> H
+        };
+        _ (Contract 0 (H -> H) f) = transfer H f;
+        f";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let moved = source
+        .replace("H = .machine.U32;", "H = .handles.H; pass = .handles.pass;")
+        .replace(
+            "f = (\\ (h : H) -> H = h)",
+            "f = (\\ (h : H) -> H = { moved = pass h; h })",
+        );
+    let err = client(HANDLES, &moved).unwrap_err();
+    assert!(err.message.contains("moved handle"), "{err}");
+    let parameter = r"&{ Contract; transfer; } = .std.ownership;
+        H = .machine.U32;
+        f = \ (h : {
+            g = \ (x : H) -> H = x;
+            _ (Contract 0 (H -> H) g) = transfer H g;
+            H
+        }) -> H = h;
+        _ (Contract 0 (H -> H) f) = transfer H f;
+        f";
+    Compiler::new().check(parameter.as_bytes()).unwrap();
+}
+
+#[test]
 fn recursive_name_does_not_reuse_an_outer_ownership_contract() {
     let source = r"&{ ... } = .std.ownership;
         &{ List; Nat; } = .std.core;
@@ -524,6 +556,11 @@ fn a_recursive_call_checks_its_own_contract_before_the_answer_reduces() {
         .replace("};\nread =", "}) : H);\nread =");
     assert!(ascribed.contains("}) : H);"));
     client(HANDLES, &ascribed).unwrap();
+    let outer_ascribed = src
+        .replace("keep = \\ (xs", "keep = (\\ (xs")
+        .replace("};\nread =", "}) : T -> H -> H;\nread =");
+    assert!(outer_ascribed.contains("}) : T -> H -> H;"));
+    client(HANDLES, &outer_ascribed).unwrap();
     let ok = c
         .check(
             br"&{ List; Nat; } = .std.core;

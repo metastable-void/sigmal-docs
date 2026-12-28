@@ -85,8 +85,14 @@ impl Checker<'_> {
                     let item = if registering
                         && scope.usage.is_none()
                         && name.is_some()
-                        && matches!(expr.kind, Form::Lambda(..))
-                    {
+                        // DECISION(2026-12-28): Publish through outer type ascriptions. Why: they preserve the function value and its ownership trace.
+                        && {
+                            let mut value = expr;
+                            while let Form::Ascribe(inner, _) = &value.kind {
+                                value = inner;
+                            }
+                            matches!(value.kind, Form::Lambda(..))
+                        } {
                         let candidate = ownership::Body::record(scope, expr);
                         let item = initializer(self, scope, expr, ty, symbol.as_ref());
                         scope.usage = None;

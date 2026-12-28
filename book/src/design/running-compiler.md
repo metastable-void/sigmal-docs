@@ -84,6 +84,8 @@ This version produces the same LLVM IR as the [original](../examples/add-two.sig
 
 The [producer](../examples/handles.sigmal) defines a handle with a number, a function that transfers the handle, and a function that reads its number. Registering each [ownership contract](ownership.md#registering-a-contract) asks the compiler to check the body.
 
+The checker keeps type expressions outside an enclosing function's ownership trace. The [ownership tests](../../../compiler/tests/ownership.rs) publish a local contract from both a function's outer type ascription and a parameter type expression.
+
 ```sigmal
 {{#include ../examples/handles.sigmal}}
 ```
@@ -929,7 +931,7 @@ The compiler checks the proof and emits a function that returns 42. Change the i
 
 The parser keeps the parameters after one backslash together. The checker reads their types from left to right, so later parameters can depend on earlier ones. It then [builds nested products and lambdas](core/function-expressions.md#expanding-a-function-with-several-binders). A local symbol in the body gets the same site path as in equivalent separately written lambdas. A group can fill all 64 slots in a [scalar export](#passing-a-floating-point-value-across-a-call). Separately written lambdas still count toward the nesting limits.
 
-The [recursion tests](../../../compiler/tests/recursion.rs) also check a named `count` written with separate lambdas for `k` and `n`, including a typed phrase around the inner lambda or match. The inner match sees the same defining name and direct-child answer as the grouped spelling. The checker rejects a call on `n` rather than its predecessor and an annotation that disagrees with the enclosed phrase. Ownership checking and go-to-definition follow the same nested chain. A recursive name cannot inherit an outer binding's ownership contract.
+The [recursion tests](../../../compiler/tests/recursion.rs) also check a named `count` written with separate lambdas for `k` and `n`, including a typed phrase around the inner lambda or match. The inner match sees the same defining name and direct-child answer as the grouped spelling. The checker rejects a call on `n` rather than its predecessor and an annotation that disagrees with the enclosed phrase. Ownership checking and go-to-definition follow the same nested chain. A recursive name cannot inherit an outer binding's ownership contract. The checked recursive transfer also publishes its contract when a typed phrase encloses the whole function.
 
 The checker reads the domains in `A -> B -> C` from left to right, then computes their universe bounds from right to left. In `f x y` it checks `f` first and visits the arguments in order. Both loops use one checker frame for the sequence. One test calls a function with 48 value arguments twice. The first call supplies the element type and the second leaves `_` for inference.
 

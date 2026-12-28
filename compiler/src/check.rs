@@ -505,7 +505,11 @@ impl<'a> Checker<'a> {
         if matches!(&expr.kind,Form::Record(fs) if fs.is_empty()) {
             return Ok((self.kernel.put(Node::Row(Vec::new()))?, ZERO));
         }
-        let t = self.term(expr, env, None, depth)?;
+        // DECISION(2026-12-28): Check types outside an enclosing ownership trace. Why: type expressions are pure and may publish their own local contracts.
+        let usage = env.usage.take();
+        let checked = self.term(expr, env, None, depth);
+        env.usage = usage;
+        let t = checked?;
         match *self.kernel.get(t.ty) {
             Node::Sort(n) => Ok((t.value, n)),
             _ => Err(Diagnostic::new(expr.span.clone(), "expected a type")),

@@ -253,6 +253,8 @@ On a path that returns the original closure through `keeps`, the producer must s
 
 A producer attaches a contract with a [default registration](core/lexical-defaults.md#lexical-defaults). Suppose the unit has already defined `deferWrite : ByteRef -> WriteAction`. The following contract says that the function borrows its argument exclusively and the resulting action holds the loan until release.
 
+Checking a type expression does not spend or borrow authority from the enclosing function. A contract registered inside that expression establishes its own checked usage.
+
 ```sigmal
 _ (Contract 0 (ByteRef -> WriteAction) deferWrite) =
     Contract.Publish 0 (ByteRef -> WriteAction) deferWrite
