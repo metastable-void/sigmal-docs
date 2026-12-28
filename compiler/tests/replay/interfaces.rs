@@ -893,6 +893,53 @@ fn annotated_owner_site_survives_an_unrelated_sibling() {
 }
 
 #[test]
+fn annotated_record_field_site_survives_an_unrelated_sibling() {
+    let original = b"x : &{ a : &@{} { value : .std.core.Nat; }; } = &{ a = &{ value = 7; }; }; x";
+    let sibling =
+        b"unused = 0; x : &{ a : &@{} { value : .std.core.Nat; }; } = &{ a = &{ value = 7; }; }; x";
+    let saved = export(original);
+    assert_eq!(saved, export(sibling));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", sibling).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
+fn annotated_record_field_site_rejects_a_changed_owner() {
+    let original = b"n = 0; x : &{ a : &@{} { value : .std.core.Nat; }; m : .std.core.Nat; } = &{ a = &{ value = 7; }; m = n; }; x.a";
+    let saved = export(original);
+    assert_eq!(
+        saved,
+        export(&[b"unused = 0; ".as_slice(), original].concat())
+    );
+    for changed in [
+        b"n = 1; x : &{ a : &@{} { value : .std.core.Nat; }; m : .std.core.Nat; } = &{ a = &{ value = 7; }; m = n; }; x.a".as_slice(),
+        b"n = 0; x : &{ a : &@{} { value : .std.core.Nat; }; m : .std.core.Int; } = &{ a = &{ value = 7; }; m = 0; }; x.a",
+    ] {
+        assert_eq!(judgment(&saved), judgment(&export(changed)));
+        assert_ne!(saved, export(changed));
+        let mut compiler = Compiler::new();
+        compiler.add_unit("p", changed).unwrap();
+        compiler.add_interface("p", saved.clone()).unwrap();
+        assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+    }
+}
+
+#[test]
+fn projected_annotation_field_stays_on_exact_source_evidence() {
+    let original = b"n = 0; x : &{ a : (&{ T = &@{} { value : .std.core.Nat; }; m = n; }).T; } = &{ a = &{ value = 7; }; }; x";
+    let changed = b"n = 1; x : &{ a : (&{ T = &@{} { value : .std.core.Nat; }; m = n; }).T; } = &{ a = &{ value = 7; }; }; x";
+    let saved = export(original);
+    assert_eq!(judgment(&saved), judgment(&export(changed)));
+    assert_ne!(saved, export(changed));
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", changed).unwrap();
+    compiler.add_interface("p", saved).unwrap();
+    assert_eq!(compiler.check(b".p").unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
 fn independent_annotated_owners_keep_their_sites_when_reordered() {
     let x = b"x : &@{} { value : .std.core.Nat; } = &{ value = 1; }; ";
     let y = b"y : &@{} { value : .std.core.Nat; } = &{ value = 2; }; ";

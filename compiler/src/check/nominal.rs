@@ -43,17 +43,28 @@ impl Checker<'_> {
                             )
                         )
                 }
-                // DECISION(2026-12-27): Pin an annotation only when its normalized path reaches a named owner's struct identity. Why: a projection can discard changed dependencies. Rejected: admitting every annotation path (an erased field could change unseen).
-                SitePart::Role(b't') => !matches!(
-                    parts.as_slice(),
-                    [
-                        SitePart::Role(b'd'),
-                        SitePart::BindingKey(..),
-                        SitePart::Role(b't'),
-                        SitePart::Role(b'W'),
-                        SitePart::Role(b'i'),
-                    ]
-                ),
+                // DECISION(2026-12-29): Pin a named annotation and its text-keyed record fields through the owner's checked type and value. Why: that replay sees every field and surviving site. Rejected: admitting projected annotations (a projection can discard changed dependencies).
+                SitePart::Role(b't') => {
+                    let owned = matches!(
+                        parts.as_slice(),
+                        [
+                            SitePart::Role(b'd'),
+                            SitePart::BindingKey(..),
+                            SitePart::Role(b't'),
+                            fields @ ..,
+                            SitePart::Role(b'W'),
+                            SitePart::Role(b'i'),
+                        ] if {
+                            let (fields, remainder) = fields.as_chunks::<3>();
+                            remainder.is_empty() && fields.iter().all(|field| matches!(
+                                field,
+                                [SitePart::Role(b'W'), SitePart::Role(b'f'), SitePart::Key(key)]
+                                    if matches!(key.get(), Some(Symbol::Text(_)))
+                            ))
+                        }
+                    );
+                    !owned
+                }
                 SitePart::Role(b'R' | b'f' | b'v' | b'W' | b'E' | b'i' | b'L' | b'b' | b'r' | b'p' | b'I' | b's') => false,
                 SitePart::Role(_) => true,
                 _ => false,
