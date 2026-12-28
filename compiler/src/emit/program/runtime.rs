@@ -92,7 +92,7 @@ fn program_ir_prepared(
     }
     let memo = !program.memo.is_empty();
     let header = if program.retained.is_some() {
-        7
+        8
     } else if memo {
         6
     } else {
@@ -107,7 +107,12 @@ fn program_ir_prepared(
 ",
     );
     if memo {
-        ir.push_str("  %memo_head_slot = getelementptr i64, ptr %scratch, i64 5\n");
+        let slot = if program.retained.is_some() { 7 } else { 5 };
+        writeln!(
+            ir,
+            "  %memo_head_slot = getelementptr i64, ptr %scratch, i64 {slot}"
+        )
+        .unwrap();
     }
     if program.retained.is_some() {
         ir.push_str("  %committed_heap_slot = getelementptr i64, ptr %scratch, i64 5\n  %state_slot = getelementptr i64, ptr %scratch, i64 6\n");
@@ -119,7 +124,7 @@ fn program_ir_prepared(
     };
     writeln!(ir, "  %enough = icmp uge i64 %scratch_size, {header}\n  br i1 %enough, label %{start}, label %exhausted\n").unwrap();
     if program.retained.is_some() {
-        ir.push_str("retained_start:\n  %resume_flag = icmp ne i32 %resume_mode, 0\n  br i1 %resume_flag, label %retained_resume, label %retained_reset\nretained_resume:\n  %committed_heap = load i64, ptr %committed_heap_slot, align 1\n  %committed_low = icmp uge i64 %committed_heap, 7\n  %committed_high = icmp ule i64 %committed_heap, %scratch_size\n  %committed_valid = and i1 %committed_low, %committed_high\n  br i1 %committed_valid, label %retained_ready, label %exhausted\nretained_ready:\n  store i64 %committed_heap, ptr %heap_slot, align 1\n  br label %decode_start\nretained_reset:\n  store i64 7, ptr %heap_slot, align 1\n  store i64 0, ptr %committed_heap_slot, align 1\n  store i64 0, ptr %state_slot, align 1\n  br label %decode_start\ndecode_start:\n");
+        ir.push_str("retained_start:\n  %resume_flag = icmp ne i32 %resume_mode, 0\n  br i1 %resume_flag, label %retained_resume, label %retained_reset\nretained_resume:\n  %committed_heap = load i64, ptr %committed_heap_slot, align 1\n  %committed_low = icmp uge i64 %committed_heap, 8\n  %committed_high = icmp ule i64 %committed_heap, %scratch_size\n  %committed_valid = and i1 %committed_low, %committed_high\n  br i1 %committed_valid, label %retained_ready, label %exhausted\nretained_ready:\n  store i64 %committed_heap, ptr %heap_slot, align 1\n  br label %decode_start\nretained_reset:\n  store i64 8, ptr %heap_slot, align 1\n  store i64 0, ptr %committed_heap_slot, align 1\n  store i64 0, ptr %state_slot, align 1\n  br label %decode_start\ndecode_start:\n");
     } else {
         writeln!(
             ir,
@@ -250,7 +255,7 @@ decode_done:
         ir.push_str("noncanonical:\n  ret i32 1\n");
     }
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
-    emit_helpers(&mut ir, &program.memo);
+    emit_helpers(&mut ir, &program.memo, program.retained.is_some());
     if nat_input
         || matches!(program.output, Output::Nat | Output::ResultNatList(_, _))
         || program.terms.values().any(|expr| {
@@ -730,20 +735,36 @@ after_child:
         }
     }
     if !program.memo.is_empty() {
+        let words = if program.retained.is_some() { 4 } else { 3 };
+        writeln!(ir, "after_memo:").unwrap();
         ir.push_str(
-            r"after_memo:
-  %memo_done_id = load i64, ptr %frame_a_ptr, align 1
+            r"  %memo_done_id = load i64, ptr %frame_a_ptr, align 1
   %memo_done_env = load i64, ptr %frame_b_ptr, align 1
   %memo_done_value = load i64, ptr %value_slot, align 1
   %memo_done_pop = add i64 %sp, 4
   store i64 %memo_done_pop, ptr %sp_slot, align 1
-  %memo_done_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 3)
-  %memo_done_ok = icmp ne i64 %memo_done_ref, 0
+",
+        );
+        writeln!(
+            ir,
+            "  %memo_done_ref = call i64 @sigmal.program.alloc(ptr %scratch, i64 {words})"
+        )
+        .unwrap();
+        ir.push_str(
+            r"  %memo_done_ok = icmp ne i64 %memo_done_ref, 0
   br i1 %memo_done_ok, label %memo_done_store, label %exhausted
 memo_done_store:
   %memo_done_base = sub i64 %memo_done_ref, 1
-  %memo_done_head_slot = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %memo_done_env)
-  %memo_done_head = load i64, ptr %memo_done_head_slot, align 1
+",
+        );
+        if program.retained.is_some() {
+            // DECISION(2026-12-29): Cache committed-environment misses in a call-local overlay. Why: failed retries cannot rewrite old heads. Rejected: skipping old-environment entries (repeated work can grow exponentially).
+            ir.push_str("  %memo_committed_heap = load i64, ptr %committed_heap_slot, align 1\n  %memo_env_old = icmp ule i64 %memo_done_env, %memo_committed_heap\n  %memo_done_root_slot = getelementptr i64, ptr %scratch, i64 7\n  %memo_done_env_slot = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %memo_done_env)\n  %memo_done_head_slot = select i1 %memo_env_old, ptr %memo_done_root_slot, ptr %memo_done_env_slot\n  %memo_done_env_index = add i64 %memo_done_base, 3\n  %memo_done_env_ptr = getelementptr i64, ptr %scratch, i64 %memo_done_env_index\n  store i64 %memo_done_env, ptr %memo_done_env_ptr, align 1\n");
+        } else {
+            ir.push_str("  %memo_done_head_slot = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %memo_done_env)\n");
+        }
+        ir.push_str(
+            r"  %memo_done_head = load i64, ptr %memo_done_head_slot, align 1
   %memo_done_id_ptr = getelementptr i64, ptr %scratch, i64 %memo_done_base
   %memo_done_value_index = add i64 %memo_done_base, 1
   %memo_done_value_ptr = getelementptr i64, ptr %scratch, i64 %memo_done_value_index
@@ -1090,7 +1111,7 @@ output_write_more:
     }
 }
 
-fn emit_helpers(ir: &mut String, memo: &BTreeMap<Id, BTreeSet<Id>>) {
+fn emit_helpers(ir: &mut String, memo: &BTreeMap<Id, BTreeSet<Id>>, retained: bool) {
     // DECISION(2026-12-27): Keep a memo head beside each environment binding. Why: a global list makes recursive lookups quadratic when keys precede the calls. Rejected: one global chain with an allocation-order cutoff (old keys still scan every entry).
     let bind_words = if memo.is_empty() { "3" } else { "4" };
     let bind_head_init = if memo.is_empty() {
@@ -1288,7 +1309,7 @@ entry:
   %root = icmp eq i64 %env, 0
   br i1 %root, label %header, label %bound
 header:
-  %root_head = getelementptr i64, ptr %scratch, i64 5
+  %root_head = getelementptr i64, ptr %scratch, i64 ROOT_HEAD_SLOT
   ret ptr %root_head
 bound:
   %base = sub i64 %env, 1
@@ -1296,7 +1317,64 @@ bound:
   %head = getelementptr i64, ptr %scratch, i64 %head_index
   ret ptr %head
 }
+"
+            .replace("ROOT_HEAD_SLOT", if retained { "7" } else { "5" })
+            .as_str(),
+        );
+        if retained {
+            ir.push_str(r"define internal i64 @sigmal.program.memo.scan(ptr %scratch, i64 %head, i64 %term, i64 %env) #0 {
+entry:
+  br label %search
+search:
+  %current = phi i64 [ %head, %entry ], [ %next, %advance ]
+  %empty = icmp eq i64 %current, 0
+  br i1 %empty, label %miss, label %compare
+compare:
+  %base = sub i64 %current, 1
+  %term_ptr = getelementptr i64, ptr %scratch, i64 %base
+  %actual_term = load i64, ptr %term_ptr, align 1
+  %env_index = add i64 %base, 3
+  %env_ptr = getelementptr i64, ptr %scratch, i64 %env_index
+  %actual_env = load i64, ptr %env_ptr, align 1
+  %same_term = icmp eq i64 %actual_term, %term
+  %same_env = icmp eq i64 %actual_env, %env
+  %same = and i1 %same_term, %same_env
+  br i1 %same, label %found, label %advance
+found:
+  ret i64 %current
+advance:
+  %next_index = add i64 %base, 2
+  %next_ptr = getelementptr i64, ptr %scratch, i64 %next_index
+  %next = load i64, ptr %next_ptr, align 1
+  br label %search
+miss:
+  ret i64 0
+}
 define internal i64 @sigmal.program.memo.find(ptr %scratch, i64 %term, i64 %env) #0 {
+entry:
+  %head_ptr = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %env)
+  %head = load i64, ptr %head_ptr, align 1
+  %found = call i64 @sigmal.program.memo.scan(ptr %scratch, i64 %head, i64 %term, i64 %env)
+  %miss = icmp eq i64 %found, 0
+  %nonroot = icmp ne i64 %env, 0
+  %committed_ptr = getelementptr i64, ptr %scratch, i64 5
+  %committed = load i64, ptr %committed_ptr, align 1
+  %old = icmp ule i64 %env, %committed
+  %overlay_needed = and i1 %miss, %nonroot
+  %search_overlay = and i1 %overlay_needed, %old
+  br i1 %search_overlay, label %overlay, label %done
+overlay:
+  %root_ptr = getelementptr i64, ptr %scratch, i64 7
+  %root = load i64, ptr %root_ptr, align 1
+  %overlay_found = call i64 @sigmal.program.memo.scan(ptr %scratch, i64 %root, i64 %term, i64 %env)
+  br label %done
+done:
+  %result = phi i64 [ %found, %entry ], [ %overlay_found, %overlay ]
+  ret i64 %result
+}
+");
+        } else {
+            ir.push_str(r"define internal i64 @sigmal.program.memo.find(ptr %scratch, i64 %term, i64 %env) #0 {
 entry:
   %head_ptr = call ptr @sigmal.program.memo.head(ptr %scratch, i64 %env)
   %head = load i64, ptr %head_ptr, align 1
@@ -1321,7 +1399,7 @@ advance:
 miss:
   ret i64 0
 }
-",
-        );
+");
+        }
     }
 }

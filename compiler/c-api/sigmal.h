@@ -172,19 +172,23 @@ enum { SIGMAL_NAT_PROGRAM_IR = 18, SIGMAL_NAT_PROGRAM_OBJECT = 19 };
    Both statuses commit the new state. Status 2 covers scratch exhaustion,
    out-of-range Wasm scratch, or overlap with linked literal data; it leaves
    output and *output_len unchanged. Status 3 reports the required
-   length and leaves output unchanged. Neither failure commits a new state.
-   After either failure, correct the buffer and retry with the same mode and
-   input. A caller may copy
+   length and leaves output unchanged. A failed resume preserves the last
+   committed state. A mode-0 call starts a new run and may discard an older
+   state even if it fails; a failed fresh call has no new state to resume.
+   Correct the buffer and retry with the same mode and input. A caller may copy
    scratch words [0, scratch[5]) to a larger buffer before a resume or retry;
-   the first successful call makes scratch[5] at least 7. Never shrink below
+   the first successful call makes scratch[5] at least 8. Never shrink below
    scratch[5]. Preserve the saved prefix exactly, keep it private to one
    execution, and resume only with the same compiled object and target.
    Scratch is writable, disjoint from input, output and output_len, and must
    not overlap linked object data. Input and output may overlap. A resumed
    state may contain compiler VM references, so it is not a serialized format
    and must not be modified by the caller. This interface retains pure values,
-   not borrowed memory or OS grants. Committed scratch is append-only and is
-   not reclaimed during a run; long sessions can exhaust it. */
+   not borrowed memory or OS grants. A failed resume can change transient
+   header words 0 through 4 and 7; it preserves words 5 and 6 and the data
+   cells from 8 up to the committed boundary. The next call resets word 7.
+   Committed data cells are append-only and are not reclaimed during a run;
+   long sessions can exhaust scratch. */
 enum { SIGMAL_RETAINED_PROGRAM_IR = 20, SIGMAL_RETAINED_PROGRAM_OBJECT = 21 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,

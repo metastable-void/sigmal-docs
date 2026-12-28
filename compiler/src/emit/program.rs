@@ -533,10 +533,7 @@ impl Program {
     }
 
     fn build_retained(unit: &Checked) -> Result<Self> {
-        let mut program = Self::build_prepared(Self::prepare_retained(unit)?)?;
-        // shortcut: memoization writes to prior heap cells; keep retained attempts append-only until transactional memo entries are implemented.
-        program.memo.clear();
-        Ok(program)
+        Self::build_prepared(Self::prepare_retained(unit)?)
     }
 
     #[cfg(test)]

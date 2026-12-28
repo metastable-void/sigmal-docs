@@ -1,0 +1,27 @@
+&{ List; Result; } = .std.core;
+&{ U8; U32; wrapAdd; widen; lowByte; eqWord; } = .machine;
+
+L = List U8;
+State = L -> L;
+go = \ (xs : L) (seed : U32) -> U32 = ^ xs {
+    Nil => seed;
+    Cons byte tail => {
+        rest = go tail (wrapAdd seed (widen byte));
+        ^ eqWord rest 0 { True => 1; False => rest; }
+    };
+};
+
+&{
+    start = \ (_input : L) -> L = List.Nil U8;
+    step = \ (previous : State) (input : L) -> &{
+        state : State;
+        output : Result L L;
+    } = &{
+        state = \ (_later : L) -> L = {
+            total = go input 0;
+            List.Cons U8 (lowByte total)
+                (List.Cons U8 (lowByte total) (List.Nil U8))
+        };
+        output = Result.Ok L L (previous input);
+    };
+}

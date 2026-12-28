@@ -537,12 +537,18 @@ check_runtime_nat
 sh compiler/tests/list-output.sh "$cli" "$work"
 "$cli" wasm32-object retained retained \
     < book/src/examples/program-retained.sigmal > "$work/retained-wasm.o"
+"$cli" wasm32-object retainedShared retained \
+    < book/src/examples/program-retained-shared.sigmal > "$work/retained-shared-wasm.o"
+"$cli" wasm32-object retainedClosure retained \
+    < book/src/examples/program-retained-closure.sigmal > "$work/retained-closure-wasm.o"
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
     -std=c11 -Wall -Wextra -Werror -c compiler/tests/program-retained-caller.c \
     -o "$work/retained-caller-wasm.o"
 "$cli" wasm32 --link-objects check_retained \
     --object "caller=$work/retained-caller-wasm.o" \
-    --object "retained=$work/retained-wasm.o" > "$work/retained.wasm"
+    --object "retained=$work/retained-wasm.o" \
+    --object "retainedShared=$work/retained-shared-wasm.o" \
+    --object "retainedClosure=$work/retained-closure-wasm.o" > "$work/retained.wasm"
 test "$(wasm-interp "$work/retained.wasm" -r check_retained)" = \
     'check_retained() => i32:0'
 "$cli" wasm32-object freeRetained retained --unit free=book/src/examples/free.sigmal \
@@ -939,8 +945,13 @@ case $(uname -s):$(uname -m) in
         "$work/nat-program-caller"
         "$cli" x86_64-object retained retained \
             < book/src/examples/program-retained.sigmal > "$work/retained.o"
+        "$cli" x86_64-object retainedShared retained \
+            < book/src/examples/program-retained-shared.sigmal > "$work/retained-shared.o"
+        "$cli" x86_64-object retainedClosure retained \
+            < book/src/examples/program-retained-closure.sigmal > "$work/retained-closure.o"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-retained-caller.c "$work/retained.o" \
+            "$work/retained-shared.o" "$work/retained-closure.o" \
             -o "$work/retained-caller"
         "$work/retained-caller"
         "$cli" x86_64-object freeRetained retained \
