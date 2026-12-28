@@ -8,6 +8,8 @@ extern int nextNat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                    uint64_t *, size_t);
 extern int previousNat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
+extern int add2048(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                   uint64_t *, size_t);
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -18,7 +20,7 @@ extern int previousNat(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
 int check_nat_program(void) {
     uint64_t scratch[2049];
     scratch[2048] = UINT64_C(0x71a6d839e4c20b5f);
-    uint8_t output[20] = {0};
+    uint8_t output[40] = {0};
     size_t length = 99;
     uint8_t even[] = {4};
     uint8_t odd[] = {5};
@@ -28,6 +30,14 @@ int check_nat_program(void) {
 
     CHECK(parity(0, 0, 0, 0, &length, scratch, 2048) == 0);
     CHECK(length == 0);
+    CHECK(add2048(0, 0, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 2 && output[0] == 0 && output[1] == 8);
+    CHECK(add2048(full, 16, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 17 && output[0] == 0xff && output[1] == 7 &&
+          output[16] == 1);
+    for (size_t i = 2; i < 16; ++i)
+        CHECK(output[i] == 0);
     CHECK(parity(even, 1, output, sizeof output, &length, scratch, 2048) == 0);
     CHECK(length == 0);
     CHECK(parity(odd, 1, output, sizeof output, &length, scratch, 2048) == 0);
@@ -66,6 +76,7 @@ int check_nat_program(void) {
     CHECK(nextNat(shared, 1, shared, 2, &length, scratch, 2048) == 0);
     CHECK(length == 1 && shared[0] == 8 && shared[1] == 0xaa);
     for (size_t words = 0; words <= 32; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
         output[0] = 0xaa;
         length = 99;
         int status = nextNat(odd, 1, output, sizeof output, &length, scratch,
@@ -75,8 +86,38 @@ int check_nat_program(void) {
             CHECK(length == 1 && output[0] == 6);
         else
             CHECK(length == 99 && output[0] == 0xaa);
-        CHECK(scratch[2048] == UINT64_C(0x71a6d839e4c20b5f));
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
     }
+    for (size_t words = 0; words <= 32; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = add2048(full, 16, output, sizeof output, &length, scratch,
+                             words);
+        CHECK(status == 0 || status == 2);
+        if (status == 0)
+            CHECK(length == 17 && output[0] == 0xff && output[16] == 1);
+        else
+            CHECK(length == 99 && output[0] == 0xaa);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    uint8_t full32[32];
+    for (size_t i = 0; i < sizeof full32; ++i)
+        full32[i] = 0xff;
+    for (size_t words = 17; words <= 19; ++words) {
+        scratch[words] = UINT64_C(0x71a6d839e4c20b5f);
+        output[0] = 0xaa;
+        length = 99;
+        int status = add2048(full32, 32, output, sizeof output, &length,
+                             scratch, words);
+        if (words < 19)
+            CHECK(status == 2 && length == 99 && output[0] == 0xaa);
+        else
+            CHECK(status == 0 && length == 33 && output[0] == 0xff &&
+                  output[1] == 7 && output[32] == 1);
+        CHECK(scratch[words] == UINT64_C(0x71a6d839e4c20b5f));
+    }
+    CHECK(scratch[2048] == UINT64_C(0x71a6d839e4c20b5f));
 #ifdef __wasm__
     length = 99;
     CHECK(parity(odd, 1, output, sizeof output, &length, scratch, 0x20000000U) ==

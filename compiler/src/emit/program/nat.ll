@@ -80,13 +80,14 @@ finish:
 full:
   ret i64 0
 }
-define internal i64 @sigmal.program.nat.succ(ptr %scratch, i64 %value) #0 {
+; The checked callers pass a positive addend.
+define internal i64 @sigmal.program.nat.add(ptr %scratch, i64 %value, i64 %addend) #0 {
 entry:
   %zero = icmp eq i64 %value, 0
   br i1 %zero, label %first, label %positive
 first:
-  %one = call i64 @sigmal.program.nat.word(ptr %scratch, i64 1)
-  ret i64 %one
+  %initial = call i64 @sigmal.program.nat.word(ptr %scratch, i64 %addend)
+  ret i64 %initial
 positive:
   %base = sub i64 %value, 1
   %count_ptr = getelementptr i64, ptr %scratch, i64 %base
@@ -100,7 +101,7 @@ ready:
   br label %loop
 loop:
   %i = phi i64 [ 0, %ready ], [ %next_i, %copy ]
-  %carry = phi i1 [ true, %ready ], [ %next_carry, %copy ]
+  %carry = phi i64 [ %addend, %ready ], [ %next_carry, %copy ]
   %done = icmp eq i64 %i, %count
   br i1 %done, label %finish, label %copy
 copy:
@@ -108,10 +109,9 @@ copy:
   %old_index = add i64 %old_first, %i
   %old_ptr = getelementptr i64, ptr %scratch, i64 %old_index
   %old = load i64, ptr %old_ptr, align 1
-  %increment = zext i1 %carry to i64
-  %new = add i64 %old, %increment
-  %wrapped = icmp eq i64 %new, 0
-  %next_carry = and i1 %carry, %wrapped
+  %new = add i64 %old, %carry
+  %wrapped = icmp ult i64 %new, %old
+  %next_carry = zext i1 %wrapped to i64
   %new_first = add i64 %new_base, 1
   %new_index = add i64 %new_first, %i
   %new_ptr = getelementptr i64, ptr %scratch, i64 %new_index
@@ -119,7 +119,8 @@ copy:
   %next_i = add i64 %i, 1
   br label %loop
 finish:
-  br i1 %carry, label %grow, label %length_ready
+  %has_carry = icmp ne i64 %carry, 0
+  br i1 %has_carry, label %grow, label %length_ready
 grow:
   %extra = call i64 @sigmal.program.alloc(ptr %scratch, i64 1)
   %extra_ok = icmp ne i64 %extra, 0

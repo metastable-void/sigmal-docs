@@ -100,7 +100,10 @@ enum Expr {
         nullary: Option<usize>,
     },
     ClosedNat(Vec<u8>),
-    NatSucc(Id),
+    NatAdd {
+        base: Id,
+        count: usize,
+    },
     ClosedBytes {
         bytes: Vec<u8>,
         first: usize,
@@ -190,7 +193,7 @@ impl Expr {
             | Self::ClosedWords { .. }
             | Self::WordNat { .. }
             | Self::Scalar { .. } => Vec::new(),
-            Self::NatSucc(value) => vec![value],
+            Self::NatAdd { base, .. } => vec![base],
             Self::Construct { ref fields, .. } => fields.clone(),
             Self::App(a, b) => vec![a, b],
             Self::Project(record, _) => vec![record],
@@ -406,7 +409,7 @@ impl Program {
                             | Expr::Case { .. }
                             | Expr::BoolCase { .. }
                             | Expr::Construct { nullary: None, .. }
-                            | Expr::NatSucc(_)
+                            | Expr::NatAdd { .. }
                             | Expr::ClosedNat(_)
                     )
                 )
@@ -840,7 +843,10 @@ impl Program {
                 }
                 if args.len() == uniform + fields {
                     if owner == NAT && fields == 1 {
-                        return Ok(Expr::NatSucc(args[uniform]));
+                        return Ok(Expr::NatAdd {
+                            base: args[uniform],
+                            count: 1,
+                        });
                     }
                     let nullary =
                         (fields == 0).then(|| counts[..index].iter().filter(|&&n| n == 0).count());
@@ -873,10 +879,8 @@ impl Program {
                     fields,
                 })
             }
-            Node::Next { .. } => {
-                let (_, fields) = k.select_arm(id, 0)?.expect("successor has a constructor");
-                Ok(Expr::NatSucc(fields[0]))
-            }
+            // DECISION(2026-12-28): Lower an open successor chain as one addition. Why: the checked node carries its base and length. Rejected: one term per predecessor (IR and scratch grow with the offset).
+            Node::Next { base, len, .. } => Ok(Expr::NatAdd { base, count: len }),
             Node::Word(_, bits) => Ok(Expr::Word(bits)),
             Node::Literal(Literal::Bytes(bytes)) => {
                 let p = k.sequence_profile()?;

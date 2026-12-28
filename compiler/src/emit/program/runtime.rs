@@ -161,7 +161,7 @@ decode_done:
             matches!(
                 expr,
                 Expr::ClosedNat(_)
-                    | Expr::NatSucc(_)
+                    | Expr::NatAdd { .. }
                     | Expr::ClosedBytes { .. }
                     | Expr::WordNat { .. }
                     | Expr::Case { nat: Some(_), .. }
@@ -222,7 +222,7 @@ fn emit_term(ir: &mut String, id: Id, expr: &Expr, k: &mut Kernel, next: &mut us
         Expr::ClosedNat(ref bytes) => {
             writeln!(ir, "  %nat{id} = call i64 @sigmal.program.nat.bytes(ptr %scratch, ptr @sigmal.program.literal{id}, i64 {})\n  %nat{id}_ok = icmp ne i64 %nat{id}, 0\n  br i1 %nat{id}_ok, label %term{id}_ready, label %exhausted\nterm{id}_ready:\n  store i64 %nat{id}, ptr %value_slot, align 1\n  br label %resume", bytes.len()).unwrap();
         }
-        Expr::NatSucc(value) => emit_push(ir, id, 8, 0, "0", value, 4),
+        Expr::NatAdd { base, count } => emit_push(ir, id, 8, count, "0", base, 4),
         Expr::ClosedBytes {
             ref bytes,
             first,
@@ -392,7 +392,7 @@ step_loop:
   %steps_done = icmp eq i64 %step, %byte
   br i1 %steps_done, label %cons, label %make_bound
 make_bound:
-  %bound_next = call i64 @sigmal.program.nat.succ(ptr %scratch, i64 %bound)
+  %bound_next = call i64 @sigmal.program.nat.add(ptr %scratch, i64 %bound, i64 1)
   %next_bound_ok = icmp ne i64 %bound_next, 0
   br i1 %next_bound_ok, label %bound_ready, label %full
 bound_ready:
@@ -498,12 +498,12 @@ resume_frame:
     if !program.memo.is_empty() {
         ir.push_str("    i64 7, label %after_memo\n");
     }
-    let nat_succ = program
+    let nat_add = program
         .terms
         .values()
-        .any(|expr| matches!(expr, Expr::NatSucc(_)));
-    if nat_succ {
-        ir.push_str("    i64 8, label %after_nat_succ\n");
+        .any(|expr| matches!(expr, Expr::NatAdd { .. }));
+    if nat_add {
+        ir.push_str("    i64 8, label %after_nat_add\n");
     }
     ir.push_str(r"  ]
 after_function:
@@ -565,8 +565,8 @@ after_child:
         }
     }
     ir.push_str("  ]\nafter_project:\n  %project_record = load i64, ptr %value_slot, align 1\n  %project_key = load i64, ptr %frame_a_ptr, align 1\n  %project_pop = add i64 %sp, 4\n  store i64 %project_pop, ptr %sp_slot, align 1\n  %project_value = call i64 @sigmal.program.lookup(ptr %scratch, i64 %project_record, i64 %project_key)\n  store i64 %project_value, ptr %value_slot, align 1\n  br label %resume\n");
-    if nat_succ {
-        ir.push_str("after_nat_succ:\n  %nat_succ_input = load i64, ptr %value_slot, align 1\n  %nat_succ_pop = add i64 %sp, 4\n  store i64 %nat_succ_pop, ptr %sp_slot, align 1\n  %nat_succ_value = call i64 @sigmal.program.nat.succ(ptr %scratch, i64 %nat_succ_input)\n  %nat_succ_ok = icmp ne i64 %nat_succ_value, 0\n  br i1 %nat_succ_ok, label %nat_succ_ready, label %exhausted\nnat_succ_ready:\n  store i64 %nat_succ_value, ptr %value_slot, align 1\n  br label %resume\n");
+    if nat_add {
+        ir.push_str("after_nat_add:\n  %nat_add_input = load i64, ptr %value_slot, align 1\n  %nat_add_count = load i64, ptr %frame_a_ptr, align 1\n  %nat_add_pop = add i64 %sp, 4\n  store i64 %nat_add_pop, ptr %sp_slot, align 1\n  %nat_add_value = call i64 @sigmal.program.nat.add(ptr %scratch, i64 %nat_add_input, i64 %nat_add_count)\n  %nat_add_ok = icmp ne i64 %nat_add_value, 0\n  br i1 %nat_add_ok, label %nat_add_ready, label %exhausted\nnat_add_ready:\n  store i64 %nat_add_value, ptr %value_slot, align 1\n  br label %resume\n");
     }
     ir.push_str("after_construct:\n  %construct_state = load i64, ptr %frame_a_ptr, align 1\n  %construct_value = load i64, ptr %value_slot, align 1\n  switch i64 %construct_state, label %invalid [\n");
     for (&id, expr) in &program.terms {

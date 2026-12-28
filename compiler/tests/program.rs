@@ -25,6 +25,23 @@ fn nat_program_accepts_recursive_parity_outside_the_arithmetic_planner() {
     }
 }
 
+#[test]
+fn nat_program_packs_an_open_successor_chain() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-nat-add-2048.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("add2048", 1)
+            .nat_program_ir(&unit, target)
+            .unwrap();
+        assert!(ir.len() < 100_000, "{} bytes of IR", ir.len());
+        assert!(ir.contains("@sigmal.program.nat.add"));
+        assert!(ir.contains("i64 8, i64 2048, i64 0"));
+    }
+}
+
 #[cfg(feature = "llvm-x86")]
 #[test]
 fn built_in_linux_startup_rejects_program_word_arguments() {
