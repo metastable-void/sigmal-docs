@@ -30,6 +30,7 @@ pub(super) struct DeferredMatch {
     pub(super) arms: Vec<(Pattern, Id)>,
 }
 
+#[derive(Clone)]
 struct Fold {
     fixed: Rc<[usize]>,
     retry_motive: Option<Id>,
@@ -47,6 +48,10 @@ struct Branches<'a, 's> {
     env: &'a Env,
     expected: Option<Id>,
     depth: usize,
+}
+
+fn retryable_match(error: &Diagnostic) -> bool {
+    error.unit.is_none() && matches!(error.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
 }
 
 impl<'s> Branches<'_, 's> {
@@ -579,6 +584,51 @@ impl Checker<'_> {
         Ok((family, ordered, coverage))
     }
 
+    fn retry_refined_written(
+        &mut self,
+        plan: &Branches<'_, '_>,
+        fold: &Fold,
+        motive: Id,
+    ) -> Result<Option<Item>> {
+        if !fold.selected.contains(&true) {
+            return Ok(None);
+        }
+        // DECISION(2026-12-28): Refine written motives only after an existing recursive fold fails. Why: changing an ordinary match's motive changes conversion. Rejected: refining every written match (it changes already checked terms).
+        let coverage = match self.coverage_selected(
+            plan.family,
+            plan.subject,
+            Patterns::Match {
+                arms: &plan.ordered,
+                explicit_motive: false,
+            },
+            Some(&fold.selected),
+        ) {
+            Ok(coverage) if coverage.specialized() => coverage,
+            Ok(_) => return Ok(None),
+            Err(error) if retryable_match(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut fallback = fold.clone();
+        fallback.covered = true;
+        let retry_plan = Branches {
+            family: plan.family,
+            subject: plan.subject,
+            ordered: plan.ordered.clone(),
+            coverage,
+            definition: plan.definition,
+            env: plan.env,
+            expected: plan.expected,
+            depth: plan.depth,
+        };
+        let mut called = false;
+        match self.check_arms(&retry_plan, Some(motive), Some(&fallback), &mut called) {
+            Ok(item) if called => Ok(Some(item)),
+            Ok(_) => Ok(None),
+            Err(error) if retryable_match(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     // The enclosing call has an open result type. Each arm contributes
     // one argument at that type, checked in its own pattern scope.
     pub(super) fn defer_match<'s>(
@@ -656,9 +706,6 @@ impl Checker<'_> {
             depth,
         };
         let mut called = false;
-        let retryable = |e: &Diagnostic| {
-            e.unit.is_none() && matches!(e.kind, ErrorKind::Invalid | ErrorKind::Unsupported)
-        };
         let Some(
             fold @ Fold {
                 retry_motive: Some(retry_motive),
@@ -668,56 +715,10 @@ impl Checker<'_> {
         else {
             let initial = self.check_arms(&plan, motive, fold.as_ref(), &mut called);
             if let (Err(error), Some(fold), Some(motive)) = (&initial, fold.as_ref(), motive)
-                && retryable(error)
-                && fold.trailing.is_empty()
-                && fold.selected.contains(&true)
+                && retryable_match(error)
+                && let Some(item) = self.retry_refined_written(&plan, fold, motive)?
             {
-                // DECISION(2026-12-28): Refine written motives only after an existing recursive fold fails. Why: changing an ordinary match's motive changes conversion. Rejected: refining every written match (it changes already checked terms).
-                let refined = match self.coverage_selected(
-                    &family,
-                    subject,
-                    Patterns::Match {
-                        arms: &plan.ordered,
-                        explicit_motive: false,
-                    },
-                    Some(&fold.selected),
-                ) {
-                    Ok(value) => Some(value),
-                    Err(error) if retryable(&error) => None,
-                    Err(error) => return Err(error),
-                };
-                if let Some(refined) = refined
-                    && refined.specialized()
-                {
-                    let retry_fold = Fold {
-                        fixed: fold.fixed.clone(),
-                        retry_motive: None,
-                        trailing: Vec::new(),
-                        covered: true,
-                        selected: fold.selected.clone(),
-                    };
-                    let retry_plan = Branches {
-                        family: &family,
-                        subject,
-                        ordered: plan.ordered.clone(),
-                        coverage: refined,
-                        definition: plan.definition,
-                        env,
-                        expected: plan.expected,
-                        depth,
-                    };
-                    let mut refined_call = false;
-                    match self.check_arms(
-                        &retry_plan,
-                        Some(motive),
-                        Some(&retry_fold),
-                        &mut refined_call,
-                    ) {
-                        Ok(item) if refined_call => return Ok((item, 0)),
-                        Err(error) if !retryable(&error) => return Err(error),
-                        _ => {}
-                    }
-                }
+                return Ok((item, fold.trailing.len()));
             }
             return initial.map(|item| (item, fold.as_ref().map_or(0, |f| f.trailing.len())));
         };
@@ -728,7 +729,7 @@ impl Checker<'_> {
             Ok(item) => return Ok((item, 0)),
             Err(e) => e,
         };
-        if !retryable(&original) {
+        if !retryable_match(&original) {
             return Err(original);
         }
 
@@ -748,10 +749,18 @@ impl Checker<'_> {
         // Only a call resolved to this definition justifies the fold.
         // A shadowing binder can have exactly the same spelling.
         let mut recursive_call = false;
-        match self.check_arms(&plan, Some(*retry_motive), Some(fold), &mut recursive_call) {
+        let retry = self.check_arms(&plan, Some(*retry_motive), Some(fold), &mut recursive_call);
+        if let Err(error) = &retry
+            && motive.is_some()
+            && retryable_match(error)
+            && let Some(item) = self.retry_refined_written(&plan, fold, *retry_motive)?
+        {
+            return Ok((item, fold.trailing.len()));
+        }
+        match retry {
             // Preserve failures in dependencies and interrupted lookups
             // even if only the second check reaches that unit.
-            Err(e) if called || !retryable(&e) => Err(e),
+            Err(e) if called || !retryable_match(&e) => Err(e),
             result if recursive_call => result.map(|item| (item, fold.trailing.len())),
             // Both checks may fail before reaching the first self-call.
             // Keep the ordinary diagnostic and identify the other failure

@@ -1,0 +1,13 @@
+B = .std.core.Bool;
+N = .std.core.Nat;
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Leaf : T B.False;
+    Tag : \ (b : B) -> T b -> T b;
+};
+M = \ (b : B) (_ : T b) -> $ { 0 } = N;
+sum = \ (x : T B.True) (acc : N) -> N = ^ x : M {
+    Done => acc;
+    Tag b t => sum t (N.S acc);
+};
+sum (T.Tag B.True (T.Tag B.True T.Done)) 0

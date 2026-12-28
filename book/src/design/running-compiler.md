@@ -1402,6 +1402,12 @@ A constructor can also use a field as its result index and in the type of a recu
 {{#include ../examples/refined-recursive-fold.sigmal}}
 ```
 
+The [written accumulator fold](../examples/refined-written-accumulator.sigmal) advances a `Nat` seed through two `Tag` values and returns `2`. The checker refines the constructor field before checking each recursive call and packs the equality outside the accumulator function. The open function replays in a fresh checker with `Leaf` omitted or supplied. Its step equation at a neutral child and seed also replays; a child at the wrong index is still rejected.
+
+```sigmal
+{{#include ../examples/refined-written-accumulator.sigmal}}
+```
+
 If the fold's result depends on a varying index, each refined arm uses the result type at its constructor's index. The checker and proof replay agree on an open `copy` function returning `T B.True n` even when `Step` stores both the fixed Boolean and the changing length. The caller may supply every constructor arm or omit one ruled out by the fixed index. A `Tag` constructor can use its only field for both indices; the result still needs transport through the field's equality, although no later field remains.
 
 A fixed index can coexist with a varying one. In the [mixed-index fold](../examples/mixed-index-fold.sigmal), `depth` fixes the Boolean index to `True` and varies the natural-number index. The `Grow` child has index `S m` although its parent has index `m`; recursion is valid because it selects that child. The `Cross` child has Boolean index `False`, so a recursive call to `depth` on it fails. The match omits `FalseDone` because its Boolean index is `False`. Coverage compares the fixed Boolean index without fixing the natural-number index at recursive children. The open function replays as a checked proof.

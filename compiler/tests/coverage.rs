@@ -870,6 +870,115 @@ good";
 }
 
 #[test]
+fn a_written_motive_refines_a_child_with_a_trailing_accumulator() {
+    let source = include_str!("../../book/src/examples/refined-written-accumulator.sigmal");
+    assert_eq!(
+        compiler().check(source.as_bytes()).unwrap().as_nat(),
+        Some(2)
+    );
+    let call = "sum (T.Tag B.True (T.Tag B.True T.Done)) 0";
+    let family = source.split("sum =").next().unwrap();
+    for variant in [
+        source.to_owned(),
+        source.replace("Done => acc;", "Done => acc; Leaf => acc;"),
+    ] {
+        let open = variant.replace(call, "sum");
+        let package = compiler()
+            .check(open.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap();
+        Compiler::new()
+            .replay(&package, format!("{family}T B.True -> N -> N").as_bytes())
+            .unwrap();
+    }
+    let equation = source.replace(
+        call,
+        r"Eq = \ (n : N) (m : N) -> $ { 0 } = #{
+    Refl : \ (k : N) -> Eq k k;
+};
+step = \ (t : T B.True) (acc : N) ->
+    Eq (sum (T.Tag B.True t) acc) (sum t (N.S acc)) =
+    Eq.Refl (sum t (N.S acc));
+step",
+    );
+    let package = compiler()
+        .check(equation.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = equation.split("step =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!(
+                "{prefix}\\ (t : T B.True) (acc : N) -> Eq (sum (T.Tag B.True t) acc) (sum t (N.S acc))"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("sum t (N.S acc)", "sum x (N.S acc)"));
+    reject(&source.replace("Done => acc;", "Done => acc; Leaf => missing acc;"));
+    reject(&source.replace("Done => acc;", "Done => acc; Leaf => T.Done;"));
+    let two = format!(
+        "{family}{}",
+        r"pair = \ (x : T B.True) (a : N) (b : N) -> N = ^ x : M {
+    Done => b;
+    Tag c t => pair t b (N.S a);
+};
+pair (T.Tag B.True (T.Tag B.True T.Done)) 1 4"
+    );
+    assert_eq!(compiler().check(two.as_bytes()).unwrap().as_nat(), Some(5));
+    let equation = two.replace(
+        "pair (T.Tag B.True (T.Tag B.True T.Done)) 1 4",
+        r"Eq = \ (n : N) (m : N) -> $ { 0 } = #{
+    Refl : \ (k : N) -> Eq k k;
+};
+step = \ (t : T B.True) (a : N) (b : N) ->
+    Eq (pair (T.Tag B.True t) a b) (pair t b (N.S a)) =
+    Eq.Refl (pair t b (N.S a));
+step",
+    );
+    let package = compiler()
+        .check(equation.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = equation.split("step =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!(
+                "{prefix}\\ (t : T B.True) (a : N) (b : N) -> Eq (pair (T.Tag B.True t) a b) (pair t b (N.S a))"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let flip = r"B = .std.core.Bool;
+N = .std.core.Nat;
+Not = \ (b : B) -> B = ^ b { False => B.True; True => B.False; };
+T = \ (b : B) -> $ { 0 } = #{
+    Done : T B.True;
+    Only : T B.False;
+    Flip : \ (b : B) -> T (Not b) -> T b;
+};
+M = \ (b : B) (_ : T b) -> $ { 0 } = N;
+bad = \ (x : T B.True) (acc : N) -> N = ^ x : M {
+    Done => acc;
+    Flip b t => bad t acc;
+};
+bad";
+    let error = compiler().check(flip.as_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert!(
+        error
+            .message
+            .contains("expression does not have the expected type"),
+        "{error}"
+    );
+}
+
+#[test]
 fn refined_arms_keep_both_recursive_answers() {
     let source = r"B = .std.core.Bool;
         T = \ (b : B) -> $ { 0 } = #{
