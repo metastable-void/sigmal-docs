@@ -16,6 +16,12 @@ extern int wideSum(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                    uint64_t *, size_t);
 extern int twiceStride(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
+extern int powerFirst(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                      uint64_t *, size_t);
+extern int partialAdd(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                      uint64_t *, size_t);
+extern int skewAdd(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                   uint64_t *, size_t);
 
 #define CHECK(condition)                                                        \
     do {                                                                        \
@@ -52,6 +58,11 @@ int check_nat_program(void) {
     CHECK(length == 9 && output[8] == 1);
     for (size_t i = 0; i < 8; ++i)
         CHECK(output[i] == 0);
+    CHECK(powerFirst(sixty_four, 1, output, sizeof output, &length, scratch,
+                     2048) == 0);
+    CHECK(length == 9 && output[8] == 1);
+    for (size_t i = 0; i < 8; ++i)
+        CHECK(output[i] == 0);
     uint8_t hundred[] = {100};
     CHECK(powerTwo(hundred, 1, output, sizeof output, &length, scratch, 2048) ==
           0);
@@ -78,10 +89,22 @@ int check_nat_program(void) {
         CHECK(output[i] == 0xff);
     for (size_t i = 16; i < 32; ++i)
         CHECK(output[i] == 0);
+    CHECK(partialAdd(0, 0, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 3);
     uint8_t five[] = {5};
+    CHECK(partialAdd(five, 1, output, sizeof output, &length, scratch, 2048) ==
+          0);
+    CHECK(length == 1 && output[0] == 11);
+    CHECK(partialAdd(full32, sizeof full32, output, sizeof output, &length,
+                     scratch, 2048) == 0);
+    CHECK(length == 33 && output[32] == 1);
+    for (size_t i = 0; i < 32; ++i)
+        CHECK(output[i] == 0xff);
     CHECK(twiceStride(five, 1, output, sizeof output, &length, scratch, 2048) ==
           0);
     CHECK(length == 1 && output[0] == 10);
+    CHECK(skewAdd(five, 1, output, sizeof output, &length, scratch, 2048) == 0);
+    CHECK(length == 1 && output[0] == 15);
     CHECK(parity(even, 1, output, sizeof output, &length, scratch, 2048) == 0);
     CHECK(length == 0);
     CHECK(parity(odd, 1, output, sizeof output, &length, scratch, 2048) == 0);

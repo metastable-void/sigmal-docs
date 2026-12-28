@@ -612,6 +612,12 @@ wasm-validate "$work/tidy-program.wasm"
     < book/src/examples/program-nat-wide-sum.sigmal > "$work/nat-wide-sum-wasm.o"
 "$cli" wasm32-object twiceStride 'Nat->Nat@program' \
     < book/src/examples/program-nat-stride-two.sigmal > "$work/nat-stride-two-wasm.o"
+"$cli" wasm32-object powerFirst 'Nat->Nat@program' \
+    < book/src/examples/program-nat-applied-add.sigmal > "$work/nat-applied-add-wasm.o"
+"$cli" wasm32-object partialAdd 'Nat->Nat@program' \
+    < book/src/examples/program-nat-partial-add.sigmal > "$work/nat-partial-add-wasm.o"
+"$cli" wasm32-object skewAdd 'Nat->Nat@program' \
+    < book/src/examples/program-nat-changing-argument.sigmal > "$work/nat-changing-argument-wasm.o"
 "$cli" wasm32 --link-objects check_nat_program \
     --object "caller=$work/nat-program-caller-wasm.o" \
     --object "parity=$work/nat-parity-wasm.o" \
@@ -620,7 +626,10 @@ wasm-validate "$work/tidy-program.wasm"
     --object "add2048=$work/nat-add-2048-wasm.o" \
     --object "powerTwo=$work/nat-power-two-wasm.o" \
     --object "wideSum=$work/nat-wide-sum-wasm.o" \
-    --object "twiceStride=$work/nat-stride-two-wasm.o" > "$work/nat-program-caller.wasm"
+    --object "twiceStride=$work/nat-stride-two-wasm.o" \
+    --object "powerFirst=$work/nat-applied-add-wasm.o" \
+    --object "partialAdd=$work/nat-partial-add-wasm.o" \
+    --object "skewAdd=$work/nat-changing-argument-wasm.o" > "$work/nat-program-caller.wasm"
 test "$(wasm-interp "$work/nat-program-caller.wasm" -r check_nat_program)" = \
     'check_nat_program() => i32:0'
 "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
@@ -808,11 +817,19 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-nat-wide-sum.sigmal > "$work/nat-wide-sum.o"
         "$cli" x86_64-object twiceStride 'Nat->Nat@program' \
             < book/src/examples/program-nat-stride-two.sigmal > "$work/nat-stride-two.o"
+        "$cli" x86_64-object powerFirst 'Nat->Nat@program' \
+            < book/src/examples/program-nat-applied-add.sigmal > "$work/nat-applied-add.o"
+        "$cli" x86_64-object partialAdd 'Nat->Nat@program' \
+            < book/src/examples/program-nat-partial-add.sigmal > "$work/nat-partial-add.o"
+        "$cli" x86_64-object skewAdd 'Nat->Nat@program' \
+            < book/src/examples/program-nat-changing-argument.sigmal > "$work/nat-changing-argument.o"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/nat-program-caller.c \
             "$work/nat-parity.o" "$work/nat-next.o" "$work/nat-previous.o" \
             "$work/nat-add-2048.o" "$work/nat-power-two.o" \
             "$work/nat-wide-sum.o" "$work/nat-stride-two.o" \
+            "$work/nat-applied-add.o" "$work/nat-partial-add.o" \
+            "$work/nat-changing-argument.o" \
             -o "$work/nat-program-caller"
         "$work/nat-program-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror compiler/tests/program-caller.c \

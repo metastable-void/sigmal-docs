@@ -1,0 +1,14 @@
+Nat = .std.core.Nat;
+
+addFirst = \ (n : Nat) (m : Nat) -> Nat = ^ n {
+    Zero => m;
+    S k => Nat.S (addFirst k m);
+};
+
+\ (n : Nat) -> Nat = {
+    selected = ^ n {
+        Zero => addFirst 2;
+        S k => addFirst n;
+    };
+    selected (Nat.S n)
+}

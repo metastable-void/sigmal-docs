@@ -1,0 +1,8 @@
+Nat = .std.core.Nat;
+
+skew = \ (n : Nat) (m : Nat) -> Nat = ^ n {
+    Zero => m;
+    S k => Nat.S (skew k (Nat.S m));
+};
+
+\ (n : Nat) -> Nat = skew n n
