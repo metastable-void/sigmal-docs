@@ -603,6 +603,15 @@ struct WordFold {
     reverse: bool,
 }
 
+fn word_backed_nat(k: &mut Kernel, subject: Id) -> Result<Option<Id>> {
+    let Some(word) = word_nat_candidate(k, subject) else {
+        return Ok(None);
+    };
+    let from_word = crate::check::word_nat_u64(k)?;
+    let expected = k.apply(from_word, word, 0)?;
+    Ok(k.equal(subject, expected, 0)?.then_some(word))
+}
+
 fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFold>> {
     let (fold, trailing) = match *k.get(result) {
         Node::Cases { .. } => (result, None),
@@ -615,7 +624,7 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFol
     if elim.family != NAT {
         return Ok(None);
     }
-    let Some(word) = word_nat_candidate(k, subject) else {
+    let Some(word) = word_backed_nat(k, subject)? else {
         return Ok(None);
     };
     let Node::Lam { body: motive, .. } = *k.get(elim.motive) else {
@@ -630,11 +639,6 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFol
             return Ok(None);
         }
     } else if motive != output_ty {
-        return Ok(None);
-    }
-    let from_word = crate::check::word_nat_u64(k)?;
-    let expected = k.apply(from_word, word, 0)?;
-    if !k.equal(subject, expected, 0)? {
         return Ok(None);
     }
     let family = k.family(NAT)?;
@@ -661,7 +665,7 @@ fn word_fold(k: &mut Kernel, result: Id, output_ty: Id) -> Result<Option<WordFol
             if k.equal(open, restored, 0)? {
                 next
             } else {
-                // DECISION(2026-12-28): Lower a tail call only when its zero arm is identity and its step passes one independent state to the hypothesis. Why: the checked recursor then matches one finite scalar loop.
+                // DECISION(2026-12-28): Keep the identity-zero case in the scalar loop when its step passes one independent state to the hypothesis. Why: other zero arms need the final-state path below.
                 let Node::Pi {
                     var,
                     domain,
@@ -716,9 +720,136 @@ struct RecordWordFold {
     reverse: bool,
     fields: Vec<Field>,
     selected: usize,
+    finish: Option<Id>,
+}
+
+fn record_fold_result(
+    k: &mut Kernel,
+    fold: &RecordWordFold,
+    state: Id,
+    depth: usize,
+) -> Result<Id> {
+    if let Some(zero) = fold.finish {
+        let mut args = Vec::new();
+        for field in &fold.fields {
+            args.push(k.project(state, &field.name)?);
+        }
+        k.specialize(zero, &args, depth)
+    } else {
+        k.project(state, &fold.fields[fold.selected].name)
+    }
+}
+
+// DECISION(2026-12-28): Lower a curried Nat tail call through one synthetic scalar record. Why: its arguments advance together, and the zero arm observes their final values. Rejected: one loop per argument (sequential updates change the result).
+fn tail_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordWordFold>> {
+    let (head, args) = k.spine(result)?;
+    if args.is_empty() {
+        return Ok(None);
+    }
+    let Node::Cases { subject, elim } = k.get(head).clone() else {
+        return Ok(None);
+    };
+    if elim.family != NAT || !elim.recursive {
+        return Ok(None);
+    }
+    let Some(word) = word_backed_nat(k, subject)? else {
+        return Ok(None);
+    };
+    let Node::Lam {
+        body: mut motive, ..
+    } = *k.get(elim.motive)
+    else {
+        return Ok(None);
+    };
+    let acc = k.put(Node::Var)?;
+    let mut fields = Vec::new();
+    let mut state = Vec::new();
+    for i in 0..args.len() {
+        let Node::Pi {
+            var,
+            domain,
+            result,
+        } = *k.get(motive)
+        else {
+            return Ok(None);
+        };
+        if !machine_scalar(domain) {
+            return Ok(None);
+        }
+        let field = Field {
+            name: crate::kernel::Symbol::Text(format!("state{i}")),
+            var: k.put(Node::Var)?,
+            ty: domain,
+        };
+        // DECISION(2026-12-28): Check each domain against an open updated state. Why: a type fixed only by the initial arguments can change during the loop.
+        let current = k.project(acc, &field.name)?;
+        motive = k.replace(result, var, current, 0)?;
+        fields.push(field);
+        state.push(current);
+    }
+    if !k.equal(motive, ty, 0)? {
+        return Ok(None);
+    }
+    let family = k.family(NAT)?;
+    let zero = elim.arms[family.index(&"Zero".into())?];
+    let step = elim.arms[family.index(&"S".into())?];
+    let pred = k.put(Node::Var)?;
+    let ih = k.put(Node::Var)?;
+    let body = k.specialize(step, &[pred, ih], 0)?;
+    let body = k.specialize(body, &state, 0)?;
+    let (callee, next_args) = k.spine(body)?;
+    if callee != ih || next_args.len() != fields.len() {
+        return Ok(None);
+    }
+    for &arg in &next_args {
+        if k.mentions(arg, ih)? {
+            return Ok(None);
+        }
+    }
+    let observed = k.specialize(zero, &state, 0)?;
+    let mut unchanged = true;
+    for (&next, &current) in next_args.iter().zip(&state) {
+        if !k.equal(next, current, 0)? {
+            unchanged = false;
+            break;
+        }
+    }
+    let zero_state = k.put(Node::Record(
+        fields
+            .iter()
+            .zip(args)
+            .map(|(field, arg)| (field.name.clone(), arg))
+            .collect(),
+    ))?;
+    let next = if unchanged || !k.mentions(observed, acc)? {
+        acc
+    } else {
+        k.put(Node::Record(
+            fields
+                .iter()
+                .zip(next_args)
+                .map(|(field, arg)| (field.name.clone(), arg))
+                .collect(),
+        ))?
+    };
+    Ok(Some(RecordWordFold {
+        fold: result,
+        word,
+        zero: zero_state,
+        next,
+        acc,
+        pred,
+        reverse: true,
+        fields,
+        selected: 0,
+        finish: Some(zero),
+    }))
 }
 
 fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordWordFold>> {
+    if let Some(fold) = tail_word_fold(k, result, ty)? {
+        return Ok(Some(fold));
+    }
     let Node::Projection(fold, key) = k.get(result).clone() else {
         return Ok(None);
     };
@@ -777,12 +908,13 @@ fn record_word_fold(k: &mut Kernel, result: Id, ty: Id) -> Result<Option<RecordW
         reverse,
         fields,
         selected,
+        finish: None,
     }))
 }
 
 enum RecordFoldValue {
     Field(String),
-    Record(Id, Vec<(crate::kernel::Symbol, Id, String)>),
+    Record(Id, Vec<(crate::kernel::Symbol, Id, String)>, Option<Id>),
 }
 
 // DECISION(2026-12-26): Hoist only strict fold operands. Why: a scalar select evaluates both arms, so hoisting an arm could run an unselected long loop. Rejected: hoisting every fold (it changes branch work).
@@ -833,8 +965,18 @@ fn strict_operands(
                     }
                     continue;
                 }
-                if record_word_fold(k, id, ty)?.is_some() {
+                if let Some(fold) = record_word_fold(k, id, ty)? {
                     work.push(Pending::RecordFold(id, ty));
+                    // shortcut: identity tails may repeat a shared seed fold; hoist original seed IDs if nested identities exhaust the output budget.
+                    if fold.next != fold.acc {
+                        if k.mentions(fold.next, fold.acc)? {
+                            for field in fold.fields.iter().rev() {
+                                let seed = k.project(fold.zero, &field.name)?;
+                                work.push(Pending::Visit(seed, field.ty));
+                            }
+                        }
+                        work.push(Pending::Visit(fold.word, U64));
+                    }
                     continue;
                 }
                 match *k.get(id) {
@@ -1736,9 +1878,8 @@ impl<'a> Body<'a> {
         let Some(fold) = record_word_fold(k, result, ty)? else {
             return Ok(None);
         };
-        let selected = &fold.fields[fold.selected];
         if fold.next == fold.acc {
-            let seed = k.project(fold.zero, &selected.name)?;
+            let seed = record_fold_result(k, &fold, fold.zero, depth)?;
             return self
                 .scalar_bits_with_folds(k, seed, ty, depth + 1)
                 .map(|value| Some(RecordFoldValue::Field(value)));
@@ -1753,7 +1894,7 @@ impl<'a> Body<'a> {
             )
             .unwrap();
             self.label(format!("nat_zero{n}"));
-            let seed = k.project(fold.zero, &selected.name)?;
+            let seed = record_fold_result(k, &fold, fold.zero, depth)?;
             let seed = self.scalar_bits_with_folds(k, seed, ty, depth + 1)?;
             let zero_exit = self.block.clone();
             writeln!(self.ir, "  br label %nat_done{n}").unwrap();
@@ -1766,7 +1907,7 @@ impl<'a> Body<'a> {
                 (n, None),
                 depth,
             )?;
-            let step = k.project(next, &selected.name)?;
+            let step = record_fold_result(k, &fold, next, depth)?;
             let step = self.scalar_bits_with_folds(k, step, ty, depth + 1);
             if let Some(input) = pred_input {
                 self.inputs.remove(&input);
@@ -1873,6 +2014,7 @@ impl<'a> Body<'a> {
                 .enumerate()
                 .map(|(i, field)| (field.name.clone(), field.ty, format!("%nat_acc{n}_{i}")))
                 .collect(),
+            fold.finish,
         )))
     }
 
@@ -1957,17 +2099,24 @@ impl<'a> Body<'a> {
                             self.charge_output(k)?;
                             match result {
                                 RecordFoldValue::Field(value) => Some((id, field_ty, value)),
-                                RecordFoldValue::Record(fold, fields) => {
+                                RecordFoldValue::Record(fold, fields, finish) => {
                                     // DECISION(2026-12-26): Replace the record fold rather than one projection. Why: later projections must read the same loop state.
                                     let mut values = Vec::new();
+                                    let mut args = Vec::new();
                                     for (name, ty, value) in fields {
                                         let var = k.put(Node::Var)?;
                                         self.inputs.insert(var, (ty, value));
                                         installed.push(var);
+                                        args.push(var);
                                         values.push((name, var));
                                     }
                                     let record = k.put(Node::Record(values))?;
-                                    value = k.replace(value, fold, record, depth)?;
+                                    let replacement = if let Some(zero) = finish {
+                                        k.specialize(zero, &args, depth)?
+                                    } else {
+                                        record
+                                    };
+                                    value = k.replace(value, fold, replacement, depth)?;
                                     continue 'scan;
                                 }
                             }

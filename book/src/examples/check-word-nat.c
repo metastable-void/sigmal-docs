@@ -26,6 +26,9 @@ extern uint32_t projectedEnum(uint32_t flag, uint32_t count);
 extern uint32_t sharedProjected(uint32_t flag, uint32_t count);
 extern uint32_t inactiveZeroFold(uint64_t count, uint64_t other);
 extern uint64_t fibRecord(uint32_t count);
+extern uint64_t tailFib(uint32_t count, uint64_t a, uint64_t b);
+extern uint64_t tailConstant(uint32_t count, uint64_t a, uint64_t b);
+extern uint64_t tailIndex(uint32_t count, uint64_t a, uint64_t b);
 extern uint64_t swapRecord(uint32_t count);
 extern uint64_t nestedRecord(uint32_t count);
 extern uint64_t mixedRecord(uint32_t count);
@@ -59,10 +62,17 @@ int check_word_nat(void) {
     uint64_t a = 0, b = 1;
     for (uint32_t n = 0; n <= 94; ++n) {
         if (fibRecord(n) != a) return 126;
+        if (tailFib(n, 0, 1) != a) return 148;
         uint64_t next = a + b;
         a = b;
         b = next;
     }
+    if (tailFib(0, 7, 9) != 7 || tailFib(1, 7, 9) != 9 ||
+        tailFib(2, 7, 9) != 16) return 149;
+    if (tailConstant(0, 7, 9) != 16 || tailConstant(1, 7, 9) != 7 ||
+        tailConstant(UINT32_MAX, 7, 9) != 7) return 150;
+    if (tailIndex(0, 7, 9) != 79 || tailIndex(1, 7, 9) != 97 ||
+        tailIndex(2, 7, 9) != 89) return 151;
     for (uint32_t n = 0; n <= 257; ++n) {
         if (swapRecord(n) != (n & 1 ? 40u : 32u)) return 127;
     }

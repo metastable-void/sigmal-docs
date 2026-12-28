@@ -417,6 +417,12 @@ check_word_nat() (
             < book/src/examples/word-nat-constant.sigmal > "$work/$target-word-nat-constant.o"
         "$cli" "$target-object" fibRecord 'U32->U64' \
             < book/src/examples/word-nat-record-fib.sigmal > "$work/$target-word-nat-record-fib.o"
+        "$cli" "$target-object" tailFib 'U32,U64,U64->U64' \
+            < book/src/examples/word-nat-tail-fib.sigmal > "$work/$target-word-nat-tail-fib.o"
+        "$cli" "$target-object" tailConstant 'U32,U64,U64->U64' \
+            < book/src/examples/word-nat-tail-constant.sigmal > "$work/$target-word-nat-tail-constant.o"
+        "$cli" "$target-object" tailIndex 'U32,U64,U64->U64' \
+            < book/src/examples/word-nat-tail-index.sigmal > "$work/$target-word-nat-tail-index.o"
         "$cli" "$target-object" swapRecord 'U32->U64' \
             < book/src/examples/word-nat-record-swap.sigmal > "$work/$target-word-nat-record-swap.o"
         "$cli" "$target-object" nestedRecord 'U32->U64' \
@@ -461,6 +467,9 @@ check_word_nat() (
         "$work/x86_64-word-nat-shared-projected.o" \
         "$work/x86_64-word-nat-zero-arm-fold.o" \
         "$work/x86_64-word-nat-record-fib.o" \
+        "$work/x86_64-word-nat-tail-fib.o" \
+        "$work/x86_64-word-nat-tail-constant.o" \
+        "$work/x86_64-word-nat-tail-index.o" \
         "$work/x86_64-word-nat-record-swap.o" \
         "$work/x86_64-word-nat-record-nested.o" \
         "$work/x86_64-word-nat-record-mixed.o" \
@@ -506,6 +515,9 @@ check_word_nat() (
         --object "shared-projected=$work/wasm32-word-nat-shared-projected.o" \
         --object "zero-arm-fold=$work/wasm32-word-nat-zero-arm-fold.o" \
         --object "record-fib=$work/wasm32-word-nat-record-fib.o" \
+        --object "tail-fib=$work/wasm32-word-nat-tail-fib.o" \
+        --object "tail-constant=$work/wasm32-word-nat-tail-constant.o" \
+        --object "tail-index=$work/wasm32-word-nat-tail-index.o" \
         --object "record-swap=$work/wasm32-word-nat-record-swap.o" \
         --object "record-nested=$work/wasm32-word-nat-record-nested.o" \
         --object "record-mixed=$work/wasm32-word-nat-record-mixed.o" \

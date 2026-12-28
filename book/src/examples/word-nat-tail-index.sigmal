@@ -1,0 +1,15 @@
+Nat = .std.core.Nat;
+&{ U32; U64; wrapAdd64; wrapMul64; } = .machine;
+
+low = \ (n : Nat) -> U64 = ^ n {
+    Zero => 0;
+    S k => wrapAdd64 (low k) 1;
+};
+
+walk = \ (n : Nat) (a : U64) (b : U64) -> U64 = ^ n {
+    Zero => wrapAdd64 (wrapMul64 a 10) b;
+    S k => walk k b (wrapAdd64 a (low k));
+};
+
+\ (n : U32) (a : U64) (b : U64) -> U64 =
+    walk (.std.low.convert.u32.nat n) a b

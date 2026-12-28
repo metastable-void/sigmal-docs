@@ -72,12 +72,125 @@ fn a_word_fold_with_a_trailing_argument_keeps_recursive_calls_at_that_argument()
     );
     let changed_zero = tail.replace("Zero => m;", "Zero => wrapAdd64 m 7;");
     assert_ne!(changed_zero, tail);
-    assert!(bound.llvm_ir(&check(&changed_zero)).is_err());
+    assert!(
+        bound
+            .llvm_ir(&check(&changed_zero))
+            .unwrap()
+            .contains("nat_test")
+    );
     let duplicate = source.replace(
         "S k => wrapAdd64 (walk k m) 1;",
         "S k => wrapAdd64 (walk k m) (walk k (wrapAdd64 m 1));",
     );
     assert!(bound.llvm_ir(&check(&duplicate)).is_err());
+}
+
+#[test]
+fn a_tail_call_with_two_scalar_arguments_uses_one_record_state_loop() {
+    let source = include_str!("../../book/src/examples/word-nat-tail-fib.sigmal");
+    let bound = Export::new("tailFib", 3)
+        .with_scalars(&[Scalar::U32, Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap();
+    let checked = check(source);
+    let ir = bound.llvm_ir(&checked).unwrap();
+    assert!(ir.contains("%nat_acc0_0 = phi i64 [ %arg1, %entry ]"));
+    assert!(ir.contains("%nat_acc0_1 = phi i64 [ %arg2, %entry ]"));
+    assert!(ir.contains("%nat_fold_step0_0 = phi i64 [ %nat_acc0_1"));
+    let replayed = Compiler::new()
+        .replay(
+            &checked.into_proof_package().unwrap(),
+            b".machine.U32 -> .machine.U64 -> .machine.U64 -> .machine.U64",
+        )
+        .unwrap();
+    assert!(bound.llvm_ir(&replayed).unwrap().contains("nat_test0:"));
+
+    let three = r"Nat = .std.core.Nat; &{ U32; wrapAdd; } = .machine;
+        walk = \ (n : Nat) (a : U32) (b : U32) (c : U32) -> U32 = ^ n {
+            Zero => a;
+            S k => walk k b c (wrapAdd a b);
+        };
+        \ (n : U32) (a : U32) (b : U32) (c : U32) -> U32 =
+            walk (.std.low.convert.u32.nat n) a b c";
+    let ir = check(three).llvm_ir("threeState", 4).unwrap();
+    assert!(ir.contains("%nat_acc0_2 = phi i32 [ %arg3, %entry ]"));
+
+    let nested = r"Nat = .std.core.Nat; &{ U32; U64; wrapAdd64; } = .machine;
+        fib = \ (n : Nat) (a : U64) (b : U64) -> U64 = ^ n {
+            Zero => a;
+            S k => fib k b (wrapAdd64 a b);
+        };
+        \ (n : U32) -> U64 = {
+            c = .std.low.convert.u32.nat n;
+            p = fib c 0 1;
+            fib c p p
+        }";
+    let ir = Export::new("nestedTail", 1)
+        .with_scalars(&[Scalar::U32], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(nested))
+        .unwrap();
+    assert_eq!(
+        ir.lines()
+            .filter(|line| line.starts_with("nat_test") && line.ends_with(':'))
+            .count(),
+        2
+    );
+
+    let non_tail = source.replace(
+        "S k => fib k b (wrapAdd64 a b);",
+        "S k => wrapAdd64 (fib k a b) 1;",
+    );
+    assert_ne!(non_tail, source);
+    assert!(bound.llvm_ir(&check(&non_tail)).is_err());
+
+    let index = check(include_str!(
+        "../../book/src/examples/word-nat-tail-index.sigmal"
+    ));
+    let ir = bound.llvm_ir(&index).unwrap();
+    assert!(ir.contains("nat_remaining"));
+}
+
+#[test]
+fn a_tail_call_applies_its_zero_arm_after_an_independent_state_step() {
+    let source = include_str!("../../book/src/examples/word-nat-tail-constant.sigmal");
+    let ir = Export::new("tailConstant", 3)
+        .with_scalars(&[Scalar::U32, Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap()
+        .llvm_ir(&check(source))
+        .unwrap();
+    assert!(ir.contains("icmp ne i64"));
+    assert!(!ir.contains("nat_test"));
+
+    let identity = r"Nat = .std.core.Nat; &{ U64; wrapAdd64; } = .machine;
+        keep = \ (n : Nat) (a : U64) (b : U64) -> U64 = ^ n {
+            Zero => wrapAdd64 a b;
+            S k => keep k a b;
+        };
+        \ (n : U64) (a : U64) (b : U64) -> U64 =
+            keep (.std.low.convert.u64.nat n) a b";
+    let bound = Export::new("identityTail", 3)
+        .with_scalars(&[Scalar::U64, Scalar::U64, Scalar::U64], Scalar::U64)
+        .unwrap();
+    let ir = bound.llvm_ir(&check(identity)).unwrap();
+    assert!(!ir.contains("nat_test"));
+    let dead = identity
+        .replace("Zero => wrapAdd64 a b;", "Zero => 7;")
+        .replace("S k => keep k a b;", "S k => keep k (wrapAdd64 a 1) b;");
+    let ir = bound.llvm_ir(&check(&dead)).unwrap();
+    assert!(!ir.contains("nat_test"));
+}
+
+#[test]
+fn a_tail_state_slot_must_keep_one_scalar_type() {
+    let source = r"Nat = .std.core.Nat; Bool = .std.core.Bool;
+        &{ U32; U64; } = .machine;
+        choose = \ (b : Bool) -> $ { 0 } = ^ b { False => U64; True => U32; };
+        walk = \ (n : Nat) (b : Bool) (x : choose b) -> U64 = ^ n {
+            Zero => 0;
+            S k => walk k Bool.False 4294967296;
+        };
+        \ (n : U32) -> U64 = walk (.std.low.convert.u32.nat n) Bool.True 1";
+    assert!(check(source).llvm_ir("changingType", 1).is_err());
 }
 
 #[test]
@@ -169,7 +282,12 @@ fn word_backed_nat_folds_keep_bool_and_byte_state() {
     let ir = bound.llvm_ir(&check(tail)).unwrap();
     assert!(ir.contains("%nat_acc0 = phi i1 [ %arg1, %entry ]"));
     let changed_zero = tail.replace("Zero => b;", "Zero => Bool.False;");
-    assert!(bound.llvm_ir(&check(&changed_zero)).is_err());
+    assert!(
+        !bound
+            .llvm_ir(&check(&changed_zero))
+            .unwrap()
+            .contains("nat_test")
+    );
 
     let byte = check(include_str!(
         "../../book/src/examples/word-nat-byte-result.sigmal"

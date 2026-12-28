@@ -1,0 +1,10 @@
+Nat = .std.core.Nat;
+&{ U32; U64; wrapAdd64; } = .machine;
+
+fib = \ (n : Nat) (a : U64) (b : U64) -> U64 = ^ n {
+    Zero => a;
+    S k => fib k b (wrapAdd64 a b);
+};
+
+\ (n : U32) (a : U64) (b : U64) -> U64 =
+    fib (.std.low.convert.u32.nat n) a b
