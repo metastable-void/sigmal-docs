@@ -4727,7 +4727,7 @@ target/release/sigmalc x86_64-object weightedPair 'Nat,Nat->Nat@program' \
     < book/src/examples/program-nat-pair.sigmal > weighted-pair.o
 ```
 
-The two-input program matches its second argument and computes twice the first plus the second. Both arguments can exceed a machine word.
+The two-input program matches its second argument and computes twice the first plus the second. Both arguments can exceed a machine word. The same source builds a Windows x86-64 COFF object, and the [Windows test](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/tests/windows.rs) links it into a DLL with the requested export and no static imports. This checks the artifact; running it on Windows remains open.
 
 Rust uses `Export::new("parity", 1).nat_program_ir(&checked, target)` or `nat_program_object`; use arity 2 for the [two-input example](../examples/program-nat-pair.sigmal). C embedders request `SIGMAL_NAT_PROGRAM_IR` or `SIGMAL_NAT_PROGRAM_OBJECT` with arity 1 or 2, a C ABI target, and no imports, bindings, or supplemental objects. The entry uses the buffered `Nat` arguments shown above, including a second input pointer and length at arity 2, followed by `uint64_t *scratch, size_t scratch_words`. Scratch capacity counts eight-byte words, unlike the byte count in the arithmetic export. Each input and the output use shortest little-endian bytes. The inputs may overlap each other and the output; scratch and `output_len` must be disjoint from both inputs, the output, and each other.
 

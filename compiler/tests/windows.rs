@@ -28,6 +28,40 @@ fn buffered_nat_plan_at_windows_limit_links_without_imports() {
 }
 
 #[test]
+fn two_input_nat_program_links_a_windows_dll_without_imports() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-nat-pair.sigmal"
+        ))
+        .unwrap();
+    let object = Export::new("weightedPair", 2)
+        .nat_program_object(&unit, Target::WindowsX86_64)
+        .unwrap();
+    assert_eq!(&object[..2], &[0x64, 0x86]);
+    let inputs = [LinkInput {
+        key: "entry",
+        bytes: Some(&object),
+    }];
+    let image = unsafe {
+        LinkOptions::default().link_object_exports(
+            Target::WindowsX86_64,
+            &["weightedPair"],
+            &inputs,
+        )
+    }
+    .unwrap();
+    let bytes = image.as_bytes();
+    assert!(bytes.starts_with(b"MZ"));
+    let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[pe..pe + 6], b"PE\0\0\x64\x86");
+    let header = &bytes[pe + 24..];
+    assert_eq!(&header[..2], &[0x0b, 2]);
+    assert_ne!(&header[112..120], &[0; 8]);
+    assert_eq!(&header[120..128], &[0; 8]);
+    assert!(bytes.windows(13).any(|name| name == b"weightedPair\0"));
+}
+
+#[test]
 fn checked_source_links_a_code_only_windows_dll_from_two_objects() {
     let target = Target::WindowsX86_64;
     let entry = Compiler::new()
