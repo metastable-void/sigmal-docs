@@ -16,6 +16,9 @@ extern int reverseBytes(const uint8_t *input, size_t input_len, uint8_t *output,
 extern int lengthBytes(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
+extern int wordNat(const uint8_t *input, size_t input_len, uint32_t word,
+                   uint8_t *output, size_t output_cap, size_t *output_len,
+                   uint64_t *scratch, size_t scratch_words);
 extern int firstByte(const uint8_t *input, size_t input_len, uint8_t *output,
                      size_t output_cap, size_t *output_len, uint64_t *scratch,
                      size_t scratch_words);
@@ -180,6 +183,14 @@ int main(void) {
     if (lengthBytes(zeros, 1, output, sizeof output, &length,
                     large_scratch, 5) != 2 || length != 99 || output[0] != 0xa5)
         return 244;
+    if (wordNat(zeros, 0, 0, output, sizeof output, &length,
+                scratch, 1024) != 0 || length != 0 || output[0] != 0xa5)
+        return 245;
+    if (wordNat(zeros, 0, UINT32_MAX, output, sizeof output, &length,
+                scratch, 1024) != 0 || length != 4 ||
+        output[0] != 0xff || output[1] != 0xff ||
+        output[2] != 0xff || output[3] != 0xff)
+        return 246;
     const uint8_t keyed[] = {2, 3, 4, 5};
     if (addKey(input, 4, 1, output, 8, &length, scratch, 1024) != 0 ||
         length != 4 || memcmp(output, keyed, 4) != 0)

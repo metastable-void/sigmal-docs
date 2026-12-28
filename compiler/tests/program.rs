@@ -927,6 +927,29 @@ fn a_byte_list_can_return_a_canonical_natural() {
 }
 
 #[test]
+fn a_trailing_word_can_become_the_natural_result() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-word-nat-result.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(
+        unit.eval_program_with_words(&[], &[0]).unwrap().unwrap(),
+        []
+    );
+    assert_eq!(
+        unit.eval_program_with_words(&[], &[u32::MAX])
+            .unwrap()
+            .unwrap(),
+        [0xff; 4]
+    );
+    for target in [Target::X86_64, Target::Wasm32, Target::WindowsX86_64] {
+        let ir = Export::new("wordNat", 1).program_ir(&unit, target).unwrap();
+        assert!(ir.contains("nat_output_check:"));
+    }
+}
+
+#[test]
 fn several_closed_naturals_share_one_packed_runtime_helper() {
     let unit = Compiler::new()
         .check(include_bytes!(

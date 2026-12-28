@@ -1,0 +1,4 @@
+&{ Nat; List; } = .std.core;
+&{ U8; U32; } = .machine;
+
+\ (xs : List U8) (word : U32) -> Nat = .std.low.convert.u32.nat word
