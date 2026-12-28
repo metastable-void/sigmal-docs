@@ -513,6 +513,8 @@ The CLI [runs that evaluator](running-compiler.md#running-a-checked-pure-list-pr
 
 The C API exposes the same bounded evaluation with caller-owned source and input bytes, an optional resolver and borrowed or owned output delivery. Its [C caller](../../../compiler/tests/eval-program-caller.c) checks both result tags, resolver delivery and failure paths without LLVM. The one-shot call rechecks source each time. A reusable checked-program handle now checks source and imports once, then evaluates several inputs without consulting the resolver again. Its caller owns the handle until release and bounds the work of repeated evaluations.
 
+A retained C session handle also checks source once and keeps its pure state across steps. Each successful `Ok` or `Err` result advances it and returns an owned artifact; a failed C request or checker diagnostic leaves the state available to retry. The [C caller](../../../compiler/tests/eval-program-caller.c) checks an evaluation limit, a failed output slot, and subsequent retries without LLVM. Each step gets a fresh checking budget. This interface does not retain ownership grants, and its checked arena grows with the session. A bare-kernel C caller exercising this new handle remains to be checked.
+
 The [bare C guest](../../../compiler/check-minimal-c-api.sh) prepares and links the freestanding C archive into a no-OS x86-64 image and evaluates byte reversal in QEMU. This checks the C entry and host allocation hooks without LLVM or libc. It does not evaluate the same handle more than once or generate target objects.
 
 The bare Rust and C QEMU guests also evaluate a caller-word program from in-memory source. The C guest uses the one-shot and reusable-handle APIs.

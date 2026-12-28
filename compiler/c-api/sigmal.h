@@ -498,6 +498,38 @@ sigmal_status sigmal_program_eval_words_into(const sigmal_program *program,
    and callbacks finish. NULL is allowed. */
 void sigmal_program_release(sigmal_program *program);
 
+/* Open a checked retained pure program with start : S and
+   step : S -> List U8 -> &{ state : S;
+   output : Result (List U8) (List U8); }. The handle owns the checked state;
+   source and resolver are needed only during open. Ownership contracts are
+   unsupported. No LLVM backend or filesystem is required.
+   out must be a fresh, aligned, writable slot disjoint from source and
+   resolver. It becomes NULL on failure. The diagnostic receiver is required. */
+typedef struct sigmal_session sigmal_session;
+sigmal_status sigmal_session_open(sigmal_bytes source,
+                                  const sigmal_resolver *resolver,
+                                  sigmal_session **out,
+                                  sigmal_receiver diagnostic, void *ctx);
+
+/* Run one pure step with an owned output artifact. SIGMAL_OK publishes the
+   artifact and writes is_err: zero for Result.Ok, one for Result.Err. Both
+   outcomes commit the returned state. On any other status, a valid *out is
+   NULL, is_err is unchanged, and the last state remains available for retry.
+   The output slot and is_err must be aligned, writable, and disjoint from
+   each other, the handle and input. Keep input readable through return.
+   Pass only a live handle on its opening thread. Do not call it concurrently,
+   reenter it, or release it from a callback. Release each returned artifact
+   separately. Each step gets a fresh node and step budget, but copies its
+   checked arena before evaluation; committed nodes are not reclaimed during
+   a session. A host must bound total work. A nonreclaiming allocator needs
+   space for every copied arena. Allocation exhaustion can abort; on a
+   freestanding target it invokes sigmal_abort. */
+sigmal_status sigmal_session_step(sigmal_session *session, sigmal_bytes input,
+                                  int32_t *is_err, sigmal_artifact **out,
+                                  sigmal_receiver diagnostic, void *ctx);
+/* Release a live session once on its opening thread. NULL is allowed. */
+void sigmal_session_release(sigmal_session *session);
+
 /* As for sigmal_build_into, with closed packages for selected dependencies.
    CLAIM uses the unit's source as its expected type, from the table or the
    resolver. PORTABLE uses the package's checked claim as its type, in table

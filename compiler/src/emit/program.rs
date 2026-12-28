@@ -35,29 +35,37 @@ pub(crate) fn session_kind(unit: &Checked) -> Result<SessionKind> {
     }
 }
 
-pub(crate) struct RetainedSession {
+/// An owning evaluator for a checked pure `start` and `step` record.
+pub struct RetainedSession {
     program: Program,
     state: Option<Id>,
+    limits: crate::Limits,
 }
 
 impl RetainedSession {
-    pub(crate) fn new(unit: &Checked) -> Result<Self> {
+    /// Check the retained signature and copy the checked state from the unit.
+    pub fn new(unit: &Checked) -> Result<Self> {
         Ok(Self {
             program: Program::prepare_retained(unit)?,
             state: None,
+            limits: unit.limits,
         })
     }
 
-    pub(crate) fn step(&mut self, input: &[u8]) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
+    /// Advance on either language result; a checking diagnostic leaves the
+    /// previous state available for another attempt.
+    pub fn step(&mut self, input: &[u8]) -> Result<core::result::Result<Vec<u8>, Vec<u8>>> {
         // shortcut: cloning makes a failed step atomic; replace it if long-running host sessions need cheaper steps.
         let mut k = self.program.kernel.clone();
+        k.renew_budget(self.limits);
         let list = input_list(&mut k, input)?;
-        let mut frame = self.program.root;
-        if let Some(state) = self.state {
-            let retained = self.program.retained.as_ref().expect("retained program");
-            frame = k.replace(retained.resume_root, retained.state_input, state, 0)?;
-        }
-        frame = k.replace(frame, self.program.input, list, 0)?;
+        let retained = self.program.retained.as_ref().expect("retained program");
+        let state = self.state.unwrap_or(retained.start);
+        let frame = k.rewrite(
+            retained.resume_root,
+            &BTreeMap::from([(retained.state_input, state), (self.program.input, list)]),
+            0,
+        )?;
         let state = k.project(frame, &"state".into())?;
         let output = k.project(frame, &"output".into())?;
         let bytes = decode_output(&mut k, output, self.program.output)?;
@@ -306,6 +314,7 @@ enum Output {
 struct Retained {
     resume_root: Id,
     state_input: Id,
+    start: Id,
     state_key: usize,
     output_key: usize,
 }
@@ -541,10 +550,13 @@ impl Program {
         }
         let input = k.put(Node::Var)?;
         let frame_ty = k.replace(result, var, input, 0)?;
-        let initial = k.apply(step, start, 0)?;
-        let root = k.apply(initial, input, 0)?;
         let resumed = k.apply(step, state_input, 0)?;
         let resume_root = k.apply(resumed, input, 0)?;
+        let initial = k.put(Node::Lam {
+            var: state_input,
+            body: resume_root,
+        })?;
+        let root = k.put(Node::App(initial, start))?;
         let Node::Row(frame) = k.get(frame_ty).clone() else {
             return Err(Diagnostic::unsupported("step must return a frame record"));
         };
@@ -590,6 +602,7 @@ impl Program {
             retained: Some(Retained {
                 resume_root,
                 state_input,
+                start,
                 state_key: 0,
                 output_key: 0,
             }),
@@ -1589,6 +1602,17 @@ mod tests {
     use super::*;
     use crate::kernel::{TYPE, UNIT_TYPE, ZERO};
     use crate::{Compiler, ErrorKind, Limits};
+
+    #[test]
+    fn retained_step_uses_its_own_budget() -> Result<()> {
+        let mut checked = Compiler::new().check(include_bytes!(
+            "../../../book/src/examples/program-retained-session.sigmal"
+        ))?;
+        checked.limits.steps = 1;
+        let mut session = RetainedSession::new(&checked)?;
+        assert_eq!(session.step(&[]).unwrap_err().kind, ErrorKind::Limit);
+        Ok(())
+    }
 
     #[test]
     fn closed_words_can_extend_a_short_shared_tail() -> Result<()> {

@@ -945,12 +945,15 @@ case $(uname -s):$(uname -m) in
         "$work/nat-program-caller"
         "$cli" x86_64-object retained retained \
             < book/src/examples/program-retained.sigmal > "$work/retained.o"
+        "$cli" x86_64-object retainedInitial retained \
+            < book/src/examples/program-retained-initial.sigmal > "$work/retained-initial.o"
         "$cli" x86_64-object retainedShared retained \
             < book/src/examples/program-retained-shared.sigmal > "$work/retained-shared.o"
         "$cli" x86_64-object retainedClosure retained \
             < book/src/examples/program-retained-closure.sigmal > "$work/retained-closure.o"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-retained-caller.c "$work/retained.o" \
+            "$work/retained-initial.o" \
             "$work/retained-shared.o" "$work/retained-closure.o" \
             -o "$work/retained-caller"
         "$work/retained-caller"

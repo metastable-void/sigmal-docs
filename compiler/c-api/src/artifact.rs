@@ -5,7 +5,7 @@ use super::{
 };
 use alloc::{alloc::alloc, boxed::Box};
 use core::{alloc::Layout, ffi::c_void, ptr};
-use sigmal::{Artifact, Checked};
+use sigmal::{Artifact, Checked, RetainedSession};
 
 type Accept = unsafe extern "C" fn(*mut c_void, Bytes) -> i32;
 
@@ -262,6 +262,86 @@ pub unsafe extern "C" fn sigmal_program_eval_words_into(
 pub unsafe extern "C" fn sigmal_program_release(program: *mut Checked) {
     if !program.is_null() {
         unsafe { drop(Box::from_raw(program)) };
+    }
+}
+
+/// Check a retained pure session once, then keep its state in an owned handle.
+///
+/// # Safety
+/// Follow sigmal.h. The output slot must be writable and disjoint from the
+/// source and resolver. Callbacks must return normally.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_session_open(
+    source: Bytes,
+    resolver: *const Resolver,
+    out: *mut *mut RetainedSession,
+    diagnostic: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(ptr::null_mut()) };
+    }
+    let Some(report) = diagnostic else { return 5 };
+    let job = || {
+        if out.is_null() || !out.is_aligned() {
+            return Err(invalid("invalid session handle slot"));
+        }
+        let source = unsafe { read(source) }.map_err(invalid)?;
+        let checked = check_program(source, resolver)?;
+        let session = RetainedSession::new(&checked).map_err(diag)?;
+        let handle = reserve(session, "cannot allocate session handle")?;
+        unsafe { out.write(Box::into_raw(handle)) };
+        Ok(())
+    };
+    unsafe { respond(report, ctx, job) }
+}
+
+/// Evaluate one retained step and return its owned output artifact.
+///
+/// # Safety
+/// Follow sigmal.h. The handle must stay live on its opening thread and must
+/// not be entered again or released by a callback through return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_session_step(
+    session: *mut RetainedSession,
+    input: Bytes,
+    is_err: *mut i32,
+    out: *mut *mut Artifact,
+    diagnostic: Option<Receiver>,
+    ctx: *mut c_void,
+) -> i32 {
+    if !out.is_null() && out.is_aligned() {
+        unsafe { out.write(ptr::null_mut()) };
+    }
+    let Some(report) = diagnostic else { return 5 };
+    let job = || {
+        destination(is_err, out, None)?;
+        if session.is_null() || !session.is_aligned() {
+            return Err(invalid("invalid session handle"));
+        }
+        let input = unsafe { read(input) }.map_err(invalid)?;
+        // DECISION(2026-12-29): Reserve the output handle before stepping. Why: failed allocation must leave the retained state unchanged. Rejected: allocate afterward (would lose an undelivered result).
+        let mut handle = reserve(Artifact::default(), "cannot allocate artifact handle")?;
+        let (error, payload) = match unsafe { &mut *session }.step(input).map_err(diag)? {
+            Ok(bytes) => (false, bytes),
+            Err(bytes) => (true, bytes),
+        };
+        *handle = Artifact::from(payload);
+        unsafe {
+            out.write(Box::into_raw(handle));
+            is_err.write(i32::from(error));
+        }
+        Ok(())
+    };
+    unsafe { respond(report, ctx, job) }
+}
+
+/// # Safety
+/// Pass null or a live handle exactly once on the thread that opened it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_session_release(session: *mut RetainedSession) {
+    if !session.is_null() {
+        unsafe { drop(Box::from_raw(session)) };
     }
 }
 

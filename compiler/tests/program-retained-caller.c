@@ -5,6 +5,9 @@
 extern int retained(uint32_t resume, const uint8_t *input, size_t input_len,
                     uint8_t *output, size_t output_cap, size_t *output_len,
                     uint64_t *scratch, size_t scratch_words);
+extern int retainedInitial(uint32_t resume, const uint8_t *input, size_t input_len,
+                           uint8_t *output, size_t output_cap, size_t *output_len,
+                           uint64_t *scratch, size_t scratch_words);
 extern int retainedShared(uint32_t resume, const uint8_t *input,
                           size_t input_len, uint8_t *output, size_t output_cap,
                           size_t *output_len, uint64_t *scratch,
@@ -62,6 +65,10 @@ int check_retained(void) {
     if (retained(0, first, 3, output, sizeof output, &length, grown, 1024) != 0 ||
         length != 0)
         return 10;
+    if (retainedInitial(0, first, 3, output, sizeof output, &length,
+                        scratch, 512) != 0 ||
+        length != 1 || output[0] != 90)
+        return 19;
     static uint64_t shared_scratch[8192];
     uint8_t forty[40];
     for (size_t i = 0; i < 40; ++i)

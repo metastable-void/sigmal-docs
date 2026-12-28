@@ -22,6 +22,11 @@
     "L = List U8; \\ (xs : L) -> Result Nat L = ^ xs { " \
     "Nil => Result.Ok Nat L 0; " \
     "Cons _ _ => Result.Err Nat L (List.Cons U8 63 (List.Nil U8)); }"
+#define RETAINED "&{ List; Result; } = .std.core; &{ U8; } = .machine; " \
+    "L = List U8; &{ start = List.Cons U8 90 (List.Nil U8); " \
+    "step = \\ (before : L) (now : L) -> &{ state : L; output : Result L L; } = " \
+    "&{ state = now; output = ^ now { Nil => Result.Ok L L before; " \
+    "Cons _ _ => Result.Err L L before; }; }; }"
 static const char wide[] =
     "&{ Nat; List; } = .std.core; &{ U8; } = .machine; "
     "\\ (xs : List U8) -> List U8 = { "
@@ -68,6 +73,8 @@ static sigmal_status resolve(void *ctx, int32_t kind, sigmal_bytes key,
 }
 
 int main(void) {
+    static const uint8_t medium[25000] = {0};
+    static const uint8_t huge[50000] = {0};
     struct seen seen = {0};
     sigmal_artifact *artifact = NULL;
     sigmal_delivery owned = {&artifact, NULL, diagnostic, &seen};
@@ -189,6 +196,68 @@ int main(void) {
     assert(!artifact && is_err == -7);
     sigmal_program_release(word_program);
 
+    sigmal_session *session = NULL;
+    seen = (struct seen){0};
+    assert(sigmal_session_open(B(RETAINED), NULL, &session, diagnostic, &seen) == SIGMAL_OK);
+    assert(session && !seen.diagnostics);
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_session_step(session, B("A"), &is_err, &artifact,
+                               diagnostic, &seen) == SIGMAL_OK);
+    assert(is_err == 1 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 1 && view[0] == 'Z');
+    sigmal_artifact_release(artifact);
+    artifact = (sigmal_artifact *)1;
+    is_err = -7;
+    assert(sigmal_session_step(session, (sigmal_bytes){huge, sizeof huge},
+                               &is_err, &artifact, diagnostic, &seen)
+           == SIGMAL_CHECK_INCOMPLETE);
+    assert(!artifact && is_err == -7 && seen.status == SIGMAL_CHECK_INCOMPLETE);
+    seen = (struct seen){0};
+    artifact = NULL;
+    is_err = -7;
+    assert(sigmal_session_step(session, B("B"), &is_err, NULL,
+                               diagnostic, &seen) == SIGMAL_REQUEST_FAILED);
+    assert(is_err == -7 && seen.diagnostics == 1);
+    assert(sigmal_session_step(session, B("B"), &is_err, &artifact,
+                               diagnostic, &seen) == SIGMAL_OK);
+    assert(is_err == 1 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 1 && view[0] == 'A');
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    assert(sigmal_session_step(session, B(""), &is_err, &artifact,
+                               diagnostic, &seen) == SIGMAL_OK);
+    assert(is_err == 0 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == 1 && view[0] == 'B');
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    assert(sigmal_session_step(session, (sigmal_bytes){medium, sizeof medium},
+                               &is_err, &artifact, diagnostic, &seen) == SIGMAL_OK);
+    assert(is_err == 1 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(!view && !length);
+    sigmal_artifact_release(artifact);
+    artifact = NULL;
+    assert(sigmal_session_step(session, (sigmal_bytes){medium, sizeof medium},
+                               &is_err, &artifact, diagnostic, &seen) == SIGMAL_OK);
+    assert(is_err == 1 && artifact);
+    view = sigmal_artifact_view(artifact, &length);
+    assert(length == sizeof medium && view[0] == 0 && view[length - 1] == 0);
+    sigmal_artifact_release(artifact);
+    sigmal_session_release(session);
+    artifact = (sigmal_artifact *)1;
+    is_err = -7;
+    assert(sigmal_session_step(NULL, B(""), &is_err, &artifact,
+                               diagnostic, &seen) == SIGMAL_REQUEST_FAILED);
+    assert(!artifact && is_err == -7);
+    session = (sigmal_session *)1;
+    assert(sigmal_session_open(B(COPY), NULL, &session,
+                               diagnostic, &seen) == SIGMAL_REQUEST_FAILED);
+    assert(!session);
+
     is_err = -7;
     seen = (struct seen){0};
     sigmal_delivery borrowed = {NULL, accept, diagnostic, &seen};
@@ -260,7 +329,6 @@ int main(void) {
     assert(sigmal_eval_program_into(B("missing"), NULL, B(""), &is_err, owned) == SIGMAL_REJECTED);
     assert(artifact == NULL && is_err == -7 && seen.diagnostics == 1);
 
-    static const uint8_t huge[50000] = {0};
     artifact = (sigmal_artifact *)1;
     is_err = -7;
     seen = (struct seen){0};

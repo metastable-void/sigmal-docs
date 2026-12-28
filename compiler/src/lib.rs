@@ -27,7 +27,7 @@ mod navigation;
 mod parser;
 mod syntax;
 
-pub use emit::validate_export;
+pub use emit::{RetainedSession, validate_export};
 pub use lexer::{HighlightKind, HighlightSpan, highlight};
 
 /// An explicitly named definition in a source unit. Ranges are UTF-8 byte offsets.
@@ -1711,7 +1711,7 @@ pub struct Checked {
 /// a frame session receives its state in each input frame.
 pub struct PureSession<'a> {
     checked: &'a Checked,
-    retained: Option<emit::RetainedSession>,
+    retained: Option<RetainedSession>,
 }
 
 impl PureSession<'_> {
@@ -1890,7 +1890,7 @@ impl Checked {
     pub fn session(&self) -> Result<PureSession<'_>> {
         let retained = match emit::session_kind(self)? {
             emit::SessionKind::Replay => None,
-            emit::SessionKind::Retained => Some(emit::RetainedSession::new(self)?),
+            emit::SessionKind::Retained => Some(RetainedSession::new(self)?),
         };
         Ok(PureSession {
             checked: self,

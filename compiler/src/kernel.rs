@@ -461,6 +461,12 @@ impl Kernel {
         Ok(())
     }
 
+    // DECISION(2026-12-29): Renew retained-step limits above the committed arena. Why: spending one lifetime budget would make a valid session permanently unusable.
+    pub(crate) fn renew_budget(&mut self, limits: Limits) {
+        self.remaining = limits.steps;
+        self.max_nodes = self.terms.len().saturating_add(limits.nodes);
+    }
+
     // Every child already has its set. Charge for the slots we copy even
     // when a binder hides them or two children have a common variable.
     fn free_slots(&mut self, node: &Node) -> Result<Box<[Id]>> {
