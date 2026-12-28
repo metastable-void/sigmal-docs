@@ -228,6 +228,13 @@ fn inductive_self_references_follow_their_constructor_scope() {
     let self_use = source.find("Box A").unwrap();
     assert_eq!(source_definition_at(source, self_use).unwrap(), Some(0..3));
 
+    let source = r"Pair = \ (A : $ { 0 }) -> ($ { 0 } -> $ { 0 }) =
+        ((\ (B : $ { 0 }) -> $ { 0 } = #{ More(rest : Pair A B); })
+            : $ { 0 } -> $ { 0 });";
+    Compiler::new().check(source.as_bytes()).unwrap();
+    let self_use = source.find("Pair A B").unwrap();
+    assert_eq!(source_definition_at(source, self_use).unwrap(), Some(0..4));
+
     let source =
         "Box = (\\ (A : $ { 0 }) -> $ { 0 } = #{ Wrap : A -> Box A; }) : $ { 0 } -> $ { 0 };";
     Compiler::new().check(source.as_bytes()).unwrap();

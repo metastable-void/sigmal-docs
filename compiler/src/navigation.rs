@@ -90,38 +90,37 @@ impl<'a> Navigator<'a> {
         let Identity::Text(text) = &name.name else {
             return false;
         };
-        let mut family = value;
-        while let Form::Ascribe(inner, _) = &family.kind {
-            family = inner;
+        let mut body = value;
+        loop {
+            body = match &body.kind {
+                Form::Ascribe(inner, _) | Form::Lambda(_, _, inner) => inner,
+                Form::Enum(..) => break,
+                _ => return false,
+            };
         }
-        let (parameters, result, body) = match &family.kind {
-            Form::Enum(..) => (None, None, family),
-            Form::Lambda(parameters, result, body) if matches!(body.kind, Form::Enum(..)) => (
-                Some(parameters.as_slice()),
-                Some(result.as_ref()),
-                body.as_ref(),
-            ),
-            _ => return false,
-        };
         let base = self.scope.len();
         let mut outer = value;
-        while let Form::Ascribe(inner, annotation) = &outer.kind {
-            self.expr(annotation);
-            outer = inner;
-        }
-        if let Some(parameters) = parameters {
-            for (parameter, domain) in parameters {
-                self.expr(domain);
-                if let Some(parameter) = parameter {
-                    self.key(parameter);
-                    self.bind(parameter);
+        loop {
+            match &outer.kind {
+                Form::Ascribe(inner, annotation) => {
+                    self.expr(annotation);
+                    outer = inner;
                 }
+                Form::Lambda(parameters, result, inner) => {
+                    for (parameter, domain) in parameters {
+                        self.expr(domain);
+                        if let Some(parameter) = parameter {
+                            self.key(parameter);
+                            self.bind(parameter);
+                        }
+                    }
+                    self.expr(result);
+                    outer = inner;
+                }
+                _ => break,
             }
         }
-        if let Some(result) = result {
-            self.expr(result);
-        }
-        let Form::Enum(identity, constructors) = &body.kind else {
+        let Form::Enum(identity, constructors) = &outer.kind else {
             unreachable!()
         };
         if let Some(identity) = identity {

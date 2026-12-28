@@ -13,11 +13,13 @@ pub(super) fn split_call(mut e: &Expr) -> (&Expr, Vec<(&Expr, &Expr)>) {
     (e, args)
 }
 
-pub(super) fn body_of(e: &Expr) -> &Expr {
-    match &e.kind {
-        Form::Lambda(_, _, body) => body,
-        _ => e,
+pub(super) fn body_of(mut e: &Expr) -> &Expr {
+    if matches!(e.kind, Form::Lambda(..)) {
+        while let Form::Lambda(_, _, body) | Form::Ascribe(body, _) = &e.kind {
+            e = body;
+        }
     }
+    e
 }
 
 #[derive(Clone)]

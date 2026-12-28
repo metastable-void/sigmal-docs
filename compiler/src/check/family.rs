@@ -170,20 +170,52 @@ impl Checker<'_> {
         let mut scope = env.clone();
         let mut binders = Vec::new();
         let mut names = Vec::new();
+        let mut annotations = Vec::new();
         let mut sort = expected.unwrap_or(TYPE);
-        if let Form::Lambda(parameters, result, body) = &e.kind {
-            for (param, domain) in parameters {
-                let (ty, level) = self.type_of(domain, &mut scope, depth)?;
-                let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
-                let name = self.binder(param, &mut scope, depth)?;
-                if let Some(key) = &name {
-                    scope.names.insert(key.clone(), Item { value: var, ty });
+        let mut current_depth = depth;
+        // DECISION(2026-12-28): Join directly nested family binders before checking constructors. Why: grouped and curried headers must introduce one self-reference.
+        loop {
+            match &e.kind {
+                Form::Lambda(parameters, result, body) => {
+                    for (param, domain) in parameters {
+                        let (ty, level) = self.type_of(domain, &mut scope, current_depth)?;
+                        let var = scope.fresh_binder(self.kernel, ty, Some(level))?;
+                        let name = self.binder(param, &mut scope, current_depth)?;
+                        if let Some(key) = &name {
+                            scope.names.insert(key.clone(), Item { value: var, ty });
+                        }
+                        names.push(name);
+                        binders.push((var, ty));
+                    }
+                    sort = self.type_of(result, &mut scope, current_depth)?.0;
+                    if !matches!(body.kind, Form::Enum(..)) {
+                        annotations.push((sort, binders.len(), result.span.clone()));
+                        self.source_step(current_depth)?;
+                        current_depth += 1;
+                    }
+                    e = body;
                 }
-                names.push(name);
-                binders.push((var, ty));
+                Form::Ascribe(inner, annotation) => {
+                    let written = self.type_of(annotation, &mut scope, current_depth)?.0;
+                    annotations.push((written, binders.len(), annotation.span.clone()));
+                    if !matches!(inner.kind, Form::Enum(..)) {
+                        self.source_step(current_depth)?;
+                        current_depth += 1;
+                    }
+                    e = inner;
+                }
+                Form::Enum(..) => break,
+                _ => unreachable!(),
             }
-            sort = self.type_of(result, &mut scope, depth)?.0;
-            e = body;
+        }
+        for (written, after, span) in annotations {
+            let expanded = self.kernel.products(&binders[after..], sort)?;
+            if !self.kernel.equal(written, expanded, 0)? {
+                return Err(Diagnostic::new(
+                    span,
+                    "family type does not match its annotation",
+                ));
+            }
         }
         let Form::Enum(identity, signatures) = &e.kind else {
             unreachable!()
@@ -199,7 +231,7 @@ impl Checker<'_> {
         // A nominal declaration is a structural family partially applied to
         // its key. Inside each signature self takes the bound key instead.
         let (brand, head_type, public_self) = if let Some(identity) = identity {
-            let key = self.identity(identity, &mut scope, depth)?;
+            let key = self.identity(identity, &mut scope, current_depth)?;
             // Bind through the last parameter needed to compute the key.
             // A fixed key leaves the ordinary partial application intact.
             let mut needed = 0;
@@ -233,7 +265,7 @@ impl Checker<'_> {
         let mut keys = BTreeSet::new();
         let mut labels = Vec::with_capacity(signatures.len());
         for (key, _) in signatures {
-            let label = self.key(key, &mut scope, depth)?;
+            let label = self.key(key, &mut scope, current_depth)?;
             if !keys.insert(label.clone()) {
                 return Err(Diagnostic::new(
                     key.span.clone(),
@@ -266,7 +298,7 @@ impl Checker<'_> {
         let mut prefix = header.binders.len();
         let mut constructors = Vec::with_capacity(signatures.len());
         for (key, (_, source)) in labels.into_iter().zip(signatures) {
-            let sig = self.signature(source, &scope, &header, true, depth)?;
+            let sig = self.signature(source, &scope, &header, true, current_depth)?;
             header
                 .inspect(self.kernel, sig, &mut prefix)
                 .map_err(|e| Diagnostic {
@@ -303,7 +335,7 @@ impl Checker<'_> {
                 }
             }
             for ((_, signature), (_, source)) in constructors.iter_mut().zip(signatures) {
-                let sig = self.signature(source, &scope, &header, false, depth)?;
+                let sig = self.signature(source, &scope, &header, false, current_depth)?;
                 let mut checked = prefix;
                 header
                     .inspect(self.kernel, sig, &mut checked)

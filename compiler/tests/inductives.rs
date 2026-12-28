@@ -20,6 +20,67 @@ macro_rules! example {
 }
 
 #[test]
+fn curried_family_parameters_form_one_checked_header() {
+    let source = r"Nat = .std.core.Nat;
+        Pair = \ (A : $ { 0 }) -> ($ { 0 } -> $ { 0 }) =
+            \ (B : $ { 0 }) -> $ { 0 } = #{ Make(x : A)(y : B); More(rest : Pair A B); };
+        Pair.Make Nat Nat 2 3";
+    check(source);
+    let grouped = source.replace(
+        "\\ (A : $ { 0 }) -> ($ { 0 } -> $ { 0 }) =\n            \\ (B : $ { 0 })",
+        "\\ (A : $ { 0 }) (B : $ { 0 })",
+    );
+    assert_ne!(grouped, source);
+    check(&grouped);
+    let common = source.strip_suffix("Pair.Make Nat Nat 2 3").unwrap();
+    check(&format!(
+        "{common} Other = \\ (A : $ {{ 0 }}) (B : $ {{ 0 }}) -> $ {{ 0 }} = #{{
+            Make(x : A)(y : B); More(rest : Other A B);
+        }}; value : Other Nat Nat = Pair.Make Nat Nat 2 3; value"
+    ));
+    check(
+        r"Nat = .std.core.Nat; key = @{};
+        Pair = \ (A : $ { 0 }) -> ($ { 0 } -> $ { 0 }) =
+            \ (B : $ { 0 }) -> $ { 0 } = #@ @{ key } { Make(x : A)(y : B); };
+        Other = \ (A : $ { 0 }) (B : $ { 0 }) -> $ { 0 } =
+            #@ @{ key } { Make(x : A)(y : B); };
+        value : Other Nat Nat = Pair.Make Nat Nat 2 3; value",
+    );
+    rejects(&source.replace("($ { 0 } -> $ { 0 })", "(Nat -> $ { 0 })"));
+    rejects(
+        r"N = .std.core.Nat; B = .std.core.Bool;
+        Tag = \ (A : $ { 0 }) -> ($ { 0 } -> $ { 0 }) =
+            \ (X : $ { 0 }) -> $ { 0 } = #{ Make(x : X); };
+        v : Tag N N = (Tag B).Make N 3; v",
+    );
+    let ascribed = source
+        .replace(
+            "=\n            \\ (B : $ { 0 })",
+            "=\n            ((\\ (B : $ { 0 })",
+        )
+        .replace(
+            "};\n        Pair.Make",
+            "}) : $ { 0 } -> $ { 0 });\n        Pair.Make",
+        );
+    assert!(ascribed.contains("}) : $ { 0 } -> $ { 0 });"));
+    check(&ascribed);
+    rejects(&ascribed.replace(") : $ { 0 } -> $ { 0 });", ") : Nat -> $ { 0 });"));
+}
+
+#[test]
+fn curried_family_keeps_its_index_after_the_uniform_parameter() {
+    let source = r"N = .std.core.Nat;
+        D = \ (A : $ { 0 }) -> (N -> $ { 0 }) =
+            \ (n : N) -> $ { 0 } = #{
+                Nil : D A 0;
+                Cons : \ (m : N) -> A -> D A m -> D A (N.S m);
+            };
+        D.Cons N 0 7 (D.Nil N)";
+    check(source);
+    rejects(&source.replace("\\ (m : N) -> A ->", "A ->"));
+}
+
+#[test]
 fn identity_proof_replays_and_changing_the_endpoint_fails() {
     for src in [example!("closed-identity"), example!("lambda-proof")] {
         check(src);
