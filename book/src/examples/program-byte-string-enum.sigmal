@@ -1,0 +1,23 @@
+&{ List; ByteString; bytes; } = .std.core;
+&{ U8; eqWord; widen; } = .machine;
+
+Mode = #@{} { Zero(value : U8); One(value : U8); Other(value : U8); };
+mode = \ (b : U8) -> Mode = ^ eqWord (widen b) 0 {
+    True => Mode.Zero b;
+    False => ^ eqWord (widen b) 1 {
+        True => Mode.One b;
+        False => Mode.Other b;
+    };
+};
+describe = \ (b : U8) -> ByteString = ^ mode b {
+    Zero _ => b"zero\n";
+    One _ => b"one\n";
+    Other _ => b"other\n";
+};
+
+\ (xs : List U8) -> List U8 = ^ xs {
+    Nil => List.Nil U8;
+    Cons b _ => ^ describe b {
+        Wrap payload => List.Cons U8 b (bytes.toList (ByteString.Wrap payload));
+    };
+}

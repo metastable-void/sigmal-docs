@@ -141,6 +141,13 @@ struct FunctionChild {
     body: Id,
 }
 
+struct LiteralMatch {
+    id: Id,
+    subject: Id,
+    elim: alloc::boxed::Box<crate::kernel::Eliminator>,
+    fields: Vec<usize>,
+}
+
 enum ScalarInputs {
     Ready(Vec<(Id, Id)>),
     Blocked(Id),
@@ -427,14 +434,14 @@ impl Program {
         Ok(Expr::Lam(binders[0], applied))
     }
 
-    fn selected_choice_path(k: &mut Kernel, mut id: Id, choice: &Choice, yes: bool) -> Result<Id> {
+    fn selected_choice_path(k: &mut Kernel, mut id: Id, stop: Id, mut value: Id) -> Result<Id> {
         enum Step {
             App(Id),
             Projection(Symbol),
             Cases(alloc::boxed::Box<crate::kernel::Eliminator>),
         }
         let mut path = Vec::new();
-        while id != choice.id {
+        while id != stop {
             k.spend(1)?;
             match k.get(id).clone() {
                 Node::App(f, arg) => {
@@ -452,7 +459,6 @@ impl Program {
                 _ => return Err(Diagnostic::unsupported("unsupported literal choice path")),
             }
         }
-        let mut value = if yes { choice.yes } else { choice.no };
         for step in path.into_iter().rev() {
             value = match step {
                 Step::App(arg) => k.apply(value, arg, 0)?,
@@ -461,6 +467,58 @@ impl Program {
             };
         }
         Ok(value)
+    }
+
+    fn literal_match(k: &mut Kernel, root: Id) -> Result<Option<LiteralMatch>> {
+        let mut id = root;
+        loop {
+            k.spend(1)?;
+            id = match k.get(id).clone() {
+                Node::App(f, _) => f,
+                Node::Projection(receiver, _) => receiver,
+                Node::Cases { subject, elim } => {
+                    if id != root && !elim.recursive {
+                        let (head, params) = k.spine(elim.family)?;
+                        let fields = match Self::family_fields(k, head) {
+                            Ok((arity, fields)) if params.len() == arity => Some(fields),
+                            Ok(_) => None,
+                            Err(error) if error.kind == crate::ErrorKind::Unsupported => None,
+                            Err(error) => return Err(error),
+                        };
+                        if let Some(fields) = fields
+                            && !fields.is_empty()
+                            && fields.len() == elim.arms.len()
+                        {
+                            let mut all_literal = true;
+                            for (&arm, &count) in elim.arms.iter().zip(&fields) {
+                                let mut body = k.force_arm(arm, 0)?;
+                                for _ in 0..count {
+                                    let Node::Lam { body: next, .. } = *k.get(body) else {
+                                        all_literal = false;
+                                        break;
+                                    };
+                                    body = next;
+                                }
+                                if !all_literal || !matches!(k.get(body), Node::Literal(_)) {
+                                    all_literal = false;
+                                    break;
+                                }
+                            }
+                            if all_literal {
+                                return Ok(Some(LiteralMatch {
+                                    id,
+                                    subject,
+                                    elim,
+                                    fields,
+                                }));
+                            }
+                        }
+                    }
+                    subject
+                }
+                _ => return Ok(None),
+            };
+        }
     }
 
     fn literal_leaf(k: &mut Kernel, choice: &Choice) -> Result<bool> {
@@ -665,9 +723,31 @@ impl Program {
                 {
                     return Ok(Expr::BoolCase {
                         subject: choice.subject,
-                        yes: Self::selected_choice_path(k, id, &choice, true)?,
-                        no: Self::selected_choice_path(k, id, &choice, false)?,
+                        yes: Self::selected_choice_path(k, id, choice.id, choice.yes)?,
+                        no: Self::selected_choice_path(k, id, choice.id, choice.no)?,
                     });
+                }
+                if let Some(mut selected) = Self::literal_match(k, id)? {
+                    // DECISION(2026-12-28): Move a byte-string consumer inside a nonrecursive match whose arms return literals. Why: the selected arm can reduce before runtime octets are built.
+                    // shortcut: copying the consumer into many arms can exhaust emission budgets; use compact literal cells when needed.
+                    let mut arms = Vec::new();
+                    for (&arm, &count) in selected.elim.arms.iter().zip(&selected.fields) {
+                        let mut value = k.force_arm(arm, 0)?;
+                        let mut vars = Vec::new();
+                        for _ in 0..count {
+                            let var = k.put(Node::Var)?;
+                            value = k.apply(value, var, 0)?;
+                            vars.push(var);
+                        }
+                        let mut body = Self::selected_choice_path(k, id, selected.id, value)?;
+                        for var in vars.into_iter().rev() {
+                            body = k.put(Node::Lam { var, body })?;
+                        }
+                        arms.push(body);
+                    }
+                    selected.elim.arms = arms;
+                    let pushed = k.cases(selected.subject, selected.elim, 0)?;
+                    return Self::classify(k, pushed, keys, extra, answer_modes);
                 }
                 let (head, params) = k.spine(elim.family)?;
                 if head == BOOL {

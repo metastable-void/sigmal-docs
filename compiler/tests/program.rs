@@ -136,6 +136,37 @@ fn byte_string_choice_lowers_after_runtime_selection() {
     }
 }
 
+#[test]
+fn byte_string_match_lowers_after_constructor_selection() {
+    let unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-match.sigmal"
+        ))
+        .unwrap();
+    assert_eq!(unit.eval_program(b"").unwrap().unwrap(), b"empty\n");
+    assert_eq!(unit.eval_program(b"\x01").unwrap().unwrap(), b"data\n");
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(unit.program_ir("byteDescription", target).unwrap().len() < 100_000);
+    }
+
+    let enum_unit = Compiler::new()
+        .check(include_bytes!(
+            "../../book/src/examples/program-byte-string-enum.sigmal"
+        ))
+        .unwrap();
+    for (input, output) in [
+        (b"".as_slice(), b"".as_slice()),
+        (b"\x00".as_slice(), b"\x00zero\n".as_slice()),
+        (b"\x01".as_slice(), b"\x01one\n".as_slice()),
+        (b"\xff".as_slice(), b"\xffother\n".as_slice()),
+    ] {
+        assert_eq!(enum_unit.eval_program(input).unwrap().unwrap(), output);
+    }
+    for target in [Target::X86_64, Target::Wasm32] {
+        assert!(enum_unit.program_ir("byteEnum", target).unwrap().len() < 100_000);
+    }
+}
+
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
 #[test]
 fn checked_reverse_emits_objects() {

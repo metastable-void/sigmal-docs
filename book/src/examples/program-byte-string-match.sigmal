@@ -1,0 +1,9 @@
+&{ List; ByteString; bytes; } = .std.core;
+&{ U8; } = .machine;
+
+describe = \ (xs : List U8) -> ByteString = ^ xs {
+    Nil => b"empty\n";
+    Cons _ _ => b"data\n";
+};
+
+\ (xs : List U8) -> List U8 = bytes.toList (describe xs)
