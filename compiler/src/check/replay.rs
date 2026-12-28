@@ -1106,7 +1106,7 @@ fn replay_family_head_rejects_an_unbounded_product() -> Result<()> {
 }
 
 #[test]
-fn replay_constructor_keeps_a_bounded_symbolic_field_product() -> Result<()> {
+fn replay_rejects_a_family_above_finite_levels() -> Result<()> {
     use alloc::vec;
     let compiler = Compiler::new();
     let mut kernel = Kernel::new(compiler.limits)?;
@@ -1137,6 +1137,7 @@ fn replay_constructor_keeps_a_bounded_symbolic_field_product() -> Result<()> {
         value: NAT,
         ty: TYPE,
     });
-    reader.declare(&family)?;
+    let error = reader.declare(&family).unwrap_err();
+    assert!(error.message.contains("finite input result level"));
     Ok(())
 }

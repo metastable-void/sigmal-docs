@@ -373,6 +373,61 @@ fn an_imported_written_omega_motive_is_rejected() {
 }
 
 #[test]
+fn a_general_family_cannot_use_an_imported_inferred_result_level() {
+    let nat = family(0);
+    let omega = a![Uint(29), nat, a![Uint(26), var(0)]];
+    let mut package = profile_package(
+        "Nat",
+        a![Uint(25), a![Uint(27), Uint(1), omega.clone()]],
+        a![Uint(25), omega],
+    );
+    *edit(&mut package, &[1]) = Uint(6);
+    let mut compiler = Compiler::new();
+    compiler
+        .add_portable_package("omega", bytes(&package))
+        .unwrap();
+    compiler.check(b"Big : $ { 1 } = #{ Mk; }; Big").unwrap();
+    let error = compiler.check(b"Big : .omega = #{ Mk; }; Big").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(
+        error.message.contains("finite input result level"),
+        "{error}"
+    );
+    assert!(error.span.start > 0, "{error}");
+    let wrapper = br"&{ Sym; } = .std.core;
+        W = \ (b : Sym) (R : .omega) -> .omega = #{
+            Wrap : R -> W b R;
+        }; W";
+    compiler
+        .check(wrapper)
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let equivalent = br#"&{ Sym; Nat; TextSym; } = .std.core;
+        W = \ (b : Sym) (R : .omega) -> .omega = #{
+            Wrap : R -> W b R;
+        };
+        R = &{ n : Nat; A : $ { n }; };
+        Manual = W (TextSym "Item") R;
+        Auto = &@ Item { n : Nat; A : $ { n }; };
+        same : Manual = Auto.Wrap (&{ n = 0; A = Nat; });
+        same"#;
+    compiler
+        .check(equivalent)
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let other = std::str::from_utf8(wrapper)
+        .unwrap()
+        .replace("Wrap :", "Other :");
+    let error = compiler.check(other.as_bytes()).unwrap_err();
+    assert!(
+        error.message.contains("finite input result level"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_replayed_step_can_receive_its_function_after_the_fold() {
     // The step is still a variable when the eliminator sees the constructor.
     let step = pi(family(0), pi(family(0), family(0)));

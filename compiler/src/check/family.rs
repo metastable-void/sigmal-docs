@@ -42,7 +42,26 @@ impl Header {
             .into_iter()
             .map(|id| family.index(&Symbol::Local(id)))
             .collect::<Result<_>>()?;
-        k.put(Node::Family(Box::new(family)))
+        let value = k.put(Node::Family(Box::new(family)))?;
+        // DECISION(2026-12-29): Admit the exact record wrapper at inferred levels. Why: hand-written copies must match the &@ expansion. Rejected: extending this to all nonrecursive families (outside this profile).
+        if !k.finite_level(self.level)? {
+            let wrapper = if let Node::Pi { domain, result, .. } = *k.get(head_type)
+                && k.is_symbol_type(domain)
+                && let Node::Pi { domain: sort, .. } = *k.get(result)
+                && matches!(k.get(sort), Node::Sort(_))
+            {
+                let expected = k.record_wrapper(sort)?;
+                k.equal(value, expected, 0)?
+            } else {
+                false
+            };
+            if !wrapper {
+                return Err(Diagnostic::unsupported(
+                    "a declared family needs a finite input result level",
+                ));
+            }
+        }
+        Ok(value)
     }
 
     // All constructor results and all recursive occurrences take part in
@@ -352,7 +371,9 @@ impl Checker<'_> {
                 *signature = sig;
             }
         }
-        let value = header.finish(self.kernel, head_type, prefix, constructors)?;
+        let value = header
+            .finish(self.kernel, head_type, prefix, constructors)
+            .map_err(|error| error.at(&e.span))?;
         let value = close_family(self.kernel, value, env)?;
         let value = match brand {
             Some((key, needed)) => {
