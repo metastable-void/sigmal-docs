@@ -801,6 +801,50 @@ test "$(wasm-interp "$work/pick.wasm" -r pick -a i32:0)" = 'pick(i32:0) => i32:2
 test "$(wasm-interp "$work/pick.wasm" -r pick -a i32:1)" = 'pick(i32:1) => i32:128'
 # llc supplies the symbol-free and wrong-width fixtures for the object checks.
 llvm_bin=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
+case $(uname -s):$(uname -m) in
+    Linux:x86_64)
+        # Give this test an accessor to the private literal without exporting it in the compiler.
+        "$cli" x86_64-ir byteLabel program \
+            < book/src/examples/program-byte-string-value.sigmal > "$work/literal-overlap.ll"
+        literal=$(sed -n 's/.*ptrtoint ptr \(@sigmal\.program\.literal[0-9][0-9]*\) to i64.*/\1/p' \
+            "$work/literal-overlap.ll" | sed -n '1p')
+        test -n "$literal"
+        printf '\ndefine ptr @literal_address() {\nentry:\n  ret ptr %s\n}\n' "$literal" \
+            >> "$work/literal-overlap.ll"
+        "$llvm_bin/llc" -filetype=obj -o "$work/literal-overlap.o" \
+            "$work/literal-overlap.ll"
+        "$cc" -no-pie -std=c11 -Wall -Wextra -Werror -x c - -x none \
+            "$work/literal-overlap.o" -o "$work/literal-overlap" <<'EOF'
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+extern int byteLabel(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                     uint64_t *, size_t);
+extern const uint8_t *literal_address(void);
+int main(void) {
+    const uint8_t expected[] = {0, 255, 'd', 'a', 't', 'a', '\n'};
+    const uint8_t *literal = literal_address();
+    uint8_t input = 'A', output[8] = {0xa5};
+    uint64_t scratch[16384];
+    size_t length = 99;
+    if (memcmp(literal, expected, sizeof expected)) return 1;
+    if (byteLabel(&input, 0, (uint8_t *)literal, 0, &length,
+                  scratch, 16384) != 0 || length != 0) return 2;
+    length = 99;
+    if (byteLabel(&input, 1, (uint8_t *)literal, 7, &length,
+                  scratch, 16384) != 2 || length != 99) return 3;
+    if (byteLabel(&input, 1, output, 8, (size_t *)(void *)literal,
+                  scratch, 16384) != 2 || output[0] != 0xa5) return 4;
+    if (memcmp(literal, expected, sizeof expected)) return 5;
+    if (byteLabel(&input, 1, output, 8, &length,
+                  scratch, 16384) != 0 || length != sizeof expected ||
+        memcmp(output, expected, sizeof expected)) return 6;
+    return 0;
+}
+EOF
+        "$work/literal-overlap"
+        ;;
+esac
 printf '%s\n' '!<arch>' > "$work/empty.a"
 for t in wasm32 x86_64; do
     case $t in

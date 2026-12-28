@@ -153,7 +153,13 @@ fn byte_string_value_lowers_through_an_option() {
             let ir = unit.program_ir("byteLabel", target).unwrap();
             assert!(ir.contains("@sigmal.program.bytes"));
             if literal != "b\"\"" {
-                assert!(ir.contains("_overlap = and i1"));
+                for range in ["scratch", "output", "length"] {
+                    assert!(ir.contains(&format!("_{range}_overlap = and i1")));
+                    assert!(ir.contains(&format!("_{range}_nonempty = icmp ne i64")));
+                }
+                if target == Target::Wasm32 {
+                    assert!(ir.contains("%wasm_scratch_fits = icmp ule i64"));
+                }
             }
             assert!(ir.len() < 100_000);
         }

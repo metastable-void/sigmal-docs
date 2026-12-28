@@ -14,12 +14,33 @@ pub(crate) fn program_ir(unit: &Checked, name: &str, target: Target) -> Result<S
     } else {
         ir.push_str("  %input_size = add i64 %input_len, 0\n  %output_size = add i64 %output_cap, 0\n  %scratch_size = add i64 %scratch_words, 0\n");
     }
-    // A bare Wasm caller can otherwise place scratch over a literal data segment.
+    if size == "i32"
+        && program
+            .terms
+            .values()
+            .any(|expr| matches!(expr, Expr::ClosedBytes { bytes, .. } if !bytes.is_empty()))
+    {
+        ir.push_str("  %wasm_scratch_start = ptrtoint ptr %scratch to i64\n  %wasm_scratch_span = shl i64 %scratch_size, 3\n  %wasm_scratch_end = add i64 %wasm_scratch_start, %wasm_scratch_span\n  %wasm_scratch_fits = icmp ule i64 %wasm_scratch_end, 4294967296\n  br i1 %wasm_scratch_fits, label %wasm_scratch_ready, label %exhausted\nwasm_scratch_ready:\n");
+    }
+    // A bare Wasm caller can place a writable range over a literal data segment.
     for (&id, expr) in &program.terms {
         if let Expr::ClosedBytes { bytes, .. } = expr
             && !bytes.is_empty()
         {
-            writeln!(ir, "  %literal{id}_start = ptrtoint ptr @sigmal.program.literal{id} to i64\n  %literal{id}_end = add i64 %literal{id}_start, {}\n  %literal{id}_scratch = ptrtoint ptr %scratch to i64\n  %literal{id}_span = shl i64 %scratch_size, 3\n  %literal{id}_scratch_end = add i64 %literal{id}_scratch, %literal{id}_span\n  %literal{id}_before = icmp ult i64 %literal{id}_scratch, %literal{id}_end\n  %literal{id}_after = icmp ult i64 %literal{id}_start, %literal{id}_scratch_end\n  %literal{id}_overlap = and i1 %literal{id}_before, %literal{id}_after\n  br i1 %literal{id}_overlap, label %exhausted, label %literal{id}_ready\nliteral{id}_ready:", bytes.len()).unwrap();
+            writeln!(ir, "  %literal{id}_start = ptrtoint ptr @sigmal.program.literal{id} to i64\n  %literal{id}_end = add i64 %literal{id}_start, {}", bytes.len()).unwrap();
+            for (range, pointer, count, scale) in [
+                ("scratch", "%scratch", "%scratch_size", true),
+                ("output", "%output", "%output_size", false),
+                (
+                    "length",
+                    "%output_len",
+                    if size == "i32" { "4" } else { "8" },
+                    false,
+                ),
+            ] {
+                let (op, operand) = if scale { ("shl", 3) } else { ("add", 0) };
+                writeln!(ir, "  %literal{id}_{range}_start = ptrtoint ptr {pointer} to i64\n  %literal{id}_{range}_span = {op} i64 {count}, {operand}\n  %literal{id}_{range}_end = add i64 %literal{id}_{range}_start, %literal{id}_{range}_span\n  %literal{id}_{range}_before = icmp ult i64 %literal{id}_{range}_start, %literal{id}_end\n  %literal{id}_{range}_after = icmp ult i64 %literal{id}_start, %literal{id}_{range}_end\n  %literal{id}_{range}_nonempty = icmp ne i64 %literal{id}_{range}_span, 0\n  %literal{id}_{range}_both = and i1 %literal{id}_{range}_before, %literal{id}_{range}_after\n  %literal{id}_{range}_overlap = and i1 %literal{id}_{range}_nonempty, %literal{id}_{range}_both\n  br i1 %literal{id}_{range}_overlap, label %exhausted, label %literal{id}_{range}_ready\nliteral{id}_{range}_ready:").unwrap();
+            }
         }
     }
     let memo = !program.memo.is_empty();

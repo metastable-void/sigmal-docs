@@ -130,10 +130,12 @@ enum { SIGMAL_LIST_IR = 14, SIGMAL_LIST_OBJECT = 15 };
    input, output, and output_len. Input and output may overlap. output_len is
    writable and disjoint from input and output. The entry retains no pointers.
    Status 0 writes a List or Ok payload and its length. Status 4 writes an Err
-   payload and its length. Status 2 means scratch exhausted; output and
-   *output_len stay unchanged. Status 3 writes only the required length to
-   *output_len, for either payload. Grow the corresponding buffer and retry.
-   In linked Wasm, writable ranges must avoid linked data and the stack. */
+   payload and its length. Status 2 means scratch exhausted; an entry with
+   literal data also reports overlapping writable ranges or out-of-range
+   wasm32 scratch. Output and *output_len stay unchanged.
+   Status 3 writes only the required length to *output_len, for either payload.
+   Grow a short buffer or move an overlapping one before retrying. In linked
+   Wasm, writable ranges must avoid linked data and the stack. */
 enum { SIGMAL_PROGRAM_IR = 16, SIGMAL_PROGRAM_OBJECT = 17 };
 enum { SIGMAL_WASM32 = 0, SIGMAL_X86_64 = 1, SIGMAL_X86_64_EXE = 2 };
 /* Built-in startup for SIGMAL_LINK only. Use export_name "run", arity 0,
