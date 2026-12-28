@@ -691,8 +691,12 @@ impl Checker<'_> {
                             slots.push(slot);
                         }
                     }
-                    debug_assert!(motive.is_none());
-                    proof.refine(k, &fields, solved, ty, bodies.next().unwrap())?
+                    // DECISION(2026-12-28): Use the constructor's motive result in a refined arm. Why: the varying index can change there. Rejected: using the caller's result (it exports an ill-typed proof).
+                    let target = match motive {
+                        Some(m) => k.apply_motive(m, branch.constructor, 0)?,
+                        None => ty,
+                    };
+                    proof.refine(k, &fields, solved, target, bodies.next().unwrap())?
                 }
             };
             body = k.put(Node::Lam { var: e, body })?;
@@ -792,8 +796,15 @@ impl Evidence<'_> {
                 later.push((var, domain));
             }
         }
+        // DECISION(2026-12-28): Transport a result that still mentions a solved field. Why: it can depend on that field even when no later field remains. Rejected: returning base unconditionally (proof replay fails).
         if later.is_empty() {
-            return Ok(base);
+            let mut depends = false;
+            for &var in map.keys() {
+                depends |= k.mentions(ty, var)?;
+            }
+            if !depends {
+                return Ok(base);
+            }
         }
         for &var in pattern.vars[first..].iter().rev() {
             base = k.put(Node::Lam { var, body: base })?;

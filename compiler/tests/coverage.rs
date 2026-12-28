@@ -958,6 +958,82 @@ fn a_fixed_index_can_determine_a_recursive_child_field() {
 }
 
 #[test]
+fn a_refined_recursive_arm_replays_its_dependent_result() {
+    let source = r"N = .std.core.Nat; B = .std.core.Bool;
+        T = \ (b : B) (n : N) -> $ { 0 } = #{
+            Done : T B.True 0;
+            FalseDone : T B.False 0;
+            Step : \ (b : B) (n : N) -> T b n -> T b (N.S n);
+        };
+        copy = \ (n : N) (x : T B.True n) -> T B.True n = ^ x {
+            Done => T.Done;
+            Step b m t => T.Step b m (copy m t);
+        };
+        copy";
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("copy =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (n : N) -> T B.True n -> T B.True n").as_bytes(),
+        )
+        .unwrap();
+    for complete in [
+        source.replace("Done => T.Done;", "Done => T.Done; FalseDone => T.Done;"),
+        source.replace("FalseDone : T B.False 0;", ""),
+    ] {
+        let package = compiler()
+            .check(complete.as_bytes())
+            .unwrap()
+            .into_proof_package()
+            .unwrap();
+        let prefix = complete.split("copy =").next().unwrap();
+        Compiler::new()
+            .replay(
+                &package,
+                format!("{prefix}\\ (n : N) -> T B.True n -> T B.True n").as_bytes(),
+            )
+            .unwrap();
+    }
+    reject(&source.replace(
+        "Done => T.Done;",
+        "Done => T.Done; FalseDone => T.FalseDone;",
+    ));
+}
+
+#[test]
+fn a_refined_last_field_transports_a_dependent_result() {
+    let source = r"B = .std.core.Bool;
+        T = \ (a : B) (c : B) -> $ { 0 } = #{
+            Off : T B.False B.True;
+            Step : \ (c : B) -> T B.True c -> T B.True c;
+            Tag : \ (b : B) -> T b b;
+        };
+        copy = \ (c : B) (x : T B.True c) -> T B.True c = ^ x {
+            Step d t => T.Step d (copy d t);
+            Tag b => T.Tag b;
+        };
+        copy";
+    let package = compiler()
+        .check(source.as_bytes())
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    let prefix = source.split("copy =").next().unwrap();
+    Compiler::new()
+        .replay(
+            &package,
+            format!("{prefix}\\ (c : B) -> T B.True c -> T B.True c").as_bytes(),
+        )
+        .unwrap();
+    reject(&source.replace("Tag b => T.Tag b;", "Tag b => T.Tag B.False;"));
+}
+
+#[test]
 fn a_parameter_does_not_shift_selected_index_positions() {
     let source = r"N = .std.core.Nat; B = .std.core.Bool;
         T = \ (A : $ { 0 }) (b : B) (n : N) -> $ { 0 } = #{

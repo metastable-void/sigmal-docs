@@ -334,10 +334,8 @@ impl Checker<'_> {
             }
         }
         if closed_index && varying.len() != 1 && coverage.specialized() {
-            if ordered.iter().all(Option::is_some) {
-                return Ok(None);
-            }
-            // DECISION(2026-12-23): Compare only fixed indices for an omitted arm in a mixed recursive fold. Why: a child may change a varying index. Rejected: packing every index (it fixes the child's varying index to the parent's).
+            // DECISION(2026-12-28): Recompute selected coverage for complete mixed folds too. Why: a supplied arm can still refine a field. Rejected: requiring an omitted arm (it rejects valid recursion).
+            // DECISION(2026-12-23): Compare only fixed indices for coverage in a mixed recursive fold. Why: a child may change a varying index. Rejected: packing every index (it fixes the child's varying index to the parent's).
             let selected_coverage = self.coverage_selected(
                 family,
                 subject,
