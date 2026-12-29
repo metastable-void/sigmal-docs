@@ -46,6 +46,23 @@ fn dependent_checker_seed_checks_and_lowers_without_llvm() {
 }
 
 #[test]
+fn dependent_checker_package_cases_have_reference_verdicts() {
+    let accepted = b"\x88\x6csigmal-proof\x01\x65first\x80\x80\x80\x82\x02\x01\x82\x02\x00";
+    let mut checker = Compiler::new();
+    checker
+        .add_portable_package("p", accepted.to_vec())
+        .unwrap();
+    assert!(checker.check(b".p").is_ok());
+
+    let mut wrong_claim = accepted.to_vec();
+    let claim_level = wrong_claim.len() - 4;
+    wrong_claim[claim_level] = 0;
+    let mut checker = Compiler::new();
+    checker.add_portable_package("p", wrong_claim).unwrap();
+    assert!(checker.check(b".p").is_err());
+}
+
+#[test]
 fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
     let mut compiler = Compiler::new();
     compiler.limits.nodes = 1_000_000;

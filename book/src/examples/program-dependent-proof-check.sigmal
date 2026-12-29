@@ -1,13 +1,16 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U32; eqWord8; } = .machine;
+&{ U8; U32; bitAnd8; eqWord8; ltWord8; widen; } = .machine;
 
-;; First dependent proof-checking seed. The proof terms are assembled below
-;; as Sigmal values; a byte decoder and storage-backed state are next.
-;; The return codes are 1 ill-typed, 2 malformed input, 3 allowance spent,
-;; and 251 failed input. This fixture uses a depth allowance.
-;; shortcut: sibling checks reuse one predecessor, so work is unbounded;
-;; add shared total-work accounting before accepting caller-supplied packages.
+:: First dependent proof-checking seed. Tag 17 reads a caller-supplied
+:: family-free, import-free version 1 or 2 package in the first profile.
+:: Its terms use forms 0 through 5 and its definitions are transparent.
+:: Success checks the package's own claim. Codes are 1 ill-typed,
+:: 2 malformed or out of scope, 3 allowance spent, 4 unsupported,
+:: and 251 failed input. Checker calls share one remaining-work value.
+:: shortcut: bounded list lookup and index comparisons are uncharged;
+:: use storage-backed state and word indices for larger packages.
 Bytes = List U8;
+bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
 Term = #{
@@ -22,6 +25,26 @@ Definition = &{ ty : Term; body : Term; };
 Definitions = List Definition;
 Context = List Term;
 Checked = &{ defs : Definitions; };
+Progress = \ (A : $ { 0 }) -> $ { 0 } =
+    &{ value : A; work : Nat; };
+okTerm = \ (value : Term) (work : Nat)
+    -> Result (Progress Term) U8 =
+    Result.Ok (Progress Term) U8 (&{ value = value; work = work; });
+failTerm = \ (code : U8) -> Result (Progress Term) U8 =
+    Result.Err (Progress Term) U8 code;
+okBool = \ (value : Bool) (work : Nat)
+    -> Result (Progress Bool) U8 =
+    Result.Ok (Progress Bool) U8 (&{ value = value; work = work; });
+failBool = \ (code : U8) -> Result (Progress Bool) U8 =
+    Result.Err (Progress Bool) U8 code;
+okDefinitions = \ (value : Definitions) (work : Nat)
+    -> Result (Progress Definitions) U8 =
+    Result.Ok (Progress Definitions) U8 (&{
+        value = value; work = work;
+    });
+failDefinitions = \ (code : U8)
+    -> Result (Progress Definitions) U8 =
+    Result.Err (Progress Definitions) U8 code;
 
 sameNat = \ (a : Nat) (b : Nat) -> Bool = ^ a {
     Zero => ^ b { Zero => Bool.True; S _ => Bool.False; };
@@ -36,51 +59,138 @@ maxNat = \ (a : Nat) (b : Nat) -> Nat = ^ ltNat a b {
 };
 pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => k; };
 
-shift = \ (term : Term) -> Nat -> Term = ^ term {
-    Var i => \ (cutoff : Nat) -> Term = ^ ltNat i cutoff {
-        True => Term.Var i;
-        False => Term.Var (Nat.S i);
-    };
-    Def i => \ (_ : Nat) -> Term = Term.Def i;
-    Sort n => \ (_ : Nat) -> Term = Term.Sort n;
-    Pi p => \ (cutoff : Nat) -> Term = Term.Pi (&{
-        left = shift p.left cutoff;
-        right = shift p.right (Nat.S cutoff);
-    });
-    Lam p => \ (cutoff : Nat) -> Term = Term.Lam (&{
-        left = shift p.left cutoff;
-        right = shift p.right (Nat.S cutoff);
-    });
-    App p => \ (cutoff : Nat) -> Term = Term.App (&{
-        left = shift p.left cutoff; right = shift p.right cutoff;
-    });
-};
-shiftBy = \ (amount : Nat) (term : Term) -> Term = ^ amount {
-    Zero => term;
-    S rest => shift (shiftBy rest term) 0;
-};
-put = \ (term : Term) -> Nat -> Term -> Term = ^ term {
-    Var i => \ (depth : Nat) (argument : Term) -> Term = ^ sameNat i depth {
-        True => shiftBy depth argument;
-        False => ^ ltNat i depth {
-            True => Term.Var i;
-            False => Term.Var (pred i);
+shift = \ (term : Term) -> Nat -> Nat
+    -> Result (Progress Term) U8 = ^ term {
+    Var i => \ (cutoff : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ ltNat i cutoff {
+            True => okTerm (Term.Var i) spare;
+            False => okTerm (Term.Var (Nat.S i)) spare;
         };
     };
-    Def i => \ (_ : Nat) (_ : Term) -> Term = Term.Def i;
-    Sort n => \ (_ : Nat) (_ : Term) -> Term = Term.Sort n;
-    Pi p => \ (depth : Nat) (argument : Term) -> Term = Term.Pi (&{
-        left = put p.left depth argument;
-        right = put p.right (Nat.S depth) argument;
-    });
-    Lam p => \ (depth : Nat) (argument : Term) -> Term = Term.Lam (&{
-        left = put p.left depth argument;
-        right = put p.right (Nat.S depth) argument;
-    });
-    App p => \ (depth : Nat) (argument : Term) -> Term = Term.App (&{
-        left = put p.left depth argument;
-        right = put p.right depth argument;
-    });
+    Def i => \ (_ : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => okTerm (Term.Def i) spare;
+    };
+    Sort n => \ (_ : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => okTerm (Term.Sort n) spare;
+    };
+    Pi p => \ (cutoff : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ shift p.left cutoff spare {
+            Err code => failTerm code;
+            Ok left => ^ shift p.right (Nat.S cutoff) left.work {
+                Err code => failTerm code;
+                Ok right => okTerm (Term.Pi (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    Lam p => \ (cutoff : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ shift p.left cutoff spare {
+            Err code => failTerm code;
+            Ok left => ^ shift p.right (Nat.S cutoff) left.work {
+                Err code => failTerm code;
+                Ok right => okTerm (Term.Lam (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    App p => \ (cutoff : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ shift p.left cutoff spare {
+            Err code => failTerm code;
+            Ok left => ^ shift p.right cutoff left.work {
+                Err code => failTerm code;
+                Ok right => okTerm (Term.App (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+};
+shiftBy = \ (amount : Nat) -> Term -> Nat
+    -> Result (Progress Term) U8 = ^ amount {
+    Zero => \ (term : Term) (work : Nat)
+        -> Result (Progress Term) U8 = okTerm term work;
+    S rest => \ (term : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ shift term 0 work {
+        Err code => failTerm code;
+        Ok moved => shiftBy rest moved.value moved.work;
+    };
+};
+put = \ (term : Term) -> Nat -> Term -> Nat
+    -> Result (Progress Term) U8 = ^ term {
+    Var i => \ (depth : Nat) (argument : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ sameNat i depth {
+            True => shiftBy depth argument spare;
+            False => ^ ltNat i depth {
+                True => okTerm (Term.Var i) spare;
+                False => okTerm (Term.Var (pred i)) spare;
+            };
+        };
+    };
+    Def i => \ (_ : Nat) (_ : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => okTerm (Term.Def i) spare;
+    };
+    Sort n => \ (_ : Nat) (_ : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => okTerm (Term.Sort n) spare;
+    };
+    Pi p => \ (depth : Nat) (argument : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ put p.left depth argument spare {
+            Err code => failTerm code;
+            Ok left => ^ put p.right (Nat.S depth) argument left.work {
+                Err code => failTerm code;
+                Ok right => okTerm (Term.Pi (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    Lam p => \ (depth : Nat) (argument : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ put p.left depth argument spare {
+            Err code => failTerm code;
+            Ok left => ^ put p.right (Nat.S depth) argument left.work {
+                Err code => failTerm code;
+                Ok right => okTerm (Term.Lam (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    App p => \ (depth : Nat) (argument : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ put p.left depth argument spare {
+            Err code => failTerm code;
+            Ok left => ^ put p.right depth argument left.work {
+                Err code => failTerm code;
+                Ok right => okTerm (Term.App (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
 };
 at = \ (index : Nat) (items : Context) -> Option Term = ^ index {
     Zero => ^ items {
@@ -104,210 +214,231 @@ definitionAt = \ (index : Nat) (items : Definitions)
     };
 };
 
-whnf = \ (fuel : Nat) -> Definitions -> Term -> Result Term U8 =
-^ fuel {
-    Zero => \ (_ : Definitions) (_ : Term) -> Result Term U8 =
-        Result.Err Term U8 3;
-    S rest => \ (defs : Definitions) (term : Term) -> Result Term U8 =
-        ^ term {
-            Var i => Result.Ok Term U8 (Term.Var i);
-            Sort n => Result.Ok Term U8 (Term.Sort n);
-            Pi p => Result.Ok Term U8 (Term.Pi p);
-            Lam p => Result.Ok Term U8 (Term.Lam p);
+whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
+    -> Result (Progress Term) U8 = ^ fuel {
+    Zero => \ (_ : Definitions) (_ : Term) (_ : Nat)
+        -> Result (Progress Term) U8 = failTerm 3;
+    S rest => \ (defs : Definitions) (term : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ term {
+            Var i => okTerm (Term.Var i) spare;
+            Sort n => okTerm (Term.Sort n) spare;
+            Pi p => okTerm (Term.Pi p) spare;
+            Lam p => okTerm (Term.Lam p) spare;
             Def i => ^ definitionAt i defs {
-                None => Result.Err Term U8 2;
-                Some found => whnf rest defs found.body;
+                None => failTerm 2;
+                Some found => whnf rest defs found.body spare;
             };
-            App p => ^ whnf rest defs p.left {
-                Err code => Result.Err Term U8 code;
-                Ok function => ^ function {
-                    Lam body => whnf rest defs
-                        (put body.right 0 p.right);
-                    Var _ => Result.Ok Term U8 (Term.App (&{
-                        left = function; right = p.right;
-                    }));
-                    Def _ => Result.Err Term U8 2;
-                    Sort _ => Result.Ok Term U8 (Term.App (&{
-                        left = function; right = p.right;
-                    }));
-                    Pi _ => Result.Ok Term U8 (Term.App (&{
-                        left = function; right = p.right;
-                    }));
-                    App _ => Result.Ok Term U8 (Term.App (&{
-                        left = function; right = p.right;
-                    }));
-                };
-            };
-        };
-};
-
-conv = \ (fuel : Nat) -> Definitions -> Term -> Term
-    -> Result Bool U8 = ^ fuel {
-    Zero => \ (_ : Definitions) (_ : Term) (_ : Term)
-        -> Result Bool U8 = Result.Err Bool U8 3;
-    S rest => \ (defs : Definitions) (left : Term) (right : Term)
-        -> Result Bool U8 = ^ whnf rest defs left {
-        Err code => Result.Err Bool U8 code;
-        Ok a => ^ whnf rest defs right {
-            Err code => Result.Err Bool U8 code;
-            Ok b => ^ a {
-                Var i => ^ b {
-                    Var j => Result.Ok Bool U8 (sameNat i j);
-                    Def _ => Result.Ok Bool U8 Bool.False;
-                    Sort _ => Result.Ok Bool U8 Bool.False;
-                    Pi _ => Result.Ok Bool U8 Bool.False;
-                    Lam _ => Result.Ok Bool U8 Bool.False;
-                    App _ => Result.Ok Bool U8 Bool.False;
-                };
-                Def i => ^ b {
-                    Def j => Result.Ok Bool U8 (sameNat i j);
-                    Var _ => Result.Ok Bool U8 Bool.False;
-                    Sort _ => Result.Ok Bool U8 Bool.False;
-                    Pi _ => Result.Ok Bool U8 Bool.False;
-                    Lam _ => Result.Ok Bool U8 Bool.False;
-                    App _ => Result.Ok Bool U8 Bool.False;
-                };
-                Sort i => ^ b {
-                    Sort j => Result.Ok Bool U8 (sameNat i j);
-                    Var _ => Result.Ok Bool U8 Bool.False;
-                    Def _ => Result.Ok Bool U8 Bool.False;
-                    Pi _ => Result.Ok Bool U8 Bool.False;
-                    Lam _ => Result.Ok Bool U8 Bool.False;
-                    App _ => Result.Ok Bool U8 Bool.False;
-                };
-                Pi p => ^ b {
-                    Pi q => ^ conv rest defs p.left q.left {
-                        Err code => Result.Err Bool U8 code;
-                        Ok sameDomain => ^ sameDomain {
-                            False => Result.Ok Bool U8 Bool.False;
-                            True => conv rest defs p.right q.right;
-                        };
+            App p => ^ whnf rest defs p.left spare {
+                Err code => failTerm code;
+                Ok function => ^ function.value {
+                    Lam body => ^ put body.right 0 p.right function.work {
+                        Err code => failTerm code;
+                        Ok substituted => whnf rest defs substituted.value
+                            substituted.work;
                     };
-                    Var _ => Result.Ok Bool U8 Bool.False;
-                    Def _ => Result.Ok Bool U8 Bool.False;
-                    Sort _ => Result.Ok Bool U8 Bool.False;
-                    Lam _ => Result.Ok Bool U8 Bool.False;
-                    App _ => Result.Ok Bool U8 Bool.False;
-                };
-                Lam p => ^ b {
-                    Lam q => ^ conv rest defs p.left q.left {
-                        Err code => Result.Err Bool U8 code;
-                        Ok sameDomain => ^ sameDomain {
-                            False => Result.Ok Bool U8 Bool.False;
-                            True => conv rest defs p.right q.right;
-                        };
-                    };
-                    Var _ => Result.Ok Bool U8 Bool.False;
-                    Def _ => Result.Ok Bool U8 Bool.False;
-                    Sort _ => Result.Ok Bool U8 Bool.False;
-                    Pi _ => Result.Ok Bool U8 Bool.False;
-                    App _ => Result.Ok Bool U8 Bool.False;
-                };
-                App p => ^ b {
-                    App q => ^ conv rest defs p.left q.left {
-                        Err code => Result.Err Bool U8 code;
-                        Ok sameHead => ^ sameHead {
-                            False => Result.Ok Bool U8 Bool.False;
-                            True => conv rest defs p.right q.right;
-                        };
-                    };
-                    Var _ => Result.Ok Bool U8 Bool.False;
-                    Def _ => Result.Ok Bool U8 Bool.False;
-                    Sort _ => Result.Ok Bool U8 Bool.False;
-                    Pi _ => Result.Ok Bool U8 Bool.False;
-                    Lam _ => Result.Ok Bool U8 Bool.False;
+                    Var _ => okTerm (Term.App (&{
+                        left = function.value; right = p.right;
+                    })) function.work;
+                    Def _ => failTerm 2;
+                    Sort _ => okTerm (Term.App (&{
+                        left = function.value; right = p.right;
+                    })) function.work;
+                    Pi _ => okTerm (Term.App (&{
+                        left = function.value; right = p.right;
+                    })) function.work;
+                    App _ => okTerm (Term.App (&{
+                        left = function.value; right = p.right;
+                    })) function.work;
                 };
             };
         };
     };
 };
 
-infer = \ (fuel : Nat) -> Definitions -> Context -> Term
-    -> Result Term U8 = ^ fuel {
-    Zero => \ (_ : Definitions) (_ : Context) (_ : Term)
-        -> Result Term U8 = Result.Err Term U8 3;
+conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
+    -> Result (Progress Bool) U8 = ^ fuel {
+    Zero => \ (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
+        -> Result (Progress Bool) U8 = failBool 3;
+    S rest => \ (defs : Definitions) (left : Term) (right : Term)
+        (work : Nat) -> Result (Progress Bool) U8 = ^ work {
+        Zero => failBool 3;
+        S spare => ^ whnf rest defs left spare {
+        Err code => failBool code;
+        Ok a => ^ whnf rest defs right a.work {
+            Err code => failBool code;
+            Ok b => ^ a.value {
+                Var i => ^ b.value {
+                    Var j => okBool (sameNat i j) b.work;
+                    Def _ => okBool Bool.False b.work;
+                    Sort _ => okBool Bool.False b.work;
+                    Pi _ => okBool Bool.False b.work;
+                    Lam _ => okBool Bool.False b.work;
+                    App _ => okBool Bool.False b.work;
+                };
+                Def i => ^ b.value {
+                    Def j => okBool (sameNat i j) b.work;
+                    Var _ => okBool Bool.False b.work;
+                    Sort _ => okBool Bool.False b.work;
+                    Pi _ => okBool Bool.False b.work;
+                    Lam _ => okBool Bool.False b.work;
+                    App _ => okBool Bool.False b.work;
+                };
+                Sort i => ^ b.value {
+                    Sort j => okBool (sameNat i j) b.work;
+                    Var _ => okBool Bool.False b.work;
+                    Def _ => okBool Bool.False b.work;
+                    Pi _ => okBool Bool.False b.work;
+                    Lam _ => okBool Bool.False b.work;
+                    App _ => okBool Bool.False b.work;
+                };
+                Pi p => ^ b.value {
+                    Pi q => ^ conv rest defs p.left q.left b.work {
+                        Err code => failBool code;
+                        Ok sameDomain => ^ sameDomain.value {
+                            False => okBool Bool.False sameDomain.work;
+                            True => conv rest defs p.right q.right sameDomain.work;
+                        };
+                    };
+                    Var _ => okBool Bool.False b.work;
+                    Def _ => okBool Bool.False b.work;
+                    Sort _ => okBool Bool.False b.work;
+                    Lam _ => okBool Bool.False b.work;
+                    App _ => okBool Bool.False b.work;
+                };
+                Lam p => ^ b.value {
+                    Lam q => ^ conv rest defs p.left q.left b.work {
+                        Err code => failBool code;
+                        Ok sameDomain => ^ sameDomain.value {
+                            False => okBool Bool.False sameDomain.work;
+                            True => conv rest defs p.right q.right sameDomain.work;
+                        };
+                    };
+                    Var _ => okBool Bool.False b.work;
+                    Def _ => okBool Bool.False b.work;
+                    Sort _ => okBool Bool.False b.work;
+                    Pi _ => okBool Bool.False b.work;
+                    App _ => okBool Bool.False b.work;
+                };
+                App p => ^ b.value {
+                    App q => ^ conv rest defs p.left q.left b.work {
+                        Err code => failBool code;
+                        Ok sameHead => ^ sameHead.value {
+                            False => okBool Bool.False sameHead.work;
+                            True => conv rest defs p.right q.right sameHead.work;
+                        };
+                    };
+                    Var _ => okBool Bool.False b.work;
+                    Def _ => okBool Bool.False b.work;
+                    Sort _ => okBool Bool.False b.work;
+                    Pi _ => okBool Bool.False b.work;
+                    Lam _ => okBool Bool.False b.work;
+                };
+            };
+        };
+    };
+    };
+};
+
+infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
+    -> Result (Progress Term) U8 = ^ fuel {
+    Zero => \ (_ : Definitions) (_ : Context) (_ : Term) (_ : Nat)
+        -> Result (Progress Term) U8 = failTerm 3;
     S rest => \ (defs : Definitions) (context : Context) (term : Term)
-        -> Result Term U8 = ^ term {
-        Var i => ^ at i context {
-            None => Result.Err Term U8 2;
-            Some ty => Result.Ok Term U8 (shiftBy (Nat.S i) ty);
-        };
-        Def i => ^ definitionAt i defs {
-            None => Result.Err Term U8 2;
-            Some found => Result.Ok Term U8 found.ty;
-        };
-        Sort n => Result.Ok Term U8 (Term.Sort (Nat.S n));
-        Pi p => ^ infer rest defs context p.left {
-            Err code => Result.Err Term U8 code;
-            Ok domainType => ^ whnf rest defs domainType {
-                Err code => Result.Err Term U8 code;
-                Ok domainSort => ^ domainSort {
-                    Sort i => ^ infer rest defs
-                        (List.Cons Term p.left context) p.right {
-                        Err code => Result.Err Term U8 code;
-                        Ok bodyType => ^ whnf rest defs bodyType {
-                            Err code => Result.Err Term U8 code;
-                            Ok bodySort => ^ bodySort {
-                                Sort j => Result.Ok Term U8
-                                    (Term.Sort (maxNat i j));
-                                Var _ => Result.Err Term U8 1;
-                                Def _ => Result.Err Term U8 1;
-                                Pi _ => Result.Err Term U8 1;
-                                Lam _ => Result.Err Term U8 1;
-                                App _ => Result.Err Term U8 1;
+        (work : Nat) -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ term {
+            Var i => ^ at i context {
+                None => failTerm 2;
+                Some ty => shiftBy (Nat.S i) ty spare;
+            };
+            Def i => ^ definitionAt i defs {
+                None => failTerm 2;
+                Some found => okTerm found.ty spare;
+            };
+            Sort n => okTerm (Term.Sort (Nat.S n)) spare;
+            Pi p => ^ infer rest defs context p.left spare {
+                Err code => failTerm code;
+                Ok domainType => ^ whnf rest defs domainType.value
+                    domainType.work {
+                    Err code => failTerm code;
+                    Ok domainSort => ^ domainSort.value {
+                        Sort i => ^ infer rest defs
+                            (List.Cons Term p.left context) p.right
+                            domainSort.work {
+                            Err code => failTerm code;
+                            Ok bodyType => ^ whnf rest defs bodyType.value
+                                bodyType.work {
+                                Err code => failTerm code;
+                                Ok bodySort => ^ bodySort.value {
+                                    Sort j => okTerm
+                                        (Term.Sort (maxNat i j))
+                                        bodySort.work;
+                                    Var _ => failTerm 1;
+                                    Def _ => failTerm 1;
+                                    Pi _ => failTerm 1;
+                                    Lam _ => failTerm 1;
+                                    App _ => failTerm 1;
+                                };
                             };
                         };
+                        Var _ => failTerm 1;
+                        Def _ => failTerm 1;
+                        Pi _ => failTerm 1;
+                        Lam _ => failTerm 1;
+                        App _ => failTerm 1;
                     };
-                    Var _ => Result.Err Term U8 1;
-                    Def _ => Result.Err Term U8 1;
-                    Pi _ => Result.Err Term U8 1;
-                    Lam _ => Result.Err Term U8 1;
-                    App _ => Result.Err Term U8 1;
                 };
             };
-        };
-        Lam p => ^ infer rest defs context p.left {
-            Err code => Result.Err Term U8 code;
-            Ok domainType => ^ whnf rest defs domainType {
-                Err code => Result.Err Term U8 code;
-                Ok domainSort => ^ domainSort {
-                    Sort _ => ^ infer rest defs
-                        (List.Cons Term p.left context) p.right {
-                        Err code => Result.Err Term U8 code;
-                        Ok bodyType => Result.Ok Term U8 (Term.Pi (&{
-                            left = p.left; right = bodyType;
-                        }));
+            Lam p => ^ infer rest defs context p.left spare {
+                Err code => failTerm code;
+                Ok domainType => ^ whnf rest defs domainType.value
+                    domainType.work {
+                    Err code => failTerm code;
+                    Ok domainSort => ^ domainSort.value {
+                        Sort _ => ^ infer rest defs
+                            (List.Cons Term p.left context) p.right
+                            domainSort.work {
+                            Err code => failTerm code;
+                            Ok bodyType => okTerm (Term.Pi (&{
+                                left = p.left; right = bodyType.value;
+                            })) bodyType.work;
+                        };
+                        Var _ => failTerm 1;
+                        Def _ => failTerm 1;
+                        Pi _ => failTerm 1;
+                        Lam _ => failTerm 1;
+                        App _ => failTerm 1;
                     };
-                    Var _ => Result.Err Term U8 1;
-                    Def _ => Result.Err Term U8 1;
-                    Pi _ => Result.Err Term U8 1;
-                    Lam _ => Result.Err Term U8 1;
-                    App _ => Result.Err Term U8 1;
                 };
             };
-        };
-        App p => ^ infer rest defs context p.left {
-            Err code => Result.Err Term U8 code;
-            Ok functionType => ^ whnf rest defs functionType {
-                Err code => Result.Err Term U8 code;
-                Ok exposed => ^ exposed {
-                    Pi signature => ^ infer rest defs context p.right {
-                        Err code => Result.Err Term U8 code;
-                        Ok argumentType =>
-                            ^ conv rest defs argumentType signature.left {
-                            Err code => Result.Err Term U8 code;
-                            Ok sameType => ^ sameType {
-                                False => Result.Err Term U8 1;
-                                True => Result.Ok Term U8
-                                    (put signature.right 0 p.right);
+            App p => ^ infer rest defs context p.left spare {
+                Err code => failTerm code;
+                Ok functionType => ^ whnf rest defs functionType.value
+                    functionType.work {
+                    Err code => failTerm code;
+                    Ok exposed => ^ exposed.value {
+                        Pi signature => ^ infer rest defs context p.right
+                            exposed.work {
+                            Err code => failTerm code;
+                            Ok argumentType => ^ conv rest defs
+                                argumentType.value signature.left
+                                argumentType.work {
+                                Err code => failTerm code;
+                                Ok sameType => ^ sameType.value {
+                                    False => failTerm 1;
+                                    True => put signature.right 0 p.right
+                                        sameType.work;
+                                };
                             };
                         };
+                        Var _ => failTerm 1;
+                        Def _ => failTerm 1;
+                        Sort _ => failTerm 1;
+                        Lam _ => failTerm 1;
+                        App _ => failTerm 1;
                     };
-                    Var _ => Result.Err Term U8 1;
-                    Def _ => Result.Err Term U8 1;
-                    Sort _ => Result.Err Term U8 1;
-                    Lam _ => Result.Err Term U8 1;
-                    App _ => Result.Err Term U8 1;
                 };
             };
         };
@@ -321,60 +452,71 @@ appendDefinition = \ (item : Definition) (items : Definitions)
         (appendDefinition item rest);
 };
 checkDefinitions = \ (pending : Definitions) -> Nat -> Definitions
-    -> Result Definitions U8 = ^ pending {
-    Nil => \ (_ : Nat) (checked : Definitions)
-        -> Result Definitions U8 = Result.Ok Definitions U8 checked;
+    -> Nat -> Result (Progress Definitions) U8 = ^ pending {
+    Nil => \ (_ : Nat) (checked : Definitions) (work : Nat)
+        -> Result (Progress Definitions) U8 = okDefinitions checked work;
     Cons item rest => \ (fuel : Nat) (checked : Definitions)
-        -> Result Definitions U8 =
-        ^ infer fuel checked (List.Nil Term) item.ty {
-        Err code => Result.Err Definitions U8 code;
-        Ok typeType => ^ whnf fuel checked typeType {
-            Err code => Result.Err Definitions U8 code;
-            Ok exposed => ^ exposed {
-                Sort _ => ^ infer fuel checked (List.Nil Term) item.body {
-                    Err code => Result.Err Definitions U8 code;
-                    Ok bodyType => ^ conv fuel checked bodyType item.ty {
-                        Err code => Result.Err Definitions U8 code;
-                        Ok sameType => ^ sameType {
-                            False => Result.Err Definitions U8 1;
-                            True => checkDefinitions rest fuel
-                                (appendDefinition item checked);
+        (work : Nat) -> Result (Progress Definitions) U8 = ^ work {
+        Zero => failDefinitions 3;
+        S spare => ^ infer fuel checked (List.Nil Term) item.ty spare {
+            Err code => failDefinitions code;
+            Ok typeType => ^ whnf fuel checked typeType.value
+                typeType.work {
+                Err code => failDefinitions code;
+                Ok exposed => ^ exposed.value {
+                    Sort _ => ^ infer fuel checked (List.Nil Term)
+                        item.body exposed.work {
+                        Err code => failDefinitions code;
+                        Ok bodyType => ^ conv fuel checked
+                            bodyType.value item.ty bodyType.work {
+                            Err code => failDefinitions code;
+                            Ok sameType => ^ sameType.value {
+                                False => failDefinitions 1;
+                                True => checkDefinitions rest fuel
+                                    (appendDefinition item checked)
+                                    sameType.work;
+                            };
                         };
                     };
+                    Var _ => failDefinitions 1;
+                    Def _ => failDefinitions 1;
+                    Pi _ => failDefinitions 1;
+                    Lam _ => failDefinitions 1;
+                    App _ => failDefinitions 1;
                 };
-                Var _ => Result.Err Definitions U8 1;
-                Def _ => Result.Err Definitions U8 1;
-                Pi _ => Result.Err Definitions U8 1;
-                Lam _ => Result.Err Definitions U8 1;
-                App _ => Result.Err Definitions U8 1;
             };
         };
     };
 };
 checkPackage = \ (fuel : Nat) (definitions : Definitions)
-    (claim : Term) (evidence : Term) -> Result Bool U8 =
-    ^ checkDefinitions definitions fuel (List.Nil Definition) {
-    Err code => Result.Err Bool U8 code;
-    Ok checked => ^ infer fuel checked (List.Nil Term) claim {
-        Err code => Result.Err Bool U8 code;
-        Ok claimType => ^ whnf fuel checked claimType {
-            Err code => Result.Err Bool U8 code;
-            Ok exposed => ^ exposed {
-                Sort _ => ^ infer fuel checked (List.Nil Term) evidence {
-                    Err code => Result.Err Bool U8 code;
-                    Ok evidenceType => ^ conv fuel checked evidenceType claim {
-                        Err code => Result.Err Bool U8 code;
-                        Ok sameType => ^ sameType {
-                            False => Result.Err Bool U8 1;
-                            True => Result.Ok Bool U8 Bool.True;
+    (claim : Term) (evidence : Term) (work : Nat)
+    -> Result (Progress Bool) U8 =
+    ^ checkDefinitions definitions fuel (List.Nil Definition) work {
+    Err code => failBool code;
+    Ok checked => ^ infer fuel checked.value (List.Nil Term)
+        claim checked.work {
+        Err code => failBool code;
+        Ok claimType => ^ whnf fuel checked.value claimType.value
+            claimType.work {
+            Err code => failBool code;
+            Ok exposed => ^ exposed.value {
+                Sort _ => ^ infer fuel checked.value (List.Nil Term)
+                    evidence exposed.work {
+                    Err code => failBool code;
+                    Ok evidenceType => ^ conv fuel checked.value
+                        evidenceType.value claim evidenceType.work {
+                        Err code => failBool code;
+                        Ok sameType => ^ sameType.value {
+                            False => failBool 1;
+                            True => okBool Bool.True sameType.work;
                         };
                     };
                 };
-                Var _ => Result.Err Bool U8 1;
-                Def _ => Result.Err Bool U8 1;
-                Pi _ => Result.Err Bool U8 1;
-                Lam _ => Result.Err Bool U8 1;
-                App _ => Result.Err Bool U8 1;
+                Var _ => failBool 1;
+                Def _ => failBool 1;
+                Pi _ => failBool 1;
+                Lam _ => failBool 1;
+                App _ => failBool 1;
             };
         };
     };
@@ -443,16 +585,328 @@ argumentEvidence = lam sort0 (lam (pi (Term.Var 0) sort0)
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
 answer = \ (fuel : Nat) (defs : Definitions) (ty : Term) (value : Term)
-    -> Result Bytes Bytes = ^ checkPackage fuel defs ty value {
+    -> Result Bytes Bytes = ^ checkPackage fuel defs ty value fuel {
     Err code => error code;
-    Ok accepted => ^ accepted {
+    Ok accepted => ^ accepted.value {
         False => error 1;
         True => Result.Ok Bytes Bytes (cons 1 nil);
     };
 };
+Parsed = \ (A : $ { 0 }) -> $ { 0 } =
+    &{ value : A; rest : Bytes; };
+readByte = \ (input : Bytes) -> Result (Parsed U8) U8 = ^ input {
+    Nil => Result.Err (Parsed U8) U8 2;
+    Cons byte rest => Result.Ok (Parsed U8) U8 (&{
+        value = byte; rest = rest;
+    });
+};
+readWide = \ (remaining : Nat) -> Nat -> Bytes
+    -> Result (Parsed Bool) U8 = ^ remaining {
+    Zero => \ (_ : Nat) (input : Bytes) -> Result (Parsed Bool) U8 =
+        Result.Ok (Parsed Bool) U8 (&{
+            value = Bool.True; rest = input;
+        });
+    S prior => \ (leading : Nat) (input : Bytes)
+        -> Result (Parsed Bool) U8 = ^ readByte input {
+        Err code => Result.Err (Parsed Bool) U8 code;
+        Ok first => ^ readWide prior (pred leading) first.rest {
+            Err code => Result.Err (Parsed Bool) U8 code;
+            Ok tail => ^ leading {
+                Zero => Result.Ok (Parsed Bool) U8 tail;
+                S _ => ^ eqWord8 first.value 0 {
+                    False => Result.Ok (Parsed Bool) U8 (&{
+                        value = Bool.False; rest = tail.rest;
+                    });
+                    True => Result.Ok (Parsed Bool) U8 tail;
+                };
+            };
+        };
+    };
+};
+wideStatus = \ (width : Nat) (leading : Nat) (input : Bytes)
+    -> Result (Parsed Nat) U8 = ^ readWide width leading input {
+    Err code => Result.Err (Parsed Nat) U8 code;
+    Ok checked => ^ checked.value {
+        True => Result.Err (Parsed Nat) U8 2;
+        False => Result.Err (Parsed Nat) U8 4;
+    };
+};
+readHead = \ (major : U8) (input : Bytes)
+    -> Result (Parsed Nat) U8 = ^ readByte input {
+    Err code => Result.Err (Parsed Nat) U8 code;
+    Ok item => {
+        actual = bitAnd8 item.value 0xe0;
+        extra = bitAnd8 item.value 0x1f;
+        ^ eqWord8 actual major {
+            False => Result.Err (Parsed Nat) U8 2;
+            True => ^ ltWord8 extra 24 {
+                True => Result.Ok (Parsed Nat) U8 (&{
+                    value = .std.low.convert.u32.nat (widen extra);
+                    rest = item.rest;
+                });
+                False => ^ eqWord8 extra 24 {
+                    False => ^ eqWord8 extra 25 {
+                        True => wideStatus 2 1 item.rest;
+                        False => ^ eqWord8 extra 26 {
+                            True => wideStatus 4 2 item.rest;
+                            False => ^ eqWord8 extra 27 {
+                                True => wideStatus 8 4 item.rest;
+                                False => Result.Err (Parsed Nat) U8 2;
+                            };
+                        };
+                    };
+                    True => ^ readByte item.rest {
+                        Err code => Result.Err (Parsed Nat) U8 code;
+                        Ok next => ^ ltWord8 next.value 24 {
+                            True => Result.Err (Parsed Nat) U8 2;
+                            False => Result.Ok (Parsed Nat) U8 (&{
+                                value = .std.low.convert.u32.nat
+                                    (widen next.value);
+                                rest = next.rest;
+                            });
+                        };
+                    };
+                };
+            };
+        }
+    };
+};
+takeBytes = \ (count : Nat) -> Bytes
+    -> Result (Parsed Bytes) U8 = ^ count {
+    Zero => \ (input : Bytes) -> Result (Parsed Bytes) U8 =
+        Result.Ok (Parsed Bytes) U8 (&{ value = nil; rest = input; });
+    S prior => \ (input : Bytes) -> Result (Parsed Bytes) U8 =
+        ^ readByte input {
+            Err code => Result.Err (Parsed Bytes) U8 code;
+            Ok first => ^ takeBytes prior first.rest {
+                Err code => Result.Err (Parsed Bytes) U8 code;
+                Ok tail => Result.Ok (Parsed Bytes) U8 (&{
+                    value = cons first.value tail.value;
+                    rest = tail.rest;
+                });
+            };
+        };
+};
+readText = \ (input : Bytes) -> Result (Parsed Bytes) U8 =
+    ^ readHead 0x60 input {
+    Err code => Result.Err (Parsed Bytes) U8 code;
+    Ok length => takeBytes length.value length.rest;
+};
+sameBytes = \ (left : Bytes) (right : Bytes) -> Bool = ^ left {
+    Nil => ^ right { Nil => Bool.True; Cons _ _ => Bool.False; };
+    Cons byte rest => ^ right {
+        Nil => Bool.False;
+        Cons other tail => ^ eqWord8 byte other {
+            False => Bool.False;
+            True => sameBytes rest tail;
+        };
+    };
+};
+readTerm = \ (fuel : Nat) -> Nat -> Nat -> Bytes
+    -> Result (Parsed Term) U8 = ^ fuel {
+    Zero => \ (_ : Nat) (_ : Nat) (_ : Bytes)
+        -> Result (Parsed Term) U8 = Result.Err (Parsed Term) U8 3;
+    S prior => \ (locals : Nat) (defs : Nat) (input : Bytes)
+        -> Result (Parsed Term) U8 = ^ readHead 0x80 input {
+        Err code => Result.Err (Parsed Term) U8 code;
+        Ok outer => ^ sameNat outer.value 0 {
+            True => Result.Err (Parsed Term) U8 2;
+            False => ^ readHead 0 outer.rest {
+            Err code => Result.Err (Parsed Term) U8 code;
+            Ok form => ^ ltNat form.value 3 {
+                True => ^ sameNat outer.value 2 {
+                    False => Result.Err (Parsed Term) U8 2;
+                    True => ^ readHead 0 form.rest {
+                        Err code => Result.Err (Parsed Term) U8 code;
+                        Ok number => ^ sameNat form.value 0 {
+                            True => ^ ltNat number.value locals {
+                                False => Result.Err (Parsed Term) U8 2;
+                                True => Result.Ok (Parsed Term) U8 (&{
+                                    value = Term.Var number.value;
+                                    rest = number.rest;
+                                });
+                            };
+                            False => ^ sameNat form.value 1 {
+                                True => ^ ltNat number.value defs {
+                                    False => Result.Err (Parsed Term) U8 2;
+                                    True => Result.Ok (Parsed Term) U8 (&{
+                                        value = Term.Def number.value;
+                                        rest = number.rest;
+                                    });
+                                };
+                                False => Result.Ok (Parsed Term) U8 (&{
+                                    value = Term.Sort number.value;
+                                    rest = number.rest;
+                                });
+                            };
+                        };
+                    };
+                };
+                False => ^ ltNat form.value 6 {
+                    False => ^ ltNat form.value 21 {
+                        False => Result.Err (Parsed Term) U8 2;
+                        True => ^ sameNat form.value 6 {
+                            False => Result.Err (Parsed Term) U8 4;
+                            True => ^ sameNat outer.value 4 {
+                                True => Result.Err (Parsed Term) U8 4;
+                                False => Result.Err (Parsed Term) U8 2;
+                            };
+                        };
+                    };
+                    True => ^ sameNat outer.value 3 {
+                        False => Result.Err (Parsed Term) U8 2;
+                        True => ^ readTerm prior locals defs form.rest {
+                            Err code => Result.Err (Parsed Term) U8 code;
+                            Ok left => {
+                                rightLocals = ^ sameNat form.value 5 {
+                                    True => locals;
+                                    False => Nat.S locals;
+                                };
+                                ^ readTerm prior rightLocals defs left.rest {
+                                    Err code => Result.Err (Parsed Term) U8 code;
+                                    Ok right => {
+                                        pair = &{
+                                            left = left.value;
+                                            right = right.value;
+                                        };
+                                        value = ^ sameNat form.value 3 {
+                                            True => Term.Pi pair;
+                                            False => ^ sameNat form.value 4 {
+                                                True => Term.Lam pair;
+                                                False => Term.App pair;
+                                            };
+                                        };
+                                        Result.Ok (Parsed Term) U8 (&{
+                                            value = value;
+                                            rest = right.rest;
+                                        })
+                                    };
+                                }
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        };
+    };
+};
+readDefinitions = \ (count : Nat) -> Nat -> Nat -> Bytes
+    -> Result (Parsed Definitions) U8 = ^ count {
+    Zero => \ (_ : Nat) (_ : Nat) (input : Bytes)
+        -> Result (Parsed Definitions) U8 =
+        Result.Ok (Parsed Definitions) U8 (&{
+            value = noDefinitions; rest = input;
+        });
+    S prior => \ (fuel : Nat) (slot : Nat) (input : Bytes)
+        -> Result (Parsed Definitions) U8 =
+        ^ readHead 0x80 input {
+            Err code => Result.Err (Parsed Definitions) U8 code;
+            Ok header => ^ sameNat header.value 2 {
+                False => ^ sameNat header.value 1 {
+                    True => Result.Err (Parsed Definitions) U8 4;
+                    False => Result.Err (Parsed Definitions) U8 2;
+                };
+                True => ^ readTerm fuel 0 slot header.rest {
+                    Err code => Result.Err (Parsed Definitions) U8 code;
+                    Ok ty => ^ readTerm fuel 0 slot ty.rest {
+                        Err code => Result.Err (Parsed Definitions) U8 code;
+                        Ok body => ^ readDefinitions prior fuel
+                            (Nat.S slot) body.rest {
+                            Err code => Result.Err (Parsed Definitions) U8 code;
+                            Ok tail => Result.Ok (Parsed Definitions) U8 (&{
+                                value = List.Cons Definition
+                                    (&{ ty = ty.value; body = body.value; })
+                                    tail.value;
+                                rest = tail.rest;
+                            });
+                        };
+                    };
+                };
+            };
+        };
+};
+readPackageBody = \ (fuel : Nat) (input : Bytes)
+    -> Result Bytes Bytes = ^ readText input {
+    Err code => error code;
+    Ok profile => ^ sameBytes profile.value (bytes.toList b"first") {
+        False => error 4;
+        True => ^ readHead 0x80 profile.rest {
+            Err code => error code;
+            Ok imports => ^ sameNat imports.value 0 {
+                False => error 4;
+                True => ^ readHead 0x80 imports.rest {
+                    Err code => error code;
+                    Ok families => ^ sameNat families.value 0 {
+                        False => error 4;
+                        True => ^ readHead 0x80 families.rest {
+                            Err code => error code;
+                            Ok listed => ^ readDefinitions listed.value
+                                fuel 0 listed.rest {
+                                Err code => error code;
+                                Ok definitions => ^ readTerm fuel 0
+                                    listed.value definitions.rest {
+                                    Err code => error code;
+                                    Ok claim => ^ readTerm fuel 0
+                                        listed.value claim.rest {
+                                        Err code => error code;
+                                        Ok evidence => ^ evidence.rest {
+                                            Cons _ _ => error 2;
+                                            Nil => answer fuel
+                                                definitions.value claim.value
+                                                evidence.value;
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+readPackage = \ (fuel : Nat) (input : Bytes) -> Result Bytes Bytes =
+    ^ readHead 0x80 input {
+    Err code => error code;
+    Ok header => ^ readText header.rest {
+        Err code => error code;
+        Ok marker => ^ sameBytes marker.value
+            (bytes.toList b"sigmal-proof") {
+            False => error 2;
+            True => ^ readHead 0 marker.rest {
+                Err code => error code;
+                Ok version => ^ ltNat version.value 3 {
+                    True => ^ sameNat version.value 0 {
+                        True => error 2;
+                        False => ^ sameNat header.value 8 {
+                            True => readPackageBody fuel version.rest;
+                            False => error 2;
+                        };
+                    };
+                    False => ^ ltNat version.value 8 {
+                        True => ^ sameNat header.value 8 {
+                            True => error 4;
+                            False => error 2;
+                        };
+                        False => ^ ltNat version.value 10 {
+                            True => ^ sameNat header.value 9 {
+                                True => error 4;
+                                False => error 2;
+                            };
+                            False => error 2;
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
     Nil => error 2;
-    Cons tag rest => ^ rest {
+    Cons tag rest => ^ eqWord8 tag 17 {
+        True => readPackage (.std.low.convert.u32.nat allowance) rest;
+        False => ^ rest {
         Cons _ _ => error 2;
         Nil => ^ eqWord8 tag 2 {
             True => error 251;
@@ -529,5 +983,6 @@ answer = \ (fuel : Nat) (defs : Definitions) (ty : Term) (value : Term)
                 };
             };
         };
+    };
     };
 }
