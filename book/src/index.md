@@ -32,7 +32,7 @@ We plan to provide [editing features and syntax highlighting](design/index.md#ed
 
 ## Versioning
 
-Sigmal follows [Semantic Versioning](https://semver.org/). The prototype is unreleased. Its Cargo manifests already name `0.1.0`, the version we plan to give the first complete release.
+Sigmal follows [Semantic Versioning](https://semver.org/). The prototype is unreleased. Its Cargo manifests already name `0.1.0`, the version we plan to give the first complete release. Every feature this book still identifies as open blocks that release.
 
 While the major version is zero, a new minor release such as `0.2.0` may break compatibility. We’ll release `1.0.0` when the language and public compiler interfaces are stable. From then on, incompatible changes require a new major version.
 

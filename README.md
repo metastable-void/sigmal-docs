@@ -35,7 +35,7 @@ In a Sigmal driver, the function that decodes a byte is pure. A program can prov
 
 ## Release status
 
-Sigmal is an unreleased prototype. The `0.1.0` in the Cargo manifests is the target for the first complete release. We follow [semantic versioning](book/src/index.md#versioning). A release such as `0.2.0` may break compatibility. We’ll release `1.0.0` when the language and public compiler interfaces are stable.
+Sigmal is an unreleased prototype. The `0.1.0` in the Cargo manifests is the target for the first complete release. Every feature the book still identifies as open blocks that release. We follow [semantic versioning](book/src/index.md#versioning). A release such as `0.2.0` may break compatibility. We’ll release `1.0.0` when the language and public compiler interfaces are stable.
 
 ## Try the compiler
 

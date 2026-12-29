@@ -6,7 +6,7 @@ See [Running the compiler](running-compiler.md) for the subset the Rust implemen
 
 ## Implementation priorities
 
-The Rust prototype already checks source and proofs, emits native and Wasm code, and can link in a freestanding host. The remaining work concerns the full contracts, not the existence of those entry points.
+The Rust prototype already checks source and proofs, emits native and Wasm code, and can link in a freestanding host. Every remaining gate and open feature in this book blocks the first `0.1.0` release. The table orders the work without narrowing that release scope.
 
 | Area | Working reference case | Remaining gate |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ The Rust prototype already checks source and proofs, emits native and Wasm code,
 | [Safe libraries](#o1-enforcing-safe-authority) | The ownership checker rejects duplicate exclusive uses and tracks local loans. | Publish complete usage evidence and retain grants through pending work and cleanup. |
 | [Compiler delivery](#foreign-interfaces-lowering-and-artifacts) | Rust and C kernel hosts obtain linked bytes in memory and run the checksum export. | Finish the outstanding backend, recovery, and cross-target cases before a complete release. |
 
-The pure checker has no LLVM dependency. The raw target can be exercised before the safe libraries exist. Optional features and later targets are listed at the end.
+The pure checker has no LLVM dependency. The raw target can be exercised before the safe libraries exist. Current target work prioritizes x86-64 and AArch64 Linux, x86-64 and AArch64 macOS without Apple SDKs, and x86-64 Windows without Visual Studio. Additional target and library work appears at the end.
 
 ## Source text and elaboration
 
