@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use sigmal::{Compiler, ErrorKind, Lookup, PinnedSource, ProviderError, ProviderResult};
+use sigmal::{Compiler, ErrorKind, Lookup, PinnedSource, ProviderError, ProviderResult, RawStore};
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct TrackedAllocator;
 static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
@@ -610,5 +610,45 @@ fn source_past_two_gib_checks_without_retaining_its_bytes() {
         .into_interface()
         .unwrap();
     assert_eq!(got, want);
+    assert!(PEAK_BYTES.load(Ordering::Relaxed) < 128 * 1024 * 1024);
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+#[ignore = "hashes more than 2 GiB; run this release-mode storage gate explicitly"]
+fn raw_past_two_gib_checks_without_retaining_its_bytes() {
+    const BOUNDARY: u64 = 1 << 31;
+    const LENGTH: u64 = BOUNDARY + 17;
+
+    struct Generated(std::sync::Arc<AtomicBool>);
+    impl RawStore for Generated {
+        fn len(&self) -> u64 {
+            LENGTH
+        }
+
+        fn read_at(
+            &self,
+            offset: u64,
+            output: &mut [u8],
+        ) -> Result<Option<std::num::NonZeroUsize>, ProviderError> {
+            let count = output.len().min(LENGTH.saturating_sub(offset) as usize);
+            output[..count].fill(b'A');
+            if offset <= BOUNDARY && BOUNDARY < offset + count as u64 {
+                output[(BOUNDARY - offset) as usize] = b'B';
+                self.0.store(true, Ordering::Relaxed);
+            }
+            Ok(std::num::NonZeroUsize::new(count))
+        }
+    }
+
+    let crossed = std::sync::Arc::new(AtomicBool::new(false));
+    let mut compiler = Compiler::new();
+    compiler.limits.resolver_bytes = LENGTH as usize;
+    compiler
+        .add_raw_store("asset", Generated(crossed.clone()))
+        .unwrap();
+    let checked = compiler.check(b".std.core.bytes.length (.asset)").unwrap();
+    assert_eq!(checked.as_nat(), Some(LENGTH as u128));
+    assert!(crossed.load(Ordering::Relaxed));
     assert!(PEAK_BYTES.load(Ordering::Relaxed) < 128 * 1024 * 1024);
 }

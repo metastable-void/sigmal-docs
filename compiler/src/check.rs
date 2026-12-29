@@ -12,6 +12,7 @@ mod nominal;
 mod numeral;
 mod ownership;
 pub(crate) mod replay;
+pub(crate) use replay::digest;
 mod resolver;
 pub(crate) mod sites;
 mod symbols;
@@ -107,12 +108,16 @@ impl Application {
 
     fn push(&mut self, c: &mut Checker<'_>, var: Id, result: Id, arg: Id) -> Result<()> {
         let k = &mut *c.kernel;
+        let byte_len = match k.get(arg) {
+            Node::Literal(Literal::Bytes(xs)) => Some(xs.len()),
+            Node::Literal(Literal::StoredBytes(xs)) => Some(xs.len()),
+            _ => None,
+        };
         if let Some(bytes) = c.byte_vector
-            && let Node::Literal(Literal::Bytes(xs)) = k.get(arg)
+            && let Some(len) = byte_len
         {
             // This adapter computes the vector and its dependent length
             // together. Expose the actual function before testing its identity.
-            let len = xs.len();
             self.head = k.apply_arguments(self.head, &self.args, 0)?;
             self.args.clear();
             if let Some(item) = bytes.evaluate(k, self.head, arg, len)? {

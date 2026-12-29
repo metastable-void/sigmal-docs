@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::*;
 use crate::{ErrorKind, EvidenceKind, MAX_ID_BYTES};
-use alloc::{collections::BTreeSet, rc::Rc};
+use alloc::{collections::BTreeSet, rc::Rc, vec};
 
 type Provider<'a> =
     dyn FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
@@ -101,6 +101,44 @@ impl Snapshot {
             contracts: false,
             package_evidence: false,
         }
+    }
+
+    fn raw_store(
+        id: Rc<str>,
+        store: Shared<dyn crate::RawStore>,
+        len: usize,
+    ) -> Result<(Self, crate::raw::StoredBytes)> {
+        let mut hash = replay::Sha256::new();
+        hash.update(b"sigmal-interface-inputs-v1-raw");
+        hash.update(&(len as u64).to_be_bytes());
+        let mut chunks = Vec::new();
+        chunks
+            .try_reserve(len.div_ceil(crate::raw::CHUNK_BYTES))
+            .map_err(|_| Diagnostic::limit("cannot allocate raw byte index"))?;
+        for start in (0..len).step_by(crate::raw::CHUNK_BYTES) {
+            let mut bytes = vec![0; crate::raw::CHUNK_BYTES.min(len - start)];
+            crate::raw::read_exact(store.as_ref(), &id, start as u64, &mut bytes)?;
+            hash.update(&bytes);
+            chunks.push(replay::digest(&bytes));
+        }
+        if store.len() != len as u64
+            || store
+                .read_at(len as u64, &mut [0; 1])
+                .map_err(|_| crate::raw::failed(&id))?
+                .is_some()
+        {
+            return Err(crate::raw::failed(&id));
+        }
+        let snapshot = Self {
+            digest: hash.finish(),
+            dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
+            contracts: false,
+            package_evidence: false,
+        };
+        Ok((
+            snapshot,
+            crate::raw::StoredBytes::new(Shared::from(id.as_ref()), store, len, chunks),
+        ))
     }
 
     fn dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool, package_evidence: bool) {
@@ -441,15 +479,24 @@ impl Checker<'_> {
             .get(id.as_ref())
             .filter(|entry| entry.kind == EvidenceKind::Raw)
         {
-            if raw.bytes.len() > self.inputs.remaining {
+            let length = match &raw.raw_store {
+                Some(store) => usize::try_from(store.len())
+                    .map_err(|_| Diagnostic::limit("resolver input byte limit exceeded"))?,
+                None => raw.bytes.len(),
+            };
+            if length > self.inputs.remaining {
                 return Err(Diagnostic::limit("resolver input byte limit exceeded"));
             }
-            self.inputs.remaining -= raw.bytes.len();
+            self.inputs.remaining -= length;
             let ty = self.sequence_profile()?.byte_string;
-            let value = self
-                .kernel
-                .put(Node::Literal(Literal::Bytes(raw.bytes.clone())))?;
-            (Item { value, ty }, Snapshot::raw(&raw.bytes))
+            let (literal, snapshot) = if let Some(store) = &raw.raw_store {
+                let (snapshot, bytes) = Snapshot::raw_store(id.clone(), store.clone(), length)?;
+                (Literal::StoredBytes(bytes), snapshot)
+            } else {
+                (Literal::Bytes(raw.bytes.clone()), Snapshot::raw(&raw.bytes))
+            };
+            let value = self.kernel.put(Node::Literal(literal))?;
+            (Item { value, ty }, snapshot)
         } else if let Some(package) = self
             .compiler
             .evidence

@@ -1150,6 +1150,11 @@ impl Program {
         answer_modes: &mut BTreeMap<Id, bool>,
         open_word_lists: &mut BTreeSet<Id>,
     ) -> Result<Expr> {
+        if let Node::Literal(Literal::StoredBytes(bytes)) = k.get(id) {
+            let resident = bytes.materialize(k.remaining_steps())?;
+            let id = k.put(Node::Literal(Literal::Bytes(resident.into())))?;
+            return Self::classify(k, id, keys, extra, answer_modes, open_word_lists);
+        }
         if let Some((bytes, cons)) = Self::closed_words(k, id, open_word_lists)? {
             return Ok(Expr::ClosedWords { bytes, cons });
         }

@@ -117,6 +117,7 @@ impl Kernel {
         let size = match self.get(arg) {
             Node::Literal(Literal::Text(s)) if f == adapters.text.value => s.len(),
             Node::Literal(Literal::Bytes(b)) if f == adapters.bytes.value => b.len(),
+            Node::Literal(Literal::StoredBytes(b)) if f == adapters.bytes.value => b.len(),
             _ => return Ok(None),
         };
         self.spend(size)?;
@@ -127,6 +128,11 @@ impl Kernel {
             }
             Node::Literal(Literal::Bytes(b)) => {
                 let owned = b.clone();
+                let xs = self.codes(owned.iter().copied().map(u32::from))?;
+                self.apply(self.key_profile()?.bytes.value, xs, 0).map(Some)
+            }
+            Node::Literal(Literal::StoredBytes(b)) => {
+                let owned = b.clone().materialize(size.min(self.available_nodes()))?;
                 let xs = self.codes(owned.iter().copied().map(u32::from))?;
                 self.apply(self.key_profile()?.bytes.value, xs, 0).map(Some)
             }

@@ -124,7 +124,11 @@ pub(super) fn encode(
                             "normalization depth limit exceeded"
                                 | "long byte list inside family exceeds writer depth"
                         ) || (expected.is_none()
-                            && error.message == "package byte limit exceeded")) =>
+                            && matches!(
+                                error.message.as_str(),
+                                "package byte limit exceeded"
+                                    | "raw byte materialization limit exceeded"
+                            ))) =>
                 {
                     false
                 }

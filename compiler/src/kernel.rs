@@ -462,6 +462,14 @@ impl Kernel {
         Ok(())
     }
 
+    pub(crate) fn remaining_steps(&self) -> usize {
+        self.remaining
+    }
+
+    pub(crate) fn available_nodes(&self) -> usize {
+        self.max_nodes.saturating_sub(self.terms.len())
+    }
+
     // DECISION(2026-12-29): Renew retained-step limits above the committed arena. Why: spending one lifetime budget would make a valid session permanently unusable.
     pub(crate) fn renew_budget(&mut self, limits: Limits) {
         self.remaining = limits.steps;
@@ -2079,13 +2087,35 @@ impl Kernel {
                     | (crate::syntax::Literal::CString(x), crate::syntax::Literal::CString(y)) => {
                         (x.len(), y.len())
                     }
+                    (
+                        crate::syntax::Literal::StoredBytes(x),
+                        crate::syntax::Literal::StoredBytes(y),
+                    ) => (x.len(), y.len()),
+                    (crate::syntax::Literal::StoredBytes(x), crate::syntax::Literal::Bytes(y)) => {
+                        (x.len(), y.len())
+                    }
+                    (crate::syntax::Literal::Bytes(x), crate::syntax::Literal::StoredBytes(y)) => {
+                        (x.len(), y.len())
+                    }
                     _ => (0, 0),
                 };
                 self.spend(if lengths.0 == lengths.1 { lengths.0 } else { 0 })?;
                 let (Literal(x), Literal(y)) = (self.get(a), self.get(b)) else {
                     unreachable!()
                 };
-                return Ok(x == y);
+                return match (x, y) {
+                    (
+                        crate::syntax::Literal::StoredBytes(x),
+                        crate::syntax::Literal::StoredBytes(y),
+                    ) => x.equals_stored(y),
+                    (crate::syntax::Literal::StoredBytes(x), crate::syntax::Literal::Bytes(y)) => {
+                        x.equals_slice(y)
+                    }
+                    (crate::syntax::Literal::Bytes(x), crate::syntax::Literal::StoredBytes(y)) => {
+                        y.equals_slice(x)
+                    }
+                    _ => Ok(x == y),
+                };
             }
             (Literal(_), _) | (_, Literal(_)) => return Ok(false),
             _ => {}

@@ -264,11 +264,21 @@ impl ByteVector {
             return Ok(Some(Item { value: n, ty: NAT }));
         }
         k.spend(len)?;
+        let stored = match k.get(arg) {
+            Node::Literal(Literal::StoredBytes(bytes)) => Some(bytes.clone()),
+            _ => None,
+        };
+        let arg = if let Some(bytes) = stored {
+            let resident = bytes.materialize(k.available_nodes())?;
+            k.put(Node::Literal(Literal::Bytes(resident.into())))?
+        } else {
+            arg
+        };
         if f == self.to_list {
             // DECISION(2026-12-28): Build the checked literal conversion with ordinary word constructors. Why: repeating its Fin fold for each byte exceeds the checking budget. Rejected: a new kernel value (it would change conversion behavior).
             let mut value = self.list_nil;
             for i in (0..len).rev() {
-                let byte = k.byte_at(arg, i);
+                let byte = k.byte_at(arg, i)?;
                 let word = k.put(Node::Word(U8, byte.into()))?;
                 value = k.specialize(self.list_cons, &[word, value], 0)?;
             }
@@ -280,7 +290,7 @@ impl ByteVector {
         let mut value = self.nil;
         for i in 0..len {
             let tail_len = k.natural(Nat::Small(i as u128))?;
-            let byte = k.byte_at(arg, len - 1 - i);
+            let byte = k.byte_at(arg, len - 1 - i)?;
             let word = k.put(Node::Word(U8, byte.into()))?;
             value = k.specialize(self.cons, &[tail_len, word, value], 0)?;
         }

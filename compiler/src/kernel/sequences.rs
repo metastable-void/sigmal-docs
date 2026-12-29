@@ -33,7 +33,7 @@ impl SequenceProfile {
     pub fn literal_type(&self, literal: &Literal) -> Id {
         match literal {
             Literal::Text(_) => self.text,
-            Literal::Bytes(_) => self.byte_string,
+            Literal::Bytes(_) | Literal::StoredBytes(_) => self.byte_string,
             Literal::CString(_) => self.c_string,
         }
     }
@@ -221,11 +221,12 @@ pub struct SequenceCache {
 }
 
 impl Kernel {
-    pub fn byte_at(&self, value: Id, i: usize) -> u8 {
-        let Node::Literal(Literal::Bytes(bytes) | Literal::CString(bytes)) = self.get(value) else {
-            unreachable!()
-        };
-        bytes[i]
+    pub fn byte_at(&self, value: Id, i: usize) -> Result<u8> {
+        match self.get(value) {
+            Node::Literal(Literal::Bytes(bytes) | Literal::CString(bytes)) => Ok(bytes[i]),
+            Node::Literal(Literal::StoredBytes(bytes)) => bytes.byte_at(i),
+            _ => unreachable!(),
+        }
     }
 
     pub fn sequence_profile(&self) -> Result<&SequenceProfile> {
@@ -330,6 +331,14 @@ impl Kernel {
     }
 
     fn expand_bytes(&mut self, term: Id) -> Result<Id> {
+        if let Node::Literal(Literal::StoredBytes(bytes)) = self.get(term) {
+            if bytes.len() > self.remaining {
+                return Err(Diagnostic::limit("checking step limit exceeded"));
+            }
+            let resident = bytes.materialize(self.remaining.min(self.available_nodes()))?;
+            let term = self.put(Node::Literal(Literal::Bytes(resident.into())))?;
+            return self.expand_bytes(term);
+        }
         let (len, terminated) = match self.get(term) {
             Node::Literal(Literal::Bytes(xs)) => (xs.len(), false),
             Node::Literal(Literal::CString(xs)) => {
@@ -348,7 +357,7 @@ impl Kernel {
         };
         self.spend(len)?;
         for i in (0..len).rev() {
-            let digit = self.digit(self.byte_at(term, i))?;
+            let digit = self.digit(self.byte_at(term, i)?)?;
             let head = if terminated {
                 digit
                     .nonzero

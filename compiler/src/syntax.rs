@@ -72,6 +72,7 @@ pub(crate) struct Key {
 pub(crate) enum Literal {
     Text(String),
     Bytes(Shared<Vec<u8>>),
+    StoredBytes(crate::raw::StoredBytes),
     CString(Shared<Vec<u8>>),
 }
 

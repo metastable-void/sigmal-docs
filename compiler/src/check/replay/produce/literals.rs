@@ -106,11 +106,13 @@ impl Writer<'_> {
         let size = match &value {
             Literal::Text(s) => s.len(),
             Literal::Bytes(b) | Literal::CString(b) => b.len(),
+            Literal::StoredBytes(b) => b.len(),
         };
         self.k.spend(size)?;
         let (tag, payload) = match value {
             Literal::Text(s) => (4, Text(s)),
             Literal::Bytes(b) => (5, Bytes(crate::kernel::Shared::unwrap_or_clone(b))),
+            Literal::StoredBytes(b) => (5, Bytes(b.materialize(size)?)),
             Literal::CString(b) => (6, Bytes(crate::kernel::Shared::unwrap_or_clone(b))),
         };
         Ok(literal(tag, payload))

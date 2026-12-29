@@ -25,10 +25,12 @@ mod kernel;
 mod lexer;
 mod navigation;
 mod parser;
+mod raw;
 mod syntax;
 
 pub use emit::{RetainedSession, validate_export};
 pub use lexer::{HighlightKind, HighlightSpan, highlight};
+pub use raw::RawStore;
 
 /// An explicitly named definition in a source unit. Ranges are UTF-8 byte offsets.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -370,6 +372,7 @@ enum EvidenceKind {
 struct Evidence {
     bytes: Shared<Vec<u8>>,
     kind: EvidenceKind,
+    raw_store: Option<Shared<dyn RawStore>>,
 }
 
 /// One resolver snapshot. All compilation state belongs to an individual request.
@@ -470,6 +473,27 @@ impl Compiler {
         self.attach(id, bytes.into(), EvidenceKind::Raw)
     }
 
+    /// Register a raw unit in caller-owned external storage. The store must
+    /// remain readable and pinned while a checked value retains its bytes.
+    /// The compiler verifies the complete unit when it is first imported.
+    /// Proof writing and code generation currently materialize at most 16 MiB.
+    pub fn add_raw_store(&mut self, id: &str, store: impl RawStore + 'static) -> Result<()> {
+        let too_large = || Diagnostic {
+            unit: Some(id.into()),
+            ..Diagnostic::limit("raw unit byte limit exceeded")
+        };
+        let length = usize::try_from(store.len()).map_err(|_| too_large())?;
+        if length > self.limits.resolver_bytes {
+            return Err(too_large());
+        }
+        self.attach(id, Cow::Borrowed(&[]), EvidenceKind::Raw)?;
+        self.evidence
+            .get_mut(id)
+            .expect("registered raw unit")
+            .raw_store = Some(Shared::new(store));
+        Ok(())
+    }
+
     fn attach(&mut self, id: &str, package: Cow<'_, [u8]>, kind: EvidenceKind) -> Result<()> {
         if id.is_empty() || id.len() > MAX_ID_BYTES {
             return Err(Diagnostic::unsupported("invalid unit ID"));
@@ -518,6 +542,7 @@ impl Compiler {
             Evidence {
                 bytes: Shared::new(bytes),
                 kind,
+                raw_store: None,
             },
         );
         Ok(())

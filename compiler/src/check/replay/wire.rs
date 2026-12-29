@@ -8,7 +8,7 @@ include!("../../../../book/src/examples/package-scope.rs");
 include!("../../../../book/src/examples/package-digest.rs");
 include!("../../../../book/src/examples/package-link.rs");
 
-pub(in crate::check) fn digest(bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
     sha256(bytes)
 }
 
