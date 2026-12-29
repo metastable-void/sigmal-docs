@@ -116,22 +116,22 @@ valid = \ (size : U64) (first : U64) (end : U64) -> Bool =
             False => Bool.True;
         };
     };
-find = \ (count : U64) (text : Bytes) (names : Bindings)
+find = \ (names : Bindings) (count : U64) (text : Bytes)
     -> Option U64 = ^ names {
     Nil => Option.None U64;
     Cons name rest => ^ eqWord64 count (wrapSub64 name.end name.first) {
-        False => find count text rest;
+        False => find rest count text;
         True => ^ sameBytes (.std.low.convert.u64.nat count) text name.text {
             True => Option.Some U64 name.first;
-            False => find count text rest;
+            False => find rest count text;
         };
     };
 };
 lookup = \ (source : Bytes) (size : U64) (first : U64) (end : U64)
     (names : Bindings) -> Option U64 = ^ valid size first end {
     False => Option.None U64;
-    True => find (wrapSub64 end first)
-        (skip (.std.low.convert.u64.nat first) source) names;
+    True => find names (wrapSub64 end first)
+        (skip (.std.low.convert.u64.nat first) source);
 };
 isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
     True => Bool.True;

@@ -75,6 +75,9 @@ int check_unit_resolve(void) {
     if (run("a = 1; ab = 2; a", 0, 30, output, &length) != 0 ||
         length != 85 || !row(output, 4, 8, 15, 0))
         return 5;
+    if (run("ab=1;ac=2;ab", 0, 30, output, &length) != 0 ||
+        length != 85 || !row(output, 4, 8, 10, 0))
+        return 29;
     if (run("a=1;b=a;b", 0, 20, output, &length) != 0 || length != 85 ||
         !row(output, 2, 8, 6, 0) || !row(output, 3, 9, 4, 8) ||
         !row(output, 4, 8, 8, 4))
@@ -143,7 +146,7 @@ int check_unit_resolve(void) {
     {
         char many[512];
         size_t at = 0;
-        for (unsigned i = 0; i < 10; ++i) {
+        for (unsigned i = 0; i < 20; ++i) {
             many[at++] = 'v';
             many[at++] = (char)('0' + i / 10);
             many[at++] = (char)('0' + i % 10);
@@ -152,17 +155,22 @@ int check_unit_resolve(void) {
             many[at++] = ';';
         }
         many[at++] = 'v';
-        many[at++] = '0';
+        many[at++] = '1';
         many[at++] = '9';
         many[at] = '\0';
-        int status = run(many, 0, 42, output, &length);
+        int status = run(many, 0, 82, output, &length);
         if (status != 0)
             return 40 + status;
-        if (length != 21 * 17)
+        if (length != 41 * 17)
             return 50;
-        if (!row(output, 20, 8, 60, 54))
+        if (!row(output, 40, 8, 120, 114))
             return 51;
-        if (!fails(many, 0, 41, 3))
+        many[at - 2] = '0';
+        many[at - 1] = '0';
+        if (run(many, 0, 82, output, &length) != 0 ||
+            length != 41 * 17 || !row(output, 40, 8, 120, 0))
+            return 30;
+        if (!fails(many, 0, 81, 3))
             return 23;
     }
     {
