@@ -1,0 +1,157 @@
+&{ Bool; List; Result; } = .std.core;
+&{ U8; U32; U64; eqWord8; ltWord; ltWord64; lowByte; lowWord;
+   shiftRight64; wrapAdd64; widen; } = .machine;
+
+:: Input frames: 1 followed by data, 0 for EOF, 2 for read failure.
+:: Output records: kind U8, start U64 little-endian, end U64 little-endian.
+:: Kinds: 1 name, 2 number, 5 EOF.
+:: Failures: 248 joined digit-letter, 249 offset overflow, 250 unsupported byte,
+:: 251 failed read, 253 malformed frame.
+
+Bytes = List U8;
+Answer = Result Bytes Bytes;
+State = &{ offset : U64; first : U64; mode : U8; fault : U8; };
+Frame = &{ state : State; output : Answer; };
+Scan = &{ state : State; out : Bytes; };
+nil = List.Nil U8;
+cons = List.Cons U8;
+
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+event = \ (kind : U8) (first : U64) (end : U64) (tail : Bytes) -> Bytes =
+    cons kind (u64 first (u64 end tail));
+append = \ (left : Bytes) (right : Bytes) -> Bytes = ^ left {
+    Nil => right;
+    Cons head tail => cons head (append tail right);
+};
+
+within = \ (n : U32) (first : U32) (end : U32) -> Bool =
+    ^ ltWord n first { True => Bool.False; False => ltWord n end; };
+class = \ (byte : U8) -> U8 = {
+    n = widen byte;
+    ^ within n 9 14 {
+        True => 0;
+        False => ^ ltWord n 128 {
+            True => ^ within n 48 58 {
+                True => 2;
+                False => ^ within n 65 91 {
+                    True => 1;
+                    False => ^ within n 97 123 {
+                        True => 1;
+                        False => ^ eqWord8 byte 32 {
+                            True => 0;
+                            False => 255;
+                        };
+                    };
+                };
+            };
+            False => 255;
+        };
+    }
+};
+
+setFault = \ (s : State) (code : U8) -> State = &{
+    offset = s.offset; first = s.first; mode = s.mode; fault = code;
+};
+advance = \ (s : State) (byte : U8) -> Scan = {
+    continue = \ (s : State) (kind : U8) (next : U64) -> Scan = {
+        same = ^ eqWord8 s.mode kind {
+            True => Bool.True;
+            False => ^ eqWord8 s.mode 1 {
+                True => eqWord8 kind 2;
+                False => Bool.False;
+            };
+        };
+        previous = ^ eqWord8 s.mode 0 {
+            True => nil;
+            False => ^ same {
+                True => nil;
+                False => event s.mode s.first s.offset nil;
+            };
+        };
+        mode = ^ same { True => s.mode; False => kind; };
+        first = ^ same { True => s.first; False => s.offset; };
+        &{ state = &{ offset = next; first = first; mode = mode; fault = 0; };
+           out = previous; }
+    };
+    kind = class byte;
+    next = wrapAdd64 s.offset 1;
+    ^ eqWord8 kind 255 {
+        True => &{ state = setFault s 250; out = nil; };
+        False => ^ ltWord64 next s.offset {
+            True => &{ state = setFault s 249; out = nil; };
+            False => ^ eqWord8 s.mode 2 {
+                True => ^ eqWord8 kind 1 {
+                    True => &{ state = setFault s 248; out = nil; };
+                    False => continue s kind next;
+                };
+                False => continue s kind next;
+            };
+        };
+    }
+};
+scan = \ (input : Bytes) (s : State) -> Scan = ^ input {
+    Nil => &{ state = s; out = nil; };
+    Cons byte rest => {
+        part = advance s byte;
+        ^ eqWord8 part.state.fault 0 {
+            True => {
+                later = scan rest part.state;
+                &{ state = later.state; out = append part.out later.out; }
+            };
+            False => part;
+        }
+    };
+};
+
+failed = \ (s : State) (code : U8) (out : Bytes) -> Frame = &{
+    state = setFault s code;
+    output = Result.Err Bytes Bytes
+        (append out (event code s.offset s.offset nil));
+};
+step = \ (s : State) (input : Bytes) -> Frame =
+    ^ eqWord8 s.fault 0 {
+        True => ^ eqWord8 s.mode 255 {
+            True => failed s 253 nil;
+            False => ^ input {
+                Nil => failed s 253 nil;
+                Cons tag payload => ^ eqWord8 tag 1 {
+                    True => {
+                        part = scan payload s;
+                        ^ eqWord8 part.state.fault 0 {
+                            True => &{ state = part.state;
+                                       output = Result.Ok Bytes Bytes part.out; };
+                            False => failed part.state part.state.fault part.out;
+                        }
+                    };
+                    False => ^ payload {
+                        Nil => ^ eqWord8 tag 0 {
+                            True => {
+                                last = ^ eqWord8 s.mode 0 {
+                                    True => nil;
+                                    False => event s.mode s.first s.offset nil;
+                                };
+                                &{ state = &{ offset = s.offset; first = s.first;
+                                               mode = 255; fault = 0; };
+                                   output = Result.Ok Bytes Bytes
+                                       (append last (event 5 s.offset s.offset nil)); }
+                            };
+                            False => ^ eqWord8 tag 2 {
+                                True => failed s 251 nil;
+                                False => failed s 253 nil;
+                            };
+                        };
+                        Cons _ _ => failed s 253 nil;
+                    };
+                };
+            };
+        };
+        False => failed s s.fault nil;
+    };
+
+&{ start = &{ offset = 0 : U64; first = 0 : U64;
+              mode = 0 : U8; fault = 0 : U8; }; step = step; }

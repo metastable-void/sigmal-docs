@@ -338,6 +338,165 @@ impl Token {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn sigmal_token_seed_keeps_ranges_across_chunks_and_read_failures() {
+        const BASE: u64 = 0xffff_fffc;
+        fn records(bytes: &[u8]) -> Vec<(u8, u64, u64)> {
+            let (parts, remainder) = bytes.as_chunks::<17>();
+            assert!(remainder.is_empty());
+            parts
+                .iter()
+                .map(|part| {
+                    (
+                        part[0],
+                        u64::from_le_bytes(part[1..9].try_into().unwrap()),
+                        u64::from_le_bytes(part[9..17].try_into().unwrap()),
+                    )
+                })
+                .collect()
+        }
+        let mut compiler = crate::Compiler::new();
+        compiler.limits.steps = 10_000_000;
+        compiler.limits.nodes = 1_000_000;
+        let seed = include_str!("../../book/src/examples/program-token-seed.sigmal");
+        let checked = compiler
+            .check(
+                seed.replace(
+                    "offset = 0 : U64; first = 0 : U64;",
+                    "offset = 0xffff_fffc : U64; first = 0xffff_fffc : U64;",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        for target in [crate::Target::X86_64, crate::Target::Wasm32] {
+            crate::Export::new("tokenSeed", 0)
+                .retained_program_ir(&checked, target)
+                .unwrap();
+        }
+        let run = |pieces: Vec<&[u8]>| {
+            let mut session = checked.session().unwrap();
+            let mut output = Vec::new();
+            for piece in pieces {
+                let mut frame = vec![1];
+                frame.extend_from_slice(piece);
+                output.extend(session.step(&frame).unwrap().unwrap());
+            }
+            output.extend(session.step(&[0]).unwrap().unwrap());
+            records(&output)
+        };
+        for source in [
+            b"ab 12 cd".as_slice(),
+            b"".as_slice(),
+            b"\t\n\x0b\x0c\r A1z 09 Zz9 ".as_slice(),
+        ] {
+            let expected = lex(core::str::from_utf8(source).unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|token| {
+                    let kind = match token.kind {
+                        Kind::Name(_) => 1,
+                        Kind::Number(_) => 2,
+                        Kind::Eof => 5,
+                        _ => panic!("fixture uses only names, numbers and whitespace"),
+                    };
+                    (
+                        kind,
+                        BASE + token.span.start as u64,
+                        BASE + token.span.end as u64,
+                    )
+                })
+                .collect::<Vec<_>>();
+            for split in 0..=source.len() {
+                assert_eq!(run(vec![&source[..split], &source[split..]]), expected);
+            }
+            assert_eq!(
+                run(source.iter().map(core::slice::from_ref).collect()),
+                expected
+            );
+        }
+
+        let mut session = checked.session().unwrap();
+        assert!(session.step(&[1, b'a', b'b']).unwrap().unwrap().is_empty());
+        assert_eq!(
+            records(&session.step(&[2]).unwrap().unwrap_err()),
+            [(251, BASE + 2, BASE + 2)]
+        );
+        let invalid = b"a \"";
+        for split in 0..=invalid.len() {
+            let mut session = checked.session().unwrap();
+            let mut output = Vec::new();
+            let mut rejected = false;
+            for piece in [&invalid[..split], &invalid[split..]] {
+                let mut frame = vec![1];
+                frame.extend_from_slice(piece);
+                match session.step(&frame).unwrap() {
+                    Ok(bytes) => output.extend(bytes),
+                    Err(bytes) => {
+                        output.extend(bytes);
+                        rejected = true;
+                        break;
+                    }
+                }
+            }
+            assert!(rejected);
+            assert_eq!(
+                records(&output),
+                [(1, BASE, BASE + 1), (250, BASE + 2, BASE + 2)]
+            );
+        }
+        let mut session = checked.session().unwrap();
+        assert_eq!(
+            records(&session.step(&[1, b'a', b'b', b';']).unwrap().unwrap_err()),
+            [(250, BASE + 2, BASE + 2)]
+        );
+        for source in [b"1a".as_slice(), b"1e5".as_slice()] {
+            let mut session = checked.session().unwrap();
+            assert_eq!(
+                records(
+                    &session
+                        .step(&[1, source[0], source[1]])
+                        .unwrap()
+                        .unwrap_err()
+                ),
+                [(248, BASE + 1, BASE + 1)]
+            );
+        }
+        let near_max = compiler
+            .check(
+                seed.replace(
+                    "offset = 0 : U64; first = 0 : U64;",
+                    "offset = 0xffff_ffff_ffff_fffe : U64; first = 0xffff_ffff_ffff_fffe : U64;",
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut session = near_max.session().unwrap();
+        assert_eq!(
+            records(&session.step(&[1, b'a', b'b']).unwrap().unwrap_err()),
+            [(249, u64::MAX, u64::MAX)]
+        );
+        for frame in [
+            b"".as_slice(),
+            b"\0x".as_slice(),
+            b"\x02x".as_slice(),
+            b"\x03".as_slice(),
+        ] {
+            let mut session = checked.session().unwrap();
+            assert_eq!(
+                records(&session.step(frame).unwrap().unwrap_err()),
+                [(253, BASE, BASE)]
+            );
+        }
+        let mut session = checked.session().unwrap();
+        session.step(&[0]).unwrap().unwrap();
+        assert_eq!(
+            records(&session.step(&[1, b'a']).unwrap().unwrap_err()),
+            [(253, BASE, BASE)]
+        );
+    }
+
     #[test]
     fn boundaries() {
         let t = lex("\u{feff}foo :: hi\n &[x = `a\\n`]; 1.2e-3").unwrap();
