@@ -63,6 +63,136 @@ int check_item_parse(void) {
         return 26;
 
     token(input, 1, 0, 1);
+    token(input + 17, 128, 2, 4);
+    token(input + 34, 1, 5, 6);
+    token(input + 51, 128, 7, 9);
+    token(input + 68, 1, 10, 11);
+    token(input + 85, 5, 11, 11);
+    if (run(input, 6, output, &length) != 0 || length != 85 ||
+        !equal(output, 0, 1, 0, 1) || !equal(output, 1, 1, 5, 6) ||
+        !equal(output, 2, 1, 10, 11) || !equal(output, 3, 5, 5, 11) ||
+        !equal(output, 4, 5, 0, 11))
+        return 27;
+    token(input, 40, 0, 1);
+    token(input + 17, 1, 1, 2);
+    token(input + 34, 128, 3, 5);
+    token(input + 51, 1, 6, 7);
+    token(input + 68, 41, 7, 8);
+    token(input + 85, 128, 9, 11);
+    token(input + 102, 1, 12, 13);
+    token(input + 119, 5, 13, 13);
+    if (run(input, 8, output, &length) != 0 || length != 85 ||
+        !equal(output, 0, 1, 1, 2) || !equal(output, 1, 1, 6, 7) ||
+        !equal(output, 2, 5, 0, 8) || !equal(output, 3, 1, 12, 13) ||
+        !equal(output, 4, 5, 0, 13))
+        return 30;
+    token(input, 1, 0, 1);
+    token(input + 17, 1, 2, 3);
+    token(input + 34, 128, 4, 6);
+    token(input + 51, 1, 7, 8);
+    token(input + 68, 5, 8, 8);
+    if (run(input, 5, output, &length) != 0 || length != 85 ||
+        !equal(output, 0, 1, 0, 1) || !equal(output, 1, 1, 2, 3) ||
+        !equal(output, 2, 4, 0, 3) || !equal(output, 3, 1, 7, 8) ||
+        !equal(output, 4, 5, 0, 8))
+        return 31;
+    token(input + 17, 128, 2, 4);
+    token(input + 34, 1, 5, 6);
+    token(input + 51, 1, 7, 8);
+    if (run(input, 5, output, &length) != 0 || length != 85 ||
+        !equal(output, 0, 1, 0, 1) || !equal(output, 1, 1, 5, 6) ||
+        !equal(output, 2, 1, 7, 8) || !equal(output, 3, 4, 5, 8) ||
+        !equal(output, 4, 5, 0, 8))
+        return 32;
+    token(input, 1, 0, 1);
+    token(input + 17, 128, 2, 4);
+    token(input + 34, 1, 5, 6);
+    token(input + 51, 40, 7, 8);
+    token(input + 68, 1, 8, 9);
+    token(input + 85, 128, 10, 12);
+    token(input + 102, 1, 13, 14);
+    token(input + 119, 41, 14, 15);
+    token(input + 136, 128, 16, 18);
+    token(input + 153, 1, 19, 20);
+    token(input + 170, 5, 20, 20);
+    if (run(input, 11, output, &length) != 0 || length != 9 * 17 ||
+        !equal(output, 4, 5, 7, 15) || !equal(output, 5, 4, 5, 15) ||
+        !equal(output, 7, 5, 5, 20) || !equal(output, 8, 5, 0, 20))
+        return 39;
+    for (size_t i = 0; i < 62; ++i) {
+        token(input + (2 * i) * 17, 1, 5 * i, 5 * i + 1);
+        token(input + (2 * i + 1) * 17, 128, 5 * i + 2, 5 * i + 4);
+    }
+    token(input + 124 * 17, 1, 310, 311);
+    token(input + 125 * 17, 5, 311, 311);
+    if (run(input, 126, output, &length) != 0 || length != 125 * 17 ||
+        !equal(output, 124, 5, 0, 311))
+        return 33;
+    token(input + 125 * 17, 128, 312, 314);
+    token(input + 126 * 17, 1, 315, 316);
+    token(input + 127 * 17, 5, 316, 316);
+    if (run(input, 128, output, &length) != 4 || length != 1 || output[0] != 4)
+        return 34;
+    for (size_t groups = 62; groups <= 63; ++groups) {
+        size_t count = 0;
+        uint64_t at = 0;
+        for (size_t i = 0; i < groups; ++i) {
+            token(input + 17 * count++, 40, at, at + 1);
+            ++at;
+        }
+        token(input + 17 * count++, 1, at, at + 1);
+        at += 2;
+        token(input + 17 * count++, 128, at, at + 2);
+        at += 3;
+        token(input + 17 * count++, 1, at, at + 1);
+        ++at;
+        for (size_t i = 0; i < groups; ++i) {
+            token(input + 17 * count++, 41, at, at + 1);
+            ++at;
+        }
+        token(input + 17 * count++, 5, at, at);
+        int status = run(input, count, output, &length);
+        if (groups == 62 && (status != 0 || length != 51))
+            return 35;
+        if (groups == 63 && (status != 4 || length != 1 || output[0] != 4))
+            return 36;
+    }
+    for (size_t pairs = 31; pairs <= 32; ++pairs) {
+        size_t count = 0;
+        uint64_t at = 0;
+        for (size_t i = 0; i < pairs; ++i) {
+            token(input + 17 * count++, 1, at, at + 1);
+            at += 2;
+            token(input + 17 * count++, 128, at, at + 2);
+            at += 3;
+            token(input + 17 * count++, 40, at, at + 1);
+            ++at;
+        }
+        token(input + 17 * count++, 1, at, at + 1);
+        ++at;
+        for (size_t i = 0; i < pairs; ++i) {
+            token(input + 17 * count++, 41, at, at + 1);
+            ++at;
+        }
+        token(input + 17 * count++, 5, at, at);
+        int status = run(input, count, output, &length);
+        if (pairs == 31 && (status != 0 || length != 63 * 17))
+            return 37;
+        if (pairs == 32 && (status != 4 || length != 1 || output[0] != 4))
+            return 38;
+    }
+    token(input, 1, 0, 1);
+    token(input + 17, 128, 2, 4);
+    token(input + 34, 5, 4, 4);
+    if (run(input, 3, output, &length) != 4 || length != 1 || output[0] != 1)
+        return 28;
+    token(input, 128, 0, 2);
+    token(input + 17, 1, 3, 4);
+    token(input + 34, 5, 4, 4);
+    if (run(input, 3, output, &length) != 4 || length != 1 || output[0] != 1)
+        return 29;
+
+    token(input, 1, 0, 1);
     token(input + 17, 40, 2, 3);
     token(input + 34, 1, 3, 4);
     token(input + 51, 1, 5, 6);

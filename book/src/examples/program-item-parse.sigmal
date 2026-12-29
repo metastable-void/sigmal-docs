@@ -1,13 +1,13 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
 &{ U8; U32; U64; bitOr64; eqWord8; lowByte; lowWord; ltWord8; ltWord64;
-   shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; wrapSub8; widen;
+   shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; widen;
    widenWord; } = .machine;
 
-:: Parse the name, numeral, grouping, and application subset of one expression.
+:: Parse names, numerals, grouping, application, and function types.
 :: Input is the scanner's 17-byte token records, including its EOF record.
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
-:: 2 numeral, 3 symbolic name, 4 application. Leaf spans cover their tokens;
-:: application spans cover their written expressions, including grouping.
+:: 2 numeral, 3 symbolic name, 4 application, 5 function type. Leaf spans
+:: cover their tokens; composite spans include grouping.
 :: Err is one byte: 1 invalid, 2 unsupported, 3 record allowance spent,
 :: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
 :: The U32 allowance counts token records, not all work performed per record.
@@ -22,8 +22,10 @@ empty = List.Nil Entry;
 entry = List.Cons Entry;
 Tree = &{ kind : U8; first : U64; end : U64; depth : U8; };
 Merged = &{ tree : Tree; rows : Entries; };
-Frame = &{ parent : Option Tree; first : U64; };
-State = &{ frames : List Frame; depth : U8; current : Option Tree;
+Frame = &{ parent : Option Tree; arrows : List Tree;
+           depth : U8; first : U64; };
+State = &{ frames : List Frame; arrows : List Tree; depth : U8;
+           current : Option Tree;
            previous : U64; rows : Entries; };
 Word = &{ value : U64; rest : Bytes; };
 Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
@@ -107,13 +109,32 @@ merge = \ (left : Option Tree) (right : Tree) (rows : Entries)
     };
 };
 group = \ (tree : Tree) (first : U64) (end : U64)
-    (rows : Entries) -> Entries = ^ eqWord8 tree.kind 4 {
-    True => ^ rows {
+    (rows : Entries) -> Entries = ^ ltWord8 tree.kind 4 {
+    True => rows;
+    False => ^ rows {
         Nil => rows;
-        Cons _ rest => entry (&{ kind = 4; first = first; end = end; })
-            rest;
+        Cons _ rest => entry
+            (&{ kind = tree.kind; first = first; end = end; }) rest;
     };
-    False => rows;
+};
+finishArrows = \ (pending : List Tree) (right : Tree) (rows : Entries)
+    -> Result Merged U8 = ^ pending {
+    Nil => Result.Ok Merged U8 (&{ tree = right; rows = rows; });
+    Cons left rest => {
+        depth = ^ ltWord8 left.depth right.depth {
+            True => right.depth; False => left.depth;
+        };
+        ^ eqWord8 depth 63 {
+            True => Result.Err Merged U8 4;
+            False => {
+                tree : Tree = &{ kind = 5; first = left.first;
+                    end = right.end; depth = wrapAdd8 depth 1; };
+                finishArrows rest tree
+                    (entry (&{ kind = 5; first = tree.first;
+                        end = tree.end; }) rows)
+            };
+        }
+    };
 };
 advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
     -> Result Bytes Bytes = ^ fuel {
@@ -129,8 +150,11 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
                         Nil => ^ s.frames {
                             Nil => ^ s.current {
                                 None => error 1;
-                                Some _ => Result.Ok Bytes Bytes
-                                    (encode s.rows nil);
+                                Some tree => ^ finishArrows s.arrows tree s.rows {
+                                    Ok done => Result.Ok Bytes Bytes
+                                        (encode done.rows nil);
+                                    Err code => error code;
+                                };
                             };
                             Cons _ _ => error 1;
                         };
@@ -141,7 +165,10 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
                             True => error 4;
                             False => advance k t.rest (&{
                                 frames = List.Cons Frame
-                                    (&{ parent = s.current; first = t.first; }) s.frames;
+                                    (&{ parent = s.current; arrows = s.arrows;
+                                        depth = s.depth;
+                                        first = t.first; }) s.frames;
+                                arrows = List.Nil Tree;
                                 depth = wrapAdd8 s.depth 1;
                                 current = Option.None Tree;
                                 previous = t.end;
@@ -153,51 +180,74 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
                                 Nil => error 1;
                                 Cons frame rest => ^ s.current {
                                     None => error 1;
-                                    Some tree => {
-                                        grouped = &{ kind = tree.kind;
-                                            first = frame.first; end = t.end;
-                                            depth = tree.depth; };
-                                        rows = group tree frame.first t.end
-                                            s.rows;
-                                        ^ merge frame.parent grouped rows {
+                                    Some current => ^ finishArrows
+                                        s.arrows current s.rows {
+                                        Err code => error code;
+                                        Ok done => {
+                                            tree = done.tree;
+                                            grouped = &{ kind = tree.kind;
+                                                first = frame.first; end = t.end;
+                                                depth = tree.depth; };
+                                            rows = group tree frame.first t.end
+                                                done.rows;
+                                            ^ merge frame.parent grouped rows {
+                                                Ok joined => advance k t.rest (&{
+                                                    frames = rest;
+                                                    arrows = frame.arrows;
+                                                    depth = frame.depth;
+                                                    current = Option.Some Tree
+                                                        joined.tree;
+                                                    previous = t.end;
+                                                    rows = joined.rows;
+                                                });
+                                                Err code => error code;
+                                            }
+                                        };
+                                    };
+                                };
+                            };
+                            False => ^ eqWord8 t.kind 128 {
+                                True => ^ s.current {
+                                    None => error 1;
+                                    Some left => ^ eqWord8 s.depth 63 {
+                                        True => error 4;
+                                        False => advance k t.rest (&{
+                                            frames = s.frames;
+                                            arrows = List.Cons Tree left s.arrows;
+                                            depth = wrapAdd8 s.depth 1;
+                                            current = Option.None Tree;
+                                            previous = t.end;
+                                            rows = s.rows;
+                                        });
+                                    };
+                                };
+                                False => ^ leaf t.kind {
+                                    True => {
+                                        kind = leafKind t.kind;
+                                        ^ merge s.current (&{
+                                            kind = kind; first = t.first;
+                                            end = t.end; depth = 1;
+                                        }) (entry (&{ kind = kind; first = t.first;
+                                            end = t.end; }) s.rows) {
                                             Ok joined => advance k t.rest (&{
-                                                frames = rest;
-                                                depth = wrapSub8 s.depth 1;
-                                                current = Option.Some Tree
-                                                    joined.tree;
+                                                frames = s.frames; arrows = s.arrows;
+                                                depth = s.depth;
+                                                current = Option.Some Tree joined.tree;
                                                 previous = t.end;
                                                 rows = joined.rows;
                                             });
                                             Err code => error code;
                                         }
                                     };
-                                };
-                            };
-                            False => ^ leaf t.kind {
-                                True => {
-                                    kind = leafKind t.kind;
-                                    ^ merge s.current (&{
-                                        kind = kind; first = t.first;
-                                        end = t.end; depth = 1;
-                                    }) (entry (&{ kind = kind; first = t.first;
-                                        end = t.end; }) s.rows) {
-                                        Ok joined => advance k t.rest (&{
-                                            frames = s.frames; depth = s.depth;
-                                            current = Option.Some Tree joined.tree;
-                                            previous = t.end;
-                                            rows = joined.rows;
-                                        });
-                                        Err code => error code;
-                                    }
-                                    };
-                                False => ^ eqWord8 t.kind 0 {
-                                    True => error 1;
-                                    False => ^ ltWord8 247 t.kind {
-                                        True => ^ ltWord8 253 t.kind {
-                                            True => error 1;
-                                            False => error t.kind;
+                                    False => ^ eqWord8 t.kind 0 {
+                                        True => error 1;
+                                        False => ^ ltWord8 247 t.kind {
+                                            True => ^ ltWord8 253 t.kind {
+                                                True => error 1;
+                                                False => error t.kind;
+                                            };
+                                            False => error 2;
                                         };
-                                        False => error 2;
                                     };
                                 };
                             };
@@ -211,6 +261,6 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
 
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes =
   advance (.std.low.convert.u32.nat allowance) input (&{
-    frames = List.Nil Frame; depth = 0;
+    frames = List.Nil Frame; arrows = List.Nil Tree; depth = 0;
     current = Option.None Tree; previous = 0; rows = empty;
 })

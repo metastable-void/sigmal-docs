@@ -99,6 +99,10 @@ int check_unit_resolve(void) {
         length != 119 || !row(output, 5, 8, 11, 4) ||
         !row(output, 6, 4, 8, 13))
         return 13;
+    if (run("A=1;B=2;A -> B", 0, 30, output, &length) != 0 ||
+        length != 119 || !row(output, 4, 8, 8, 0) ||
+        !row(output, 5, 8, 13, 4) || !row(output, 6, 5, 8, 14))
+        return 30;
     if (!fails("x", 0, 10, 5) || !fails("x = x;", 0, 20, 5) ||
         !fails("a = b; b = 1; a", 0, 30, 5))
         return 6;

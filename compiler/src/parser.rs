@@ -1253,7 +1253,7 @@ mod tests {
     }
 
     #[test]
-    fn sigmal_item_parser_agrees_on_application_trees() {
+    fn sigmal_item_parser_agrees_on_expression_trees() {
         fn flatten(expr: &Expr, tokens: &[Token], out: &mut Vec<(u8, u64, u64)>) {
             let (kind, span) = match &expr.kind {
                 Form::Var(key) => (
@@ -1285,6 +1285,11 @@ mod tests {
                     flatten(right, tokens, out);
                     (4, &expr.span)
                 }
+                Form::Pi(None, domain, codomain) => {
+                    flatten(domain, tokens, out);
+                    flatten(codomain, tokens, out);
+                    (5, &expr.span)
+                }
                 _ => panic!("unexpected expression: {expr:?}"),
             };
             out.push((kind, span.start as u64, span.end as u64));
@@ -1304,8 +1309,23 @@ mod tests {
             ))
             .unwrap();
         for source in [
-            "f x y", "f (x y)", "(f x) y", "((f))", "((f x))", "f (x) y", "f (1)", "a + b",
-            "a & b", "a # b", "a $ b", "a @ b", "+ x", "123", "((123))",
+            "f x y",
+            "f (x y)",
+            "(f x) y",
+            "((f))",
+            "((f x))",
+            "f (x) y",
+            "f (1)",
+            "a + b",
+            "a & b",
+            "a # b",
+            "a $ b",
+            "a @ b",
+            "+ x",
+            "123",
+            "((123))",
+            "A -> B",
+            "A -> B -> C",
         ] {
             let tokens = lex(source).unwrap();
             let mut session = scanner.session().unwrap();
@@ -1344,6 +1364,16 @@ mod tests {
         for count in 60..=64 {
             let right = "f (".repeat(count) + "x" + &")".repeat(count);
             assert_eq!(parse(&right).is_ok(), count < 63, "right {count}");
+        }
+        for count in [62, 63] {
+            let arrows = "A -> ".repeat(count) + "A";
+            assert_eq!(parse(&arrows).is_ok(), count == 62, "arrows {count}");
+            let grouped = "(".repeat(count) + "A -> B" + &")".repeat(count);
+            assert_eq!(parse(&grouped).is_ok(), count == 62, "grouped {count}");
+        }
+        for count in [31, 32] {
+            let mixed = "A -> (".repeat(count) + "A" + &")".repeat(count);
+            assert_eq!(parse(&mixed).is_ok(), count == 31, "mixed {count}");
         }
     }
 
