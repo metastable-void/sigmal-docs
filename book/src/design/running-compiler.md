@@ -3184,7 +3184,7 @@ target/release/sigmalc check \
     < book/src/examples/level-client.sigmal
 ```
 
-On success `check` exits silently. For a source error, the CLI reports `path:line:column: message` on standard error, using one-based line and UTF-8 byte column numbers. It shows `<stdin>` for the entry source and the supplied `--unit` path for a dependency. A proof package, saved interface, or error without a source position keeps its logical unit and byte range. These paths belong to the command-line adapter; the compiler sees the logical keys `id` and `api` and the bytes of each unit.
+On success `check` exits silently. For a source error, the CLI reports `path:line:column: message` on standard error, using one-based line and UTF-8 byte column numbers. It shows `<stdin>` for the entry source and the supplied `--unit` path for a dependency. A proof package, saved interface, or error without a source position keeps its logical unit and byte range. These paths belong to the command-line adapter; the compiler sees the logical keys `id` and `api` and the bytes of each unit. The CLI transfers each dependency buffer into the compiler and reads those same bytes for diagnostics. On the ordinary check and build path, it releases the buffers after checking and before producing output; an evaluation or session keeps them to report later diagnostics.
 
 The Rust library uses `core` and `alloc`. A host can supply the same bytes from any storage it controls. The following call checks the [opening example](../index.md#a-first-compile-unit) and reads its result.
 
@@ -3194,6 +3194,8 @@ compiler.add_unit("signal", b"Signal = #{ Idle; Ready; }; Signal.Ready")?;
 let unit = compiler.check(b"^ .signal { Idle => 0; Ready => 1; }")?;
 assert_eq!(unit.as_nat(), Some(1));
 ```
+
+`Compiler::add_unit_owned` transfers a `Vec<u8>` without copying its buffer. `Compiler::unit_source` returns the registered bytes for diagnostics. `Compiler::add_unit` accepts a borrowed slice and copies it into the in-memory table.
 
 For binary data, `Compiler::add_raw_unit("weights", bytes)` registers an immutable `ByteString` value. `bytes` can be an owned vector or a borrowed slice; the latter is copied for this in-memory table. The registered allocation is shared with checked and cloned kernels. Pass `--raw weights=weights.bin` to `sigmalc` to make the file's exact bytes available as `.weights`, including invalid UTF-8 and zero bytes. The C `sigmal_build_with_evidence_into` entry uses `SIGMAL_EVIDENCE_RAW` in its evidence table. A registered raw ID takes precedence over resolver source lookup for that ID. Source units continue to use `--unit` or `Compiler::add_unit`. Program IR generation charges its work allowance during formatting of a large embedded byte literal. The current in-memory raw path is limited by `resolver_bytes`; [large storage-backed units](implementation-gaps.md#large-inputs-and-self-hosting) remain open.
 

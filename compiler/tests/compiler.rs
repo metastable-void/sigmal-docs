@@ -215,6 +215,27 @@ fn resolution_is_lexical_and_diagnostics_identify_the_input() {
 }
 
 #[test]
+fn owned_source_keeps_its_buffer_and_diagnostic_bytes() {
+    let mut compiler = Compiler::new();
+    let source = b"f = missing; 2".to_vec();
+    let original = source.as_ptr();
+    compiler.add_unit_owned("owned", source).unwrap();
+    assert_eq!(compiler.unit_source("owned").unwrap().as_ptr(), original);
+    assert!(compiler.add_unit_owned("owned", b"42".to_vec()).is_err());
+    assert_eq!(compiler.unit_source("owned"), Some(&b"f = missing; 2"[..]));
+    let error = compiler.check(b".owned").unwrap_err();
+    assert_eq!(error.unit.as_deref(), Some("owned"));
+    assert_eq!(error.span, 4..11);
+
+    let mut limited = Compiler::new();
+    limited.limits.source_bytes = 1;
+    assert!(limited.add_unit_owned("retry", b"42".to_vec()).is_err());
+    assert_eq!(limited.unit_source("retry"), None);
+    limited.add_unit_owned("retry", b"4".to_vec()).unwrap();
+    assert_eq!(limited.unit_source("retry"), Some(&b"4"[..]));
+}
+
+#[test]
 fn discard_does_not_hide_errors_and_names_shadow_only_in_inner_scopes() {
     rejects("unused = unknown; 42");
     rejects("_ = missing; 42");

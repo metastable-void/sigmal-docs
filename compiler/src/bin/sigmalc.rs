@@ -56,13 +56,14 @@ fn offer_file(
 fn source_result<T>(
     result: Result<T, sigmal::Diagnostic>,
     root: (&str, &[u8]),
-    units: &BTreeMap<&str, (&str, Vec<u8>)>,
+    units: &BTreeMap<&str, &str>,
+    compiler: &sigmal::Compiler,
 ) -> Result<T, Box<dyn std::error::Error>> {
     result.map_err(|diagnostic| {
         let source = match diagnostic.unit.as_deref() {
             Some(unit) => units
                 .get(unit)
-                .map(|(path, bytes)| (*path, bytes.as_slice())),
+                .and_then(|path| compiler.unit_source(unit).map(|bytes| (*path, bytes))),
             None => Some(root),
         };
         let Some((path, bytes)) = source else {
@@ -239,8 +240,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut unit_sources = BTreeMap::new();
     for (key, path) in units {
         let bytes = read_input(File::open(path)?, limit)?;
-        compiler.add_unit(key, &bytes)?;
-        unit_sources.insert(key, (path, bytes));
+        compiler.add_unit_owned(key, bytes)?;
+        unit_sources.insert(key, path);
     }
     let mut raw_remaining = compiler.limits.resolver_bytes;
     for (id, path, kind) in evidence {
@@ -281,12 +282,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 compiler.replay_with(&source, &claim, imports),
                 (&args[1], &claim),
                 &unit_sources,
+                &compiler,
             )?;
         } else {
             let checked = source_result(
                 compiler.check_with_packages(&claim, imports),
                 (&args[1], &claim),
                 &unit_sources,
+                &compiler,
             )?;
             io::stdout()
                 .lock()
@@ -299,16 +302,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         compiler.check_with_packages(&source, imports),
         (source_path, &source),
         &unit_sources,
+        &compiler,
     )?;
     if session {
-        let mut runner = source_result(checked.session(), (source_path, &source), &unit_sources)?;
+        let mut runner = source_result(
+            checked.session(),
+            (source_path, &source),
+            &unit_sources,
+            &compiler,
+        )?;
         let retained = runner.is_retained();
         // DECISION(2026-12-29): Forward frame state only for replay sessions. Why: a retained session already holds its checked state across calls. Rejected: a growing reply log (replays earlier work).
         let mut frame = Vec::new();
         let mut eof = false;
         let mut input = io::stdin().lock();
         loop {
-            match source_result(runner.step(&frame), (source_path, &source), &unit_sources)? {
+            match source_result(
+                runner.step(&frame),
+                (source_path, &source),
+                &unit_sources,
+                &compiler,
+            )? {
                 Ok(bytes) if bytes.len() <= 65_536 => match bytes.split_first() {
                     Some((&0, final_bytes)) => {
                         io::stdout().lock().write_all(final_bytes)?;
@@ -373,6 +387,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             checked.eval_program_with_words(&input, &words),
             (source_path, &source),
             &unit_sources,
+            &compiler,
         )? {
             Ok(bytes) => io::stdout().lock().write_all(&bytes)?,
             Err(bytes) => {
@@ -384,6 +399,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     drop(source);
     drop(unit_sources);
+    drop(compiler);
     if matches!(command.as_str(), "prove" | "prove-library" | "interface") {
         let bytes = match command.as_str() {
             "interface" => checked.into_interface()?,

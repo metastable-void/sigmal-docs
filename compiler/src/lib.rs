@@ -375,6 +375,25 @@ impl Compiler {
     /// Install an immutable source unit under a key such as `id` for `.id`.
     /// The key is also its nonempty unit ID, limited to 4096 UTF-8 bytes.
     pub fn add_unit(&mut self, key: &str, source: &[u8]) -> Result<()> {
+        self.validate_unit(key, source.len())?;
+        self.units.insert(key.into(), source.to_vec());
+        Ok(())
+    }
+
+    /// Transfer a source buffer without copying it. The compiler keeps it for
+    /// checks and diagnostics until the unit table is dropped.
+    pub fn add_unit_owned(&mut self, key: &str, source: Vec<u8>) -> Result<()> {
+        self.validate_unit(key, source.len())?;
+        self.units.insert(key.into(), source);
+        Ok(())
+    }
+
+    /// Return the exact registered source bytes for a unit ID.
+    pub fn unit_source(&self, key: &str) -> Option<&[u8]> {
+        self.units.get(key).map(Vec::as_slice)
+    }
+
+    fn validate_unit(&self, key: &str, source_len: usize) -> Result<()> {
         let error = if key.is_empty() || key.len() > MAX_ID_BYTES {
             Diagnostic::unsupported("invalid unit ID")
         } else if matches!(key, "std" | "machine") {
@@ -387,10 +406,9 @@ impl Compiler {
             .is_some_and(|e| matches!(e.kind, EvidenceKind::Portable | EvidenceKind::Raw))
         {
             Diagnostic::unsupported("value unit cannot also have producer source")
-        } else if source.len() > self.limits.source_bytes {
+        } else if source_len > self.limits.source_bytes {
             Diagnostic::limit("source byte limit exceeded")
         } else {
-            self.units.insert(key.into(), source.to_vec());
             return Ok(());
         };
         Err(Diagnostic {
