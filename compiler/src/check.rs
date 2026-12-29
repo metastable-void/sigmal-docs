@@ -17,7 +17,7 @@ pub(crate) mod sites;
 mod symbols;
 
 use crate::{
-    Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*,
+    Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*, lexer,
     parser, syntax::*,
 };
 use alloc::{borrow::Cow, collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
@@ -327,7 +327,12 @@ impl<'a> Checker<'a> {
                 "invalid UTF-8",
             )
         })?;
-        let body = parser::parse_unit(source, origin)?;
+        let tokens = lexer::lex(source)?;
+        // DECISION(2026-12-29): Hash only entry and named units. Why: standard profiles can run with no snapshot or inside a caller's snapshot. Rejected: hashing every unit (a profile panicked or replaced the caller's transcript).
+        if !matches!(origin, Origin::Profile) {
+            self.inputs.source_tokens(source.as_bytes(), &tokens);
+        }
+        let body = parser::parse_unit_tokens(tokens, origin)?;
         // The syntax owns its text. Release a fetched unit before checking
         // its imports so a dependency chain can reuse the same buffer space.
         drop(input);

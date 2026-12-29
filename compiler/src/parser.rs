@@ -22,6 +22,10 @@ pub(crate) fn parse_unit(source: &str, origin: Origin) -> Result<Expr, Diagnosti
     parse_with_roots(source, origin, false).map(|(expr, _)| expr)
 }
 
+pub(crate) fn parse_unit_tokens(tokens: Vec<Token>, origin: Origin) -> Result<Expr, Diagnostic> {
+    parse_tokens(tokens, origin, false).map(|(expr, _)| expr)
+}
+
 pub(crate) fn text_roots(source: &str) -> Result<TextRoots, Diagnostic> {
     parse_with_roots(source, Origin::Profile, true).map(|(_, roots)| roots.unwrap_or_default())
 }
@@ -31,7 +35,14 @@ fn parse_with_roots(
     origin: Origin,
     collect_roots: bool,
 ) -> Result<(Expr, Option<TextRoots>), Diagnostic> {
-    let tokens = lex(source)?;
+    parse_tokens(lex(source)?, origin, collect_roots)
+}
+
+fn parse_tokens(
+    tokens: Vec<Token>,
+    origin: Origin,
+    collect_roots: bool,
+) -> Result<(Expr, Option<TextRoots>), Diagnostic> {
     let closers = matching_delimiters(&tokens)?;
     let mut parser = Parser {
         origin,

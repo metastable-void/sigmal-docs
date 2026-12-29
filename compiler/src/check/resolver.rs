@@ -43,25 +43,16 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn source(source: &[u8]) -> Self {
+    fn source(source: &[u8], lexed: &[crate::lexer::Token]) -> Self {
         let mut tokens = replay::Sha256::new();
         tokens.update(b"sigmal-interface-inputs-v3-tokens");
-        if let Ok(source_text) = core::str::from_utf8(source)
-            && let Ok(lexed) = crate::lexer::lex(source_text)
-        {
-            for token in lexed {
-                if !matches!(&token.kind, crate::lexer::Kind::Eof) {
-                    let spelling = &source[token.span.clone()];
-                    let length = (spelling.len() as u64).to_be_bytes();
-                    tokens.update(&length);
-                    tokens.update(spelling);
-                }
+        for token in lexed {
+            if !matches!(&token.kind, crate::lexer::Kind::Eof) {
+                let spelling = &source[token.span.clone()];
+                let length = (spelling.len() as u64).to_be_bytes();
+                tokens.update(&length);
+                tokens.update(spelling);
             }
-        } else {
-            // An invalid source cannot produce an interface; still give it a snapshot.
-            tokens = replay::Sha256::new();
-            tokens.update(b"sigmal-interface-inputs-v3-invalid-source");
-            tokens.update(source);
         }
         let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
         transcript.extend_from_slice(&tokens.finish());
@@ -136,8 +127,14 @@ fn failed(message: impl Into<String>) -> Diagnostic {
 }
 
 impl Inputs<'_> {
-    fn begin(&mut self, source: &[u8]) {
-        self.snapshots.push(Snapshot::source(source));
+    fn begin(&mut self) {
+        // DECISION(2026-12-29): Start with the empty source transcript and replace it after successful lexing. Why: dependencies still extend the source digest, while oversized inputs avoid lexing. Rejected: lexing in begin (valid units were scanned twice).
+        self.snapshots.push(Snapshot::source(&[], &[]));
+    }
+
+    pub(super) fn source_tokens(&mut self, source: &[u8], tokens: &[crate::lexer::Token]) {
+        self.snapshots.last_mut().expect("checking a unit").digest =
+            Snapshot::source(source, tokens).digest;
     }
 
     pub(super) fn current_snapshot(&self) -> [u8; 32] {
@@ -289,7 +286,7 @@ pub(super) fn collect(
 impl Checker<'_> {
     pub(super) fn portable_dependency(&mut self, id: &str) -> Result<()> {
         // DECISION(2026-12-27): Isolate an implicit package-site load from the caller's snapshot. Why: the forwarding package pins its producer and cache order must not change interfaces. Rejected: recording the load in the caller (a prior import changed its snapshot).
-        self.inputs.begin(&[]);
+        self.inputs.begin();
         let result = self.dependency(&Symbol::Text(id.into()), 0).map(|_| ());
         self.inputs.finish();
         result
@@ -300,7 +297,7 @@ impl Checker<'_> {
         self.inputs.named_entry = entry_id.is_some();
         match entry_id {
             None => {
-                self.inputs.begin(source);
+                self.inputs.begin();
                 let result = self.unit(source.into(), Origin::Entry, 0);
                 let snapshot = self.inputs.finish();
                 self.inputs.root_snapshot = Some(snapshot.digest());
@@ -334,7 +331,7 @@ impl Checker<'_> {
     ) -> Result<(Item, Snapshot)> {
         self.inputs.path.push(id.clone());
         let len = source.len();
-        self.inputs.begin(&source);
+        self.inputs.begin();
         let result = self
             .unit(source, Origin::Unit(id.clone()), depth)
             .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
@@ -507,26 +504,51 @@ mod tests {
     }
 
     #[test]
-    fn streamed_source_snapshot_matches_the_original_token_transcript() {
-        for source in [b"".as_slice(), b"s = @{}; s", b"\xff", b"\"unterminated"] {
+    fn source_snapshot_matches_the_original_token_transcript() {
+        for source in [
+            b"".as_slice(),
+            b"s = @{}; s",
+            b":: documentation\nx = 1; x",
+            b"name = `quoted`; name",
+        ] {
+            let lexed = crate::lexer::lex(core::str::from_utf8(source).unwrap()).unwrap();
             let mut tokens = b"sigmal-interface-inputs-v3-tokens".to_vec();
-            if let Ok(text) = core::str::from_utf8(source)
-                && let Ok(lexed) = crate::lexer::lex(text)
-            {
-                for token in lexed {
-                    if !matches!(token.kind, crate::lexer::Kind::Eof) {
-                        let spelling = &source[token.span];
-                        tokens.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
-                        tokens.extend_from_slice(spelling);
-                    }
+            for token in &lexed {
+                if !matches!(token.kind, crate::lexer::Kind::Eof) {
+                    let spelling = &source[token.span.clone()];
+                    tokens.extend_from_slice(&(spelling.len() as u64).to_be_bytes());
+                    tokens.extend_from_slice(spelling);
                 }
-            } else {
-                tokens = b"sigmal-interface-inputs-v3-invalid-source".to_vec();
-                tokens.extend_from_slice(source);
             }
             let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
             transcript.extend_from_slice(&replay::digest(&tokens));
-            assert_eq!(Snapshot::source(source).digest, replay::digest(&transcript));
+            assert_eq!(
+                Snapshot::source(source, &lexed).digest,
+                replay::digest(&transcript)
+            );
+            let mut inputs = Inputs::default();
+            inputs.begin();
+            inputs.source_tokens(source, &lexed);
+            assert_eq!(inputs.current_snapshot(), replay::digest(&transcript));
+        }
+    }
+
+    #[test]
+    fn source_limit_precedes_utf8_and_lexing() {
+        let mut compiler = crate::Compiler::new();
+        compiler.limits.source_bytes = 1;
+        for source in [b"\xff\xff".as_slice(), b"\"unterminated"] {
+            let error = compiler.check(source).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit);
+            assert_eq!(error.message, "source byte limit exceeded");
+        }
+    }
+
+    #[test]
+    fn standard_profile_sources_do_not_replace_entry_snapshot() {
+        for source in [b"1.5".as_slice(), b".std.core.Nat"] {
+            let compiler = crate::Compiler::new();
+            assert!(compiler.check(source).is_ok());
         }
     }
 
@@ -534,7 +556,7 @@ mod tests {
     fn raw_snapshots_include_the_kind_and_exact_bytes() {
         assert_ne!(
             Snapshot::raw(b"42").digest(),
-            Snapshot::source(b"42").digest()
+            Snapshot::source(b"42", &crate::lexer::lex("42").unwrap()).digest()
         );
         assert_ne!(Snapshot::raw(b"42").digest(), Snapshot::raw(b"43").digest());
     }
