@@ -39,6 +39,29 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
 }
 
 #[test]
+fn stored_items_and_their_proof_writer_lower_without_llvm() {
+    for (source, name) in [
+        (
+            include_bytes!("../../book/src/examples/program-unit-store.sigmal") as &[u8],
+            "unitStore",
+        ),
+        (
+            include_bytes!("../../book/src/examples/program-unit-log-proof.sigmal") as &[u8],
+            "unitLogProof",
+        ),
+    ] {
+        let mut compiler = Compiler::new();
+        compiler.limits.nodes = 5_000_000;
+        compiler.limits.steps = 100_000_000;
+        let checked = compiler.check(source).unwrap();
+        for target in [Target::X86_64, Target::Wasm32] {
+            let ir = Export::new(name, 0).program_ir(&checked, target).unwrap();
+            assert!(ir.contains(&format!("@{name}(")));
+        }
+    }
+}
+
+#[test]
 fn the_reference_checker_agrees_on_the_source_examples() {
     let mut compiler = Compiler::new();
     for (source, ty) in [

@@ -1247,7 +1247,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/source-proof-id-caller.wasm" -r check_selfhost_id)" = \
             'check_selfhost_id() => i32:0'
         "$cli" x86_64-object unitStore program \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 100000000 --check-nodes 5000000 \
             < book/src/examples/program-unit-store.sigmal > "$work/unit-store.o"
         test -z "$("$llvm_nm" -u "$work/unit-store.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
@@ -1255,22 +1255,84 @@ case $(uname -s):$(uname -m) in
             "$work/unit-store.o" "$work/token-replay.o" \
             -o "$work/unit-store-caller"
         "$work/unit-store-caller"
+        "$cli" x86_64-object unitLogProof program \
+            --check-steps 100000000 --check-nodes 5000000 \
+            < book/src/examples/program-unit-log-proof.sigmal \
+            > "$work/unit-log-proof.o"
+        test -z "$("$llvm_nm" -u "$work/unit-log-proof.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            compiler/tests/program-unit-store-caller.c \
+            "$work/unit-store.o" "$work/token-replay.o" \
+            "$work/unit-log-proof.o" \
+            -o "$work/unit-log-proof-caller"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-raw-proof.c \
+            "$work/source-check.o" -o "$work/source-raw-proof"
+        for n in 0 1 24 25; do
+            "$work/unit-log-proof-caller" s "$n" > "$work/stored-source-$n.sigmal"
+            "$work/unit-log-proof-caller" p "$n" > "$work/stored-proof-$n.cbor"
+            "$work/source-raw-proof" < "$work/stored-source-$n.sigmal" \
+                > "$work/stored-reference-$n.cbor"
+            cmp "$work/stored-proof-$n.cbor" "$work/stored-reference-$n.cbor"
+            "$cli" prove --portable "p=$work/stored-proof-$n.cbor" \
+                < "$work/source-proof-import.sigmal" \
+                > "$work/stored-replayed-$n.cbor"
+        done
+        "$work/unit-log-proof-caller" s 25 d > "$work/stored-distinct.sigmal"
+        "$work/unit-log-proof-caller" p 25 d > "$work/stored-distinct.cbor"
+        "$work/source-raw-proof" < "$work/stored-distinct.sigmal" \
+            > "$work/stored-distinct-reference.cbor"
+        cmp "$work/stored-distinct.cbor" \
+            "$work/stored-distinct-reference.cbor"
+        "$cli" prove --portable "p=$work/stored-distinct.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/stored-distinct-replayed.cbor"
+        for value in 0 23 24 255 256 65535 65536 4294967295 \
+            4294967296 18446744073709551615; do
+            "$work/unit-log-proof-caller" s 1 "$value" \
+                > "$work/stored-source-$value.sigmal"
+            "$work/unit-log-proof-caller" p 1 "$value" \
+                > "$work/stored-proof-$value.cbor"
+            "$work/source-raw-proof" < "$work/stored-source-$value.sigmal" \
+                > "$work/stored-reference-$value.cbor"
+            cmp "$work/stored-proof-$value.cbor" \
+                "$work/stored-reference-$value.cbor"
+            "$cli" prove --portable "p=$work/stored-proof-$value.cbor" \
+                < "$work/source-proof-import.sigmal" \
+                > "$work/stored-replayed-$value.cbor"
+        done
+        "$work/unit-log-proof-caller" m 1 > "$work/stored-mutated.cbor"
+        if cmp -s "$work/stored-mutated.cbor" "$work/stored-reference-1.cbor"; then
+            exit 1
+        fi
+        "$cli" prove --portable "p=$work/stored-mutated.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/stored-mutated-replayed.cbor"
         "$cli" wasm32-object unitStore program \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 100000000 --check-nodes 5000000 \
             < book/src/examples/program-unit-store.sigmal > "$work/unit-store.wasm.o"
         wasm-validate "$work/unit-store.wasm.o"
         test -z "$("$llvm_nm" -u "$work/unit-store.wasm.o")"
+        "$cli" wasm32-object unitLogProof program \
+            --check-steps 100000000 --check-nodes 5000000 \
+            < book/src/examples/program-unit-log-proof.sigmal \
+            > "$work/unit-log-proof.wasm.o"
+        wasm-validate "$work/unit-log-proof.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/unit-log-proof.wasm.o")"
         "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
             -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
             -c compiler/tests/program-unit-store-caller.c \
             -o "$work/unit-store-caller.wasm.o"
-        "$cli" wasm32 --link-objects check_unit_store \
+        "$cli" wasm32 --link-objects check_unit_store,check_unit_log_proof \
             --object "caller=$work/unit-store-caller.wasm.o" \
             --object "resolver=$work/unit-store.wasm.o" \
             --object "scanner=$work/token-replay.wasm.o" \
+            --object "proof=$work/unit-log-proof.wasm.o" \
             > "$work/unit-store-caller.wasm"
         test "$(wasm-interp "$work/unit-store-caller.wasm" -r check_unit_store)" = \
             'check_unit_store() => i32:0'
+        test "$(wasm-interp "$work/unit-store-caller.wasm" -r check_unit_log_proof)" = \
+            'check_unit_log_proof() => i32:0'
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"

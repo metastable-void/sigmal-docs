@@ -1,25 +1,37 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord; ltWord64;
-   shiftLeft64; shiftRight64; wrapAdd64; wrapSub64; widen; widenWord; } = .machine;
+&{ U8; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord; ltWord8;
+   ltWord64; shiftLeft64; shiftRight64; wrapAdd64; wrapSub8;
+   wrapSub64; widen; widenWord; } = .machine;
+checked = .std.low.u64.checked;
 
-:: External binding-log seed. A host serves exact reads from a pinned source
-:: and token store, and writes fixed 24-byte binding rows at requested offsets.
+:: External item-log seed. A host serves exact reads from a pinned source
+:: and token store, and writes fixed 32-byte binding rows at requested offsets.
+:: Each row holds the name span, an eight-byte name prefix, and the checked
+:: U64 value of its decimal initializer. Phase 7 reads at most 32 digits.
+:: The host writes a row at logEnd and can repeat that write at the same offset.
+:: Completion returns the exact log length after confirmed EOF.
 :: Each call is pure; the host returns a reply to the continuation it receives.
 :: This fixture protocol is not a language ABI.
 :: The host preserves state bytes from the previous output. Forged state is outside
 :: this example's contract, just as it is for the token replay fixture.
-:: Error codes: 1 invalid record/range, 2 unsupported source form,
+:: Error codes: 1 invalid record/range or numeral, 2 unsupported source form
+:: or numeral beyond U64,
 :: 6 duplicate name, 251 storage failure, 253 malformed request/reply.
 :: Only scanner name kinds 1 and 3 are accepted in this seed.
+:: shortcut: token records come from the pinned scanner; validate their
+:: cross-item order before accepting an arbitrary token store.
+:: shortcut: values above U64 are unsupported; use arbitrary-width value
+:: storage when the item checker handles general Nat source.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
 Word = &{ value : U64; rest : Bytes; };
 Parts = &{ head : Bytes; tail : Bytes; };
 Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
-LogRow = &{ first : U64; end : U64; prefix : U64; };
+LogRow = &{ first : U64; end : U64; prefix : U64; value : U64; };
 Progress = &{ tokenPos : U64; tokenEnd : U64; sourceEnd : U64; logEnd : U64; };
-Name = &{ first : U64; end : U64; prefix : U64; };
+Name = &{ first : U64; end : U64; prefix : U64;
+          digitAt : U64; digitEnd : U64; value : U64; };
 Search = &{ scan : U64; priorFirst : U64; priorEnd : U64; compared : U64; lastEnd : U64; };
 State = &{ progress : Progress; name : Name; search : Search; };
 Packet = &{ state : State; rest : Bytes; };
@@ -76,26 +88,41 @@ parseState = \ (bytes : Bytes) -> Option Packet =
                                             ^ read64 8 0 0 v10.rest {
                                                 None => Option.None Packet;
                                                 Some v11 =>
-                                                Option.Some Packet (&{ state = &{
-                                                    progress = &{
-                                                        tokenPos = v0.value;
-                                                        tokenEnd = v1.value;
-                                                        sourceEnd = v2.value;
-                                                        logEnd = v3.value;
+                                                ^ read64 8 0 0 v11.rest {
+                                                    None => Option.None Packet;
+                                                    Some v12 =>
+                                                    ^ read64 8 0 0 v12.rest {
+                                                        None => Option.None Packet;
+                                                        Some v13 =>
+                                                        ^ read64 8 0 0 v13.rest {
+                                                            None => Option.None Packet;
+                                                            Some v14 =>
+                                                            Option.Some Packet (&{ state = &{
+                                                                progress = &{
+                                                                    tokenPos = v0.value;
+                                                                    tokenEnd = v1.value;
+                                                                    sourceEnd = v2.value;
+                                                                    logEnd = v3.value;
+                                                                };
+                                                                name = &{
+                                                                    first = v4.value;
+                                                                    end = v5.value;
+                                                                    prefix = v6.value;
+                                                                    digitAt = v12.value;
+                                                                    digitEnd = v13.value;
+                                                                    value = v14.value;
+                                                                };
+                                                                search = &{
+                                                                    scan = v7.value;
+                                                                    priorFirst = v8.value;
+                                                                    priorEnd = v9.value;
+                                                                    compared = v10.value;
+                                                                    lastEnd = v11.value;
+                                                                };
+                                                            }; rest = v14.rest; });
+                                                        };
                                                     };
-                                                    name = &{
-                                                        first = v4.value;
-                                                        end = v5.value;
-                                                        prefix = v6.value;
-                                                    };
-                                                    search = &{
-                                                        scan = v7.value;
-                                                        priorFirst = v8.value;
-                                                        priorEnd = v9.value;
-                                                        compared = v10.value;
-                                                        lastEnd = v11.value;
-                                                    };
-                                                }; rest = v11.rest; });
+                                                };
                                             };
                                         };
                                     };
@@ -109,7 +136,9 @@ parseState = \ (bytes : Bytes) -> Option Packet =
     };
 };
 
-pack = \ (s : State) (tail : Bytes) -> Bytes =
+pack = \ (s : State) (tail : Bytes) -> Bytes = {
+    extra = u64 s.name.digitAt (u64 s.name.digitEnd
+        (u64 s.name.value tail));
     u64 s.progress.tokenPos (
         u64 s.progress.tokenEnd (
             u64 s.progress.sourceEnd (
@@ -121,7 +150,8 @@ pack = \ (s : State) (tail : Bytes) -> Bytes =
                                     u64 s.search.priorFirst (
                                         u64 s.search.priorEnd (
                                             u64 s.search.compared (
-                                                u64 s.search.lastEnd tail)))))))))));
+                                                u64 s.search.lastEnd extra)))))))))))
+};
 
 split = \ (n : Nat) (bytes : Bytes) -> Option Parts = ^ n {
     Zero => Option.Some Parts (&{ head = nil; tail = bytes; });
@@ -171,10 +201,15 @@ logRow = \ (bytes : Bytes) -> Option LogRow = ^ read64 8 0 0 bytes {
         None => Option.None LogRow;
         Some b => ^ read64 8 0 0 b.rest {
             None => Option.None LogRow;
-            Some c => ^ c.rest {
-                Nil => Option.Some LogRow (&{ first = a.value; end = b.value;
-                    prefix = c.value; });
-                Cons _ _ => Option.None LogRow;
+            Some c => ^ read64 8 0 0 c.rest {
+                None => Option.None LogRow;
+                Some d => ^ d.rest {
+                    Nil => Option.Some LogRow (&{
+                        first = a.value; end = b.value;
+                        prefix = c.value; value = d.value;
+                    });
+                    Cons _ _ => Option.None LogRow;
+                };
             };
         };
     };
@@ -229,12 +264,12 @@ nextToken = \ (s : State) -> Result Bytes Bytes =
     };
 nextLog = \ (s : State) -> Result Bytes Bytes =
     ^ eqWord64 s.search.scan s.progress.logEnd {
-        True => request 6 s
-            (u64 s.name.first (u64 s.name.end (u64 s.name.prefix nil)));
+        True => request 6 s (u64 s.name.first (u64 s.name.end
+            (u64 s.name.prefix (u64 s.name.value nil))));
         False => ^ ltWord64 s.search.scan s.progress.logEnd {
             False => error 253;
             True => {
-                after = wrapAdd64 s.search.scan 24;
+                after = wrapAdd64 s.search.scan 32;
                 ^ ltWord64 s.search.scan after {
                     False => error 253;
                     True => ^ atMost after s.progress.logEnd {
@@ -246,7 +281,7 @@ nextLog = \ (s : State) -> Result Bytes Bytes =
         };
     };
 past = \ (s : State) (oldEnd : U64) -> Result Bytes Bytes = {
-    scan = wrapAdd64 s.search.scan 24;
+    scan = wrapAdd64 s.search.scan 32;
     ^ ltWord64 s.search.scan scan {
         False => error 253;
         True => nextLog (withSearch s (&{ scan = scan; priorFirst = 0;
@@ -292,6 +327,7 @@ parseDef = \ (sourceEnd : U64) (bytes : Bytes) -> Result Name U8 =
                                                                     False => Result.Err Name U8 1;
                                                                     True => Result.Ok Name U8 (&{
                                                                         first = a.first; end = a.end; prefix = 0;
+                                                                        digitAt = c.first; digitEnd = c.end; value = 0;
                                                                     });
                                                                 };
                                                             };
@@ -320,10 +356,34 @@ initial = \ (bytes : Bytes) -> Result Bytes Bytes = ^ read64 8 0 0 bytes {
                 Nil => nextToken (&{
                     progress = &{ tokenPos = first.value; tokenEnd = end.value;
                         sourceEnd = sourceEnd.value; logEnd = 0; };
-                    name = &{ first = 0; end = 0; prefix = 0; };
+                    name = &{ first = 0; end = 0; prefix = 0;
+                        digitAt = 0; digitEnd = 0; value = 0; };
                     search = &{ scan = 0; priorFirst = 0; priorEnd = 0;
                         compared = 0; lastEnd = 0; };
                 });
+            };
+        };
+    };
+};
+nextDigit = \ (s : State) -> Result Bytes Bytes =
+    ^ validSpan s.progress.sourceEnd s.name.digitAt s.name.digitEnd {
+        False => error 253;
+        True => request 7 s nil;
+    };
+digitChunk = \ (digits : Bytes) (value : U64) -> Result U64 U8 =
+    ^ digits {
+    Nil => Result.Ok U64 U8 value;
+    Cons byte rest => ^ ltWord8 byte 48 {
+        True => Result.Err U64 U8 1;
+        False => ^ ltWord8 57 byte {
+            True => Result.Err U64 U8 1;
+            False => ^ checked.mul value 10 {
+                Err _ => Result.Err U64 U8 2;
+                Ok ten => ^ checked.add ten
+                    (widenWord (widen (wrapSub8 byte 48))) {
+                    Err _ => Result.Err U64 U8 2;
+                    Ok next => digitChunk rest next;
+                };
             };
         };
     };
@@ -346,7 +406,8 @@ phaseTokens = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                                     False => error 1;
                                     True => ^ eqWord64 t.end s.progress.sourceEnd {
                                         False => error 1;
-                                        True => Result.Ok Bytes Bytes (cons 7 nil);
+                                        True => Result.Ok Bytes Bytes
+                                            (cons 7 (u64 s.progress.logEnd nil));
                                     };
                                 };
                             };
@@ -357,12 +418,37 @@ phaseTokens = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                     False => error 253;
                     True => ^ parseDef s.progress.sourceEnd body {
                         Err code => error code;
-                        Ok name => request 2 (withName s name) nil;
+                        Ok name => nextDigit (withName s name);
                     };
                 };
             }
         };
     };
+phaseDigit = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ reply bytes {
+    Err code => error code;
+    Ok body => {
+        count = minimum 32 (wrapSub64 s.name.digitEnd s.name.digitAt);
+        ^ eqWord64 (length body) count {
+            False => error 253;
+            True => ^ digitChunk body s.name.value {
+                Err code => error code;
+                Ok value => {
+                    next = wrapAdd64 s.name.digitAt count;
+                    updated = withName s (&{
+                        first = s.name.first; end = s.name.end;
+                        prefix = s.name.prefix; digitAt = next;
+                        digitEnd = s.name.digitEnd; value = value;
+                    });
+                    ^ eqWord64 next s.name.digitEnd {
+                        True => request 2 updated nil;
+                        False => nextDigit updated;
+                    }
+                };
+            };
+        }
+    };
+};
 phasePrefix = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
     ^ reply bytes {
         Err code => error code;
@@ -372,7 +458,9 @@ phasePrefix = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                 False => error 253;
                 True => {
                     named = withName s (&{ first = s.name.first; end = s.name.end;
-                        prefix = prefix body 0 0; });
+                        prefix = prefix body 0 0;
+                        digitAt = s.name.digitAt;
+                        digitEnd = s.name.digitEnd; value = s.name.value; });
                     nextLog (withSearch named (&{ scan = 0; priorFirst = 0;
                         priorEnd = 0; compared = 0; lastEnd = 0; }))
                 };
@@ -451,10 +539,11 @@ phaseOld = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
         };
     };
 phaseWrite = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
-    ^ split 24 bytes {
+    ^ split 32 bytes {
         None => error 253;
         Some written => ^ same written.head
-            (u64 s.name.first (u64 s.name.end (u64 s.name.prefix nil))) {
+            (u64 s.name.first (u64 s.name.end
+                (u64 s.name.prefix (u64 s.name.value nil)))) {
             False => error 253;
             True => ^ reply written.tail {
                 Err code => error code;
@@ -462,7 +551,7 @@ phaseWrite = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                     Cons _ _ => error 253;
                     Nil => {
                         nextPos = wrapAdd64 s.progress.tokenPos 68;
-                        nextEnd = wrapAdd64 s.progress.logEnd 24;
+                        nextEnd = wrapAdd64 s.progress.logEnd 32;
                         ^ ltWord64 s.progress.tokenPos nextPos {
                             False => error 253;
                             True => ^ atMost nextPos s.progress.tokenEnd {
@@ -474,7 +563,8 @@ phaseWrite = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                                             tokenEnd = s.progress.tokenEnd;
                                             sourceEnd = s.progress.sourceEnd;
                                             logEnd = nextEnd; };
-                                        name = &{ first = 0; end = 0; prefix = 0; };
+                                        name = &{ first = 0; end = 0; prefix = 0;
+                                            digitAt = 0; digitEnd = 0; value = 0; };
                                         search = &{ scan = 0; priorFirst = 0;
                                             priorEnd = 0; compared = 0; lastEnd = 0; };
                                     });
@@ -499,7 +589,10 @@ dispatch = \ (phase : U8) (p : Packet) -> Result Bytes Bytes =
                         True => phaseOld p.state p.rest;
                         False => ^ eqWord8 phase 6 {
                             True => phaseWrite p.state p.rest;
-                            False => error 253;
+                            False => ^ eqWord8 phase 7 {
+                                True => phaseDigit p.state p.rest;
+                                False => error 253;
+                            };
                         };
                     };
                 };
