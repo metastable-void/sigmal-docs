@@ -32,6 +32,49 @@ pub struct Evidence {
     kind: u32,
 }
 type ReadRaw = unsafe extern "C" fn(*mut c_void, u64, *mut u8, usize, *mut usize) -> i32;
+// DECISION(2026-12-29): Key one source reader by logical ID for entries and imports. Why: both use the same pinned forward-read contract. Rejected: separate entry and import callbacks (duplicate contract).
+type ReadSource = unsafe extern "C" fn(*mut c_void, Bytes, u64, *mut u8, usize, *mut usize) -> i32;
+
+fn read_count(
+    status: i32,
+    written: usize,
+    capacity: usize,
+) -> Result<Option<NonZeroUsize>, sigmal::ProviderError> {
+    if status != 0 || written > capacity {
+        return Err(sigmal::ProviderError::Failed);
+    }
+    Ok(NonZeroUsize::new(written))
+}
+
+struct PinnedInput {
+    id: Bytes,
+    read: ReadSource,
+    ctx: *mut c_void,
+}
+
+impl sigmal::PinnedSource for PinnedInput {
+    fn read_at(
+        &mut self,
+        offset: u64,
+        output: &mut [u8],
+    ) -> Result<Option<NonZeroUsize>, sigmal::ProviderError> {
+        if output.is_empty() {
+            return Err(sigmal::ProviderError::Failed);
+        }
+        let mut written = usize::MAX;
+        let status = unsafe {
+            (self.read)(
+                self.ctx,
+                self.id,
+                offset,
+                output.as_mut_ptr(),
+                output.len(),
+                &raw mut written,
+            )
+        };
+        read_count(status, written, output.len())
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -66,7 +109,7 @@ impl sigmal::RawStore for BorrowedRaw {
         if output.is_empty() {
             return Err(sigmal::ProviderError::Failed);
         }
-        let mut written = 0;
+        let mut written = usize::MAX;
         let status = unsafe {
             (self.read_at)(
                 self.ctx,
@@ -76,10 +119,7 @@ impl sigmal::RawStore for BorrowedRaw {
                 &raw mut written,
             )
         };
-        if status != 0 || written > output.len() {
-            return Err(sigmal::ProviderError::Failed);
-        }
-        Ok(NonZeroUsize::new(written))
+        read_count(status, written, output.len())
     }
 }
 #[repr(C)]
@@ -211,6 +251,10 @@ unsafe fn table<'a, T>(ptr: *const T, count: usize) -> Result<&'a [T], Failure> 
 
 fn invalid(s: &'static str) -> Failure {
     (5, Cow::Borrowed(s), None, 0, 0)
+}
+
+fn invalid_unit(s: &'static str, id: &str) -> Failure {
+    (5, Cow::Borrowed(s), Some(id.into()), 0, 0)
 }
 
 unsafe fn text<'a>(value: Bytes) -> Result<&'a str, Failure> {
@@ -441,8 +485,11 @@ unsafe fn record_field<'a>(
     }
 }
 
-unsafe fn with_units(units: *const Unit, unit_count: usize) -> Result<sigmal::Compiler, Failure> {
-    let mut compiler = sigmal::Compiler::new();
+unsafe fn with_units(
+    mut compiler: sigmal::Compiler,
+    units: *const Unit,
+    unit_count: usize,
+) -> Result<sigmal::Compiler, Failure> {
     for unit in unsafe { table(units, unit_count)? } {
         let name = unsafe { text(unit.name)? };
         compiler
@@ -500,7 +547,9 @@ pub unsafe extern "C" fn sigmal_proof_reference(
         respond(receiver, ctx, || {
             let library = read(library).map_err(invalid)?;
             let expected = read(expected).map_err(invalid)?;
-            let claim = with_units(units, count)?.check(expected).map_err(diag)?;
+            let claim = with_units(sigmal::Compiler::new(), units, count)?
+                .check(expected)
+                .map_err(diag)?;
             let output = claim.into_proof_reference(library).map_err(diag)?;
             receiver(ctx, 0, bytes(&output), bytes(&[]), bytes(&[]), 0, 0);
             Ok(())
@@ -523,6 +572,8 @@ struct EvidenceInputs {
     ctx: *mut c_void,
     resolver_bytes: usize,
     source_bytes: usize,
+    read_source: Option<ReadSource>,
+    source_ctx: *mut c_void,
 }
 
 // The caller keeps the callback and its context live for this request.
@@ -621,7 +672,8 @@ unsafe fn replay(
             let imports = package_reader(read_package, provider_ctx);
             match inputs {
                 ClaimInputs::Table(units, count) => {
-                    with_units(units, count)?.replay_with(package, expected, imports)
+                    with_units(sigmal::Compiler::new(), units, count)?
+                        .replay_with(package, expected, imports)
                 }
                 ClaimInputs::Resolver(ptr) => {
                     let (entry, lookup, source_ctx) = resolver::source(ptr)?;
@@ -1115,20 +1167,26 @@ unsafe fn run(
     let _ = (objects, options);
 
     let source = unsafe { read(source) }.map_err(invalid)?;
-    let mut compiler = unsafe { with_units(units, unit_count)? };
+    let evidence = evidence.unwrap_or_default();
+    if evidence.read_source.is_some() && (!source.is_empty() || unit_count != 0) {
+        return Err(invalid(
+            "streamed source takes no source slice or unit table",
+        ));
+    }
+    let mut compiler = sigmal::Compiler::new();
     if check_nodes != 0 {
         compiler.limits.nodes = check_nodes;
     }
     if check_steps != 0 {
         compiler.limits.steps = check_steps;
     }
-    let evidence = evidence.unwrap_or_default();
     if evidence.resolver_bytes != 0 {
         compiler.limits.resolver_bytes = evidence.resolver_bytes;
     }
     if evidence.source_bytes != 0 {
         compiler.limits.source_bytes = evidence.source_bytes;
     }
+    compiler = unsafe { with_units(compiler, units, unit_count)? };
     for entry in unsafe { table(evidence.entries, evidence.count)? } {
         let id = unsafe { text(entry.unit_id)? };
         let data = unsafe { read(entry.package) }.map_err(invalid)?;
@@ -1163,15 +1221,72 @@ unsafe fn run(
         let data = unsafe { read(entry.package) }.map_err(invalid)?;
         compiler.add_interface(id, data).map_err(diag)?;
     }
+    if evidence.read_source.is_some() && provider.is_none() {
+        if let Some(entry) =
+            unsafe { table(evidence.interfaces, evidence.interface_count)? }.first()
+        {
+            return Err(invalid_unit(
+                "unit interface requires producer source",
+                unsafe { text(entry.unit_id)? },
+            ));
+        }
+        for entry in unsafe { table(evidence.entries, evidence.count)? } {
+            let id = unsafe { text(entry.unit_id)? };
+            if !matches!(entry.kind, 1 | 2) {
+                return Err(invalid_unit("unit evidence requires a claim source", id));
+            }
+            if matches!(id, "std" | "machine") {
+                return Err(invalid_unit(
+                    "built-in root cannot select this unit in table mode",
+                    id,
+                ));
+            }
+        }
+        for entry in unsafe { table(evidence.raw_stores, evidence.raw_count)? } {
+            let id = unsafe { text(entry.unit_id)? };
+            if matches!(id, "std" | "machine") {
+                return Err(invalid_unit(
+                    "built-in root cannot select this unit in table mode",
+                    id,
+                ));
+            }
+        }
+    }
     let imports = unsafe { package_reader(evidence.reader, evidence.ctx) };
-    let checked = match provider {
-        None => compiler.check_with_packages(source, imports),
-        Some((entry, lookup, ctx)) => compiler.check_resolved(
-            source,
+    let checked = if let Some(read_source) = evidence.read_source {
+        let entry = provider.and_then(|(entry, _, _)| entry);
+        let mut pinned = PinnedInput {
+            id: bytes(entry.unwrap_or("").as_bytes()),
+            read: read_source,
+            ctx: evidence.source_ctx,
+        };
+        compiler.check_pinned(
+            &mut pinned,
             entry,
-            |query, offer| unsafe { resolver::fetch(lookup, ctx, query, offer) },
+            |query, offer| match provider {
+                Some((_, lookup, ctx)) => unsafe { resolver::fetch(lookup, ctx, query, offer) },
+                None => Err(sigmal::ProviderError::Missing),
+            },
+            |id, offset, output| {
+                let mut selected = PinnedInput {
+                    id: bytes(id.as_bytes()),
+                    read: read_source,
+                    ctx: evidence.source_ctx,
+                };
+                sigmal::PinnedSource::read_at(&mut selected, offset, output)
+            },
             imports,
-        ),
+        )
+    } else {
+        match provider {
+            None => compiler.check_with_packages(source, imports),
+            Some((entry, lookup, ctx)) => compiler.check_resolved(
+                source,
+                entry,
+                |query, offer| unsafe { resolver::fetch(lookup, ctx, query, offer) },
+                imports,
+            ),
+        }
     }
     .map_err(diag)?;
     if matches!(operation, PROVE | PROVE_LIBRARY | INTERFACE) {
@@ -1595,5 +1710,49 @@ unsafe fn respond(
             };
             status
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn read_high_offset(
+        ctx: *mut c_void,
+        id: Bytes,
+        offset: u64,
+        out: *mut u8,
+        capacity: usize,
+        written: *mut usize,
+    ) -> i32 {
+        if unsafe { read(id) }.ok() != Some(b"source".as_slice()) || capacity != 1 {
+            return 4;
+        }
+        unsafe {
+            ctx.cast::<u64>().write(offset);
+            out.write(42);
+            written.write(1);
+        }
+        0
+    }
+
+    #[test]
+    fn pinned_source_keeps_the_full_u64_offset_at_the_c_boundary() {
+        let mut observed = 0u64;
+        let mut source = PinnedInput {
+            id: bytes(b"source"),
+            read: read_high_offset,
+            ctx: (&raw mut observed).cast(),
+        };
+        let mut output = [0];
+        assert_eq!(
+            sigmal::PinnedSource::read_at(&mut source, (1u64 << 32) + 7, &mut output)
+                .unwrap()
+                .unwrap()
+                .get(),
+            1
+        );
+        assert_eq!(output, [42]);
+        assert_eq!(observed, (1u64 << 32) + 7);
     }
 }

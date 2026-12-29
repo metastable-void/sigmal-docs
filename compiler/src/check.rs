@@ -976,9 +976,10 @@ impl<'a> Checker<'a> {
                     }
                     Err(e)
                         if !blocked
-                            || matches!(
+                            || e.unit.is_some()
+                            || !matches!(
                                 e.kind,
-                                crate::ErrorKind::Limit | crate::ErrorKind::ProviderFailed
+                                crate::ErrorKind::Invalid | crate::ErrorKind::Unsupported
                             ) =>
                     {
                         return Err(e);
@@ -996,7 +997,15 @@ impl<'a> Checker<'a> {
                         blocked = true;
                         continue;
                     }
-                    Err(e) if e.kind == crate::ErrorKind::Limit => return Err(e),
+                    Err(e)
+                        if e.unit.is_some()
+                            || !matches!(
+                                e.kind,
+                                crate::ErrorKind::Invalid | crate::ErrorKind::Unsupported
+                            ) =>
+                    {
+                        return Err(e);
+                    }
                     _ => {}
                 }
             }

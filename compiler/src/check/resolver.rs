@@ -46,6 +46,7 @@ pub(super) struct Inputs<'a> {
     named_entry: bool,
     selected: BTreeMap<Symbol, Rc<str>>,
     completed: BTreeMap<Rc<str>, (Item, [u8; 32], bool, bool)>,
+    failed: BTreeMap<Rc<str>, Diagnostic>,
     snapshots: Vec<Snapshot>,
     pub(super) root_snapshot: Option<[u8; 32]>,
     pub(super) root_dependencies: Option<[u8; 32]>,
@@ -419,12 +420,18 @@ impl Checker<'_> {
             });
         self.inputs.path.pop();
         let snapshot = self.inputs.finish();
-        result.map(|item| (item, snapshot)).map_err(|mut e| {
+        let outcome = result.map(|item| (item, snapshot)).map_err(|mut e| {
             if e.unit.is_none() {
                 e.unit = Some(id.as_ref().into());
             }
             e
-        })
+        });
+        if let Err(error) = &outcome
+            && error.kind == ErrorKind::Invalid
+        {
+            self.inputs.failed.insert(id, error.clone());
+        }
+        outcome
     }
 
     pub(super) fn dependency(&mut self, key: &Symbol, depth: usize) -> Result<Item> {
@@ -455,6 +462,10 @@ impl Checker<'_> {
             self.inputs
                 .record_dependency(&id, snapshot, contracts, package_evidence);
             return Ok(item);
+        }
+        // DECISION(2026-12-29): Reuse a failed unit judgment. Why: deferred record checking can revisit one ID, while a pinned source reader only supports one pass. Rejected: rereading it (a forward-only provider can no longer replay).
+        if let Some(error) = self.inputs.failed.get(&id) {
+            return Err(error.clone());
         }
         let path = &self.inputs.path;
         if let Some(start) = path.iter().position(|k| *k == id) {
@@ -538,6 +549,11 @@ impl Checker<'_> {
                 }
                 error.unit = Some(id.as_ref().into());
                 error
+            })
+            .inspect_err(|error| {
+                if error.kind == ErrorKind::Invalid {
+                    self.inputs.failed.insert(id.clone(), error.clone());
+                }
             })?;
             self.inputs.remaining -= source.len();
             self.named_unit(id.clone(), source, depth)?

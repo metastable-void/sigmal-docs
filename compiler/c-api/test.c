@@ -661,6 +661,208 @@ static void test_raw_stores(void) {
     assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
 }
 
+struct source_fixture {
+    const uint8_t *entry, *unit;
+    uint64_t entry_len, unit_len, entry_next, unit_next;
+    size_t quantum, reads;
+    int fault, named_entry;
+};
+
+static sigmal_status read_source_fixture(void *ctx, sigmal_bytes id, uint64_t offset,
+                                         uint8_t *out, size_t capacity, size_t *written) {
+    struct source_fixture *source = ctx;
+    int import = id.len == 4 && !memcmp(id.ptr, "test", 4);
+    assert(import || !id.len || (id.len == 5 && !memcmp(id.ptr, "entry", 5)));
+    if (!import) assert((id.len != 0) == source->named_entry);
+    uint64_t length = import ? source->unit_len : source->entry_len;
+    uint64_t *next = import ? &source->unit_next : &source->entry_next;
+    const uint8_t *data = import ? source->unit : source->entry;
+    assert(capacity && offset == *next);
+    source->reads++;
+    if (source->fault == 1 || (source->fault == 5 && import)) return SIGMAL_PROVIDER_FAILED;
+    if (source->fault == 6 && import) return SIGMAL_INPUT_MISSING;
+    if (source->fault == 2) return SIGMAL_OK; /* Leave *written unset. */
+    if (source->fault == 3) { *written = capacity + 1; return SIGMAL_OK; }
+    if (offset == length) {
+        if (source->fault == 4) return SIGMAL_PROVIDER_FAILED;
+        *written = 0;
+        return SIGMAL_OK;
+    }
+    size_t count = length - offset < capacity ? (size_t)(length - offset) : capacity;
+    if (count > source->quantum) count = source->quantum;
+    for (size_t i = 0; i < count; ++i)
+        out[i] = data ? data[(size_t)offset + i] :
+                 (offset + i + 1 == length ? '7' : ' ');
+    *written = count;
+    *next += count;
+    return SIGMAL_OK;
+}
+
+static void test_pinned_sources(void) {
+    struct source_fixture source = {
+        .entry = (const uint8_t *)"x = 7; x", .entry_len = 8, .quantum = 1
+    };
+    sigmal_build_inputs inputs = {0};
+    inputs.read_source = read_source_fixture;
+    inputs.source_ctx = &source;
+    sigmal_request request = {0};
+    request.operation = SIGMAL_INTERFACE;
+    sigmal_artifact *streamed = NULL, *buffered = NULL;
+    result observed = {0};
+    sigmal_delivery delivery = {&streamed, NULL, receive, &observed};
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    assert(source.entry_next == source.entry_len);
+    request.source = B("x = 7; x");
+    delivery.out = &buffered;
+    assert(sigmal_build_into(&request, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    size_t streamed_len = 0, buffered_len = 0;
+    const uint8_t *left = sigmal_artifact_view(streamed, &streamed_len);
+    const uint8_t *right = sigmal_artifact_view(buffered, &buffered_len);
+    assert(streamed_len == buffered_len && !memcmp(left, right, streamed_len));
+    sigmal_artifact_release(streamed);
+    sigmal_artifact_release(buffered);
+
+    source.entry = (const uint8_t *)"\\ (x : .machine.U32) -> .machine.U32 = x";
+    source.entry_len = sizeof "\\ (x : .machine.U32) -> .machine.U32 = x" - 1;
+    source.entry_next = 0;
+    source.quantum = 4096;
+    request.source = (sigmal_bytes){0};
+    request.operation = SIGMAL_IR;
+    request.target = SIGMAL_WASM32;
+    request.export_name = B("identity");
+    request.arity = 1;
+    streamed = buffered = NULL;
+    delivery.out = &streamed;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    request.source = (sigmal_bytes){source.entry, (size_t)source.entry_len};
+    delivery.out = &buffered;
+    assert(sigmal_build_into(&request, NULL, NULL, 0, delivery) == SIGMAL_OK);
+    left = sigmal_artifact_view(streamed, &streamed_len);
+    right = sigmal_artifact_view(buffered, &buffered_len);
+    assert(streamed_len == buffered_len && !memcmp(left, right, streamed_len));
+    sigmal_artifact_release(streamed);
+    sigmal_artifact_release(buffered);
+
+    source.entry = NULL;
+    source.entry_len = 1024 * 1024 + 2;
+    source.entry_next = 0;
+    request.source = (sigmal_bytes){0};
+    request.operation = SIGMAL_NAT_BYTES;
+    request.export_name = (sigmal_bytes){0};
+    request.arity = 0;
+    delivery.out = &streamed;
+    streamed = NULL;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_CHECK_INCOMPLETE);
+    inputs.source_bytes = (size_t)source.entry_len;
+    source.entry_next = 0;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    left = sigmal_artifact_view(streamed, &streamed_len);
+    assert(streamed_len == 1 && left[0] == 7 && source.entry_next == source.entry_len);
+    sigmal_artifact_release(streamed);
+
+    source.entry = (const uint8_t *)".a";
+    source.entry_len = 2;
+    source.unit = (const uint8_t *)"x = 7; x";
+    source.unit_len = 8;
+    source.named_entry = 1;
+    source.entry_next = source.unit_next = 0;
+    struct row row = {SIGMAL_LOOKUP_TEXT, B("a"), B("unused"), 0, 0, 0};
+    sigmal_resolver resolver = {B("entry"), lookup, &row};
+    streamed = NULL;
+    assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_OK);
+    left = sigmal_artifact_view(streamed, &streamed_len);
+    assert(streamed_len == 1 && left[0] == 7 && !row.reads &&
+           source.entry_next == 2 && source.unit_next == 8);
+    sigmal_artifact_release(streamed);
+
+    request.source = B("7");
+    size_t reads = source.reads;
+    assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(source.reads == reads);
+    request.source = (sigmal_bytes){0};
+    sigmal_unit unit = {B("u"), B("7")};
+    request.units = &unit;
+    request.unit_count = 1;
+    assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(source.reads == reads);
+    request.units = NULL;
+    request.unit_count = 0;
+
+    for (int fault = 1; fault <= 4; ++fault) {
+        source.fault = fault;
+        source.entry_next = source.unit_next = 0;
+        streamed = NULL;
+        assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_PROVIDER_FAILED);
+        assert(!streamed);
+    }
+    source.fault = 5;
+    source.entry_next = source.unit_next = 0;
+    assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_PROVIDER_FAILED);
+    source.fault = 6;
+    source.entry_next = source.unit_next = 0;
+    assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_PROVIDER_FAILED);
+
+    source.fault = 0;
+    source.named_entry = 0;
+    source.entry = (const uint8_t *)"0";
+    source.entry_len = 1;
+    source.entry_next = 0;
+    sigmal_evidence evidence = {B("std"), {0}, SIGMAL_EVIDENCE_PORTABLE};
+    inputs.evidence = &evidence;
+    inputs.evidence_count = 1;
+    reads = source.reads;
+    struct observed table_error = {0};
+    delivery.diagnostic = report_std_table;
+    delivery.ctx = &table_error;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(source.reads == reads && table_error.errors == 1);
+    delivery.diagnostic = receive;
+    delivery.ctx = &observed;
+    evidence.unit_id = B("claim");
+    evidence.kind = SIGMAL_EVIDENCE_CLAIM;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    inputs.evidence = NULL;
+    inputs.evidence_count = 0;
+
+    const uint8_t payload[] = {0xff, 0, 7};
+    struct raw_fixture raw = {payload, sizeof payload, 3, 0, 0, 0};
+    sigmal_raw_store store = {B("raw"), sizeof payload, read_raw_fixture, &raw};
+    inputs.raw_stores = &store;
+    inputs.raw_count = 1;
+    store.unit_id = B("std");
+    table_error.errors = 0;
+    delivery.diagnostic = report_std_table;
+    delivery.ctx = &table_error;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    assert(table_error.errors == 1 && !raw.reads);
+    delivery.diagnostic = receive;
+    delivery.ctx = &observed;
+    store.unit_id = B("raw");
+    source.entry = (const uint8_t *)".std.core.bytes.length (.raw)";
+    source.entry_len = sizeof ".std.core.bytes.length (.raw)" - 1;
+    source.entry_next = 0;
+    streamed = NULL;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    left = sigmal_artifact_view(streamed, &streamed_len);
+    assert(streamed_len == 1 && left[0] == 3 && raw.eof == 1);
+    sigmal_artifact_release(streamed);
+    inputs.raw_stores = NULL;
+    inputs.raw_count = 0;
+
+    static const uint8_t large_unit[1024 * 1024 + 1] = {0};
+    unit = (sigmal_unit){B("large"), {large_unit, sizeof large_unit}};
+    request.source = B("0");
+    request.units = &unit;
+    request.unit_count = 1;
+    request.operation = SIGMAL_CHECK;
+    delivery.out = NULL;
+    inputs.read_source = NULL;
+    inputs.source_bytes = 0;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_CHECK_INCOMPLETE);
+    inputs.source_bytes = sizeof large_unit;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+}
+
 static void test_portable_local_brands(void) {
     sigmal_request request = {0};
     request.source = (sigmal_bytes){portable_local_brands, sizeof portable_local_brands};
@@ -2791,6 +2993,7 @@ int main(void) {
     test_interface();
     test_raw_evidence();
     test_raw_stores();
+    test_pinned_sources();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_nat_fields(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);

@@ -445,6 +445,8 @@ pub unsafe extern "C" fn sigmal_build_with_interfaces_into(
         ctx: provider_ctx,
         resolver_bytes: 0,
         source_bytes: 0,
+        read_source: None,
+        source_ctx: ptr::null_mut(),
     };
     unsafe { build_into(request, resolver, None, None, Some(inputs), delivery) }
 }
@@ -452,8 +454,8 @@ pub unsafe extern "C" fn sigmal_build_with_interfaces_into(
 /// Build with in-memory evidence and range-readable raw units.
 ///
 /// # Safety
-/// Follow sigmal.h. Every raw callback and its context must remain valid and
-/// pinned until this call returns. The callback must return normally.
+/// Follow sigmal.h. Every raw or source callback and its context must remain
+/// valid and pinned until this call returns. Callbacks must return normally.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sigmal_build_with_inputs_into(
     request: *const Request,

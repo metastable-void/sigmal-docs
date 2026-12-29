@@ -628,8 +628,9 @@ sigmal_status sigmal_build_with_interfaces_into(const sigmal_request *request,
    Return SIGMAL_OK and set *written to 1..capacity for a read before length;
    short reads are allowed. At offset == length, return SIGMAL_OK with zero
    bytes, including for an empty unit. The checker probes this offset to catch
-   an overlong value. A zero count before length, a count above capacity, or
-   any nonzero status is a provider failure. The bytes and declared length
+   an overlong value. Set *written on every successful call. A zero count
+   before length, an unset or excessive count, or any nonzero status is a
+   provider failure. The bytes and declared length
    must describe one pinned revision throughout the build. Reads in one build
    are sequential on its calling thread and may repeat. Synchronize a context
    shared by concurrent builds.
@@ -643,6 +644,25 @@ typedef struct {
     void *ctx;
 } sigmal_raw_store;
 
+/* Read the pinned entry and selected source units in successive byte ranges.
+   unit_id is resolver.entry_id for a named entry, empty for an anonymous
+   entry, or the nonempty selected ID for an import. The ID range expires when
+   the callback returns. Supply 1..capacity bytes with SIGMAL_OK, or set
+   *written to zero with SIGMAL_OK to confirm end. Always set *written on
+   success and initialize out[0..*written) before return. The output and
+   count slots expire when the callback returns. A failed read or an
+   unset/excessive count is a provider failure;
+   SIGMAL_INPUT_MISSING does not undo a selected ID. Do not report end before
+   the selected revision is complete. The compiler reads each unit forward
+   from offset zero on the build's calling thread, reaching confirmed end for
+   a successful check; errors may stop a read early. Source reads do not
+   overlap. Synchronize a context shared by concurrent builds. The callback
+   and context remain valid until the build returns. Do not unwind, longjmp,
+   or reenter the compiler. */
+typedef sigmal_status (*sigmal_read_source)(void *ctx, sigmal_bytes unit_id,
+                                           uint64_t offset, uint8_t *out,
+                                           size_t capacity, size_t *written);
+
 /* Zero-initialize this descriptor. Evidence, interfaces, and raw stores share
    the same logical ID space. resolver_bytes is the total allowance for
    selected unit IDs and dependencies, including raw units; zero keeps the
@@ -650,7 +670,13 @@ typedef struct {
    allowance for each source or produced proof/interface package; zero keeps
    the 1 MiB default. Neither field lifts the 16 MiB materialization limit
    for a stored raw value. The tables, callback code, and contexts remain
-   valid until return. The build owns its result; it retains no raw callback.
+   valid until return. The build owns its result; it retains no callback.
+   When read_source is set, leave request.source and its unit table empty.
+   The resolver selects IDs; read_source supplies their bytes instead of
+   resolver LOOKUP_READ. source_bytes caps the entry and each source import;
+   resolver_bytes also charges selected IDs and imports, but not the entry.
+   The 32,768-token and 16 MiB token-spelling limits remain. A false end can
+   make a truncated source appear valid, so the host must pin the revision.
    Use the link API for a LINK_OBJECTS request. */
 typedef struct {
     const sigmal_evidence *evidence;
@@ -663,6 +689,8 @@ typedef struct {
     void *package_ctx;
     size_t resolver_bytes;
     size_t source_bytes;
+    sigmal_read_source read_source;
+    void *source_ctx;
 } sigmal_build_inputs;
 sigmal_status sigmal_build_with_inputs_into(const sigmal_request *request,
                                             const sigmal_resolver *resolver,

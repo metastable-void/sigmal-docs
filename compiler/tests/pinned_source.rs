@@ -103,6 +103,113 @@ fn read_unit(
 }
 
 #[test]
+fn a_deferred_bad_import_does_not_reread_a_forward_only_unit() {
+    let source = b"&{ Nat; } = .std.core; r : &{ U : $ { 0 }; v : U; n : Nat; } = &{ v = 3; U = Nat; n = .bad; }; r";
+    let mut entry = Pieces {
+        bytes: source,
+        chunk: 4096,
+        fail_at: None,
+    };
+    let mut starts = 0;
+    let error = Compiler::new()
+        .check_pinned(
+            &mut entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("bad") => offer(b"bad"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, offset, output| {
+                assert_eq!(id, "bad");
+                if offset == 0 {
+                    starts += 1;
+                    if starts > 1 {
+                        return Err(ProviderError::Failed);
+                    }
+                }
+                let bytes = b"missing";
+                let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                let remaining = bytes.get(start..).unwrap_or_default();
+                let count = remaining.len().min(output.len());
+                output[..count].copy_from_slice(&remaining[..count]);
+                Ok(std::num::NonZeroUsize::new(count))
+            },
+            no_import,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Invalid);
+    assert_eq!(starts, 1);
+}
+
+#[test]
+fn a_failed_import_in_a_computed_label_stays_a_provider_failure() {
+    let source = b"&{ Sym; NatSym; } = .std.core; r : &{ T : $ { 0 }; k : T; @{ NatSym 0 } : T; } = &{ k = .key; @{ k } = NatSym 1; T = Sym; }; r";
+    let mut entry = Pieces {
+        bytes: source,
+        chunk: 4096,
+        fail_at: None,
+    };
+    let mut reads = 0;
+    let error = Compiler::new()
+        .check_pinned(
+            &mut entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("key") => offer(b"key"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, _, _| {
+                assert_eq!(id, "key");
+                reads += 1;
+                Err(ProviderError::Failed)
+            },
+            no_import,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::ProviderFailed);
+    assert_eq!(reads, 1);
+}
+
+#[test]
+fn an_unsupported_import_does_not_reread_a_forward_only_unit() {
+    let source = b"&{ Nat; } = .std.core; r : &{ U : $ { 0 }; v : U; n : Nat; } = &{ v = 3; U = Nat; n = .bad; }; r";
+    let mut entry = Pieces {
+        bytes: source,
+        chunk: 4096,
+        fail_at: None,
+    };
+    let bad = b"N = .std.core.Nat; f = \\ (n : N) -> N = ^ (N.S n) { Zero => 0; S k => f k; }; f";
+    let mut starts = 0;
+    let error = Compiler::new()
+        .check_pinned(
+            &mut entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("bad") => offer(b"bad"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, offset, output| {
+                assert_eq!(id, "bad");
+                if offset == 0 {
+                    starts += 1;
+                    if starts > 1 {
+                        return Err(ProviderError::Failed);
+                    }
+                }
+                let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                let remaining = bad.get(start..).unwrap_or_default();
+                let count = remaining.len().min(output.len());
+                output[..count].copy_from_slice(&remaining[..count]);
+                Ok(std::num::NonZeroUsize::new(count))
+            },
+            no_import,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert_eq!(starts, 1);
+}
+
+#[test]
 fn pinned_chunks_match_slice_checks_and_saved_interfaces() {
     let compiler = Compiler::new();
     for source in [
