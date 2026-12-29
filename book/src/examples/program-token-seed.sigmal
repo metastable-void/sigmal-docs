@@ -7,6 +7,7 @@
 :: Kinds: 1 name, 2 number, 5 EOF.
 :: Failures: 248 joined digit-letter, 249 offset overflow, 250 unsupported byte,
 :: 251 failed read, 253 malformed frame.
+:: Only a failed read leaves the state available for retry.
 
 Bytes = List U8;
 Answer = Result Bytes Bytes;
@@ -141,7 +142,9 @@ step = \ (s : State) (input : Bytes) -> Frame =
                                        (append last (event 5 s.offset s.offset nil)); }
                             };
                             False => ^ eqWord8 tag 2 {
-                                True => failed s 251 nil;
+                                True => &{ state = s;
+                                           output = Result.Err Bytes Bytes
+                                               (event 251 s.offset s.offset nil); };
                                 False => failed s 253 nil;
                             };
                         };

@@ -423,6 +423,14 @@ mod tests {
             records(&session.step(&[2]).unwrap().unwrap_err()),
             [(251, BASE + 2, BASE + 2)]
         );
+        assert_eq!(
+            records(&session.step(&[1, b' ', b'c']).unwrap().unwrap()),
+            [(1, BASE, BASE + 2)]
+        );
+        assert_eq!(
+            records(&session.step(&[0]).unwrap().unwrap()),
+            [(1, BASE + 3, BASE + 4), (5, BASE + 4, BASE + 4)]
+        );
         let invalid = b"a \"";
         for split in 0..=invalid.len() {
             let mut session = checked.session().unwrap();
@@ -449,6 +457,10 @@ mod tests {
         let mut session = checked.session().unwrap();
         assert_eq!(
             records(&session.step(&[1, b'a', b'b', b';']).unwrap().unwrap_err()),
+            [(250, BASE + 2, BASE + 2)]
+        );
+        assert_eq!(
+            records(&session.step(&[2]).unwrap().unwrap_err()),
             [(250, BASE + 2, BASE + 2)]
         );
         for source in [b"1a".as_slice(), b"1e5".as_slice()] {
