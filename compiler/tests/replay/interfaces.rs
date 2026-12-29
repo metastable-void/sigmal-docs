@@ -850,6 +850,110 @@ fn a_long_nominal_owner_chain_uses_exact_tokens() {
 }
 
 #[test]
+fn owner_replay_exhaustion_never_changes_an_interface_verdict() {
+    let source = b"R = &@{} { value : .std.core.Nat; }; &{ R = R; }";
+    let saved = export(source);
+    let checks_at = |nodes| {
+        let mut compiler = Compiler::new();
+        compiler.limits.nodes = nodes;
+        compiler.check(source).is_ok()
+    };
+    let mut lower = 0;
+    let mut upper = Compiler::new().limits.nodes;
+    assert!(checks_at(upper));
+    while upper - lower > 1 {
+        let middle = lower + (upper - lower) / 2;
+        if checks_at(middle) {
+            upper = middle;
+        } else {
+            lower = middle;
+        }
+    }
+    let mut exhausted = false;
+    for nodes in upper..upper + 16 {
+        let mut compiler = Compiler::new();
+        compiler.limits.nodes = nodes;
+        let checked = compiler.check(source).unwrap();
+        match checked.into_interface() {
+            Ok(bytes) => assert!(
+                bytes == saved,
+                "node allowance {nodes} changed the interface"
+            ),
+            Err(error) => {
+                assert_eq!(error.kind, ErrorKind::Limit);
+                exhausted = true;
+            }
+        }
+    }
+    assert!(exhausted);
+    let mut compiler = Compiler::new();
+    compiler.add_unit("p", source).unwrap();
+    compiler.add_interface("p", &saved).unwrap();
+    for nodes in upper..upper + 16 {
+        compiler.limits.nodes = nodes;
+        match compiler.check(b".p") {
+            Ok(_) => {}
+            Err(error) => assert_eq!(error.kind, ErrorKind::Limit),
+        }
+    }
+
+    let checks_at = |steps| {
+        let mut compiler = Compiler::new();
+        compiler.limits.steps = steps;
+        compiler.check(source).is_ok()
+    };
+    let mut lower = 0;
+    let mut upper = Compiler::new().limits.steps;
+    assert!(checks_at(upper));
+    while upper - lower > 1 {
+        let middle = lower + (upper - lower) / 2;
+        if checks_at(middle) {
+            upper = middle;
+        } else {
+            lower = middle;
+        }
+    }
+    let mut exhausted = false;
+    for steps in upper..upper + 16 {
+        let mut compiler = Compiler::new();
+        compiler.limits.steps = steps;
+        let checked = compiler.check(source).unwrap();
+        match checked.into_interface() {
+            Ok(bytes) => assert!(
+                bytes == saved,
+                "step allowance {steps} changed the interface"
+            ),
+            Err(error) => {
+                assert_eq!(error.kind, ErrorKind::Limit);
+                exhausted = true;
+            }
+        }
+    }
+    assert!(exhausted);
+}
+
+#[test]
+fn fixed_owner_depth_does_not_block_interface_export() {
+    let mut source = String::from("x0 = 0; ");
+    for i in 1..=81 {
+        source.push_str(&format!("x{i} = &{{ a = x{}; }}; ", i - 1));
+    }
+    source.push_str("a = { T = &@{} { v : .std.core.Nat; }; &{ T = T; hidden = x81; } }; a.T");
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let saved = export(source.as_bytes());
+            let mut compiler = Compiler::new();
+            compiler.add_unit("p", source.as_bytes()).unwrap();
+            compiler.add_interface("p", &saved).unwrap();
+            compiler.check(b".p").unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn generic_owner_site_survives_a_later_sibling() {
     let make = br#"&{ ... } = .std.core.prelude;
         make = \ (K : Sym) -> &{ @{ K } : Sym; } =
@@ -1011,6 +1115,33 @@ fn expensive_annotation_owner_falls_back_to_exact_source_evidence() {
     reader.add_unit("p", source.as_bytes()).unwrap();
     reader.add_interface("p", saved).unwrap();
     reader.check(b".p").unwrap();
+}
+
+#[test]
+fn interface_verification_keeps_byte_cap_exhaustion_incomplete() {
+    let text = "a".repeat(300);
+    let source = format!(
+        "t = \"{text}\"; x : &@{{}} {{ a : .std.core.Text; b : .std.core.Text; c : .std.core.Text; d : .std.core.Text; }} = &{{ a = t; b = t; c = t; d = t; }}; typeOf = \\ (A : $ {{ 0 }}) (_ : A) -> $ {{ 0 }} = A; typeOf _ x"
+    );
+    let generous = export(source.as_bytes());
+    let mut bounded = Compiler::new();
+    bounded.limits.source_bytes = 1024;
+    let exact = bounded
+        .check(source.as_bytes())
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    assert_ne!(generous, exact);
+    let mut reader = Compiler::new();
+    reader.add_unit("p", source.as_bytes()).unwrap();
+    reader.add_interface("p", &exact).unwrap();
+    reader.check(b".p").unwrap();
+
+    let mut bounded = Compiler::new();
+    bounded.limits.source_bytes = 1024;
+    bounded.add_unit("p", source.as_bytes()).unwrap();
+    bounded.add_interface("p", &generous).unwrap();
+    assert_eq!(bounded.check(b".p").unwrap_err().kind, ErrorKind::Limit);
 }
 
 #[test]

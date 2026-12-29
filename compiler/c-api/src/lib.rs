@@ -122,6 +122,8 @@ pub struct Request {
     import_u32: Bytes,
     objects: *const Object,
     object_count: usize,
+    check_nodes: usize,
+    check_steps: usize,
 }
 
 type Receiver = unsafe extern "C" fn(*mut c_void, i32, Bytes, Bytes, Bytes, usize, usize);
@@ -601,6 +603,8 @@ unsafe fn run(
         import_u32,
         objects,
         object_count,
+        check_nodes,
+        check_steps,
     } = request;
     const BYTES_IR: i32 = 5;
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
@@ -1044,6 +1048,12 @@ unsafe fn run(
 
     let source = unsafe { read(source) }.map_err(invalid)?;
     let mut compiler = unsafe { with_units(units, unit_count)? };
+    if check_nodes != 0 {
+        compiler.limits.nodes = check_nodes;
+    }
+    if check_steps != 0 {
+        compiler.limits.steps = check_steps;
+    }
     let evidence = evidence.unwrap_or_default();
     for entry in unsafe { table(evidence.entries, evidence.count)? } {
         let id = unsafe { text(entry.unit_id)? };
@@ -1337,6 +1347,8 @@ pub unsafe extern "C" fn sigmal_compile(
         import_u32: bytes(&[]),
         objects: core::ptr::null(),
         object_count: 0,
+        check_nodes: 0,
+        check_steps: 0,
     };
     unsafe { sigmal_build(&request, receiver, ctx) }
 }

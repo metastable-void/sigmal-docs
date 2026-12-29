@@ -168,6 +168,7 @@ impl Checker<'_> {
                         },
                         has_contracts: self.inputs.current_contracts(),
                     },
+                    Some(bytes),
                 )?;
                 self.kernel.spend(bytes.len())?;
                 if actual != bytes {

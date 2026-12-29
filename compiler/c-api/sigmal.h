@@ -293,7 +293,18 @@ typedef struct {
     sigmal_bytes import_u32;
     const sigmal_object *objects;
     size_t object_count;
+    size_t check_nodes;
+    size_t check_steps;
 } sigmal_request;
+/* Nonzero check_nodes and check_steps replace the corresponding default
+   allowances for source-backed build requests, including later checked
+   artifact production. Zero keeps the default. Node or step exhaustion
+   returns SIGMAL_CHECK_INCOMPLETE; retry with a larger value. An INTERFACE
+   request can need more work than CHECK on the same source. Other fixed
+   limits may also return that status and do not respond to these fields.
+   These fields do not bound bytes or make allocation failure recoverable.
+   Legacy sigmal_compile and separate replay, evaluation, program, and
+   session calls use default allowances. */
 /* For IR, OBJECT or LINK, a nonempty import_u32 binds the first parameter to
    the result of one uint32_t f(void) call. arity counts remaining parameters.
    LINK appends objects after the compiled entry. LINK_OBJECTS takes the entry

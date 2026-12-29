@@ -59,6 +59,7 @@ pub(crate) fn produce(unit: Checked, format: Export) -> Result<Vec<u8>> {
             root: root_id.as_deref(),
             has_contracts,
         },
+        None,
     )
 }
 
@@ -68,9 +69,37 @@ pub(super) fn encode(
     limits: crate::Limits,
     format: Export,
     context: InterfaceContext<'_>,
+    expected: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     let (bytes, sites) = verified_package(kernel, result, limits, format, Some(&context))?;
     if format == Export::Interface {
+        let exact = || {
+            let mut transcript = b"sigmal-interface-v6-exact-tokens".to_vec();
+            transcript.extend_from_slice(&context.snapshot);
+            transcript
+        };
+        let envelope = |mut transcript: Vec<u8>| {
+            transcript.extend_from_slice(&digest(&bytes));
+            let snapshot = digest(&transcript);
+            let envelope = wire::serialize(&Array(vec![
+                Text("sigmal-interface".into()),
+                Uint(6),
+                Bytes(snapshot.to_vec()),
+                Uint(sites.len() as u64),
+                Bytes(bytes.clone()),
+            ]));
+            if envelope.len() > limits.source_bytes {
+                return Err(Diagnostic::limit("interface byte limit exceeded"));
+            }
+            Ok(envelope)
+        };
+        // Exact evidence can be checked without replaying optional owners.
+        if let Some(expected) = expected {
+            let exact = envelope(exact())?;
+            if exact == expected {
+                return Ok(exact);
+            }
+        }
         // DECISION(2026-12-26): Pin each named owner's replayed definition and site table. Why: unrelated earlier bindings need not invalidate its interface. Rejected: source prefixes (harmless edits invalidated it).
         let mut evidence = OwnerEvidence {
             kernel,
@@ -85,37 +114,33 @@ pub(super) fn encode(
             if !reusable {
                 break;
             }
-            // DECISION(2026-12-27): Fall back to exact tokens when optional owner replay runs out of budget. Why: a checked source must still export its interface.
+            // DECISION(2026-12-29): Fall back on fixed optional-owner limits during export. Why: checked sources must remain exportable, while verifier work exhaustion must stay incomplete. Rejected: falling back on every limit (it could falsely accept a stale interface).
             reusable = match evidence.site(id, None, &mut descriptors, 0) {
                 Ok(reusable) => reusable,
-                Err(error) if error.kind == crate::ErrorKind::Limit => false,
+                Err(error)
+                    if error.kind == crate::ErrorKind::Limit
+                        && (matches!(
+                            error.message.as_str(),
+                            "normalization depth limit exceeded"
+                                | "long byte list inside family exceeds writer depth"
+                        ) || (expected.is_none()
+                            && error.message == "package byte limit exceeded")) =>
+                {
+                    false
+                }
                 Err(error) => return Err(error),
             };
         }
-        let mut transcript = if reusable {
+        let transcript = if reusable {
             let mut transcript = b"sigmal-interface-v6-checked-owners".to_vec();
             transcript.extend_from_slice(&context.dependencies);
             transcript.extend_from_slice(&(sites.len() as u64).to_be_bytes());
             transcript.extend_from_slice(&descriptors);
             transcript
         } else {
-            let mut transcript = b"sigmal-interface-v6-exact-tokens".to_vec();
-            transcript.extend_from_slice(&context.snapshot);
-            transcript
+            exact()
         };
-        transcript.extend_from_slice(&digest(&bytes));
-        let snapshot = digest(&transcript);
-        let bytes = wire::serialize(&Array(vec![
-            Text("sigmal-interface".into()),
-            Uint(6),
-            Bytes(snapshot.to_vec()),
-            Uint(sites.len() as u64),
-            Bytes(bytes),
-        ]));
-        if bytes.len() > limits.source_bytes {
-            return Err(Diagnostic::limit("interface byte limit exceeded"));
-        }
-        return Ok(bytes);
+        return envelope(transcript);
     }
     Ok(bytes)
 }

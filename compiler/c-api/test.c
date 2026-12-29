@@ -7,7 +7,7 @@
 #include <stdio.h>
 #endif
 #define B(s) (sigmal_bytes){(const uint8_t *)(s), sizeof(s) - 1}
-typedef struct { int called, status, has_ir, named_unit; size_t start, end, output_len; } result;
+typedef struct { int called, status, has_ir, named_unit, limit_kind; size_t start, end, output_len; } result;
 static void receive(void *ctx, int32_t status, sigmal_bytes output,
                     sigmal_bytes message, sigmal_bytes unit, size_t start, size_t end) {
     result *r = ctx;
@@ -18,6 +18,10 @@ static void receive(void *ctx, int32_t status, sigmal_bytes output,
     r->named_unit = unit.len == 4 && memcmp(unit.ptr, "test", 4) == 0;
     r->output_len = output.len;
     r->called++; r->status = status; r->start = start; r->end = end;
+    r->limit_kind = message.len == sizeof "term limit exceeded" - 1 &&
+                    !memcmp(message.ptr, "term limit exceeded", message.len) ? 1 :
+                    message.len == sizeof "checking step limit exceeded" - 1 &&
+                    !memcmp(message.ptr, "checking step limit exceeded", message.len) ? 2 : 0;
     for (i = 0; i + 10 <= output.len; ++i)
         if (memcmp(output.ptr + i, "ret i32 42", 10) == 0) r->has_ir = 1;
 }
@@ -2527,7 +2531,57 @@ static void test_register_u32(void) {
     assert(sigmal_build_typed_into(&request, NULL, signature, fields, 2, output) != SIGMAL_OK);
 }
 
+static void test_check_limits(void) {
+    const sigmal_bytes sources[] = {
+        {identity_source, sizeof identity_source},
+        {invalid_identity_source, sizeof invalid_identity_source}
+    };
+    const sigmal_status outcomes[] = {SIGMAL_OK, SIGMAL_REJECTED};
+    sigmal_request request = {0};
+    request.operation = SIGMAL_CHECK;
+    for (size_t i = 0; i < 2; ++i) {
+        request.source = sources[i];
+        request.check_nodes = 1;
+        result r = {0};
+        assert(sigmal_build(&request, receive, &r) == SIGMAL_CHECK_INCOMPLETE);
+        assert(r.called == 1 && r.status == SIGMAL_CHECK_INCOMPLETE && !r.output_len);
+        assert(r.limit_kind == 1);
+        request.check_nodes = 0;
+        int settled = 0;
+        for (size_t steps = 1; steps <= 1048576; steps *= 2) {
+            request.check_steps = steps;
+            r = (result){0};
+            sigmal_status status = sigmal_build(&request, receive, &r);
+            assert(r.called == 1 && r.status == status && !r.output_len);
+            assert(status == SIGMAL_CHECK_INCOMPLETE || status == outcomes[i]);
+            if (status == SIGMAL_CHECK_INCOMPLETE) assert(r.limit_kind == 2);
+            if (status == outcomes[i]) {
+                settled = 1;
+                if (steps < 1048576) {
+                    request.check_steps = steps * 2;
+                    assert(sigmal_build(&request, receive, &r) == outcomes[i]);
+                }
+                break;
+            }
+        }
+        assert(settled);
+        request.check_steps = 0;
+        assert(sigmal_build(&request, receive, &r) == outcomes[i]);
+    }
+    request.source = sources[0];
+    request.operation = SIGMAL_INTERFACE;
+    request.check_steps = 1;
+    result r = {0};
+    assert(sigmal_build(&request, receive, &r) == SIGMAL_CHECK_INCOMPLETE);
+    assert(r.limit_kind == 2 && !r.output_len);
+    request.check_steps = 0;
+    r = (result){0};
+    assert(sigmal_build(&request, receive, &r) == SIGMAL_OK);
+    assert(r.called == 1 && r.output_len);
+}
+
 int main(void) {
+    test_check_limits();
     test_register_u32();
     test_nat_bytes();
     test_nat_export();
