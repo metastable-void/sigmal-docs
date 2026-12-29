@@ -4,9 +4,9 @@
 use super::Kernel;
 use crate::Result;
 #[cfg(not(target_has_atomic = "ptr"))]
-use alloc::rc::Rc as Shared;
+pub(crate) use alloc::rc::Rc as Shared;
 #[cfg(target_has_atomic = "ptr")]
-use alloc::sync::Arc as Shared;
+pub(crate) use alloc::sync::Arc as Shared;
 use alloc::vec::Vec;
 use core::{cmp::Ordering, fmt};
 

@@ -127,7 +127,7 @@ impl Kernel {
             }
             Node::Literal(Literal::Bytes(b)) => {
                 let owned = b.clone();
-                let xs = self.codes(owned.into_iter().map(u32::from))?;
+                let xs = self.codes(owned.iter().copied().map(u32::from))?;
                 self.apply(self.key_profile()?.bytes.value, xs, 0).map(Some)
             }
             _ => Ok(None),

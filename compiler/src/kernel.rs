@@ -13,6 +13,7 @@ pub use children::Children;
 use children::Reduction;
 pub use family::{Eliminator, FamilyDef};
 pub(crate) use nat::Nat;
+pub(crate) use nat::Shared;
 pub(crate) use sequences::IndexProfile;
 pub use sequences::SequenceProfile;
 pub use symbols::{KeyAdapters, SymbolProfile};
@@ -2148,8 +2149,8 @@ mod tests {
     #[test]
     fn comparing_large_literals_spends_steps_for_their_bytes() -> Result<()> {
         let mut kernel = Kernel::new(Limits::default())?;
-        let left = kernel.put(Node::Literal(Literal::Bytes(alloc::vec![0; 64])))?;
-        let right = kernel.put(Node::Literal(Literal::Bytes(alloc::vec![1; 64])))?;
+        let left = kernel.put(Node::Literal(Literal::Bytes(alloc::vec![0; 64].into())))?;
+        let right = kernel.put(Node::Literal(Literal::Bytes(alloc::vec![1; 64].into())))?;
         kernel.remaining = 32;
         assert_eq!(
             kernel.equal(left, right, 0).unwrap_err().kind,

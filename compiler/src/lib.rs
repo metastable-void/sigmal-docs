@@ -12,7 +12,7 @@ use alloc::{
     vec::Vec,
 };
 use core::ops::Range;
-use kernel::{Item, Kernel};
+use kernel::{Item, Kernel, Shared};
 
 #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
 mod backend;
@@ -353,8 +353,9 @@ enum EvidenceKind {
     Raw,
 }
 
+// DECISION(2026-12-29): Share input bytes with checked and cloned kernels. Why: repeated checks and sessions must not copy every raw asset. Rejected: cloning each Vec into the kernel (memory grows with checks).
 struct Evidence {
-    bytes: Vec<u8>,
+    bytes: Shared<Vec<u8>>,
     kind: EvidenceKind,
 }
 
@@ -481,7 +482,13 @@ impl Compiler {
                 bytes
             }
         };
-        self.evidence.insert(id.into(), Evidence { bytes, kind });
+        self.evidence.insert(
+            id.into(),
+            Evidence {
+                bytes: Shared::new(bytes),
+                kind,
+            },
+        );
         Ok(())
     }
 

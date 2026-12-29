@@ -180,7 +180,7 @@ mod tests {
             assert!(k.equal(key, adapted, 0)?);
         }
         for s in [&[][..], &[0], &[0xff, 0, 0x80, 1]] {
-            let input = k.put(Node::Literal(Literal::Bytes(s.into())))?;
+            let input = k.put(Node::Literal(Literal::Bytes(s.to_vec().into())))?;
             compare(&mut k, ops.bytes, input, Symbol::Bytes(s.into()))?;
         }
         Ok(())

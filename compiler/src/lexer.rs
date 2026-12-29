@@ -222,8 +222,8 @@ fn scan(
             match form {
                 Quote::Name => Kind::Name(String::from_utf8(bytes).unwrap()),
                 Quote::Text => Kind::Literal(Literal::Text(String::from_utf8(bytes).unwrap())),
-                Quote::Bytes => Kind::Literal(Literal::Bytes(bytes)),
-                Quote::C => Kind::Literal(Literal::CString(bytes)),
+                Quote::Bytes => Kind::Literal(Literal::Bytes(bytes.into())),
+                Quote::C => Kind::Literal(Literal::CString(bytes.into())),
             }
         } else {
             let (kind, n): (fn(String) -> Kind, usize) = if s.starts_with("...") {
@@ -502,17 +502,17 @@ mod boundary_tests {
         let tokens = lex("b\"\\xff\\x00\" c\"é\r\n\" c\"\" \"é\" b::[n]::\"A\"").unwrap();
         assert_eq!(
             tokens[0].kind,
-            Kind::Literal(Literal::Bytes(alloc::vec![255, 0]))
+            Kind::Literal(Literal::Bytes(alloc::vec![255, 0].into()))
         );
         assert_eq!(tokens[0].span, 0..11);
         assert_eq!(
             tokens[1].kind,
-            Kind::Literal(Literal::CString(alloc::vec![0xc3, 0xa9, 13, 10, 0]))
+            Kind::Literal(Literal::CString(alloc::vec![0xc3, 0xa9, 13, 10, 0].into()))
         );
         assert_eq!(tokens[1].span, 12..19);
         assert_eq!(
             tokens[2].kind,
-            Kind::Literal(Literal::CString(alloc::vec![0]))
+            Kind::Literal(Literal::CString(alloc::vec![0].into()))
         );
         assert_eq!(tokens[3].kind, Kind::Literal(Literal::Text("é".into())));
         assert_eq!(tokens[4].spelling(), "b");

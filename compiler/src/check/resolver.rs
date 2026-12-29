@@ -420,7 +420,6 @@ impl Checker<'_> {
             }
             self.inputs.remaining -= raw.bytes.len();
             let ty = self.sequence_profile()?.byte_string;
-            // shortcut: raw values copy into the kernel; use external storage for large units.
             let value = self
                 .kernel
                 .put(Node::Literal(Literal::Bytes(raw.bytes.clone())))?;
@@ -480,6 +479,32 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::Shared;
+
+    #[test]
+    fn raw_unit_shares_its_buffer_with_checked_and_cloned_kernels() {
+        #[cfg(target_has_atomic = "ptr")]
+        fn assert_send_sync<T: Send + Sync>() {}
+        #[cfg(target_has_atomic = "ptr")]
+        assert_send_sync::<Compiler>();
+
+        let mut compiler = Compiler::new();
+        let bytes = alloc::vec![7; 8192];
+        let original = bytes.as_ptr();
+        compiler.add_raw_unit("asset", bytes).unwrap();
+        let raw = &compiler.evidence["asset"].bytes;
+        assert_eq!(raw.as_ref().as_ptr(), original);
+        let checked = compiler.check(b".asset").unwrap();
+        let Node::Literal(Literal::Bytes(value)) = checked.kernel.get(checked.result.value) else {
+            panic!("raw unit should be a byte literal");
+        };
+        assert!(Shared::ptr_eq(raw, value));
+        let cloned = checked.kernel.clone();
+        let Node::Literal(Literal::Bytes(value)) = cloned.get(checked.result.value) else {
+            panic!("cloned kernel should retain the byte literal");
+        };
+        assert!(Shared::ptr_eq(raw, value));
+    }
 
     #[test]
     fn streamed_source_snapshot_matches_the_original_token_transcript() {

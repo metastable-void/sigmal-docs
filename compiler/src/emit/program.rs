@@ -193,7 +193,7 @@ enum Expr {
         stride: u32,
     },
     ClosedBytes {
-        bytes: Vec<u8>,
+        bytes: crate::kernel::Shared<Vec<u8>>,
         first: usize,
         next: usize,
         cons: usize,
@@ -265,9 +265,8 @@ enum ScalarInputs {
 impl Expr {
     fn literal_bytes(&self) -> Option<&[u8]> {
         match self {
-            Self::ClosedNat(bytes)
-            | Self::ClosedBytes { bytes, .. }
-            | Self::ClosedWords { bytes, .. } => Some(bytes),
+            Self::ClosedNat(bytes) | Self::ClosedWords { bytes, .. } => Some(bytes),
+            Self::ClosedBytes { bytes, .. } => Some(bytes),
             _ => None,
         }
     }

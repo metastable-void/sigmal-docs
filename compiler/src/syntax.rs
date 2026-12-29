@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
-use crate::kernel::Symbol;
+use crate::kernel::{Shared, Symbol};
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{cell::OnceCell, ops::Range};
 
@@ -71,8 +71,8 @@ pub(crate) struct Key {
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub(crate) enum Literal {
     Text(String),
-    Bytes(Vec<u8>),
-    CString(Vec<u8>),
+    Bytes(Shared<Vec<u8>>),
+    CString(Shared<Vec<u8>>),
 }
 
 #[derive(Debug, Clone)]

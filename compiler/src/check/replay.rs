@@ -906,8 +906,8 @@ impl<'a, 'b> Replay<'a, 'b> {
                 return self.checker.signed(natural, *sign == 1, rational);
             }
             ([Uint(4)], Text(s)) => Literal::Text(s.clone()),
-            ([Uint(5)], Bytes(b)) => Literal::Bytes(b.clone()),
-            ([Uint(6)], Bytes(b)) => Literal::CString(b.clone()),
+            ([Uint(5)], Bytes(b)) => Literal::Bytes(b.clone().into()),
+            ([Uint(6)], Bytes(b)) => Literal::CString(b.clone().into()),
             ([Uint(3 | 7), ..], _) => return self.scalar_literal(carrier, payload),
             _ => return Err(invalid()),
         };

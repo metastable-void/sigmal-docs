@@ -103,12 +103,16 @@ impl Writer<'_> {
     }
 
     pub(super) fn string(&mut self, value: Literal) -> Result<Term> {
-        let (tag, size, payload) = match value {
-            Literal::Text(s) => (4, s.len(), Text(s)),
-            Literal::Bytes(b) => (5, b.len(), Bytes(b)),
-            Literal::CString(b) => (6, b.len(), Bytes(b)),
+        let size = match &value {
+            Literal::Text(s) => s.len(),
+            Literal::Bytes(b) | Literal::CString(b) => b.len(),
         };
         self.k.spend(size)?;
+        let (tag, payload) = match value {
+            Literal::Text(s) => (4, Text(s)),
+            Literal::Bytes(b) => (5, Bytes(crate::kernel::Shared::unwrap_or_clone(b))),
+            Literal::CString(b) => (6, Bytes(crate::kernel::Shared::unwrap_or_clone(b))),
+        };
         Ok(literal(tag, payload))
     }
 
@@ -118,7 +122,7 @@ impl Writer<'_> {
             None => self.open_symbol(f, payload, d)?,
             Some(Symbol::Text(s)) => ("TextSym", self.string(Literal::Text(s))?),
             Some(Symbol::Nat(n)) => ("NatSym", literal(0, magnitude(self.k, n)?)),
-            Some(Symbol::Bytes(b)) => ("BytesSym", self.string(Literal::Bytes(b))?),
+            Some(Symbol::Bytes(b)) => ("BytesSym", self.string(Literal::Bytes(b.into()))?),
             Some(Symbol::Local(site)) => return Ok(Array(vec![Uint(13), self.site(site)?])),
             Some(Symbol::Open(_)) => return Err(unavailable()),
         };
@@ -438,9 +442,9 @@ impl Writer<'_> {
             Text => Literal::Text(string),
             CString => {
                 bytes.push(0);
-                Literal::CString(bytes)
+                Literal::CString(bytes.into())
             }
-            _ => Literal::Bytes(bytes),
+            _ => Literal::Bytes(bytes.into()),
         })
         .map(Some)
     }
