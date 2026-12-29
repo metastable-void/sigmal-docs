@@ -12,6 +12,37 @@ printf '%s\n' '&{ ByteString; bytes; } = .std.core;' \
     'Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };' \
     'proof : Eq ByteString (.asset) b"\xff\0\"" = Eq.Refl ByteString (.asset);' \
     'bytes.length (.asset)' | "$cli" check --raw "asset=$tmp/raw"
+dd if=/dev/zero of="$tmp/large-raw" bs=1024 count=1 seek=16384 2>/dev/null
+printf '0' | "$cli" check --raw "asset=$tmp/large-raw"
+if printf '.std.core.bytes.length (.asset)' | "$cli" check \
+    --raw "asset=$tmp/large-raw" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'resolver input byte limit exceeded' "$tmp/err"
+printf '.std.core.bytes.length (.asset)' | "$cli" check \
+    --resolver-bytes 17825792 --raw "asset=$tmp/large-raw"
+printf '\001' | dd of="$tmp/compare-a" bs=1 count=1 seek=65536 2>/dev/null
+cp "$tmp/compare-a" "$tmp/compare-b"
+printf '%s\n' '&{ ByteString; } = .std.core;' \
+    'Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };' \
+    'proof : Eq ByteString (.left) (.right) = Eq.Refl ByteString (.left);' \
+    '0' > "$tmp/compare.sigmal"
+"$cli" check --raw "left=$tmp/compare-a" --raw "right=$tmp/compare-b" \
+    < "$tmp/compare.sigmal"
+printf '\002' | dd of="$tmp/compare-b" bs=1 count=1 seek=65536 conv=notrunc 2>/dev/null
+if "$cli" check --raw "left=$tmp/compare-a" --raw "right=$tmp/compare-b" \
+    < "$tmp/compare.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'expression does not have the expected type' "$tmp/err"
+if printf '0' | "$cli" check --resolver-bytes 0 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'resolver byte allowance must be positive' "$tmp/err"
+if printf '0' | "$cli" check --resolver-bytes 1 --resolver-bytes 2 \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'duplicate resolver byte allowance' "$tmp/err"
+: > "$tmp/empty-raw"
+printf '.std.core.bytes.length (.asset)' | "$cli" check --raw "asset=$tmp/empty-raw"
+mkfifo "$tmp/raw-fifo"
+printf 'abc' > "$tmp/raw-fifo" &
+writer=$!
+printf '.std.core.bytes.length (.asset)' | "$cli" check --raw "asset=$tmp/raw-fifo"
+wait "$writer"
 if printf '.asset' | "$cli" check --unit "asset=$tmp/raw" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 grep -Fq 'invalid UTF-8' "$tmp/err"
 if printf '0' | "$cli" check --check-nodes 1 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
