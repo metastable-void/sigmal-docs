@@ -7,6 +7,7 @@
 :: A short state prefix returns Err with no bytes.
 :: Start with 18 zero bytes or equal offset and first with mode and fault zero.
 :: After that, pass returned state back unchanged; other states are not validated.
+:: shortcut: state bytes are trusted, validate them before accepting untrusted callers.
 Bytes = List U8;
 State = &{ offset : U64; first : U64; mode : U8; fault : U8; };
 Decoded = &{ value : U64; rest : Bytes; };

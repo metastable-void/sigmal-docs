@@ -341,6 +341,193 @@ mod tests {
     use alloc::vec;
 
     #[test]
+    fn sigmal_token_seed_matches_ascii_syntax() {
+        fn records(bytes: &[u8]) -> Vec<(u8, u64, u64)> {
+            let (parts, remainder) = bytes.as_chunks::<17>();
+            assert!(remainder.is_empty());
+            parts
+                .iter()
+                .map(|part| {
+                    (
+                        part[0],
+                        u64::from_le_bytes(part[1..9].try_into().unwrap()),
+                        u64::from_le_bytes(part[9..17].try_into().unwrap()),
+                    )
+                })
+                .collect()
+        }
+        fn expected(source: &str) -> Vec<(u8, u64, u64)> {
+            lex(source)
+                .unwrap()
+                .into_iter()
+                .map(|token| {
+                    let kind = match token.kind {
+                        Kind::Name(_) => {
+                            if source.as_bytes()[token.span.start].is_ascii_alphabetic()
+                                || source.as_bytes()[token.span.start] == b'_'
+                            {
+                                1
+                            } else {
+                                3
+                            }
+                        }
+                        Kind::Number(_) => 2,
+                        Kind::Eof => 5,
+                        Kind::Punct(punct) => match punct.as_str() {
+                            "->" => 128,
+                            "=>" => 129,
+                            "&@" => 130,
+                            "#@" => 131,
+                            _ if punct.len() == 1 => punct.as_bytes()[0],
+                            _ => panic!("unsupported source punctuation: {punct}"),
+                        },
+                        Kind::Literal(_) => panic!("fixture contains a quoted literal"),
+                    };
+                    (kind, token.span.start as u64, token.span.end as u64)
+                })
+                .collect()
+        }
+        let mut compiler = crate::Compiler::new();
+        compiler.limits.steps = 10_000_000;
+        compiler.limits.nodes = 1_000_000;
+        let seed = include_str!("../../book/src/examples/program-token-seed.sigmal");
+        let checked = compiler.check(seed.as_bytes()).unwrap();
+        let run = |pieces: Vec<&[u8]>| {
+            let mut session = checked.session().unwrap();
+            let mut output = Vec::new();
+            for piece in pieces {
+                let mut frame = vec![1];
+                frame.extend_from_slice(piece);
+                output.extend(session.step(&frame).unwrap().unwrap());
+            }
+            output.extend(session.step(&[0]).unwrap().unwrap());
+            records(&output)
+        };
+        for fixture in [
+            "->",
+            "->>",
+            "=>",
+            "=->",
+            "&@",
+            "&@@",
+            "((",
+            "_",
+            "_a",
+            "x:T",
+            ":",
+            ":: note\r\nz",
+            "\\ . { } ( ) : ;",
+            "!~ < > [ ]",
+            "a_1 12",
+            "=",
+            "&",
+            "$",
+            "@",
+            "#",
+            "^",
+            "#@",
+            "-",
+            "%",
+            "'",
+            "*",
+            "+",
+            ",",
+            "/",
+            "?",
+            "|",
+        ] {
+            let wanted = expected(fixture);
+            for split in 0..=fixture.len() {
+                assert_eq!(
+                    run(vec![
+                        &fixture.as_bytes()[..split],
+                        &fixture.as_bytes()[split..]
+                    ]),
+                    wanted,
+                    "{fixture:?} split {split}"
+                );
+            }
+            assert_eq!(
+                run(fixture
+                    .as_bytes()
+                    .iter()
+                    .map(core::slice::from_ref)
+                    .collect()),
+                wanted
+            );
+        }
+        for source in [b"->".as_slice(), b":>".as_slice()] {
+            let mut session = checked.session().unwrap();
+            let mut output = session.step(&[1, source[0]]).unwrap().unwrap();
+            assert_eq!(
+                records(&session.step(&[2]).unwrap().unwrap_err()),
+                [(251, 1, 1)]
+            );
+            output.extend(session.step(&[1, source[1]]).unwrap().unwrap());
+            output.extend(session.step(&[0]).unwrap().unwrap());
+            assert_eq!(
+                records(&output),
+                expected(core::str::from_utf8(source).unwrap())
+            );
+        }
+        for (source, code, at) in [
+            ("1.5", 250, 1),
+            ("1_000", 248, 1),
+            ("0x10", 248, 1),
+            ("...", 250, 1),
+            ("::[x]::", 250, 2),
+            ("b\"x\"", 250, 1),
+            ("é", 250, 0),
+            (":: café", 250, 6),
+        ] {
+            let mut session = checked.session().unwrap();
+            let mut output = Vec::new();
+            let mut rejected = false;
+            for byte in source.as_bytes() {
+                let frame = [1, *byte];
+                match session.step(&frame).unwrap() {
+                    Ok(bytes) => output.extend(bytes),
+                    Err(bytes) => {
+                        output.extend(bytes);
+                        rejected = true;
+                        break;
+                    }
+                }
+            }
+            assert!(rejected, "{source:?}");
+            assert_eq!(records(&output), [(code, at, at)], "{source:?}");
+        }
+        let snapshots = include_str!("../tests/token-source-hashes.h");
+        for (source, prefix) in [
+            (seed, "#define TOKEN_SEED_HASH UINT64_C("),
+            (
+                include_str!("../../book/src/examples/program-token-replay.sigmal"),
+                "#define TOKEN_REPLAY_HASH UINT64_C(",
+            ),
+        ] {
+            let expected_hash = snapshots
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(prefix))
+                .and_then(|number| number.strip_suffix(')'))
+                .unwrap()
+                .parse::<u64>()
+                .unwrap();
+            let hash = expected(source)
+                .into_iter()
+                .flat_map(|(kind, start, end)| {
+                    [kind]
+                        .into_iter()
+                        .chain(start.to_le_bytes())
+                        .chain(end.to_le_bytes())
+                })
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+                });
+            assert_eq!(hash, expected_hash);
+        }
+    }
+
+    #[test]
     fn sigmal_token_seed_keeps_ranges_across_chunks_and_read_failures() {
         const BASE: u64 = 0xffff_fffc;
         fn records(bytes: &[u8]) -> Vec<(u8, u64, u64)> {
@@ -456,7 +643,7 @@ mod tests {
         }
         let mut session = checked.session().unwrap();
         assert_eq!(
-            records(&session.step(&[1, b'a', b'b', b';']).unwrap().unwrap_err()),
+            records(&session.step(&[1, b'a', b'b', b'"']).unwrap().unwrap_err()),
             [(250, BASE + 2, BASE + 2)]
         );
         assert_eq!(

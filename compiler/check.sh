@@ -1029,7 +1029,9 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-token-replay-caller.c "$work/token-replay.o" \
             -o "$work/token-replay-caller"
-        "$work/token-replay-caller"
+        "$work/token-replay-caller" \
+            book/src/examples/program-token-seed.sigmal \
+            book/src/examples/program-token-replay.sigmal
         "$cli" wasm32-object tokenReplay program \
             --check-steps 10000000 --check-nodes 1000000 \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \

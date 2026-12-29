@@ -1,0 +1,3 @@
+# DECISION(2026-12-29): Keep self-scanned Sigmal fixtures in LF. Why: byte-offset snapshots must agree across checkouts.
+book/src/examples/program-token-seed.sigmal text eol=lf
+book/src/examples/program-token-replay.sigmal text eol=lf

@@ -73,7 +73,7 @@ int main(void) {
         !record(output, 1, 0, 1))
         return 9;
 
-    const uint8_t invalid[] = {1, 'a', ' ', '!'};
+    const uint8_t invalid[] = {1, 'a', ' ', '"'};
     if (tokenSeed(0, invalid, sizeof invalid, output, sizeof output, &length,
                   scratch, 131072) != 4 || length != 34 ||
         !record(output, 1, 0, 1) || !record(output + 17, 250, 2, 2))

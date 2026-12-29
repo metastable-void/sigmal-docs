@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "token-source-hashes.h"
 
 extern int tokenReplay(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
@@ -29,7 +30,64 @@ static int record(const uint8_t *bytes, uint8_t kind, uint64_t start,
            little_u64(bytes + 9) == end;
 }
 
-int main(void) {
+static int scan_file(const char *path, uint64_t expected_hash) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        fprintf(stderr, "cannot open %s\n", path);
+        return 1;
+    }
+    uint8_t state[18] = {0};
+    uint8_t input[18 + 1 + CHUNK];
+    uint8_t output[4096];
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (;;) {
+        size_t count = fread(input + 19, 1, CHUNK, file);
+        if (count == 0) {
+            if (ferror(file)) {
+                fclose(file);
+                return 2;
+            }
+            break;
+        }
+        memcpy(input, state, 18);
+        input[18] = 1;
+        size_t length = 0;
+        int status = tokenReplay(input, 19 + count, output, sizeof output,
+                                 &length, scratch, SCRATCH_WORDS);
+        if (status != 0 || length < 18 || (length - 18) % 17 != 0) {
+            fprintf(stderr, "%s: token status %d, length %zu\n", path, status,
+                    length);
+            fclose(file);
+            return 3;
+        }
+        memcpy(state, output, 18);
+        for (size_t i = 18; i < length; ++i)
+            hash = (hash ^ output[i]) * UINT64_C(0x100000001b3);
+    }
+    memcpy(input, state, 18);
+    input[18] = 0;
+    size_t length = 0;
+    int status = tokenReplay(input, 19, output, sizeof output, &length,
+                             scratch, SCRATCH_WORDS);
+    if (status != 0 || length < 18 || (length - 18) % 17 != 0) {
+        fprintf(stderr, "%s: EOF status %d, length %zu\n", path, status,
+                length);
+        fclose(file);
+        return 4;
+    }
+    for (size_t i = 18; i < length; ++i)
+        hash = (hash ^ output[i]) * UINT64_C(0x100000001b3);
+    if (fclose(file) != 0)
+        return 5;
+    if (hash != expected_hash) {
+        fprintf(stderr, "%s: token hash %llu, expected %llu\n", path,
+                (unsigned long long)hash, (unsigned long long)expected_hash);
+        return 6;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
     uint8_t state[18] = {0};
     uint8_t input[18 + 1 + CHUNK];
     uint8_t output[4096];
@@ -117,7 +175,7 @@ int main(void) {
     input[18] = 1;
     input[19] = 'a';
     input[20] = ' ';
-    input[21] = '!';
+    input[21] = '"';
     if (tokenReplay(input, 22, output, sizeof output, &length,
                     scratch, SCRATCH_WORDS) != 4 || length != 52 ||
         output[17] != 250 || !record(output + 18, 1, 0, 1) ||
@@ -174,5 +232,28 @@ int main(void) {
     if (tokenReplay(input, 17, output, sizeof output, &length,
                     scratch, SCRATCH_WORDS) != 4 || length != 0)
         return 18;
-    return scratch[SCRATCH_WORDS] == UINT64_C(0x123456789abcdef0) ? 0 : 19;
+    memset(state, 0, sizeof state);
+    memcpy(input, state, 18);
+    input[18] = 1;
+    input[19] = 'a';
+    if (tokenReplay(input, 20, output, sizeof output, &length,
+                    scratch, SCRATCH_WORDS) != 0 || length != 18)
+        return 19;
+    memcpy(input, output, 18);
+    input[18] = 1;
+    memset(input + 19, '(', CHUNK);
+    if (tokenReplay(input, 19 + CHUNK, output, sizeof output, &length,
+                    scratch, SCRATCH_WORDS) != 0 || length != 18 + 14 * 17 ||
+        !record(output + 18, 1, 0, 1))
+        return 20;
+    for (size_t i = 0; i < CHUNK; ++i)
+        if (!record(output + 35 + i * 17, '(', 1 + i, 2 + i))
+            return 21;
+    if (argc != 3 || scan_file(argv[1], TOKEN_SEED_HASH) != 0)
+        return 22;
+    if (scan_file(argv[2], TOKEN_REPLAY_HASH) != 0)
+        return 23;
+    if (scratch[SCRATCH_WORDS] != UINT64_C(0x123456789abcdef0))
+        return 24;
+    return 0;
 }

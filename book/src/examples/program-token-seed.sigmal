@@ -1,13 +1,17 @@
 &{ Bool; List; Result; } = .std.core;
-&{ U8; U32; U64; eqWord8; ltWord; ltWord64; lowByte; lowWord;
-   shiftRight64; wrapAdd64; widen; } = .machine;
+&{ U8; U32; U64; bitAnd64; eqWord8; ltWord; ltWord64; lowByte; lowWord;
+   shiftRight64; wrapAdd64; wrapSub; widen; widenWord; } = .machine;
 
 :: Input frames: 1 followed by data, 0 for EOF, 2 for read failure.
 :: Output records: kind U8, start U64 little-endian, end U64 little-endian.
-:: Kinds: 1 name, 2 number, 5 EOF.
+:: Kinds: 1 name, 2 number, 3 symbol name, 5 EOF; ASCII punctuation uses
+:: its byte value, and ->, =>, &@, #@ use 128 through 131.
 :: Failures: 248 joined digit-letter, 249 offset overflow, 250 unsupported byte,
 :: 251 failed read, 253 malformed frame.
 :: Only a failed read leaves the state available for retry.
+:: This scanner accepts ASCII names, whole decimal digit runs, ASCII symbols,
+:: punctuation, whitespace and line comments. Other source forms fault.
+:: shortcut: ASCII partial source profile, extend the grammar before self-hosted parsing.
 
 Bytes = List U8;
 Answer = Result Bytes Bytes;
@@ -32,6 +36,16 @@ append = \ (left : Bytes) (right : Bytes) -> Bytes = ^ left {
 
 within = \ (n : U32) (first : U32) (end : U32) -> Bool =
     ^ ltWord n first { True => Bool.False; False => ltWord n end; };
+symbol = \ (n : U32) -> Bool = ^ ltWord n 64 {
+    True => ltWord64 0 (bitAnd64
+        (shiftRight64 17294030351030550528 (widenWord n)) 1);
+    False => ^ ltWord n 128 {
+        True => ltWord64 0 (bitAnd64
+            (shiftRight64 5764607524779065345
+                (widenWord (wrapSub n 64))) 1);
+        False => Bool.False;
+    };
+};
 class = \ (byte : U8) -> U8 = {
     n = widen byte;
     ^ within n 9 14 {
@@ -43,9 +57,33 @@ class = \ (byte : U8) -> U8 = {
                     True => 1;
                     False => ^ within n 97 123 {
                         True => 1;
-                        False => ^ eqWord8 byte 32 {
-                            True => 0;
-                            False => 255;
+                        False => ^ eqWord8 byte 95 {
+                            True => 1;
+                            False => ^ eqWord8 byte 32 {
+                                True => 0;
+                                False => ^ symbol n {
+                                    True => 3;
+                                    False => ^ eqWord8 byte 92 {
+                                        True => byte;
+                                        False => ^ eqWord8 byte 46 {
+                                            True => byte;
+                                            False => ^ within n 40 42 {
+                                                True => byte;
+                                                False => ^ within n 123 126 {
+                                                    True => byte;
+                                                    False => ^ eqWord8 byte 58 {
+                                                        True => byte;
+                                                        False => ^ eqWord8 byte 59 {
+                                                            True => byte;
+                                                            False => 255;
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
                         };
                     };
                 };
@@ -58,40 +96,158 @@ class = \ (byte : U8) -> U8 = {
 setFault = \ (s : State) (code : U8) -> State = &{
     offset = s.offset; first = s.first; mode = s.mode; fault = code;
 };
-advance = \ (s : State) (byte : U8) -> Scan = {
-    continue = \ (s : State) (kind : U8) (next : U64) -> Scan = {
-        same = ^ eqWord8 s.mode kind {
+symbolMode = \ (mode : U8) -> Bool = ^ eqWord8 mode 3 {
+    True => Bool.True;
+    False => within (widen mode) 10 21;
+};
+symbolStart = \ (byte : U8) -> U8 =
+    ^ eqWord8 byte 61 { True => 10; False =>
+    ^ eqWord8 byte 45 { True => 11; False =>
+    ^ eqWord8 byte 38 { True => 12; False =>
+    ^ eqWord8 byte 36 { True => 13; False =>
+    ^ eqWord8 byte 64 { True => 14; False =>
+    ^ eqWord8 byte 35 { True => 15; False =>
+    ^ eqWord8 byte 94 { True => 16; False => 3; };
+    }; }; }; }; }; };
+symbolNext = \ (mode : U8) (byte : U8) -> U8 =
+    ^ eqWord8 mode 11 { True => ^ eqWord8 byte 62 {
+        True => 17; False => 3; }; False =>
+    ^ eqWord8 mode 10 { True => ^ eqWord8 byte 62 {
+        True => 18; False => 3; }; False =>
+    ^ eqWord8 mode 12 { True => ^ eqWord8 byte 64 {
+        True => 19; False => 3; }; False =>
+    ^ eqWord8 mode 15 { True => ^ eqWord8 byte 64 {
+        True => 20; False => 3; }; False => 3; };
+    }; }; };
+tokenKind = \ (mode : U8) -> U8 =
+    ^ eqWord8 mode 4 { True => 95; False =>
+    ^ eqWord8 mode 10 { True => 61; False =>
+    ^ eqWord8 mode 12 { True => 38; False =>
+    ^ eqWord8 mode 13 { True => 36; False =>
+    ^ eqWord8 mode 14 { True => 64; False =>
+    ^ eqWord8 mode 15 { True => 35; False =>
+    ^ eqWord8 mode 16 { True => 94; False =>
+    ^ eqWord8 mode 17 { True => 128; False =>
+    ^ eqWord8 mode 18 { True => 129; False =>
+    ^ eqWord8 mode 19 { True => 130; False =>
+    ^ eqWord8 mode 20 { True => 131; False =>
+    ^ eqWord8 mode 22 { True => 58; False =>
+    ^ eqWord8 mode 25 { True => 46; False =>
+    ^ eqWord8 mode 11 { True => 3; False => mode; };
+    }; }; }; }; }; }; }; }; }; }; }; }; };
+finish = \ (s : State) -> Bytes = ^ eqWord8 s.mode 0 {
+    True => nil;
+    False => ^ within (widen s.mode) 23 25 {
+        True => nil;
+        False => event (tokenKind s.mode) s.first s.offset nil;
+    };
+};
+fresh = \ (s : State) (byte : U8) (kind : U8) (next : U64) -> Scan = {
+    mode = ^ eqWord8 kind 1 {
+        True => ^ eqWord8 byte 95 { True => 4; False => 1; };
+        False => ^ eqWord8 kind 2 { True => 2; False =>
+        ^ eqWord8 kind 3 { True => symbolStart byte; False =>
+        ^ eqWord8 kind 58 { True => 22; False =>
+        ^ eqWord8 kind 46 { True => 25; False => 0; };
+        }; }; };
+    };
+    out = ^ eqWord8 mode 0 {
+        True => ^ eqWord8 kind 0 {
+            True => nil;
+            False => event kind s.offset next nil;
+        };
+        False => nil;
+    };
+    &{ state = &{ offset = next; first = s.offset; mode = mode; fault = 0; };
+       out = out; }
+};
+move = \ (s : State) (byte : U8) (kind : U8) (next : U64) -> Scan = {
+    name = ^ eqWord8 s.mode 1 {
+        True => Bool.True;
+        False => eqWord8 s.mode 4;
+    };
+    continues = ^ name {
+        True => ^ eqWord8 kind 1 {
             True => Bool.True;
-            False => ^ eqWord8 s.mode 1 {
-                True => eqWord8 kind 2;
+            False => eqWord8 kind 2;
+        };
+        False => ^ eqWord8 s.mode 2 {
+            True => eqWord8 kind 2;
+            False => ^ symbolMode s.mode {
+                True => eqWord8 kind 3;
                 False => Bool.False;
             };
         };
-        previous = ^ eqWord8 s.mode 0 {
-            True => nil;
-            False => ^ same {
-                True => nil;
-                False => event s.mode s.first s.offset nil;
+    };
+    ^ continues {
+        True => &{ state = &{ offset = next; first = s.first;
+            mode = ^ name { True => 1; False => ^ symbolMode s.mode {
+                True => symbolNext s.mode byte; False => s.mode; }; };
+            fault = 0; }; out = nil; };
+        False => {
+            started = fresh s byte kind next;
+            &{ state = started.state;
+               out = append (finish s) started.out; }
+        };
+    }
+};
+comment = \ (s : State) (byte : U8) (next : U64) -> Scan = {
+    lineEnd = ^ eqWord8 byte 10 {
+        True => Bool.True;
+        False => eqWord8 byte 13;
+    };
+    ^ lineEnd {
+        True => &{ state = &{ offset = next; first = next;
+            mode = 0; fault = 0; }; out = nil; };
+        False => ^ eqWord8 s.mode 23 {
+            True => ^ eqWord8 byte 91 {
+                True => &{ state = setFault s 250; out = nil; };
+                False => &{ state = &{ offset = next; first = s.first;
+                    mode = ^ eqWord8 byte 58 { True => 23; False => 24; };
+                    fault = 0; }; out = nil; };
+            };
+            False => &{ state = &{ offset = next; first = s.first;
+                mode = 24; fault = 0; }; out = nil; };
+        };
+    }
+};
+ordinary = \ (s : State) (byte : U8) (kind : U8) (next : U64)
+    -> Scan = ^ eqWord8 kind 255 {
+    True => &{ state = setFault s 250; out = nil; };
+    False => ^ eqWord8 s.mode 2 {
+        True => ^ eqWord8 kind 1 {
+            True => &{ state = setFault s 248; out = nil; };
+            False => ^ eqWord8 kind 46 {
+                True => &{ state = setFault s 250; out = nil; };
+                False => move s byte kind next;
             };
         };
-        mode = ^ same { True => s.mode; False => kind; };
-        first = ^ same { True => s.first; False => s.offset; };
-        &{ state = &{ offset = next; first = first; mode = mode; fault = 0; };
-           out = previous; }
-    };
-    kind = class byte;
-    next = wrapAdd64 s.offset 1;
-    ^ eqWord8 kind 255 {
-        True => &{ state = setFault s 250; out = nil; };
-        False => ^ ltWord64 next s.offset {
-            True => &{ state = setFault s 249; out = nil; };
-            False => ^ eqWord8 s.mode 2 {
-                True => ^ eqWord8 kind 1 {
-                    True => &{ state = setFault s 248; out = nil; };
-                    False => continue s kind next;
-                };
-                False => continue s kind next;
+        False => ^ eqWord8 s.mode 25 {
+            True => ^ eqWord8 kind 46 {
+                True => &{ state = setFault s 250; out = nil; };
+                False => move s byte kind next;
             };
+            False => ^ eqWord8 s.mode 22 {
+                True => ^ eqWord8 kind 58 {
+                    True => &{ state = &{ offset = next; first = s.first;
+                        mode = 23; fault = 0; }; out = nil; };
+                    False => move s byte kind next;
+                };
+                False => move s byte kind next;
+            };
+        };
+    };
+};
+advance = \ (s : State) (byte : U8) -> Scan = {
+    next = wrapAdd64 s.offset 1;
+    ^ ltWord64 next s.offset {
+        True => &{ state = setFault s 249; out = nil; };
+        False => ^ within (widen s.mode) 23 25 {
+            True => ^ ltWord (widen byte) 128 {
+                True => comment s byte next;
+                False => &{ state = setFault s 250; out = nil; };
+            };
+            False => ordinary s byte (class byte) next;
         };
     }
 };
@@ -132,10 +288,7 @@ step = \ (s : State) (input : Bytes) -> Frame =
                     False => ^ payload {
                         Nil => ^ eqWord8 tag 0 {
                             True => {
-                                last = ^ eqWord8 s.mode 0 {
-                                    True => nil;
-                                    False => event s.mode s.first s.offset nil;
-                                };
+                                last = finish s;
                                 &{ state = &{ offset = s.offset; first = s.first;
                                                mode = 255; fault = 0; };
                                    output = Result.Ok Bytes Bytes
