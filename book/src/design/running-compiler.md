@@ -1234,7 +1234,7 @@ digest=2dab2175bff1a4bac440acd006391760a839366394d82ef52455e474f54f87b5
     < "$src/twice-client.sigmal"
 ```
 
-For this example the library occupies 141 bytes and the reference 93. The reference carries the claim and the SHA-256 digest of the library. The consumer retrieves the library and checks its definition on each request. Change the implementation to apply `f` once, rebuild only the library and repeat the last command. The digest check fails even though the new implementation has the right type.
+For this example the library occupies 141 bytes and the reference 93. The reference carries the claim and the SHA-256 digest of the library. The consumer retrieves the library and checks its definition on each request. Change the implementation to apply `f` once, rebuild only the library and repeat the last command. The digest check fails even though the new implementation has the right type. If the requested claim is not a type, `proof-reference` names its source path. Library package errors use `<proof>` and the range of bytes delivered to the compiler.
 
 In Rust, check the implementation and the claim separately.
 

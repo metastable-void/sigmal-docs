@@ -291,6 +291,13 @@ if "$cli" proof-reference "$src/identity-claim.sigmal" < "$tmp/library" > "$tmp/
 fi
 test ! -s "$tmp/out"
 grep -Fq 'proof claim differs' "$tmp/err"
+grep -Fq '<proof>:0..' "$tmp/err"
+printf '42\n' > "$tmp/not-type.sigmal"
+if "$cli" proof-reference "$tmp/not-type.sigmal" < "$tmp/library" > "$tmp/out" 2> "$tmp/err"; then
+    exit 1
+fi
+test ! -s "$tmp/out"
+grep -Fq "$tmp/not-type.sigmal: the requested claim must be a type" "$tmp/err"
 
 api=book/src/examples/arithmetic-exports.sigmal
 "$cli" ir --export answer=0 --export add=2 --export 'echo=I8->I8' < "$api" > "$tmp/fields"
@@ -424,7 +431,8 @@ reject_large() {
 reject_large 'source byte limit exceeded' prove --unit "theorem=$theorem" < "$tmp/limit"
 reject_large 'big:0..0: source byte limit exceeded' check --unit "big=$tmp/limit" < /dev/null
 reject_large 'source byte limit exceeded' replay "$tmp/limit" < "$pack"
-reject_large 'package byte limit exceeded' replay "$claim" < "$tmp/limit"
+reject_large '<proof>:0..1048577: package byte limit exceeded' replay "$claim" < "$tmp/limit"
+reject_large '<proof>:0..1048577: package byte limit exceeded' proof-reference "$claim" < "$tmp/limit"
 
 pred=book/src/examples/predecessor-claim.sigmal
 "$cli" prove < book/src/examples/predecessor-proof.sigmal > "$tmp/pred"

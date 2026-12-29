@@ -493,10 +493,20 @@ fn a_computed_level_has_type_nat() {
 fn incomplete_replay_never_returns_evidence() {
     let mut c = Compiler::new();
     c.limits.source_bytes = IDENTITY.len() - 1;
-    assert_eq!(
-        c.replay(IDENTITY, CLAIM).unwrap_err().kind,
-        ErrorKind::Limit
-    );
+    let error = c.replay(IDENTITY, CLAIM).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Limit);
+    assert_eq!(error.unit.as_deref(), Some("<proof>"));
+    assert_eq!(error.span, 0..IDENTITY.len());
+    let named = c
+        .replay_resolved(
+            IDENTITY,
+            CLAIM,
+            Some("request"),
+            |_, _| Err(sigmal::ProviderError::Missing),
+            |_, _| Err(sigmal::ProviderError::Missing),
+        )
+        .unwrap_err();
+    assert_eq!(named.unit.as_deref(), Some("<proof>"));
     reject(
         &changed(&[6, 1, 2], numeral(u64::MAX)),
         CLAIM,
@@ -520,6 +530,17 @@ fn incomplete_replay_never_returns_evidence() {
             "",
         );
     }
+}
+
+#[test]
+fn a_named_non_type_claim_keeps_its_origin() {
+    let checked = Compiler::new()
+        .check_with(b"0", Some("request"), |_, _| {
+            Err(sigmal::ProviderError::Missing)
+        })
+        .unwrap();
+    let error = checked.into_proof_reference(&[]).unwrap_err();
+    assert_eq!(error.unit.as_deref(), Some("request"));
 }
 
 #[test]

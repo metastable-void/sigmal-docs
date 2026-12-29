@@ -285,15 +285,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &compiler,
             )?;
         } else {
-            let checked = source_result(
-                compiler.check_with_packages(&claim, imports),
+            let reference = source_result(
+                compiler
+                    .check_with_packages(&claim, imports)
+                    .and_then(|checked| checked.into_proof_reference(&source)),
                 (&args[1], &claim),
                 &unit_sources,
                 &compiler,
             )?;
-            io::stdout()
-                .lock()
-                .write_all(&checked.into_proof_reference(&source)?)?;
+            io::stdout().lock().write_all(&reference)?;
         }
         return Ok(());
     }

@@ -90,7 +90,7 @@ impl Role<'_> {
         })
     }
 
-    fn error(&self, len: usize, error: Diagnostic) -> Diagnostic {
+    pub(super) fn error(&self, len: usize, error: Diagnostic) -> Diagnostic {
         if error.unit.is_some() {
             return error;
         }
@@ -208,9 +208,10 @@ pub(crate) fn reference(unit: Checked, library: &[u8]) -> Result<Vec<u8>> {
         mut kernel,
         result,
         limits,
+        root_id,
         ..
     } = unit;
-    let role = Role::Request(None);
+    let role = Role::Request(root_id.as_deref());
     let wanted = role.requested_type(&kernel, result, 0)?;
     let at_library = |e| role.error(library.len(), e);
     if library.len() > limits.source_bytes {
