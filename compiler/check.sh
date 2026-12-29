@@ -343,6 +343,42 @@ check_c() {
     )
 }
 
+check_shared() (
+    case $(uname -s) in Linux) ;; *) return 0 ;; esac
+    case ${RUSTFLAGS-} in *+crt-static*) return 0 ;; esac
+    shared_dir=$(cd "$bin" && pwd)
+    test -f "$shared_dir/libsigmal_c_api.so"
+    "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api \
+        compiler/tests/eval-program-caller.c -L"$shared_dir" -lsigmal_c_api \
+        -Wl,-rpath,"$shared_dir" -o "$work/shared-client"
+    LC_ALL=C readelf -dW "$work/shared-client" > "$work/shared-client-dependencies"
+    grep -Fq '[libsigmal_c_api.so]' "$work/shared-client-dependencies"
+    "$work/shared-client"
+    LC_ALL=C readelf -dW "$shared_dir/libsigmal_c_api.so" > "$work/shared-dependencies"
+    test "$(awk '/\(SONAME\)/ {print $NF}' "$work/shared-dependencies")" = '[libsigmal_c_api.so]'
+    if grep -Fq TEXTREL "$work/shared-dependencies"; then
+        echo 'shared C API has text relocations' >&2
+        exit 1
+    fi
+    awk '/\(NEEDED\)/ {print $NF}' "$work/shared-dependencies" > "$work/shared-libs"
+    if grep -Ev '^\[(libc\.so\.6|ld-linux-x86-64\.so\.2|ld-linux-aarch64\.so\.1|libc\.so|libc\.musl-x86_64\.so\.1)\]$' "$work/shared-libs"; then
+        echo 'shared C API has an external runtime dependency beyond libc' >&2
+        exit 1
+    fi
+    nm -D --defined-only "$shared_dir/libsigmal_c_api.so" > "$work/shared-symbols"
+    if awk 'NF >= 3 {print $3}' "$work/shared-symbols" | grep -Ev '^sigmal_'; then
+        echo 'shared C API exposes an internal symbol' >&2
+        exit 1
+    fi
+    if [ "${1-}" = llvm ]; then
+        "$cc" -std=c11 -Wall -Wextra -Werror -Icompiler/c-api \
+            book/src/examples/compile-wasm.c -L"$shared_dir" -lsigmal_c_api \
+            -Wl,-rpath,"$shared_dir" -o "$work/shared-wasm-client"
+        "$work/shared-wasm-client" > "$work/shared-answer.wasm"
+        test "$(wasm-interp "$work/shared-answer.wasm" -r answer)" = 'answer() => i32:42'
+    fi
+)
+
 check_gnu_math() (
     tools=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)
     "$tools/llvm-ar" p "$bin/libsigmal_c_api.a" backend.o > "$work/backend.o"
@@ -413,6 +449,7 @@ if [ "$musl" = yes ] && [ "$core_musl" != yes ]; then
         sh compiler/tests/cli.sh "$cli"
         if [ "$features" = cli,llvm,llvm-uefi ]; then coff_test=yes; fi
         check_musl dynamic -static-libgcc
+        check_shared llvm
     )
 fi
 if [ "$core_musl" = yes ]; then
@@ -440,6 +477,7 @@ RS
         "$work/unwind-probe"
         bin=$dynamic
         check_c "$unwind" -static-libgcc
+        check_shared
         check_musl_dependencies dynamic "$work/client"
     )
 fi
@@ -457,6 +495,7 @@ if [ "$musl" = yes ]; then
     fi
 else
     check_c
+    check_shared
 fi
 if [ "$llvm" != yes ]; then
     exit 0
@@ -482,6 +521,7 @@ else
         check_gnu_math
     fi
     check_c -DTEST_LLVM -static-libgcc
+    check_shared llvm
     for image in "$cli" "$lsp" "$work/client"; do
         LC_ALL=C readelf -dW "$image" > "$work/dependencies"
         awk '/\(NEEDED\)/ {print $NF}' "$work/dependencies" > "$work/libs"

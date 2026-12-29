@@ -6,7 +6,7 @@ publish = false
 license = "Apache-2.0 OR MPL-2.0"
 
 [lib]
-crate-type = ["staticlib", "rlib"]
+crate-type = ["staticlib", "rlib", "cdylib"]
 
 [features]
 default = []

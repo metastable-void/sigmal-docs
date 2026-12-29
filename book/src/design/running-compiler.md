@@ -3201,6 +3201,16 @@ The returned `Checked` value also offers `as_u8`, `as_u16`, `as_u32`, `as_u64`, 
 
 For C, build `sigmal-c-api` and include [sigmal.h](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/sigmal.h). The [C client](https://github.com/metastable-void/sigmal-docs/blob/main/compiler/c-api/test.c) calls `sigmal_compile` with the entry bytes, a table of units, an operation and a synchronous receiver. Copy any bytes you want to keep before the receiver returns. The `sigmal_compile` entry point accepts complete buffers. Hosted builds use Rust’s standard library to catch unwinding panics. On `x86_64-unknown-none` and [UEFI](#calling-the-compiler-from-c-in-uefi), define `SIGMAL_FREESTANDING` before including the header and implement `sigmal_alloc`, `sigmal_free` and a nonreturning `sigmal_abort`. A panic calls that hook and cannot return to the C caller. Rust applications using the `sigmal` crate directly supply their own allocator and panic handler. Use [owned delivery](#keeping-or-borrowing-an-artifact) to keep the compiler’s output allocation after the call.
 
+The C package builds a static archive and a Rust `rlib` for every supported host. A hosted build with dynamic C runtime support also gets a C dynamic library. On GNU/Linux, build and run the existing C client against it as follows. The shared library contains the enabled backends; with `--features llvm`, LLVM and LLD are embedded rather than loaded from another shared library. The GNU/Linux build links the unwinder statically, leaving libc and its loader as its dynamic dependencies. The same `rlib` and static archive remain available for static and freestanding callers; a bare target drops the unsupported dynamic artifact.
+
+```sh
+cargo build --locked --offline -p sigmal-c-api
+cc -std=c11 -Icompiler/c-api compiler/tests/eval-program-caller.c \
+    -Ltarget/debug -lsigmal_c_api -Wl,-rpath,"$(pwd)/target/debug" \
+    -o shared-client
+./shared-client
+```
+
 LLD writes directly into the [final Rust buffer](compiler-library.md#returning-a-complete-artifact). The library finds an aligned range inside the allocation, even when a byte vector starts at an odd address. A custom allocator need only provide the alignment it receives. Its hooks can run under the backend lock, so they must never call back into the compiler.
 
 Use distinct unit keys and leave `std` and `machine` to the compiler. A duplicate or reserved key fails the C request with `SIGMAL_REQUEST_FAILED`. The receiver gets that key and the range `[0,0)`. The C interface validates the operation, any required target and the requested export before checking the source. For example, asking for a 65-argument export fails the request even if the source has a type error. Rust callers can check the export name and arity up front with `sigmal::validate_export(name, arity)`. In a C build request, set nonzero `check_nodes` or `check_steps` to replace the default work allowance. Node or step exhaustion reports `SIGMAL_CHECK_INCOMPLETE`, and the caller can retry with a larger allowance. Other incomplete diagnostics may have a different cause. Rebuild C clients against the current header when the request layout changes. [Request outcomes](compiler-library.md#what-a-request-returns)
@@ -3375,7 +3385,7 @@ The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, 
 
 For a dynamically linked glibc host, also install the [math archives](#building-the-compiler-for-glibc) before running the build below.
 
-Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. If a required static archive is outside the C++ driver’s library search path, add its directory to `LIBRARY_PATH`. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib` and `libsigmal_c_api.a`. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
+Set `LLVM_CONFIG` to select the configuration tool and `LLD_PREFIX` if LLD’s `include` and `lib` directories live elsewhere. If a required static archive is outside the C++ driver’s library search path, add its directory to `LIBRARY_PATH`. The build uses `llvm-nm`, `llvm-objcopy` and `llvm-ar` from LLVM’s binary directory. It redirects storage calls in private copies of LLD, checks the redirections, and bundles the native code into `libsigmal.rlib`, `libsigmal_c_api.a`, and the hosted C dynamic library. The CLI uses the Rust library. No LLVM installation or linker executable is needed at runtime. When distributing binaries, include the notices for the third-party libraries your build embeds.
 
 With `llvm-x86`, the build also uses the configured C++ driver to assemble the Linux and QEMU startup objects once. Both libraries include the object bytes. Selecting [built-in startup](#running-one-program-on-linux-and-qemu) needs no assembler or external object at runtime.
 
@@ -3494,7 +3504,7 @@ RUSTFLAGS="${RUSTFLAGS-} -Ctarget-feature=-crt-static -Lnative=$(pwd)/target/mus
     --target "$target" --target-dir target/dynamic
 ```
 
-With the default target directory, the first Cargo command builds a static CLI under `target/x86_64-unknown-linux-musl/release/`. The second builds a dynamic CLI under `target/dynamic/x86_64-unknown-linux-musl/release/`. Each directory also contains the Rust library and the C archive.
+With the default target directory, the first Cargo command builds a static CLI under `target/x86_64-unknown-linux-musl/release/`. The second builds a dynamic CLI and shared C library under `target/dynamic/x86_64-unknown-linux-musl/release/`. Each directory also contains the Rust library and the C archive. The static musl target does not produce a dynamic C library.
 
 The two library aliases make Rust's linker use the target's static unwinder. Do not point this search at host GCC archives: they may refer to glibc symbols that musl does not supply. The `--musl` and `--musl-core` checks create these aliases in their own temporary directories.
 
