@@ -28,6 +28,24 @@ fn dependent_conversion_has_a_reference_verdict_for_self_hosting() {
 }
 
 #[test]
+fn dependent_checker_seed_checks_and_lowers_without_llvm() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 5_000_000;
+    compiler.limits.steps = 100_000_000;
+    let checked = compiler
+        .check(include_bytes!(
+            "../../book/src/examples/program-dependent-proof-check.sigmal"
+        ))
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("dependentProof", 1)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@dependentProof("));
+    }
+}
+
+#[test]
 fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
     let mut compiler = Compiler::new();
     compiler.limits.nodes = 1_000_000;

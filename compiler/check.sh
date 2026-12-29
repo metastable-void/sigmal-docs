@@ -1135,6 +1135,14 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-simple-check-caller.c \
             "$work/simple-check.o" -o "$work/simple-check-caller"
         "$work/simple-check-caller"
+        "$cli" x86_64-object dependentProof program/1 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            < book/src/examples/program-dependent-proof-check.sigmal > "$work/dependent-proof.o"
+        test -z "$("$llvm_nm" -u "$work/dependent-proof.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-dependent-proof-caller.c \
+            "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
+        "$work/dependent-proof-caller"
         "$cli" wasm32-object simpleCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-simple-check.sigmal > "$work/simple-check.wasm.o"

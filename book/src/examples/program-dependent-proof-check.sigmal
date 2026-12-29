@@ -1,0 +1,533 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; eqWord8; } = .machine;
+
+;; First dependent proof-checking seed. The proof terms are assembled below
+;; as Sigmal values; a byte decoder and storage-backed state are next.
+;; The return codes are 1 ill-typed, 2 malformed input, 3 allowance spent,
+;; and 251 failed input. This fixture uses a depth allowance.
+;; shortcut: sibling checks reuse one predecessor, so work is unbounded;
+;; add shared total-work accounting before accepting caller-supplied packages.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Term = #{
+    Var(i : Nat);
+    Def(i : Nat);
+    Sort(n : Nat);
+    Pi(p : &{ left : Term; right : Term; });
+    Lam(p : &{ left : Term; right : Term; });
+    App(p : &{ left : Term; right : Term; });
+};
+Definition = &{ ty : Term; body : Term; };
+Definitions = List Definition;
+Context = List Term;
+Checked = &{ defs : Definitions; };
+
+sameNat = \ (a : Nat) (b : Nat) -> Bool = ^ a {
+    Zero => ^ b { Zero => Bool.True; S _ => Bool.False; };
+    S aa => ^ b { Zero => Bool.False; S bb => sameNat aa bb; };
+};
+ltNat = \ (a : Nat) (b : Nat) -> Bool = ^ a {
+    Zero => ^ b { Zero => Bool.False; S _ => Bool.True; };
+    S aa => ^ b { Zero => Bool.False; S bb => ltNat aa bb; };
+};
+maxNat = \ (a : Nat) (b : Nat) -> Nat = ^ ltNat a b {
+    True => b; False => a;
+};
+pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => k; };
+
+shift = \ (term : Term) -> Nat -> Term = ^ term {
+    Var i => \ (cutoff : Nat) -> Term = ^ ltNat i cutoff {
+        True => Term.Var i;
+        False => Term.Var (Nat.S i);
+    };
+    Def i => \ (_ : Nat) -> Term = Term.Def i;
+    Sort n => \ (_ : Nat) -> Term = Term.Sort n;
+    Pi p => \ (cutoff : Nat) -> Term = Term.Pi (&{
+        left = shift p.left cutoff;
+        right = shift p.right (Nat.S cutoff);
+    });
+    Lam p => \ (cutoff : Nat) -> Term = Term.Lam (&{
+        left = shift p.left cutoff;
+        right = shift p.right (Nat.S cutoff);
+    });
+    App p => \ (cutoff : Nat) -> Term = Term.App (&{
+        left = shift p.left cutoff; right = shift p.right cutoff;
+    });
+};
+shiftBy = \ (amount : Nat) (term : Term) -> Term = ^ amount {
+    Zero => term;
+    S rest => shift (shiftBy rest term) 0;
+};
+put = \ (term : Term) -> Nat -> Term -> Term = ^ term {
+    Var i => \ (depth : Nat) (argument : Term) -> Term = ^ sameNat i depth {
+        True => shiftBy depth argument;
+        False => ^ ltNat i depth {
+            True => Term.Var i;
+            False => Term.Var (pred i);
+        };
+    };
+    Def i => \ (_ : Nat) (_ : Term) -> Term = Term.Def i;
+    Sort n => \ (_ : Nat) (_ : Term) -> Term = Term.Sort n;
+    Pi p => \ (depth : Nat) (argument : Term) -> Term = Term.Pi (&{
+        left = put p.left depth argument;
+        right = put p.right (Nat.S depth) argument;
+    });
+    Lam p => \ (depth : Nat) (argument : Term) -> Term = Term.Lam (&{
+        left = put p.left depth argument;
+        right = put p.right (Nat.S depth) argument;
+    });
+    App p => \ (depth : Nat) (argument : Term) -> Term = Term.App (&{
+        left = put p.left depth argument;
+        right = put p.right depth argument;
+    });
+};
+at = \ (index : Nat) (items : Context) -> Option Term = ^ index {
+    Zero => ^ items {
+        Nil => Option.None Term;
+        Cons first _ => Option.Some Term first;
+    };
+    S prior => ^ items {
+        Nil => Option.None Term;
+        Cons _ rest => at prior rest;
+    };
+};
+definitionAt = \ (index : Nat) (items : Definitions)
+    -> Option Definition = ^ index {
+    Zero => ^ items {
+        Nil => Option.None Definition;
+        Cons first _ => Option.Some Definition first;
+    };
+    S prior => ^ items {
+        Nil => Option.None Definition;
+        Cons _ rest => definitionAt prior rest;
+    };
+};
+
+whnf = \ (fuel : Nat) -> Definitions -> Term -> Result Term U8 =
+^ fuel {
+    Zero => \ (_ : Definitions) (_ : Term) -> Result Term U8 =
+        Result.Err Term U8 3;
+    S rest => \ (defs : Definitions) (term : Term) -> Result Term U8 =
+        ^ term {
+            Var i => Result.Ok Term U8 (Term.Var i);
+            Sort n => Result.Ok Term U8 (Term.Sort n);
+            Pi p => Result.Ok Term U8 (Term.Pi p);
+            Lam p => Result.Ok Term U8 (Term.Lam p);
+            Def i => ^ definitionAt i defs {
+                None => Result.Err Term U8 2;
+                Some found => whnf rest defs found.body;
+            };
+            App p => ^ whnf rest defs p.left {
+                Err code => Result.Err Term U8 code;
+                Ok function => ^ function {
+                    Lam body => whnf rest defs
+                        (put body.right 0 p.right);
+                    Var _ => Result.Ok Term U8 (Term.App (&{
+                        left = function; right = p.right;
+                    }));
+                    Def _ => Result.Err Term U8 2;
+                    Sort _ => Result.Ok Term U8 (Term.App (&{
+                        left = function; right = p.right;
+                    }));
+                    Pi _ => Result.Ok Term U8 (Term.App (&{
+                        left = function; right = p.right;
+                    }));
+                    App _ => Result.Ok Term U8 (Term.App (&{
+                        left = function; right = p.right;
+                    }));
+                };
+            };
+        };
+};
+
+conv = \ (fuel : Nat) -> Definitions -> Term -> Term
+    -> Result Bool U8 = ^ fuel {
+    Zero => \ (_ : Definitions) (_ : Term) (_ : Term)
+        -> Result Bool U8 = Result.Err Bool U8 3;
+    S rest => \ (defs : Definitions) (left : Term) (right : Term)
+        -> Result Bool U8 = ^ whnf rest defs left {
+        Err code => Result.Err Bool U8 code;
+        Ok a => ^ whnf rest defs right {
+            Err code => Result.Err Bool U8 code;
+            Ok b => ^ a {
+                Var i => ^ b {
+                    Var j => Result.Ok Bool U8 (sameNat i j);
+                    Def _ => Result.Ok Bool U8 Bool.False;
+                    Sort _ => Result.Ok Bool U8 Bool.False;
+                    Pi _ => Result.Ok Bool U8 Bool.False;
+                    Lam _ => Result.Ok Bool U8 Bool.False;
+                    App _ => Result.Ok Bool U8 Bool.False;
+                };
+                Def i => ^ b {
+                    Def j => Result.Ok Bool U8 (sameNat i j);
+                    Var _ => Result.Ok Bool U8 Bool.False;
+                    Sort _ => Result.Ok Bool U8 Bool.False;
+                    Pi _ => Result.Ok Bool U8 Bool.False;
+                    Lam _ => Result.Ok Bool U8 Bool.False;
+                    App _ => Result.Ok Bool U8 Bool.False;
+                };
+                Sort i => ^ b {
+                    Sort j => Result.Ok Bool U8 (sameNat i j);
+                    Var _ => Result.Ok Bool U8 Bool.False;
+                    Def _ => Result.Ok Bool U8 Bool.False;
+                    Pi _ => Result.Ok Bool U8 Bool.False;
+                    Lam _ => Result.Ok Bool U8 Bool.False;
+                    App _ => Result.Ok Bool U8 Bool.False;
+                };
+                Pi p => ^ b {
+                    Pi q => ^ conv rest defs p.left q.left {
+                        Err code => Result.Err Bool U8 code;
+                        Ok sameDomain => ^ sameDomain {
+                            False => Result.Ok Bool U8 Bool.False;
+                            True => conv rest defs p.right q.right;
+                        };
+                    };
+                    Var _ => Result.Ok Bool U8 Bool.False;
+                    Def _ => Result.Ok Bool U8 Bool.False;
+                    Sort _ => Result.Ok Bool U8 Bool.False;
+                    Lam _ => Result.Ok Bool U8 Bool.False;
+                    App _ => Result.Ok Bool U8 Bool.False;
+                };
+                Lam p => ^ b {
+                    Lam q => ^ conv rest defs p.left q.left {
+                        Err code => Result.Err Bool U8 code;
+                        Ok sameDomain => ^ sameDomain {
+                            False => Result.Ok Bool U8 Bool.False;
+                            True => conv rest defs p.right q.right;
+                        };
+                    };
+                    Var _ => Result.Ok Bool U8 Bool.False;
+                    Def _ => Result.Ok Bool U8 Bool.False;
+                    Sort _ => Result.Ok Bool U8 Bool.False;
+                    Pi _ => Result.Ok Bool U8 Bool.False;
+                    App _ => Result.Ok Bool U8 Bool.False;
+                };
+                App p => ^ b {
+                    App q => ^ conv rest defs p.left q.left {
+                        Err code => Result.Err Bool U8 code;
+                        Ok sameHead => ^ sameHead {
+                            False => Result.Ok Bool U8 Bool.False;
+                            True => conv rest defs p.right q.right;
+                        };
+                    };
+                    Var _ => Result.Ok Bool U8 Bool.False;
+                    Def _ => Result.Ok Bool U8 Bool.False;
+                    Sort _ => Result.Ok Bool U8 Bool.False;
+                    Pi _ => Result.Ok Bool U8 Bool.False;
+                    Lam _ => Result.Ok Bool U8 Bool.False;
+                };
+            };
+        };
+    };
+};
+
+infer = \ (fuel : Nat) -> Definitions -> Context -> Term
+    -> Result Term U8 = ^ fuel {
+    Zero => \ (_ : Definitions) (_ : Context) (_ : Term)
+        -> Result Term U8 = Result.Err Term U8 3;
+    S rest => \ (defs : Definitions) (context : Context) (term : Term)
+        -> Result Term U8 = ^ term {
+        Var i => ^ at i context {
+            None => Result.Err Term U8 2;
+            Some ty => Result.Ok Term U8 (shiftBy (Nat.S i) ty);
+        };
+        Def i => ^ definitionAt i defs {
+            None => Result.Err Term U8 2;
+            Some found => Result.Ok Term U8 found.ty;
+        };
+        Sort n => Result.Ok Term U8 (Term.Sort (Nat.S n));
+        Pi p => ^ infer rest defs context p.left {
+            Err code => Result.Err Term U8 code;
+            Ok domainType => ^ whnf rest defs domainType {
+                Err code => Result.Err Term U8 code;
+                Ok domainSort => ^ domainSort {
+                    Sort i => ^ infer rest defs
+                        (List.Cons Term p.left context) p.right {
+                        Err code => Result.Err Term U8 code;
+                        Ok bodyType => ^ whnf rest defs bodyType {
+                            Err code => Result.Err Term U8 code;
+                            Ok bodySort => ^ bodySort {
+                                Sort j => Result.Ok Term U8
+                                    (Term.Sort (maxNat i j));
+                                Var _ => Result.Err Term U8 1;
+                                Def _ => Result.Err Term U8 1;
+                                Pi _ => Result.Err Term U8 1;
+                                Lam _ => Result.Err Term U8 1;
+                                App _ => Result.Err Term U8 1;
+                            };
+                        };
+                    };
+                    Var _ => Result.Err Term U8 1;
+                    Def _ => Result.Err Term U8 1;
+                    Pi _ => Result.Err Term U8 1;
+                    Lam _ => Result.Err Term U8 1;
+                    App _ => Result.Err Term U8 1;
+                };
+            };
+        };
+        Lam p => ^ infer rest defs context p.left {
+            Err code => Result.Err Term U8 code;
+            Ok domainType => ^ whnf rest defs domainType {
+                Err code => Result.Err Term U8 code;
+                Ok domainSort => ^ domainSort {
+                    Sort _ => ^ infer rest defs
+                        (List.Cons Term p.left context) p.right {
+                        Err code => Result.Err Term U8 code;
+                        Ok bodyType => Result.Ok Term U8 (Term.Pi (&{
+                            left = p.left; right = bodyType;
+                        }));
+                    };
+                    Var _ => Result.Err Term U8 1;
+                    Def _ => Result.Err Term U8 1;
+                    Pi _ => Result.Err Term U8 1;
+                    Lam _ => Result.Err Term U8 1;
+                    App _ => Result.Err Term U8 1;
+                };
+            };
+        };
+        App p => ^ infer rest defs context p.left {
+            Err code => Result.Err Term U8 code;
+            Ok functionType => ^ whnf rest defs functionType {
+                Err code => Result.Err Term U8 code;
+                Ok exposed => ^ exposed {
+                    Pi signature => ^ infer rest defs context p.right {
+                        Err code => Result.Err Term U8 code;
+                        Ok argumentType =>
+                            ^ conv rest defs argumentType signature.left {
+                            Err code => Result.Err Term U8 code;
+                            Ok sameType => ^ sameType {
+                                False => Result.Err Term U8 1;
+                                True => Result.Ok Term U8
+                                    (put signature.right 0 p.right);
+                            };
+                        };
+                    };
+                    Var _ => Result.Err Term U8 1;
+                    Def _ => Result.Err Term U8 1;
+                    Sort _ => Result.Err Term U8 1;
+                    Lam _ => Result.Err Term U8 1;
+                    App _ => Result.Err Term U8 1;
+                };
+            };
+        };
+    };
+};
+
+appendDefinition = \ (item : Definition) (items : Definitions)
+    -> Definitions = ^ items {
+    Nil => List.Cons Definition item (List.Nil Definition);
+    Cons first rest => List.Cons Definition first
+        (appendDefinition item rest);
+};
+checkDefinitions = \ (pending : Definitions) -> Nat -> Definitions
+    -> Result Definitions U8 = ^ pending {
+    Nil => \ (_ : Nat) (checked : Definitions)
+        -> Result Definitions U8 = Result.Ok Definitions U8 checked;
+    Cons item rest => \ (fuel : Nat) (checked : Definitions)
+        -> Result Definitions U8 =
+        ^ infer fuel checked (List.Nil Term) item.ty {
+        Err code => Result.Err Definitions U8 code;
+        Ok typeType => ^ whnf fuel checked typeType {
+            Err code => Result.Err Definitions U8 code;
+            Ok exposed => ^ exposed {
+                Sort _ => ^ infer fuel checked (List.Nil Term) item.body {
+                    Err code => Result.Err Definitions U8 code;
+                    Ok bodyType => ^ conv fuel checked bodyType item.ty {
+                        Err code => Result.Err Definitions U8 code;
+                        Ok sameType => ^ sameType {
+                            False => Result.Err Definitions U8 1;
+                            True => checkDefinitions rest fuel
+                                (appendDefinition item checked);
+                        };
+                    };
+                };
+                Var _ => Result.Err Definitions U8 1;
+                Def _ => Result.Err Definitions U8 1;
+                Pi _ => Result.Err Definitions U8 1;
+                Lam _ => Result.Err Definitions U8 1;
+                App _ => Result.Err Definitions U8 1;
+            };
+        };
+    };
+};
+checkPackage = \ (fuel : Nat) (definitions : Definitions)
+    (claim : Term) (evidence : Term) -> Result Bool U8 =
+    ^ checkDefinitions definitions fuel (List.Nil Definition) {
+    Err code => Result.Err Bool U8 code;
+    Ok checked => ^ infer fuel checked (List.Nil Term) claim {
+        Err code => Result.Err Bool U8 code;
+        Ok claimType => ^ whnf fuel checked claimType {
+            Err code => Result.Err Bool U8 code;
+            Ok exposed => ^ exposed {
+                Sort _ => ^ infer fuel checked (List.Nil Term) evidence {
+                    Err code => Result.Err Bool U8 code;
+                    Ok evidenceType => ^ conv fuel checked evidenceType claim {
+                        Err code => Result.Err Bool U8 code;
+                        Ok sameType => ^ sameType {
+                            False => Result.Err Bool U8 1;
+                            True => Result.Ok Bool U8 Bool.True;
+                        };
+                    };
+                };
+                Var _ => Result.Err Bool U8 1;
+                Def _ => Result.Err Bool U8 1;
+                Pi _ => Result.Err Bool U8 1;
+                Lam _ => Result.Err Bool U8 1;
+                App _ => Result.Err Bool U8 1;
+            };
+        };
+    };
+};
+
+pi = \ (domain : Term) (body : Term) -> Term = Term.Pi (&{
+    left = domain; right = body;
+});
+lam = \ (domain : Term) (body : Term) -> Term = Term.Lam (&{
+    left = domain; right = body;
+});
+app = \ (function : Term) (argument : Term) -> Term = Term.App (&{
+    left = function; right = argument;
+});
+sort0 = Term.Sort 0;
+pick = &{
+    ty = pi sort0 (pi sort0 sort0);
+    body = lam sort0 (lam sort0 (Term.Var 1));
+};
+definitions = List.Cons Definition pick (List.Nil Definition);
+pickBA = app (app (Term.Def 0) (Term.Var 1)) (Term.Var 0);
+claim = \ (resultIndex : Nat) -> Term =
+    pi sort0 (pi sort0 (pi pickBA (Term.Var resultIndex)));
+evidence = lam sort0 (lam sort0 (lam pickBA (Term.Var 0)));
+arrowType = pi sort0 sort0;
+arrowDefinition : Definition = &{
+    ty = arrowType;
+    body = lam sort0 (pi (Term.Var 0) (Term.Var 1));
+};
+identityAtArrowDefinition : Definition = &{
+    ty = pi arrowType (pi sort0
+        (pi (app (Term.Var 1) (Term.Var 0))
+            (app (Term.Var 2) (Term.Var 1))));
+    body = lam arrowType (lam sort0
+        (lam (app (Term.Var 1) (Term.Var 0)) (Term.Var 0)));
+};
+arrowDefinitions = List.Cons Definition arrowDefinition
+    (List.Cons Definition identityAtArrowDefinition (List.Nil Definition));
+simpleArrow = pi (Term.Var 0) (Term.Var 1);
+arrowClaim = pi sort0 (pi simpleArrow
+    (app (Term.Def 0) (Term.Var 1)));
+arrowWrongClaim = pi sort0 (pi simpleArrow (Term.Var 1));
+arrowEvidence = lam sort0 (lam simpleArrow
+    (app (app (app (Term.Def 1) (Term.Def 0))
+        (Term.Var 1)) (Term.Var 0)));
+sort1 = Term.Sort 1;
+sort2 = Term.Sort 2;
+noDefinitions = List.Nil Definition;
+badDefinition : Definition = &{ ty = sort0; body = sort0; };
+badDefinitions = List.Cons Definition badDefinition noDefinitions;
+polyId = pi sort0 (pi (Term.Var 0) (Term.Var 1));
+identityTerm = lam sort0 (Term.Var 0);
+lambdaShiftDomain = pi (pi sort0 sort0) sort0;
+lambdaShiftClaim = pi lambdaShiftDomain
+    (pi (app (Term.Var 0) identityTerm)
+        (app (Term.Var 1) identityTerm));
+lambdaShiftEvidence = lam lambdaShiftDomain
+    (lam (app (Term.Var 0) identityTerm) (Term.Var 0));
+argumentClaim = \ (result : Term) -> Term =
+    pi sort0 (pi (pi (Term.Var 0) sort0)
+        (pi (Term.Var 1) (pi (Term.Var 2)
+            (pi (app (Term.Var 2) (Term.Var 1)) result))));
+argumentEvidence = lam sort0 (lam (pi (Term.Var 0) sort0)
+    (lam (Term.Var 1) (lam (Term.Var 2)
+        (lam (app (Term.Var 2) (Term.Var 1)) (Term.Var 0)))));
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+answer = \ (fuel : Nat) (defs : Definitions) (ty : Term) (value : Term)
+    -> Result Bytes Bytes = ^ checkPackage fuel defs ty value {
+    Err code => error code;
+    Ok accepted => ^ accepted {
+        False => error 1;
+        True => Result.Ok Bytes Bytes (cons 1 nil);
+    };
+};
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
+    Nil => error 2;
+    Cons tag rest => ^ rest {
+        Cons _ _ => error 2;
+        Nil => ^ eqWord8 tag 2 {
+            True => error 251;
+            False => ^ eqWord8 tag 0 {
+                True => answer (.std.low.convert.u32.nat allowance)
+                    definitions (claim 2) evidence;
+                False => ^ eqWord8 tag 1 {
+                    True => answer (.std.low.convert.u32.nat allowance)
+                        definitions (claim 1) evidence;
+                    False => ^ eqWord8 tag 3 {
+                        True => answer (.std.low.convert.u32.nat allowance)
+                            arrowDefinitions arrowClaim arrowEvidence;
+                        False => ^ eqWord8 tag 4 {
+                            True => answer (.std.low.convert.u32.nat allowance)
+                                arrowDefinitions arrowWrongClaim arrowEvidence;
+                            False => ^ eqWord8 tag 6 {
+                                True => answer (.std.low.convert.u32.nat allowance)
+                                    noDefinitions sort1 sort0;
+                                False => ^ eqWord8 tag 7 {
+                                    True => answer (.std.low.convert.u32.nat allowance)
+                                        noDefinitions sort0 sort0;
+                                    False => ^ eqWord8 tag 8 {
+                                        True => answer (.std.low.convert.u32.nat allowance)
+                                            noDefinitions sort2 (pi sort0 sort1);
+                                        False => ^ eqWord8 tag 9 {
+                                            True => answer (.std.low.convert.u32.nat allowance)
+                                                noDefinitions sort2 (pi sort1 sort0);
+                                            False => ^ eqWord8 tag 10 {
+                                                True => answer (.std.low.convert.u32.nat allowance)
+                                                    noDefinitions sort0
+                                                    (app identityTerm sort0);
+                                                False => ^ eqWord8 tag 11 {
+                                                    True => answer (.std.low.convert.u32.nat allowance)
+                                                        badDefinitions sort1 sort0;
+                                                    False => ^ eqWord8 tag 12 {
+                                                        True => answer (.std.low.convert.u32.nat allowance)
+                                                            noDefinitions (pi polyId polyId)
+                                                            (lam polyId (Term.Var 0));
+                                                        False => ^ eqWord8 tag 13 {
+                                                            True => answer (.std.low.convert.u32.nat allowance)
+                                                                noDefinitions lambdaShiftClaim
+                                                                lambdaShiftEvidence;
+                                                            False => ^ eqWord8 tag 14 {
+                                                                True => answer (.std.low.convert.u32.nat allowance)
+                                                                    noDefinitions
+                                                                    (argumentClaim
+                                                                        (app (Term.Var 3) (Term.Var 2)))
+                                                                    argumentEvidence;
+                                                                False => ^ eqWord8 tag 15 {
+                                                                    True => answer (.std.low.convert.u32.nat allowance)
+                                                                        noDefinitions
+                                                                        (argumentClaim
+                                                                            (app (Term.Var 3) (Term.Var 1)))
+                                                                        argumentEvidence;
+                                                                    False => ^ eqWord8 tag 16 {
+                                                                        True => answer (.std.low.convert.u32.nat allowance)
+                                                                            noDefinitions
+                                                                            (pi sort0 sort1)
+                                                                            (lam sort1 sort0);
+                                                                        False => error 2;
+                                                                    };
+                                                                };
+                                                            };
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+}
