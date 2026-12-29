@@ -9,7 +9,7 @@ mod resolver;
 use resolver::Resolver;
 
 use alloc::{borrow::Cow, string::String, vec::Vec};
-use core::{ffi::c_void, mem, slice, str};
+use core::{ffi::c_void, mem, num::NonZeroUsize, slice, str};
 use sigmal::{Artifact, CAbiType, Operation, Scalar, VariantField};
 #[cfg(not(any(target_os = "none", target_os = "uefi")))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -30,6 +30,57 @@ pub struct Evidence {
     unit_id: Bytes,
     package: Bytes,
     kind: u32,
+}
+type ReadRaw = unsafe extern "C" fn(*mut c_void, u64, *mut u8, usize, *mut usize) -> i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawInput {
+    unit_id: Bytes,
+    length: u64,
+    read_at: Option<ReadRaw>,
+    ctx: *mut c_void,
+}
+
+struct BorrowedRaw {
+    length: u64,
+    read_at: ReadRaw,
+    ctx: *mut c_void,
+}
+
+// SAFETY: this private adapter stays inside the synchronous build; callers keep its context live and synchronize shared contexts.
+unsafe impl Send for BorrowedRaw {}
+// SAFETY: reads in one build are sequential; callers synchronize contexts shared by concurrent builds.
+unsafe impl Sync for BorrowedRaw {}
+
+impl sigmal::RawStore for BorrowedRaw {
+    fn len(&self) -> u64 {
+        self.length
+    }
+
+    fn read_at(
+        &self,
+        offset: u64,
+        output: &mut [u8],
+    ) -> Result<Option<NonZeroUsize>, sigmal::ProviderError> {
+        if output.is_empty() {
+            return Err(sigmal::ProviderError::Failed);
+        }
+        let mut written = 0;
+        let status = unsafe {
+            (self.read_at)(
+                self.ctx,
+                offset,
+                output.as_mut_ptr(),
+                output.len(),
+                &raw mut written,
+            )
+        };
+        if status != 0 || written > output.len() {
+            return Err(sigmal::ProviderError::Failed);
+        }
+        Ok(NonZeroUsize::new(written))
+    }
 }
 #[repr(C)]
 pub struct Object {
@@ -459,14 +510,19 @@ pub unsafe extern "C" fn sigmal_proof_reference(
 
 type ReadPackage = unsafe extern "C" fn(*mut c_void, Bytes, resolver::Offer, *mut c_void) -> i32;
 
+#[repr(C)]
 #[derive(Default)]
 struct EvidenceInputs {
     entries: *const Evidence,
     count: usize,
     interfaces: *const Evidence,
     interface_count: usize,
+    raw_stores: *const RawInput,
+    raw_count: usize,
     reader: Option<ReadPackage>,
     ctx: *mut c_void,
+    resolver_bytes: usize,
+    source_bytes: usize,
 }
 
 // The caller keeps the callback and its context live for this request.
@@ -1067,6 +1123,12 @@ unsafe fn run(
         compiler.limits.steps = check_steps;
     }
     let evidence = evidence.unwrap_or_default();
+    if evidence.resolver_bytes != 0 {
+        compiler.limits.resolver_bytes = evidence.resolver_bytes;
+    }
+    if evidence.source_bytes != 0 {
+        compiler.limits.source_bytes = evidence.source_bytes;
+    }
     for entry in unsafe { table(evidence.entries, evidence.count)? } {
         let id = unsafe { text(entry.unit_id)? };
         let data = unsafe { read(entry.package) }.map_err(invalid)?;
@@ -1076,6 +1138,22 @@ unsafe fn run(
             2 => compiler.add_raw_unit(id, data).map_err(diag)?,
             _ => return Err(invalid("unknown evidence kind")),
         }
+    }
+    for entry in unsafe { table(evidence.raw_stores, evidence.raw_count)? } {
+        let id = unsafe { text(entry.unit_id)? };
+        let read_at = entry
+            .read_at
+            .ok_or_else(|| invalid("missing raw store callback"))?;
+        compiler
+            .add_raw_store(
+                id,
+                BorrowedRaw {
+                    length: entry.length,
+                    read_at,
+                    ctx: entry.ctx,
+                },
+            )
+            .map_err(diag)?;
     }
     for entry in unsafe { table(evidence.interfaces, evidence.interface_count)? } {
         if entry.kind != 0 {

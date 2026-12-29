@@ -486,6 +486,181 @@ static void test_raw_evidence(void) {
     sigmal_artifact_release(answer);
 }
 
+struct raw_fixture {
+    const uint8_t *bytes;
+    uint64_t length;
+    size_t quantum, reads, eof;
+    int fault;
+};
+
+static sigmal_status read_raw_fixture(void *ctx, uint64_t offset, uint8_t *out,
+                                      size_t capacity, size_t *written) {
+    struct raw_fixture *raw = ctx;
+    assert(capacity && out && written);
+    raw->reads++;
+    if (offset == raw->length) {
+        raw->eof++;
+        if (raw->fault == 4) {
+            out[0] = 0;
+            *written = 1;
+        } else {
+            *written = 0;
+        }
+        return SIGMAL_OK;
+    }
+    if (offset > raw->length) return SIGMAL_PROVIDER_FAILED;
+    if (raw->fault == 1) return SIGMAL_INPUT_MISSING;
+    if (raw->fault == 2) { *written = 0; return SIGMAL_OK; }
+    if (raw->fault == 3) { *written = capacity + 1; return SIGMAL_OK; }
+    uint64_t available = raw->length - offset;
+    size_t count = capacity < available ? capacity : (size_t)available;
+    if (count > raw->quantum) count = raw->quantum;
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t byte = raw->bytes ? raw->bytes[(size_t)offset + i] : (uint8_t)(offset + i);
+        out[i] = raw->fault == 5 && raw->eof ? byte ^ 1 : byte;
+    }
+    *written = count;
+    return SIGMAL_OK;
+}
+
+static sigmal_status select_raw_fixture(void *ctx, int32_t kind, sigmal_bytes key,
+                                        sigmal_bytes site, sigmal_offer offer, void *sink) {
+    assert(kind == SIGMAL_LOOKUP_TEXT && key.len == 5 &&
+           !memcmp(key.ptr, "asset", 5) && !site.len);
+    ++*(int *)ctx;
+    return offer(sink, B("raw"));
+}
+
+static void test_raw_stores(void) {
+    const uint8_t payload[] = {0xff, 0, '"'};
+    struct raw_fixture raw = {payload, sizeof payload, 1, 0, 0, 0};
+    sigmal_raw_store store = {B("raw"), sizeof payload, read_raw_fixture, &raw};
+    sigmal_build_inputs inputs = {0};
+    inputs.raw_stores = &store;
+    inputs.raw_count = 1;
+    sigmal_request request = {0};
+    request.source = B(".raw");
+    request.operation = SIGMAL_INTERFACE;
+    sigmal_artifact *from_store = NULL, *resident = NULL;
+    result observed = {0};
+    sigmal_delivery delivery = {&from_store, NULL, receive, &observed};
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    assert(raw.reads >= sizeof payload + 1 && raw.eof == 1);
+    sigmal_evidence evidence = {B("raw"), {payload, sizeof payload}, SIGMAL_EVIDENCE_RAW};
+    delivery.out = &resident;
+    assert(sigmal_build_with_evidence_into(&request, NULL, &evidence, 1, delivery) == SIGMAL_OK);
+    size_t stored_len = 0, resident_len = 0;
+    const uint8_t *stored = sigmal_artifact_view(from_store, &stored_len);
+    const uint8_t *direct = sigmal_artifact_view(resident, &resident_len);
+    assert(stored_len == resident_len && !memcmp(stored, direct, stored_len));
+    sigmal_artifact_release(from_store);
+    sigmal_artifact_release(resident);
+
+    int selections = 0;
+    sigmal_resolver resolver = {B("entry"), select_raw_fixture, &selections};
+    request.source = B(".std.core.bytes.length (.asset)");
+    request.operation = SIGMAL_NAT_BYTES;
+    delivery.out = &from_store;
+    from_store = NULL;
+    assert(sigmal_build_with_inputs_into(&request, &resolver, inputs, delivery) == SIGMAL_OK);
+    assert(selections == 1);
+    stored = sigmal_artifact_view(from_store, &stored_len);
+    assert(stored_len == 1 && stored[0] == 3);
+    sigmal_artifact_release(from_store);
+
+    request.source = B(".std.core.bytes.length (.raw)");
+    request.operation = SIGMAL_NAT_BYTES;
+    raw.bytes = NULL;
+    raw.quantum = 4096;
+    for (size_t i = 0; i < 3; ++i) {
+        const uint64_t lengths[] = {0, 65536, 65537};
+        raw.length = store.length = lengths[i];
+        raw.eof = 0;
+        from_store = NULL;
+        delivery.out = &from_store;
+        assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+        assert(raw.eof == 1);
+        stored = sigmal_artifact_view(from_store, &stored_len);
+        assert(stored_len == (i == 0 ? 0 : 3));
+        if (i == 1) assert(stored[0] == 0 && stored[1] == 0 && stored[2] == 1);
+        if (i == 2) assert(stored[0] == 1 && stored[1] == 0 && stored[2] == 1);
+        sigmal_artifact_release(from_store);
+    }
+
+    raw.length = store.length = 3;
+    raw.bytes = payload;
+    raw.quantum = 1;
+    request.source = B(".raw");
+    request.operation = SIGMAL_PROVE;
+    for (int fault = 1; fault <= 5; ++fault) {
+        raw.fault = fault;
+        raw.eof = 0;
+        from_store = NULL;
+        delivery.out = &from_store;
+        assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_PROVIDER_FAILED);
+        assert(!from_store);
+    }
+    raw.fault = 0;
+    store.read_at = NULL;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    store.read_at = read_raw_fixture;
+    inputs.evidence = &evidence;
+    inputs.evidence_count = 1;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_REQUEST_FAILED);
+    inputs.evidence = NULL;
+    inputs.evidence_count = 0;
+
+    raw.bytes = NULL;
+    raw.length = store.length = 16 * 1024 * 1024 + 1;
+    raw.quantum = 65536;
+    request.source = B(".std.core.bytes.length (.raw)");
+    request.operation = SIGMAL_NAT_BYTES;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_CHECK_INCOMPLETE);
+    inputs.resolver_bytes = (size_t)raw.length;
+    from_store = NULL;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    stored = sigmal_artifact_view(from_store, &stored_len);
+    assert(stored_len == 4 && stored[0] == 1 && stored[1] == 0 &&
+           stored[2] == 0 && stored[3] == 1);
+    sigmal_artifact_release(from_store);
+
+    request.source = B("0");
+    request.operation = SIGMAL_CHECK;
+    inputs.resolver_bytes = 0;
+    delivery.out = NULL;
+    size_t reads = raw.reads;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    assert(raw.reads == reads);
+
+    raw.length = store.length = 1024 * 1024 + 1;
+    inputs.resolver_bytes = (size_t)raw.length;
+    request.source = B(".raw");
+    request.operation = SIGMAL_PROVE;
+    request.check_steps = 16 * 1024 * 1024;
+    delivery.out = &from_store;
+    from_store = NULL;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_CHECK_INCOMPLETE);
+    inputs.source_bytes = 2 * 1024 * 1024;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+    sigmal_artifact_release(from_store);
+
+    raw.bytes = payload;
+    raw.length = store.length = 3;
+    raw.quantum = 3;
+    sigmal_raw_store other = {B("other"), 3, read_raw_fixture, &raw};
+    sigmal_raw_store stores[] = {store, other};
+    inputs.raw_stores = stores;
+    inputs.raw_count = 2;
+    inputs.resolver_bytes = 5;
+    request.source = B("a = .raw; .other");
+    request.operation = SIGMAL_CHECK;
+    request.check_steps = 0;
+    delivery.out = NULL;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_CHECK_INCOMPLETE);
+    inputs.resolver_bytes = 6;
+    assert(sigmal_build_with_inputs_into(&request, NULL, inputs, delivery) == SIGMAL_OK);
+}
+
 static void test_portable_local_brands(void) {
     sigmal_request request = {0};
     request.source = (sigmal_bytes){portable_local_brands, sizeof portable_local_brands};
@@ -2615,6 +2790,7 @@ int main(void) {
     test_one_float_record(SIGMAL_IR);
     test_interface();
     test_raw_evidence();
+    test_raw_stores();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_nat_fields(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);

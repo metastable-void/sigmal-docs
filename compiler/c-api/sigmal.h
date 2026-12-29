@@ -623,6 +623,52 @@ sigmal_status sigmal_build_with_interfaces_into(const sigmal_request *request,
                                                 sigmal_read_package read_package,
                                                 void *provider_ctx, sigmal_delivery delivery);
 
+/* A range-readable raw ByteString unit. read_at receives a nonempty writable
+   buffer and an aligned writable count slot, both valid only during the call.
+   Return SIGMAL_OK and set *written to 1..capacity for a read before length;
+   short reads are allowed. At offset == length, return SIGMAL_OK with zero
+   bytes, including for an empty unit. The checker probes this offset to catch
+   an overlong value. A zero count before length, a count above capacity, or
+   any nonzero status is a provider failure. The bytes and declared length
+   must describe one pinned revision throughout the build. Reads in one build
+   are sequential on its calling thread and may repeat. Synchronize a context
+   shared by concurrent builds.
+   Do not unwind, longjmp, or reenter the compiler from a callback. */
+typedef sigmal_status (*sigmal_read_raw)(void *ctx, uint64_t offset,
+                                        uint8_t *out, size_t capacity, size_t *written);
+typedef struct {
+    sigmal_bytes unit_id;
+    uint64_t length;
+    sigmal_read_raw read_at;
+    void *ctx;
+} sigmal_raw_store;
+
+/* Zero-initialize this descriptor. Evidence, interfaces, and raw stores share
+   the same logical ID space. resolver_bytes is the total allowance for
+   selected unit IDs and dependencies, including raw units; zero keeps the
+   16 MiB default. Unused raw stores are not charged. source_bytes is the
+   allowance for each source or produced proof/interface package; zero keeps
+   the 1 MiB default. Neither field lifts the 16 MiB materialization limit
+   for a stored raw value. The tables, callback code, and contexts remain
+   valid until return. The build owns its result; it retains no raw callback.
+   Use the link API for a LINK_OBJECTS request. */
+typedef struct {
+    const sigmal_evidence *evidence;
+    size_t evidence_count;
+    const sigmal_evidence *interfaces;
+    size_t interface_count;
+    const sigmal_raw_store *raw_stores;
+    size_t raw_count;
+    sigmal_read_package read_package;
+    void *package_ctx;
+    size_t resolver_bytes;
+    size_t source_bytes;
+} sigmal_build_inputs;
+sigmal_status sigmal_build_with_inputs_into(const sigmal_request *request,
+                                            const sigmal_resolver *resolver,
+                                            sigmal_build_inputs inputs,
+                                            sigmal_delivery delivery);
+
 /* For a pure scalar entry, pass arity + 1 bytes. Each byte is one tag
    below, in argument order followed by the result. Use SIGMAL_IR,
    SIGMAL_OBJECT or SIGMAL_LINK and leave import_u32 empty. The resolver,

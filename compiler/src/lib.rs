@@ -475,17 +475,16 @@ impl Compiler {
 
     /// Register a raw unit in caller-owned external storage. The store must
     /// remain readable and pinned while a checked value retains its bytes.
-    /// The compiler verifies the complete unit when it is first imported.
+    /// The compiler verifies and charges the complete unit when first imported;
+    /// an unused store consumes no resolver byte budget.
     /// Proof writing and code generation currently materialize at most 16 MiB.
     pub fn add_raw_store(&mut self, id: &str, store: impl RawStore + 'static) -> Result<()> {
         let too_large = || Diagnostic {
             unit: Some(id.into()),
             ..Diagnostic::limit("raw unit byte limit exceeded")
         };
-        let length = usize::try_from(store.len()).map_err(|_| too_large())?;
-        if length > self.limits.resolver_bytes {
-            return Err(too_large());
-        }
+        // DECISION(2026-12-29): Charge stored raw bytes on import. Why: an unused external asset must not spend the resolver budget. Rejected: registration-time charge (it rejects unrelated checks).
+        usize::try_from(store.len()).map_err(|_| too_large())?;
         self.attach(id, Cow::Borrowed(&[]), EvidenceKind::Raw)?;
         self.evidence
             .get_mut(id)

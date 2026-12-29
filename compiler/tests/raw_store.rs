@@ -43,6 +43,28 @@ fn memory(bytes: &[u8], quantum: usize) -> Memory {
 }
 
 #[test]
+fn an_unused_store_does_not_spend_the_selected_unit_budget() {
+    let mut compiler = Compiler::new();
+    compiler.limits.resolver_bytes = 4;
+    compiler
+        .add_raw_store("asset", memory(b"abcde", 2))
+        .unwrap();
+    assert_eq!(compiler.check(b"0").unwrap().as_nat(), Some(0));
+    assert_eq!(
+        compiler.check(b".asset").unwrap_err().kind,
+        ErrorKind::Limit
+    );
+    compiler.limits.resolver_bytes = 5;
+    assert_eq!(
+        compiler
+            .check(b".std.core.bytes.length (.asset)")
+            .unwrap()
+            .as_nat(),
+        Some(5)
+    );
+}
+
+#[test]
 fn stored_raw_matches_resident_proof_bytes() {
     #[cfg(target_has_atomic = "ptr")]
     fn assert_send_sync<T: Send + Sync>() {}

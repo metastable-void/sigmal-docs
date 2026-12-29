@@ -439,9 +439,28 @@ pub unsafe extern "C" fn sigmal_build_with_interfaces_into(
         count,
         interfaces,
         interface_count,
+        raw_stores: ptr::null(),
+        raw_count: 0,
         reader: read_package,
         ctx: provider_ctx,
+        resolver_bytes: 0,
+        source_bytes: 0,
     };
+    unsafe { build_into(request, resolver, None, None, Some(inputs), delivery) }
+}
+
+/// Build with in-memory evidence and range-readable raw units.
+///
+/// # Safety
+/// Follow sigmal.h. Every raw callback and its context must remain valid and
+/// pinned until this call returns. The callback must return normally.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sigmal_build_with_inputs_into(
+    request: *const Request,
+    resolver: *const Resolver,
+    inputs: super::EvidenceInputs,
+    delivery: Delivery,
+) -> i32 {
     unsafe { build_into(request, resolver, None, None, Some(inputs), delivery) }
 }
 
