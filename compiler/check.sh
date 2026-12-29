@@ -1171,6 +1171,26 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-source-check-caller.c \
             "$work/source-check.o" -o "$work/source-check-caller"
         "$work/source-check-caller"
+        "$cli" x86_64-ir sourceProof program/2 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit sourceCheck=book/src/examples/program-source-check.sigmal \
+            --unit dependentProof=book/src/examples/program-dependent-proof-check.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-source-proof-pipeline.sigmal \
+            > "$work/source-proof-pipeline.ll"
+        # shortcut: this composition uses external llc until the embedded object path handles its size.
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/source-proof-pipeline.o" "$work/source-proof-pipeline.ll"
+        test -z "$("$llvm_nm" -u "$work/source-proof-pipeline.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-proof-pipeline-caller.c \
+            "$work/source-proof-pipeline.o" -o "$work/source-proof-pipeline-caller"
+        "$work/source-proof-pipeline-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
             compiler/tests/program-source-check-caller.c \
             "$work/source-check.o" -o "$work/source-proof-emit"

@@ -1,0 +1,51 @@
+&{ List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; widen; } = .machine;
+
+:: The Sigmal source checker emits a package. The Sigmal proof checker
+:: checks it against the caller's closed goal before returning that package.
+:: Input is one byte giving the length of the complete canonical CBOR
+:: goal frame, then that frame, then the source checker's input frame.
+:: The caller supplies the goal, source tag and external type key; only the
+:: source text may come from an untrusted provider. The two words bound the
+:: stages separately. Errors start with 0 for source, 1 for proof, or 2 for
+:: pipeline framing, followed by the stage's error byte.
+:: shortcut: goal frames fit in one U8 length; use a wide length when
+:: the checker accepts larger caller goals.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Parts = &{ head : Bytes; tail : Bytes; };
+append = \ (a : Bytes) (b : Bytes) -> Bytes = ^ a {
+    Nil => b;
+    Cons x rest => cons x (append rest b);
+};
+split = \ (n : Nat) (bytes : Bytes) -> Option Parts = ^ n {
+    Zero => Option.Some Parts (&{ head = nil; tail = bytes; });
+    S k => ^ bytes {
+        Nil => Option.None Parts;
+        Cons x rest => ^ split k rest {
+            None => Option.None Parts;
+            Some p => Option.Some Parts (&{
+                head = cons x p.head; tail = p.tail;
+            });
+        };
+    };
+};
+source = .sourceCheck;
+proof = .dependentProof;
+\ (input : Bytes) (sourceAllowance : U32) (proofAllowance : U32)
+    -> Result Bytes Bytes = ^ input {
+    Nil => Result.Err Bytes Bytes (cons 2 (cons 2 nil));
+    Cons frameSize rest => ^ split
+        (.std.low.convert.u32.nat (widen frameSize)) rest {
+        None => Result.Err Bytes Bytes (cons 2 (cons 2 nil));
+        Some parts => ^ source parts.tail sourceAllowance {
+            Err code => Result.Err Bytes Bytes (cons 0 code);
+            Ok package => ^ proof
+                (cons 18 (append parts.head package)) proofAllowance {
+                Err code => Result.Err Bytes Bytes (cons 1 code);
+                Ok _ => Result.Ok Bytes Bytes package;
+            };
+        };
+    };
+}

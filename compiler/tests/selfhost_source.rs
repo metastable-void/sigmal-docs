@@ -110,6 +110,61 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
 }
 
 #[test]
+fn sigmal_source_and_proof_checkers_lower_as_one_program() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 5_000_000;
+    compiler.limits.steps = 100_000_000;
+    let checked = compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/program-source-proof-pipeline.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("sourceCheck") => b"sourceCheck",
+                    Lookup::Read("sourceCheck") => {
+                        include_bytes!("../../book/src/examples/program-source-check.sigmal")
+                    }
+                    Lookup::Text("dependentProof") => b"dependentProof",
+                    Lookup::Read("dependentProof") => {
+                        include_bytes!(
+                            "../../book/src/examples/program-dependent-proof-check.sigmal"
+                        )
+                    }
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    Lookup::Text("unitResolve") => b"unitResolve",
+                    Lookup::Read("unitResolve") => {
+                        include_bytes!("../../book/src/examples/program-unit-resolve.sigmal")
+                    }
+                    Lookup::Text("unitResolveCore") => b"unitResolveCore",
+                    Lookup::Read("unitResolveCore") => {
+                        include_bytes!("../../book/src/examples/program-unit-resolve-core.sigmal")
+                    }
+                    Lookup::Text("tokenSeed") => b"tokenSeed",
+                    Lookup::Read("tokenSeed") => {
+                        include_bytes!("../../book/src/examples/program-token-seed.sigmal")
+                    }
+                    Lookup::Text("itemParse") => b"itemParse",
+                    Lookup::Read("itemParse") => {
+                        include_bytes!("../../book/src/examples/program-item-parse.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("sourceProof", 2)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@sourceProof("));
+    }
+}
+
+#[test]
 fn source_checker_reuses_context_across_source_windows() {
     let mut compiler = Compiler::new();
     compiler.limits.nodes = 1_000_000;

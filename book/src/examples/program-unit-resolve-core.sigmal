@@ -452,6 +452,45 @@ ready = \ (atEof : Bool) (mode : U8) (source : Bytes) -> Bool = ^ atEof {
         False => Bool.False;
     };
 };
+NamedCase = &{
+    source : Bytes; base : U64; size : U64; names : Bindings;
+    binder : Row; part : Item; equals : Row; rhs : Rows;
+    allowance : U32; external : External;
+};
+resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
+    ^ eqWord8 c.equals.kind 61 {
+    False => ^ .itemParse
+        (encode c.part.rows
+        (record 5 c.part.stopFirst c.part.stopFirst nil))
+        c.allowance {
+        Ok _ => itemError 1;
+        Err code => Result.Err Resolved Bytes code;
+    };
+    True => ^ isName c.binder.kind {
+        False => itemError 2;
+        True => ^ lookup c.source c.base c.size
+            c.binder.first c.binder.end c.names {
+            Some _ => itemError 6;
+            None => ^ parseInitializer c.source c.base c.size
+                c.names c.rhs c.part.stopFirst c.allowance c.external {
+                Err code => Result.Err Resolved Bytes code;
+                Ok tree => {
+                    :: FAILED(2026-12-30): A record base field shadowed the source cursor -> leading trivia reached the checker. Now: trim before constructing the record.
+                    window = at c.source c.base c.binder.first;
+                    Result.Ok Resolved Bytes (&{
+                        mode = 0;
+                        base = c.binder.first;
+                        end = c.size;
+                        nameEnd = c.binder.end;
+                        rows = append tree
+                            (record 9 c.binder.first c.part.stopEnd nil);
+                        source = window;
+                    })
+                };
+            };
+        };
+    };
+};
 one = \ (atEof : Bool) (base : U64) (source : Bytes)
     (names : Bindings) (external : External) (allowance : U32)
     -> Result Resolved Bytes = {
@@ -505,52 +544,18 @@ one = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                     True => ^ rest {
                                                         Nil => itemError 1;
                                                         Cons equals rhs =>
-                                                        ^ eqWord8
-                                                            equals.kind 61 {
-                                                            False => ^ .itemParse
-                                                                (encode part.rows
-                                                                (record 5 part.stopFirst
-                                                                part.stopFirst nil))
-                                                                allowance {
-                                                                Ok _ => itemError 1;
-                                                                Err code => Result.Err
-                                                                    Resolved Bytes code;
-                                                            };
-                                                            True => ^ isName
-                                                                binder.kind {
-                                                                False => itemError 2;
-                                                                True => ^ lookup
-                                                                    source base size
-                                                                    binder.first
-                                                                    binder.end names {
-                                                                    Some _ => itemError 6;
-                                                                    None => ^ parseInitializer
-                                                                        source base size names
-                                                                        rhs part.stopFirst
-                                                                        allowance external {
-                                                                        Err code => Result.Err
-                                                                            Resolved Bytes code;
-                                                                        Ok tree => {
-                                                                            :: FAILED(2026-12-30): A record base field shadowed the source cursor -> leading trivia reached the checker. Now: trim before constructing the record.
-                                                                            window = at source
-                                                                                base binder.first;
-                                                                            Result.Ok
-                                                                            Resolved Bytes (&{
-                                                                            mode = 0;
-                                                                            base = binder.first;
-                                                                            end = size;
-                                                                            nameEnd = binder.end;
-                                                                            rows = append tree
-                                                                                (record 9
-                                                                                binder.first
-                                                                                part.stopEnd nil);
-                                                                            source = window;
-                                                                        })
-                                                                        };
-                                                                    };
-                                                                };
-                                                            };
-                                                        };
+                                                            resolveNamed (&{
+                                                                source = source;
+                                                                base = base;
+                                                                size = size;
+                                                                names = names;
+                                                                binder = binder;
+                                                                part = part;
+                                                                equals = equals;
+                                                                rhs = rhs;
+                                                                allowance = allowance;
+                                                                external = external;
+                                                            });
                                                     };
                                                 };
                                             };
