@@ -211,6 +211,70 @@ int main(void) {
     application[sizeof(application) - 2] = 0;
     if (run(application, sizeof(application), 64) != 2)
         return 52;
+    uint8_t requested[sizeof(package) + 4];
+    requested[0] = 18;
+    requested[1] = 0x43;
+    requested[2] = 0x82;
+    requested[3] = 2;
+    requested[4] = 1;
+    memcpy(requested + 5, package + 1, sizeof(package) - 1);
+    if (run(requested, sizeof(requested), 64) != 257)
+        return 54;
+    if (run(requested, sizeof(requested), 6) != 3)
+        return 55;
+    requested[4] = 2;
+    if (run(requested, sizeof(requested), 64) != 1)
+        return 56;
+    requested[3] = 1;
+    requested[4] = 0;
+    if (run(requested, sizeof(requested), 64) != 2)
+        return 57;
+    requested[3] = 2;
+    requested[4] = 1;
+    requested[1] = 0x44;
+    if (run(requested, sizeof(requested), 64) != 2)
+        return 58;
+    requested[1] = 0x43;
+    requested[sizeof(requested) - 4] = 0;
+    if (run(requested, sizeof(requested), 64) != 1)
+        return 59;
+    static const uint8_t ill_typed_goal[] = {
+        0x83, 5, 0x83, 4, 0x82, 2, 1, 0x82, 2, 1, 0x82, 2, 1
+    };
+    uint8_t ill_typed[2 + sizeof(ill_typed_goal) + sizeof(package) - 1];
+    ill_typed[0] = 18;
+    ill_typed[1] = 0x40 + sizeof(ill_typed_goal);
+    memcpy(ill_typed + 2, ill_typed_goal, sizeof(ill_typed_goal));
+    memcpy(ill_typed + 2 + sizeof(ill_typed_goal), package + 1,
+           sizeof(package) - 1);
+    if (run(ill_typed, sizeof(ill_typed), 128) != 1)
+        return 60;
+    static const uint8_t alias_suffix[] = {
+        0x81, 0x82, 0x82, 2, 2, 0x82, 2, 1,
+        0x82, 1, 0, 0x82, 2, 0
+    };
+    uint8_t alias[5 + 23 + sizeof(alias_suffix)];
+    memcpy(alias, requested, 5);
+    memcpy(alias + 5, package + 1, 23);
+    memcpy(alias + 28, alias_suffix, sizeof(alias_suffix));
+    if (run(alias, sizeof(alias), 128) != 257)
+        return 61;
+    alias[3] = 1;
+    alias[4] = 0;
+    if (run(alias, sizeof(alias), 128) != 2)
+        return 62;
+    static const uint8_t two_definition_suffix[] = {
+        0x82, 0x82, 0x82, 2, 2, 0x82, 2, 1,
+        0x82, 0x82, 1, 0, 0x82, 2, 0,
+        0x82, 1, 0, 0x82, 1, 1
+    };
+    uint8_t two_definitions[5 + 23 + sizeof(two_definition_suffix)];
+    memcpy(two_definitions, requested, 5);
+    memcpy(two_definitions + 5, package + 1, 23);
+    memcpy(two_definitions + 28, two_definition_suffix,
+           sizeof(two_definition_suffix));
+    if (run(two_definitions, sizeof(two_definitions), 128) != 257)
+        return 63;
     uint8_t tower[256];
     size_t used = 0;
     memcpy(tower, package, 24);

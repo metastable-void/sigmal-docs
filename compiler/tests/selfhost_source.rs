@@ -53,6 +53,8 @@ fn dependent_checker_package_cases_have_reference_verdicts() {
         .add_portable_package("p", accepted.to_vec())
         .unwrap();
     assert!(checker.check(b".p").is_ok());
+    assert!(checker.check(b".p : $ { 1 }").is_ok());
+    assert!(checker.check(b".p : $ { 2 }").is_err());
 
     let mut wrong_claim = accepted.to_vec();
     let claim_level = wrong_claim.len() - 4;

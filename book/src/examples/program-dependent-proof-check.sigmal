@@ -3,8 +3,11 @@
 
 :: First dependent proof-checking seed. Tag 17 reads a caller-supplied
 :: family-free, import-free version 1 or 2 package in the first profile.
+:: Tag 18 reads a caller-framed byte string containing a closed goal,
+:: then checks the following package against its claim and that goal.
 :: Its terms use forms 0 through 5 and its definitions are transparent.
-:: Success checks the package's own claim. Codes are 1 ill-typed,
+:: Success checks the package's own claim and, for tag 18, the goal.
+:: Codes are 1 ill-typed or mismatched,
 :: 2 malformed or out of scope, 3 allowance spent, 4 unsupported,
 :: and 251 failed input. Checker calls share one remaining-work value.
 :: shortcut: bounded list lookup and index comparisons are uncharged;
@@ -488,35 +491,49 @@ checkDefinitions = \ (pending : Definitions) -> Nat -> Definitions
         };
     };
 };
-checkPackage = \ (fuel : Nat) (definitions : Definitions)
+checkClaim = \ (fuel : Nat) (definitions : Definitions)
     (claim : Term) (evidence : Term) (work : Nat)
+    -> Result (Progress Bool) U8 =
+    ^ infer fuel definitions (List.Nil Term) claim work {
+    Err code => failBool code;
+    Ok claimType => ^ whnf fuel definitions claimType.value
+        claimType.work {
+        Err code => failBool code;
+        Ok exposed => ^ exposed.value {
+            Sort _ => ^ infer fuel definitions (List.Nil Term)
+                evidence exposed.work {
+                Err code => failBool code;
+                Ok evidenceType => ^ conv fuel definitions
+                    evidenceType.value claim evidenceType.work {
+                    Err code => failBool code;
+                    Ok sameType => ^ sameType.value {
+                        False => failBool 1;
+                        True => okBool Bool.True sameType.work;
+                    };
+                };
+            };
+            Var _ => failBool 1;
+            Def _ => failBool 1;
+            Pi _ => failBool 1;
+            Lam _ => failBool 1;
+            App _ => failBool 1;
+        };
+    };
+};
+checkPackage = \ (fuel : Nat) (definitions : Definitions)
+    (claim : Term) (evidence : Term) (goal : Option Term) (work : Nat)
     -> Result (Progress Bool) U8 =
     ^ checkDefinitions definitions fuel (List.Nil Definition) work {
     Err code => failBool code;
-    Ok checked => ^ infer fuel checked.value (List.Nil Term)
-        claim checked.work {
+    Ok checked => ^ checkClaim fuel checked.value claim evidence
+        checked.work {
         Err code => failBool code;
-        Ok claimType => ^ whnf fuel checked.value claimType.value
-            claimType.work {
-            Err code => failBool code;
-            Ok exposed => ^ exposed.value {
-                Sort _ => ^ infer fuel checked.value (List.Nil Term)
-                    evidence exposed.work {
-                    Err code => failBool code;
-                    Ok evidenceType => ^ conv fuel checked.value
-                        evidenceType.value claim evidenceType.work {
-                        Err code => failBool code;
-                        Ok sameType => ^ sameType.value {
-                            False => failBool 1;
-                            True => okBool Bool.True sameType.work;
-                        };
-                    };
-                };
-                Var _ => failBool 1;
-                Def _ => failBool 1;
-                Pi _ => failBool 1;
-                Lam _ => failBool 1;
-                App _ => failBool 1;
+        Ok own => ^ own.value {
+            False => failBool 1;
+            True => ^ goal {
+                None => okBool Bool.True own.work;
+                Some expected => checkClaim fuel checked.value expected
+                    evidence own.work;
             };
         };
     };
@@ -584,14 +601,18 @@ argumentEvidence = lam sort0 (lam (pi (Term.Var 0) sort0)
         (lam (app (Term.Var 2) (Term.Var 1)) (Term.Var 0)))));
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
-answer = \ (fuel : Nat) (defs : Definitions) (ty : Term) (value : Term)
-    -> Result Bytes Bytes = ^ checkPackage fuel defs ty value fuel {
+answerFor = \ (fuel : Nat) (defs : Definitions) (ty : Term)
+    (value : Term) (goal : Option Term)
+    -> Result Bytes Bytes = ^ checkPackage fuel defs ty value goal fuel {
     Err code => error code;
     Ok accepted => ^ accepted.value {
         False => error 1;
         True => Result.Ok Bytes Bytes (cons 1 nil);
     };
 };
+answer = \ (fuel : Nat) (defs : Definitions) (ty : Term) (value : Term)
+    -> Result Bytes Bytes = answerFor fuel defs ty value
+        (Option.None Term);
 Parsed = \ (A : $ { 0 }) -> $ { 0 } =
     &{ value : A; rest : Bytes; };
 readByte = \ (input : Bytes) -> Result (Parsed U8) U8 = ^ input {
@@ -826,7 +847,7 @@ readDefinitions = \ (count : Nat) -> Nat -> Nat -> Bytes
             };
         };
 };
-readPackageBody = \ (fuel : Nat) (input : Bytes)
+readPackageBody = \ (fuel : Nat) (goal : Option Term) (input : Bytes)
     -> Result Bytes Bytes = ^ readText input {
     Err code => error code;
     Ok profile => ^ sameBytes profile.value (bytes.toList b"first") {
@@ -852,9 +873,9 @@ readPackageBody = \ (fuel : Nat) (input : Bytes)
                                         Err code => error code;
                                         Ok evidence => ^ evidence.rest {
                                             Cons _ _ => error 2;
-                                            Nil => answer fuel
+                                            Nil => answerFor fuel
                                                 definitions.value claim.value
-                                                evidence.value;
+                                                evidence.value goal;
                                         };
                                     };
                                 };
@@ -866,7 +887,8 @@ readPackageBody = \ (fuel : Nat) (input : Bytes)
         };
     };
 };
-readPackage = \ (fuel : Nat) (input : Bytes) -> Result Bytes Bytes =
+readPackage = \ (fuel : Nat) (goal : Option Term) (input : Bytes)
+    -> Result Bytes Bytes =
     ^ readHead 0x80 input {
     Err code => error code;
     Ok header => ^ readText header.rest {
@@ -880,7 +902,7 @@ readPackage = \ (fuel : Nat) (input : Bytes) -> Result Bytes Bytes =
                     True => ^ sameNat version.value 0 {
                         True => error 2;
                         False => ^ sameNat header.value 8 {
-                            True => readPackageBody fuel version.rest;
+                            True => readPackageBody fuel goal version.rest;
                             False => error 2;
                         };
                     };
@@ -902,11 +924,30 @@ readPackage = \ (fuel : Nat) (input : Bytes) -> Result Bytes Bytes =
         };
     };
 };
+readFramedGoal = \ (fuel : Nat) (input : Bytes)
+    -> Result Bytes Bytes = ^ readHead 0x40 input {
+    Err code => error code;
+    Ok length => ^ takeBytes length.value length.rest {
+        Err code => error code;
+        Ok framed => ^ readTerm fuel 0 0 framed.value {
+            Err code => error code;
+            Ok requested => ^ requested.rest {
+                Cons _ _ => error 2;
+                Nil => readPackage fuel (Option.Some Term requested.value)
+                    framed.rest;
+            };
+        };
+    };
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
     Nil => error 2;
     Cons tag rest => ^ eqWord8 tag 17 {
-        True => readPackage (.std.low.convert.u32.nat allowance) rest;
-        False => ^ rest {
+        True => readPackage (.std.low.convert.u32.nat allowance)
+            (Option.None Term) rest;
+        False => ^ eqWord8 tag 18 {
+            True => readFramedGoal (.std.low.convert.u32.nat allowance)
+                rest;
+            False => ^ rest {
         Cons _ _ => error 2;
         Nil => ^ eqWord8 tag 2 {
             True => error 251;
@@ -983,6 +1024,7 @@ readPackage = \ (fuel : Nat) (input : Bytes) -> Result Bytes Bytes =
                 };
             };
         };
+    };
     };
     };
 }
