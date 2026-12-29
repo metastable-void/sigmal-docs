@@ -1075,6 +1075,29 @@ case $(uname -s):$(uname -m) in
             > "$work/token-outline-caller.wasm"
         test "$(wasm-interp "$work/token-outline-caller.wasm" -r check_scan_outline)" = \
             'check_scan_outline() => i32:0'
+        "$cli" x86_64-object itemParse program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-item-parse.sigmal > "$work/item-parse.o"
+        test -z "$("$llvm_nm" -u "$work/item-parse.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-item-parse-caller.c \
+            "$work/item-parse.o" -o "$work/item-parse-caller"
+        "$work/item-parse-caller"
+        "$cli" wasm32-object itemParse program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-item-parse.sigmal > "$work/item-parse.wasm.o"
+        wasm-validate "$work/item-parse.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/item-parse.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-item-parse-caller.c \
+            -o "$work/item-parse-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_item_parse \
+            --object "caller=$work/item-parse-caller.wasm.o" \
+            --object "parse=$work/item-parse.wasm.o" \
+            > "$work/item-parse-caller.wasm"
+        test "$(wasm-interp "$work/item-parse-caller.wasm" -r check_item_parse)" = \
+            'check_item_parse() => i32:0'
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"

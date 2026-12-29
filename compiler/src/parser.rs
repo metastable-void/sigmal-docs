@@ -1240,4 +1240,99 @@ mod tests {
             assert!(parse(&source).is_err(), "{source}");
         }
     }
+
+    #[test]
+    fn sigmal_item_parser_agrees_on_application_trees() {
+        fn flatten(expr: &Expr, tokens: &[Token], out: &mut Vec<(u8, u64, u64)>) {
+            let (kind, span) = match &expr.kind {
+                Form::Var(key) => (
+                    if spelling(key)
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    {
+                        1
+                    } else {
+                        3
+                    },
+                    &key.span,
+                ),
+                Form::Number(_) => (
+                    2,
+                    &tokens
+                        .iter()
+                        .find(|token| {
+                            matches!(&token.kind, Kind::Number(_))
+                                && expr.span.start <= token.span.start
+                                && token.span.end <= expr.span.end
+                        })
+                        .expect("number token inside its expression")
+                        .span,
+                ),
+                Form::Apply(left, right) => {
+                    flatten(left, tokens, out);
+                    flatten(right, tokens, out);
+                    (4, &expr.span)
+                }
+                _ => panic!("unexpected expression: {expr:?}"),
+            };
+            out.push((kind, span.start as u64, span.end as u64));
+        }
+
+        let mut compiler = crate::Compiler::new();
+        compiler.limits.steps = 10_000_000;
+        compiler.limits.nodes = 1_000_000;
+        let checked = compiler
+            .check(include_bytes!(
+                "../../book/src/examples/program-item-parse.sigmal"
+            ))
+            .unwrap();
+        let scanner = compiler
+            .check(include_bytes!(
+                "../../book/src/examples/program-token-seed.sigmal"
+            ))
+            .unwrap();
+        for source in [
+            "f x y", "f (x y)", "(f x) y", "((f))", "((f x))", "f (x) y", "f (1)", "a + b",
+            "a & b", "a # b", "a $ b", "a @ b", "+ x", "123", "((123))",
+        ] {
+            let tokens = lex(source).unwrap();
+            let mut session = scanner.session().unwrap();
+            let mut frame = Vec::new();
+            frame.push(1);
+            frame.extend_from_slice(source.as_bytes());
+            let mut input = session.step(&frame).unwrap().unwrap();
+            input.extend(session.step(&[0]).unwrap().unwrap());
+            let output = checked
+                .eval_program_with_words(&input, &[(tokens.len() + 1) as u32])
+                .unwrap()
+                .unwrap();
+            let (records, remainder) = output.as_chunks::<17>();
+            assert!(remainder.is_empty());
+            let actual = records
+                .iter()
+                .map(|row| {
+                    (
+                        row[0],
+                        u64::from_le_bytes(row[1..9].try_into().unwrap()),
+                        u64::from_le_bytes(row[9..17].try_into().unwrap()),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut expected = Vec::new();
+            flatten(&parse(source).unwrap(), &tokens, &mut expected);
+            assert_eq!(actual, expected, "{source:?}");
+        }
+        for count in [63, 64] {
+            let application = "f ".repeat(count);
+            let grouping = "(".repeat(count) + "f" + &")".repeat(count);
+            for source in [application, grouping] {
+                assert_eq!(parse(&source).is_ok(), count == 63, "{source:?}");
+            }
+        }
+        for count in 60..=64 {
+            let right = "f (".repeat(count) + "x" + &")".repeat(count);
+            assert_eq!(parse(&right).is_ok(), count < 63, "right {count}");
+        }
+    }
 }

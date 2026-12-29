@@ -1,0 +1,216 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; U64; bitOr64; eqWord8; lowByte; lowWord; ltWord8; ltWord64;
+   shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; wrapSub8; widen;
+   widenWord; } = .machine;
+
+:: Parse the name, numeral, grouping, and application subset of one expression.
+:: Input is the scanner's 17-byte token records, including its EOF record.
+:: Ok is a child-before-parent list of kind/start/end records: 1 text name,
+:: 2 numeral, 3 symbolic name, 4 application. Leaf spans cover their tokens;
+:: application spans cover their written expressions, including grouping.
+:: Err is one byte: 1 invalid, 2 unsupported, 3 record allowance spent,
+:: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
+:: The U32 allowance counts token records, not all work performed per record.
+:: shortcut: records come from the pinned scanner; validate them before
+:: accepting arbitrary record bytes from an untrusted caller.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Entry = &{ kind : U8; first : U64; end : U64; };
+Entries = List Entry;
+empty = List.Nil Entry;
+entry = List.Cons Entry;
+Tree = &{ kind : U8; first : U64; end : U64; depth : U8; };
+Merged = &{ tree : Tree; rows : Entries; };
+Frame = &{ parent : Option Tree; first : U64; };
+State = &{ frames : List Frame; depth : U8; current : Option Tree;
+           previous : U64; rows : Entries; };
+Word = &{ value : U64; rest : Bytes; };
+Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
+
+read64 = \ (n : Nat) (shift : U64) (value : U64) (bytes : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = bytes; });
+    S k => ^ bytes {
+        Nil => Option.None Word;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+token = \ (bytes : Bytes) -> Option Token = ^ bytes {
+    Nil => Option.None Token;
+    Cons kind tail => ^ read64 8 0 0 tail {
+        None => Option.None Token;
+        Some first => ^ read64 8 0 0 first.rest {
+            None => Option.None Token;
+            Some last => Option.Some Token (&{ kind = kind; first = first.value;
+                end = last.value; rest = last.rest; });
+        };
+    };
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+record = \ (kind : U8) (first : U64) (end : U64) (tail : Bytes)
+    -> Bytes = cons kind (u64 first (u64 end tail));
+encode = \ (rows : Entries) (tail : Bytes) -> Bytes = ^ rows {
+    Nil => tail;
+    Cons row rest => encode rest
+        (record row.kind row.first row.end tail);
+};
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+
+leaf = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
+    True => Bool.True;
+    False => ^ eqWord8 kind 2 {
+        True => Bool.True;
+        False => ^ eqWord8 kind 3 {
+            True => Bool.True;
+            False => ^ eqWord8 kind 35 {
+                True => Bool.True;
+                False => ^ eqWord8 kind 36 {
+                    True => Bool.True;
+                    False => ^ eqWord8 kind 38 {
+                        True => Bool.True;
+                        False => eqWord8 kind 64;
+                    };
+                };
+            };
+        };
+    };
+};
+leafKind = \ (kind : U8) -> U8 = ^ eqWord8 kind 1 {
+    True => 1;
+    False => ^ eqWord8 kind 2 { True => 2; False => 3; };
+};
+merge = \ (left : Option Tree) (right : Tree) (rows : Entries)
+    -> Result Merged U8 = ^ left {
+    None => Result.Ok Merged U8 (&{ tree = right; rows = rows; });
+    Some prior => {
+        depth = ^ ltWord8 prior.depth right.depth {
+            True => right.depth; False => prior.depth;
+        };
+        ^ eqWord8 depth 63 {
+            True => Result.Err Merged U8 4;
+            False => {
+                tree : Tree = &{ kind = 4; first = prior.first; end = right.end;
+                    depth = wrapAdd8 depth 1; };
+                node : Entry = &{ kind = 4; first = tree.first; end = tree.end; };
+                Result.Ok Merged U8 (&{ tree = tree;
+                    rows = entry node rows; })
+            };
+        }
+    };
+};
+group = \ (tree : Tree) (first : U64) (end : U64)
+    (rows : Entries) -> Entries = ^ eqWord8 tree.kind 4 {
+    True => ^ rows {
+        Nil => rows;
+        Cons _ rest => entry (&{ kind = 4; first = first; end = end; })
+            rest;
+    };
+    False => rows;
+};
+advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
+    -> Result Bytes Bytes = ^ fuel {
+    Zero => error 3;
+    S k => ^ token bytes {
+        None => error 1;
+        Some t => ^ ltWord64 t.first s.previous {
+            True => error 1;
+            False => ^ ltWord64 t.end t.first {
+                True => error 1;
+                False => ^ eqWord8 t.kind 5 {
+                    True => ^ t.rest {
+                        Nil => ^ s.frames {
+                            Nil => ^ s.current {
+                                None => error 1;
+                                Some _ => Result.Ok Bytes Bytes
+                                    (encode s.rows nil);
+                            };
+                            Cons _ _ => error 1;
+                        };
+                        Cons _ _ => error 1;
+                    };
+                    False => ^ eqWord8 t.kind 40 {
+                        True => ^ eqWord8 s.depth 63 {
+                            True => error 4;
+                            False => advance k t.rest (&{
+                                frames = List.Cons Frame
+                                    (&{ parent = s.current; first = t.first; }) s.frames;
+                                depth = wrapAdd8 s.depth 1;
+                                current = Option.None Tree;
+                                previous = t.end;
+                                rows = s.rows;
+                            });
+                        };
+                        False => ^ eqWord8 t.kind 41 {
+                            True => ^ s.frames {
+                                Nil => error 1;
+                                Cons frame rest => ^ s.current {
+                                    None => error 1;
+                                    Some tree => {
+                                        grouped = &{ kind = tree.kind;
+                                            first = frame.first; end = t.end;
+                                            depth = tree.depth; };
+                                        rows = group tree frame.first t.end
+                                            s.rows;
+                                        ^ merge frame.parent grouped rows {
+                                            Ok joined => advance k t.rest (&{
+                                                frames = rest;
+                                                depth = wrapSub8 s.depth 1;
+                                                current = Option.Some Tree
+                                                    joined.tree;
+                                                previous = t.end;
+                                                rows = joined.rows;
+                                            });
+                                            Err code => error code;
+                                        }
+                                    };
+                                };
+                            };
+                            False => ^ leaf t.kind {
+                                True => {
+                                    kind = leafKind t.kind;
+                                    ^ merge s.current (&{
+                                        kind = kind; first = t.first;
+                                        end = t.end; depth = 1;
+                                    }) (entry (&{ kind = kind; first = t.first;
+                                        end = t.end; }) s.rows) {
+                                        Ok joined => advance k t.rest (&{
+                                            frames = s.frames; depth = s.depth;
+                                            current = Option.Some Tree joined.tree;
+                                            previous = t.end;
+                                            rows = joined.rows;
+                                        });
+                                        Err code => error code;
+                                    }
+                                    };
+                                False => ^ eqWord8 t.kind 0 {
+                                    True => error 1;
+                                    False => ^ ltWord8 247 t.kind {
+                                        True => ^ ltWord8 253 t.kind {
+                                            True => error 1;
+                                            False => error t.kind;
+                                        };
+                                        False => error 2;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes =
+  advance (.std.low.convert.u32.nat allowance) input (&{
+    frames = List.Nil Frame; depth = 0;
+    current = Option.None Tree; previous = 0; rows = empty;
+})
