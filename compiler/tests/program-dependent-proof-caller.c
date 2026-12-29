@@ -26,14 +26,53 @@ static int outcome(uint8_t mode, uint32_t allowance) {
     return run(&mode, 1, allowance);
 }
 
+static int framed_goal(const char *name, const uint8_t *package,
+                       size_t package_len) {
+    static const uint8_t nat[] = {0x82, 10, 0};
+    static const uint8_t unit[] = {0x82, 10, 1};
+    static const uint8_t sort[] = {0x82, 2, 0};
+    static const uint8_t function[] = {0x83, 3, 0x82, 10, 0, 0x82, 10, 0};
+    const uint8_t *goal = NULL;
+    size_t goal_len = 0;
+    if (strcmp(name, "nat") == 0) {
+        goal = nat;
+        goal_len = sizeof(nat);
+    } else if (strcmp(name, "unit") == 0) {
+        goal = unit;
+        goal_len = sizeof(unit);
+    } else if (strcmp(name, "sort") == 0) {
+        goal = sort;
+        goal_len = sizeof(sort);
+    } else if (strcmp(name, "function") == 0) {
+        goal = function;
+        goal_len = sizeof(function);
+    } else {
+        return -1;
+    }
+    static uint8_t packet[65535 + 2 + sizeof(function)];
+    packet[0] = 18;
+    packet[1] = (uint8_t)(0x40 + goal_len);
+    memcpy(packet + 2, goal, goal_len);
+    memcpy(packet + 2 + goal_len, package, package_len);
+    return run(packet, 2 + goal_len + package_len, 8192);
+}
+
 int main(int argc, char **argv) {
-    if (argc == 2 && strcmp(argv[1], "--stdin") == 0) {
+    if ((argc == 2 && strcmp(argv[1], "--stdin") == 0) ||
+        (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
-        static uint8_t packet[65536];
-        packet[0] = 17;
-        size_t length = fread(packet + 1, 1, sizeof(packet) - 1, stdin);
+        static uint8_t package[65535];
+        size_t length = fread(package, 1, sizeof(package), stdin);
         if (ferror(stdin) || fgetc(stdin) != EOF || ferror(stdin))
             return 75;
+        if (argc == 4) {
+            int good = framed_goal(argv[2], package, length);
+            int bad = framed_goal(argv[3], package, length);
+            return good != 257 ? 93 : bad != 1 ? 94 : 0;
+        }
+        static uint8_t packet[65536];
+        packet[0] = 17;
+        memcpy(packet + 1, package, length);
         int result = run(packet, length + 1, 8192);
         return result == 257 ? 0 : result > 0 && result < 256 ? result : 90;
     }

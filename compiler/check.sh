@@ -1181,6 +1181,19 @@ case $(uname -s):$(uname -m) in
                 < "$work/source-proof-import.sigmal" > "$work/source-replayed-$n.cbor"
             "$work/dependent-proof-caller" --stdin < "$work/source-proof-$n.cbor"
             "$work/dependent-proof-caller" --stdin < "$work/source-replayed-$n.cbor"
+            case $n in
+                0) goal=nat; wrong=sort ;;
+                9|12) goal=function; wrong=nat ;;
+                16|18) goal=sort; wrong=nat ;;
+                17) goal=unit; wrong=nat ;;
+                *) goal= ;;
+            esac
+            if [ -n "$goal" ]; then
+                "$work/dependent-proof-caller" --stdin-goals "$goal" "$wrong" \
+                    < "$work/source-proof-$n.cbor"
+                "$work/dependent-proof-caller" --stdin-goals "$goal" "$wrong" \
+                    < "$work/source-replayed-$n.cbor"
+            fi
         done
         "$cli" x86_64-object itemCheck program \
             --check-steps 100000000 --check-nodes 5000000 \
