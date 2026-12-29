@@ -12,6 +12,10 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
             None,
             |query, offer| {
                 offer(match query {
+                    Lookup::Text("unitResolve") => b"unitResolve",
+                    Lookup::Read("unitResolve") => {
+                        include_bytes!("../../book/src/examples/program-unit-resolve.sigmal")
+                    }
                     Lookup::Text("tokenSeed") => b"tokenSeed",
                     Lookup::Read("tokenSeed") => {
                         include_bytes!("../../book/src/examples/program-token-seed.sigmal")
@@ -36,7 +40,7 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
 
 #[test]
 fn the_reference_checker_agrees_on_the_source_examples() {
-    let compiler = Compiler::new();
+    let mut compiler = Compiler::new();
     for (source, ty) in [
         ("\\ (x : Nat) -> Nat = x", "Nat -> Nat"),
         ("\\ (f : Nat -> Nat) -> Nat = f 0", "(Nat -> Nat) -> Nat"),
@@ -56,6 +60,25 @@ fn the_reference_checker_agrees_on_the_source_examples() {
         "(\\ (x : Nat) -> Nat = x) x",
     ] {
         let source = format!("&{{ Nat; }} = .std.core; {source}");
+        assert!(compiler.check(source.as_bytes()).is_err(), "{source}");
+    }
+    for source in [
+        "&{ Nat; } = .std.core; A=Nat; id=\\ (x : A) -> A = x; id 3",
+        "&{ Nat; } = .std.core; A=Nat; B=A -> A; B",
+    ] {
+        assert!(compiler.check(source.as_bytes()).is_ok(), "{source}");
+    }
+    compiler.add_unit("nat", b".std.core.Nat").unwrap();
+    for source in [
+        "N=.nat;f=\\ (x : N) -> N = x;f 0",
+        "N=.nat;A=N;f=\\ (x : A) -> A = x;f 0",
+    ] {
+        assert!(compiler.check(source.as_bytes()).is_ok(), "{source}");
+    }
+    for source in [
+        "N=.nat;f=\\ (x : N) -> N = N;f",
+        "N=.nat;f=\\ (x : N) -> N -> N = x;f",
+    ] {
         assert!(compiler.check(source.as_bytes()).is_err(), "{source}");
     }
 }

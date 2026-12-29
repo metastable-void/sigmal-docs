@@ -1150,6 +1150,7 @@ case $(uname -s):$(uname -m) in
             'check_simple() => i32:0'
         "$cli" x86_64-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
+            --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
             < book/src/examples/program-source-check.sigmal > "$work/source-check.o"
@@ -1160,6 +1161,7 @@ case $(uname -s):$(uname -m) in
         "$work/source-check-caller"
         "$cli" wasm32-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
+            --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
             < book/src/examples/program-source-check.sigmal > "$work/source-check.wasm.o"

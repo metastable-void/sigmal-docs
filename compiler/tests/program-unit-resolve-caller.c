@@ -20,19 +20,29 @@ static int row(const uint8_t *bytes, size_t index, uint8_t kind,
     return item[0] == kind && word(item + 1) == first && word(item + 9) == end;
 }
 
-static int run(const char *source, uint8_t tag, uint32_t allowance,
-               uint8_t *output, size_t *length) {
+static int run_key(const char *key, const char *source, uint8_t tag,
+                   uint32_t allowance, uint8_t *output, size_t *length) {
     uint8_t input[512];
-    size_t size = 0;
+    size_t key_size = 0, size = 0;
+    while (key[key_size] != '\0')
+        ++key_size;
     while (source[size] != '\0')
         ++size;
-    if (size + 1 > sizeof(input))
+    if (key_size > 255 || size + key_size + 2 > sizeof(input))
         return -1;
     input[0] = tag;
+    input[1] = (uint8_t)key_size;
+    for (size_t i = 0; i < key_size; ++i)
+        input[i + 2] = (uint8_t)key[i];
     for (size_t i = 0; i < size; ++i)
-        input[i + 1] = (uint8_t)source[i];
-    return unitResolve(input, size + 1, allowance, output, 4096, length,
-                       scratch, 524288);
+        input[i + key_size + 2] = (uint8_t)source[i];
+    return unitResolve(input, size + key_size + 2, allowance, output,
+                       4096, length, scratch, 524288);
+}
+
+static int run(const char *source, uint8_t tag, uint32_t allowance,
+               uint8_t *output, size_t *length) {
+    return run_key("", source, tag, allowance, output, length);
 }
 
 static int fails(const char *source, uint8_t tag, uint32_t allowance,
@@ -62,6 +72,40 @@ int check_unit_resolve(void) {
     if (run("& = 1; &", 0, 20, output, &length) != 0 || length != 51 ||
         !row(output, 2, 8, 7, 0))
         return 14;
+    if (run_key("nat", "N=.nat;f=\\ (x : N) -> N = x;f 0",
+                0, 21, output, &length) != 0 || length != 187 ||
+        !row(output, 0, 10, 3, 0) || !row(output, 1, 9, 0, 7) ||
+        !row(output, 2, 8, 16, 0) || !row(output, 5, 8, 26, 12) ||
+        !row(output, 10, 4, 28, 31))
+        return 52;
+    if (run_key("nat", "N=.nat;N", 0, 10,
+                output, &length) != 0 || length != 51 ||
+        !row(output, 2, 8, 7, 0))
+        return 53;
+    if (run("N=.nat;0", 0, 10, output, &length) != 4 ||
+        length != 1 || output[0] != 5)
+        return 54;
+    if (run_key("nat", "N=.na;0", 0, 10,
+                output, &length) != 4 || length != 1 || output[0] != 5)
+        return 55;
+    if (run_key("nat", "N=.int;0", 0, 10,
+                output, &length) != 4 || length != 1 || output[0] != 5)
+        return 59;
+    if (run_key("nat", "N=.;", 0, 10,
+                output, &length) != 4 || length != 1 || output[0] != 1 ||
+        run_key("nat", "N=.1;", 0, 10,
+                output, &length) != 4 || length != 1 || output[0] != 1)
+        return 60;
+    if (run_key("nat", "N=.nat.x;0", 0, 10,
+                output, &length) != 4 || length != 1 || output[0] != 2)
+        return 56;
+    if (run_key("nat", "N=.nat;N=0;N", 0, 15,
+                output, &length) != 4 || length != 1 || output[0] != 6)
+        return 57;
+    if (run_key("nat", "N=.nat;f=\\ (x : N) -> N = x;f 0",
+                0, 20, output, &length) != 4 ||
+        length != 1 || output[0] != 3)
+        return 58;
     if (run("^ = 1; 2", 0, 20, output, &length) != 0 || length != 51 ||
         !row(output, 0, 2, 4, 5) || !row(output, 1, 9, 0, 6) ||
         !row(output, 2, 2, 7, 8))
@@ -239,7 +283,7 @@ int check_unit_resolve(void) {
             return 23;
     }
     {
-        const uint8_t input[] = {0, 'a', '=', '1', ';', 'a'};
+        const uint8_t input[] = {0, 0, 'a', '=', '1', ';', 'a'};
         uint8_t small[1] = {0x5a};
         size_t required = 77;
         if (unitResolve(input, sizeof(input), 20, small, sizeof(small),

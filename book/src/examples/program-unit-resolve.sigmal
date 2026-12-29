@@ -5,12 +5,14 @@
 
 :: Resolve names in a complete ASCII unit of `name = expression;` bindings
 :: followed by an optional expression. Expressions use the item parser subset.
-:: Input is tag 0 followed by source bytes, or tag 2 for failed source read.
-:: The U32 word is a total scanner-record allowance, including EOF.
+:: Input is tag 0, one byte of external key length, that key, then source;
+:: tag 2 reports a failed source read. Length zero supplies no external key.
+:: The U32 word limits parser records after scanning, including EOF.
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder
-:: enters scope at kind 6 and leaves at kind 7.
+:: enters scope at kind 6 and leaves at kind 7. Kind 10 names external key 0
+:: from an exact `name = .key;` initializer.
 :: Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
 :: 4 depth, 5 unbound, 6 duplicate, or a scanner fault (248 through 253).
 :: shortcut: complete source and parser calls retain scratch; use pinned
@@ -29,6 +31,7 @@ Binding = &{ first : U64; end : U64; text : Bytes; };
 Bindings = List Binding;
 noBindings = List.Nil Binding;
 binding = List.Cons Binding;
+External = &{ text : Bytes; size : U64; };
 Word = &{ value : U64; rest : Bytes; };
 Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
 Item = &{ rows : Rows; tail : Bytes; stop : U8;
@@ -89,6 +92,13 @@ sourceLength = \ (bytes : Bytes) -> U64 = ^ bytes {
 length = \ (bytes : Bytes) -> Nat = ^ bytes {
     Nil => 0;
     Cons _ rest => Nat.S (length rest);
+};
+drop = \ (n : Nat) (bytes : Bytes) -> Option Bytes = ^ n {
+    Zero => Option.Some Bytes bytes;
+    S k => ^ bytes {
+        Nil => Option.None Bytes;
+        Cons _ rest => drop k rest;
+    };
 };
 skip = \ (n : Nat) (bytes : Bytes) -> Bytes = ^ n {
     Zero => bytes;
@@ -261,8 +271,43 @@ parseExpression = \ (source : Bytes) (size : U64)
         Ok tree => resolveRows (length tree) source size names tree;
     }
 };
+rootKey = \ (rows : Rows) -> Option Row = ^ rows {
+    Nil => Option.None Row;
+    Cons dot rest => ^ eqWord8 dot.kind 46 {
+        False => Option.None Row;
+        True => ^ rest {
+            Nil => Option.Some Row dot;
+            Cons key tail => ^ tail {
+                Nil => Option.Some Row key;
+                Cons _ _ => Option.None Row;
+            };
+        };
+    };
+};
+keyMatches = \ (source : Bytes) (size : U64) (key : Row)
+    (external : External) -> Bool = ^ valid size key.first key.end {
+    False => Bool.False;
+    True => ^ eqWord64 (wrapSub64 key.end key.first) external.size {
+        False => Bool.False;
+        True => sameBytes (.std.low.convert.u64.nat external.size)
+            (skip (.std.low.convert.u64.nat key.first) source) external.text;
+    };
+};
+parseInitializer = \ (source : Bytes) (size : U64) (names : Bindings)
+    (rows : Rows) (at : U64) (allowance : U32) (external : External)
+    -> Result Bytes Bytes = ^ rootKey rows {
+    None => parseExpression source size names rows at allowance;
+    Some key => ^ isName key.kind {
+        False => error 1;
+        True => ^ keyMatches source size key external {
+            False => error 5;
+            True => Result.Ok Bytes Bytes (record 10 key.first 0 nil);
+        };
+    };
+};
 unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (size : U64)
     (bytes : Bytes) (names : Bindings) (out : Chunks) (allowance : U32)
+    (external : External)
     -> Result Bytes Bytes = ^ fuel {
     Zero => error 3;
     S k => ^ take budget 0 bytes empty {
@@ -289,8 +334,8 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (size : U64)
                         False => error 1;
                         True => ^ lookup source size first.first first.end names {
                             Some _ => error 6;
-                            None => ^ parseExpression source size names rhs
-                                part.stopFirst allowance {
+                            None => ^ parseInitializer source size names rhs
+                                part.stopFirst allowance external {
                                 Err code => Result.Err Bytes Bytes code;
                                 Ok tree => unit k part.remaining source size part.tail
                                     (binding (&{ end = first.end;
@@ -298,7 +343,8 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (size : U64)
                                             first.first) source;
                                         first = first.first; }) names)
                                     (chunk (record 9 first.first
-                                        part.stopEnd nil) (chunk tree out)) allowance;
+                                        part.stopEnd nil) (chunk tree out))
+                                    allowance external;
                             };
                         };
                     };
@@ -324,27 +370,38 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (size : U64)
 };
 
 scanner = .tokenSeed;
+scan = \ (source : Bytes) (external : External) (allowance : U32)
+    -> Result Bytes Bytes = {
+    first = scanner.step scanner.start (cons 1 source);
+    ^ first.output {
+        Err _ => error first.state.fault;
+        Ok tokens => {
+            last = scanner.step first.state (cons 0 nil);
+            ^ last.output {
+                Err _ => error last.state.fault;
+                Ok end => unit (.std.low.convert.u32.nat allowance)
+                    (.std.low.convert.u32.nat allowance)
+                    source (sourceLength source) (append tokens end)
+                    noBindings noChunks allowance external;
+            }
+        };
+    }
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
     Nil => error 253;
-    Cons tag source => ^ eqWord8 tag 2 {
+    Cons tag rest => ^ eqWord8 tag 2 {
         True => error 251;
         False => ^ eqWord8 tag 0 {
             False => error 253;
-            True => {
-                first = scanner.step scanner.start (cons 1 source);
-                ^ first.output {
-                    Err _ => error first.state.fault;
-                    Ok tokens => {
-                        last = scanner.step first.state (cons 0 nil);
-                        ^ last.output {
-                            Err _ => error last.state.fault;
-                            Ok end => unit (.std.low.convert.u32.nat allowance)
-                                (.std.low.convert.u32.nat allowance)
-                                source (sourceLength source) (append tokens end)
-                                noBindings noChunks allowance;
-                        }
-                    };
-                }
+            True => ^ rest {
+                Nil => error 253;
+                Cons keySize tail =>
+                    ^ drop (.std.low.convert.u32.nat (widen keySize)) tail {
+                    None => error 253;
+                    Some source => scan source (&{
+                        text = tail; size = widenWord (widen keySize);
+                    }) allowance;
+                };
             };
         };
     };
