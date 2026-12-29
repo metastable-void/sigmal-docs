@@ -126,7 +126,7 @@ pub struct Build<'a> {
     output_bytes: usize,
 }
 
-fn digits(text: &str, error: &'static str) -> Result<usize, &'static str> {
+pub(crate) fn digits(text: &str, error: &'static str) -> Result<usize, &'static str> {
     if !text.bytes().all(|c| c.is_ascii_digit()) {
         return Err(error);
     }

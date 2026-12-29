@@ -7,8 +7,36 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
+if printf '0' | "$cli" check --check-nodes 1 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'term limit exceeded' "$tmp/err"
+if printf '0' | "$cli" check --check-steps 1 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'checking step limit exceeded' "$tmp/err"
+if printf '0' | "$cli" interface --check-steps 1 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'checking step limit exceeded' "$tmp/err"
+printf '0' | "$cli" interface --check-steps 100000 > "$tmp/out" 2> "$tmp/err"
+test -s "$tmp/out" && test ! -s "$tmp/err"
+if printf '0' | "$cli" check --check-nodes 0 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'check allowance must be positive' "$tmp/err"
+if printf '0' | "$cli" check --check-steps 1 --check-steps 2 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'duplicate check allowance' "$tmp/err"
 printf 'ab' | "$cli" eval "$src/program-result.sigmal" > "$tmp/out" 2> "$tmp/err"
 printf 'ab' | cmp - "$tmp/out"
+test ! -s "$tmp/err"
+awk 'BEGIN { for (i = 0; i < 60000; i++) printf "a" }' > "$tmp/large-input"
+if "$cli" eval "$src/program-list-length.sigmal" < "$tmp/large-input" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'term limit exceeded' "$tmp/err"
+if "$cli" eval "$src/program-list-length.sigmal" --check-nodes 500000 \
+    < "$tmp/large-input" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'checking step limit exceeded' "$tmp/err"
+"$cli" eval "$src/program-list-length.sigmal" --check-nodes 500000 --check-steps 10000000 \
+    < "$tmp/large-input" > "$tmp/out" 2> "$tmp/err"
+printf '\140\352' | cmp - "$tmp/out"
 test ! -s "$tmp/err"
 status=0
 printf 'a\000b' | "$cli" eval "$src/program-result.sigmal" > "$tmp/out" 2> "$tmp/err" || status=$?
@@ -687,6 +715,12 @@ test -s "$tmp/err"
     --unit map=book/src/examples/vector-map.sigmal \
     < book/src/examples/map-add-two.sigmal > "$tmp/map.ll"
 "$cli" ir addTwo 1 < book/src/examples/add-two.sigmal > "$tmp/direct.ll"
+if "$cli" ir addTwo 1 --check-steps 1 < book/src/examples/add-two.sigmal \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+grep -Fq 'checking step limit exceeded' "$tmp/err"
+"$cli" ir addTwo 1 --check-steps 2000000 < book/src/examples/add-two.sigmal > "$tmp/out"
+cmp "$tmp/direct.ll" "$tmp/out"
 cmp "$tmp/map.ll" "$tmp/direct.ll"
 "$cli" check < book/src/examples/list-proof.sigmal
 "$cli" check < book/src/examples/keyed-list.sigmal
