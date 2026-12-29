@@ -1137,12 +1137,23 @@ case $(uname -s):$(uname -m) in
         "$work/simple-check-caller"
         "$cli" x86_64-object dependentProof program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
             < book/src/examples/program-dependent-proof-check.sigmal > "$work/dependent-proof.o"
         test -z "$("$llvm_nm" -u "$work/dependent-proof.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        "$cli" x86_64-object kernelProbe program/1 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            < book/src/examples/selfhost-kernel-interface.sigmal \
+            > "$work/dependent-kernel-probe.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-dependent-kernel-caller.c \
+            "$work/dependent-kernel-probe.o" \
+            -o "$work/dependent-kernel-probe-caller"
+        "$work/dependent-kernel-probe-caller"
         "$cli" wasm32-object simpleCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-simple-check.sigmal > "$work/simple-check.wasm.o"
@@ -1175,6 +1186,7 @@ case $(uname -s):$(uname -m) in
             --check-steps 100000000 --check-nodes 5000000 \
             --unit sourceCheck=book/src/examples/program-source-check.sigmal \
             --unit dependentProof=book/src/examples/program-dependent-proof-check.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

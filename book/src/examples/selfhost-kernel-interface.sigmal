@@ -1,0 +1,38 @@
+&{ Bool; List; Result; } = .std.core;
+&{ U8; U32; } = .machine;
+&{ Term; Definition; infer; put; conv; checkClaim; } =
+    .dependentKernel;
+
+definitions = List.Nil Definition;
+context = List.Nil Term;
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+\ (_input : Bytes) (allowance : U32)
+    -> Result Bytes Bytes = {
+    work = .std.low.convert.u32.nat allowance;
+    ^ put (Term.Var 0) 0 (Term.Sort 0) work {
+        Err code => error code;
+        Ok substituted => ^ infer substituted.work definitions context
+            substituted.value substituted.work {
+            Err code => error code;
+            Ok inferred => ^ conv inferred.work definitions
+                inferred.value (Term.Sort 1) inferred.work {
+                Err code => error code;
+                Ok same => ^ same.value {
+                    False => error 1;
+                    True => ^ checkClaim same.work definitions
+                        (Term.Sort 1) (Term.Sort 0) same.work {
+                        Err code => error code;
+                        Ok verdict => ^ verdict.value {
+                            False => error 1;
+                            True => Result.Ok Bytes Bytes (cons 1 nil);
+                        };
+                    };
+                };
+            };
+        };
+    }
+}

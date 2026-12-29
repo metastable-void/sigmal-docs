@@ -33,15 +33,55 @@ fn dependent_checker_seed_checks_and_lowers_without_llvm() {
     compiler.limits.nodes = 5_000_000;
     compiler.limits.steps = 100_000_000;
     let checked = compiler
-        .check(include_bytes!(
-            "../../book/src/examples/program-dependent-proof-check.sigmal"
-        ))
+        .check_with(
+            include_bytes!("../../book/src/examples/program-dependent-proof-check.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("dependentKernel") => b"dependentKernel",
+                    Lookup::Read("dependentKernel") => {
+                        include_bytes!("../../book/src/examples/program-dependent-kernel.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
         .unwrap();
     for target in [Target::X86_64, Target::Wasm32] {
         let ir = Export::new("dependentProof", 1)
             .program_ir(&checked, target)
             .unwrap();
         assert!(ir.contains("@dependentProof("));
+    }
+}
+
+#[test]
+fn dependent_kernel_exports_can_be_used_by_another_sigmal_unit() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 5_000_000;
+    compiler.limits.steps = 100_000_000;
+    let checked = compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/selfhost-kernel-interface.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("dependentKernel") => b"dependentKernel",
+                    Lookup::Read("dependentKernel") => {
+                        include_bytes!("../../book/src/examples/program-dependent-kernel.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("kernelProbe", 1)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@kernelProbe("));
     }
 }
 
@@ -129,6 +169,10 @@ fn sigmal_source_and_proof_checkers_lower_as_one_program() {
                         include_bytes!(
                             "../../book/src/examples/program-dependent-proof-check.sigmal"
                         )
+                    }
+                    Lookup::Text("dependentKernel") => b"dependentKernel",
+                    Lookup::Read("dependentKernel") => {
+                        include_bytes!("../../book/src/examples/program-dependent-kernel.sigmal")
                     }
                     Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
                     Lookup::Read("sourceCheckCore") => {

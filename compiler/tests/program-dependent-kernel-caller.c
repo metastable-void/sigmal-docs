@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+
+extern int kernelProbe(const uint8_t *, size_t, uint32_t,
+                       uint8_t *, size_t, size_t *, uint64_t *, size_t);
+
+static uint64_t scratch[1048577];
+
+int main(void) {
+    uint8_t output[2] = {0};
+    size_t length = 0;
+    scratch[1048576] = UINT64_C(0x847d31a64b829ce5);
+    if (kernelProbe(NULL, 0, 8192, output, sizeof(output), &length,
+                    scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1 ||
+        scratch[1048576] != UINT64_C(0x847d31a64b829ce5))
+        return 1;
+    if (kernelProbe(NULL, 0, 0, output, sizeof(output), &length,
+                    scratch, 1048576) != 4 ||
+        length != 1 || output[0] != 3)
+        return 2;
+    return 0;
+}
