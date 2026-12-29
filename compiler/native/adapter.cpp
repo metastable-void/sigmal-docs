@@ -108,6 +108,14 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
   }
   // DECISION(2026-12-27): Reset LLVM codegen options for each object. Why: Wasm changes the process-global jump-table threshold and otherwise changes a later x86 object. Rejected: client call-order restrictions (they break reproducibility).
   llvm::cl::ResetAllOptionOccurrences();
+  if (llvm::Triple(triple).isWasm()) {
+    // DECISION(2026-12-29): Bound Wasm jump tables. Why: a large sparse term switch can silently lose branches in LLVM's Wasm lowering. Rejected: disabling all jump tables (small dispatches still benefit from them).
+    auto &options = llvm::cl::getRegisteredOptions();
+    auto limit = options.find("max-jump-table-size");
+    if (limit == options.end())
+      return dest.error("LLVM lacks a Wasm jump-table size limit");
+    static_cast<llvm::cl::opt<unsigned> *>(limit->second)->setValue(4096);
+  }
 
   llvm::LLVMContext llvmContext;
   llvm::SMDiagnostic parseError;
