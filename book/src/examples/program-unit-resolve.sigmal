@@ -181,7 +181,9 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                         stopEnd = t.end; remaining = k; });
                     False => Result.Err Item U8 1;
                 };
-                False => ^ eqWord8 t.kind 123 {
+                False => ^ eqWord8 t.kind 92 {
+                    True => Result.Err Item U8 2;
+                    False => ^ eqWord8 t.kind 123 {
                     True => Result.Err Item U8 2;
                     False => ^ eqWord8 t.kind 125 {
                         True => Result.Err Item U8 2;
@@ -204,6 +206,7 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                                         end = t.end; }) acc);
                             };
                         };
+                    };
                     };
                 };
             };

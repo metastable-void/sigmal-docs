@@ -115,6 +115,7 @@ int check_unit_resolve(void) {
         !fails("f x = 1; x", 0, 20, 2) ||
         !fails("_ = 1;", 0, 20, 2) ||
         !fails("&{ Nat; } = .std.core; Nat", 0, 30, 2) ||
+        !fails("N=1;x=2;f=\\ (x : N) -> N = x;f", 0, 50, 2) ||
         !fails("a = ({ x = 1; x });", 0, 30, 2) ||
         !fails("a = (1; a", 0, 20, 1))
         return 18;

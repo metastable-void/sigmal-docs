@@ -56,6 +56,48 @@ int check_item_parse(void) {
     if (itemParse(input, 16, 2, output, 4096, &length, scratch,
                   262144) != 4 || length != 1 || output[0] != 1)
         return 8;
+    token(input, 92, 0, 1);
+    token(input + 17, 40, 2, 3);
+    token(input + 34, 1, 3, 4);
+    token(input + 51, 58, 5, 6);
+    token(input + 68, 1, 7, 10);
+    token(input + 85, 41, 10, 11);
+    token(input + 102, 128, 12, 14);
+    token(input + 119, 1, 15, 18);
+    token(input + 136, 61, 19, 20);
+    token(input + 153, 1, 21, 22);
+    token(input + 170, 5, 22, 22);
+    if (run(input, 11, output, &length) != 0 || length != 85 ||
+        !equal(output, 0, 1, 7, 10) || !equal(output, 1, 6, 3, 4) ||
+        !equal(output, 2, 1, 15, 18) || !equal(output, 3, 1, 21, 22) ||
+        !equal(output, 4, 7, 0, 22))
+        return 40;
+    if (itemParse(input, 11 * 17, 10, output, 4096, &length, scratch,
+                  262144) != 4 || length != 1 || output[0] != 3)
+        return 41;
+    token(input + 136, 5, 18, 18);
+    if (run(input, 9, output, &length) != 4 || length != 1 || output[0] != 2)
+        return 42;
+    token(input + 136, 61, 19, 20);
+    token(input + 153, 5, 20, 20);
+    if (run(input, 10, output, &length) != 4 || length != 1 || output[0] != 1)
+        return 43;
+    token(input + 17, 251, 0, 0);
+    if (run(input, 2, output, &length) != 4 || length != 1 || output[0] != 251)
+        return 44;
+    token(input + 17, 128, 2, 4);
+    token(input + 34, 5, 4, 4);
+    if (run(input, 3, output, &length) != 4 || length != 1 || output[0] != 1)
+        return 45;
+    token(input + 17, 40, 2, 3);
+    token(input + 34, 1, 3, 4);
+    token(input + 51, 58, 4, 5);
+    token(input + 68, 1, 5, 6);
+    token(input + 85, 41, 6, 7);
+    token(input + 102, 40, 7, 8);
+    token(input + 119, 5, 8, 8);
+    if (run(input, 8, output, &length) != 4 || length != 1 || output[0] != 2)
+        return 46;
     token(input, 1, UINT64_C(0x100000002), UINT64_C(0x100000003));
     token(input + 17, 5, UINT64_C(0x100000003), UINT64_C(0x100000003));
     if (run(input, 2, output, &length) != 0 || length != 17 ||

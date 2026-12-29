@@ -1148,6 +1148,33 @@ case $(uname -s):$(uname -m) in
             > "$work/simple-check-caller.wasm"
         test "$(wasm-interp "$work/simple-check-caller.wasm" -r check_simple)" = \
             'check_simple() => i32:0'
+        "$cli" x86_64-object sourceCheck program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-source-check.sigmal > "$work/source-check.o"
+        test -z "$("$llvm_nm" -u "$work/source-check.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-check-caller.c \
+            "$work/source-check.o" -o "$work/source-check-caller"
+        "$work/source-check-caller"
+        "$cli" wasm32-object sourceCheck program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-source-check.sigmal > "$work/source-check.wasm.o"
+        wasm-validate "$work/source-check.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/source-check.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-source-check-caller.c \
+            -o "$work/source-check-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_source_check \
+            --object "caller=$work/source-check-caller.wasm.o" \
+            --object "checker=$work/source-check.wasm.o" \
+            > "$work/source-check-caller.wasm"
+        test "$(wasm-interp "$work/source-check-caller.wasm" -r check_source_check)" = \
+            'check_source_check() => i32:0'
         "$cli" x86_64-object unitStore program \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-unit-store.sigmal > "$work/unit-store.o"

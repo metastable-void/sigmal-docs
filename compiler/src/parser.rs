@@ -1290,6 +1290,16 @@ mod tests {
                     flatten(codomain, tokens, out);
                     (5, &expr.span)
                 }
+                Form::Lambda(params, result, body) if params.len() == 1 => {
+                    let (Some(binder), domain) = &params[0] else {
+                        panic!("expected a named parameter: {expr:?}");
+                    };
+                    flatten(domain, tokens, out);
+                    out.push((6, binder.span.start as u64, binder.span.end as u64));
+                    flatten(result, tokens, out);
+                    flatten(body, tokens, out);
+                    (7, &expr.span)
+                }
                 _ => panic!("unexpected expression: {expr:?}"),
             };
             out.push((kind, span.start as u64, span.end as u64));
@@ -1326,6 +1336,13 @@ mod tests {
             "((123))",
             "A -> B",
             "A -> B -> C",
+            "\\ (x : Nat) -> Nat = x",
+            "\\ (f : Nat -> Nat) -> Nat = f 0",
+            "(\\ (x : A) -> B = x) 0",
+            "f \\ (x : A) -> B = g x",
+            "A -> \\ (x : A) -> B = x",
+            "\\ (x : A) -> B = \\ (y : C) -> D = x",
+            "\\ (x : \\ (y : A) -> B = y) -> C = x",
         ] {
             let tokens = lex(source).unwrap();
             let mut session = scanner.session().unwrap();
