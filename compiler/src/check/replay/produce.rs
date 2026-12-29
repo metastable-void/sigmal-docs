@@ -599,7 +599,7 @@ impl Writer<'_> {
         {
             return Ok(Array(vec![Uint(10), Uint(self.family(id, d)?)]));
         }
-        // Keep recursive binders, records and matches off the larger value-writing frame.
+        // Keep recursive forms off the larger value-writing frame.
         match self.k.get(id).clone() {
             Node::Pi {
                 var,
@@ -639,6 +639,7 @@ impl Writer<'_> {
             Node::Cases { subject, elim } => self.elimination(subject, *elim, d),
             Node::Row(fields) => self.row(fields, d),
             Node::Record(fields) => self.record(fields, expected, d),
+            Node::App(f, arg) => self.application(id, f, arg, d),
             node => self.value(id, node, d),
         }
     }
@@ -728,38 +729,6 @@ impl Writer<'_> {
                     Ok(Array(vec![Uint(20), self.term(n, Some(NAT), d)?]))
                 }
             },
-            Node::App(f, arg) => {
-                if let Node::Constructor(owner, _) = *self.k.get(f)
-                    && self.k.is_symbol_type(owner)
-                {
-                    return self.symbol(id, f, arg, d);
-                }
-                if let Some(numeral) = self.numeral(f, arg, d)? {
-                    return Ok(numeral);
-                }
-                let (head, args) = self.k.spine(id)?;
-                let (mut t, hidden) = if let Some(t) = self.wrapper_reference(head, &args, d)? {
-                    (t, 2)
-                } else if matches!(self.k.get(head), Node::Family(_)) {
-                    let (ty, hidden) = self.public_family(head, &args)?;
-                    (Array(vec![Uint(10), Uint(self.family(ty, d)?)]), hidden)
-                } else if let Node::Constructor(owner, index) = *self.k.get(head) {
-                    let (ty, hidden) = self.public_family(owner, &args)?;
-                    let name = self.k.family(owner)?.constructors[index].0.clone();
-                    if hidden > 0
-                        && let Some(t) = self.compact(id, ty, &name, &args[hidden..], d)?
-                    {
-                        return Ok(t);
-                    }
-                    (self.constructor(ty, name, d)?, hidden)
-                } else {
-                    (self.term(head, None, d)?, 0)
-                };
-                for arg in self.arguments(head, &args, hidden, d)? {
-                    t = Array(vec![Uint(5), t, arg]);
-                }
-                Ok(t)
-            }
             Node::Projection(obj, name) => Ok(Array(vec![
                 Uint(9),
                 self.term(obj, None, d)?,
@@ -813,6 +782,39 @@ impl Writer<'_> {
             known.insert(f.var, value);
         }
         Ok(Array(vec![Uint(8), annotation, Array(entries)]))
+    }
+
+    fn application(&mut self, id: Id, f: Id, arg: Id, d: usize) -> Result<Term> {
+        if let Node::Constructor(owner, _) = *self.k.get(f)
+            && self.k.is_symbol_type(owner)
+        {
+            return self.symbol(id, f, arg, d);
+        }
+        if let Some(numeral) = self.numeral(f, arg, d)? {
+            return Ok(numeral);
+        }
+        let (head, args) = self.k.spine(id)?;
+        let (mut t, hidden) = if let Some(t) = self.wrapper_reference(head, &args, d)? {
+            (t, 2)
+        } else if matches!(self.k.get(head), Node::Family(_)) {
+            let (ty, hidden) = self.public_family(head, &args)?;
+            (Array(vec![Uint(10), Uint(self.family(ty, d)?)]), hidden)
+        } else if let Node::Constructor(owner, index) = *self.k.get(head) {
+            let (ty, hidden) = self.public_family(owner, &args)?;
+            let name = self.k.family(owner)?.constructors[index].0.clone();
+            if hidden > 0
+                && let Some(t) = self.compact(id, ty, &name, &args[hidden..], d)?
+            {
+                return Ok(t);
+            }
+            (self.constructor(ty, name, d)?, hidden)
+        } else {
+            (self.term(head, None, d)?, 0)
+        };
+        for arg in self.arguments(head, &args, hidden, d)? {
+            t = Array(vec![Uint(5), t, arg]);
+        }
+        Ok(t)
     }
 
     // A family slot cannot refer to enclosing variables or name an inferred bound.

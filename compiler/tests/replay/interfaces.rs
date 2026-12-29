@@ -985,6 +985,39 @@ fn deep_record_export_reaches_the_kernel_limit_on_a_small_stack() {
 }
 
 #[test]
+fn deep_constructor_export_reaches_the_kernel_limit_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut source =
+                String::from("X = #@{} { Nil; A : X -> X; B : X -> X; }; x0 = X.Nil; ");
+            for i in 1..=78 {
+                let constructor = if i % 2 == 0 { "B" } else { "A" };
+                source.push_str(&format!("x{i} = X.{constructor} x{}; ", i - 1));
+            }
+            source.push_str("x78");
+            let saved = export(source.as_bytes());
+            let mut compiler = Compiler::new();
+            compiler.add_unit("p", source.as_bytes()).unwrap();
+            compiler.add_interface("p", saved).unwrap();
+            compiler.check(b".p").unwrap();
+
+            source.truncate(source.len() - "x78".len());
+            source.push_str("x79 = X.A x78; x79");
+            let error = Compiler::new()
+                .check(source.as_bytes())
+                .unwrap()
+                .into_interface()
+                .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit);
+            assert_eq!(error.message, "normalization depth limit exceeded");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn generic_owner_site_survives_a_later_sibling() {
     let make = br#"&{ ... } = .std.core.prelude;
         make = \ (K : Sym) -> &{ @{ K } : Sym; } =
