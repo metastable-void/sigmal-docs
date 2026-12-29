@@ -599,7 +599,7 @@ impl Writer<'_> {
         {
             return Ok(Array(vec![Uint(10), Uint(self.family(id, d)?)]));
         }
-        // Keep each nested binder or match off the larger value-writing frame.
+        // Keep recursive binders, records and matches off the larger value-writing frame.
         match self.k.get(id).clone() {
             Node::Pi {
                 var,
@@ -637,11 +637,13 @@ impl Writer<'_> {
                 Ok(Array(vec![Uint(4), annotation, body]))
             }
             Node::Cases { subject, elim } => self.elimination(subject, *elim, d),
-            node => self.value(id, node, expected, d),
+            Node::Row(fields) => self.row(fields, d),
+            Node::Record(fields) => self.record(fields, expected, d),
+            node => self.value(id, node, d),
         }
     }
 
-    fn value(&mut self, id: Id, node: Node, expected: Option<Id>, d: usize) -> Result<Term> {
+    fn value(&mut self, id: Id, node: Node, d: usize) -> Result<Term> {
         match node {
             Node::Literal(literal) => self.string(literal),
             Node::Cast(from, to) => {
@@ -758,39 +760,6 @@ impl Writer<'_> {
                 }
                 Ok(t)
             }
-            Node::Row(fields) => {
-                let start = self.locals.len();
-                let mut entries = Vec::new();
-                for f in self.ordered_row(fields)? {
-                    entries.push(Array(vec![self.key(f.name)?, self.term(f.ty, None, d)?]));
-                    self.locals.push(Item {
-                        value: f.var,
-                        ty: f.ty,
-                    });
-                }
-                self.locals.truncate(start);
-                Ok(Array(vec![Uint(7), Array(entries)]))
-            }
-            Node::Record(fields) => {
-                let ty = expected.ok_or_else(unavailable)?;
-                let Node::Row(row) = self.k.get(ty).clone() else {
-                    return Err(unavailable());
-                };
-                let annotation = self.term(ty, None, d)?;
-                let mut entries = Vec::new();
-                let mut known = BTreeMap::new();
-                let mut values: BTreeMap<_, _> = fields.into_iter().collect();
-                for f in self.ordered_row(row)? {
-                    let value = values.remove(&f.name).ok_or_else(unavailable)?;
-                    let field_ty = self.k.rewrite(f.ty, &known, d)?;
-                    entries.push(Array(vec![
-                        self.key(f.name)?,
-                        self.term(value, Some(field_ty), d)?,
-                    ]));
-                    known.insert(f.var, value);
-                }
-                Ok(Array(vec![Uint(8), annotation, Array(entries)]))
-            }
             Node::Projection(obj, name) => Ok(Array(vec![
                 Uint(9),
                 self.term(obj, None, d)?,
@@ -804,6 +773,46 @@ impl Writer<'_> {
                 "proof export needs a checked profile expansion",
             )),
         }
+    }
+
+    fn row(&mut self, fields: Vec<Field>, d: usize) -> Result<Term> {
+        let start = self.locals.len();
+        let mut entries = Vec::new();
+        for f in self.ordered_row(fields)? {
+            entries.push(Array(vec![self.key(f.name)?, self.term(f.ty, None, d)?]));
+            self.locals.push(Item {
+                value: f.var,
+                ty: f.ty,
+            });
+        }
+        self.locals.truncate(start);
+        Ok(Array(vec![Uint(7), Array(entries)]))
+    }
+
+    fn record(
+        &mut self,
+        fields: Vec<(Symbol, Id)>,
+        expected: Option<Id>,
+        d: usize,
+    ) -> Result<Term> {
+        let ty = expected.ok_or_else(unavailable)?;
+        let Node::Row(row) = self.k.get(ty).clone() else {
+            return Err(unavailable());
+        };
+        let annotation = self.term(ty, None, d)?;
+        let mut entries = Vec::new();
+        let mut known = BTreeMap::new();
+        let mut values: BTreeMap<_, _> = fields.into_iter().collect();
+        for f in self.ordered_row(row)? {
+            let value = values.remove(&f.name).ok_or_else(unavailable)?;
+            let field_ty = self.k.rewrite(f.ty, &known, d)?;
+            entries.push(Array(vec![
+                self.key(f.name)?,
+                self.term(value, Some(field_ty), d)?,
+            ]));
+            known.insert(f.var, value);
+        }
+        Ok(Array(vec![Uint(8), annotation, Array(entries)]))
     }
 
     // A family slot cannot refer to enclosing variables or name an inferred bound.

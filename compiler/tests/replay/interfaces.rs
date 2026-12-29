@@ -940,13 +940,44 @@ fn fixed_owner_depth_does_not_block_interface_export() {
     }
     source.push_str("a = { T = &@{} { v : .std.core.Nat; }; &{ T = T; hidden = x81; } }; a.T");
     std::thread::Builder::new()
-        .stack_size(16 * 1024 * 1024)
+        .stack_size(2 * 1024 * 1024)
         .spawn(move || {
             let saved = export(source.as_bytes());
             let mut compiler = Compiler::new();
             compiler.add_unit("p", source.as_bytes()).unwrap();
             compiler.add_interface("p", &saved).unwrap();
             compiler.check(b".p").unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn deep_record_export_reaches_the_kernel_limit_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            let mut source = String::from("x0 = 0; ");
+            for i in 1..=79 {
+                source.push_str(&format!("x{i} = &{{ a = x{}; }}; ", i - 1));
+            }
+            source.push_str("x79");
+            let saved = export(source.as_bytes());
+            let mut compiler = Compiler::new();
+            compiler.add_unit("p", source.as_bytes()).unwrap();
+            compiler.add_interface("p", saved).unwrap();
+            compiler.check(b".p").unwrap();
+
+            source.truncate(source.len() - "x79".len());
+            source.push_str("x80 = &{ a = x79; }; x80");
+            let error = Compiler::new()
+                .check(source.as_bytes())
+                .unwrap()
+                .into_interface()
+                .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit);
+            assert_eq!(error.message, "normalization depth limit exceeded");
         })
         .unwrap()
         .join()
