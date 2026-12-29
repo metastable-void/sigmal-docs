@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *, size_t,
@@ -25,7 +26,19 @@ static int outcome(uint8_t mode, uint32_t allowance) {
     return run(&mode, 1, allowance);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--stdin") == 0) {
+        /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
+        static uint8_t packet[65536];
+        packet[0] = 17;
+        size_t length = fread(packet + 1, 1, sizeof(packet) - 1, stdin);
+        if (ferror(stdin) || fgetc(stdin) != EOF || ferror(stdin))
+            return 75;
+        int result = run(packet, length + 1, 8192);
+        return result == 257 ? 0 : result > 0 && result < 256 ? result : 90;
+    }
+    if (argc != 1)
+        return 76;
     static const struct {
         uint8_t mode;
         int expected;
@@ -275,6 +288,164 @@ int main(void) {
            sizeof(two_definition_suffix));
     if (run(two_definitions, sizeof(two_definitions), 128) != 257)
         return 63;
+    uint8_t standard_nat[] = {
+        17, 0x88, 0x6c, 's', 'i', 'g', 'm', 'a', 'l', '-', 'p',
+        'r', 'o', 'o', 'f', 2, 0x65, 'f', 'i', 'r', 's', 't',
+        0x80, 0x82,
+        0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e', 0x63, 'N', 'a', 't',
+        0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e', 0x64, 'U', 'n', 'i', 't',
+        0x80, 0x82, 10, 0, 0x83, 19, 0x81, 0, 0x18, 42
+    };
+    if (run(standard_nat, sizeof(standard_nat), 128) != 257)
+        return 64;
+    static const uint8_t unit_suffix[] = {
+        0x82, 10, 1, 0x83, 11, 1, 0x82, 0, 0x64, 'u', 'n', 'i', 't'
+    };
+    uint8_t standard_unit[sizeof(standard_nat) - 9 + sizeof(unit_suffix)];
+    memcpy(standard_unit, standard_nat, sizeof(standard_nat) - 9);
+    memcpy(standard_unit + sizeof(standard_nat) - 9,
+           unit_suffix, sizeof(unit_suffix));
+    if (run(standard_unit, sizeof(standard_unit), 128) != 257)
+        return 65;
+    uint8_t unit_key[sizeof(standard_unit)];
+    memcpy(unit_key, standard_unit, sizeof(unit_key));
+    unit_key[sizeof(unit_key) - 1] = 'x';
+    if (run(unit_key, sizeof(unit_key), 128) != 2)
+        return 77;
+    unit_key[sizeof(unit_key) - sizeof(unit_suffix) + 2] = 0;
+    unit_key[sizeof(unit_key) - sizeof(unit_suffix) + 5] = 0;
+    memcpy(unit_key + sizeof(unit_key) - 4, "Zero", 4);
+    if (run(unit_key, sizeof(unit_key), 128) != 4)
+        return 78;
+    uint8_t standard_max[sizeof(standard_nat) + 7];
+    memcpy(standard_max, standard_nat, sizeof(standard_nat) - 2);
+    standard_max[sizeof(standard_nat) - 2] = 0x1b;
+    memset(standard_max + sizeof(standard_nat) - 1, 0xff, 8);
+    if (run(standard_max, sizeof(standard_max), 128) != 257)
+        return 66;
+    standard_nat[15] = 1;
+    if (run(standard_nat, sizeof(standard_nat), 128) != 2)
+        return 67;
+    standard_nat[15] = 2;
+    static const uint8_t structural_suffix[] = {
+        0x81, 0x83, 0x80, 0x82, 2, 0, 0x80,
+        0x80, 0x82, 2, 1, 0x82, 2, 0
+    };
+    uint8_t structural[23 + sizeof(structural_suffix)];
+    memcpy(structural, package, 23);
+    memcpy(structural + 23, structural_suffix, sizeof(structural_suffix));
+    if (run(structural, sizeof(structural), 128) != 4)
+        return 79;
+    standard_nat[34] = 'R';
+    if (run(standard_nat, sizeof(standard_nat), 128) != 4)
+        return 68;
+    standard_nat[34] = 'N';
+    standard_nat[54] = 2;
+    if (run(standard_nat, sizeof(standard_nat), 128) != 2)
+        return 69;
+    standard_nat[54] = 0;
+    standard_nat[sizeof(standard_nat) - 3] = 8;
+    if (run(standard_nat, sizeof(standard_nat), 128) != 2)
+        return 88;
+    standard_nat[sizeof(standard_nat) - 3] = 0;
+    standard_nat[54] = 1;
+    if (run(standard_nat, sizeof(standard_nat), 128) != 1)
+        return 70;
+    standard_nat[54] = 0;
+    uint8_t framed_nat[5 + sizeof(standard_nat) - 1];
+    framed_nat[0] = 18;
+    framed_nat[1] = 0x43;
+    framed_nat[2] = 0x82;
+    framed_nat[3] = 10;
+    framed_nat[4] = 0;
+    memcpy(framed_nat + 5, standard_nat + 1, sizeof(standard_nat) - 1);
+    if (run(framed_nat, sizeof(framed_nat), 128) != 257)
+        return 71;
+    uint8_t switched[sizeof(standard_nat)];
+    memcpy(switched, standard_nat, 24);
+    memcpy(switched + 24, standard_nat + 37, 14);
+    memcpy(switched + 38, standard_nat + 24, 13);
+    memcpy(switched + 51, standard_nat + 51, sizeof(standard_nat) - 51);
+    switched[54] = 1;
+    if (run(switched, sizeof(switched), 128) != 257)
+        return 72;
+    memcpy(framed_nat + 5, switched + 1, sizeof(switched) - 1);
+    if (run(framed_nat, sizeof(framed_nat), 128) != 257)
+        return 73;
+    framed_nat[4] = 1;
+    if (run(framed_nat, sizeof(framed_nat), 128) != 1)
+        return 74;
+    static const struct {
+        uint8_t bytes[10];
+        size_t length;
+        int expected;
+    } literal_cases[] = {
+        {{0x18, 23}, 2, 2},
+        {{0x19, 0, 255}, 3, 2},
+        {{0x19, 1, 0}, 3, 257},
+        {{0x1a, 0, 0, 255, 255}, 5, 2},
+        {{0x1a, 0, 1, 0, 0}, 5, 257},
+        {{0x1b, 0, 0, 0, 0, 255, 255, 255, 255}, 9, 2},
+        {{0x1b, 0, 0, 0, 1, 0, 0, 0, 0}, 9, 257},
+        {{0x49}, 1, 2},
+        {{0x48, 1, 0, 0, 0, 0, 0, 0, 0}, 9, 2},
+        {{0x49, 0, 0, 0, 0, 0, 0, 0, 0, 1}, 10, 2},
+        {{0x49, 1, 0, 0, 0, 0, 0, 0, 0, 0}, 10, 4},
+    };
+    uint8_t literal_packet[sizeof(standard_nat) + 8];
+    size_t literal_prefix = sizeof(standard_nat) - 2;
+    memcpy(literal_packet, standard_nat, literal_prefix);
+    for (size_t i = 0; i < sizeof(literal_cases) / sizeof(literal_cases[0]); ++i) {
+        memcpy(literal_packet + literal_prefix, literal_cases[i].bytes,
+               literal_cases[i].length);
+        if (run(literal_packet, literal_prefix + literal_cases[i].length,
+                128) != literal_cases[i].expected)
+            return 80 + (int)i;
+    }
+    static const uint8_t equality_claim_prefix[] = {
+        0x83, 3, 0x83, 3, 0x82, 10, 0, 0x82, 2, 0,
+        0x83, 3, 0x83, 5, 0x82, 0, 0, 0x83, 19, 0x81, 0, 1,
+        0x83, 5, 0x82, 0, 1, 0x83, 19, 0x81, 0
+    };
+    static const uint8_t equality_evidence[] = {
+        0x83, 4, 0x83, 3, 0x82, 10, 0, 0x82, 2, 0,
+        0x83, 4, 0x83, 5, 0x82, 0, 0, 0x83, 19, 0x81, 0, 1,
+        0x82, 0, 0
+    };
+    uint8_t equality[23 + 1 + 13 + 1 + sizeof(equality_claim_prefix)
+                     + 1 + sizeof(equality_evidence)];
+    size_t eq_used = 0;
+    memcpy(equality, standard_nat, 23);
+    eq_used += 23;
+    equality[eq_used++] = 0x81;
+    memcpy(equality + eq_used, standard_nat + 24, 13);
+    eq_used += 13;
+    equality[eq_used++] = 0x80;
+    memcpy(equality + eq_used, equality_claim_prefix,
+           sizeof(equality_claim_prefix));
+    eq_used += sizeof(equality_claim_prefix);
+    size_t number_offset = eq_used;
+    equality[eq_used++] = 1;
+    memcpy(equality + eq_used, equality_evidence,
+           sizeof(equality_evidence));
+    eq_used += sizeof(equality_evidence);
+    if (run(equality, eq_used, 512) != 257)
+        return 91;
+    uint8_t unequal[sizeof(equality) + 8];
+    memcpy(unequal, equality, number_offset);
+    unequal[number_offset] = 0x1b;
+    unequal[number_offset + 1] = 0;
+    unequal[number_offset + 2] = 0;
+    unequal[number_offset + 3] = 0;
+    unequal[number_offset + 4] = 1;
+    unequal[number_offset + 5] = 0;
+    unequal[number_offset + 6] = 0;
+    unequal[number_offset + 7] = 0;
+    unequal[number_offset + 8] = 1;
+    memcpy(unequal + number_offset + 9, equality + number_offset + 1,
+           sizeof(equality_evidence));
+    if (run(unequal, sizeof(unequal), 512) != 1)
+        return 92;
     uint8_t tower[256];
     size_t used = 0;
     memcpy(tower, package, 24);

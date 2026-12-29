@@ -1179,6 +1179,8 @@ case $(uname -s):$(uname -m) in
             "$work/source-proof-emit" "$n" > "$work/source-proof-$n.cbor"
             "$cli" prove --portable "p=$work/source-proof-$n.cbor" \
                 < "$work/source-proof-import.sigmal" > "$work/source-replayed-$n.cbor"
+            "$work/dependent-proof-caller" --stdin < "$work/source-proof-$n.cbor"
+            "$work/dependent-proof-caller" --stdin < "$work/source-replayed-$n.cbor"
         done
         "$cli" x86_64-object itemCheck program \
             --check-steps 100000000 --check-nodes 5000000 \
@@ -1259,6 +1261,12 @@ case $(uname -s):$(uname -m) in
         dd if="$work/source-proof-12.cbor" \
             of="$work/source-proof-truncated.cbor" bs=1 \
             count=$((proof_size - 1)) 2> /dev/null
+        if "$work/dependent-proof-caller" --stdin \
+            < "$work/source-proof-truncated.cbor"; then
+            exit 1
+        else
+            test $? -eq 2
+        fi
         if "$cli" prove --portable "p=$work/source-proof-truncated.cbor" \
             < "$work/source-proof-import.sigmal" \
             > "$work/source-proof-truncated-out" 2> "$work/source-proof-truncated-err"; then
