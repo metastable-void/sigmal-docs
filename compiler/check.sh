@@ -1215,6 +1215,14 @@ case $(uname -s):$(uname -m) in
                     < "$work/source-replayed-$n.cbor"
             fi
         done
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            compiler/tests/program-source-proof-pipeline-caller.c \
+            "$work/source-proof-pipeline.o" -o "$work/source-proof-pipeline-emit"
+        "$work/source-proof-pipeline-emit" > "$work/source-proof-pipeline.cbor"
+        cmp "$work/source-proof-pipeline.cbor" "$work/source-proof-9.cbor"
+        "$cli" prove --portable "p=$work/source-proof-pipeline.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/source-proof-pipeline-replayed.cbor"
         "$cli" x86_64-object itemCheck program \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
@@ -1269,6 +1277,8 @@ case $(uname -s):$(uname -m) in
             "$cli" prove > "$work/source-reference-id.cbor"
         cmp "$work/source-reference-id.cbor" "$work/source-replayed-9.cbor"
         cmp "$work/source-reference-id.cbor" "$work/source-replayed-12.cbor"
+        cmp "$work/source-reference-id.cbor" \
+            "$work/source-proof-pipeline-replayed.cbor"
         cmp "$work/source-proof-14.cbor" "$work/source-proof-21.cbor"
         printf '%s' '&{ Nat; } = .std.core; \ (x : Nat) (y : Nat) -> Nat = y' | \
             "$cli" prove > "$work/source-reference-multi-y.cbor"
@@ -1314,6 +1324,15 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-source-proof-client.c \
             "$work/source-proof-id.o" -o "$work/source-proof-id-caller"
         "$work/source-proof-id-caller"
+        "$cli" x86_64-object selfhostId 'Nat->Nat@program' \
+            --portable "p=$work/source-proof-pipeline.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/source-proof-pipeline-id.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-proof-client.c \
+            "$work/source-proof-pipeline-id.o" \
+            -o "$work/source-proof-pipeline-id-caller"
+        "$work/source-proof-pipeline-id-caller"
         "$cli" wasm32-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
@@ -1375,6 +1394,17 @@ case $(uname -s):$(uname -m) in
             --object "id=$work/source-proof-id.wasm.o" \
             > "$work/source-proof-id-caller.wasm"
         test "$(wasm-interp "$work/source-proof-id-caller.wasm" -r check_selfhost_id)" = \
+            'check_selfhost_id() => i32:0'
+        "$cli" wasm32-object selfhostId 'Nat->Nat@program' \
+            --portable "p=$work/source-proof-pipeline.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/source-proof-pipeline-id.wasm.o"
+        wasm-validate "$work/source-proof-pipeline-id.wasm.o"
+        "$cli" wasm32 --link-objects check_selfhost_id \
+            --object "caller=$work/source-proof-id-caller.wasm.o" \
+            --object "id=$work/source-proof-pipeline-id.wasm.o" \
+            > "$work/source-proof-pipeline-id-caller.wasm"
+        test "$(wasm-interp "$work/source-proof-pipeline-id-caller.wasm" -r check_selfhost_id)" = \
             'check_selfhost_id() => i32:0'
         "$cli" x86_64-object unitStore program \
             --check-steps 100000000 --check-nodes 5000000 \

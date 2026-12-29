@@ -2,6 +2,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef SIGMAL_PROOF_OUTPUT
+#include <stdio.h>
+#endif
 
 extern int sourceProof(const uint8_t *, size_t, uint32_t, uint32_t,
                        uint8_t *, size_t, size_t *, uint64_t *, size_t);
@@ -30,11 +33,30 @@ static int run(const uint8_t *goal, size_t goal_len, const char *source,
                              output, sizeof(output), &length, scratch, 4194304);
     if (scratch[4194304] != UINT64_C(0x5ab28c7f3619e004))
         return -1;
-    if (result == 0)
-        return length > 1 && output[0] == 0x88 ? 256 : -1;
+    if (result == 0) {
+        if (length <= 1 || output[0] != 0x88)
+            return -1;
+#ifdef SIGMAL_PROOF_OUTPUT
+        if (fwrite(output, 1, length, stdout) != length)
+            return -1;
+#endif
+        return 256;
+    }
     return result == 4 && length == 2 ? 16 * output[0] + output[1] : -1;
 }
 
+#ifdef SIGMAL_PROOF_OUTPUT
+int main(void) {
+    static const uint8_t function[] = {
+        0x48, 0x83, 3, 0x82, 10, 0, 0x82, 10, 0
+    };
+    int verdict = run(function, sizeof(function),
+                      "id=\\ (x : Nat) -> Nat = x;id", 100, 8192);
+    if (verdict != 256)
+        fprintf(stderr, "pipeline emit verdict %d\n", verdict);
+    return verdict == 256 ? 0 : 1;
+}
+#else
 int main(void) {
     static const uint8_t nat[] = {0x43, 0x82, 10, 0};
     static const uint8_t function[] = {
@@ -47,6 +69,9 @@ int main(void) {
         return 2;
     if (run(function, sizeof(function), identity, 100, 8192) != 17)
         return 3;
+    if (run(nat, sizeof(nat),
+            "id=\\ (x : Nat) -> Nat = x;id", 100, 8192) != 17)
+        return 9;
     if (run(nat, sizeof(nat), identity, 100, 0) != 19)
         return 4;
     if (run(nat, sizeof(nat), "id=\\ (x : Nat) -> Nat = x;id Nat",
@@ -67,3 +92,4 @@ int main(void) {
         return 8;
     return 0;
 }
+#endif
