@@ -1159,6 +1159,60 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-source-check-caller.c \
             "$work/source-check.o" -o "$work/source-check-caller"
         "$work/source-check-caller"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            compiler/tests/program-source-check-caller.c \
+            "$work/source-check.o" -o "$work/source-proof-emit"
+        printf '.p' > "$work/source-proof-import.sigmal"
+        for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
+            "$work/source-proof-emit" "$n" > "$work/source-proof-$n.cbor"
+            "$cli" prove --portable "p=$work/source-proof-$n.cbor" \
+                < "$work/source-proof-import.sigmal" > "$work/source-replayed-$n.cbor"
+        done
+        for pair in 0:0 1:23 2:24 3:255 4:256 5:65535 6:65536 \
+            7:4294967296 8:18446744073709551615 20:4294967295; do
+            n=${pair%%:*}
+            value=${pair#*:}
+            printf '&{ Nat; } = .std.core; %s' "$value" | \
+                "$cli" prove > "$work/source-reference-$n.cbor"
+            cmp "$work/source-reference-$n.cbor" "$work/source-replayed-$n.cbor"
+        done
+        printf '%s' '&{ Nat; } = .std.core; \ (x : Nat) -> Nat = x' | \
+            "$cli" prove > "$work/source-reference-id.cbor"
+        cmp "$work/source-reference-id.cbor" "$work/source-replayed-9.cbor"
+        cmp "$work/source-reference-id.cbor" "$work/source-replayed-12.cbor"
+        cmp "$work/source-reference-2.cbor" "$work/source-replayed-10.cbor"
+        cmp "$work/source-reference-1.cbor" "$work/source-replayed-13.cbor"
+        cmp "$work/source-reference-2.cbor" "$work/source-replayed-19.cbor"
+        for n in 14 15 16 17 18; do
+            case $n in
+                14) reference_source='&{ Nat; } = .std.core; \ (x : Nat) -> Nat -> Nat = \ (y : Nat) -> Nat = x' ;;
+                15) reference_source='&{ Nat; } = .std.core; \ (x : Nat -> Nat) -> Nat -> Nat = \ (x : Nat) -> Nat = x' ;;
+                16) reference_source='&{ Nat; } = .std.core; Nat -> Nat' ;;
+                17) reference_source='' ;;
+                18) reference_source='&{ Nat; } = .std.core; Nat' ;;
+            esac
+            printf '%s' "$reference_source" | "$cli" prove \
+                > "$work/source-reference-$n.cbor"
+            cmp "$work/source-reference-$n.cbor" "$work/source-replayed-$n.cbor"
+        done
+        proof_size=$(wc -c < "$work/source-proof-12.cbor")
+        dd if="$work/source-proof-12.cbor" \
+            of="$work/source-proof-truncated.cbor" bs=1 \
+            count=$((proof_size - 1)) 2> /dev/null
+        if "$cli" prove --portable "p=$work/source-proof-truncated.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/source-proof-truncated-out" 2> "$work/source-proof-truncated-err"; then
+            exit 1
+        fi
+        test ! -s "$work/source-proof-truncated-out"
+        "$cli" x86_64-object selfhostId 'Nat->Nat@program' \
+            --portable "p=$work/source-proof-12.cbor" \
+            < "$work/source-proof-import.sigmal" > "$work/source-proof-id.o"
+        test -z "$("$llvm_nm" -u "$work/source-proof-id.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-proof-client.c \
+            "$work/source-proof-id.o" -o "$work/source-proof-id-caller"
+        "$work/source-proof-id-caller"
         "$cli" wasm32-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
@@ -1177,6 +1231,21 @@ case $(uname -s):$(uname -m) in
             > "$work/source-check-caller.wasm"
         test "$(wasm-interp "$work/source-check-caller.wasm" -r check_source_check)" = \
             'check_source_check() => i32:0'
+        "$cli" wasm32-object selfhostId 'Nat->Nat@program' \
+            --portable "p=$work/source-proof-12.cbor" \
+            < "$work/source-proof-import.sigmal" > "$work/source-proof-id.wasm.o"
+        wasm-validate "$work/source-proof-id.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/source-proof-id.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-source-proof-client.c \
+            -o "$work/source-proof-id-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_selfhost_id \
+            --object "caller=$work/source-proof-id-caller.wasm.o" \
+            --object "id=$work/source-proof-id.wasm.o" \
+            > "$work/source-proof-id-caller.wasm"
+        test "$(wasm-interp "$work/source-proof-id-caller.wasm" -r check_selfhost_id)" = \
+            'check_selfhost_id() => i32:0'
         "$cli" x86_64-object unitStore program \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-unit-store.sigmal > "$work/unit-store.o"

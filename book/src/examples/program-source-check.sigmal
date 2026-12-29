@@ -1,32 +1,47 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U32; U64; bitOr64; eqWord8; eqWord64;
-   ltWord64; shiftLeft64; wrapAdd64; wrapSub64;
+&{ U8; U32; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
+   ltWord8; ltWord64; shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64;
+   wrapSub8; wrapSub64;
    widen; widenWord; } = .machine;
+&{ u64; } = .std.low;
+bytes = .std.core.bytes;
 
 :: Check a complete simple-type source unit using the Sigmal unit resolver.
 :: Input is tag 0, one byte of external key length, that key, then source.
 :: The source must bind the Nat type explicitly, for example N = .nat;.
 :: The caller promises that the selected key denotes the standard Nat type.
 :: Tag 2 reports a failed source read. The U32 word limits parser records
-:: after scanning and each expanded type. Output 0 means a type; 1 a Nat value;
-:: 4 left right means a function value type; 2 means an implicit unit result.
+:: after scanning and each expanded type, with type depth capped at 63.
+:: Success returns a version 2
+:: portable proof package that the standard checker must replay.
 :: Errors preserve resolver codes 1-6 and scanner codes 248-253;
 :: 7 means ill-typed and 8 means malformed trusted rows.
-:: This is a simple-type fixture, not a dependent Sigmal checker.
+:: This is a simple-type elaborator, not a dependent Sigmal checker.
+:: shortcut: numerals above U64 are reported as unsupported; add an
+:: arbitrary-width decimal codec before compiling general Nat source.
 :: shortcut: the source and rows are complete lists; use an item-scoped
 :: storage protocol before checking large source units.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
-Ty = #{ Base; Fun(pair : &{ left : Ty; right : Ty; size : U64; }); };
+Ty = #{ Base; Fun(pair : &{
+    left : Ty; right : Ty; size : U64; depth : U64;
+}); };
 Kind = #{ Type(ty : Ty); Value(ty : Ty); };
-Bound = &{ first : U64; kind : Kind; };
+Bound = &{ first : U64; kind : Kind; slot : Option U64; };
 Context = List Bound;
-Judgment = #{ Type(ty : Ty); Value(ty : Ty); Binder(bound : Bound); };
+Typed = &{ ty : Ty; code : Bytes; };
+Marker = &{ bound : Bound; domain : Bytes; };
+Judgment = #{ Type(typed : Typed); Value(typed : Typed);
+              Binder(marker : Marker); };
 Stack = List Judgment;
-Check = &{ stack : Stack; context : Context; };
+Definition = &{ ty : Bytes; body : Bytes; };
+Definitions = List Definition;
+Check = &{ stack : Stack; context : Context;
+          definitions : Definitions; count : U64; };
 Row = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
 Word = &{ value : U64; rest : Bytes; };
+Resolved = &{ kind : Kind; code : Bytes; };
 
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
@@ -34,6 +49,59 @@ length = \ (bytes : Bytes) -> Nat = ^ bytes {
     Nil => 0;
     Cons _ rest => Nat.S (length rest);
 };
+append = \ (left : Bytes) (right : Bytes) -> Bytes = ^ left {
+    Nil => right;
+    Cons byte rest => cons byte (append rest right);
+};
+drop = \ (n : Nat) (source : Bytes) -> Option Bytes = ^ n {
+    Zero => Option.Some Bytes source;
+    S k => ^ source {
+        Nil => Option.None Bytes;
+        Cons _ rest => drop k rest;
+    };
+};
+sourceLength = \ (source : Bytes) -> U64 = ^ source {
+    Nil => 0;
+    Cons _ rest => wrapAdd64 1 (sourceLength rest);
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+head = \ (major : U8) (n : U64) (tail : Bytes) -> Bytes =
+    ^ ltWord64 n 24 {
+    True => cons (wrapAdd8 major (octet n 0)) tail;
+    False => ^ ltWord64 n 256 {
+        True => cons (wrapAdd8 major 24) (cons (octet n 0) tail);
+        False => ^ ltWord64 n 65536 {
+            True => cons (wrapAdd8 major 25)
+                (cons (octet n 8) (cons (octet n 0) tail));
+            False => ^ ltWord64 n 0x1_0000_0000 {
+                True => cons (wrapAdd8 major 26)
+                    (cons (octet n 24) (cons (octet n 16)
+                    (cons (octet n 8) (cons (octet n 0) tail))));
+                False => cons (wrapAdd8 major 27)
+                    (cons (octet n 56) (cons (octet n 48)
+                    (cons (octet n 40) (cons (octet n 32)
+                    (cons (octet n 24) (cons (octet n 16)
+                    (cons (octet n 8) (cons (octet n 0) tail))))))));
+            };
+        };
+    };
+};
+node2 = \ (form : U8) (left : Bytes) (right : Bytes) -> Bytes =
+    cons 0x83 (cons form (append left right));
+termNat = bytes.toList b"\x82\x0a\x00";
+termSort = bytes.toList b"\x82\x02\x00";
+termUnit = bytes.toList b"\x82\x0a\x01";
+termUnitValue = bytes.toList b"\x83\x0b\x01\x82\x00\x64unit";
+termVar = \ (index : U64) -> Bytes =
+    cons 0x82 (cons 0 (head 0 index nil));
+termDef = \ (index : U64) -> Bytes =
+    cons 0x82 (cons 1 (head 0 index nil));
+termNumber = \ (value : U64) -> Bytes =
+    cons 0x83 (cons 19 (cons 0x81 (cons 0
+        (head 0 value nil))));
+packagePrefix = bytes.toList
+    b"\x88\x6csigmal-proof\x02\x65first\x80\x82\x82\x67profile\x63Nat\x82\x67profile\x64Unit";
 sameType = \ (left : Ty) (right : Ty) -> Bool = ^ left {
     Base => ^ right {
         Base => Bool.True;
@@ -51,6 +119,10 @@ typeSize = \ (ty : Ty) -> U64 = ^ ty {
     Base => 1;
     Fun pair => pair.size;
 };
+typeDepth = \ (ty : Ty) -> U64 = ^ ty {
+    Base => 1;
+    Fun pair => pair.depth;
+};
 makeFun = \ (left : Ty) (right : Ty) (limit : U64)
     -> Result Ty U8 = {
     leftSize = typeSize left;
@@ -61,18 +133,30 @@ makeFun = \ (left : Ty) (right : Ty) (limit : U64)
             remaining = wrapSub64 (wrapSub64 limit leftSize) 1;
             ^ ltWord64 remaining rightSize {
                 True => Result.Err Ty U8 3;
-                False => Result.Ok Ty U8 (Ty.Fun (&{
-                    left = left; right = right;
-                    size = wrapAdd64 (wrapAdd64 leftSize rightSize) 1;
-                }));
+                False => {
+                    leftDepth = typeDepth left;
+                    rightDepth = typeDepth right;
+                    depth = ^ ltWord64 leftDepth rightDepth {
+                        True => rightDepth; False => leftDepth;
+                    };
+                    ^ ltWord64 depth 63 {
+                        False => Result.Err Ty U8 4;
+                        True => Result.Ok Ty U8 (Ty.Fun (&{
+                            left = left; right = right;
+                            size = wrapAdd64
+                                (wrapAdd64 leftSize rightSize) 1;
+                            depth = wrapAdd64 depth 1;
+                        }));
+                    }
+                };
             }
         };
     }
 };
 encodeType = \ (ty : Ty) (tail : Bytes) -> Bytes = ^ ty {
-    Base => cons 1 tail;
-    Fun pair => cons 4
-        (encodeType pair.left (encodeType pair.right tail));
+    Base => append termNat tail;
+    Fun pair => cons 0x83 (cons 3
+        (encodeType pair.left (encodeType pair.right tail)));
 };
 read64 = \ (n : Nat) (shift : U64) (value : U64) (bytes : Bytes)
     -> Option Word = ^ n {
@@ -94,39 +178,104 @@ row = \ (bytes : Bytes) -> Option Row = ^ bytes {
         };
     };
 };
-findBound = \ (first : U64) (context : Context) -> Option Kind =
+skip = \ (n : Nat) (source : Bytes) -> Bytes = ^ n {
+    Zero => source;
+    S k => ^ source {
+        Nil => nil;
+        Cons _ rest => skip k rest;
+    };
+};
+digits = \ (n : Nat) (source : Bytes) (value : U64)
+    -> Result U64 U8 = ^ n {
+    Zero => Result.Ok U64 U8 value;
+    S k => ^ source {
+        Nil => Result.Err U64 U8 8;
+        Cons byte rest => ^ ltWord8 byte 48 {
+            True => Result.Err U64 U8 8;
+            False => ^ ltWord8 57 byte {
+                True => Result.Err U64 U8 8;
+                False => ^ u64.checked.mul value 10 {
+                    Err _ => Result.Err U64 U8 2;
+                    Ok ten => ^ u64.checked.add ten
+                        (widenWord (widen (wrapSub8 byte 48))) {
+                        Err _ => Result.Err U64 U8 2;
+                        Ok next => digits k rest next;
+                    };
+                };
+            };
+        };
+    };
+};
+number = \ (t : Row) (source : Bytes) (size : U64)
+    -> Result Typed U8 = ^ ltWord64 t.end t.first {
+    True => Result.Err Typed U8 8;
+    False => ^ ltWord64 size t.end {
+        True => Result.Err Typed U8 8;
+        False => ^ eqWord64 t.first t.end {
+            True => Result.Err Typed U8 8;
+            False => ^ digits
+                (.std.low.convert.u64.nat (wrapSub64 t.end t.first))
+                (skip (.std.low.convert.u64.nat t.first) source) 0 {
+                Err code => Result.Err Typed U8 code;
+                Ok value => Result.Ok Typed U8 (&{
+                    ty = Ty.Base; code = termNumber value;
+                });
+            };
+        };
+    };
+};
+findBound = \ (first : U64) (context : Context) (depth : U64)
+    -> Option Resolved =
     ^ context {
-    Nil => Option.None Kind;
+    Nil => Option.None Resolved;
     Cons bound rest => ^ eqWord64 first bound.first {
-        True => Option.Some Kind bound.kind;
-        False => findBound first rest;
+        True => Option.Some Resolved (&{
+            kind = bound.kind;
+            code = ^ bound.slot {
+                None => termVar depth;
+                Some index => termDef index;
+            };
+        });
+        False => ^ bound.slot {
+            None => findBound first rest (wrapAdd64 depth 1);
+            Some _ => findBound first rest depth;
+        };
     };
 };
 push = \ (s : Check) (item : Judgment) -> Check = &{
     stack = List.Cons Judgment item s.stack; context = s.context;
+    definitions = s.definitions; count = s.count;
 };
-pushKind = \ (s : Check) (kind : Kind) -> Check = ^ kind {
-    Type ty => push s (Judgment.Type ty);
-    Value ty => push s (Judgment.Value ty);
+pushKind = \ (s : Check) (resolved : Resolved) -> Check =
+    ^ resolved.kind {
+    Type ty => push s (Judgment.Type (&{
+        ty = ty; code = resolved.code;
+    }));
+    Value ty => push s (Judgment.Value (&{
+        ty = ty; code = resolved.code;
+    }));
 };
 application = \ (s : Check) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
     Cons argument rest => ^ argument {
         Type _ => Result.Err Check U8 7;
         Binder _ => Result.Err Check U8 8;
-        Value actual => ^ rest {
+        Value argument => ^ rest {
             Nil => Result.Err Check U8 8;
             Cons function tail => ^ function {
                 Type _ => Result.Err Check U8 7;
                 Binder _ => Result.Err Check U8 8;
-                Value ty => ^ ty {
+                Value function => ^ function.ty {
                     Base => Result.Err Check U8 7;
-                    Fun pair => ^ sameType pair.left actual {
+                    Fun pair => ^ sameType pair.left argument.ty {
                         False => Result.Err Check U8 7;
                         True => Result.Ok Check U8 (&{
-                            stack = List.Cons Judgment
-                                (Judgment.Value pair.right) tail;
+                            stack = List.Cons Judgment (Judgment.Value (&{
+                                ty = pair.right;
+                                code = node2 5 function.code argument.code;
+                            })) tail;
                             context = s.context;
+                            definitions = s.definitions; count = s.count;
                         });
                     };
                 };
@@ -145,12 +294,14 @@ functionType = \ (s : Check) (limit : U64) -> Result Check U8 =
             Cons left tail => ^ left {
                 Value _ => Result.Err Check U8 7;
                 Binder _ => Result.Err Check U8 8;
-                Type domain => ^ makeFun domain codomain limit {
+                Type domain => ^ makeFun domain.ty codomain.ty limit {
                     Err code => Result.Err Check U8 code;
                     Ok ty => Result.Ok Check U8 (&{
-                        stack = List.Cons Judgment
-                            (Judgment.Type ty) tail;
+                        stack = List.Cons Judgment (Judgment.Type (&{
+                            ty = ty; code = node2 3 domain.code codomain.code;
+                        })) tail;
                         context = s.context;
+                        definitions = s.definitions; count = s.count;
                     });
                 };
             };
@@ -163,12 +314,18 @@ binder = \ (s : Check) (first : U64) -> Result Check U8 =
     Cons domain rest => ^ domain {
         Value _ => Result.Err Check U8 7;
         Binder _ => Result.Err Check U8 8;
-        Type ty => {
-            bound : Bound = &{ first = first; kind = Kind.Value ty; };
+        Type domain => {
+            bound : Bound = &{ first = first;
+                kind = Kind.Value domain.ty;
+                slot = Option.None U64;
+            };
             Result.Ok Check U8 (&{
                 stack = List.Cons Judgment
-                    (Judgment.Binder bound) rest;
+                    (Judgment.Binder (&{
+                        bound = bound; domain = domain.code;
+                    })) rest;
                 context = List.Cons Bound bound s.context;
+                definitions = s.definitions; count = s.count;
             })
         };
     };
@@ -179,7 +336,7 @@ lambda = \ (s : Check) (limit : U64) -> Result Check U8 =
     Cons body rest => ^ body {
         Type _ => Result.Err Check U8 7;
         Binder _ => Result.Err Check U8 8;
-        Value actual => ^ rest {
+        Value bodyValue => ^ rest {
             Nil => Result.Err Check U8 8;
             Cons annotation tail => ^ annotation {
                 Value _ => Result.Err Check U8 7;
@@ -189,22 +346,26 @@ lambda = \ (s : Check) (limit : U64) -> Result Check U8 =
                     Cons marker bottom => ^ marker {
                         Type _ => Result.Err Check U8 8;
                         Value _ => Result.Err Check U8 8;
-                        Binder bound => ^ s.context {
+                        Binder marker => ^ s.context {
                             Nil => Result.Err Check U8 8;
                             Cons latest outer =>
-                                ^ eqWord64 bound.first latest.first {
+                                ^ eqWord64 marker.bound.first latest.first {
                                 False => Result.Err Check U8 8;
-                                True => ^ bound.kind {
+                                True => ^ marker.bound.kind {
                                     Type _ => Result.Err Check U8 8;
                                     Value domain =>
-                                        ^ sameType expected actual {
+                                        ^ sameType expected.ty bodyValue.ty {
                                         False => Result.Err Check U8 7;
-                                        True => ^ makeFun domain expected limit {
+                                        True => ^ makeFun domain expected.ty limit {
                                             Err code => Result.Err Check U8 code;
                                             Ok ty => Result.Ok Check U8 (&{
-                                                stack = List.Cons Judgment
-                                                    (Judgment.Value ty) bottom;
+                                                stack = List.Cons Judgment (Judgment.Value (&{
+                                                    ty = ty;
+                                                    code = node2 4 marker.domain bodyValue.code;
+                                                })) bottom;
                                                 context = outer;
+                                                definitions = s.definitions;
+                                                count = s.count;
                                             });
                                         };
                                     };
@@ -217,6 +378,19 @@ lambda = \ (s : Check) (limit : U64) -> Result Check U8 =
         };
     };
 };
+saveDefinition = \ (s : Check) (first : U64) (kind : Kind)
+    (ty : Bytes) (body : Bytes) -> Result Check U8 =
+    Result.Ok Check U8 (&{
+        stack = List.Nil Judgment;
+        context = List.Cons Bound (&{
+            first = first; kind = kind;
+            slot = Option.Some U64 s.count;
+        }) s.context;
+        definitions = List.Cons Definition (&{
+            ty = ty; body = body;
+        }) s.definitions;
+        count = wrapAdd64 s.count 1;
+    });
 definition = \ (s : Check) (first : U64) -> Result Check U8 =
     ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -224,24 +398,22 @@ definition = \ (s : Check) (first : U64) -> Result Check U8 =
         Cons _ _ => Result.Err Check U8 8;
         Nil => ^ item {
             Binder _ => Result.Err Check U8 8;
-            Type ty => Result.Ok Check U8 (&{
-                stack = List.Nil Judgment;
-                context = List.Cons Bound (&{
-                    first = first; kind = Kind.Type ty;
-                }) s.context;
-            });
-            Value ty => Result.Ok Check U8 (&{
-                stack = List.Nil Judgment;
-                context = List.Cons Bound (&{
-                    first = first; kind = Kind.Value ty;
-                }) s.context;
-            });
+            Type typed => saveDefinition s first
+                (Kind.Type typed.ty) termSort typed.code;
+            Value typed => saveDefinition s first
+                (Kind.Value typed.ty)
+                (encodeType typed.ty nil) typed.code;
         };
     };
 };
-applyRow = \ (t : Row) (limit : U64) (s : Check)
+applyRow = \ (t : Row) (source : Bytes) (size : U64)
+    (limit : U64) (s : Check)
     -> Result Check U8 = ^ eqWord8 t.kind 2 {
-    True => Result.Ok Check U8 (push s (Judgment.Value Ty.Base));
+    True => ^ number t source size {
+        Err code => Result.Err Check U8 code;
+        Ok typed => Result.Ok Check U8
+            (push s (Judgment.Value typed));
+    };
     False => ^ eqWord8 t.kind 4 {
         True => application s;
         False => ^ eqWord8 t.kind 5 {
@@ -251,9 +423,10 @@ applyRow = \ (t : Row) (limit : U64) (s : Check)
                 False => ^ eqWord8 t.kind 7 {
                     True => lambda s limit;
                     False => ^ eqWord8 t.kind 8 {
-                        True => ^ findBound t.end s.context {
+                        True => ^ findBound t.end s.context 0 {
                             None => Result.Err Check U8 8;
-                            Some kind => Result.Ok Check U8 (pushKind s kind);
+                            Some resolved => Result.Ok Check U8
+                                (pushKind s resolved);
                         };
                         False => ^ eqWord8 t.kind 9 {
                             True => definition s t.first;
@@ -262,7 +435,9 @@ applyRow = \ (t : Row) (limit : U64) (s : Check)
                                 True => ^ eqWord64 t.end 0 {
                                     False => Result.Err Check U8 8;
                                     True => Result.Ok Check U8
-                                        (push s (Judgment.Type Ty.Base));
+                                        (push s (Judgment.Type (&{
+                                            ty = Ty.Base; code = termNat;
+                                        })));
                                 };
                             };
                         };
@@ -272,7 +447,8 @@ applyRow = \ (t : Row) (limit : U64) (s : Check)
         };
     };
 };
-consume = \ (fuel : Nat) (rows : Bytes) (limit : U64) (s : Check)
+consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
+    (size : U64) (limit : U64) (s : Check)
     -> Result Check U8 = ^ fuel {
     Zero => ^ rows {
         Nil => Result.Ok Check U8 s;
@@ -282,21 +458,33 @@ consume = \ (fuel : Nat) (rows : Bytes) (limit : U64) (s : Check)
         Nil => Result.Ok Check U8 s;
         Cons _ _ => ^ row rows {
             None => Result.Err Check U8 8;
-            Some t => ^ applyRow t limit s {
+            Some t => ^ applyRow t source size limit s {
                 Err code => Result.Err Check U8 code;
-                Ok next => consume k t.rest limit next;
+                Ok next => consume k t.rest source size limit next;
             };
         };
     };
 };
+encodeDefinitions = \ (definitions : Definitions) (tail : Bytes)
+    -> Bytes = ^ definitions {
+    Nil => tail;
+    Cons definition rest => encodeDefinitions rest
+        (cons 0x82 (append definition.ty
+            (append definition.body tail)));
+};
+package = \ (s : Check) (claim : Bytes) (evidence : Bytes)
+    -> Result Bytes Bytes = Result.Ok Bytes Bytes
+    (append packagePrefix (head 0x80 s.count
+        (encodeDefinitions s.definitions (append claim evidence))));
 finish = \ (s : Check) -> Result Bytes Bytes = ^ s.stack {
-    Nil => Result.Ok Bytes Bytes (cons 2 nil);
+    Nil => package s termUnit termUnitValue;
     Cons first rest => ^ rest {
         Cons _ _ => error 8;
         Nil => ^ first {
             Binder _ => error 8;
-            Type _ => Result.Ok Bytes Bytes (cons 0 nil);
-            Value ty => Result.Ok Bytes Bytes (encodeType ty nil);
+            Type typed => package s termSort typed.code;
+            Value typed => package s (encodeType typed.ty nil)
+                typed.code;
         };
     };
 };
@@ -304,9 +492,23 @@ resolver = .unitResolve;
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes =
     ^ resolver input allowance {
     Err code => Result.Err Bytes Bytes code;
-    Ok rows => ^ consume (length rows) rows (widenWord allowance)
-        (&{ stack = List.Nil Judgment; context = List.Nil Bound; }) {
-        Err code => error code;
-        Ok checked => finish checked;
+    Ok rows => ^ input {
+        Nil => error 8;
+        Cons _ rest => ^ rest {
+            Nil => error 8;
+            Cons keySize tail => ^ drop
+                (.std.low.convert.u32.nat (widen keySize)) tail {
+                None => error 8;
+                Some source => ^ consume (length rows) rows source
+                    (sourceLength source) (widenWord allowance)
+                    (&{ stack = List.Nil Judgment;
+                        context = List.Nil Bound;
+                        definitions = List.Nil Definition; count = 0;
+                    }) {
+                    Err code => error code;
+                    Ok checked => finish checked;
+                };
+            };
+        };
     };
 }
