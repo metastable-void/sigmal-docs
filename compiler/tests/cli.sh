@@ -219,6 +219,12 @@ for target in x86_64-ir wasm32-ir windows-x86_64-ir; do
         < "$src/runtime-nat-add.sigmal" > "$tmp/runtime-nat-two.ll"
     grep -Fq 'define i32 @runtimeAdd(ptr %a' "$tmp/runtime-nat-two.ll"
 done
+"$cli" aarch64-ir answer 0 < "$src/answer.sigmal" > "$tmp/answer-aarch64.ll"
+grep -Fq 'define i32 @answer()' "$tmp/answer-aarch64.ll"
+printf '\\ (x : .machine.U8) -> .machine.U8 = x\n' |
+    "$cli" aarch64-ir identity 'U8->U8' > "$tmp/narrow-aarch64.ll"
+grep -Fq 'define i8 @identity(i8 %arg0)' "$tmp/narrow-aarch64.ll"
+if grep -Eq 'zeroext|signext' "$tmp/narrow-aarch64.ll"; then exit 1; fi
 if "$cli" ir runtimePlus1 'Nat->Nat' \
     < "$src/runtime-nat-plus1.sigmal" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"

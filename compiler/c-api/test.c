@@ -2498,6 +2498,8 @@ static void test_register_u32(void) {
     request.target = SIGMAL_WASM32;
     result unsupported = {0};
     assert(sigmal_build_operations(&request, bindings, 2, receive, &unsupported) != SIGMAL_OK);
+    request.target = SIGMAL_AARCH64;
+    assert(sigmal_build_operations(&request, bindings, 2, receive, &unsupported) != SIGMAL_OK);
     request.target = SIGMAL_X86_64;
     for (size_t i = 0; i < 2; ++i) {
         result r = {0};
@@ -2626,6 +2628,10 @@ int main(void) {
         test_delivery(SIGMAL_BYTES_OBJECT, target);
         test_delivery(SIGMAL_BYTES_LINK, target);
     }
+    test_delivery(SIGMAL_OBJECT, SIGMAL_AARCH64);
+    test_delivery(SIGMAL_LINK, SIGMAL_AARCH64);
+    test_delivery(SIGMAL_BYTES_OBJECT, SIGMAL_AARCH64);
+    test_delivery(SIGMAL_BYTES_LINK, SIGMAL_AARCH64);
 #ifdef TEST_COFF
     test_delivery(SIGMAL_OBJECT, SIGMAL_WINDOWS_X86_64);
     test_delivery(SIGMAL_LINK, SIGMAL_WINDOWS_X86_64);

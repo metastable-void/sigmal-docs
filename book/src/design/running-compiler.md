@@ -1,6 +1,6 @@
 # Running the compiler
 
-The Rust reference compiler can check several compile units together and compile one function or [several fields of a record](#exporting-several-functions-together) for WebAssembly or x86-64. Try this [example](../examples/add-two.sigmal) from the repository root.
+The Rust reference compiler can check several compile units together and compile one function or [several fields of a record](#exporting-several-functions-together) for WebAssembly, x86-64 or AArch64. Try this [example](../examples/add-two.sigmal) from the repository root.
 
 ```sigmal
 {{#include ../examples/add-two.sigmal}}
@@ -3369,7 +3369,7 @@ Try a second binding `Cons _ x _ = tail;` inside `rest`. The length `n` could be
 
 ## Building the embedded backends
 
-The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with the selected targets enabled, and matching LLD headers and static archives. To build both, install the archives listed by `llvm-config-20 --link-static --libnames x86 webassembly lto option`, including Polly if listed. For one backend, omit the other target from that command. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
+The optional backends build on x86-64 Linux. Use a C++17 toolchain with GNU ld, LLVM 20.1 with the selected targets enabled, and matching LLD headers and static archives. To build all three code generators, install the archives listed by `llvm-config-20 --link-static --libnames x86 aarch64 webassembly lto option`, including Polly if listed. For one code generator, omit the other targets from that command. You also need static libstdc++, GCC runtime support and the libraries selected by LLVM’s configuration, which can include zlib, Zstandard and libxml2.
 
 For a dynamically linked glibc host, also install the [math archives](#building-the-compiler-for-glibc) before running the build below.
 
@@ -3379,7 +3379,7 @@ With `llvm-x86`, the build also uses the configured C++ driver to assemble the L
 
 LLD normally registers every target in its LLVM build. Sigmal redirects registration calls for omitted targets to an empty function in its private copy of LLD. It also limits the archive search to the selected targets, link-time optimization, the option parser and their dependencies. Even one shared C++ function can bring in a whole backend. In one musl build, the linker pulled in SPIR-V to get a `std::string` destructor. The build now checks that the embedded LLVM target registrations match the selection.
 
-The following command builds both backends.
+The following command builds all three code generators.
 
 ```sh
 cargo build --locked --offline --release --workspace --features cli,llvm
@@ -3389,7 +3389,7 @@ wasm-validate add.wasm
 wasm-interp add.wasm -r addTwo -a i32:40
 ```
 
-The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object` or `x86_64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
+The last two commands use WABT with support for invoking a named export. The call returns `42`. Use `wasm32-object`, `x86_64-object` or `aarch64-object` for a relocatable object. The library invokes LLVM and LLD in process and exchanges the object and linked image in memory. It serializes backend calls. An [unrecoverable backend failure](compiler-library.md#when-the-linker-can-run-again) can terminate the host.
 
 Run `sh compiler/check.sh` for the Rust, CLI and C tests on a Unix host with a C compiler. Run `sh compiler/check.sh --llvm` on a supported backend host with WABT, LLVM’s `llc`, `llvm-extract` and `opt`, and a Clang build that can target wasm32. The [binary32 addition](#adding-binary32-values-in-sigmal) and [multiplication](#multiplying-complex-binary32-values) tests use the Rust `wasm32-unknown-unknown` target to build their callers. The [two-byte codec test](option-wire.md#running-the-reference-compiler) uses Clang to compile a C adapter and caller. Set `CLANG` to select the executable. The [byte-slice test](#folding-a-borrowed-byte-slice) uses `wasm-objdump`, `wast2json` and `spectest-interp` from WABT. The [RAM and callback tests](#passing-ram-and-callbacks-to-a-function) use `llvm-extract` to replace two handwritten functions and `opt` to check the generated code under optimization. The script uses `llc` to make symbol-free objects and wrong-width objects for negative tests. Add `--release` to either command to exercise optimized builds. The script runs nine versions of `addTwo` in Wasm and from C against the shared library. Inputs `40`, `41` and `4294967295` must give `42`, `43` and `1`. The vector test calls `append` on both targets, including an input that wraps. The [integer complex product test](#compiling-a-complex-product) runs the same three inputs through the checker, Wasm and native code, including a product that wraps. The comparison test runs all 25 pairs drawn from `0`, `1`, `2147483647`, `2147483648` and `4294967295` through the checker, Wasm and native code. The middle pair detects a signed comparison used by mistake.
 
@@ -3397,13 +3397,14 @@ The `generated-code` CI job runs the same LLVM check on Ubuntu 26.04. It install
 
 ### Choosing an output target
 
-An x86-64 host can produce bare Wasm without embedding an x86 code generator. Choose the feature on `sigmal` for Rust or `sigmal-c-api` for C. The CLI uses the targets enabled on `sigmal`.
+An x86-64 host can produce bare Wasm or AArch64 ELF without embedding an x86 code generator. Choose the feature on `sigmal` for Rust or `sigmal-c-api` for C. The CLI uses the targets enabled on `sigmal`.
 
 | Cargo feature | Output | LLD archives |
 | --- | --- | --- |
 | `llvm-wasm` | wasm32 objects and modules | `liblldWasm.a`, `liblldCommon.a` |
 | `llvm-x86` | x86-64 ELF objects, shared libraries and [static executables](#linking-a-static-executable) | `liblldELF.a`, `liblldCommon.a` |
-| `llvm` | Wasm and ELF | All three above |
+| `llvm-aarch64` | OS-neutral AArch64 ELF objects, shared libraries and static executables with a caller-supplied entry | `liblldELF.a`, `liblldCommon.a` |
+| `llvm` | Wasm and x86-64 and AArch64 ELF | `liblldWasm.a`, `liblldELF.a`, `liblldCommon.a` |
 | `llvm-coff` | ELF, [Windows DLLs](#building-a-windows-x86-64-dll) and [console executables](#building-a-windows-x86-64-console-executable) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
 | `llvm-uefi` | ELF, Windows PE and [EFI applications](#building-an-x86-64-uefi-application) | `liblldELF.a`, `liblldCOFF.a`, `liblldCommon.a` |
 
@@ -3420,7 +3421,27 @@ The result is `42`. Cargo combines feature requests for the same crate. To keep 
 
 Rust callers can use `sigmal::Target::Wasm32.require_backend()?` before requesting any input. An omitted target gives `ErrorKind::Unsupported` on object emission or linking. A saved-object link fails before calling its object provider. The C interface reports `SIGMAL_REQUEST_FAILED` before consulting either provider. The CLI checks availability before reading source or object files.
 
-With neither backend, the compiler can still check proofs and produce LLVM IR. For example, `wasm32-ir` and `x86_64-ir` use the requested pointer width for byte folds regardless of the embedded targets.
+With no backend, the compiler can still check proofs and produce LLVM IR. For example, `wasm32-ir`, `x86_64-ir` and `aarch64-ir` use the requested pointer width for byte folds regardless of the embedded targets.
+
+### AArch64 ELF for Linux and freestanding callers
+
+`aarch64-object` emits a little-endian LP64 ELF object using the AArch64 procedure call standard. It has no implicit OS imports. The same object can be linked with a Linux entry or with a machine-specific loader and layout. `aarch64` links a shared ELF image; `aarch64-exe` links a static ELF image after the caller supplies an object defining `_start`. The in-memory executable link uses LLD's default address layout. A bare machine needs an entry and load layout appropriate to that machine, so the static ELF by itself is not a boot image. The execution environment must enable AArch64 FP/SIMD for ABI compatibility. Rust callers use `Target::AArch64` and `LinkOptions::link_aarch64_executable`; C callers use `SIGMAL_AARCH64` or `SIGMAL_AARCH64_EXE`. AArch64 C records by value and built-in startup adapters remain open.
+
+The [Linux entry](../examples/aarch64-linux-entry.S) calls the Sigmal export and exits through a direct system call. It uses no libc or OS SDK. On an x86-64 Linux build host with LLVM 20 and `qemu-aarch64`, run:
+
+```sh
+cargo build --locked --offline --release -p sigmal --features cli,llvm-aarch64
+llvm-mc -triple=aarch64-none-elf -filetype=obj \
+    -o entry.o book/src/examples/aarch64-linux-entry.S
+target/release/sigmalc aarch64-exe answer 0 --object entry=entry.o \
+    < book/src/examples/answer.sigmal > answer.elf
+chmod +x answer.elf
+status=0
+qemu-aarch64 ./answer.elf || status=$?
+test "$status" -eq 42
+```
+
+The compiler also links a bare object or a shared image directly from `answer.sigmal`. The linker validates the AArch64 machine type, checks the selected `_start` when present, rejects hidden unresolved direct calls to data made with CALL26 or JUMP26 relocations, and returns no image after a failed link. A saved object can be relinked with `aarch64-exe --link-objects`. Source checking and IR generation also build for the `aarch64-unknown-none` Rust target with `core` and `alloc`. Embedding LLVM and LLD in an AArch64 freestanding compiler host remains open.
 
 ### Building the compiler for glibc
 

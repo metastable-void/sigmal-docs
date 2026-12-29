@@ -102,6 +102,7 @@ fn helper(
     ty: Scalar,
     number: usize,
     export: &str,
+    target: Target,
 ) -> Result<String> {
     let mut body = value;
     let mut result = ty.ty();
@@ -124,7 +125,7 @@ fn helper(
         },
         &bound,
         &mut BTreeSet::new(),
-        None,
+        Some(target),
     )?;
     Ok(ir.replacen("define ", "define internal ", 1))
 }
@@ -135,6 +136,9 @@ pub(super) fn indirect_result(fields: usize, target: Target) -> Result<bool> {
         Target::X86_64 => Ok(fields > 2),
         Target::WindowsX86_64 => Err(Diagnostic::unsupported(
             "C records do not support the Windows x64 ABI",
+        )),
+        Target::AArch64 => Err(Diagnostic::unsupported(
+            "C records do not support the AArch64 ABI yet",
         )),
     }
 }
@@ -158,6 +162,11 @@ pub(super) fn passing(
         Target::WindowsX86_64 => {
             return Err(Diagnostic::unsupported(
                 "C records do not support the Windows x64 ABI",
+            ));
+        }
+        Target::AArch64 => {
+            return Err(Diagnostic::unsupported(
+                "C records do not support the AArch64 ABI yet",
             ));
         }
     }
@@ -266,13 +275,21 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target)
     // DECISION(2026-12-24): Compile each record result field through the scalar emitter. Why: pure projections need no runtime record representation. Rejected: adding aggregate SSA lowering here (a larger backend change).
     // shortcut: shared pure work may be repeated across fields, add aggregate SSA lowering if that cost becomes material.
     for (i, &(ty, value)) in outputs.iter().enumerate() {
-        ir.push_str(&helper(&mut k, &flat, value, ty, i, bound.export.name)?);
+        ir.push_str(&helper(
+            &mut k,
+            &flat,
+            value,
+            ty,
+            i,
+            bound.export.name,
+            target,
+        )?);
     }
 
     let result_type = match bound.result {
         CAbiType::Scalar(ty) => {
             let mut result = String::new();
-            calls::abi_result(&mut result, ty);
+            calls::abi_result(&mut result, ty, target);
             result
         }
         CAbiType::Record(fields) if !sret => direct_result(fields),
@@ -295,7 +312,7 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target)
         match (ty, mode) {
             (CAbiType::Scalar(scalar), _) => {
                 let mut parameter = String::new();
-                calls::abi_parameter(&mut parameter, scalar);
+                calls::abi_parameter(&mut parameter, scalar, target);
                 parameters.push(format!("{parameter} %flat{index}"));
                 index += 1;
             }
@@ -351,7 +368,7 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target)
         .enumerate()
         .map(|(i, &(_, ty))| {
             let mut input = String::new();
-            calls::abi_parameter(&mut input, ty);
+            calls::abi_parameter(&mut input, ty, target);
             format!("{input} %flat{i}")
         })
         .collect::<Vec<_>>()
@@ -362,7 +379,7 @@ pub(crate) fn c_abi_ir(unit: &Checked, bound: &BoundCExport<'_>, target: Target)
             writeln!(ir, "  call void @{name}({inputs})").unwrap();
         } else {
             write!(ir, "  %result{i} = call ").unwrap();
-            calls::abi_result(&mut ir, ty);
+            calls::abi_result(&mut ir, ty, target);
             writeln!(ir, " @{name}({inputs})").unwrap();
         }
     }

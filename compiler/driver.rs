@@ -89,14 +89,18 @@ impl Format {
             "wasm32-ir" => Self::SliceIr(Target::Wasm32),
             "x86_64-ir" => Self::SliceIr(Target::X86_64),
             "windows-x86_64-ir" => Self::SliceIr(Target::WindowsX86_64),
+            "aarch64-ir" => Self::SliceIr(Target::AArch64),
             "wasm32-object" => Self::Object(Target::Wasm32),
             "x86_64-object" => Self::Object(Target::X86_64),
             "windows-x86_64-object" => Self::Object(Target::WindowsX86_64),
+            "aarch64-object" => Self::Object(Target::AArch64),
             "wasm32" => Self::Link(Target::Wasm32),
             "x86_64" => Self::Link(Target::X86_64),
             "windows-x86_64" => Self::Link(Target::WindowsX86_64),
+            "aarch64" => Self::Link(Target::AArch64),
             "x86_64-exe" => Self::Executable(Target::X86_64),
             "windows-x86_64-exe" => Self::Executable(Target::WindowsX86_64),
+            "aarch64-exe" => Self::Executable(Target::AArch64),
             _ => return None,
         })
     }
@@ -581,7 +585,7 @@ impl<'a> Build<'a> {
                 if matches!(format, Format::Executable(Target::WindowsX86_64)) {
                     "windows-x86_64-exe requires an object defining sigmal_entry"
                 } else {
-                    "x86_64-exe requires --startup or an object defining _start"
+                    "an ELF executable requires an object defining _start (x86_64-exe also accepts --startup)"
                 }
                 .into(),
             );
@@ -606,9 +610,6 @@ impl<'a> Build<'a> {
             export.validate_byte_fold()?;
             Binding::Slice(export)
         } else {
-            if matches!(format, Format::SliceIr(_)) {
-                return Err(usage.into());
-            }
             let mut export = if let Some((parameters, result)) = signature {
                 typed_export(name, parameters, result)?
             } else {
@@ -661,6 +662,9 @@ impl<'a> Build<'a> {
                 return Ok(fields.llvm_ir(unit)?.into_bytes());
             }
             (Format::Ir, Function(f), Some(unit)) => return Ok(f.llvm_ir(unit)?.into_bytes()),
+            (Format::SliceIr(t), Function(f), Some(unit)) => {
+                return Ok(f.llvm_ir_for(unit, t)?.into_bytes());
+            }
             (Format::SliceIr(t), Record(fields), Some(unit)) => {
                 return Ok(fields.llvm_ir_for(unit, t)?.into_bytes());
             }
@@ -712,7 +716,12 @@ impl<'a> Build<'a> {
             }
             _ => {}
         }
-        #[cfg(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86"))]
+        #[cfg(any(
+            feature = "llvm",
+            feature = "llvm-wasm",
+            feature = "llvm-x86",
+            feature = "llvm-aarch64"
+        ))]
         {
             use Binding::Objects;
             use sigmal::{LinkInput, LinkOptions, ProviderError};
@@ -782,10 +791,10 @@ impl<'a> Build<'a> {
                     link.link_object_exports(t, names, &plan)
                 },
                 (Format::Executable(t), Objects(names), None) => unsafe {
-                    if t == Target::WindowsX86_64 {
-                        link.link_windows_executable_objects(names, &plan)
-                    } else {
-                        link.link_executable_objects(names, &plan)
+                    match t {
+                        Target::WindowsX86_64 => link.link_windows_executable_objects(names, &plan),
+                        Target::AArch64 => link.link_aarch64_executable_objects(names, &plan),
+                        _ => link.link_executable_objects(names, &plan),
                     }
                 },
                 (Format::Link(t), Record(fields), Some(u)) => unsafe {
@@ -841,17 +850,26 @@ impl<'a> Build<'a> {
                         }
                         Objects(_) => unreachable!("a saved link has no source"),
                     };
-                    if t == Target::WindowsX86_64 {
-                        unsafe { link.link_windows_executable(exports, u, &plan) }
-                    } else {
-                        unsafe { link.link_executable(exports, u, &plan) }
+                    match t {
+                        Target::WindowsX86_64 => unsafe {
+                            link.link_windows_executable(exports, u, &plan)
+                        },
+                        Target::AArch64 => unsafe {
+                            link.link_aarch64_executable(exports, u, &plan)
+                        },
+                        _ => unsafe { link.link_executable(exports, u, &plan) },
                     }
                 }
                 _ => unreachable!("invalid build inputs"),
             }?;
             Ok(image.into_vec())
         }
-        #[cfg(not(any(feature = "llvm", feature = "llvm-wasm", feature = "llvm-x86")))]
+        #[cfg(not(any(
+            feature = "llvm",
+            feature = "llvm-wasm",
+            feature = "llvm-x86",
+            feature = "llvm-aarch64"
+        )))]
         {
             let _ = (objects, read, self.startup, self.output_bytes);
             unreachable!("require_backend rejected all native formats")

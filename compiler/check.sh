@@ -1112,10 +1112,11 @@ EOF
         ;;
 esac
 printf '%s\n' '!<arch>' > "$work/empty.a"
-for t in wasm32 x86_64; do
+for t in wasm32 x86_64 aarch64; do
     case $t in
         wasm32) arch=wasm32-unknown-unknown; wrong=wasm64-unknown-unknown ;;
         x86_64) arch=x86_64-unknown-linux-musl; wrong=i386-unknown-linux-musl ;;
+        aarch64) arch=aarch64-none-elf; wrong=x86_64-unknown-linux-musl ;;
     esac
     "$llvm_bin/llc" -filetype=obj -mtriple="$arch" -o "$work/empty.o" </dev/null
     "$llvm_bin/llc" -filetype=obj -mtriple="$wrong" -o "$work/wrong.o" </dev/null
@@ -1233,7 +1234,19 @@ EOF
     link_with_extra_object "$work/empty.o" > "$work/again.$t"
     cmp "$work/with-empty.$t" "$work/again.$t"
 done
-echo 'Ordered in-memory archives selected the first definition on Wasm and ELF.'
+echo 'Ordered in-memory archives selected the first definition on Wasm and both ELF targets.'
+"$llvm_bin/llvm-mc" -triple=aarch64-none-elf -filetype=obj \
+    -o "$work/aarch64-entry.o" book/src/examples/aarch64-linux-entry.S
+"$cli" aarch64-exe answer 0 --object "entry=$work/aarch64-entry.o" \
+    < book/src/examples/answer.sigmal > "$work/aarch64.elf"
+"$llvm_bin/llvm-readobj" --file-headers --program-headers "$work/aarch64.elf" > "$work/aarch64-header"
+grep -Fq 'Type: Executable' "$work/aarch64-header"
+grep -Fq 'Machine: EM_AARCH64' "$work/aarch64-header"
+if grep -Eq 'Type: PT_INTERP|Type: PT_DYNAMIC' "$work/aarch64-header"; then exit 1; fi
+if "$cli" aarch64-exe answer 0 --object "entry=$work/wrong.o" \
+    < book/src/examples/answer.sigmal > "$work/unexpected" 2> "$work/diag"; then exit 1; fi
+test ! -s "$work/unexpected"
+grep -Fq 'entry' "$work/diag"
 # A private variable cannot satisfy or mask the function from a second
 # object. A global data definition would override the weak function.
 "$cc" -std=c11 -ffreestanding -fPIC -c -x c - -o "$work/weak.o" <<'EOF'

@@ -8,9 +8,10 @@ publish = false
 
 [features]
 default = []
-llvm = ["llvm-wasm", "llvm-x86"]
+llvm = ["llvm-wasm", "llvm-x86", "llvm-aarch64"]
 llvm-wasm = []
 llvm-x86 = []
+llvm-aarch64 = []
 llvm-coff = ["llvm-x86"]
 llvm-uefi = ["llvm-coff"]
 cli = []

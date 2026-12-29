@@ -16,16 +16,16 @@ type Imports<'a> = BTreeMap<Id, (&'a str, &'a Binding<'a>, Id)>;
 
 // LLVM places the extension attribute before the result type and after
 // each parameter type, on both the declaration and the call.
-pub(super) fn abi_result(ir: &mut String, ty: Scalar) {
-    if let Some(ext) = ty.extension() {
+pub(super) fn abi_result(ir: &mut String, ty: Scalar, target: Target) {
+    if let Some(ext) = ty.extension(target) {
         write!(ir, "{ext} ").unwrap();
     }
     ir.push_str(ty.abi());
 }
 
-pub(super) fn abi_parameter(ir: &mut String, ty: Scalar) {
+pub(super) fn abi_parameter(ir: &mut String, ty: Scalar, target: Target) {
     ir.push_str(ty.abi());
-    if let Some(ext) = ty.extension() {
+    if let Some(ext) = ty.extension(target) {
         write!(ir, " {ext}").unwrap();
     }
 }
@@ -141,7 +141,7 @@ pub(super) fn function<'a>(
     let record_target = target.unwrap_or(Target::X86_64);
     let export = bound.export;
     let calls = &bound.imports;
-    if record_target == Target::Wasm32
+    if matches!(record_target, Target::Wasm32 | Target::AArch64)
         && calls.values().any(|binding| {
             matches!(
                 binding,
@@ -263,13 +263,13 @@ pub(super) fn function<'a>(
             continue;
         }
         ir.push_str("declare hidden ");
-        abi_result(&mut ir, result);
+        abi_result(&mut ir, result, record_target);
         write!(ir, " @{symbol}(").unwrap();
         for (i, &ty) in parameters.iter().enumerate() {
             if i > 0 {
                 ir.push_str(", ");
             }
-            abi_parameter(&mut ir, ty);
+            abi_parameter(&mut ir, ty, record_target);
         }
         ir.push_str(") nobuiltin\n");
     }
@@ -303,13 +303,13 @@ pub(super) fn function<'a>(
             }
             first = false;
             match (ty, mode) {
-                (CAbiType::Scalar(scalar), _) => abi_parameter(&mut ir, scalar),
+                (CAbiType::Scalar(scalar), _) => abi_parameter(&mut ir, scalar, record_target),
                 (CAbiType::Record(fields), Passing::Direct) => {
                     for (i, &(_, scalar)) in fields.iter().enumerate() {
                         if i != 0 {
                             ir.push_str(", ");
                         }
-                        abi_parameter(&mut ir, scalar);
+                        abi_parameter(&mut ir, scalar, record_target);
                     }
                 }
                 (CAbiType::Record(_), Passing::WordPair) => ir.push_str("i64"),
@@ -327,7 +327,7 @@ pub(super) fn function<'a>(
         ir.push_str(") nobuiltin\n");
     }
     ir.push_str("define ");
-    abi_result(&mut ir, bound.result);
+    abi_result(&mut ir, bound.result, record_target);
     write!(ir, " @{}(", export.name).unwrap();
     for i in 0..bound.pointers {
         if i > 0 {
@@ -339,7 +339,7 @@ pub(super) fn function<'a>(
         if i > 0 || bound.pointers > 0 {
             ir.push_str(", ");
         }
-        abi_parameter(&mut ir, *param);
+        abi_parameter(&mut ir, *param, record_target);
         write!(ir, " %arg{i}").unwrap();
     }
     ir.push_str(") {\n");
@@ -610,7 +610,7 @@ impl Body<'_> {
                     if !operands.is_empty() {
                         operands.push_str(", ");
                     }
-                    abi_parameter(&mut operands, ty);
+                    abi_parameter(&mut operands, ty, self.target);
                     write!(operands, " {value}").unwrap();
                 }
                 self.ir.push_str("  ");
@@ -618,7 +618,7 @@ impl Body<'_> {
                     write!(self.ir, "{reg} = ").unwrap();
                 }
                 self.ir.push_str("call ");
-                abi_result(self.ir, *result);
+                abi_result(self.ir, *result, self.target);
                 writeln!(self.ir, " {callee}({operands}) nobuiltin").unwrap();
                 if *result == Scalar::Unit {
                     Ok(Reply::Unit)
@@ -665,7 +665,7 @@ impl Body<'_> {
                     match (ty, mode) {
                         (CAbiType::Scalar(scalar), _) => {
                             let value = self.scalar_with_folds(k, arg, scalar)?;
-                            abi_parameter(&mut operands, scalar);
+                            abi_parameter(&mut operands, scalar, self.target);
                             write!(operands, " {value}").unwrap();
                         }
                         (CAbiType::Record(fields), Passing::Direct) => {
@@ -675,7 +675,7 @@ impl Body<'_> {
                                 if j != 0 {
                                     operands.push_str(", ");
                                 }
-                                abi_parameter(&mut operands, scalar);
+                                abi_parameter(&mut operands, scalar, self.target);
                                 write!(operands, " {value}").unwrap();
                             }
                         }

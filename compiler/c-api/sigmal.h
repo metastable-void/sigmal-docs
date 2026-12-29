@@ -228,6 +228,15 @@ enum { SIGMAL_WINDOWS_X86_64 = 6 };
 /* With llvm-coff, LINK and LINK_OBJECTS use a caller-supplied sigmal_entry
    and explicit COFF objects or import libraries to build a console EXE. */
 enum { SIGMAL_WINDOWS_X86_64_EXE = 7 };
+/* With llvm-aarch64, OBJECT emits an OS-neutral AArch64 ELF object.
+   LINK emits a shared ELF image with named exports and no implicit runtime.
+   The caller supplies OS facilities when it runs under Linux or another OS.
+   The execution environment must enable AArch64 FP/SIMD for the standard ABI. */
+enum { SIGMAL_AARCH64 = 8 };
+/* LINK and LINK_OBJECTS create a static ELF image with a caller-supplied
+   strong _start and LLD's default load layout. A bare machine may need a
+   different layout; this format alone does not make the image bootable. */
+enum { SIGMAL_AARCH64_EXE = 9 };
 /* SIGMAL_X86_64_EXE is for LINK, LINK_OBJECTS and BYTES_LINK only.
    Supply trusted objects defining one strong _start in executable code.
    The linker adds no startup code, loader or libraries. The caller supplies

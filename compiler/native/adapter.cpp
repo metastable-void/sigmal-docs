@@ -95,6 +95,12 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
     LLVMInitializeX86TargetMC();
     LLVMInitializeX86AsmPrinter();
 #endif
+#ifdef SIGMAL_AARCH64
+    LLVMInitializeAArch64TargetInfo();
+    LLVMInitializeAArch64Target();
+    LLVMInitializeAArch64TargetMC();
+    LLVMInitializeAArch64AsmPrinter();
+#endif
     initialized = true;
   }
   // DECISION(2026-12-27): Reset LLVM codegen options for each object. Why: Wasm changes the process-global jump-table threshold and otherwise changes a later x86 object. Rejected: client call-order restrictions (they break reproducibility).
@@ -120,8 +126,11 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
   // DECISION(2026-12-26): Emit static Wasm objects. Why: these links make bare modules, and PIC makes private data refer to __memory_base. Rejected: allowing that symbol in tests (it would keep an unneeded linker contract).
   auto relocation = llvm::Triple(triple).isWasm() ? llvm::Reloc::Static
                                                    : llvm::Reloc::PIC_;
+  // DECISION(2026-12-29): Keep generic AArch64 output compatible with reserved x18 and Cortex-A53. Why: one object can serve hosted and bare callers. Rejected: host-specific register defaults (the output target is independent of the compiler host).
+  const auto features = llvm::Triple(triple).getArch() == llvm::Triple::aarch64
+                            ? "+strict-align,+reserve-x18,+fix-cortex-a53-835769" : "";
   std::unique_ptr<llvm::TargetMachine> machine(
-      target->createTargetMachine(triple, "generic", "", {}, relocation));
+      target->createTargetMachine(triple, "generic", features, {}, relocation));
   if (!machine)
     return dest.error("LLVM could not create a target machine");
   module->setTargetTriple(triple);
@@ -141,11 +150,12 @@ extern "C" bool sigmal_emit_object(unsigned target, const char *ir, size_t lengt
                                    void *context, Receive receive) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
-  if (target > 2)
+  if (target > 3)
     return dest.error("unknown object target");
   const char *triple = target == 0 ? "wasm32-unknown-unknown"
                        : target == 1 ? "x86_64-unknown-linux-musl"
-                                     : "x86_64-pc-windows-msvc";
+                       : target == 2 ? "x86_64-pc-windows-msvc"
+                                     : "aarch64-none-elf";
   llvm::SmallVector<char, 0> object;
   return emitObject(triple, {ir, length}, dest, object) &&
          dest.ok({object.data(), object.size()});
@@ -260,7 +270,7 @@ static_assert(std::is_same_v<decltype(&sigmal_lld_probe_input), decltype(&llvm::
 static_assert(std::is_same_v<decltype(&sigmal_lld_probe_output), decltype(&lld::tryCreateFile)>);
 static_assert(std::is_same_v<decltype(&sigmal_lld_remove), decltype(&lld::unlinkAsync)>);
 
-// LLVM emits R_X86_64_PLT32 for these calls, even if the undefined
+// LLVM emits a branch relocation for these calls, even if the undefined
 // symbol has no ELF type. Record the input bindings before LLD makes
 // hidden definitions local or supplies a boundary address such as 'end'.
 struct CallTarget {
@@ -310,7 +320,10 @@ static llvm::Error collectCalls(const llvm::object::ObjectFile &obj, Calls &call
   }
   for (const auto &section : obj.sections()) {
     for (const auto &rel : section.relocations()) {
-      if (rel.getType() != llvm::ELF::R_X86_64_PLT32)
+      const auto arch = obj.getArch();
+      if ((arch == llvm::Triple::x86_64 && rel.getType() != llvm::ELF::R_X86_64_PLT32) ||
+          (arch == llvm::Triple::aarch64 && rel.getType() != llvm::ELF::R_AARCH64_CALL26 &&
+           rel.getType() != llvm::ELF::R_AARCH64_JUMP26))
         continue;
       auto ref = rel.getSymbol();
       if (ref == obj.symbol_end())
@@ -366,7 +379,9 @@ static bool matchesObject(const llvm::object::ObjectFile &obj, unsigned target) 
          (target == 0 ? obj.isWasm() && obj.getArch() == llvm::Triple::wasm32
           : target == 1 ? obj.isELF() && obj.getArch() == llvm::Triple::x86_64 &&
                             obj.isLittleEndian() && obj.getBytesInAddress() == 8
-                        : obj.isCOFF() && obj.getArch() == llvm::Triple::x86_64);
+          : target == 2 ? obj.isCOFF() && obj.getArch() == llvm::Triple::x86_64
+                        : obj.isELF() && obj.getArch() == llvm::Triple::aarch64 &&
+                              obj.isLittleEndian() && obj.getBytesInAddress() == 8);
 }
 
 static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
@@ -381,7 +396,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
   const auto &obj = **file;
   if (!matchesObject(obj, target))
     return llvm::createStringError("expected a relocatable object for the link target");
-  if (target == 1) {
+  if (target == 1 || target == 3) {
     if (auto error = collectCalls(obj, calls, executable))
       return error;
   }
@@ -426,7 +441,7 @@ static llvm::Error validateObject(llvm::StringRef bytes, llvm::StringRef name,
     if (!type)
       return type.takeError();
     using Symbol = llvm::object::SymbolRef;
-    const auto required = target == 1 ? Symbol::SF_Exported : Symbol::SF_Global;
+    const auto required = target == 1 || target == 3 ? Symbol::SF_Exported : Symbol::SF_Global;
     if (*type == Symbol::ST_Function && (*flags & required) &&
         !(*flags & Symbol::SF_Undefined)) {
       marked.erase(*symbol);
@@ -470,7 +485,7 @@ static llvm::Error validateArchive(llvm::StringRef bytes, llvm::StringRef name,
     auto *object = llvm::dyn_cast<llvm::object::ObjectFile>(file->get());
     if (!object || !matchesObject(*object, target))
       return llvm::createStringError("archive contains a non-relocatable or wrong-target member");
-    if (target == 1) {
+    if (target == 1 || target == 3) {
       auto memberName = member.getName();
       if (!memberName)
         return memberName.takeError();
@@ -533,13 +548,16 @@ static llvm::Error collectSelectedCalls(llvm::StringRef trace,
 
 // Input sections can supply an interpreter even with --no-dynamic-linker.
 // Check the load contract on LLD's final buffer before handing it back.
-static llvm::Error validateExecutable(llvm::StringRef bytes) {
+static llvm::Error validateExecutable(llvm::StringRef bytes, unsigned target) {
   auto file = llvm::object::ELF64LEFile::create(bytes);
   if (!file)
     return file.takeError();
   const auto &header = file->getHeader();
-  if (header.e_type != llvm::ELF::ET_EXEC || header.e_machine != llvm::ELF::EM_X86_64)
-    return llvm::createStringError("expected an x86-64 executable");
+  const auto machine = target == 1 ? llvm::ELF::EM_X86_64 : llvm::ELF::EM_AARCH64;
+  if (header.e_type != llvm::ELF::ET_EXEC || header.e_machine != machine)
+    return llvm::createStringError("expected an executable for the selected ELF target");
+  if (target == 3 && header.e_entry % 4 != 0)
+    return llvm::createStringError("AArch64 entry is not instruction-aligned");
   auto segments = file->program_headers();
   if (!segments)
     return segments.takeError();
@@ -647,14 +665,14 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
                                     void *context, Receive receive, Allocate allocate) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
-  if (target > 2)
+  if (target > 3)
     return dest.error("unknown link target");
   LinkRequest request(context, allocate);
   Calls calls;
   bool hasArchive = false;
   ArchiveMembers members;
   llvm::StringSet<> direct;
-  if (executable && target == 1)
+  if (executable && (target == 1 || target == 3))
     calls["_start"].required = true;
   WasmExports requirements;
   llvm::ArrayRef<ObjectBuffer> exports(symbols, symbolCount);
@@ -726,12 +744,15 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
       exportArgs.push_back((llvm::Twine("/export:") + llvm::StringRef(entry.data, entry.size)).str());
     for (const auto &arg : exportArgs)
       args.push_back(arg.c_str());
-  } else if (executable && target == 1) {
+  } else if (executable && (target == 1 || target == 3)) {
     args.append({"-static", "--entry=_start", "--no-dynamic-linker", "--no-undefined",
                  "--no-dependent-libraries", "--fatal-warnings", "-z", "noexecstack"});
   } else {
     args.append({"-shared", "--no-undefined", "--no-dependent-libraries"});
   }
+  // The linker also fixes the Cortex-A53 843419 sequence in supplied objects.
+  if (target == 3)
+    args.push_back("--fix-cortex-a53-843419");
   lld::DriverDef driver{};
 #ifdef SIGMAL_WEBASSEMBLY
   if (target == 0)
@@ -741,11 +762,15 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
   if (target == 1)
     driver = {lld::Gnu, lld::elf::link};
 #endif
+#ifdef SIGMAL_AARCH64
+  if (target == 3)
+    driver = {lld::Gnu, lld::elf::link};
+#endif
 #ifdef SIGMAL_COFF
   if (target == 2)
     driver = {lld::WinLink, lld::coff::link};
 #endif
-  if (target == 1 && hasArchive) {
+  if ((target == 1 || target == 3) && hasArchive) {
     // DECISION(2026-12-24): Trace selected ELF members in a private link. Why: unused members cannot satisfy or fail call checks. Rejected: final-image relocation checks (they lose original symbol bindings).
     Scratch scratch;
     LinkRequest probe(&scratch, scratchAllocate);
@@ -766,8 +791,8 @@ extern "C" bool sigmal_link_objects(unsigned target, bool executable,
   }
   if (!runLink(request, dest, args, driver))
     return false;
-  if (executable && target == 1) {
-    if (auto error = validateExecutable(request.committed))
+  if (executable && (target == 1 || target == 3)) {
+    if (auto error = validateExecutable(request.committed, target))
       return dest.error(llvm::toString(std::move(error)));
   }
 #ifdef SIGMAL_COFF

@@ -110,7 +110,10 @@ impl Scalar {
         }
     }
 
-    fn extension(self) -> Option<&'static str> {
+    fn extension(self, target: Target) -> Option<&'static str> {
+        if target == Target::AArch64 {
+            return None;
+        }
         match self {
             Self::Bool | Self::U8 | Self::U16 => Some("zeroext"),
             Self::I8 | Self::I16 => Some("signext"),
@@ -2187,6 +2190,6 @@ impl<'a> Body<'a> {
 fn count_type(target: Target) -> &'static str {
     match target {
         Target::Wasm32 => "i32",
-        Target::X86_64 | Target::WindowsX86_64 => "i64",
+        Target::X86_64 | Target::WindowsX86_64 | Target::AArch64 => "i64",
     }
 }

@@ -54,12 +54,19 @@ fn main() {
         supported.push("X86");
         drivers.push("ELF");
     }
+    if cfg!(feature = "llvm-aarch64") {
+        supported.push("AArch64");
+        if !drivers.contains(&"ELF") {
+            drivers.push("ELF");
+        }
+    }
     if cfg!(feature = "llvm-coff") {
         drivers.push("COFF");
     }
     if supported.is_empty() {
         return;
     }
+    supported.sort_unstable();
     drivers.push("Common");
     for variable in ["LLVM_CONFIG", "LLD_PREFIX", "CXX", "LIBRARY_PATH"] {
         println!("cargo:rerun-if-env-changed={variable}");

@@ -124,8 +124,8 @@ impl Default for LinkOptions<'_> {
     }
 }
 
-/// A checked Sigmal unit can expose any of the ordinary x86-64 entry
-/// signatures to an executable's startup object.
+/// A checked Sigmal unit can expose ordinary scalar entry signatures
+/// to an executable's startup object.
 pub enum ExecutableExports<'a> {
     Function(&'a BoundExport<'a>),
     Record(&'a RecordExports<'a>),
@@ -303,6 +303,19 @@ impl LinkOptions<'_> {
         unsafe { self.finish(Target::X86_64, exports, inputs, LinkMode::Executable) }
     }
 
+    /// Link a static AArch64 ELF image with a caller-supplied `_start`.
+    /// LLD supplies its default load layout. The caller supplies machine or OS services.
+    ///
+    /// # Safety
+    /// Supply only trusted objects and an entry suitable for the intended loader.
+    pub unsafe fn link_aarch64_executable_objects(
+        self,
+        exports: &[&str],
+        inputs: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe { self.finish(Target::AArch64, exports, inputs, LinkMode::Executable) }
+    }
+
     /// Link a Windows console executable. A trusted input defines
     /// `sigmal_entry`, which must terminate the process without returning.
     /// Import libraries may be supplied as indexed COFF archives.
@@ -336,6 +349,19 @@ impl LinkOptions<'_> {
         dependencies: &[LinkInput<'_>],
     ) -> crate::Result<Artifact> {
         unsafe { self.link_executable_for(Target::X86_64, exports, unit, dependencies) }
+    }
+
+    /// Emit the Sigmal object, then link an AArch64 image with the supplied entry.
+    ///
+    /// # Safety
+    /// The requirements of [Self::link_aarch64_executable_objects] apply.
+    pub unsafe fn link_aarch64_executable(
+        self,
+        exports: ExecutableExports<'_>,
+        unit: &Checked,
+        dependencies: &[LinkInput<'_>],
+    ) -> crate::Result<Artifact> {
+        unsafe { self.link_executable_for(Target::AArch64, exports, unit, dependencies) }
     }
 
     /// Emit checked functions, then link them with an explicit Windows entry

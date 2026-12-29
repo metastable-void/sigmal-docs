@@ -607,7 +607,7 @@ unsafe fn run(
         check_steps,
     } = request;
     const BYTES_IR: i32 = 5;
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     const BYTES_OBJECT: i32 = 6;
     const BYTES_LINK: i32 = 7;
     const PROVE: i32 = 8;
@@ -647,7 +647,7 @@ unsafe fn run(
         || nat_program_export
         || int_program_export
         || retained_program_export;
-    let executable = matches!(target, 2 | 7) && matches!(operation, 3 | 4 | BYTES_LINK);
+    let executable = matches!(target, 2 | 7 | 9) && matches!(operation, 3 | 4 | BYTES_LINK);
     let startup = match (operation, target) {
         (3, 3) => Some(sigmal::Startup::Linux),
         (3, 4) => Some(sigmal::Startup::QemuPvh),
@@ -656,13 +656,13 @@ unsafe fn run(
         _ => None,
     };
     if !matches!(operation, 0..=INT_PROGRAM_OBJECT)
-        || (target_required && !matches!(target, 0 | 1 | 6) && !executable && startup.is_none())
-        || (nat_export && !matches!(target, 0 | 1 | 6))
-        || (list_export && !matches!(target, 0 | 1 | 6))
-        || (program_export && !matches!(target, 0 | 1 | 6))
-        || (nat_program_export && !matches!(target, 0 | 1 | 6))
-        || (int_program_export && !matches!(target, 0 | 1 | 6))
-        || (retained_program_export && !matches!(target, 0 | 1 | 6))
+        || (target_required && !matches!(target, 0 | 1 | 6 | 8) && !executable && startup.is_none())
+        || (nat_export && !matches!(target, 0 | 1 | 6 | 8))
+        || (list_export && !matches!(target, 0 | 1 | 6 | 8))
+        || (program_export && !matches!(target, 0 | 1 | 6 | 8))
+        || (nat_program_export && !matches!(target, 0 | 1 | 6 | 8))
+        || (int_program_export && !matches!(target, 0 | 1 | 6 | 8))
+        || (retained_program_export && !matches!(target, 0 | 1 | 6 | 8))
     {
         return Err(invalid("invalid operation or target"));
     }
@@ -734,7 +734,7 @@ unsafe fn run(
             || import_u32.len != 0
             || object_count != 0
             || !matches!(operation, 1 | 2)
-            || !matches!(target, 0 | 1 | 6))
+            || !matches!(target, 0 | 1 | 6 | 8))
     {
         return Err(invalid(
             "variant exports need IR or object, a C ABI target, at most one U32 scalar argument, and no imports or objects",
@@ -746,12 +746,13 @@ unsafe fn run(
     if checking && import_u32.len != 0 {
         return Err(invalid("checking takes no import binding"));
     }
-    let ir_target = matches!(target, 0 | 1 | 6);
+    let ir_target = matches!(target, 0 | 1 | 6 | 8);
     let c_abi_target = matches!(target, 0 | 1);
     let record_call_target = c_abi_target || (target == 2 && executable);
     let target = match target {
         0 => sigmal::Target::Wasm32,
         6 | 7 => sigmal::Target::WindowsX86_64,
+        8 | 9 => sigmal::Target::AArch64,
         _ => sigmal::Target::X86_64,
     };
     let binding_types = match &bindings {
@@ -799,6 +800,9 @@ unsafe fn run(
             sigmal::Target::WindowsX86_64 if !cfg!(feature = "llvm-coff") => {
                 return Err(invalid("Windows x86_64 backend unavailable"));
             }
+            sigmal::Target::AArch64 if !cfg!(feature = "llvm-aarch64") => {
+                return Err(invalid("AArch64 backend unavailable"));
+            }
             _ => {}
         }
     }
@@ -817,7 +821,7 @@ unsafe fn run(
     let mut variant_output_cases = None;
     let mut variant_result = false;
     let mut variant_scalar = Scalar::U32;
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     let mut saved_exports = Vec::new();
     let mut binding = sigmal::Export::new("", arity);
     let entry = if !checking {
@@ -845,7 +849,11 @@ unsafe fn run(
             Some((Bindings::Exports(ptr), n)) => {
                 let fields = unsafe { table(ptr, n)? };
                 if operation == 4 {
-                    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+                    #[cfg(any(
+                        feature = "llvm-wasm",
+                        feature = "llvm-x86",
+                        feature = "llvm-aarch64"
+                    ))]
                     for field in fields {
                         if field.signature.len != 0 {
                             return Err(invalid("linking saved objects takes names only"));
@@ -990,9 +998,9 @@ unsafe fn run(
             .map_err(diag)?;
     }
 
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     let mut inputs = Vec::new();
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     let mut provide = options.and_then(|opts| {
         let read_object = opts.read_object?;
         Some(
@@ -1003,7 +1011,7 @@ unsafe fn run(
             },
         )
     });
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     let link = match options {
         None => sigmal::LinkOptions::default(),
         Some(opts) => sigmal::LinkOptions {
@@ -1014,7 +1022,7 @@ unsafe fn run(
             output_bytes: opts.output_bytes,
         },
     };
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if matches!(operation, 3 | 4) || executable {
         for object in unsafe { table(objects, object_count)? } {
             let key = unsafe { text(object.key)? };
@@ -1032,10 +1040,14 @@ unsafe fn run(
                 saved_exports.push(binding.name);
             }
             return if executable {
-                if target == sigmal::Target::WindowsX86_64 {
-                    unsafe { link.link_windows_executable_objects(&saved_exports, &inputs) }
-                } else {
-                    unsafe { link.link_executable_objects(&saved_exports, &inputs) }
+                match target {
+                    sigmal::Target::WindowsX86_64 => unsafe {
+                        link.link_windows_executable_objects(&saved_exports, &inputs)
+                    },
+                    sigmal::Target::AArch64 => unsafe {
+                        link.link_aarch64_executable_objects(&saved_exports, &inputs)
+                    },
+                    _ => unsafe { link.link_executable_objects(&saved_exports, &inputs) },
                 }
             } else {
                 unsafe { link.link_object_exports(target, &saved_exports, &inputs) }
@@ -1043,7 +1055,7 @@ unsafe fn run(
             .map_err(diag);
         }
     }
-    #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86")))]
+    #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64")))]
     let _ = (objects, options);
 
     let source = unsafe { read(source) }.map_err(invalid)?;
@@ -1164,7 +1176,7 @@ unsafe fn run(
             .map(String::into_bytes)
             .map(Artifact::from)
             .map_err(diag),
-            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
             2 => (if let Some(output) = output_cases.as_ref() {
                 binding.variant_map_object(&checked, &cases, output, target)
             } else if variant_result {
@@ -1177,49 +1189,49 @@ unsafe fn run(
             _ => Err(invalid("variant object backend unavailable")),
         };
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if operation == NAT_OBJECT {
         return binding
             .nat_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if operation == NAT_PROGRAM_OBJECT {
         return binding
             .nat_program_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if operation == INT_PROGRAM_OBJECT {
         return binding
             .int_program_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if operation == LIST_OBJECT {
         return binding
             .list_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if operation == PROGRAM_OBJECT {
         return binding
             .program_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if operation == RETAINED_PROGRAM_OBJECT {
         return binding
             .retained_program_object(&checked, target)
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if let Some(startup) = startup {
         return link
             .link_program(
@@ -1229,7 +1241,7 @@ unsafe fn run(
             )
             .map_err(diag);
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     if executable {
         use sigmal::ExecutableExports;
         let exports = if let Some(ref record) = record {
@@ -1239,10 +1251,14 @@ unsafe fn run(
         } else {
             ExecutableExports::Function(entry.as_ref().ok_or_else(|| invalid("missing entry"))?)
         };
-        return if target == sigmal::Target::WindowsX86_64 {
-            unsafe { link.link_windows_executable(exports, &checked, &inputs) }
-        } else {
-            unsafe { link.link_executable(exports, &checked, &inputs) }
+        return match target {
+            sigmal::Target::WindowsX86_64 => unsafe {
+                link.link_windows_executable(exports, &checked, &inputs)
+            },
+            sigmal::Target::AArch64 => unsafe {
+                link.link_aarch64_executable(exports, &checked, &inputs)
+            },
+            _ => unsafe { link.link_executable(exports, &checked, &inputs) },
         }
         .map_err(diag);
     }
@@ -1253,12 +1269,12 @@ unsafe fn run(
                 .map(String::into_bytes)
                 .map(Artifact::from)
                 .map_err(diag),
-            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
             2 => record
                 .object(&checked, target)
                 .map(Artifact::from)
                 .map_err(diag),
-            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
             3 => unsafe { link.link_record_with(&record, &checked, target, &inputs) }.map_err(diag),
             _ => Err(invalid("invalid record export request")),
         };
@@ -1270,7 +1286,7 @@ unsafe fn run(
                 .map(String::into_bytes)
                 .map(Artifact::from)
                 .map_err(diag),
-            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+            #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
             2 => entry
                 .object_for(&checked, target)
                 .map(Artifact::from)
@@ -1295,11 +1311,11 @@ unsafe fn run(
             .map(Artifact::from)
             .map_err(diag);
     }
-    #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86")))]
+    #[cfg(not(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64")))]
     {
         Err(invalid("backend unavailable"))
     }
-    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86"))]
+    #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     {
         if operation == BYTES_OBJECT {
             binding
