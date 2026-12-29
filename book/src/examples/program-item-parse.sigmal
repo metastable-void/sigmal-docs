@@ -4,14 +4,16 @@
    widenWord; } = .machine;
 
 :: Parse names, numerals, grouping, application, function types, and
-:: one named parameter per lambda in the initial source subset.
+:: named lambda parameters in the initial source subset.
 :: Input is the scanner's 17-byte token records, including its EOF record.
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
-:: 6 binder, 7 lambda. Leaf and binder spans cover their tokens;
-:: composite spans include grouping.
+:: 6 binder, 7 lambda close (one per parameter).
+:: Leaf and binder spans cover their tokens. The outermost composite row
+:: includes grouping; inner lambda closes retain their written spans.
 :: Err is one byte: 1 invalid, 2 unsupported, 3 record allowance spent,
 :: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
+:: Each written parameter counts toward this seed's 63-level tree limit.
 :: The U32 allowance counts token records, not all work performed per record.
 :: shortcut: records come from the pinned scanner; validate them before
 :: accepting arbitrary record bytes from an untrusted caller.
@@ -40,7 +42,8 @@ Phase = #{
     Signature(data : BinderType);
     Body(data : Annotated);
 };
-LambdaFrame = &{ base : Base; phase : Phase; };
+LambdaFrame = &{ base : Base; phase : Phase;
+                outer : List BinderType; count : U8; };
 Frame = #{ Group(base : Base); Lambda(info : LambdaFrame); };
 State = &{ frames : List Frame; arrows : List Tree; depth : U8;
            current : Option Tree;
@@ -167,10 +170,11 @@ isBinder = \ (kind : U8) -> Bool = ^ eqWord8 kind 2 {
         };
     };
 };
-withPhase = \ (s : State) (rest : List Frame) (base : Base)
+withPhase = \ (s : State) (rest : List Frame) (info : LambdaFrame)
     (phase : Phase) (end : U64) -> Step = Step.Continue (&{
     frames = List.Cons Frame
-        (Frame.Lambda (&{ base = base; phase = phase; })) rest;
+        (Frame.Lambda (&{ base = info.base; phase = phase;
+            outer = info.outer; count = info.count; })) rest;
     arrows = s.arrows; depth = s.depth; current = s.current;
     previous = end; rows = s.rows;
 });
@@ -187,6 +191,23 @@ hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
             Colon _ => Bool.False;
             Arrow _ => Bool.False;
         };
+    };
+};
+closeOuter = \ (outer : List BinderType) (body : Tree) (rows : Entries)
+    -> Result Merged U8 = ^ outer {
+    Nil => Result.Ok Merged U8 (&{ tree = body; rows = rows; });
+    Cons data rest => {
+        depth = ^ ltWord8 data.domain.depth body.depth {
+            True => body.depth; False => data.domain.depth;
+        };
+        ^ eqWord8 depth 63 {
+            True => Result.Err Merged U8 4;
+            False => closeOuter rest
+                (&{ kind = 7; first = body.first; end = body.end;
+                    depth = wrapAdd8 depth 1; })
+                (entry (&{ kind = 7; first = data.binder.first;
+                    end = body.end; }) rows);
+        }
     };
 };
 closeBodies = \ (frames : List Frame) (current : Option Tree)
@@ -224,12 +245,16 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
                                 rows = entry (&{ kind = 7;
                                     first = tree.first; end = tree.end; })
                                     done.rows;
-                                ^ merge info.base.parent tree rows {
+                                ^ closeOuter info.outer tree rows {
                                     Err code => Result.Err State U8 code;
-                                    Ok joined => closeBodies rest
-                                        (Option.Some Tree joined.tree)
-                                        info.base.arrows joined.rows
-                                        info.base.depth previous closing;
+                                    Ok closed => ^ merge info.base.parent
+                                        closed.tree closed.rows {
+                                        Err code => Result.Err State U8 code;
+                                        Ok joined => closeBodies rest
+                                            (Option.Some Tree joined.tree)
+                                            info.base.arrows joined.rows
+                                            info.base.depth previous closing;
+                                    };
                                 }
                             };
                         }
@@ -267,12 +292,12 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
         Lambda info => ^ info.phase {
             Open => ^ eqWord8 t.kind 40 {
                 True => Option.Some Step
-                    (withPhase s rest info.base Phase.Name t.end);
+                    (withPhase s rest info Phase.Name t.end);
                 False => Option.Some Step (Step.Failure 1);
             };
             Name => ^ isBinder t.kind {
                 True => Option.Some Step
-                    (withPhase s rest info.base
+                    (withPhase s rest info
                         (Phase.Colon (&{ first = t.first; end = t.end; }))
                         t.end);
                 False => ^ eqWord8 t.kind 95 {
@@ -282,7 +307,7 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
             };
             Colon binder => ^ eqWord8 t.kind 58 {
                 True => Option.Some Step
-                    (withPhase s rest info.base (Phase.Domain binder) t.end);
+                    (withPhase s rest info (Phase.Domain binder) t.end);
                 False => ^ eqWord8 t.kind 123 {
                     True => Option.Some Step (Step.Failure 2);
                     False => Option.Some Step (Step.Failure 1);
@@ -295,29 +320,41 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
                     Some domain => ^ finishArrows
                         s.arrows domain s.rows {
                         Err code => Option.Some Step (Step.Failure code);
-                        Ok done => Option.Some Step (Step.Continue (&{
+                        Ok done => {
+                            count = wrapAdd8 info.count 1;
+                            depth = wrapAdd8 info.base.depth count;
+                            ^ ltWord8 depth 64 {
+                            False => Option.Some Step (Step.Failure 4);
+                            True => Option.Some Step (Step.Continue (&{
                             frames = List.Cons Frame
                                 (Frame.Lambda (&{ base = info.base;
                                     phase = Phase.Arrow (&{
                                         binder = binder; domain = done.tree;
                                     });
+                                    outer = info.outer; count = count;
                                 })) rest;
                             arrows = List.Nil Tree;
-                            depth = wrapAdd8 info.base.depth 1;
+                            depth = depth;
                             current = Option.None Tree;
                             previous = t.end;
                             rows = entry (&{ kind = 6; first = binder.first;
                                 end = binder.end; }) done.rows;
-                        }));
+                            }));
+                            }
+                        };
                     };
                 };
             };
             Arrow data => ^ eqWord8 t.kind 128 {
                 True => Option.Some Step
-                    (withPhase s rest info.base
+                    (withPhase s rest info
                         (Phase.Signature data) t.end);
                 False => ^ eqWord8 t.kind 40 {
-                    True => Option.Some Step (Step.Failure 2);
+                    True => Option.Some Step (withPhase s rest
+                        (&{ base = info.base; phase = info.phase;
+                            outer = List.Cons BinderType data info.outer;
+                            count = info.count; })
+                        Phase.Name t.end);
                     False => ^ eqWord8 t.kind 94 {
                         True => Option.Some Step (Step.Failure 2);
                         False => Option.Some Step (Step.Failure 1);
@@ -337,9 +374,10 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
                                         domain = data.domain;
                                         result = done.tree;
                                     });
+                                    outer = info.outer; count = info.count;
                                 })) rest;
                             arrows = List.Nil Tree;
-                            depth = wrapAdd8 info.base.depth 1;
+                            depth = wrapAdd8 info.base.depth info.count;
                             current = Option.None Tree;
                             previous = t.end;
                             rows = done.rows;
@@ -452,6 +490,8 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                                         arrows = s.arrows; depth = s.depth;
                                         first = t.first; };
                                     phase = Phase.Open;
+                                    outer = List.Nil BinderType;
+                                    count = 0;
                                 })) s.frames;
                             arrows = List.Nil Tree;
                             depth = wrapAdd8 s.depth 1;

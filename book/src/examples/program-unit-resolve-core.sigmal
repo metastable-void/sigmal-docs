@@ -176,7 +176,6 @@ isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
         };
     };
 };
-
 take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
     -> Result Item U8 = ^ fuel {
     Zero => Result.Err Item U8 3;

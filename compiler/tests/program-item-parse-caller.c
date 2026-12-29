@@ -96,8 +96,30 @@ int check_item_parse(void) {
     token(input + 85, 41, 6, 7);
     token(input + 102, 40, 7, 8);
     token(input + 119, 5, 8, 8);
-    if (run(input, 8, output, &length) != 4 || length != 1 || output[0] != 2)
+    if (run(input, 8, output, &length) != 4 || length != 1 || output[0] != 1)
         return 46;
+    static const struct {
+        uint8_t kind;
+        uint64_t first, end;
+    } multi[] = {
+        {92, 0, 1}, {40, 2, 3}, {1, 3, 4}, {58, 5, 6},
+        {1, 7, 8}, {41, 8, 9}, {40, 10, 11}, {1, 11, 12},
+        {58, 13, 14}, {1, 15, 16}, {41, 16, 17}, {128, 18, 20},
+        {1, 21, 22}, {61, 23, 24}, {1, 25, 26}, {5, 26, 26},
+    };
+    for (size_t i = 0; i < sizeof(multi) / sizeof(multi[0]); ++i)
+        token(input + i * 17, multi[i].kind, multi[i].first, multi[i].end);
+    if (run(input, sizeof(multi) / sizeof(multi[0]), output, &length) != 0 ||
+        length != 8 * 17 ||
+        !equal(output, 0, 1, 7, 8) ||
+        !equal(output, 1, 6, 3, 4) ||
+        !equal(output, 2, 1, 15, 16) ||
+        !equal(output, 3, 6, 11, 12) ||
+        !equal(output, 4, 1, 21, 22) ||
+        !equal(output, 5, 1, 25, 26) ||
+        !equal(output, 6, 7, 0, 26) ||
+        !equal(output, 7, 7, 3, 26))
+        return 47;
     token(input, 1, UINT64_C(0x100000002), UINT64_C(0x100000003));
     token(input + 17, 5, UINT64_C(0x100000003), UINT64_C(0x100000003));
     if (run(input, 2, output, &length) != 0 || length != 17 ||

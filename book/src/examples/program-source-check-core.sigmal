@@ -386,6 +386,41 @@ lambda = \ (s : Check) (limit : U64) -> Result Check U8 =
         };
     };
 };
+outerLambda = \ (s : Check) (limit : U64)
+    -> Result Check U8 = ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons body rest => ^ body {
+        Type _ => Result.Err Check U8 7;
+        Binder _ => Result.Err Check U8 8;
+        Value typed => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons marker _ => ^ marker {
+                Type _ => Result.Err Check U8 8;
+                Value _ => Result.Err Check U8 8;
+                Binder _ => lambda (&{
+                    stack = List.Cons Judgment body
+                        (List.Cons Judgment (Judgment.Type (&{
+                            ty = typed.ty; code = nil;
+                        })) rest);
+                    context = s.context; definitions = s.definitions;
+                    count = s.count;
+                }) limit;
+            };
+        };
+    };
+};
+closeLambda = \ (s : Check) (limit : U64) -> Result Check U8 =
+    ^ s.stack {
+    Nil => lambda s limit;
+    Cons _ rest => ^ rest {
+        Nil => lambda s limit;
+        Cons next _ => ^ next {
+            Binder _ => outerLambda s limit;
+            Type _ => lambda s limit;
+            Value _ => lambda s limit;
+        };
+    };
+};
 saveDefinition = \ (s : Check) (first : U64) (kind : Kind)
     (ty : Bytes) (body : Bytes) -> Result Check U8 =
     ^ laterKey first s.context {
@@ -458,7 +493,7 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
             False => ^ eqWord8 t.kind 6 {
                 True => binder s t.first;
                 False => ^ eqWord8 t.kind 7 {
-                    True => lambda s limit;
+                    True => closeLambda s limit;
                     False => ^ eqWord8 t.kind 8 {
                         True => ^ findBound t.end s.context 0 {
                             None => Result.Err Check U8 8;

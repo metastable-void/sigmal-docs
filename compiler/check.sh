@@ -1167,7 +1167,7 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-source-check-caller.c \
             "$work/source-check.o" -o "$work/source-proof-emit"
         printf '.p' > "$work/source-proof-import.sigmal"
-        for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
+        for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
             "$work/source-proof-emit" "$n" > "$work/source-proof-$n.cbor"
             "$cli" prove --portable "p=$work/source-proof-$n.cbor" \
                 < "$work/source-proof-import.sigmal" > "$work/source-replayed-$n.cbor"
@@ -1226,6 +1226,11 @@ case $(uname -s):$(uname -m) in
             "$cli" prove > "$work/source-reference-id.cbor"
         cmp "$work/source-reference-id.cbor" "$work/source-replayed-9.cbor"
         cmp "$work/source-reference-id.cbor" "$work/source-replayed-12.cbor"
+        cmp "$work/source-proof-14.cbor" "$work/source-proof-21.cbor"
+        printf '%s' '&{ Nat; } = .std.core; \ (x : Nat) (y : Nat) -> Nat = y' | \
+            "$cli" prove > "$work/source-reference-multi-y.cbor"
+        cmp "$work/source-reference-multi-y.cbor" \
+            "$work/source-replayed-22.cbor"
         cmp "$work/source-reference-2.cbor" "$work/source-replayed-10.cbor"
         cmp "$work/source-reference-1.cbor" "$work/source-replayed-13.cbor"
         cmp "$work/source-reference-2.cbor" "$work/source-replayed-19.cbor"

@@ -144,6 +144,9 @@ int check_source_check(void) {
                                      0x83, 3, 0x82, 10, 0, 0x82, 10, 0};
     static const uint8_t captured[] = {0x83, 3, 0x82, 10, 0,
                                        0x83, 3, 0x82, 10, 0, 0x82, 10, 0};
+    static const uint8_t captured3[] = {0x83, 3, 0x82, 10, 0,
+                                        0x83, 3, 0x82, 10, 0,
+                                        0x83, 3, 0x82, 10, 0, 0x82, 10, 0};
     static const uint8_t base[] = {0x82, 10, 0};
     static const uint8_t type[] = {0x82, 2, 0};
     static const uint8_t unit[] = {0x82, 10, 1};
@@ -202,6 +205,24 @@ int check_source_check(void) {
         !succeeds("\\ (x : Nat) -> Nat -> Nat = "
                   "\\ (y : Nat) -> Nat = x", captured, sizeof(captured)))
         return 15;
+    if (!succeeds("\\ (x : Nat) (y : Nat) -> Nat = x",
+                  captured, sizeof(captured)) ||
+        !succeeds("\\ (x : Nat) (y : Nat) -> Nat = y",
+                  captured, sizeof(captured)) ||
+        !succeeds("f=\\ (x : Nat) (y : Nat) -> Nat = x;f 1 2",
+                  base, sizeof(base)))
+        return 23;
+    if (!succeeds("\\ (x : Nat) (y : Nat) (z : Nat) -> Nat = x",
+                  captured3, sizeof(captured3)))
+        return 25;
+    if (!succeeds("(\\ (x : Nat) (y : Nat) -> Nat = x) 1 2",
+                  base, sizeof(base)) ||
+        !succeeds("f=(\\ (x : Nat) (y : Nat) -> Nat = x);f 1 2",
+                  base, sizeof(base)))
+        return 26;
+    if (!fails("\\ (x : Nat) (y : Nat) -> Nat -> Nat = x", 7) ||
+        !fails("\\ (Nat : Nat) (x : Nat) -> Nat = 0", 7))
+        return 24;
     if (!fails("\\ (x : Nat) -> Nat -> Nat = x", 7))
         return 5;
     if (!fails("\\ (Nat : Nat) -> Nat = 0", 7))
@@ -275,6 +296,8 @@ int main(int argc, char **argv) {
         "Nat",
         "(\\ (x : Nat) -> Nat = x) 24",
         "4294967295",
+        "\\ (x : Nat) (y : Nat) -> Nat = x",
+        "\\ (x : Nat) (y : Nat) -> Nat = y",
     };
     char *end;
     if (argc != 2)

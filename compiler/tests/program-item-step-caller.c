@@ -158,6 +158,19 @@ int check_item_step(void) {
     if (call(0, 2, two_end, &f, &n, "f 24", 4,
              out, &length) != 0)
         return 11;
+    static const char second_multi[] =
+        "f=(\\ (x : N) (y : N) -> N = x);";
+    const uint64_t multi_end = one_end + sizeof(second_multi) - 1;
+    struct bound multi_f = {0};
+    if (call(1, 1, one_end, &n, NULL,
+             second_multi, sizeof(second_multi) - 1,
+             out, &length) != 0 ||
+        !parse_bound(out, length, multi_end, &multi_f) ||
+        multi_f.key != one_end || multi_f.slot != 1)
+        return 47;
+    if (call(0, 2, multi_end, &multi_f, &n, "f 1 2", 5,
+             out, &length) != 0)
+        return 48;
     if (call(0, 1, one_end, &n, NULL, "", 0,
              out, &length) != 0 ||
         length < 32 || get64(out) != one_end || get64(out + 8) != 0)

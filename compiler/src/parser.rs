@@ -1290,15 +1290,48 @@ mod tests {
                     flatten(codomain, tokens, out);
                     (5, &expr.span)
                 }
-                Form::Lambda(params, result, body) if params.len() == 1 => {
-                    let (Some(binder), domain) = &params[0] else {
-                        panic!("expected a named parameter: {expr:?}");
-                    };
-                    flatten(domain, tokens, out);
-                    out.push((6, binder.span.start as u64, binder.span.end as u64));
+                Form::Lambda(params, result, body) => {
+                    for (name, domain) in params {
+                        let Some(binder) = name else {
+                            panic!("expected a named parameter: {expr:?}");
+                        };
+                        flatten(domain, tokens, out);
+                        out.push((6, binder.span.start as u64, binder.span.end as u64));
+                    }
                     flatten(result, tokens, out);
                     flatten(body, tokens, out);
-                    (7, &expr.span)
+                    let lambda_start = tokens
+                        .iter()
+                        .find(|token| {
+                            token.span.start >= expr.span.start
+                                && matches!(&token.kind, Kind::Punct(p) if p == "\\")
+                        })
+                        .expect("lambda introducer")
+                        .span
+                        .start;
+                    if params.len() == 1 {
+                        out.push((7, expr.span.start as u64, expr.span.end as u64));
+                    } else {
+                        out.push((7, lambda_start as u64, body.span.end as u64));
+                    }
+                    for (index, (name, _)) in params[..params.len() - 1].iter().enumerate().rev() {
+                        let binder = name.as_ref().unwrap();
+                        let grouped_outer = index == 0 && lambda_start != expr.span.start;
+                        out.push((
+                            7,
+                            if grouped_outer {
+                                expr.span.start as u64
+                            } else {
+                                binder.span.start as u64
+                            },
+                            if grouped_outer {
+                                expr.span.end as u64
+                            } else {
+                                body.span.end as u64
+                            },
+                        ));
+                    }
+                    return;
                 }
                 _ => panic!("unexpected expression: {expr:?}"),
             };
@@ -1337,6 +1370,12 @@ mod tests {
             "A -> B",
             "A -> B -> C",
             "\\ (x : Nat) -> Nat = x",
+            "\\ (x : Nat) (y : Nat) -> Nat = x",
+            "\\ (x : Nat) (y : Nat) -> Nat = y",
+            "\\ (x : Nat) (y : Nat) (z : Nat) -> Nat = x",
+            "(\\ (x : Nat) (y : Nat) -> Nat = x) 1 2",
+            "((\\ (x : Nat) (y : Nat) (z : Nat) -> Nat = x))",
+            "f \\ (x : Nat) (y : Nat) -> Nat = x",
             "\\ (f : Nat -> Nat) -> Nat = f 0",
             "(\\ (x : A) -> B = x) 0",
             "f \\ (x : A) -> B = g x",
