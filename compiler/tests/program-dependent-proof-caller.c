@@ -97,6 +97,8 @@ int main(int argc, char **argv) {
         }
         if (!settled)
             return 5 + (int)i;
+        if (outcome(cases[i].mode, UINT32_MAX) != cases[i].expected)
+            return 95;
     }
     if (outcome(2, 64) != 251 || outcome(5, 64) != 2)
         return 20;
@@ -107,6 +109,8 @@ int main(int argc, char **argv) {
     };
     if (run(package, sizeof(package), 64) != 257)
         return 21;
+    if (run(package, sizeof(package), UINT32_MAX) != 257)
+        return 96;
     int package_settled = 0;
     for (uint32_t allowance = 0; allowance <= 64; ++allowance) {
         int result = run(package, sizeof(package), allowance);
