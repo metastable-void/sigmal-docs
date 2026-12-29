@@ -945,7 +945,7 @@ fn compact_payloads_convert_to_source_values() -> Result<()> {
         (5, Bytes(vec![255, 0]), r#"b"\xff\0""#),
         (6, Bytes(vec![255, 0]), r#"c"\xff""#),
     ] {
-        let expected = checker.entry(super::Entry::Bytes(source.as_bytes()), None)?;
+        let expected = checker.entry(super::Entry::Bytes(source.as_bytes().into()), None)?;
         let mut reader = Replay::new(&mut checker);
         let actual = reader.literal(&[Uint(tag)], &payload)?;
         assert!(checker.kernel.equal(expected.ty, actual.ty, 0)?, "{source}");

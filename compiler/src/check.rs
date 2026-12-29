@@ -134,13 +134,20 @@ impl Application {
 }
 
 pub(crate) enum Entry<'a> {
-    Bytes(&'a [u8]),
+    Bytes(Cow<'a, [u8]>),
     Scanned {
         tokens: Vec<lexer::Token>,
         length: usize,
         digest: [u8; 32],
     },
 }
+
+pub(crate) type PinnedReadFn =
+    fn(
+        &str,
+        u64,
+        &mut [u8],
+    ) -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>;
 
 impl Entry<'_> {
     fn len(&self) -> usize {
@@ -170,6 +177,13 @@ pub(crate) fn check(
     source: Entry<'_>,
     entry_id: Option<&str>,
     mut provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    mut read_unit: Option<
+        impl FnMut(
+            &str,
+            u64,
+            &mut [u8],
+        ) -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>,
+    >,
     mut imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     proof: Option<&[u8]>,
 ) -> Result<Checked> {
@@ -183,6 +197,9 @@ pub(crate) fn check(
     let mut kernel = Kernel::new(compiler.limits)?;
     let mut checker = Checker::new(compiler, &mut kernel);
     checker.inputs.provider = Some(&mut provider);
+    if let Some(ref mut read_unit) = read_unit {
+        checker.inputs.pinned_read = Some(read_unit);
+    }
     checker.inputs.imports = Some(&mut imports);
     let mut result = checker.entry(source, entry_id)?;
     if let Some(bytes) = proof {
@@ -382,6 +399,15 @@ impl<'a> Checker<'a> {
         self.inputs.source_digest(digest);
         let body = parser::parse_unit_tokens(tokens, origin)?;
         self.term(&body, &mut Env::default(), None, depth)
+    }
+
+    fn unit_entry(&mut self, entry: Entry<'_>, origin: Origin, depth: usize) -> Result<Item> {
+        match entry {
+            Entry::Bytes(bytes) => self.unit(bytes, origin, depth),
+            Entry::Scanned { tokens, digest, .. } => {
+                self.unit_scanned(tokens, origin, digest, depth)
+            }
+        }
     }
 
     // The prelude and the full .std.core record share the same carriers.

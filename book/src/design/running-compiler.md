@@ -3197,7 +3197,7 @@ assert_eq!(unit.as_nat(), Some(1));
 
 `Compiler::add_unit_owned` transfers a `Vec<u8>` without copying its buffer. `Compiler::unit_source` returns the registered bytes for diagnostics. `Compiler::add_unit` accepts a borrowed slice and copies it into the in-memory table.
 
-### Checking an entry from pinned storage
+### Checking source units from pinned storage
 
 `Compiler::check_pinned` reads an entry source through the `no_std` `PinnedSource` trait. Its `read_at(offset, output)` call asks for bytes at successive 64-bit offsets. `Some(nonzero_length)` is a successful read, which may be short; `None` confirms the end. The caller must keep the selected revision fixed until the request completes. A forward-only stream can implement this contract by accepting the requested next offset, while a file or object store can serve the same requests by range. An empty but nonfinal chunk from a push provider must wait for more data or return a provider error. It cannot report end of source.
 
@@ -3220,11 +3220,14 @@ let compiler = Compiler::new();
 let mut source = Reader(b"x = 7; x");
 let checked = compiler.check_pinned(&mut source, None,
     |_, _| Err(ProviderError::Missing),
+    |_, _, _| Err(ProviderError::Missing),
     |_, _| Err(ProviderError::Missing))?;
 assert_eq!(checked.as_nat(), Some(7));
 ```
 
-The compiler decodes UTF-8, scans comments and tokens, and finishes the source token transcript before checking imports or terms. It keeps tokens and checked terms, but not the complete source bytes. The first profile still limits a source to 32,768 tokens and one token spelling to 16 MiB. Raise `Limits::source_bytes` when the caller can supply a larger unit; its default is 1 MiB. The CLI, C API, imported source units, and raw byte units still use their in-memory paths. [Large-input status](implementation-gaps.md#large-inputs-and-self-hosting)
+The first callback selects a logical ID for an import key; it never receives `Lookup::Read` on this path. The second reads the selected source by ID, offset and caller-owned output buffer. A selected source reaches confirmed end before its imports are checked. Aliases reuse a successfully checked ID. The entry and selected imports must remain pinned until their reads finish. Registered raw or portable units keep their existing in-memory path.
+
+The compiler decodes UTF-8, scans comments and tokens, and finishes each source token transcript before checking that unit's imports or terms. It keeps tokens and checked terms, but not the complete source bytes. The first profile still limits each source to 32,768 tokens and one token spelling to 16 MiB. Raise `Limits::source_bytes` when the caller can supply a larger unit; its default is 1 MiB. Selected IDs and imported source bytes share `Limits::resolver_bytes`. The CLI, C API, table-backed source units, and raw byte units still use their in-memory paths. [Large-input status](implementation-gaps.md#large-inputs-and-self-hosting)
 
 For binary data, `Compiler::add_raw_unit("weights", bytes)` registers an immutable `ByteString` value. `bytes` can be an owned vector or a borrowed slice; the latter is copied for this in-memory table. The registered allocation is shared with checked and cloned kernels. Pass `--raw weights=weights.bin` to `sigmalc` to make the file's exact bytes available as `.weights`, including invalid UTF-8 and zero bytes. The C `sigmal_build_with_evidence_into` entry uses `SIGMAL_EVIDENCE_RAW` in its evidence table. A registered raw ID takes precedence over resolver source lookup for that ID. Source units continue to use `--unit` or `Compiler::add_unit`. Program IR generation charges its work allowance during formatting of a large embedded byte literal. The current in-memory raw path is limited by `resolver_bytes`; [large storage-backed units](implementation-gaps.md#large-inputs-and-self-hosting) remain open.
 

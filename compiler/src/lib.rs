@@ -562,9 +562,10 @@ impl Compiler {
         self.require_claims()?;
         check::check(
             self,
-            check::Entry::Bytes(source),
+            check::Entry::Bytes(source.into()),
             None,
             |_, _| Err(ProviderError::Missing),
+            None::<check::PinnedReadFn>,
             imports,
             None,
         )
@@ -592,9 +593,10 @@ impl Compiler {
         self.require_claims()?;
         check::check(
             self,
-            check::Entry::Bytes(expected_type),
+            check::Entry::Bytes(expected_type.into()),
             None,
             |_, _| Err(ProviderError::Missing),
+            None::<check::PinnedReadFn>,
             provider,
             Some(package),
         )
@@ -615,9 +617,10 @@ impl Compiler {
         self.require_empty_table()?;
         check::check(
             self,
-            check::Entry::Bytes(expected_type),
+            check::Entry::Bytes(expected_type.into()),
             entry_id,
             resolve,
+            None::<check::PinnedReadFn>,
             imports,
             Some(package),
         )
@@ -651,9 +654,10 @@ impl Compiler {
         self.require_empty_table()?;
         check::check(
             self,
-            check::Entry::Bytes(source),
+            check::Entry::Bytes(source.into()),
             entry_id,
             resolve,
+            None::<check::PinnedReadFn>,
             imports,
             None,
         )
@@ -662,12 +666,20 @@ impl Compiler {
     /// Check a source supplied by a pinned reader without keeping its complete
     /// byte image. Reads advance from offset zero and may be short. The token
     /// and checked-term limits still apply, so memory can grow with live syntax
-    /// and definitions. Imports use the same resolver as [Self::check_resolved].
+    /// and definitions. `resolve` selects logical IDs; `read_unit` supplies
+    /// selected source units from pinned storage. Registered raw and portable
+    /// evidence keeps its ordinary meaning.
     pub fn check_pinned(
         &self,
         source: &mut dyn PinnedSource,
         entry_id: Option<&str>,
         resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        read_unit: impl FnMut(
+            &str,
+            u64,
+            &mut [u8],
+        )
+            -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>,
         imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
         self.require_empty_table()?;
@@ -687,7 +699,15 @@ impl Compiler {
             }
             error
         })?;
-        check::check(self, source, entry_id, resolve, imports, None)
+        check::check(
+            self,
+            source,
+            entry_id,
+            resolve,
+            Some(read_unit),
+            imports,
+            None,
+        )
     }
 
     fn require_empty_table(&self) -> Result<()> {

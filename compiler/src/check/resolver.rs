@@ -5,10 +5,32 @@ use alloc::{collections::BTreeSet, rc::Rc};
 
 type Provider<'a> =
     dyn FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult + 'a;
+pub(super) type PinnedRead<'a> = dyn FnMut(
+        &str,
+        u64,
+        &mut [u8],
+    ) -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>
+    + 'a;
+
+struct SelectedSource<'a, 'b> {
+    id: &'a str,
+    read: &'a mut PinnedRead<'b>,
+}
+
+impl PinnedSource for SelectedSource<'_, '_> {
+    fn read_at(
+        &mut self,
+        offset: u64,
+        output: &mut [u8],
+    ) -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError> {
+        (self.read)(self.id, offset, output)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Inputs<'a> {
     pub(super) provider: Option<&'a mut Provider<'a>>,
+    pub(super) pinned_read: Option<&'a mut PinnedRead<'a>>,
     pub(super) imports: Option<&'a mut crate::PackageProvider<'a>>,
     pub(super) sites: BTreeMap<Id, (Origin, Vec<u8>)>,
     pub(super) portable_digests: BTreeMap<Rc<str>, [u8; 32]>,
@@ -305,12 +327,7 @@ impl Checker<'_> {
         match entry_id {
             None => {
                 self.inputs.begin();
-                let result = match source {
-                    Entry::Bytes(bytes) => self.unit(bytes.into(), Origin::Entry, 0),
-                    Entry::Scanned { tokens, digest, .. } => {
-                        self.unit_scanned(tokens, Origin::Entry, digest, 0)
-                    }
-                };
+                let result = self.unit_entry(source, Origin::Entry, 0);
                 let snapshot = self.inputs.finish();
                 self.inputs.root_snapshot = Some(snapshot.digest());
                 self.inputs.root_dependencies = Some(snapshot.dependencies);
@@ -325,12 +342,7 @@ impl Checker<'_> {
                 "the entry cannot supply unit evidence",
             )),
             Some(id) => {
-                let (item, snapshot) = match source {
-                    Entry::Bytes(bytes) => self.named_unit(id.into(), bytes.into(), 0)?,
-                    Entry::Scanned { tokens, digest, .. } => {
-                        self.named_entry_scanned(id.into(), tokens, digest)?
-                    }
-                };
+                let (item, snapshot) = self.named_unit(id.into(), source, 0)?;
                 self.inputs.root_snapshot = Some(snapshot.digest());
                 self.inputs.root_dependencies = Some(snapshot.dependencies);
                 self.inputs.root_contracts = Some(snapshot.contracts);
@@ -340,36 +352,17 @@ impl Checker<'_> {
         }
     }
 
-    fn named_entry_scanned(
-        &mut self,
-        id: Rc<str>,
-        tokens: Vec<crate::lexer::Token>,
-        digest: [u8; 32],
-    ) -> Result<(Item, Snapshot)> {
-        self.inputs.path.push(id.clone());
-        self.inputs.begin();
-        let result = self.unit_scanned(tokens, Origin::Unit(id.clone()), digest, 0);
-        self.inputs.path.pop();
-        let snapshot = self.inputs.finish();
-        result.map(|item| (item, snapshot)).map_err(|mut error| {
-            if error.unit.is_none() {
-                error.unit = Some(id.as_ref().into());
-            }
-            error
-        })
-    }
-
     fn named_unit(
         &mut self,
         id: Rc<str>,
-        source: Cow<'_, [u8]>,
+        source: Entry<'_>,
         depth: usize,
     ) -> Result<(Item, Snapshot)> {
         self.inputs.path.push(id.clone());
         let len = source.len();
         self.inputs.begin();
         let result = self
-            .unit(source, Origin::Unit(id.clone()), depth)
+            .unit_entry(source, Origin::Unit(id.clone()), depth)
             .and_then(|item| match self.compiler.evidence.get(id.as_ref()) {
                 None => Ok(item),
                 Some(evidence) => {
@@ -479,6 +472,28 @@ impl Checker<'_> {
                     package_evidence: true,
                 },
             )
+        } else if table.is_none() && self.inputs.pinned_read.is_some() {
+            let limit = self.compiler.limits.source_bytes.min(self.inputs.remaining);
+            let source = {
+                let read = self
+                    .inputs
+                    .pinned_read
+                    .as_deref_mut()
+                    .expect("pinned reader");
+                scan_entry(&mut SelectedSource { id: &id, read }, limit)
+            }
+            .map_err(|mut error| {
+                if error.kind == ErrorKind::ProviderFailed {
+                    return failed(format!("cannot read selected unit {id:?}"));
+                }
+                if error.kind == ErrorKind::Limit && error.message == "source byte limit exceeded" {
+                    return Diagnostic::limit("resolver input byte limit exceeded");
+                }
+                error.unit = Some(id.as_ref().into());
+                error
+            })?;
+            self.inputs.remaining -= source.len();
+            self.named_unit(id.clone(), source, depth)?
         } else {
             let source = match table {
                 Some((_, bytes)) => Cow::Borrowed(bytes.as_slice()),
@@ -488,7 +503,7 @@ impl Checker<'_> {
                     key,
                 )?),
             };
-            self.named_unit(id.clone(), source, depth)?
+            self.named_unit(id.clone(), Entry::Bytes(source), depth)?
         };
         self.inputs.completed.insert(
             id.clone(),

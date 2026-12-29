@@ -75,8 +75,31 @@ fn resolve(lookup: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> ProviderResult) -
     }
 }
 
+fn select(lookup: Lookup<'_>, offer: &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult {
+    match lookup {
+        Lookup::Text("a") => offer(b"a"),
+        _ => Err(ProviderError::Missing),
+    }
+}
+
 fn no_import(_: &[u8; 32], _: &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult {
     Err(ProviderError::Missing)
+}
+
+fn read_unit(
+    id: &str,
+    offset: u64,
+    output: &mut [u8],
+) -> Result<Option<std::num::NonZeroUsize>, ProviderError> {
+    let bytes = match id {
+        "a" => b"x = 7; x".as_slice(),
+        _ => return Err(ProviderError::Missing),
+    };
+    let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+    let remaining = bytes.get(start..).unwrap_or_default();
+    let count = remaining.len().min(output.len()).min(2);
+    output[..count].copy_from_slice(&remaining[..count]);
+    Ok(std::num::NonZeroUsize::new(count))
 }
 
 #[test]
@@ -104,7 +127,7 @@ fn pinned_chunks_match_slice_checks_and_saved_interfaces() {
                     fail_at: None,
                 };
                 let got = compiler
-                    .check_pinned(&mut reader, entry_id, resolve, no_import)
+                    .check_pinned(&mut reader, entry_id, select, read_unit, no_import)
                     .unwrap()
                     .into_interface()
                     .unwrap();
@@ -118,6 +141,229 @@ fn pinned_chunks_match_slice_checks_and_saved_interfaces() {
 }
 
 #[test]
+fn pinned_imports_share_aliases_and_preserve_interfaces() {
+    let entry = b"r = &{ @{ .a } = 7; }; _ = .a; r.@{ .b }";
+    let imported = b"k = @{}; k";
+    let compiler = Compiler::new();
+    let want = compiler
+        .check_resolved(
+            entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("a" | "b") => offer(b"Left"),
+                Lookup::Read("Left") => offer(imported),
+                _ => Err(ProviderError::Missing),
+            },
+            no_import,
+        )
+        .unwrap()
+        .into_interface()
+        .unwrap();
+
+    for chunk in [1, 4096] {
+        let mut entry_source = Pieces {
+            bytes: entry,
+            chunk,
+            fail_at: None,
+        };
+        let mut selected = Vec::new();
+        let mut offsets = Vec::new();
+        let got = compiler
+            .check_pinned(
+                &mut entry_source,
+                None,
+                |lookup, offer| match lookup {
+                    Lookup::Text("a" | "b") => {
+                        selected.push(format!("{lookup:?}"));
+                        offer(b"Left")
+                    }
+                    Lookup::Read(_) => panic!("selected imports use pinned reads"),
+                    _ => Err(ProviderError::Missing),
+                },
+                |id, offset, output| {
+                    assert_eq!(id, "Left");
+                    offsets.push(offset);
+                    let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                    let remaining = imported.get(start..).unwrap_or_default();
+                    let count = remaining.len().min(output.len()).min(chunk);
+                    output[..count].copy_from_slice(&remaining[..count]);
+                    Ok(std::num::NonZeroUsize::new(count))
+                },
+                no_import,
+            )
+            .unwrap()
+            .into_interface()
+            .unwrap();
+        assert_eq!(got, want);
+        assert_eq!(selected, ["Text(\"a\")", "Text(\"b\")"]);
+        assert_eq!(offsets.first(), Some(&0));
+        assert_eq!(offsets.last(), Some(&(imported.len() as u64)));
+    }
+}
+
+#[test]
+fn pinned_imports_distinguish_failures_and_cycles() {
+    let compiler = Compiler::new();
+    for (bytes, fail_at, kind, unit, span) in [
+        (
+            b"42".as_slice(),
+            Some(0),
+            ErrorKind::ProviderFailed,
+            "api",
+            9..11,
+        ),
+        (b"42", Some(2), ErrorKind::ProviderFailed, "api", 9..11),
+        (b"42\xff", None, ErrorKind::Invalid, "value", 2..3),
+    ] {
+        let mut entry = Pieces {
+            bytes: b"&{ id = .id; }",
+            chunk: 1,
+            fail_at: None,
+        };
+        let error = compiler
+            .check_pinned(
+                &mut entry,
+                Some("api"),
+                |lookup, offer| match lookup {
+                    Lookup::Text("id") => offer(b"value"),
+                    _ => Err(ProviderError::Missing),
+                },
+                |id, offset, output| {
+                    assert_eq!(id, "value");
+                    let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                    if fail_at.is_some_and(|at| start >= at) {
+                        return Err(ProviderError::Failed);
+                    }
+                    let remaining = bytes.get(start..).unwrap_or_default();
+                    let count = remaining.len().min(output.len()).min(1);
+                    output[..count].copy_from_slice(&remaining[..count]);
+                    Ok(std::num::NonZeroUsize::new(count))
+                },
+                no_import,
+            )
+            .unwrap_err();
+        assert_eq!(
+            (error.kind, error.unit.as_deref(), error.span),
+            (kind, Some(unit), span)
+        );
+    }
+
+    let mut entry = Pieces {
+        bytes: b".b",
+        chunk: 1,
+        fail_at: None,
+    };
+    let mut reads = Vec::new();
+    let error = compiler
+        .check_pinned(
+            &mut entry,
+            Some("A"),
+            |lookup, offer| match lookup {
+                Lookup::Text("b") => offer(b"B"),
+                Lookup::Text("again") => offer(b"A"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, offset, output| {
+                reads.push((id.to_owned(), offset));
+                assert_eq!(id, "B");
+                let remaining = b".again"
+                    .get(usize::try_from(offset).map_err(|_| ProviderError::Failed)?..)
+                    .unwrap_or_default();
+                let count = remaining.len().min(output.len());
+                output[..count].copy_from_slice(&remaining[..count]);
+                Ok(std::num::NonZeroUsize::new(count))
+            },
+            no_import,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::DependencyCycle);
+    assert_eq!(error.unit.as_deref(), Some("B"));
+    assert!(error.message.contains("A -> B -> A"));
+    assert_eq!(reads, [("B".to_owned(), 0), ("B".to_owned(), 6)]);
+}
+
+#[test]
+fn pinned_imports_recheck_evidence_and_share_the_resolver_budget() {
+    let original = b"k = @{}; &{ key = k; @{ k } = 42; }";
+    let saved = Compiler::new()
+        .check(original)
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let mut compiler = Compiler::new();
+    compiler.add_interface("p", saved).unwrap();
+    for (source, valid) in [
+        (
+            b":: prefix\n k = @{}; &{ key = k; @{ k } = 42; }".as_slice(),
+            true,
+        ),
+        (b"k = @{}; &{ key = k; @{ k } = 43; }", false),
+    ] {
+        let mut entry = Pieces {
+            bytes: b".p.@{ .p.key }",
+            chunk: 1,
+            fail_at: None,
+        };
+        let result = compiler.check_pinned(
+            &mut entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("p") => offer(b"p"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, offset, output| {
+                assert_eq!(id, "p");
+                let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                let remaining = source.get(start..).unwrap_or_default();
+                let count = remaining.len().min(output.len()).min(3);
+                output[..count].copy_from_slice(&remaining[..count]);
+                Ok(std::num::NonZeroUsize::new(count))
+            },
+            no_import,
+        );
+        if valid {
+            assert_eq!(result.unwrap().as_nat(), Some(42));
+        } else {
+            assert_eq!(result.unwrap_err().kind, ErrorKind::Invalid);
+        }
+    }
+
+    for (budget, succeeds) in [(3, true), (2, false)] {
+        let mut compiler = Compiler::new();
+        compiler.limits.resolver_bytes = budget;
+        let mut entry = Pieces {
+            bytes: b".a",
+            chunk: 1,
+            fail_at: None,
+        };
+        let result = compiler.check_pinned(
+            &mut entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("a") => offer(b"U"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, offset, output| {
+                assert_eq!(id, "U");
+                let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                let remaining = b"42".get(start..).unwrap_or_default();
+                let count = remaining.len().min(output.len());
+                output[..count].copy_from_slice(&remaining[..count]);
+                Ok(std::num::NonZeroUsize::new(count))
+            },
+            no_import,
+        );
+        if succeeds {
+            assert_eq!(result.unwrap().as_nat(), Some(42));
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Limit);
+            assert_eq!(error.message, "resolver input byte limit exceeded");
+        }
+    }
+}
+
+#[test]
 fn pinned_source_reports_read_failure_utf8_and_limits() {
     let compiler = Compiler::new();
     let mut failed = Pieces {
@@ -126,7 +372,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
         fail_at: Some(3),
     };
     let error = compiler
-        .check_pinned(&mut failed, Some("entry"), resolve, no_import)
+        .check_pinned(&mut failed, Some("entry"), select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::ProviderFailed);
     assert_eq!(error.unit.as_deref(), Some("entry"));
@@ -137,7 +383,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
         fail_at: Some(b"x = 7; x".len()),
     };
     let error = compiler
-        .check_pinned(&mut no_end, None, resolve, no_import)
+        .check_pinned(&mut no_end, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::ProviderFailed);
 
@@ -153,7 +399,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
             fail_at: None,
         };
         let error = compiler
-            .check_pinned(&mut reader, None, resolve, no_import)
+            .check_pinned(&mut reader, None, select, read_unit, no_import)
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Invalid);
         assert_eq!(error.span, span);
@@ -167,7 +413,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
         fail_at: None,
     };
     let error = bounded
-        .check_pinned(&mut reader, None, resolve, no_import)
+        .check_pinned(&mut reader, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
     assert_eq!(error.message, "source byte limit exceeded");
@@ -181,7 +427,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
     };
     assert_eq!(
         exact
-            .check_pinned(&mut reader, None, resolve, no_import)
+            .check_pinned(&mut reader, None, select, read_unit, no_import)
             .unwrap()
             .as_nat(),
         Some(1)
@@ -192,7 +438,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
         fail_at: None,
     };
     let error = exact
-        .check_pinned(&mut reader, None, resolve, no_import)
+        .check_pinned(&mut reader, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
 
@@ -207,7 +453,7 @@ fn pinned_source_reports_read_failure_utf8_and_limits() {
         }
     }
     let error = compiler
-        .check_pinned(&mut OversizedRead, None, resolve, no_import)
+        .check_pinned(&mut OversizedRead, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::ProviderFailed);
 }
@@ -229,7 +475,7 @@ fn pinned_buffer_boundary_and_number_dots() {
         fail_at: None,
     };
     let got = large
-        .check_pinned(&mut reader, None, resolve, no_import)
+        .check_pinned(&mut reader, None, select, read_unit, no_import)
         .unwrap()
         .into_interface()
         .unwrap();
@@ -241,7 +487,7 @@ fn pinned_buffer_boundary_and_number_dots() {
         fail_at: None,
     };
     let error = compiler
-        .check_pinned(&mut malformed, None, resolve, no_import)
+        .check_pinned(&mut malformed, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Invalid);
     let expected = compiler.check(b"0e5.5").unwrap_err();
@@ -256,7 +502,7 @@ fn pinned_buffer_boundary_and_number_dots() {
         fail_at: None,
     };
     let error = compiler
-        .check_pinned(&mut malformed, None, resolve, no_import)
+        .check_pinned(&mut malformed, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.message, "malformed numeral");
 }
@@ -273,7 +519,7 @@ fn pinned_token_limit_matches_slice_limit() {
         fail_at: None,
     };
     let error = compiler
-        .check_pinned(&mut reader, None, resolve, no_import)
+        .check_pinned(&mut reader, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
     assert_eq!(
@@ -316,9 +562,50 @@ fn source_past_two_gib_checks_without_retaining_its_bytes() {
 
     let mut compiler = Compiler::new();
     compiler.limits.source_bytes = (TAIL_START + TAIL.len() as u64) as usize;
+    compiler.limits.resolver_bytes = compiler.limits.source_bytes + 3;
     let want = compiler.check(TAIL).unwrap().into_interface().unwrap();
     let got = compiler
-        .check_pinned(&mut Generated, None, resolve, no_import)
+        .check_pinned(&mut Generated, None, select, read_unit, no_import)
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    assert_eq!(got, want);
+
+    let entry = b".big";
+    let want = compiler
+        .check_resolved(
+            entry,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("big") => offer(b"Big"),
+                Lookup::Read("Big") => offer(TAIL),
+                _ => Err(ProviderError::Missing),
+            },
+            no_import,
+        )
+        .unwrap()
+        .into_interface()
+        .unwrap();
+    let mut entry_source = Pieces {
+        bytes: entry,
+        chunk: 1,
+        fail_at: None,
+    };
+    let mut imported = Generated;
+    let got = compiler
+        .check_pinned(
+            &mut entry_source,
+            None,
+            |lookup, offer| match lookup {
+                Lookup::Text("big") => offer(b"Big"),
+                _ => Err(ProviderError::Missing),
+            },
+            |id, offset, output| {
+                assert_eq!(id, "Big");
+                imported.read_at(offset, output)
+            },
+            no_import,
+        )
         .unwrap()
         .into_interface()
         .unwrap();

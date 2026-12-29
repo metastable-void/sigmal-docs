@@ -352,7 +352,7 @@ mod tests {
 
         // A cached implementation of the right name with a different type.
         checker.scalars.words = Some(checker.entry(
-            super::super::Entry::Bytes(b"&{ U32Ops = &{ wrapAdd = 0; }; }"),
+            super::super::Entry::Bytes(b"&{ U32Ops = &{ wrapAdd = 0; }; }".as_slice().into()),
             None,
         )?);
         let error = Replay::new(&mut checker)
