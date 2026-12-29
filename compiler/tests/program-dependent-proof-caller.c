@@ -201,8 +201,83 @@ int main(int argc, char **argv) {
     uint8_t with_let[25 + sizeof(let_suffix)];
     memcpy(with_let, package, 25);
     memcpy(with_let + 25, let_suffix, sizeof(let_suffix));
-    if (run(with_let, sizeof(with_let), 64) != 4)
+    if (run(with_let, sizeof(with_let), 64) != 257)
         return 40;
+    int let_settled = 0;
+    for (uint32_t allowance = 0; allowance <= 64; ++allowance) {
+        int result = run(with_let, sizeof(with_let), allowance);
+        if (result == 3 && !let_settled)
+            continue;
+        if (result != 257)
+            return 102;
+        let_settled = 1;
+    }
+    if (!let_settled)
+        return 103;
+    with_let[25 + 7] = 0;
+    if (run(with_let, sizeof(with_let), 64) != 1)
+        return 97;
+    with_let[25 + 7] = 1;
+    with_let[25 + 13] = 1;
+    if (run(with_let, sizeof(with_let), 64) != 2)
+        return 98;
+    with_let[25 + 13] = 0;
+    with_let[25 + 3] = 0x83;
+    if (run(with_let, sizeof(with_let), 64) != 2)
+        return 99;
+    for (size_t length = 25; length < sizeof(with_let); ++length)
+        if (run(with_let, length, 64) != 2)
+            return 100;
+    static const uint8_t body_depth[] = {
+        0x83, 3, 0x82, 2, 0, 0x83, 3, 0x82, 0, 0, 0x82, 0, 1,
+        0x83, 4, 0x82, 2, 0, 0x83, 4, 0x82, 0, 0,
+        0x84, 6, 0x82, 0, 1, 0x82, 0, 0,
+        0x84, 6, 0x82, 2, 1, 0x82, 2, 0, 0x82, 0, 1
+    };
+    static const uint8_t shifted_domain[] = {
+        0x83, 3, 0x82, 2, 0, 0x82, 2, 0,
+        0x83, 4, 0x84, 6, 0x82, 2, 1, 0x82, 2, 0,
+        0x82, 0, 0, 0x82, 0, 0
+    };
+    static const uint8_t ill_typed_annotation[] = {
+        0x82, 2, 1, 0x84, 6,
+        0x83, 5, 0x83, 4, 0x82, 2, 0, 0x82, 2, 1,
+        0x82, 2, 0, 0x82, 2, 0, 0x82, 0, 0
+    };
+    static const uint8_t initializer_depth[] = {
+        0x83, 3, 0x82, 2, 0, 0x82, 2, 0,
+        0x83, 4, 0x82, 2, 0,
+        0x84, 6, 0x82, 2, 1, 0x82, 2, 0,
+        0x84, 6, 0x82, 0, 0, 0x82, 0, 1, 0x82, 0, 0
+    };
+    static const uint8_t premature_binder[] = {
+        0x83, 5, 0x82, 2, 0, 0x82, 2, 0,
+        0x84, 6, 0x82, 2, 1, 0x82, 0, 0, 0x82, 0, 0
+    };
+    static const struct {
+        const uint8_t *suffix;
+        size_t length;
+        int expected;
+    } let_cases[] = {
+        {body_depth, sizeof(body_depth), 257},
+        {shifted_domain, sizeof(shifted_domain), 257},
+        {ill_typed_annotation, sizeof(ill_typed_annotation), 1},
+        {initializer_depth, sizeof(initializer_depth), 257},
+        {premature_binder, sizeof(premature_binder), 2},
+    };
+    uint8_t nested_let[25 + sizeof(body_depth)];
+    for (size_t i = 0; i < sizeof(let_cases) / sizeof(let_cases[0]); ++i) {
+        memcpy(nested_let, package, 25);
+        memcpy(nested_let + 25, let_cases[i].suffix, let_cases[i].length);
+        if (run(nested_let, 25 + let_cases[i].length, 1024) !=
+            let_cases[i].expected)
+            return 107 + (int)i;
+    }
+    memcpy(nested_let, package, 25);
+    memcpy(nested_let + 25, body_depth, sizeof(body_depth));
+    nested_let[25 + sizeof(body_depth) - 1] = 0;
+    if (run(nested_let, 25 + sizeof(body_depth), 1024) != 1)
+        return 112;
     uint8_t empty_array[] = {17, 0x80};
     if (run(empty_array, sizeof(empty_array), 64) != 2)
         return 41;

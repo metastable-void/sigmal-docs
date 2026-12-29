@@ -201,6 +201,47 @@ fn identity_function_and_let_keep_the_written_domains() {
     Compiler::new().replay(&bytes(&p), expected).unwrap();
     *edit(&mut p, &[7, 2, 1]) = universe(1);
     reject(&p, expected, ErrorKind::Invalid, "wrong type");
+
+    let mut nested = package(
+        pi(universe(0), pi(var(0), var(1))),
+        lam(
+            universe(0),
+            lam(
+                var(0),
+                a![
+                    Uint(6),
+                    var(1),
+                    var(0),
+                    a![Uint(6), universe(1), universe(0), var(1)]
+                ],
+            ),
+        ),
+    );
+    Compiler::new()
+        .replay(&bytes(&nested), br"\ (A : $ { 0 }) (a : A) -> A")
+        .unwrap();
+    *edit(&mut nested, &[7, 2, 2, 3, 3, 1]) = Uint(0);
+    reject(
+        &nested,
+        br"\ (A : $ { 0 }) (a : A) -> A",
+        ErrorKind::Invalid,
+        "wrong type",
+    );
+    let unchecked_annotation = package(
+        universe(1),
+        a![
+            Uint(6),
+            app(lam(universe(0), universe(1)), universe(0)),
+            universe(0),
+            var(0)
+        ],
+    );
+    reject(
+        &unchecked_annotation,
+        br"$ { 1 }",
+        ErrorKind::Invalid,
+        "argument type mismatch",
+    );
 }
 
 #[test]

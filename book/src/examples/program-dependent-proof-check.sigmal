@@ -6,8 +6,10 @@
 :: version 1 package or a version 2 package with Nat/Unit profile slots.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
-:: Terms use forms 0 through 5, family and unit references, and U64 Nat
+:: Terms use forms 0 through 6, family and unit references, and U64 Nat
 :: literals; definitions are transparent. Other families stay unsupported.
+:: shortcut: local values can be rechecked after substitution; use a
+:: checked local context when storage-backed state is available.
 :: Success checks the package's own claim and, for tag 18, the goal.
 :: Codes are 1 ill-typed or mismatched,
 :: 2 malformed or out of scope, 3 allowance spent, 4 unsupported,
@@ -26,6 +28,7 @@ Term = #{
     Pi(p : &{ left : Term; right : Term; });
     Lam(p : &{ left : Term; right : Term; });
     App(p : &{ left : Term; right : Term; });
+    Let(binding : &{ ty : Term; value : Term; body : Term; });
     Atom(value : Atom);
 };
 Definition = &{ ty : Term; body : Term; };
@@ -134,6 +137,24 @@ shift = \ (term : Term) -> Nat -> Nat
             };
         };
     };
+    Let binding => \ (cutoff : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ shift binding.ty cutoff spare {
+            Err code => failTerm code;
+            Ok ty => ^ shift binding.value cutoff ty.work {
+                Err code => failTerm code;
+                Ok value => ^ shift binding.body (Nat.S cutoff)
+                    value.work {
+                    Err code => failTerm code;
+                    Ok body => okTerm (Term.Let (&{
+                        ty = ty.value; value = value.value;
+                        body = body.value;
+                    })) body.work;
+                };
+            };
+        };
+    };
 };
 shiftBy = \ (amount : Nat) -> Term -> Nat
     -> Result (Progress Term) U8 = ^ amount {
@@ -212,6 +233,24 @@ put = \ (term : Term) -> Nat -> Term -> Nat
             };
         };
     };
+    Let binding => \ (depth : Nat) (argument : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ put binding.ty depth argument spare {
+            Err code => failTerm code;
+            Ok ty => ^ put binding.value depth argument ty.work {
+                Err code => failTerm code;
+                Ok value => ^ put binding.body (Nat.S depth) argument
+                    value.work {
+                    Err code => failTerm code;
+                    Ok body => okTerm (Term.Let (&{
+                        ty = ty.value; value = value.value;
+                        body = body.value;
+                    })) body.work;
+                };
+            };
+        };
+    };
 };
 at = \ (index : Nat) (items : Context) -> Option Term = ^ index {
     Zero => ^ items {
@@ -252,6 +291,10 @@ whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
                 None => failTerm 2;
                 Some found => whnf rest defs found.body spare;
             };
+            Let binding => ^ put binding.body 0 binding.value spare {
+                Err code => failTerm code;
+                Ok reduced => whnf rest defs reduced.value reduced.work;
+            };
             App p => ^ whnf rest defs p.left spare {
                 Err code => failTerm code;
                 Ok function => ^ function.value {
@@ -273,6 +316,7 @@ whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
                     App _ => okTerm (Term.App (&{
                         left = function.value; right = p.right;
                     })) function.work;
+                    Let _ => failTerm 2;
                     Atom _ => okTerm (Term.App (&{
                         left = function.value; right = p.right;
                     })) function.work;
@@ -319,6 +363,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
                     App _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                     Atom _ => okBool Bool.False b.work;
                 };
                 Def i => ^ b.value {
@@ -328,6 +373,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
                     App _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                     Atom _ => okBool Bool.False b.work;
                 };
                 Sort i => ^ b.value {
@@ -337,6 +383,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
                     App _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                     Atom _ => okBool Bool.False b.work;
                 };
                 Pi p => ^ b.value {
@@ -352,6 +399,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Sort _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
                     App _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                     Atom _ => okBool Bool.False b.work;
                 };
                 Lam p => ^ b.value {
@@ -367,6 +415,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Sort _ => okBool Bool.False b.work;
                     Pi _ => okBool Bool.False b.work;
                     App _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                     Atom _ => okBool Bool.False b.work;
                 };
                 App p => ^ b.value {
@@ -382,6 +431,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Sort _ => okBool Bool.False b.work;
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                     Atom _ => okBool Bool.False b.work;
                 };
                 Atom x => ^ b.value {
@@ -392,7 +442,9 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
                     App _ => okBool Bool.False b.work;
+                    Let _ => okBool Bool.False b.work;
                 };
+                Let _ => failBool 2;
             };
         };
     };
@@ -444,6 +496,7 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                                     Pi _ => failTerm 1;
                                     Lam _ => failTerm 1;
                                     App _ => failTerm 1;
+                                    Let _ => failTerm 1;
                                     Atom _ => failTerm 1;
                                 };
                             };
@@ -453,6 +506,7 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                         Pi _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
+                        Let _ => failTerm 1;
                         Atom _ => failTerm 1;
                     };
                 };
@@ -476,6 +530,7 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                         Pi _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
+                        Let _ => failTerm 1;
                         Atom _ => failTerm 1;
                     };
                 };
@@ -505,6 +560,40 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                         Sort _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
+                        Let _ => failTerm 1;
+                        Atom _ => failTerm 1;
+                    };
+                };
+            };
+            Let binding => ^ infer rest defs context binding.ty spare {
+                Err code => failTerm code;
+                Ok typeType => ^ whnf rest defs typeType.value
+                    typeType.work {
+                    Err code => failTerm code;
+                    Ok exposed => ^ exposed.value {
+                        Sort _ => ^ infer rest defs context binding.value
+                            exposed.work {
+                            Err code => failTerm code;
+                            Ok valueType => ^ conv rest defs valueType.value
+                                binding.ty valueType.work {
+                                Err code => failTerm code;
+                                Ok sameType => ^ sameType.value {
+                                    False => failTerm 1;
+                                    True => ^ put binding.body 0 binding.value
+                                        sameType.work {
+                                        Err code => failTerm code;
+                                        Ok body => infer rest defs context
+                                            body.value body.work;
+                                    };
+                                };
+                            };
+                        };
+                        Var _ => failTerm 1;
+                        Def _ => failTerm 1;
+                        Pi _ => failTerm 1;
+                        Lam _ => failTerm 1;
+                        App _ => failTerm 1;
+                        Let _ => failTerm 1;
                         Atom _ => failTerm 1;
                     };
                 };
@@ -551,6 +640,7 @@ checkDefinitions = \ (pending : Definitions) -> Nat -> Definitions
                     Pi _ => failDefinitions 1;
                     Lam _ => failDefinitions 1;
                     App _ => failDefinitions 1;
+                    Let _ => failDefinitions 1;
                     Atom _ => failDefinitions 1;
                 };
             };
@@ -583,6 +673,7 @@ checkClaim = \ (fuel : Nat) (definitions : Definitions)
             Pi _ => failBool 1;
             Lam _ => failBool 1;
             App _ => failBool 1;
+            Let _ => failBool 1;
             Atom _ => failBool 1;
         };
     };
@@ -897,6 +988,7 @@ readProfileConstructor = \ (families : Families) (input : Bytes)
                                 Pi _ => Result.Err (Parsed Term) U8 2;
                                 Lam _ => Result.Err (Parsed Term) U8 2;
                                 App _ => Result.Err (Parsed Term) U8 2;
+                                Let _ => Result.Err (Parsed Term) U8 2;
                             };
                         };
                     };
@@ -995,29 +1087,48 @@ readTerm = \ (fuel : Nat) -> Families -> Nat -> Nat -> Bytes
                     };
                 };
                 False => ^ ltNat form.value 6 {
-                    False => ^ sameNat form.value 10 {
-                        True => ^ sameNat outer.value 2 {
+                    False => ^ sameNat form.value 6 {
+                        True => ^ sameNat outer.value 4 {
                             False => Result.Err (Parsed Term) U8 2;
-                            True => readFamilyRef families form.rest;
-                        };
-                        False => ^ sameNat form.value 11 {
-                            True => ^ sameNat outer.value 3 {
-                                False => Result.Err (Parsed Term) U8 2;
-                                True => readProfileConstructor families form.rest;
+                            True => ^ readTerm prior families locals defs
+                                form.rest {
+                                Err code => Result.Err (Parsed Term) U8 code;
+                                Ok ty => ^ readTerm prior families locals defs
+                                    ty.rest {
+                                    Err code => Result.Err (Parsed Term) U8 code;
+                                    Ok value => ^ readTerm prior families
+                                        (Nat.S locals) defs value.rest {
+                                        Err code => Result.Err (Parsed Term) U8 code;
+                                        Ok body => Result.Ok (Parsed Term) U8 (&{
+                                            value = Term.Let (&{
+                                                ty = ty.value;
+                                                value = value.value;
+                                                body = body.value;
+                                            });
+                                            rest = body.rest;
+                                        });
+                                    };
+                                };
                             };
-                            False => ^ sameNat form.value 19 {
+                        };
+                        False => ^ sameNat form.value 10 {
+                            True => ^ sameNat outer.value 2 {
+                                False => Result.Err (Parsed Term) U8 2;
+                                True => readFamilyRef families form.rest;
+                            };
+                            False => ^ sameNat form.value 11 {
                                 True => ^ sameNat outer.value 3 {
                                     False => Result.Err (Parsed Term) U8 2;
-                                    True => readLiteral form.rest;
+                                    True => readProfileConstructor families form.rest;
                                 };
-                                False => ^ ltNat form.value 21 {
-                                    False => Result.Err (Parsed Term) U8 2;
-                                    True => ^ sameNat form.value 6 {
-                                        False => Result.Err (Parsed Term) U8 4;
-                                        True => ^ sameNat outer.value 4 {
-                                            True => Result.Err (Parsed Term) U8 4;
-                                            False => Result.Err (Parsed Term) U8 2;
-                                        };
+                                False => ^ sameNat form.value 19 {
+                                    True => ^ sameNat outer.value 3 {
+                                        False => Result.Err (Parsed Term) U8 2;
+                                        True => readLiteral form.rest;
+                                    };
+                                    False => ^ ltNat form.value 21 {
+                                        False => Result.Err (Parsed Term) U8 2;
+                                        True => Result.Err (Parsed Term) U8 4;
                                     };
                                 };
                             };
