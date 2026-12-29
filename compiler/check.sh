@@ -1125,6 +1125,31 @@ case $(uname -s):$(uname -m) in
             > "$work/unit-resolve-caller.wasm"
         test "$(wasm-interp "$work/unit-resolve-caller.wasm" -r check_unit_resolve)" = \
             'check_unit_resolve() => i32:0'
+        "$cli" x86_64-object unitStore program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-unit-store.sigmal > "$work/unit-store.o"
+        test -z "$("$llvm_nm" -u "$work/unit-store.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-unit-store-caller.c \
+            "$work/unit-store.o" "$work/token-replay.o" \
+            -o "$work/unit-store-caller"
+        "$work/unit-store-caller"
+        "$cli" wasm32-object unitStore program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-unit-store.sigmal > "$work/unit-store.wasm.o"
+        wasm-validate "$work/unit-store.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/unit-store.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-unit-store-caller.c \
+            -o "$work/unit-store-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_unit_store \
+            --object "caller=$work/unit-store-caller.wasm.o" \
+            --object "resolver=$work/unit-store.wasm.o" \
+            --object "scanner=$work/token-replay.wasm.o" \
+            > "$work/unit-store-caller.wasm"
+        test "$(wasm-interp "$work/unit-store-caller.wasm" -r check_unit_store)" = \
+            'check_unit_store() => i32:0'
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"

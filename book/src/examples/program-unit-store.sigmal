@@ -1,0 +1,518 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord; ltWord64;
+   shiftLeft64; shiftRight64; wrapAdd64; wrapSub64; widen; widenWord; } = .machine;
+
+:: External binding-log seed. A host serves exact reads from a pinned source
+:: and token store, and writes fixed 24-byte binding rows at requested offsets.
+:: Each call is pure; the host returns a reply to the continuation it receives.
+:: This fixture protocol is not a language ABI.
+:: The host preserves state bytes from the previous output. Forged state is outside
+:: this example's contract, just as it is for the token replay fixture.
+:: Error codes: 1 invalid record/range, 2 unsupported source form,
+:: 6 duplicate name, 251 storage failure, 253 malformed request/reply.
+:: Only scanner name kinds 1 and 3 are accepted in this seed.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Word = &{ value : U64; rest : Bytes; };
+Parts = &{ head : Bytes; tail : Bytes; };
+Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
+LogRow = &{ first : U64; end : U64; prefix : U64; };
+Progress = &{ tokenPos : U64; tokenEnd : U64; sourceEnd : U64; logEnd : U64; };
+Name = &{ first : U64; end : U64; prefix : U64; };
+Search = &{ scan : U64; priorFirst : U64; priorEnd : U64; compared : U64; lastEnd : U64; };
+State = &{ progress : Progress; name : Name; search : Search; };
+Packet = &{ state : State; rest : Bytes; };
+read64 = \ (n : Nat) (shift : U64) (value : U64) (bytes : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = bytes; });
+    S k => ^ bytes {
+        Nil => Option.None Word;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+
+parseState = \ (bytes : Bytes) -> Option Packet =
+^ read64 8 0 0 bytes {
+    None => Option.None Packet;
+    Some v0 =>
+    ^ read64 8 0 0 v0.rest {
+        None => Option.None Packet;
+        Some v1 =>
+        ^ read64 8 0 0 v1.rest {
+            None => Option.None Packet;
+            Some v2 =>
+            ^ read64 8 0 0 v2.rest {
+                None => Option.None Packet;
+                Some v3 =>
+                ^ read64 8 0 0 v3.rest {
+                    None => Option.None Packet;
+                    Some v4 =>
+                    ^ read64 8 0 0 v4.rest {
+                        None => Option.None Packet;
+                        Some v5 =>
+                        ^ read64 8 0 0 v5.rest {
+                            None => Option.None Packet;
+                            Some v6 =>
+                            ^ read64 8 0 0 v6.rest {
+                                None => Option.None Packet;
+                                Some v7 =>
+                                ^ read64 8 0 0 v7.rest {
+                                    None => Option.None Packet;
+                                    Some v8 =>
+                                    ^ read64 8 0 0 v8.rest {
+                                        None => Option.None Packet;
+                                        Some v9 =>
+                                        ^ read64 8 0 0 v9.rest {
+                                            None => Option.None Packet;
+                                            Some v10 =>
+                                            ^ read64 8 0 0 v10.rest {
+                                                None => Option.None Packet;
+                                                Some v11 =>
+                                                Option.Some Packet (&{ state = &{
+                                                    progress = &{
+                                                        tokenPos = v0.value;
+                                                        tokenEnd = v1.value;
+                                                        sourceEnd = v2.value;
+                                                        logEnd = v3.value;
+                                                    };
+                                                    name = &{
+                                                        first = v4.value;
+                                                        end = v5.value;
+                                                        prefix = v6.value;
+                                                    };
+                                                    search = &{
+                                                        scan = v7.value;
+                                                        priorFirst = v8.value;
+                                                        priorEnd = v9.value;
+                                                        compared = v10.value;
+                                                        lastEnd = v11.value;
+                                                    };
+                                                }; rest = v11.rest; });
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+
+pack = \ (s : State) (tail : Bytes) -> Bytes =
+    u64 s.progress.tokenPos (
+        u64 s.progress.tokenEnd (
+            u64 s.progress.sourceEnd (
+                u64 s.progress.logEnd (
+                    u64 s.name.first (
+                        u64 s.name.end (
+                            u64 s.name.prefix (
+                                u64 s.search.scan (
+                                    u64 s.search.priorFirst (
+                                        u64 s.search.priorEnd (
+                                            u64 s.search.compared (
+                                                u64 s.search.lastEnd tail)))))))))));
+
+split = \ (n : Nat) (bytes : Bytes) -> Option Parts = ^ n {
+    Zero => Option.Some Parts (&{ head = nil; tail = bytes; });
+    S k => ^ bytes {
+        Nil => Option.None Parts;
+        Cons x rest => ^ split k rest {
+            None => Option.None Parts;
+            Some p => Option.Some Parts (&{
+                head = cons x p.head; tail = p.tail;
+            });
+        };
+    };
+};
+length = \ (bytes : Bytes) -> U64 = ^ bytes {
+    Nil => 0;
+    Cons _ rest => wrapAdd64 1 (length rest);
+};
+same = \ (a : Bytes) (b : Bytes) -> Bool = ^ a {
+    Nil => ^ b { Nil => Bool.True; Cons _ _ => Bool.False; };
+    Cons x xs => ^ b {
+        Nil => Bool.False;
+        Cons y ys => ^ eqWord8 x y {
+            True => same xs ys;
+            False => Bool.False;
+        };
+    };
+};
+prefix = \ (bytes : Bytes) (shift : U64) (value : U64) -> U64 = ^ bytes {
+    Nil => value;
+    Cons x rest => prefix rest (wrapAdd64 shift 8)
+        (bitOr64 value (shiftLeft64 (widenWord (widen x)) shift));
+};
+token = \ (bytes : Bytes) -> Option Token = ^ bytes {
+    Nil => Option.None Token;
+    Cons kind tail => ^ read64 8 0 0 tail {
+        None => Option.None Token;
+        Some first => ^ read64 8 0 0 first.rest {
+            None => Option.None Token;
+            Some last => Option.Some Token (&{ kind = kind; first = first.value;
+                end = last.value; rest = last.rest; });
+        };
+    };
+};
+logRow = \ (bytes : Bytes) -> Option LogRow = ^ read64 8 0 0 bytes {
+    None => Option.None LogRow;
+    Some a => ^ read64 8 0 0 a.rest {
+        None => Option.None LogRow;
+        Some b => ^ read64 8 0 0 b.rest {
+            None => Option.None LogRow;
+            Some c => ^ c.rest {
+                Nil => Option.Some LogRow (&{ first = a.value; end = b.value;
+                    prefix = c.value; });
+                Cons _ _ => Option.None LogRow;
+            };
+        };
+    };
+};
+atMost = \ (a : U64) (b : U64) -> Bool = ^ ltWord64 b a {
+    True => Bool.False;
+    False => Bool.True;
+};
+validSpan = \ (limit : U64) (first : U64) (end : U64) -> Bool =
+    ^ ltWord64 first end {
+        False => Bool.False;
+        True => atMost end limit;
+    };
+minimum = \ (a : U64) (b : U64) -> U64 = ^ ltWord64 a b {
+    True => a;
+    False => b;
+};
+request = \ (phase : U8) (s : State) (extra : Bytes)
+    -> Result Bytes Bytes = Result.Ok Bytes Bytes (cons phase (pack s extra));
+
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+withName = \ (s : State) (n : Name) -> State = &{
+    progress = s.progress; name = n; search = s.search;
+};
+withSearch = \ (s : State) (a : Search) -> State = &{
+    progress = s.progress; name = s.name; search = a;
+};
+reply = \ (bytes : Bytes) -> Result Bytes U8 = ^ bytes {
+    Nil => Result.Err Bytes U8 253;
+    Cons tag rest => ^ eqWord8 tag 0 {
+        True => Result.Ok Bytes U8 rest;
+        False => ^ eqWord8 tag 1 {
+            True => Result.Err Bytes U8 251;
+            False => Result.Err Bytes U8 253;
+        };
+    };
+};
+nextToken = \ (s : State) -> Result Bytes Bytes =
+    ^ atMost s.progress.tokenPos s.progress.tokenEnd {
+        False => error 253;
+        True => {
+            remaining = wrapSub64 s.progress.tokenEnd s.progress.tokenPos;
+            ^ eqWord64 remaining 17 {
+                True => request 1 s nil;
+                False => ^ ltWord64 remaining 85 {
+                    True => error 2;
+                    False => request 1 s nil;
+                };
+            }
+        };
+    };
+nextLog = \ (s : State) -> Result Bytes Bytes =
+    ^ eqWord64 s.search.scan s.progress.logEnd {
+        True => request 6 s
+            (u64 s.name.first (u64 s.name.end (u64 s.name.prefix nil)));
+        False => ^ ltWord64 s.search.scan s.progress.logEnd {
+            False => error 253;
+            True => {
+                after = wrapAdd64 s.search.scan 24;
+                ^ ltWord64 s.search.scan after {
+                    False => error 253;
+                    True => ^ atMost after s.progress.logEnd {
+                        False => error 253;
+                        True => request 3 s nil;
+                    };
+                }
+            };
+        };
+    };
+past = \ (s : State) (oldEnd : U64) -> Result Bytes Bytes = {
+    scan = wrapAdd64 s.search.scan 24;
+    ^ ltWord64 s.search.scan scan {
+        False => error 253;
+        True => nextLog (withSearch s (&{ scan = scan; priorFirst = 0;
+            priorEnd = 0; compared = 0; lastEnd = oldEnd; }));
+    }
+};
+isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
+    True => Bool.True;
+    False => eqWord8 kind 3;
+};
+parseDef = \ (sourceEnd : U64) (bytes : Bytes) -> Result Name U8 =
+    ^ token bytes {
+        None => Result.Err Name U8 253;
+        Some a => ^ token a.rest {
+            None => Result.Err Name U8 253;
+            Some b => ^ token b.rest {
+                None => Result.Err Name U8 253;
+                Some c => ^ token c.rest {
+                    None => Result.Err Name U8 253;
+                    Some d => ^ d.rest {
+                        Cons _ _ => Result.Err Name U8 253;
+                        Nil => ^ isName a.kind {
+                            False => Result.Err Name U8 2;
+                            True => ^ eqWord8 b.kind 61 {
+                                False => Result.Err Name U8 2;
+                                True => ^ eqWord8 c.kind 2 {
+                                    False => Result.Err Name U8 2;
+                                    True => ^ eqWord8 d.kind 59 {
+                                        False => Result.Err Name U8 2;
+                                        True => ^ validSpan sourceEnd a.first a.end {
+                                            False => Result.Err Name U8 1;
+                                            True => ^ atMost a.end b.first {
+                                                False => Result.Err Name U8 1;
+                                                True => ^ validSpan sourceEnd b.first b.end {
+                                                    False => Result.Err Name U8 1;
+                                                    True => ^ atMost b.end c.first {
+                                                        False => Result.Err Name U8 1;
+                                                        True => ^ validSpan sourceEnd c.first c.end {
+                                                            False => Result.Err Name U8 1;
+                                                            True => ^ atMost c.end d.first {
+                                                                False => Result.Err Name U8 1;
+                                                                True => ^ validSpan sourceEnd d.first d.end {
+                                                                    False => Result.Err Name U8 1;
+                                                                    True => Result.Ok Name U8 (&{
+                                                                        first = a.first; end = a.end; prefix = 0;
+                                                                    });
+                                                                };
+                                                            };
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+initial = \ (bytes : Bytes) -> Result Bytes Bytes = ^ read64 8 0 0 bytes {
+    None => error 253;
+    Some first => ^ read64 8 0 0 first.rest {
+        None => error 253;
+        Some end => ^ read64 8 0 0 end.rest {
+            None => error 253;
+            Some sourceEnd => ^ sourceEnd.rest {
+                Cons _ _ => error 253;
+                Nil => nextToken (&{
+                    progress = &{ tokenPos = first.value; tokenEnd = end.value;
+                        sourceEnd = sourceEnd.value; logEnd = 0; };
+                    name = &{ first = 0; end = 0; prefix = 0; };
+                    search = &{ scan = 0; priorFirst = 0; priorEnd = 0;
+                        compared = 0; lastEnd = 0; };
+                });
+            };
+        };
+    };
+};
+phaseTokens = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ reply bytes {
+        Err code => error code;
+        Ok body => {
+            remaining = wrapSub64 s.progress.tokenEnd s.progress.tokenPos;
+            ^ eqWord64 remaining 17 {
+                True => ^ eqWord64 (length body) 17 {
+                    False => error 253;
+                    True => ^ token body {
+                        None => error 253;
+                        Some t => ^ eqWord8 t.kind 5 {
+                            False => error 1;
+                            True => ^ t.rest {
+                                Cons _ _ => error 253;
+                                Nil => ^ eqWord64 t.first s.progress.sourceEnd {
+                                    False => error 1;
+                                    True => ^ eqWord64 t.end s.progress.sourceEnd {
+                                        False => error 1;
+                                        True => Result.Ok Bytes Bytes (cons 7 nil);
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+                False => ^ eqWord64 (length body) 68 {
+                    False => error 253;
+                    True => ^ parseDef s.progress.sourceEnd body {
+                        Err code => error code;
+                        Ok name => request 2 (withName s name) nil;
+                    };
+                };
+            }
+        };
+    };
+phasePrefix = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ reply bytes {
+        Err code => error code;
+        Ok body => {
+            count = minimum 8 (wrapSub64 s.name.end s.name.first);
+            ^ eqWord64 (length body) count {
+                False => error 253;
+                True => {
+                    named = withName s (&{ first = s.name.first; end = s.name.end;
+                        prefix = prefix body 0 0; });
+                    nextLog (withSearch named (&{ scan = 0; priorFirst = 0;
+                        priorEnd = 0; compared = 0; lastEnd = 0; }))
+                };
+            }
+        };
+    };
+phaseLog = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ reply bytes {
+        Err code => error code;
+        Ok body => ^ logRow body {
+            None => error 253;
+            Some old => ^ validSpan s.progress.sourceEnd old.first old.end {
+                False => error 253;
+                True => ^ atMost s.search.lastEnd old.first {
+                    False => error 253;
+                    True => ^ atMost old.end s.name.first {
+                        False => error 253;
+                        True => ^ eqWord64 (wrapSub64 old.end old.first)
+                            (wrapSub64 s.name.end s.name.first) {
+                            False => past s old.end;
+                            True => ^ eqWord64 old.prefix s.name.prefix {
+                                False => past s old.end;
+                                True => ^ atMost
+                                    (wrapSub64 s.name.end s.name.first) 8 {
+                                    True => error 6;
+                                    False => request 4 (withSearch s (&{
+                                        scan = s.search.scan;
+                                        priorFirst = old.first; priorEnd = old.end;
+                                        compared = 8; lastEnd = s.search.lastEnd;
+                                    })) nil;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+window = \ (s : State) -> U64 = minimum 32
+    (wrapSub64 (wrapSub64 s.name.end s.name.first) s.search.compared);
+phaseNew = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ reply bytes {
+        Err code => error code;
+        Ok body => ^ eqWord64 (length body) (window s) {
+            False => error 253;
+            True => ^ eqWord64 (window s) 0 {
+                True => error 253;
+                False => request 5 s body;
+            };
+        };
+    };
+phaseOld = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ split (.std.low.convert.u64.nat (window s)) bytes {
+        None => error 253;
+        Some newer => ^ reply newer.tail {
+            Err code => error code;
+            Ok older => ^ eqWord64 (length older) (window s) {
+                False => error 253;
+                True => ^ same newer.head older {
+                    False => past s s.search.priorEnd;
+                    True => {
+                        compared = wrapAdd64 s.search.compared (window s);
+                        ^ eqWord64 compared
+                            (wrapSub64 s.name.end s.name.first) {
+                            True => error 6;
+                            False => request 4 (withSearch s (&{
+                                scan = s.search.scan;
+                                priorFirst = s.search.priorFirst;
+                                priorEnd = s.search.priorEnd;
+                                compared = compared; lastEnd = s.search.lastEnd;
+                            })) nil;
+                        }
+                    };
+                };
+            };
+        };
+    };
+phaseWrite = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ split 24 bytes {
+        None => error 253;
+        Some written => ^ same written.head
+            (u64 s.name.first (u64 s.name.end (u64 s.name.prefix nil))) {
+            False => error 253;
+            True => ^ reply written.tail {
+                Err code => error code;
+                Ok rest => ^ rest {
+                    Cons _ _ => error 253;
+                    Nil => {
+                        nextPos = wrapAdd64 s.progress.tokenPos 68;
+                        nextEnd = wrapAdd64 s.progress.logEnd 24;
+                        ^ ltWord64 s.progress.tokenPos nextPos {
+                            False => error 253;
+                            True => ^ atMost nextPos s.progress.tokenEnd {
+                                False => error 253;
+                                True => ^ ltWord64 s.progress.logEnd nextEnd {
+                                    False => error 253;
+                                    True => nextToken (&{
+                                        progress = &{ tokenPos = nextPos;
+                                            tokenEnd = s.progress.tokenEnd;
+                                            sourceEnd = s.progress.sourceEnd;
+                                            logEnd = nextEnd; };
+                                        name = &{ first = 0; end = 0; prefix = 0; };
+                                        search = &{ scan = 0; priorFirst = 0;
+                                            priorEnd = 0; compared = 0; lastEnd = 0; };
+                                    });
+                                };
+                            };
+                        }
+                    };
+                };
+            };
+        };
+    };
+dispatch = \ (phase : U8) (p : Packet) -> Result Bytes Bytes =
+    ^ eqWord8 phase 1 {
+        True => phaseTokens p.state p.rest;
+        False => ^ eqWord8 phase 2 {
+            True => phasePrefix p.state p.rest;
+            False => ^ eqWord8 phase 3 {
+                True => phaseLog p.state p.rest;
+                False => ^ eqWord8 phase 4 {
+                    True => phaseNew p.state p.rest;
+                    False => ^ eqWord8 phase 5 {
+                        True => phaseOld p.state p.rest;
+                        False => ^ eqWord8 phase 6 {
+                            True => phaseWrite p.state p.rest;
+                            False => error 253;
+                        };
+                    };
+                };
+            };
+        };
+    };
+\ (input : Bytes) -> Result Bytes Bytes = ^ input {
+    Nil => error 253;
+    Cons phase rest => ^ eqWord8 phase 0 {
+        True => initial rest;
+        False => ^ parseState rest {
+            None => error 253;
+            Some p => dispatch phase p;
+        };
+    };
+}
