@@ -1335,4 +1335,31 @@ mod tests {
             assert_eq!(parse(&right).is_ok(), count < 63, "right {count}");
         }
     }
+
+    #[test]
+    fn unit_resolver_fixture_targets_match_navigation() {
+        for (source, uses) in [
+            ("a = 1; a", &[(7, 0)][..]),
+            ("+ = 1; +", &[(7, 0)][..]),
+            ("& = 1; &", &[(7, 0)][..]),
+            ("a = 1; ab = 2; a", &[(15, 0)][..]),
+            ("a=1;b=a;b", &[(6, 0), (8, 4)][..]),
+            ("a=1; :: note\n a", &[(14, 0)][..]),
+            ("f=1;x=2;f x", &[(8, 0), (10, 4)][..]),
+            ("f=1;x=2;f (x)", &[(8, 0), (11, 4)][..]),
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+            for &(at, binder) in uses {
+                let target = crate::source_definition_at(source, at).unwrap().unwrap();
+                assert_eq!(target.start, binder, "{source} at {at}");
+            }
+        }
+        let compiler = crate::Compiler::new();
+        for source in ["a = 1; a", "a = 1;", "^ = 1; 2", "&@ = 1; 2", "#@ = 1; 2"] {
+            assert!(compiler.check(source.as_bytes()).is_ok(), "{source}");
+        }
+        for source in ["x", "x = x;", "a = b; b = 1; a", "a = 1; a = 2; a"] {
+            assert!(compiler.check(source.as_bytes()).is_err(), "{source}");
+        }
+    }
 }

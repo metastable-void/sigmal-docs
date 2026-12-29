@@ -1098,6 +1098,33 @@ case $(uname -s):$(uname -m) in
             > "$work/item-parse-caller.wasm"
         test "$(wasm-interp "$work/item-parse-caller.wasm" -r check_item_parse)" = \
             'check_item_parse() => i32:0'
+        "$cli" x86_64-object unitResolve program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-unit-resolve.sigmal > "$work/unit-resolve.o"
+        test -z "$("$llvm_nm" -u "$work/unit-resolve.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-unit-resolve-caller.c \
+            "$work/unit-resolve.o" -o "$work/unit-resolve-caller"
+        "$work/unit-resolve-caller"
+        "$cli" wasm32-object unitResolve program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-unit-resolve.sigmal > "$work/unit-resolve.wasm.o"
+        wasm-validate "$work/unit-resolve.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/unit-resolve.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-unit-resolve-caller.c \
+            -o "$work/unit-resolve-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_unit_resolve \
+            --object "caller=$work/unit-resolve-caller.wasm.o" \
+            --object "resolver=$work/unit-resolve.wasm.o" \
+            > "$work/unit-resolve-caller.wasm"
+        test "$(wasm-interp "$work/unit-resolve-caller.wasm" -r check_unit_resolve)" = \
+            'check_unit_resolve() => i32:0'
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"

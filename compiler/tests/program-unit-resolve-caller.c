@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+
+extern int unitResolve(const uint8_t *, size_t, uint32_t, uint8_t *, size_t,
+                       size_t *, uint64_t *, size_t);
+
+static uint64_t scratch[524289];
+
+static uint64_t word(const uint8_t *bytes) {
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        value |= (uint64_t)bytes[i] << (8 * i);
+    return value;
+}
+
+static int row(const uint8_t *bytes, size_t index, uint8_t kind,
+               uint64_t first, uint64_t end) {
+    const uint8_t *item = bytes + 17 * index;
+    return item[0] == kind && word(item + 1) == first && word(item + 9) == end;
+}
+
+static int run(const char *source, uint8_t tag, uint32_t allowance,
+               uint8_t *output, size_t *length) {
+    uint8_t input[512];
+    size_t size = 0;
+    while (source[size] != '\0')
+        ++size;
+    if (size + 1 > sizeof(input))
+        return -1;
+    input[0] = tag;
+    for (size_t i = 0; i < size; ++i)
+        input[i + 1] = (uint8_t)source[i];
+    return unitResolve(input, size + 1, allowance, output, 4096, length,
+                       scratch, 524288);
+}
+
+static int fails(const char *source, uint8_t tag, uint32_t allowance,
+                 uint8_t code) {
+    uint8_t output[4096];
+    size_t length = 0;
+    return run(source, tag, allowance, output, &length) == 4 &&
+           length == 1 && output[0] == code;
+}
+
+int check_unit_resolve(void) {
+    uint8_t output[4096];
+    size_t length = 0;
+    scratch[524288] = UINT64_C(0x123456789abcdef0);
+    if (run("", 0, 10, output, &length) != 0 || length != 0)
+        return 1;
+    if (run("a = 1; a", 0, 20, output, &length) != 0 || length != 51 ||
+        !row(output, 0, 2, 4, 5) || !row(output, 1, 9, 0, 6) ||
+        !row(output, 2, 8, 7, 0))
+        return 2;
+    if (run("a = 1;", 0, 20, output, &length) != 0 || length != 34 ||
+        !row(output, 1, 9, 0, 6))
+        return 3;
+    if (run("+ = 1; +", 0, 20, output, &length) != 0 || length != 51 ||
+        !row(output, 2, 8, 7, 0))
+        return 4;
+    if (run("& = 1; &", 0, 20, output, &length) != 0 || length != 51 ||
+        !row(output, 2, 8, 7, 0))
+        return 14;
+    if (run("^ = 1; 2", 0, 20, output, &length) != 0 || length != 51 ||
+        !row(output, 0, 2, 4, 5) || !row(output, 1, 9, 0, 6) ||
+        !row(output, 2, 2, 7, 8))
+        return 20;
+    if (run("&@ = 1; 2", 0, 20, output, &length) != 0 || length != 51 ||
+        !row(output, 0, 2, 5, 6) || !row(output, 1, 9, 0, 7))
+        return 25;
+    if (run("#@ = 1; 2", 0, 20, output, &length) != 0 || length != 51 ||
+        !row(output, 1, 9, 0, 7))
+        return 26;
+    if (run("a = 1; ab = 2; a", 0, 30, output, &length) != 0 ||
+        length != 85 || !row(output, 4, 8, 15, 0))
+        return 5;
+    if (run("a=1;b=a;b", 0, 20, output, &length) != 0 || length != 85 ||
+        !row(output, 2, 8, 6, 0) || !row(output, 3, 9, 4, 8) ||
+        !row(output, 4, 8, 8, 4))
+        return 19;
+    {
+        int status = run("a=1; :: note\n a", 0, 6, output, &length);
+        if (status != 0)
+            return status == 4 ? 80 + output[0] : 60 + status;
+        if (length != 51)
+            return 70;
+        if (!row(output, 2, 8, 14, 0))
+            return 71;
+    }
+    if (run("f=1;x=2;f x", 0, 30, output, &length) != 0 ||
+        length != 119 || !row(output, 4, 8, 8, 0) ||
+        !row(output, 5, 8, 10, 4) || !row(output, 6, 4, 8, 11))
+        return 12;
+    if (run("f=1;x=2;f (x)", 0, 30, output, &length) != 0 ||
+        length != 119 || !row(output, 5, 8, 11, 4) ||
+        !row(output, 6, 4, 8, 13))
+        return 13;
+    if (!fails("x", 0, 10, 5) || !fails("x = x;", 0, 20, 5) ||
+        !fails("a = b; b = 1; a", 0, 30, 5))
+        return 6;
+    if (!fails("a = 1; a = 2; a", 0, 30, 6))
+        return 7;
+    if (!fails("a = 1", 0, 20, 1) || !fails("1;", 0, 10, 1) ||
+        !fails("a = ;", 0, 10, 1))
+        return 8;
+    if (!fails("x : Nat = 1; x", 0, 20, 2) ||
+        !fails("f x = 1; x", 0, 20, 2) ||
+        !fails("_ = 1;", 0, 20, 2) ||
+        !fails("&{ Nat; } = .std.core; Nat", 0, 30, 2) ||
+        !fails("a = ({ x = 1; x });", 0, 30, 2) ||
+        !fails("a = (1; a", 0, 20, 1))
+        return 18;
+    if (!fails("1e5", 0, 10, 248) || !fails("x = ;", 2, 10, 251))
+        return 9;
+    if (!fails("a = 1; a", 0, 1, 3) || !fails("a = 1; a", 3, 20, 253))
+        return 10;
+    if (!fails("a=1;b=2;b", 0, 5, 3) ||
+        run("a=1;b=2;b", 0, 10, output, &length) != 0 || length != 85)
+        return 17;
+    {
+        char grouped[132];
+        for (size_t i = 0; i < 63; ++i)
+            grouped[i] = '(';
+        grouped[63] = '1';
+        for (size_t i = 0; i < 63; ++i)
+            grouped[64 + i] = ')';
+        grouped[127] = '\0';
+        if (run(grouped, 0, 128, output, &length) != 0 || length != 17 ||
+            !row(output, 0, 2, 63, 64))
+            return 27;
+        grouped[63] = '(';
+        grouped[64] = '1';
+        for (size_t i = 0; i < 64; ++i)
+            grouped[65 + i] = ')';
+        grouped[129] = '\0';
+        if (!fails(grouped, 0, 130, 4))
+            return 28;
+    }
+    if (run("a=1;a", 0, UINT32_MAX, output, &length) != 0 ||
+        length != 51)
+        return 21;
+    {
+        char many[512];
+        size_t at = 0;
+        for (unsigned i = 0; i < 10; ++i) {
+            many[at++] = 'v';
+            many[at++] = (char)('0' + i / 10);
+            many[at++] = (char)('0' + i % 10);
+            many[at++] = '=';
+            many[at++] = '1';
+            many[at++] = ';';
+        }
+        many[at++] = 'v';
+        many[at++] = '0';
+        many[at++] = '9';
+        many[at] = '\0';
+        int status = run(many, 0, 42, output, &length);
+        if (status != 0)
+            return 40 + status;
+        if (length != 21 * 17)
+            return 50;
+        if (!row(output, 20, 8, 60, 54))
+            return 51;
+        if (!fails(many, 0, 41, 3))
+            return 23;
+    }
+    {
+        const uint8_t input[] = {0, 'a', '=', '1', ';', 'a'};
+        uint8_t small[1] = {0x5a};
+        size_t required = 77;
+        if (unitResolve(input, sizeof(input), 20, small, sizeof(small),
+                        &required, scratch, 524288) != 3 ||
+            required != 51 || small[0] != 0x5a)
+            return 15;
+        if (unitResolve(input, sizeof(input), 20, output, sizeof(output),
+                        &length, scratch, 524288) != 0 || length != 51 ||
+            !row(output, 2, 8, 4, 0))
+            return 24;
+        required = 77;
+        if (unitResolve(input, sizeof(input), 20, small, sizeof(small),
+                        &required, scratch, 1) != 2 ||
+            required != 77 || small[0] != 0x5a)
+            return 16;
+    }
+    return scratch[524288] == UINT64_C(0x123456789abcdef0) ? 0 : 11;
+}
+
+#ifndef SIGMAL_WASM
+int main(void) { return check_unit_resolve(); }
+#endif
