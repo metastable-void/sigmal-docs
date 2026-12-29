@@ -59,6 +59,71 @@ int check_unit_resolve(void) {
     scratch[524288] = UINT64_C(0x123456789abcdef0);
     if (run("", 0, 10, output, &length) != 0 || length != 0)
         return 1;
+    if (run("$ { 0 }", 0, 10, output, &length) != 0 ||
+        length != 34 || !row(output, 0, 2, 4, 5) ||
+        !row(output, 1, 11, 0, 7))
+        return 84;
+    if (run("($ { 0 })", 0, 12, output, &length) != 0 ||
+        length != 34 || !row(output, 0, 2, 5, 6) ||
+        !row(output, 1, 11, 0, 9))
+        return 85;
+    if (run("f=1; f $ { 0 }", 0, 12, output, &length) != 0 ||
+        length != 102 || !row(output, 3, 2, 11, 12) ||
+        !row(output, 4, 11, 7, 14) || !row(output, 5, 4, 5, 14))
+        return 87;
+    if (run("$ { 0 }", 0, 2, output, &length) != 0 || length != 34 ||
+        !fails("$ { 0 }", 0, 1, 3))
+        return 88;
+    if (!fails("$ { }", 0, 10, 1))
+        return 89;
+    if (!fails("$ { 0", 0, 10, 1))
+        return 90;
+    if (!fails("$ {", 0, 10, 1))
+        return 92;
+    if (!fails("$ { 0 1 }", 0, 10, 2))
+        return 91;
+    if (!fails("&@ $ {}", 0, 10, 2) ||
+        !fails("#@ $ {}", 0, 10, 2))
+        return 93;
+    if (run("$ { 0 } -> $ { 1 }", 0, 10, output, &length) != 0 ||
+        length != 85 || !row(output, 0, 2, 4, 5) ||
+        !row(output, 1, 11, 0, 7) || !row(output, 2, 2, 15, 16) ||
+        !row(output, 3, 11, 11, 18) || !row(output, 4, 5, 0, 18))
+        return 94;
+    if (run("\\ (A : $ { 0 }) (x : A) -> A = x", 0, 25,
+            output, &length) != 0 || length != 153 ||
+        !row(output, 0, 2, 11, 12) || !row(output, 1, 11, 7, 14) ||
+        !row(output, 2, 6, 3, 4) || !row(output, 3, 8, 21, 3) ||
+        !row(output, 4, 6, 17, 18))
+        return 95;
+    if (!fails("\\ ($ { 0 } : 1) -> 1 = 0", 0, 25, 1))
+        return 98;
+    {
+        char nested[160];
+        size_t at = 0;
+        for (size_t i = 0; i < 63; ++i)
+            nested[at++] = '(';
+        for (const char *part = "$ { 0 }"; *part != '\0'; ++part)
+            nested[at++] = *part;
+        for (size_t i = 0; i < 63; ++i)
+            nested[at++] = ')';
+        nested[at] = '\0';
+        if (!fails(nested, 0, 150, 4))
+            return 96;
+        at = 0;
+        for (size_t i = 0; i < 62; ++i)
+            nested[at++] = '(';
+        for (const char *part = "1 -> $ { 0 }"; *part != '\0'; ++part)
+            nested[at++] = *part;
+        for (size_t i = 0; i < 62; ++i)
+            nested[at++] = ')';
+        nested[at] = '\0';
+        if (!fails(nested, 0, 150, 4))
+            return 97;
+    }
+    if (!fails("$ { x }", 0, 10, 2) ||
+        !fails("({ x = 1; x })", 0, 20, 2))
+        return 86;
     if (run("a = 1; a", 0, 20, output, &length) != 0 || length != 51 ||
         !row(output, 0, 2, 4, 5) || !row(output, 1, 9, 0, 6) ||
         !row(output, 2, 8, 7, 0))

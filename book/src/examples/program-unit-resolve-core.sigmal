@@ -7,12 +7,15 @@
 :: Expressions use the item parser subset.
 :: Input is tag 0, one byte of external key length, that key, then source;
 :: tag 2 reports a failed source read. Length zero supplies no external key.
-:: The U32 word limits parser records after scanning, including EOF.
+:: The U32 word limits parser steps after scanning, including EOF. A
+:: `$ { numeral }` becomes one synthetic parser step (two token records) and
+:: spends one unit.
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder
 :: enters scope at kind 6 and leaves at kind 7. Kind 10 names external key 0
-:: from an exact `name = .key;` initializer.
+:: from an exact `name = .key;` initializer. Kind 11 is a finite sort after
+:: its kind-2 numeral child; its span covers the whole expression.
 :: Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
 :: 4 depth, 5 unbound, 6 duplicate, or a scanner fault (248 through 253).
 :: shortcut: complete source and parser calls retain scratch; use pinned
@@ -176,6 +179,16 @@ isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
         };
     };
 };
+beforeKey = \ (rows : Rows) -> Bool = ^ rows {
+    Nil => Bool.False;
+    Cons previous _ => ^ eqWord8 previous.kind 46 {
+        True => Bool.True;
+        False => ^ eqWord8 previous.kind 130 {
+            True => Bool.True;
+            False => eqWord8 previous.kind 131;
+        };
+    };
+};
 take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
     -> Result Item U8 = ^ fuel {
     Zero => Result.Err Item U8 3;
@@ -197,6 +210,48 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                         tail = t.rest; stop = 59; stopFirst = t.first;
                         stopEnd = t.end; remaining = k; });
                     False => Result.Err Item U8 1;
+                };
+                False => ^ eqWord8 t.kind 36 {
+                True => ^ beforeKey acc {
+                True => take k depth t.rest (row (&{
+                    kind = t.kind; first = t.first; end = t.end;
+                }) acc);
+                False => ^ token t.rest {
+                    None => Result.Err Item U8 253;
+                    Some open => ^ eqWord8 open.kind 123 {
+                        False => take k depth t.rest (row (&{
+                            kind = t.kind; first = t.first; end = t.end;
+                        }) acc);
+                        True => ^ token open.rest {
+                            None => Result.Err Item U8 253;
+                            Some numeral => ^ eqWord8 numeral.kind 2 {
+                                False => ^ eqWord8 numeral.kind 125 {
+                                    True => Result.Err Item U8 1;
+                                    False => ^ eqWord8 numeral.kind 5 {
+                                        True => Result.Err Item U8 1;
+                                        False => Result.Err Item U8 2;
+                                    };
+                                };
+                                True => ^ token numeral.rest {
+                                    None => Result.Err Item U8 253;
+                                    Some close => ^ eqWord8 close.kind 125 {
+                                        False => ^ eqWord8 close.kind 5 {
+                                            True => Result.Err Item U8 1;
+                                            False => Result.Err Item U8 2;
+                                        };
+                                        True => take k depth close.rest
+                                            (row (&{ kind = 2;
+                                                first = numeral.first;
+                                                end = numeral.end; })
+                                            (row (&{ kind = 11;
+                                                first = t.first;
+                                                end = close.end; }) acc));
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
                 };
                 False => ^ eqWord8 t.kind 123 {
                     True => Result.Err Item U8 2;
@@ -222,6 +277,7 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                             };
                         };
                     };
+                };
                 };
             };
         };

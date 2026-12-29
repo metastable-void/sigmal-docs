@@ -56,6 +56,35 @@ int check_item_parse(void) {
     if (itemParse(input, 16, 2, output, 4096, &length, scratch,
                   262144) != 4 || length != 1 || output[0] != 1)
         return 8;
+    token(input, 11, 0, 7);
+    token(input + 17, 2, 4, 5);
+    token(input + 34, 5, 7, 7);
+    if (run(input, 3, output, &length) != 0 || length != 34 ||
+        !equal(output, 0, 2, 4, 5) || !equal(output, 1, 11, 0, 7))
+        return 90;
+    if (itemParse(input, 3 * 17, 2, output, 4096, &length, scratch,
+                  262144) != 0 || length != 34 ||
+        itemParse(input, 3 * 17, 1, output, 4096, &length, scratch,
+                  262144) != 4 || length != 1 || output[0] != 3)
+        return 91;
+    token(input + 17, 2, 7, 8);
+    if (run(input, 3, output, &length) != 4 || length != 1 || output[0] != 1)
+        return 92;
+    token(input, 40, 0, 1);
+    token(input + 17, 11, 1, 8);
+    token(input + 34, 2, 5, 6);
+    token(input + 51, 41, 8, 9);
+    token(input + 68, 5, 9, 9);
+    if (run(input, 5, output, &length) != 0 || length != 34 ||
+        !equal(output, 0, 2, 5, 6) || !equal(output, 1, 11, 0, 9))
+        return 93;
+    token(input, 11, UINT64_C(0x100000002), UINT64_C(0x100000009));
+    token(input + 17, 2, UINT64_C(0x100000006), UINT64_C(0x100000007));
+    token(input + 34, 5, UINT64_C(0x100000009), UINT64_C(0x100000009));
+    if (run(input, 3, output, &length) != 0 || length != 34 ||
+        !equal(output, 1, 11, UINT64_C(0x100000002),
+               UINT64_C(0x100000009)))
+        return 94;
     token(input, 92, 0, 1);
     token(input + 17, 40, 2, 3);
     token(input + 34, 1, 3, 4);

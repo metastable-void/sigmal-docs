@@ -5,16 +5,18 @@
 
 :: Parse names, numerals, grouping, application, function types, and
 :: named lambda parameters in the initial source subset.
-:: Input is the scanner's 17-byte token records, including its EOF record.
+:: Input is 17-byte token records, including EOF. The resolver can fold
+:: `$ { numeral }` into a synthetic kind-11 token before parsing.
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
-:: 6 binder, 7 lambda close (one per parameter).
+:: 6 binder, 7 lambda close (one per parameter), 11 a resolver-folded sort.
 :: Leaf and binder spans cover their tokens. The outermost composite row
 :: includes grouping; inner lambda closes retain their written spans.
-:: Err is one byte: 1 invalid, 2 unsupported, 3 record allowance spent,
+:: Err is one byte: 1 invalid, 2 unsupported, 3 step allowance spent,
 :: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
 :: Each written parameter counts toward this seed's 63-level tree limit.
-:: The U32 allowance counts token records, not all work performed per record.
+:: The U32 allowance counts parser steps. A folded sort and its numeral
+:: record form one step.
 :: shortcut: records come from the pinned scanner; validate them before
 :: accepting arbitrary record bytes from an untrusted caller.
 Bytes = List U8;
@@ -99,7 +101,10 @@ leaf = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
                     True => Bool.True;
                     False => ^ eqWord8 kind 38 {
                         True => Bool.True;
-                        False => eqWord8 kind 64;
+                        False => ^ eqWord8 kind 64 {
+                            True => Bool.True;
+                            False => eqWord8 kind 11;
+                        };
                     };
                 };
             };
@@ -108,7 +113,10 @@ leaf = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
 };
 leafKind = \ (kind : U8) -> U8 = ^ eqWord8 kind 1 {
     True => 1;
-    False => ^ eqWord8 kind 2 { True => 2; False => 3; };
+    False => ^ eqWord8 kind 2 {
+        True => 2;
+        False => ^ eqWord8 kind 11 { True => 11; False => 3; };
+    };
 };
 merge = \ (left : Option Tree) (right : Tree) (rows : Entries)
     -> Result Merged U8 = ^ left {
@@ -159,6 +167,8 @@ finishArrows = \ (pending : List Tree) (right : Tree) (rows : Entries)
 };
 isBinder = \ (kind : U8) -> Bool = ^ eqWord8 kind 2 {
     True => Bool.False;
+    False => ^ eqWord8 kind 11 {
+    True => Bool.False;
     False => ^ leaf kind {
         True => Bool.True;
         False => ^ eqWord8 kind 94 {
@@ -168,6 +178,7 @@ isBinder = \ (kind : U8) -> Bool = ^ eqWord8 kind 2 {
                 False => eqWord8 kind 131;
             };
         };
+    };
     };
 };
 withPhase = \ (s : State) (rest : List Frame) (info : LambdaFrame)
@@ -504,7 +515,10 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                             kind = leafKind t.kind;
                             ^ merge s.current (&{
                                 kind = kind; first = t.first;
-                                end = t.end; depth = 1;
+                                end = t.end;
+                                depth = ^ eqWord8 kind 11 {
+                                    True => 2; False => 1;
+                                };
                             }) (entry (&{ kind = kind; first = t.first;
                                 end = t.end; }) s.rows) {
                                 Err code => Step.Failure code;
@@ -526,6 +540,40 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
         };
     };
 };
+Prepared = &{ current : Token; state : State; };
+prepare = \ (t : Token) (s : State) -> Result Prepared U8 =
+    ^ eqWord8 t.kind 11 {
+    False => Result.Ok Prepared U8 (&{ current = t; state = s; });
+    True => ^ eqWord8 s.depth 63 {
+    True => Result.Err Prepared U8 4;
+    False => ^ token t.rest {
+        None => Result.Err Prepared U8 1;
+        Some numeral => ^ eqWord8 numeral.kind 2 {
+            False => Result.Err Prepared U8 1;
+            True => ^ ltWord64 t.first numeral.first {
+                False => Result.Err Prepared U8 1;
+                True => ^ ltWord64 numeral.end t.end {
+                    False => Result.Err Prepared U8 1;
+                    True => ^ ltWord64 numeral.first numeral.end {
+                        False => Result.Err Prepared U8 1;
+                        True => Result.Ok Prepared U8 (&{
+                            current = &{ kind = t.kind; first = t.first;
+                                end = t.end; rest = numeral.rest; };
+                            state = &{ frames = s.frames; arrows = s.arrows;
+                                depth = s.depth; current = s.current;
+                                previous = s.previous;
+                                rows = entry (&{ kind = 2;
+                                    first = numeral.first;
+                                    end = numeral.end; }) s.rows;
+                            };
+                        });
+                    };
+                };
+            };
+        };
+    };
+    };
+};
 advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
     -> Result Bytes Bytes = ^ fuel {
     Zero => error 3;
@@ -540,16 +588,20 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
                 True => error 1;
                 False => ^ ltWord64 t.end t.first {
                     True => error 1;
-                    False => {
-                        action : Step = ^ phaseStep s t {
-                            None => ordinary s t;
-                            Some special => special;
+                    False => ^ prepare t s {
+                        Err code => error code;
+                        Ok ready => {
+                            action : Step = ^ phaseStep
+                                ready.state ready.current {
+                                None => ordinary ready.state ready.current;
+                                Some special => special;
+                            };
+                            ^ action {
+                                Failure code => error code;
+                                Complete output => Result.Ok Bytes Bytes output;
+                                Continue next => advance k ready.current.rest next;
+                            }
                         };
-                        ^ action {
-                            Failure code => error code;
-                            Complete output => Result.Ok Bytes Bytes output;
-                            Continue next => advance k t.rest next;
-                        }
                     };
                 };
             };
