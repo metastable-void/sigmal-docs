@@ -1,0 +1,262 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; eqWord8; ltWord8; widen; wrapAdd8; wrapSub8; } = .machine;
+
+:: A small type checker written in Sigmal. Input is tag 0 followed by
+:: child-before-parent rows of three bytes: kind, left, right.
+:: Kinds: 1 Nat type, 2 zero, 3 de Bruijn variable, 4 function type,
+:: 5 annotated lambda, 6 application, 7 let. The last row is the root.
+:: Child references must be earlier row indices. A variable's left byte
+:: is its de Bruijn index. All types are simple types over Nat.
+:: Output is 0 for the universe of small types, 1 for Nat, and prefix
+:: 4 followed by two types for a function type. Errors are 1 invalid
+:: typing, 2 malformed arena, 3 depth or row allowance exhausted, and
+:: 251 failed read. Unused leaf bytes must be zero; admitted rows are validated.
+:: shortcut: at most 16 rows bound repeated DAG visits; thread a shared
+:: work allowance before using this fixture with untrusted larger arenas.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Row = &{ kind : U8; left : U8; right : U8; };
+Rows = List Row;
+row = List.Cons Row;
+noRows = List.Nil Row;
+Parsed = &{ rows : Rows; count : U8; };
+Ty = #{ Base; Fun(pair : &{ left : Ty; right : Ty; }); };
+Kind = #{ Universe; Value(ty : Ty); };
+Context = List Ty;
+bind = List.Cons Ty;
+empty = List.Nil Ty;
+
+nat = \ (byte : U8) -> Nat = .std.low.convert.u32.nat (widen byte);
+append = \ (a : Bytes) (b : Bytes) -> Bytes = ^ a {
+    Nil => b;
+    Cons first rest => cons first (append rest b);
+};
+encode = \ (ty : Ty) -> Bytes = ^ ty {
+    Base => cons 1 nil;
+    Fun pair => cons 4 (append (encode pair.left) (encode pair.right));
+};
+same = \ (a : Ty) (b : Ty) -> Bool = ^ a {
+    Base => ^ b {
+        Base => Bool.True;
+        Fun _ => Bool.False;
+    };
+    Fun first => ^ b {
+        Base => Bool.False;
+        Fun second => ^ same first.left second.left {
+            True => same first.right second.right;
+            False => Bool.False;
+        };
+    };
+};
+at = \ (index : Nat) (rows : Rows) -> Option Row = ^ index {
+    Zero => ^ rows {
+        Nil => Option.None Row;
+        Cons value _ => Option.Some Row value;
+    };
+    S prior => ^ rows {
+        Nil => Option.None Row;
+        Cons _ rest => at prior rest;
+    };
+};
+local = \ (index : Nat) (context : Context) -> Option Ty = ^ index {
+    Zero => ^ context {
+        Nil => Option.None Ty;
+        Cons value _ => Option.Some Ty value;
+    };
+    S prior => ^ context {
+        Nil => Option.None Ty;
+        Cons _ rest => local prior rest;
+    };
+};
+reverseRows = \ (rows : Rows) (acc : Rows) -> Rows = ^ rows {
+    Nil => acc;
+    Cons first rest => reverseRows rest (row first acc);
+};
+valid = \ (kind : U8) (left : U8) (right : U8) (index : U8)
+    -> Bool = ^ ltWord8 kind 1 {
+    True => Bool.False;
+    False => ^ ltWord8 kind 3 {
+        True => ^ eqWord8 left 0 {
+            False => Bool.False;
+            True => eqWord8 right 0;
+        };
+        False => ^ eqWord8 kind 3 {
+            True => eqWord8 right 0;
+            False => ^ ltWord8 kind 8 {
+                False => Bool.False;
+                True => ^ ltWord8 left index {
+                    False => Bool.False;
+                    True => ltWord8 right index;
+                };
+            };
+        };
+    };
+};
+parse = \ (bytes : Bytes) (phase : U8) (kind : U8) (left : U8)
+    (count : U8) (acc : Rows) -> Result Parsed U8 = ^ bytes {
+    Nil => ^ eqWord8 phase 0 {
+        False => Result.Err Parsed U8 2;
+        True => Result.Ok Parsed U8 (&{
+            rows = reverseRows acc noRows; count = count;
+        });
+    };
+    Cons byte rest => ^ eqWord8 phase 0 {
+        True => parse rest 1 byte 0 count acc;
+        False => ^ eqWord8 phase 1 {
+            True => parse rest 2 kind byte count acc;
+            False => ^ eqWord8 count 16 {
+                True => Result.Err Parsed U8 3;
+                False => ^ valid kind left byte count {
+                    False => Result.Err Parsed U8 2;
+                    True => parse rest 0 0 0 (wrapAdd8 count 1)
+                        (row (&{ kind = kind; left = left; right = byte; }) acc);
+                };
+            };
+        };
+    };
+};
+earlier = \ (item : Row) (index : U8) -> Bool =
+    ^ ltWord8 item.left index {
+        False => Bool.False;
+        True => ltWord8 item.right index;
+    };
+typeValue = \ (fuel : Nat) (index : U8) (rows : Rows)
+    -> Result Ty U8 = ^ fuel {
+    Zero => Result.Err Ty U8 3;
+    S rest => ^ at (nat index) rows {
+        None => Result.Err Ty U8 2;
+        Some item => ^ eqWord8 item.kind 1 {
+            True => Result.Ok Ty U8 Ty.Base;
+            False => ^ eqWord8 item.kind 4 {
+                False => Result.Err Ty U8 1;
+                True => ^ earlier item index {
+                    False => Result.Err Ty U8 2;
+                    True => ^ typeValue rest item.left rows {
+                        Err code => Result.Err Ty U8 code;
+                        Ok domain => ^ typeValue rest item.right rows {
+                            Err code => Result.Err Ty U8 code;
+                            Ok codomain => Result.Ok Ty U8
+                                (Ty.Fun (&{ left = domain; right = codomain; }));
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+infer = \ (fuel : Nat) (index : U8) (rows : Rows)
+    (context : Context) -> Result Kind U8 = ^ fuel {
+    Zero => Result.Err Kind U8 3;
+    S rest => ^ at (nat index) rows {
+        None => Result.Err Kind U8 2;
+        Some item => ^ eqWord8 item.kind 1 {
+            True => Result.Ok Kind U8 Kind.Universe;
+            False => ^ eqWord8 item.kind 2 {
+                True => Result.Ok Kind U8 (Kind.Value Ty.Base);
+                False => ^ eqWord8 item.kind 3 {
+                    True => ^ local (nat item.left) context {
+                        None => Result.Err Kind U8 1;
+                        Some ty => Result.Ok Kind U8 (Kind.Value ty);
+                    };
+                    False => ^ eqWord8 item.kind 4 {
+                        True => ^ typeValue rest index rows {
+                            Err code => Result.Err Kind U8 code;
+                            Ok _ => Result.Ok Kind U8 Kind.Universe;
+                        };
+                        False => ^ eqWord8 item.kind 5 {
+                            True => ^ earlier item index {
+                                False => Result.Err Kind U8 2;
+                                True => ^ typeValue rest item.left rows {
+                                    Err code => Result.Err Kind U8 code;
+                                    Ok domain =>
+                                        ^ infer rest item.right rows
+                                            (bind domain context) {
+                                        Err code => Result.Err Kind U8 code;
+                                        Ok body => ^ body {
+                                            Universe => Result.Err Kind U8 1;
+                                            Value codomain => Result.Ok Kind U8
+                                                (Kind.Value (Ty.Fun (&{
+                                                    left = domain;
+                                                    right = codomain;
+                                                })));
+                                        };
+                                    };
+                                };
+                            };
+                            False => ^ eqWord8 item.kind 6 {
+                                True => ^ earlier item index {
+                                    False => Result.Err Kind U8 2;
+                                    True => ^ infer rest item.left rows context {
+                                        Err code => Result.Err Kind U8 code;
+                                        Ok function => ^ infer rest item.right
+                                            rows context {
+                                            Err code => Result.Err Kind U8 code;
+                                            Ok argument => ^ function {
+                                                Universe => Result.Err Kind U8 1;
+                                                Value functionType =>
+                                                    ^ functionType {
+                                                    Base => Result.Err Kind U8 1;
+                                                    Fun parts => ^ argument {
+                                                        Universe =>
+                                                            Result.Err Kind U8 1;
+                                                        Value actual =>
+                                                            ^ same parts.left actual {
+                                                            False =>
+                                                                Result.Err Kind U8 1;
+                                                            True => Result.Ok Kind U8
+                                                                (Kind.Value parts.right);
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                                False => ^ eqWord8 item.kind 7 {
+                                    False => Result.Err Kind U8 2;
+                                    True => ^ earlier item index {
+                                        False => Result.Err Kind U8 2;
+                                        True => ^ infer rest item.left rows context {
+                                            Err code => Result.Err Kind U8 code;
+                                            Ok value => ^ value {
+                                                Universe => Result.Err Kind U8 1;
+                                                Value ty => infer rest item.right rows
+                                                    (bind ty context);
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
+    Nil => error 2;
+    Cons tag rows => ^ eqWord8 tag 2 {
+        True => error 251;
+        False => ^ eqWord8 tag 0 {
+            False => error 2;
+            True => ^ parse rows 0 0 0 0 noRows {
+                Err code => error code;
+                Ok parsed => ^ eqWord8 parsed.count 0 {
+                    True => error 2;
+                    False => ^ infer (.std.low.convert.u32.nat allowance)
+                        (wrapSub8 parsed.count 1) parsed.rows empty {
+                        Err code => error code;
+                        Ok kind => ^ kind {
+                            Universe => Result.Ok Bytes Bytes (cons 0 nil);
+                            Value ty => Result.Ok Bytes Bytes (encode ty);
+                        };
+                    };
+                };
+            };
+        };
+    };
+}

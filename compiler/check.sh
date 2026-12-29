@@ -1125,6 +1125,29 @@ case $(uname -s):$(uname -m) in
             > "$work/unit-resolve-caller.wasm"
         test "$(wasm-interp "$work/unit-resolve-caller.wasm" -r check_unit_resolve)" = \
             'check_unit_resolve() => i32:0'
+        "$cli" x86_64-object simpleCheck program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-simple-check.sigmal > "$work/simple-check.o"
+        test -z "$("$llvm_nm" -u "$work/simple-check.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-simple-check-caller.c \
+            "$work/simple-check.o" -o "$work/simple-check-caller"
+        "$work/simple-check-caller"
+        "$cli" wasm32-object simpleCheck program/1 \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-simple-check.sigmal > "$work/simple-check.wasm.o"
+        wasm-validate "$work/simple-check.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/simple-check.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-simple-check-caller.c \
+            -o "$work/simple-check-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_simple \
+            --object "caller=$work/simple-check-caller.wasm.o" \
+            --object "checker=$work/simple-check.wasm.o" \
+            > "$work/simple-check-caller.wasm"
+        test "$(wasm-interp "$work/simple-check-caller.wasm" -r check_simple)" = \
+            'check_simple() => i32:0'
         "$cli" x86_64-object unitStore program \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-unit-store.sigmal > "$work/unit-store.o"
