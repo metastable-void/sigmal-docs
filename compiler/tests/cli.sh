@@ -7,6 +7,13 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-cli.XXXXXXXX")
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 
 src=book/src/examples
+printf '\377\000"' > "$tmp/raw"
+printf '%s\n' '&{ ByteString; bytes; } = .std.core;' \
+    'Eq = \ (A : $ { 0 }) (x : A) (y : A) -> $ { 0 } = #{ Refl : Eq A x x; };' \
+    'proof : Eq ByteString (.asset) b"\xff\0\"" = Eq.Refl ByteString (.asset);' \
+    'bytes.length (.asset)' | "$cli" check --raw "asset=$tmp/raw"
+if printf '.asset' | "$cli" check --unit "asset=$tmp/raw" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'invalid UTF-8' "$tmp/err"
 if printf '0' | "$cli" check --check-nodes 1 > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
 test ! -s "$tmp/out"
 grep -Fq 'term limit exceeded' "$tmp/err"

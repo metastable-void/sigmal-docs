@@ -1,6 +1,6 @@
 # Compile units and imports
 
-A compile unit evaluates to an arbitrary value in any universe. It consists of zero or more local definitions followed by an optional expression. When present, that final expression gives the unit its value. An empty unit or a trailing definition with no final expression yields [the standard `unit` constructor](core/kernel-inductives.md#unit). Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
+A compile unit evaluates to an arbitrary value in any universe. A source unit consists of zero or more local definitions followed by an optional expression. When present, that final expression gives the unit its value. An empty source unit or a trailing definition with no final expression yields [the standard `unit` constructor](core/kernel-inductives.md#unit). Its definitions are lexically scoped. A [block expression](core/syntax.md#block-expressions) uses the same binding and result rules in a nested scope. Sigmal has no source-language module construct or global namespace.
 
 For example, suppose the resolver supplies natural-number addition at `.addNat`. This unit binds two local names and returns an increment function. The selective binding takes `Nat` from the standard prelude. The next line gives `+` its meaning in this unit.
 
@@ -21,6 +21,14 @@ zero = 0;
 ```
 
 A consumer can project `start` and `next` from this value. The binding `zero` is local to the unit. Returning a record is one way of choosing which names to expose. Passing a value between units is separate from exporting a native or WebAssembly symbol across an [ABI](ffi.md).
+
+## Raw byte units
+
+A resolver can designate a compile unit as raw bytes. Importing it returns the immutable standard `ByteString` whose payload is exactly those bytes. The compiler does not decode, lex, check, or execute the payload as source. The same import and symbol rules apply to source and raw units; the resolver chooses the kind independently of the bytes or a file extension. An empty raw unit is `b""`, whereas an empty source unit returns `unit`. A raw unit containing the ASCII bytes `42` is `b"42"`, not the natural number `42`.
+
+Both source and raw units may arrive as complete borrowed slices or from a pinned stream. A stream can come from a file descriptor, an object store, flash, or another source of immutable bytes. A successful read establishes its full extent; an incomplete read cannot be checked as a complete unit. If checking requires another pass, the provider must replay the same revision or supply storage in which the compiler can keep it. Byte offsets and lengths must not wrap; a 64-bit target may accept units larger than 2 GiB when its storage and output formats support them. The language imposes no filesystem requirement or 2 GiB size boundary.
+
+A compiler may keep a raw `ByteString` in external storage and load only the ranges a computation inspects. Its value is still the same byte sequence as an in-source literal. A build may place the bytes in read-only target data, with an explicit pointer and length for machine code. A target whose addressing or object format cannot represent that extent reports a target limit rather than silently narrowing the length. [Current reference limits](implementation-gaps.md#large-inputs-and-self-hosting)
 
 ## Using one import at two universe levels
 

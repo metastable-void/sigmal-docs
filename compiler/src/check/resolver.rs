@@ -79,6 +79,19 @@ impl Snapshot {
         replay::digest(&transcript)
     }
 
+    fn raw(bytes: &[u8]) -> Self {
+        let mut hash = replay::Sha256::new();
+        hash.update(b"sigmal-interface-inputs-v1-raw");
+        hash.update(&(bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
+        Self {
+            digest: hash.finish(),
+            dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
+            contracts: false,
+            package_evidence: false,
+        }
+    }
+
     fn dependency(&mut self, id: &str, digest: [u8; 32], contracts: bool, package_evidence: bool) {
         self.contracts |= contracts;
         self.package_evidence |= package_evidence;
@@ -355,17 +368,17 @@ impl Checker<'_> {
             Symbol::Text(name) => self.compiler.units.get_key_value(name),
             _ => None,
         };
-        let portable = match key {
-            Symbol::Text(name) if table.is_none() => self
-                .compiler
-                .evidence
-                .get(name)
-                .filter(|entry| entry.kind == EvidenceKind::Portable),
+        let standalone = match key {
+            Symbol::Text(name) if table.is_none() => {
+                self.compiler.evidence.get(name).filter(|entry| {
+                    matches!(entry.kind, EvidenceKind::Portable | EvidenceKind::Raw)
+                })
+            }
             _ => None,
         };
         let id = match table {
             Some((name, _)) => Rc::from(name.as_str()),
-            None if portable.is_some() => {
+            None if standalone.is_some() => {
                 let Symbol::Text(name) = key else {
                     unreachable!()
                 };
@@ -396,7 +409,23 @@ impl Checker<'_> {
         if path.len() >= 16 + usize::from(self.inputs.named_entry) {
             return Err(Diagnostic::limit("unit nesting limit exceeded"));
         }
-        let (item, snapshot) = if let Some(package) = self
+        let (item, snapshot) = if let Some(raw) = self
+            .compiler
+            .evidence
+            .get(id.as_ref())
+            .filter(|entry| entry.kind == EvidenceKind::Raw)
+        {
+            if raw.bytes.len() > self.inputs.remaining {
+                return Err(Diagnostic::limit("resolver input byte limit exceeded"));
+            }
+            self.inputs.remaining -= raw.bytes.len();
+            let ty = self.sequence_profile()?.byte_string;
+            // shortcut: raw values copy into the kernel; use external storage for large units.
+            let value = self
+                .kernel
+                .put(Node::Literal(Literal::Bytes(raw.bytes.clone())))?;
+            (Item { value, ty }, Snapshot::raw(&raw.bytes))
+        } else if let Some(package) = self
             .compiler
             .evidence
             .get(id.as_ref())
@@ -474,5 +503,14 @@ mod tests {
             transcript.extend_from_slice(&replay::digest(&tokens));
             assert_eq!(Snapshot::source(source).digest, replay::digest(&transcript));
         }
+    }
+
+    #[test]
+    fn raw_snapshots_include_the_kind_and_exact_bytes() {
+        assert_ne!(
+            Snapshot::raw(b"42").digest(),
+            Snapshot::source(b"42").digest()
+        );
+        assert_ne!(Snapshot::raw(b"42").digest(), Snapshot::raw(b"43").digest());
     }
 }

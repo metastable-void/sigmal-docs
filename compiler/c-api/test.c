@@ -406,7 +406,7 @@ static void test_evidence(int32_t operation, int32_t target) {
     request.unit_count = 0;
     entry.kind = SIGMAL_EVIDENCE_PORTABLE;
     assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, compare) == SIGMAL_OK);
-    entry.kind = 2;
+    entry.kind = 3;
     assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, compare) == SIGMAL_REQUEST_FAILED);
     entry.kind = SIGMAL_EVIDENCE_CLAIM;
     struct row row = {SIGMAL_LOOKUP_TEXT, unit.name, unit.source, 0, 0, 0};
@@ -468,6 +468,22 @@ static void test_portable_builtin_id(void) {
     output.diagnostic = report_std_table;
     assert(sigmal_build_with_evidence_into(&request, NULL, &entry, 1, output) == SIGMAL_REQUEST_FAILED);
     assert(selections == 2 && obs.errors == 2);
+}
+
+static void test_raw_evidence(void) {
+    const uint8_t payload[] = {0xff, 0, '"'};
+    sigmal_evidence raw = {B("raw"), {payload, sizeof payload}, SIGMAL_EVIDENCE_RAW};
+    sigmal_request request = {0};
+    request.source = B(".std.core.bytes.length (.raw)");
+    request.operation = SIGMAL_NAT_BYTES;
+    sigmal_artifact *answer = NULL;
+    struct observed obs = {0};
+    sigmal_delivery delivery = {&answer, NULL, report, &obs};
+    assert(sigmal_build_with_evidence_into(&request, NULL, &raw, 1, delivery) == SIGMAL_OK);
+    size_t length = 0;
+    const uint8_t *value = sigmal_artifact_view(answer, &length);
+    assert(length == 1 && value[0] == 3);
+    sigmal_artifact_release(answer);
 }
 
 static void test_portable_local_brands(void) {
@@ -2598,6 +2614,7 @@ int main(void) {
     test_word_pair(SIGMAL_IR);
     test_one_float_record(SIGMAL_IR);
     test_interface();
+    test_raw_evidence();
     test_exports(SIGMAL_IR, SIGMAL_WASM32);
     test_nat_fields(SIGMAL_IR, SIGMAL_WASM32);
     test_scalars(SIGMAL_IR, SIGMAL_WASM32);

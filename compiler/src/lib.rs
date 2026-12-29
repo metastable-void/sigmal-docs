@@ -350,6 +350,7 @@ enum EvidenceKind {
     Claim,
     Interface,
     Portable,
+    Raw,
 }
 
 struct Evidence {
@@ -382,9 +383,9 @@ impl Compiler {
         } else if self
             .evidence
             .get(key)
-            .is_some_and(|e| e.kind == EvidenceKind::Portable)
+            .is_some_and(|e| matches!(e.kind, EvidenceKind::Portable | EvidenceKind::Raw))
         {
-            Diagnostic::unsupported("portable package cannot also have producer source")
+            Diagnostic::unsupported("value unit cannot also have producer source")
         } else if source.len() > self.limits.source_bytes {
             Diagnostic::limit("source byte limit exceeded")
         } else {
@@ -431,11 +432,15 @@ impl Compiler {
         self.attach(id, package.into(), EvidenceKind::Portable)
     }
 
+    /// Add raw bytes as an immutable `ByteString` compile unit. The bytes are
+    /// never parsed as source. This in-memory path is bounded by `resolver_bytes`.
+    pub fn add_raw_unit<'a>(&mut self, id: &str, bytes: impl Into<Cow<'a, [u8]>>) -> Result<()> {
+        self.attach(id, bytes.into(), EvidenceKind::Raw)
+    }
+
     fn attach(&mut self, id: &str, package: Cow<'_, [u8]>, kind: EvidenceKind) -> Result<()> {
         if id.is_empty() || id.len() > MAX_ID_BYTES {
-            return Err(Diagnostic::unsupported(
-                "invalid unit ID for proof or interface",
-            ));
+            return Err(Diagnostic::unsupported("invalid unit ID"));
         }
         let at_id = |e| Diagnostic {
             unit: Some(id.into()),
@@ -443,24 +448,35 @@ impl Compiler {
         };
         if self.evidence.contains_key(id) {
             return Err(at_id(Diagnostic::unsupported(
-                "only one proof or interface is allowed per unit ID",
+                "only one attachment is allowed per unit ID",
             )));
         }
-        if kind == EvidenceKind::Portable && self.units.contains_key(id) {
+        if matches!(kind, EvidenceKind::Portable | EvidenceKind::Raw) && self.units.contains_key(id)
+        {
             return Err(at_id(Diagnostic::unsupported(
-                "portable package cannot also have producer source",
+                "value unit cannot also have producer source",
             )));
         }
-        if package.len() > self.limits.source_bytes {
-            return Err(at_id(Diagnostic::limit("package byte limit exceeded")));
+        if package.len()
+            > if kind == EvidenceKind::Raw {
+                self.limits.resolver_bytes
+            } else {
+                self.limits.source_bytes
+            }
+        {
+            return Err(at_id(Diagnostic::limit(if kind == EvidenceKind::Raw {
+                "raw unit byte limit exceeded"
+            } else {
+                "package byte limit exceeded"
+            })));
         }
         let bytes = match package {
             Cow::Owned(bytes) => bytes,
             Cow::Borrowed(data) => {
                 let mut bytes = Vec::new();
-                bytes.try_reserve_exact(data.len()).map_err(|_| {
-                    at_id(Diagnostic::limit("cannot allocate unit proof or interface"))
-                })?;
+                bytes
+                    .try_reserve_exact(data.len())
+                    .map_err(|_| at_id(Diagnostic::limit("cannot allocate unit input")))?;
                 bytes.extend_from_slice(data);
                 bytes
             }
@@ -477,7 +493,9 @@ impl Compiler {
                     ..Diagnostic::unsupported("built-in root cannot select this unit in table mode")
                 });
             }
-            if evidence.kind != EvidenceKind::Portable && !self.units.contains_key(id) {
+            if !matches!(evidence.kind, EvidenceKind::Portable | EvidenceKind::Raw)
+                && !self.units.contains_key(id)
+            {
                 return Err(Diagnostic {
                     unit: Some(id.clone()),
                     ..Diagnostic::unsupported(if evidence.kind == EvidenceKind::Interface {

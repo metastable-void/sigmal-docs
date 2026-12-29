@@ -574,7 +574,7 @@ sigmal_status sigmal_session_step(sigmal_session *session, sigmal_bytes input,
 /* Release a live session once on its opening thread. NULL is allowed. */
 void sigmal_session_release(sigmal_session *session);
 
-/* As for sigmal_build_into, with closed packages for selected dependencies.
+/* As for sigmal_build_into, with closed packages or raw byte values for selected dependencies.
    CLAIM uses the unit's source as its expected type, from the table or the
    resolver. PORTABLE uses the package's checked claim as its type, in table
    or resolver mode. Its ID takes precedence over resolver source lookup;
@@ -584,12 +584,16 @@ void sigmal_session_release(sigmal_session *session);
    select those IDs. A version 8 PORTABLE package can introduce its own local
    sites under the selected ID. It supplies no foreign local-site identity or
    ownership contract. Leave the entry ID out.
+   RAW supplies an immutable ByteString value without parsing its bytes as
+   source. Its ID also takes precedence over resolver source lookup. An empty
+   RAW value differs from a missing unit. RAW can be supplied from memory and
+   is currently bounded by the resolver byte allowance.
    Keep the table and byte ranges readable and unchanged through return.
    Use 1 to 4096 UTF-8 bytes per ID. Package diagnostics append " (evidence)"
    to the ID. Treat the result as a display label and use the supplied length.
    This call takes no operation table or custom scalar signatures. Pin the
    package bytes to specify which implementation the caller is using. */
-enum { SIGMAL_EVIDENCE_CLAIM, SIGMAL_EVIDENCE_PORTABLE };
+enum { SIGMAL_EVIDENCE_CLAIM, SIGMAL_EVIDENCE_PORTABLE, SIGMAL_EVIDENCE_RAW };
 typedef struct { sigmal_bytes unit_id, package; uint32_t kind; } sigmal_evidence;
 sigmal_status sigmal_build_with_evidence_into(const sigmal_request *request,
                                               const sigmal_resolver *resolver,

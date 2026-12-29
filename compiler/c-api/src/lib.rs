@@ -1073,6 +1073,7 @@ unsafe fn run(
         match entry.kind {
             0 => compiler.add_evidence(id, data).map_err(diag)?,
             1 => compiler.add_portable_package(id, data).map_err(diag)?,
+            2 => compiler.add_raw_unit(id, data).map_err(diag)?,
             _ => return Err(invalid("unknown evidence kind")),
         }
     }

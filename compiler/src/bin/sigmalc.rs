@@ -21,6 +21,7 @@ const USAGE: &str = "Usage: sigmalc {check|prove|prove-library|interface} [--uni
 
 const RETAINED_USAGE: &str = "sigmalc {wasm32|x86_64|aarch64|windows-x86_64}[-ir|-object] EXPORT retained [--unit KEY=PATH]...\nThe retained export keeps a checked pure state in caller scratch across calls; see the book's retained program section.";
 const LIMIT_USAGE: &str = "--check-nodes N (term limit) and --check-steps N (checking step limit) set positive decimal allowances for source requests. These do not cap memory; other fixed limits still apply.";
+const RAW_USAGE: &str = "--raw ID=PATH imports raw bytes as an immutable ByteString value without parsing them as source. The in-memory path uses the resolver byte allowance.";
 
 // Keep one extra byte so the checker can reject an oversized input
 // without waiting for EOF or accepting a truncated unit.
@@ -105,7 +106,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() == 1 && args[0] == "--help" {
         let limits = sigmal::Limits::default();
         eprintln!(
-            "{USAGE}\n{RETAINED_USAGE}\n{LIMIT_USAGE}\nDefaults: {} nodes, {} steps.",
+            "{USAGE}\n{RETAINED_USAGE}\n{LIMIT_USAGE}\n{RAW_USAGE}\nDefaults: {} nodes, {} steps.",
             limits.nodes, limits.steps
         );
         return Ok(());
@@ -172,14 +173,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     return Err("duplicate proof package digest".into());
                 }
             }
-            "--unit" | "--object" | "--evidence" | "--portable" | "--interface" => {
+            "--unit" | "--object" | "--evidence" | "--portable" | "--interface" | "--raw" => {
                 let (key, path) = value
                     .split_once('=')
                     .filter(|(k, p)| !k.is_empty() && !p.is_empty())
                     .ok_or("expected nonempty key and path in KEY=PATH")?;
                 if option == "--unit" {
                     units.push((key, path));
-                } else if matches!(option, "--evidence" | "--portable" | "--interface") {
+                } else if matches!(
+                    option,
+                    "--evidence" | "--portable" | "--interface" | "--raw"
+                ) {
                     evidence.push((key, path, option));
                 } else if !checking {
                     objects.push((key, path));
@@ -193,7 +197,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if command != "replay"
         && !packages.is_empty()
-        && !evidence.iter().any(|&(_, _, kind)| kind != "--interface")
+        && !evidence
+            .iter()
+            .any(|&(_, _, kind)| matches!(kind, "--evidence" | "--portable"))
     {
         return Err("--package requires replay, --evidence or --portable".into());
     }
@@ -236,11 +242,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         compiler.add_unit(key, &bytes)?;
         unit_sources.insert(key, (path, bytes));
     }
+    let mut raw_remaining = compiler.limits.resolver_bytes;
     for (id, path, kind) in evidence {
-        let bytes = read_input(File::open(path)?, limit)?;
+        let bytes = read_input(
+            File::open(path)?,
+            if kind == "--raw" {
+                raw_remaining
+            } else {
+                limit
+            },
+        )?;
         match kind {
             "--interface" => compiler.add_interface(id, bytes)?,
             "--portable" => compiler.add_portable_package(id, bytes)?,
+            "--raw" => {
+                if bytes.len() > raw_remaining {
+                    return Err("raw units exceed the resolver byte allowance".into());
+                }
+                raw_remaining -= bytes.len();
+                compiler.add_raw_unit(id, bytes)?;
+            }
             _ => compiler.add_evidence(id, bytes)?,
         }
     }

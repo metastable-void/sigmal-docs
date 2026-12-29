@@ -2069,7 +2069,23 @@ impl Kernel {
     fn equal_other(&mut self, a: Id, b: Id, d: usize) -> Result<bool> {
         use Node::*;
         match (self.get(a), self.get(b)) {
-            (Literal(x), Literal(y)) => return Ok(x == y),
+            (Literal(x), Literal(y)) => {
+                let lengths = match (x, y) {
+                    (crate::syntax::Literal::Text(x), crate::syntax::Literal::Text(y)) => {
+                        (x.len(), y.len())
+                    }
+                    (crate::syntax::Literal::Bytes(x), crate::syntax::Literal::Bytes(y))
+                    | (crate::syntax::Literal::CString(x), crate::syntax::Literal::CString(y)) => {
+                        (x.len(), y.len())
+                    }
+                    _ => (0, 0),
+                };
+                self.spend(if lengths.0 == lengths.1 { lengths.0 } else { 0 })?;
+                let (Literal(x), Literal(y)) = (self.get(a), self.get(b)) else {
+                    unreachable!()
+                };
+                return Ok(x == y);
+            }
             (Literal(_), _) | (_, Literal(_)) => return Ok(false),
             _ => {}
         }
@@ -2128,6 +2144,21 @@ mod tests {
         kind: Op::Sub,
         input: U32,
     };
+
+    #[test]
+    fn comparing_large_literals_spends_steps_for_their_bytes() -> Result<()> {
+        let mut kernel = Kernel::new(Limits::default())?;
+        let left = kernel.put(Node::Literal(Literal::Bytes(alloc::vec![0; 64])))?;
+        let right = kernel.put(Node::Literal(Literal::Bytes(alloc::vec![1; 64])))?;
+        kernel.remaining = 32;
+        assert_eq!(
+            kernel.equal(left, right, 0).unwrap_err().kind,
+            crate::ErrorKind::Limit
+        );
+        kernel.remaining = 128;
+        assert!(!kernel.equal(left, right, 0)?);
+        Ok(())
+    }
 
     #[test]
     fn a_cloned_arena_can_grow_across_blocks_up_to_its_term_limit() -> Result<()> {
