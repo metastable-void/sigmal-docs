@@ -99,8 +99,9 @@ static size_t encode_bound(uint8_t *out, const struct binding *binding) {
     put_word(out, binding->key);
     put_word(out + 8, binding->slot);
     out[16] = binding->kind;
-    copy(out + 17, binding->ty, binding->type_length);
-    return 17 + binding->type_length;
+    put_word(out + 17, binding->type_length);
+    copy(out + 25, binding->ty, binding->type_length);
+    return 25 + binding->type_length;
 }
 
 static int assemble(const uint8_t *result, size_t length,

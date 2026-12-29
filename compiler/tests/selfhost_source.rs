@@ -20,6 +20,10 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
                     Lookup::Read("unitResolve") => {
                         include_bytes!("../../book/src/examples/program-unit-resolve.sigmal")
                     }
+                    Lookup::Text("unitResolveCore") => b"unitResolveCore",
+                    Lookup::Read("unitResolveCore") => {
+                        include_bytes!("../../book/src/examples/program-unit-resolve-core.sigmal")
+                    }
                     Lookup::Text("tokenSeed") => b"tokenSeed",
                     Lookup::Read("tokenSeed") => {
                         include_bytes!("../../book/src/examples/program-token-seed.sigmal")
@@ -112,6 +116,52 @@ fn item_checker_lowers_without_llvm() {
         assert!(ir.contains("@itemCheck("));
     }
 }
+
+#[test]
+fn item_step_resolves_and_checks_in_sigmal() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 5_000_000;
+    compiler.limits.steps = 100_000_000;
+    let checked = compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/program-item-step.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("unitResolveCore") => b"unitResolveCore",
+                    Lookup::Read("unitResolveCore") => {
+                        include_bytes!("../../book/src/examples/program-unit-resolve-core.sigmal")
+                    }
+                    Lookup::Text("itemCheck") => b"itemCheck",
+                    Lookup::Read("itemCheck") => {
+                        include_bytes!("../../book/src/examples/program-item-check.sigmal")
+                    }
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    Lookup::Text("tokenSeed") => b"tokenSeed",
+                    Lookup::Read("tokenSeed") => {
+                        include_bytes!("../../book/src/examples/program-token-seed.sigmal")
+                    }
+                    Lookup::Text("itemParse") => b"itemParse",
+                    Lookup::Read("itemParse") => {
+                        include_bytes!("../../book/src/examples/program-item-parse.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("itemStep", 1)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@itemStep("));
+    }
+}
+
 #[test]
 fn shared_source_checker_rejects_reused_definition_keys() {
     use std::fmt::Write as _;

@@ -15,9 +15,10 @@ cons = List.Cons U8;
 :: U64 words: prior definition count, previous definition key, window base,
 :: window end, type-size allowance, bound-byte length and row-byte length.
 :: The remaining bytes are bounds, postorder rows and the exact source window.
-:: Each bound is key U64, slot U64, kind U8 (0 type, 1 value), then a type in
-:: the proof term encoding: 0x82 0x0a 0x00 for Nat, or 0x83 0x03 followed by domain
-:: and codomain for a function type. Bounds descend by key and may include
+:: Each bound is key U64, slot U64, kind U8 (0 type, 1 value), type length
+:: U64, then exactly one canonical type in the proof term encoding:
+:: 0x82 0x0a 0x00 for Nat, or 0x83 0x03 followed by domain and codomain
+:: for a function type. Bounds descend by key and may include
 :: only earlier definition slots. A definition returns key and slot as U64,
 :: kind as U8, then type length and definition length as U64, followed by
 :: those bytes. The type is expanded; a type definition's proof chunk carries
@@ -124,14 +125,25 @@ parseBound = \ (fuel : Nat) (count : U64) (limit : U64)
             Nil => Result.Err ParsedBound U8 8;
             Cons kind tail => ^ ltWord64 slot.value count {
                 False => Result.Err ParsedBound U8 8;
-                True => ^ typeAt fuel limit tail {
+                True => ^ read64 8 0 0 tail {
+                    None => Result.Err ParsedBound U8 8;
+                    Some typeSize => ^ ltWord64
+                        (core.sourceLength typeSize.rest) typeSize.value {
+                        True => Result.Err ParsedBound U8 8;
+                        False => ^ split
+                            (.std.low.convert.u64.nat typeSize.value)
+                            typeSize.rest {
+                            None => Result.Err ParsedBound U8 8;
+                            Some parts => ^ typeAt fuel limit parts.head {
                     Err code => Result.Err ParsedBound U8 code;
-                    Ok parsed => ^ eqWord8 kind 0 {
+                    Ok parsed => ^ parsed.rest {
+                        Cons _ _ => Result.Err ParsedBound U8 8;
+                        Nil => ^ eqWord8 kind 0 {
                         True => Result.Ok ParsedBound U8 (&{
                             bound = &{ first = key.value;
                                 kind = core.Kind.Type parsed.ty;
                                 slot = Option.Some U64 slot.value;
-                            }; rest = parsed.rest;
+                            }; rest = parts.tail;
                         });
                         False => ^ eqWord8 kind 1 {
                             False => Result.Err ParsedBound U8 8;
@@ -139,8 +151,12 @@ parseBound = \ (fuel : Nat) (count : U64) (limit : U64)
                                 bound = &{ first = key.value;
                                     kind = core.Kind.Value parsed.ty;
                                     slot = Option.Some U64 slot.value;
-                                }; rest = parsed.rest;
+                                }; rest = parts.tail;
                             });
+                        };
+                        };
+                    };
+                            };
                         };
                     };
                 };

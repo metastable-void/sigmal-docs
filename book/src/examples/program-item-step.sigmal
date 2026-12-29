@@ -1,0 +1,218 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
+   ltWord64; shiftLeft64; shiftRight64; wrapAdd64; wrapSub64;
+   widen; widenWord; } = .machine;
+resolver = .unitResolveCore;
+checker = .itemCheck;
+
+:: Scan, resolve and check one complete ASCII source item in one Sigmal call.
+:: Input: tag 1 for a definition window, 0 for a confirmed-EOF final window,
+:: or 2 for failed read; prior count U64, window cursor U64, external key
+:: length U8 and bytes, entry-byte length U64, entries, then source window.
+:: The second program argument is a U32 per-item record and type allowance.
+:: Entries are newest first: key U64, slot U64, kind U8, type length U64,
+:: canonical type bytes, name length U64, name bytes. Every earlier entry is
+:: required, with consecutive descending slots and descending source keys.
+:: Output: next cursor U64, new-name length U64, new-name bytes, then the
+:: item checker's definition or final proof packet. This is a fixture protocol.
+:: Error 253 is a malformed or incomplete frame; 251 is a failed read.
+:: Bad checked-bound types and kinds use checker code 8. Other resolver and
+:: checker errors pass through. The external key denotes standard Nat and is
+:: fixed across calls. The host pins windows, earlier checked entries, their
+:: actual count, and the confirmed EOF claim; a frame cannot prove provenance.
+:: shortcut: each item's earlier entries and source fit in one call; use a
+:: caller-backed name index and ranged reads for large units.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Word = &{ value : U64; rest : Bytes; };
+Parts = &{ head : Bytes; tail : Bytes; };
+Parsed = &{ names : resolver.Bindings; refs : Bytes; latest : U64; };
+read64 = \ (n : Nat) (shift : U64) (value : U64) (input : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = input; });
+    S k => ^ input {
+        Nil => Option.None Word;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+append = \ (a : Bytes) (b : Bytes) -> Bytes = ^ a {
+    Nil => b;
+    Cons x rest => cons x (append rest b);
+};
+size = \ (bytes : Bytes) -> U64 = ^ bytes {
+    Nil => 0;
+    Cons _ rest => wrapAdd64 1 (size rest);
+};
+split = \ (n : Nat) (input : Bytes) -> Option Parts = ^ n {
+    Zero => Option.Some Parts (&{ head = nil; tail = input; });
+    S k => ^ input {
+        Nil => Option.None Parts;
+        Cons byte rest => ^ split k rest {
+            None => Option.None Parts;
+            Some parts => Option.Some Parts (&{
+                head = cons byte parts.head; tail = parts.tail;
+            });
+        };
+    };
+};
+cut = \ (n : U64) (input : Bytes) -> Option Parts =
+    ^ ltWord64 (size input) n {
+    True => Option.None Parts;
+    False => split (.std.low.convert.u64.nat n) input;
+};
+bad = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+entryError = Result.Err Parsed U8 253;
+entries = \ (fuel : Nat) (slot : U64) (cap : U64) (input : Bytes)
+    -> Result Parsed U8 = ^ fuel {
+    Zero => ^ input {
+        Nil => Result.Ok Parsed U8 (&{
+            names = resolver.noBindings; refs = nil; latest = 0;
+        });
+        Cons _ _ => entryError;
+    };
+    S remaining => ^ read64 8 0 0 input {
+        None => entryError;
+        Some key => ^ read64 8 0 0 key.rest {
+            None => entryError;
+            Some actualSlot => ^ actualSlot.rest {
+                Nil => entryError;
+                Cons kind afterKind => ^ read64 8 0 0 afterKind {
+                    None => entryError;
+                    Some typeSize => ^ cut typeSize.value typeSize.rest {
+                        None => entryError;
+                        Some ty => ^ read64 8 0 0 ty.tail {
+                            None => entryError;
+                            Some nameSize => ^ cut nameSize.value nameSize.rest {
+                                None => entryError;
+                                Some name => ^ ltWord64 key.value cap {
+                                    False => entryError;
+                                    True => ^ eqWord64 actualSlot.value slot {
+                                        False => entryError;
+                                        True => ^ eqWord64 nameSize.value 0 {
+                                            True => entryError;
+                                            False => ^ ltWord64
+                                                (wrapSub64 cap key.value)
+                                                nameSize.value {
+                                                True => entryError;
+                                                False => ^ entries remaining
+                                                    (wrapSub64 slot 1)
+                                                    key.value name.tail {
+                                                    Err code => Result.Err
+                                                        Parsed U8 code;
+                                                    Ok older => ^ resolver.find
+                                                        older.names nameSize.value
+                                                        name.head {
+                                                        Some _ => entryError;
+                                                        None => Result.Ok
+                                                            Parsed U8 (&{
+                                                            names = resolver.binding
+                                                                (&{
+                                                                first = key.value;
+                                                                end = wrapAdd64
+                                                                    key.value
+                                                                    nameSize.value;
+                                                                text = name.head;
+                                                            }) older.names;
+                                                            refs = u64 key.value
+                                                                (u64 actualSlot.value
+                                                                (cons kind
+                                                                (u64 typeSize.value
+                                                                (append ty.head
+                                                                older.refs))));
+                                                            latest = key.value;
+                                                        });
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+checked = \ (tag : U8) (count : U64) (cursor : U64)
+    (external : resolver.External) (entryBytes : Bytes)
+    (source : Bytes) (allowance : U32) -> Result Bytes Bytes =
+    ^ ltWord64 (size entryBytes) count {
+    True => bad 253;
+    False => ^ entries (.std.low.convert.u64.nat count)
+        (wrapSub64 count 1) cursor entryBytes {
+        Err _ => bad 253;
+        Ok prior => ^ resolver.one (eqWord8 tag 0) cursor source
+            prior.names external allowance {
+            Err code => Result.Err Bytes Bytes code;
+            Ok item => {
+                frame = cons item.mode
+                    (u64 count (u64 prior.latest
+                    (u64 item.base (u64 item.end
+                    (u64 (widenWord allowance)
+                    (u64 (size prior.refs) (u64 (size item.rows)
+                    (append prior.refs
+                    (append item.rows item.source)))))))));
+                ^ checker frame {
+                    Err code => Result.Err Bytes Bytes code;
+                    Ok proof => {
+                        nameSize = wrapSub64 item.nameEnd item.base;
+                        ^ cut nameSize item.source {
+                            None => bad 253;
+                            Some name => Result.Ok Bytes Bytes
+                                (u64 item.end
+                                (u64 nameSize (append name.head proof)));
+                        }
+                    };
+                }
+            };
+        };
+    };
+};
+frame = \ (tag : U8) (input : Bytes) (allowance : U32)
+    -> Result Bytes Bytes = ^ read64 8 0 0 input {
+    None => bad 253;
+    Some count => ^ read64 8 0 0 count.rest {
+        None => bad 253;
+        Some cursor => ^ cursor.rest {
+            Nil => bad 253;
+            Cons keySize tail => ^ cut (widenWord (widen keySize)) tail {
+                None => bad 253;
+                Some key => ^ read64 8 0 0 key.tail {
+                    None => bad 253;
+                    Some entriesSize => ^ cut entriesSize.value
+                        entriesSize.rest {
+                        None => bad 253;
+                        Some parts => checked tag count.value cursor.value
+                            (&{ text = key.head;
+                                size = widenWord (widen keySize); })
+                            parts.head parts.tail allowance;
+                    };
+                };
+            };
+        };
+    };
+};
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
+    Nil => bad 253;
+    Cons tag tail => ^ eqWord8 tag 2 {
+        True => bad 251;
+        False => ^ eqWord8 tag 0 {
+            True => frame tag tail allowance;
+            False => ^ eqWord8 tag 1 {
+                True => frame tag tail allowance;
+                False => bad 253;
+            };
+        };
+    };
+}

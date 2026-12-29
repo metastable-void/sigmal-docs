@@ -1100,6 +1100,7 @@ case $(uname -s):$(uname -m) in
             'check_item_parse() => i32:0'
         "$cli" x86_64-object unitResolve program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
             < book/src/examples/program-unit-resolve.sigmal > "$work/unit-resolve.o"
@@ -1110,6 +1111,7 @@ case $(uname -s):$(uname -m) in
         "$work/unit-resolve-caller"
         "$cli" wasm32-object unitResolve program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
             < book/src/examples/program-unit-resolve.sigmal > "$work/unit-resolve.wasm.o"
@@ -1152,6 +1154,7 @@ case $(uname -s):$(uname -m) in
             --check-steps 10000000 --check-nodes 1000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
             < book/src/examples/program-source-check.sigmal > "$work/source-check.o"
@@ -1197,6 +1200,20 @@ case $(uname -s):$(uname -m) in
         "$work/item-proof-emit" older > "$work/item-older-proof.cbor"
         "$cli" prove --portable "p=$work/item-older-proof.cbor" \
             < "$work/source-proof-import.sigmal" > "$work/item-older-replayed.cbor"
+        "$cli" x86_64-object itemStep program/1 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit itemCheck=book/src/examples/program-item-check.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-item-step.sigmal > "$work/item-step.o"
+        test -z "$("$llvm_nm" -u "$work/item-step.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-item-step-caller.c \
+            "$work/item-step.o" "$work/source-check.o" \
+            -o "$work/item-step-caller"
+        "$work/item-step-caller"
         for pair in 0:0 1:23 2:24 3:255 4:256 5:65535 6:65536 \
             7:4294967296 8:18446744073709551615 20:4294967295; do
             n=${pair%%:*}
@@ -1247,6 +1264,7 @@ case $(uname -s):$(uname -m) in
             --check-steps 10000000 --check-nodes 1000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
             < book/src/examples/program-source-check.sigmal > "$work/source-check.wasm.o"
@@ -1268,6 +1286,17 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/program-item-check.sigmal > "$work/item-check.wasm.o"
         wasm-validate "$work/item-check.wasm.o"
         test -z "$("$llvm_nm" -u "$work/item-check.wasm.o")"
+        "$cli" wasm32-object itemStep program/1 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit itemCheck=book/src/examples/program-item-check.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-item-step.sigmal \
+            > "$work/item-step.wasm.o"
+        wasm-validate "$work/item-step.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/item-step.wasm.o")"
         "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
             -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
             -c compiler/tests/program-item-check-caller.c \
