@@ -30,6 +30,8 @@ Both source and raw units may arrive as complete borrowed slices or from a [pinn
 
 A compiler may keep a raw `ByteString` in external storage and load only the ranges a computation inspects. Its value is still the same byte sequence as an in-source literal. A build may place the bytes in read-only target data, with an explicit pointer and length for machine code. A target whose addressing or object format cannot represent that extent reports a target limit rather than silently narrowing the length. [Current reference limits](implementation-gaps.md#large-inputs-and-self-hosting)
 
+A raw value can outlive the request that imported it. A compiler returning that value must retain either its exact bytes in compiler-owned storage or a readable handle that pins the bytes for the value's lifetime. If a later read fails or cannot establish that it belongs to the pinned revision, the operation reports a provider failure; it cannot yield a different byte. A compiler that cannot retain either form reports `SIGMAL_REQUEST_FAILED` before publishing the value. Checking whether two raw values convert requires comparing their bytes where the comparison depends on them. Equal lengths or matching digests alone do not establish definitional equality.
+
 ## Streaming a pinned unit
 
 A lookup either confirms absence or selects one revision and its source or raw kind. A selected stream offers byte chunks in order and then confirms the end. An empty chunk is not the end; an immediate end is a present empty unit. The extent may be unknown until the end. A failed read, a lost selected revision, or a mismatch with a supplied extent or digest is a provider failure, not a missing unit. A complete borrowed slice follows the same rules as a stream with zero or one chunk.
