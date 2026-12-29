@@ -1,0 +1,63 @@
+&{ Nat; List; Option; Result; } = .std.core;
+&{ U8; U64; bitOr64; lowByte; lowWord; shiftLeft64; shiftRight64;
+   widen; widenWord; wrapAdd64; } = .machine;
+
+:: Input is 18 state bytes followed by a token-seed frame.
+:: With a complete state prefix, Ok and Err return 18 next-state bytes first.
+:: A short state prefix returns Err with no bytes.
+:: Start with 18 zero bytes or equal offset and first with mode and fault zero.
+:: After that, pass returned state back unchanged; other states are not validated.
+Bytes = List U8;
+State = &{ offset : U64; first : U64; mode : U8; fault : U8; };
+Decoded = &{ value : U64; rest : Bytes; };
+Parsed = &{ state : State; frame : Bytes; };
+nil = List.Nil U8;
+cons = List.Cons U8;
+
+read64 = \ (count : Nat) (shift : U64) (value : U64) (input : Bytes)
+    -> Option Decoded = ^ count {
+    Zero => Option.Some Decoded (&{ value = value; rest = input; });
+    S k => ^ input {
+        Nil => Option.None Decoded;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+parse = \ (input : Bytes) -> Option Parsed = ^ read64 8 0 0 input {
+    None => Option.None Parsed;
+    Some a => ^ read64 8 0 0 a.rest {
+        None => Option.None Parsed;
+        Some b => ^ b.rest {
+            Nil => Option.None Parsed;
+            Cons mode tail => ^ tail {
+                Nil => Option.None Parsed;
+                Cons fault frame => {
+                    state = &{ offset = a.value; first = b.value;
+                               mode = mode; fault = fault; };
+                    Option.Some Parsed (&{ state = state; frame = frame; })
+                };
+            };
+        };
+    };
+};
+
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+pack = \ (s : State) (out : Bytes) -> Bytes =
+    u64 s.offset (u64 s.first (cons s.mode (cons s.fault out)));
+
+seed = .tokenSeed;
+\ (input : Bytes) -> Result Bytes Bytes = ^ parse input {
+    None => Result.Err Bytes Bytes nil;
+    Some p => {
+        next = seed.step p.state p.frame;
+        ^ next.output {
+            Ok out => Result.Ok Bytes Bytes (pack next.state out);
+            Err out => Result.Err Bytes Bytes (pack next.state out);
+        }
+    };
+}

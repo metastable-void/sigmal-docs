@@ -1022,6 +1022,19 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-token-seed-caller.c "$work/token-seed.o" \
             -o "$work/token-seed-caller"
         "$work/token-seed-caller"
+        "$cli" x86_64-object tokenReplay program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            < book/src/examples/program-token-replay.sigmal > "$work/token-replay.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-token-replay-caller.c "$work/token-replay.o" \
+            -o "$work/token-replay-caller"
+        "$work/token-replay-caller"
+        "$cli" wasm32-object tokenReplay program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            < book/src/examples/program-token-replay.sigmal > "$work/token-replay.wasm.o"
+        wasm-validate "$work/token-replay.wasm.o"
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"
