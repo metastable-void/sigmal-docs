@@ -85,31 +85,78 @@ fn source_checker_reuses_context_across_source_windows() {
 }
 
 #[test]
+fn item_checker_lowers_without_llvm() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 5_000_000;
+    compiler.limits.steps = 100_000_000;
+    let checked = compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/program-item-check.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("itemCheck", 0)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@itemCheck("));
+    }
+}
+#[test]
 fn shared_source_checker_rejects_reused_definition_keys() {
-    const SOURCE: &[u8] = br#"
+    use std::fmt::Write as _;
+
+    const TEMPLATE: &str = r#"
         &{ List; } = .std.core;
         &{ U8; } = .machine;
         core = .sourceCheckCore;
-        rows = .std.core.bytes.toList b"\x0a\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00\x0a\x0f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00\x11\x00\x00\x00\x00\x00\x00\x00";
+        rows = .std.core.bytes.toList b"ROWS";
         result : U8 = ^ core.consume 4 rows (List.Nil U8)
-            0 0 4096 core.initial { Err code => code; Ok _ => 0; };
+            0 17 4096 core.initial { Err code => code; Ok _ => 0; };
         result
     "#;
-    let checked = Compiler::new()
-        .check_with(SOURCE, None, |query, offer| {
-            offer(match query {
-                Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
-                Lookup::Read("sourceCheckCore") => {
-                    include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
-                }
-                _ => panic!("{query:?}"),
-            })?;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(checked.as_u8(), Some(8));
+    for (second_key, expected) in [(0_u64, 8_u8), (7, 0)] {
+        let mut rows = Vec::new();
+        for (kind, first, end) in [
+            (10_u8, 5_u64, 0_u64),
+            (9, 0, 7),
+            (10, 12, 0),
+            (9, second_key, 17),
+        ] {
+            rows.push(kind);
+            rows.extend(first.to_le_bytes());
+            rows.extend(end.to_le_bytes());
+        }
+        let mut literal = String::new();
+        for byte in rows {
+            write!(&mut literal, "\\x{byte:02x}").unwrap();
+        }
+        let source = TEMPLATE.replace("ROWS", &literal);
+        let checked = Compiler::new()
+            .check_with(source.as_bytes(), None, |query, offer| {
+                offer(match query {
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(checked.as_u8(), Some(expected));
+    }
 }
-
 #[test]
 fn stored_items_and_their_proof_writer_lower_without_llvm() {
     for (source, name) in [

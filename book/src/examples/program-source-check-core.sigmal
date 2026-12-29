@@ -417,9 +417,35 @@ definition = \ (s : Check) (first : U64) -> Result Check U8 =
         };
     };
 };
+hasSpan = \ (kind : U8) -> Bool = ^ ltWord8 kind 4 {
+    True => Bool.False;
+    False => ^ ltWord8 kind 8 {
+        True => Bool.True;
+        False => eqWord8 kind 9;
+    };
+};
+validRow = \ (t : Row) (base : U64) (end : U64) -> Bool =
+    ^ ltWord64 t.first base {
+    True => Bool.False;
+    False => ^ ltWord64 t.first end {
+        False => Bool.False;
+        True => ^ hasSpan t.kind {
+            False => Bool.True;
+            True => ^ ltWord64 t.first t.end {
+                False => Bool.False;
+                True => ^ ltWord64 end t.end {
+                    True => Bool.False;
+                    False => Bool.True;
+                };
+            };
+        };
+    };
+};
 applyRow = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
     (limit : U64) (s : Check)
-    -> Result Check U8 = ^ eqWord8 t.kind 2 {
+    -> Result Check U8 = ^ validRow t base end {
+    False => Result.Err Check U8 8;
+    True => ^ eqWord8 t.kind 2 {
     True => ^ number t source base end {
         Err code => Result.Err Check U8 code;
         Ok typed => Result.Ok Check U8
@@ -457,6 +483,7 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
             };
         };
     };
+    };
 };
 consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
     (base : U64) (end : U64) (limit : U64) (s : Check)
@@ -483,25 +510,32 @@ encodeDefinitions = \ (definitions : Definitions) (tail : Bytes)
         (cons 0x82 (append definition.ty
             (append definition.body tail)));
 };
-package = \ (s : Check) (claim : Bytes) (evidence : Bytes)
-    -> Result Bytes Bytes = Result.Ok Bytes Bytes
-    (append packagePrefix (head 0x80 s.count
-        (encodeDefinitions s.definitions (append claim evidence))));
-finish = \ (s : Check) -> Result Bytes Bytes = ^ s.stack {
-    Nil => package s termUnit termUnitValue;
+proofHead = \ (count : U64) -> Bytes =
+    append packagePrefix (head 0x80 count nil);
+finishTail = \ (s : Check) -> Result Bytes Bytes = ^ s.stack {
+    Nil => Result.Ok Bytes Bytes (append termUnit termUnitValue);
     Cons first rest => ^ rest {
         Cons _ _ => error 8;
         Nil => ^ first {
             Binder _ => error 8;
-            Type typed => package s termSort typed.code;
-            Value typed => package s (encodeType typed.ty nil)
-                typed.code;
+            Type typed => Result.Ok Bytes Bytes
+                (append termSort typed.code);
+            Value typed => Result.Ok Bytes Bytes
+                (encodeType typed.ty typed.code);
         };
     };
+};
+finish = \ (s : Check) -> Result Bytes Bytes = ^ finishTail s {
+    Err code => Result.Err Bytes Bytes code;
+    Ok tail => Result.Ok Bytes Bytes
+        (append (proofHead s.count) (encodeDefinitions s.definitions tail));
 };
 initial : Check = &{ stack = List.Nil Judgment;
     context = List.Nil Bound;
     definitions = List.Nil Definition; count = 0;
 };
-&{ Check = Check; initial = initial; consume = consume; finish = finish;
+&{ Ty = Ty; Kind = Kind; Bound = Bound; Check = Check;
+   initial = initial; consume = consume; finish = finish;
+   finishTail = finishTail; proofHead = proofHead;
+   makeFun = makeFun; encodeType = encodeType;
    length = length; drop = drop; sourceLength = sourceLength; }

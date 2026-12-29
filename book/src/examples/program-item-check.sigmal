@@ -1,0 +1,373 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord;
+   ltWord64; shiftLeft64; shiftRight64; wrapAdd64; wrapSub64;
+   widen; widenWord; } = .machine;
+core = .sourceCheckCore;
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+
+:: Check one resolved top-level item from trusted resolved rows and selected
+:: earlier bounds. The caller pins source, rows, bounds and the committed log.
+:: A definition window starts at its binder's first byte.
+:: Input: mode 0 (one definition), 1 (final expression), or 2 (empty final);
+:: then seven little-endian
+:: U64 words: prior definition count, previous definition key, window base,
+:: window end, type-size allowance, bound-byte length and row-byte length.
+:: The remaining bytes are bounds, postorder rows and the exact source window.
+:: Each bound is key U64, slot U64, kind U8 (0 type, 1 value), then a type in
+:: the proof term encoding: 0x82 0x0a 0x00 for Nat, or 0x83 0x03 followed by domain
+:: and codomain for a function type. Bounds descend by key and may include
+:: only earlier definition slots. A definition returns key and slot as U64,
+:: kind as U8, then type length and definition length as U64, followed by
+:: those bytes. The type is expanded; a type definition's proof chunk carries
+:: its Sort annotation separately. A final item returns proof-head and
+:: proof-tail lengths as U64, then those bytes. Empty final uses an empty
+:: source window and no rows. The host writes definition chunks in item order
+:: between the head and tail.
+:: Code 8 means a malformed frame or row; core checking keeps its error codes.
+:: This fixture protocol is not a language ABI.
+:: shortcut: each item's bounds, rows and source window fit in one call;
+:: add ranged reads and indexed bound lookup for large individual items.
+:: shortcut: the host supplies older key, slot, kind and type values from its
+:: pinned checked log; validate their provenance in a general storage adapter.
+Word = &{ value : U64; rest : Bytes; };
+Parts = &{ head : Bytes; tail : Bytes; };
+ParsedTy = &{ ty : core.Ty; rest : Bytes; };
+ParsedBound = &{ bound : core.Bound; rest : Bytes; };
+read64 = \ (n : Nat) (shift : U64) (value : U64) (input : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = input; });
+    S k => ^ input {
+        Nil => Option.None Word;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+append = \ (left : Bytes) (right : Bytes) -> Bytes = ^ left {
+    Nil => right;
+    Cons byte rest => cons byte (append rest right);
+};
+split = \ (n : Nat) (input : Bytes) -> Option Parts = ^ n {
+    Zero => Option.Some Parts (&{ head = nil; tail = input; });
+    S k => ^ input {
+        Nil => Option.None Parts;
+        Cons byte rest => ^ split k rest {
+            None => Option.None Parts;
+            Some parts => Option.Some Parts (&{
+                head = cons byte parts.head; tail = parts.tail;
+            });
+        };
+    };
+};
+bad = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+typeError = Result.Err ParsedTy U8 8;
+typeAt = \ (fuel : Nat) (limit : U64) (input : Bytes)
+    -> Result ParsedTy U8 = ^ fuel {
+    Zero => typeError;
+    S k => ^ input {
+        Nil => typeError;
+        Cons tag rest => ^ eqWord8 tag 0x82 {
+            True => ^ rest {
+                Nil => typeError;
+                Cons ten tail => ^ eqWord8 ten 10 {
+                    False => typeError;
+                    True => ^ tail {
+                        Nil => typeError;
+                        Cons zero after => ^ eqWord8 zero 0 {
+                            False => typeError;
+                            True => Result.Ok ParsedTy U8 (&{
+                                ty = core.Ty.Base; rest = after;
+                            });
+                        };
+                    };
+                };
+            };
+            False => ^ eqWord8 tag 0x83 {
+                False => typeError;
+                True => ^ rest {
+                    Nil => typeError;
+                    Cons arrow tail => ^ eqWord8 arrow 3 {
+                        False => typeError;
+                        True => ^ typeAt k limit tail {
+                            Err code => Result.Err ParsedTy U8 code;
+                            Ok left => ^ typeAt k limit left.rest {
+                                Err code => Result.Err ParsedTy U8 code;
+                                Ok right => ^ core.makeFun left.ty right.ty limit {
+                                    Err code => Result.Err ParsedTy U8 code;
+                                    Ok ty => Result.Ok ParsedTy U8 (&{
+                                        ty = ty; rest = right.rest;
+                                    });
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+parseBound = \ (fuel : Nat) (count : U64) (limit : U64)
+    (input : Bytes) -> Result ParsedBound U8 =
+    ^ read64 8 0 0 input {
+    None => Result.Err ParsedBound U8 8;
+    Some key => ^ read64 8 0 0 key.rest {
+        None => Result.Err ParsedBound U8 8;
+        Some slot => ^ slot.rest {
+            Nil => Result.Err ParsedBound U8 8;
+            Cons kind tail => ^ ltWord64 slot.value count {
+                False => Result.Err ParsedBound U8 8;
+                True => ^ typeAt fuel limit tail {
+                    Err code => Result.Err ParsedBound U8 code;
+                    Ok parsed => ^ eqWord8 kind 0 {
+                        True => Result.Ok ParsedBound U8 (&{
+                            bound = &{ first = key.value;
+                                kind = core.Kind.Type parsed.ty;
+                                slot = Option.Some U64 slot.value;
+                            }; rest = parsed.rest;
+                        });
+                        False => ^ eqWord8 kind 1 {
+                            False => Result.Err ParsedBound U8 8;
+                            True => Result.Ok ParsedBound U8 (&{
+                                bound = &{ first = key.value;
+                                    kind = core.Kind.Value parsed.ty;
+                                    slot = Option.Some U64 slot.value;
+                                }; rest = parsed.rest;
+                            });
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+bounds = \ (fuel : Nat) (count : U64) (previous : U64)
+    (allowEqual : Bool) (limit : U64) (input : Bytes)
+    -> Result (List core.Bound) U8 = ^ fuel {
+    Zero => ^ input {
+        Nil => Result.Ok (List core.Bound) U8 (List.Nil core.Bound);
+        Cons _ _ => Result.Err (List core.Bound) U8 8;
+    };
+    S k => ^ input {
+        Nil => Result.Ok (List core.Bound) U8 (List.Nil core.Bound);
+        Cons _ _ => ^ parseBound k count limit input {
+            Err code => Result.Err (List core.Bound) U8 code;
+            Ok parsed => {
+                key = parsed.bound.first;
+                ordered = ^ allowEqual {
+                    True => ^ ltWord64 previous key {
+                        True => Bool.False; False => Bool.True;
+                    };
+                    False => ltWord64 key previous;
+                };
+                ^ ordered {
+                    False => Result.Err (List core.Bound) U8 8;
+                    True => ^ bounds k count key Bool.False limit parsed.rest {
+                        Err code => Result.Err (List core.Bound) U8 code;
+                        Ok rest => Result.Ok (List core.Bound) U8
+                            (List.Cons core.Bound parsed.bound rest);
+                    };
+                }
+            };
+        };
+    };
+};
+validPrevious = \ (count : U64) (previous : U64) (base : U64)
+    -> Bool = ^ eqWord64 count 0 {
+    True => eqWord64 previous 0;
+    False => ltWord64 previous base;
+};
+slotOrder = \ (refs : List core.Bound) (count : U64)
+    (latest : U64) (cap : U64) -> Bool = ^ refs {
+    Nil => Bool.True;
+    Cons bound rest => ^ bound.slot {
+        None => Bool.False;
+        Some slot => ^ ltWord64 slot cap {
+            False => Bool.False;
+            True => ^ eqWord64 slot (wrapSub64 count 1) {
+                True => ^ eqWord64 bound.first latest {
+                    False => Bool.False;
+                    True => slotOrder rest count latest slot;
+                };
+                False => ^ ltWord64 bound.first latest {
+                    False => Bool.False;
+                    True => slotOrder rest count latest slot;
+                };
+            };
+        };
+    };
+};
+written = \ (key : U64) (slot : U64) (kind : U8)
+    (ty : Bytes) (body : Bytes) -> Result Bytes Bytes =
+    Result.Ok Bytes Bytes
+        (u64 key (u64 slot (cons kind
+        (u64 (core.sourceLength ty) (u64 (core.sourceLength body)
+        (append ty body))))));
+definition = \ (prior : U64) (base : U64) (s : core.Check)
+    -> Result Bytes Bytes = ^ ltWord64 prior s.count {
+    False => bad 8;
+    True => ^ eqWord64 s.count (wrapAdd64 prior 1) {
+        False => bad 8;
+        True => ^ s.stack {
+            Cons _ _ => bad 8;
+            Nil => ^ s.definitions {
+                Nil => bad 8;
+                Cons item rest => ^ rest {
+                    Cons _ _ => bad 8;
+                    Nil => ^ s.context {
+                        Nil => bad 8;
+                        Cons bound _ => ^ eqWord64 bound.first base {
+                            False => bad 8;
+                            True => ^ bound.slot {
+                                None => bad 8;
+                                Some slot => ^ eqWord64 slot prior {
+                                    False => bad 8;
+                                    True => {
+                                        part = cons 0x82
+                                            (append item.ty item.body);
+                                        ^ bound.kind {
+                                            Type ty => written bound.first slot
+                                                0 (core.encodeType ty nil) part;
+                                            Value ty => written bound.first slot
+                                                1 (core.encodeType ty nil) part;
+                                        }
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+final = \ (prior : U64) (s : core.Check)
+    -> Result Bytes Bytes = ^ eqWord64 s.count prior {
+    False => bad 8;
+    True => ^ s.definitions {
+        Cons _ _ => bad 8;
+        Nil => ^ core.finishTail s {
+            Err code => Result.Err Bytes Bytes code;
+            Ok tail => {
+                head = core.proofHead prior;
+                Result.Ok Bytes Bytes
+                    (u64 (core.sourceLength head)
+                    (u64 (core.sourceLength tail) (append head tail)))
+            };
+        };
+    };
+};
+validMode = \ (mode : U8) (rows : Bytes) (source : Bytes)
+    -> Bool = ^ eqWord8 mode 0 {
+    True => Bool.True;
+    False => ^ eqWord8 mode 1 {
+        True => ^ rows {
+            Nil => Bool.False;
+            Cons _ _ => Bool.True;
+        };
+        False => ^ eqWord8 mode 2 {
+            False => Bool.False;
+            True => ^ rows {
+                Cons _ _ => Bool.False;
+                Nil => ^ source {
+                    Cons _ _ => Bool.False;
+                    Nil => Bool.True;
+                };
+            };
+        };
+    };
+};
+runItem = \ (mode : U8) (count : U64)
+    (base : U64) (end : U64) (limit : U64)
+    (context : List core.Bound) (rows : Bytes) (source : Bytes)
+    -> Result Bytes Bytes = ^ validMode mode rows source {
+    False => bad 8;
+    True => {
+        initial : core.Check = &{
+            stack = core.initial.stack; context = context;
+            definitions = core.initial.definitions; count = count;
+        };
+        ^ core.consume (core.length rows) rows source base end limit initial {
+            Err code => bad code;
+            Ok checked => ^ eqWord8 mode 0 {
+                True => definition count base checked;
+                False => final count checked;
+            };
+        }
+    };
+};
+checkItem = \ (mode : U8) (count : U64) (previous : U64)
+    (base : U64) (end : U64) (limit : U64)
+    (refs : Bytes) (rows : Bytes) (source : Bytes)
+    -> Result Bytes Bytes = ^ validPrevious count previous base {
+    False => bad 8;
+    True => ^ ltWord64 end base {
+        True => bad 8;
+        False => ^ eqWord64 (core.sourceLength source)
+            (wrapSub64 end base) {
+            False => bad 8;
+            True => ^ bounds (core.length refs) count previous Bool.True
+                limit refs {
+                Err code => bad code;
+                Ok context => ^ slotOrder context count previous count {
+                    False => bad 8;
+                    True => runItem mode count base end limit
+                        context rows source;
+                };
+            };
+        };
+    };
+};
+payload = \ (mode : U8) (count : U64) (previous : U64)
+    (base : U64) (end : U64) (limit : U64)
+    (refSize : U64) (rowSize : U64) (input : Bytes)
+    -> Result Bytes Bytes = ^ ltWord64 (core.sourceLength input) refSize {
+    True => bad 8;
+    False => ^ split (.std.low.convert.u64.nat refSize) input {
+        None => bad 8;
+        Some refs => ^ ltWord64 (core.sourceLength refs.tail) rowSize {
+            True => bad 8;
+            False => ^ split (.std.low.convert.u64.nat rowSize) refs.tail {
+                None => bad 8;
+                Some rows => checkItem mode count previous base end limit
+                    refs.head rows.head rows.tail;
+            };
+        };
+    };
+};
+frame = \ (mode : U8) (input : Bytes) -> Result Bytes Bytes =
+    ^ read64 8 0 0 input {
+    None => bad 8;
+    Some count => ^ read64 8 0 0 count.rest {
+    None => bad 8;
+    Some previous => ^ read64 8 0 0 previous.rest {
+    None => bad 8;
+    Some base => ^ read64 8 0 0 base.rest {
+    None => bad 8;
+    Some end => ^ read64 8 0 0 end.rest {
+    None => bad 8;
+    Some limit => ^ read64 8 0 0 limit.rest {
+    None => bad 8;
+    Some refSize => ^ read64 8 0 0 refSize.rest {
+    None => bad 8;
+    Some rowSize => payload mode count.value previous.value
+        base.value end.value limit.value refSize.value rowSize.value
+        rowSize.rest;
+    };
+    };
+    };
+    };
+    };
+    };
+};
+\ (input : Bytes) -> Result Bytes Bytes = ^ input {
+    Nil => bad 8;
+    Cons mode rest => frame mode rest;
+}

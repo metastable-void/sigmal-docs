@@ -1169,6 +1169,34 @@ case $(uname -s):$(uname -m) in
             "$cli" prove --portable "p=$work/source-proof-$n.cbor" \
                 < "$work/source-proof-import.sigmal" > "$work/source-replayed-$n.cbor"
         done
+        "$cli" x86_64-object itemCheck program \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            < book/src/examples/program-item-check.sigmal > "$work/item-check.o"
+        test -z "$("$llvm_nm" -u "$work/item-check.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-item-check-caller.c \
+            "$work/item-check.o" -o "$work/item-check-caller"
+        "$work/item-check-caller"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            compiler/tests/program-item-check-caller.c \
+            "$work/item-check.o" -o "$work/item-proof-emit"
+        "$work/item-proof-emit" > "$work/item-proof.cbor"
+        cmp "$work/item-proof.cbor" "$work/source-proof-10.cbor"
+        "$cli" prove --portable "p=$work/item-proof.cbor" \
+            < "$work/source-proof-import.sigmal" > "$work/item-replayed.cbor"
+        "$work/item-proof-emit" id > "$work/item-function-proof.cbor"
+        cmp "$work/item-function-proof.cbor" "$work/source-proof-9.cbor"
+        "$cli" prove --portable "p=$work/item-function-proof.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/item-function-replayed.cbor"
+        "$work/item-proof-emit" unit > "$work/item-unit-proof.cbor"
+        cmp "$work/item-unit-proof.cbor" "$work/source-proof-17.cbor"
+        "$cli" prove --portable "p=$work/item-unit-proof.cbor" \
+            < "$work/source-proof-import.sigmal" > "$work/item-unit-replayed.cbor"
+        "$work/item-proof-emit" older > "$work/item-older-proof.cbor"
+        "$cli" prove --portable "p=$work/item-older-proof.cbor" \
+            < "$work/source-proof-import.sigmal" > "$work/item-older-replayed.cbor"
         for pair in 0:0 1:23 2:24 3:255 4:256 5:65535 6:65536 \
             7:4294967296 8:18446744073709551615 20:4294967295; do
             n=${pair%%:*}
@@ -1196,6 +1224,7 @@ case $(uname -s):$(uname -m) in
                 > "$work/source-reference-$n.cbor"
             cmp "$work/source-reference-$n.cbor" "$work/source-replayed-$n.cbor"
         done
+        cmp "$work/item-older-replayed.cbor" "$work/source-reference-18.cbor"
         proof_size=$(wc -c < "$work/source-proof-12.cbor")
         dd if="$work/source-proof-12.cbor" \
             of="$work/source-proof-truncated.cbor" bs=1 \
@@ -1233,6 +1262,22 @@ case $(uname -s):$(uname -m) in
             > "$work/source-check-caller.wasm"
         test "$(wasm-interp "$work/source-check-caller.wasm" -r check_source_check)" = \
             'check_source_check() => i32:0'
+        "$cli" wasm32-object itemCheck program \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            < book/src/examples/program-item-check.sigmal > "$work/item-check.wasm.o"
+        wasm-validate "$work/item-check.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/item-check.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -DSIGMAL_WASM -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-item-check-caller.c \
+            -o "$work/item-check-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_item_calls \
+            --object "caller=$work/item-check-caller.wasm.o" \
+            --object "checker=$work/item-check.wasm.o" \
+            > "$work/item-check-caller.wasm"
+        test "$(wasm-interp "$work/item-check-caller.wasm" -r check_item_calls)" = \
+            'check_item_calls() => i32:0'
         "$cli" wasm32-object selfhostId 'Nat->Nat@program' \
             --portable "p=$work/source-proof-12.cbor" \
             < "$work/source-proof-import.sigmal" > "$work/source-proof-id.wasm.o"
