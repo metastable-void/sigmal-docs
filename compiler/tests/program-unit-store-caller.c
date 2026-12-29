@@ -21,8 +21,8 @@ enum {
     MAX_DEFINITIONS = 512,
     MAX_SOURCE = 8192,
     MAX_TOKENS = 17 * (4 * MAX_DEFINITIONS + 2),
-    ROW_BYTES = 32,
-    STATE_BYTES = 120,
+    ROW_BYTES = 64,
+    STATE_BYTES = 136,
     PREFIX_BYTES = 1 + STATE_BYTES,
     MAX_LOG = ROW_BYTES * MAX_DEFINITIONS
 };
@@ -68,7 +68,7 @@ static int equal_bytes(const uint8_t *left, const uint8_t *right,
     return 1;
 }
 
-// DECISION(2026-12-30): Store each checked value in its name row and retry writes at that offset. Why: a lost reply cannot split two logs. Rejected: a separate proof log (partial commits can diverge).
+// DECISION(2026-12-30): Store each checked term in its name row and retry writes at that offset. Why: a lost reply cannot split two logs. Rejected: a separate proof log (partial commits can diverge).
 static int write_row(uint64_t offset, const uint8_t *row, size_t *length) {
     if (offset > MAX_LOG - ROW_BYTES)
         return 1;
@@ -104,6 +104,15 @@ static size_t name(unsigned index, int long_names, uint8_t *bytes) {
     if (long_names < 0) {
         bytes[0] = '+';
         return 1;
+    }
+    if (long_names == 2) {
+        static const char *spellings[] = {
+            "abcdefgh", "abcdefghi", "abcdefghj"
+        };
+        const char *spelling = spellings[index % 3];
+        size_t length = index % 3 == 0 ? 8 : 9;
+        copy_bytes(bytes, (const uint8_t *)spelling, length);
+        return length;
     }
     if (long_names) {
         fill_bytes(bytes, 'a', 72);
@@ -149,7 +158,8 @@ static int scan_source(size_t source_len, uint64_t source_base,
 
 static int build_literal(unsigned definitions, int duplicate, int long_names,
                          int final_expr, uint64_t source_base,
-                         const char *literal, size_t *source_len) {
+                         const char *literal, int references,
+                         size_t *source_len) {
     if (definitions > MAX_DEFINITIONS)
         return 1;
     size_t length = 0;
@@ -157,14 +167,23 @@ static int build_literal(unsigned definitions, int duplicate, int long_names,
         const char *item_literal = literal ? literal :
             distinct_literals[i % (sizeof distinct_literals /
                                    sizeof distinct_literals[0])].text;
-        size_t literal_len = 0;
-        while (item_literal[literal_len] != '\0')
-            ++literal_len;
-        if (literal_len > MAX_SOURCE)
-            return 2;
+        int is_reference = references &&
+            (i != 0 || references == 3 || references == 4);
+        unsigned referenced = references == 3 ? i : references == 4 ? i + 1 :
+            references == 5 ? 999 :
+            references == 2 && i + 1 == definitions ? 0 : i - 1;
         unsigned selected = duplicate >= 0 && i + 1 == definitions ?
                             (unsigned)duplicate : i;
-        size_t name_len = long_names < 0 ? 1 : long_names ? 73 : 4;
+        uint8_t spelling[73];
+        size_t name_len = name(selected, long_names, spelling);
+        size_t literal_len = 0;
+        if (is_reference)
+            literal_len = name(referenced, long_names, spelling);
+        else
+            while (item_literal[literal_len] != '\0')
+                ++literal_len;
+        if (literal_len > MAX_SOURCE)
+            return 2;
         size_t item_len = name_len + (long_names < 0 ? 1 : 0) +
                           2 + literal_len;
         if (item_len > MAX_SOURCE - length)
@@ -178,9 +197,14 @@ static int build_literal(unsigned definitions, int duplicate, int long_names,
         uint64_t after_name = source_base + length;
         source[length++] = '=';
         token(4 * i + 1, 61, after_name, after_name + 1);
-        copy_bytes(source + length, (const uint8_t *)item_literal, literal_len);
+        if (is_reference)
+            name(referenced, long_names, source + length);
+        else
+            copy_bytes(source + length, (const uint8_t *)item_literal,
+                       literal_len);
         length += literal_len;
-        token(4 * i + 2, 2, after_name + 1, after_name + 1 + literal_len);
+        token(4 * i + 2, is_reference ? (long_names < 0 ? 3 : 1) : 2,
+              after_name + 1, after_name + 1 + literal_len);
         source[length++] = ';';
         token(4 * i + 3, 59, after_name + 1 + literal_len,
               after_name + 2 + literal_len);
@@ -205,7 +229,7 @@ static int build_literal(unsigned definitions, int duplicate, int long_names,
 static int build(unsigned definitions, int duplicate, int long_names,
                  int final_expr, uint64_t source_base, size_t *source_len) {
     return build_literal(definitions, duplicate, long_names, final_expr,
-                         source_base, "1", source_len);
+                         source_base, "1", 0, source_len);
 }
 
 static int source_read(uint64_t base, size_t source_len, uint64_t offset,
@@ -220,10 +244,10 @@ static int source_read(uint64_t base, size_t source_len, uint64_t offset,
 static int run_literal(unsigned definitions, int duplicate, int long_names,
                        int final_expr, uint64_t source_base,
                        const char *literal, uint64_t expected,
-                       uint8_t expected_error) {
+                       uint8_t expected_error, int references) {
     size_t source_len;
     if (build_literal(definitions, duplicate, long_names, final_expr,
-                      source_base, literal, &source_len))
+                      source_base, literal, references, &source_len))
         return 10;
 #ifdef SIGMAL_PROOF_OUTPUT
     last_source_len = source_len;
@@ -236,7 +260,8 @@ static int run_literal(unsigned definitions, int duplicate, int long_names,
     put_word(input + 17, source_base + source_len);
     size_t input_len = 25;
     scratch[SCRATCH_WORDS] = UINT64_C(0x123456789abcdef0);
-    for (unsigned step = 0; step < definitions * (definitions + 10) + 100; ++step) {
+    for (unsigned step = 0; step < definitions * (2 * definitions + 20) + 100;
+         ++step) {
         size_t output_len = 0;
         int status = unitStore(input, input_len, output, sizeof output,
                                &output_len, scratch, SCRATCH_WORDS);
@@ -244,7 +269,9 @@ static int run_literal(unsigned definitions, int duplicate, int long_names,
             return 11;
         if (status == 4)
             return ((expected_error != 0 && output_len == 1 &&
-                     output[0] == expected_error && log_len == 0) ||
+                     output[0] == expected_error &&
+                     log_len == (references == 5 ? definitions - 1 : 0) *
+                                ROW_BYTES) ||
                     (duplicate >= 0 && output_len == 1 && output[0] == 6 &&
                      log_len == (definitions - 1) * ROW_BYTES) ||
                     (final_expr && output_len == 1 && output[0] == 2 &&
@@ -270,6 +297,11 @@ static int run_literal(unsigned definitions, int duplicate, int long_names,
         uint64_t log_end = word(state + 24);
         uint64_t first = word(state + 32);
         uint64_t end = word(state + 40);
+        uint64_t mode = word(state + 128);
+        if (mode == 2) {
+            first = word(state + 96);
+            end = word(state + 104);
+        }
         uint64_t scan = word(state + 56);
         uint64_t prior_first = word(state + 64);
         uint64_t compared = word(state + 80);
@@ -297,12 +329,20 @@ static int run_literal(unsigned definitions, int duplicate, int long_names,
             if (source_read(source_base, source_len, offset, size, &data))
                 return 23;
         } else if (phase == 6) {
-            uint64_t wanted = literal ? expected :
+            size_t index = (size_t)(log_end / ROW_BYTES);
+            int is_reference = references &&
+                (index != 0 || references == 3 || references == 4);
+            uint64_t wanted = is_reference ?
+                (references == 3 ? index : references == 4 ? index + 1 :
+                 references == 5 ? 999 :
+                 references == 2 && index + 1 == definitions ? 0 : index - 1) :
+                literal ? expected :
                 distinct_literals[(log_end / ROW_BYTES) %
                     (sizeof distinct_literals /
                      sizeof distinct_literals[0])].value;
             if (output_len != PREFIX_BYTES + ROW_BYTES ||
-                word(output + PREFIX_BYTES + 24) != wanted)
+                word(output + PREFIX_BYTES + 24) != (uint64_t)is_reference ||
+                word(output + PREFIX_BYTES + 32) != wanted)
                 return 24;
             if (write_row(log_end, output + PREFIX_BYTES, &log_len) ||
                 (log_end == 0 &&
@@ -334,7 +374,7 @@ static int run_literal(unsigned definitions, int duplicate, int long_names,
 static int run(unsigned definitions, int duplicate, int long_names,
                int final_expr, uint64_t source_base) {
     return run_literal(definitions, duplicate, long_names, final_expr,
-                       source_base, "1", 1, 0);
+                       source_base, "1", 1, 0, 0);
 }
 
 static int check_retries(void) {
@@ -442,19 +482,19 @@ int check_unit_store(void) {
     };
     for (size_t i = 0; i < sizeof numerals / sizeof numerals[0]; ++i)
         if (run_literal(1, -1, 0, 0, 0, numerals[i].text,
-                        numerals[i].value, numerals[i].error) != 0)
+                        numerals[i].value, numerals[i].error, 0) != 0)
             return 15 + (int)i;
     char edge[34];
     for (size_t i = 0; i < 33; ++i)
         edge[i] = '0';
     edge[31] = '1';
     edge[32] = '\0';
-    if (run_literal(1, -1, 0, 0, 0, edge, 1, 0) != 0)
+    if (run_literal(1, -1, 0, 0, 0, edge, 1, 0, 0) != 0)
         return 30;
     edge[31] = '0';
     edge[32] = '1';
     edge[33] = '\0';
-    if (run_literal(1, -1, 0, 0, 0, edge, 1, 0) != 0)
+    if (run_literal(1, -1, 0, 0, 0, edge, 1, 0, 0) != 0)
         return 31;
     char overflow[53];
     for (size_t i = 0; i < 32; ++i)
@@ -463,8 +503,27 @@ int check_unit_store(void) {
     for (size_t i = 0; i < 20; ++i)
         overflow[32 + i] = past_u64[i];
     overflow[52] = '\0';
-    if (run_literal(1, -1, 0, 0, 0, overflow, 0, 2) != 0)
+    if (run_literal(1, -1, 0, 0, 0, overflow, 0, 2, 0) != 0)
         return 32;
+    if (run_literal(2, -1, 0, 0, 0, "1", 1, 0, 1) != 0)
+        return 33;
+    if (run_literal(3, -1, 0, 0, 0, "1", 1, 0, 2) != 0)
+        return 34;
+    if (run_literal(2, -1, 1, 0, 0, "1", 1, 0, 1) != 0)
+        return 35;
+    if (run_literal(3, -1, 2, 0, 0, "1", 1, 0, 1) != 0)
+        return 40;
+    if (run_literal(2, -1, 0, 0, UINT64_C(0x100000000),
+                    "1", 1, 0, 1) != 0)
+        return 36;
+    if (run_literal(1, -1, 0, 0, 0, "1", 1, 5, 3) != 0)
+        return 37;
+    if (run_literal(2, -1, 0, 0, 0, "1", 1, 5, 4) != 0)
+        return 38;
+    if (run_literal(2, -1, 0, 0, 0, "1", 1, 5, 5) != 0)
+        return 41;
+    if (run_literal(2, 0, 0, 0, 0, "1", 1, 0, 1) != 0)
+        return 39;
     return 0;
 }
 
@@ -478,11 +537,11 @@ int check_unit_log_proof(void) {
     uint8_t start[10] = {0, 7}, step[1 + 24 + 1 + ROW_BYTES] = {0};
     uint8_t result[256];
     size_t length = 0;
-    put_word(start + 2, ROW_BYTES);
+    put_word(start + 2, 2 * ROW_BYTES);
     if (unitLogProof(start, sizeof start, result, sizeof result, &length,
                      wasm_proof_scratch, 65536) != 0 ||
         length < 33 || result[0] != 1 || word(result + 1) != 0 ||
-        word(result + 9) != ROW_BYTES || word(result + 25) != 0)
+        word(result + 9) != 2 * ROW_BYTES || word(result + 25) != 0)
         return 1;
     uint64_t next_out = word(result + 17);
     step[0] = 1;
@@ -491,13 +550,24 @@ int check_unit_log_proof(void) {
     put_word(step + 26, 0);
     put_word(step + 34, 4);
     put_word(step + 42, 0);
+    put_word(step + 58, 1);
+    if (unitLogProof(step, sizeof step, result, sizeof result, &length,
+                     wasm_proof_scratch, 65536) != 0 ||
+        length <= 33 || result[0] != 1 ||
+        word(result + 25) != next_out || result[33] != 0x82)
+        return 2;
+    next_out = word(result + 17);
+    copy_bytes(step + 1, result + 1, 24);
+    put_word(step + 26, 5);
+    put_word(step + 34, 9);
     put_word(step + 50, 1);
+    put_word(step + 58, 0);
     if (unitLogProof(step, sizeof step, result, sizeof result, &length,
                      wasm_proof_scratch, 65536) != 0 ||
         length < 33 + sizeof suffix || result[0] != 2 ||
         word(result + 25) != next_out || result[33] != 0x82 ||
         !equal_bytes(result + length - sizeof suffix, suffix, sizeof suffix))
-        return 2;
+        return 3;
     return 0;
 }
 #endif
@@ -614,6 +684,23 @@ static int check_proof_retries(void) {
                      proof_scratch, 65536) != 0 ||
         again_len != length || !equal_bytes(result, again, length))
         return 5;
+    put_word(frame + 50, 1);
+    put_word(frame + 58, 0);
+    if (unitLogProof(frame, sizeof frame, again, sizeof again, &again_len,
+                     proof_scratch, 65536) != 4 ||
+        again_len != 1 || again[0] != 1)
+        return 12;
+    put_word(frame + 50, 2);
+    if (unitLogProof(frame, sizeof frame, again, sizeof again, &again_len,
+                     proof_scratch, 65536) != 4 ||
+        again_len != 1 || again[0] != 1)
+        return 14;
+    copy_bytes(frame + 26, log_rows, ROW_BYTES);
+    frame[66] = 1;
+    if (unitLogProof(frame, sizeof frame, again, sizeof again, &again_len,
+                     proof_scratch, 65536) != 4 ||
+        again_len != 1 || again[0] != 253)
+        return 13;
     return 0;
 }
 
@@ -625,17 +712,26 @@ int main(int argc, char **argv) {
     if (*end != '\0' || count > MAX_DEFINITIONS)
         return 1;
     const char *literal = argc == 4 ? argv[3] : "1";
+    int references = 0, long_names = 0;
     uint64_t parsed = 1;
+    if (literal[0] == '\0')
+        return 1;
     if (literal[0] == 'd' && literal[1] == '\0') {
         literal = NULL;
+    } else if (literal[1] == '\0' &&
+               (literal[0] == 'r' || literal[0] == 'f' ||
+                literal[0] == 'l' || literal[0] == 'v')) {
+        references = literal[0] == 'f' ? 2 : 1;
+        long_names = literal[0] == 'v' ? 2 : literal[0] == 'l' ? 1 : 0;
+        literal = "1";
     } else {
         errno = 0;
         parsed = (uint64_t)strtoull(literal, &end, 10);
         if (errno != 0 || *end != '\0')
             return 1;
     }
-    if (run_literal((unsigned)count, -1, 0, 0, 0,
-                    literal, parsed, 0) != 0)
+    if (run_literal((unsigned)count, -1, long_names, 0, 0,
+                    literal, parsed, 0, references) != 0)
         return 2;
     if (count != 0 && check_proof_retries() != 0)
         return 6;
@@ -647,7 +743,7 @@ int main(int argc, char **argv) {
         if (argv[1][0] == 'm') {
             if (count == 0)
                 return 1;
-            log_rows[24] ^= 1;
+            log_rows[32] ^= 1;
         }
         size_t proof_len = 0;
         if (emit_proof((unsigned)count, &proof_len) != 0)

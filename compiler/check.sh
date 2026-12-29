@@ -1278,6 +1278,25 @@ case $(uname -s):$(uname -m) in
                 < "$work/source-proof-import.sigmal" \
                 > "$work/stored-replayed-$n.cbor"
         done
+        for pair in 2:r 3:r 3:f 2:l 3:v 25:r 26:r; do
+            n=${pair%%:*}
+            shape=${pair#*:}
+            "$work/unit-log-proof-caller" s "$n" "$shape" \
+                > "$work/stored-source-$n-$shape.sigmal"
+            "$work/unit-log-proof-caller" p "$n" "$shape" \
+                > "$work/stored-proof-$n-$shape.cbor"
+            "$work/source-raw-proof" < "$work/stored-source-$n-$shape.sigmal" \
+                > "$work/stored-reference-$n-$shape.cbor"
+            cmp "$work/stored-proof-$n-$shape.cbor" \
+                "$work/stored-reference-$n-$shape.cbor"
+            "$cli" prove --portable "p=$work/stored-proof-$n-$shape.cbor" \
+                < "$work/source-proof-import.sigmal" \
+                > "$work/stored-replayed-$n-$shape.cbor"
+        done
+        if cmp -s "$work/stored-proof-3-r.cbor" \
+            "$work/stored-proof-3-f.cbor"; then
+            exit 1
+        fi
         "$work/unit-log-proof-caller" s 25 d > "$work/stored-distinct.sigmal"
         "$work/unit-log-proof-caller" p 25 d > "$work/stored-distinct.cbor"
         "$work/source-raw-proof" < "$work/stored-distinct.sigmal" \
