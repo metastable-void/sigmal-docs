@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+use alloc::vec::Vec;
 use core::iter::Peekable;
 use core::ops::Range;
 
@@ -6,6 +7,8 @@ use core::ops::Range;
 pub(super) enum FenceError {
     PositionTooLarge,
     Unterminated,
+    Allocation,
+    TokenLimit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,9 +23,37 @@ pub(super) enum Kind {
 pub(super) struct Source<I: Iterator> {
     pub(super) chars: Peekable<I>,
     pub(super) offset: usize,
+    raw: Vec<u8>,
+    max_raw: usize,
+    capturing: bool,
 }
 
 impl<E: Copy + From<FenceError>, I: Iterator<Item = Result<char, E>>> Source<I> {
+    pub(super) fn new(chars: I, offset: usize) -> Self {
+        Self {
+            chars: chars.peekable(),
+            offset,
+            raw: Vec::new(),
+            max_raw: usize::MAX,
+            capturing: false,
+        }
+    }
+
+    pub(super) fn start_token(&mut self, max_raw: usize) {
+        self.raw.clear();
+        self.max_raw = max_raw;
+        self.capturing = true;
+    }
+
+    pub(super) fn end_token(&mut self) -> Vec<u8> {
+        self.capturing = false;
+        core::mem::take(&mut self.raw)
+    }
+
+    pub(super) fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+
     pub(super) fn peek(&mut self) -> Result<Option<char>, E> {
         self.chars.peek().copied().transpose()
     }
@@ -34,6 +65,16 @@ impl<E: Copy + From<FenceError>, I: Iterator<Item = Result<char, E>>> Source<I> 
                 .offset
                 .checked_add(c.len_utf8())
                 .ok_or(FenceError::PositionTooLarge)?;
+            if self.capturing {
+                if c.len_utf8() > self.max_raw.saturating_sub(self.raw.len()) {
+                    return Err(FenceError::TokenLimit.into());
+                }
+                self.raw
+                    .try_reserve(c.len_utf8())
+                    .map_err(|_| FenceError::Allocation)?;
+                self.raw
+                    .extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
         }
         Ok(next)
     }

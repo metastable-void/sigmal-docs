@@ -54,10 +54,8 @@ impl Snapshot {
                 tokens.update(spelling);
             }
         }
-        let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
-        transcript.extend_from_slice(&tokens.finish());
         Self {
-            digest: replay::digest(&transcript),
+            digest: source_digest(tokens.finish()),
             dependencies: replay::digest(b"sigmal-interface-v4-dependencies"),
             contracts: false,
             package_evidence: false,
@@ -112,6 +110,12 @@ impl Snapshot {
     }
 }
 
+pub(super) fn source_digest(tokens: [u8; 32]) -> [u8; 32] {
+    let mut transcript = b"sigmal-interface-inputs-v3-source".to_vec();
+    transcript.extend_from_slice(&tokens);
+    replay::digest(&transcript)
+}
+
 fn missing(key: &Symbol) -> Diagnostic {
     Diagnostic {
         kind: ErrorKind::InputMissing,
@@ -133,8 +137,11 @@ impl Inputs<'_> {
     }
 
     pub(super) fn source_tokens(&mut self, source: &[u8], tokens: &[crate::lexer::Token]) {
-        self.snapshots.last_mut().expect("checking a unit").digest =
-            Snapshot::source(source, tokens).digest;
+        self.source_digest(Snapshot::source(source, tokens).digest);
+    }
+
+    pub(super) fn source_digest(&mut self, digest: [u8; 32]) {
+        self.snapshots.last_mut().expect("checking a unit").digest = digest;
     }
 
     pub(super) fn current_snapshot(&self) -> [u8; 32] {
@@ -292,13 +299,18 @@ impl Checker<'_> {
         result
     }
 
-    pub(super) fn entry(&mut self, source: &[u8], entry_id: Option<&str>) -> Result<Item> {
+    pub(super) fn entry(&mut self, source: Entry<'_>, entry_id: Option<&str>) -> Result<Item> {
         self.inputs.remaining = self.compiler.limits.resolver_bytes;
         self.inputs.named_entry = entry_id.is_some();
         match entry_id {
             None => {
                 self.inputs.begin();
-                let result = self.unit(source.into(), Origin::Entry, 0);
+                let result = match source {
+                    Entry::Bytes(bytes) => self.unit(bytes.into(), Origin::Entry, 0),
+                    Entry::Scanned { tokens, digest, .. } => {
+                        self.unit_scanned(tokens, Origin::Entry, digest, 0)
+                    }
+                };
                 let snapshot = self.inputs.finish();
                 self.inputs.root_snapshot = Some(snapshot.digest());
                 self.inputs.root_dependencies = Some(snapshot.dependencies);
@@ -313,7 +325,12 @@ impl Checker<'_> {
                 "the entry cannot supply unit evidence",
             )),
             Some(id) => {
-                let (item, snapshot) = self.named_unit(id.into(), source.into(), 0)?;
+                let (item, snapshot) = match source {
+                    Entry::Bytes(bytes) => self.named_unit(id.into(), bytes.into(), 0)?,
+                    Entry::Scanned { tokens, digest, .. } => {
+                        self.named_entry_scanned(id.into(), tokens, digest)?
+                    }
+                };
                 self.inputs.root_snapshot = Some(snapshot.digest());
                 self.inputs.root_dependencies = Some(snapshot.dependencies);
                 self.inputs.root_contracts = Some(snapshot.contracts);
@@ -321,6 +338,25 @@ impl Checker<'_> {
                 Ok(item)
             }
         }
+    }
+
+    fn named_entry_scanned(
+        &mut self,
+        id: Rc<str>,
+        tokens: Vec<crate::lexer::Token>,
+        digest: [u8; 32],
+    ) -> Result<(Item, Snapshot)> {
+        self.inputs.path.push(id.clone());
+        self.inputs.begin();
+        let result = self.unit_scanned(tokens, Origin::Unit(id.clone()), digest, 0);
+        self.inputs.path.pop();
+        let snapshot = self.inputs.finish();
+        result.map(|item| (item, snapshot)).map_err(|mut error| {
+            if error.unit.is_none() {
+                error.unit = Some(id.as_ref().into());
+            }
+            error
+        })
     }
 
     fn named_unit(
@@ -505,9 +541,24 @@ mod tests {
 
     #[test]
     fn source_snapshot_matches_the_original_token_transcript() {
+        struct Bytes<'a>(&'a [u8]);
+        impl PinnedSource for Bytes<'_> {
+            fn read_at(
+                &mut self,
+                offset: u64,
+                output: &mut [u8],
+            ) -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError> {
+                let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+                let remaining = self.0.get(start..).unwrap_or_default();
+                let count = remaining.len().min(output.len());
+                output[..count].copy_from_slice(&remaining[..count]);
+                Ok(core::num::NonZeroUsize::new(count))
+            }
+        }
         for source in [
             b"".as_slice(),
             b"s = @{}; s",
+            b"&@{} {}",
             b":: documentation\nx = 1; x",
             b"name = `quoted`; name",
         ] {
@@ -530,6 +581,12 @@ mod tests {
             inputs.begin();
             inputs.source_tokens(source, &lexed);
             assert_eq!(inputs.current_snapshot(), replay::digest(&transcript));
+            let Entry::Scanned { digest, .. } =
+                scan_entry(&mut Bytes(source), source.len()).unwrap()
+            else {
+                panic!("pinned source must be scanned");
+            };
+            assert_eq!(digest, Snapshot::source(source, &lexed).digest);
         }
     }
 

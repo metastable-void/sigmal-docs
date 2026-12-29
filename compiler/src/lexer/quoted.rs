@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 // PORTED(sigmal-docs@a55fb57:book/src/examples/quoted-token.rs): Decode a complete UTF-8 unit and stop on the first refused byte.
-use super::comments::{FenceError, Source};
+use super::{
+    ReadError,
+    comments::{FenceError, Source},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Error {
@@ -10,6 +13,8 @@ pub(super) enum Error {
     NonAsciiByte,
     InteriorNul,
     Allocation,
+    TokenLimit,
+    Read(ReadError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +46,8 @@ impl From<FenceError> for Error {
         match error {
             FenceError::PositionTooLarge => Self::PositionTooLarge,
             FenceError::Unterminated => Self::Unterminated,
+            FenceError::Allocation => Self::Allocation,
+            FenceError::TokenLimit => Self::TokenLimit,
         }
     }
 }

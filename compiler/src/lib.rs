@@ -337,6 +337,19 @@ pub enum ProviderError {
     Failed,
 }
 
+/// Read one pinned source revision into caller-owned storage. A short read is
+/// permitted; `None` confirms the end. The compiler requests successive offsets,
+/// so a forward-only stream can implement this contract without seeking. Do not
+/// change the selected bytes during a check.
+pub trait PinnedSource {
+    // DECISION(2026-12-29): A nonempty read and confirmed end have distinct results. Why: an empty nonfinal chunk must not silently truncate a checked unit.
+    fn read_at(
+        &mut self,
+        offset: u64,
+        output: &mut [u8],
+    ) -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>;
+}
+
 /// Propagate a refused chunk to the caller with `offer(bytes)?`.
 pub type ProviderResult = core::result::Result<(), ProviderError>;
 
@@ -549,7 +562,7 @@ impl Compiler {
         self.require_claims()?;
         check::check(
             self,
-            source,
+            check::Entry::Bytes(source),
             None,
             |_, _| Err(ProviderError::Missing),
             imports,
@@ -579,7 +592,7 @@ impl Compiler {
         self.require_claims()?;
         check::check(
             self,
-            expected_type,
+            check::Entry::Bytes(expected_type),
             None,
             |_, _| Err(ProviderError::Missing),
             provider,
@@ -602,7 +615,7 @@ impl Compiler {
         self.require_empty_table()?;
         check::check(
             self,
-            expected_type,
+            check::Entry::Bytes(expected_type),
             entry_id,
             resolve,
             imports,
@@ -636,6 +649,44 @@ impl Compiler {
         imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
         self.require_empty_table()?;
+        check::check(
+            self,
+            check::Entry::Bytes(source),
+            entry_id,
+            resolve,
+            imports,
+            None,
+        )
+    }
+
+    /// Check a source supplied by a pinned reader without keeping its complete
+    /// byte image. Reads advance from offset zero and may be short. The token
+    /// and checked-term limits still apply, so memory can grow with live syntax
+    /// and definitions. Imports use the same resolver as [Self::check_resolved].
+    pub fn check_pinned(
+        &self,
+        source: &mut dyn PinnedSource,
+        entry_id: Option<&str>,
+        resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
+        self.require_empty_table()?;
+        if let Some(id) = entry_id {
+            if id.is_empty() || id.len() > MAX_ID_BYTES {
+                return Err(Diagnostic::unsupported("invalid entry unit ID"));
+            }
+            if self.evidence.contains_key(id) {
+                return Err(Diagnostic::unsupported(
+                    "the entry cannot supply unit evidence",
+                ));
+            }
+        }
+        let source = check::scan_entry(source, self.limits.source_bytes).map_err(|mut error| {
+            if let Some(id) = entry_id {
+                error.unit = Some(id.into());
+            }
+            error
+        })?;
         check::check(self, source, entry_id, resolve, imports, None)
     }
 

@@ -8,8 +8,18 @@ use quoted::Quote;
 mod comments;
 #[path = "lexer/quoted.rs"]
 mod quoted;
+#[path = "lexer/stream.rs"]
+mod stream;
 #[path = "lexer/unicode.rs"]
 mod unicode;
+pub(crate) use stream::lex as lex_stream;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReadError {
+    InvalidUtf8(u64, u64),
+    SourceLimit(u64),
+    ProviderFailed(u64),
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Token {
@@ -160,10 +170,7 @@ fn scan(
             continue;
         }
         if s.starts_with("::") {
-            let mut source = comments::Source {
-                chars: s.chars().map(Ok::<_, comments::FenceError>).peekable(),
-                offset: i,
-            };
+            let mut source = comments::Source::new(s.chars().map(Ok::<_, comments::FenceError>), i);
             source.at_colon().map_err(|_| {
                 emit(HighlightSpan {
                     span: start..source.offset,
@@ -179,10 +186,8 @@ fn scan(
             continue;
         }
         let kind = if let Some((form, len)) = Quote::prefix(s) {
-            let mut source = comments::Source {
-                chars: s[len..].chars().map(Ok::<_, quoted::Error>).peekable(),
-                offset: i + len,
-            };
+            let mut source =
+                comments::Source::new(s[len..].chars().map(Ok::<_, quoted::Error>), i + len);
             let mut bytes = Vec::new();
             if let Err(error) = source.quoted(form, |byte| {
                 bytes
@@ -207,6 +212,10 @@ fn scan(
                             crate::Diagnostic::limit("cannot allocate quoted token").at(&span)
                         );
                     }
+                    quoted::Error::TokenLimit => {
+                        return Err(crate::Diagnostic::limit("token byte limit exceeded").at(&span));
+                    }
+                    quoted::Error::Read(_) => unreachable!("slice lexer cannot fail to read"),
                     quoted::Error::PositionTooLarge => {
                         return Err(crate::Diagnostic::limit("source position too large").at(&span));
                     }
@@ -839,10 +848,7 @@ mod boundary_tests {
             (Quote::Bytes, "\\xff\"", 0xff, 4),
             (Quote::C, "a\"", 0, 2),
         ] {
-            let mut source = comments::Source {
-                chars: input.chars().map(Ok::<_, quoted::Error>).peekable(),
-                offset: 0,
-            };
+            let mut source = comments::Source::new(input.chars().map(Ok::<_, quoted::Error>), 0);
             let result = source.quoted(form, |byte| {
                 if byte == stop {
                     Err(quoted::Error::Allocation)

@@ -3197,6 +3197,35 @@ assert_eq!(unit.as_nat(), Some(1));
 
 `Compiler::add_unit_owned` transfers a `Vec<u8>` without copying its buffer. `Compiler::unit_source` returns the registered bytes for diagnostics. `Compiler::add_unit` accepts a borrowed slice and copies it into the in-memory table.
 
+### Checking an entry from pinned storage
+
+`Compiler::check_pinned` reads an entry source through the `no_std` `PinnedSource` trait. Its `read_at(offset, output)` call asks for bytes at successive 64-bit offsets. `Some(nonzero_length)` is a successful read, which may be short; `None` confirms the end. The caller must keep the selected revision fixed until the request completes. A forward-only stream can implement this contract by accepting the requested next offset, while a file or object store can serve the same requests by range. An empty but nonfinal chunk from a push provider must wait for more data or return a provider error. It cannot report end of source.
+
+```rust,ignore
+use sigmal::{Compiler, PinnedSource, ProviderError};
+
+struct Reader<'a>(&'a [u8]);
+impl PinnedSource for Reader<'_> {
+    fn read_at(&mut self, offset: u64, out: &mut [u8])
+        -> Result<Option<core::num::NonZeroUsize>, ProviderError> {
+        let start = usize::try_from(offset).map_err(|_| ProviderError::Failed)?;
+        let available = self.0.get(start..).unwrap_or_default();
+        let count = out.len().min(available.len());
+        out[..count].copy_from_slice(&available[..count]);
+        Ok(core::num::NonZeroUsize::new(count))
+    }
+}
+
+let compiler = Compiler::new();
+let mut source = Reader(b"x = 7; x");
+let checked = compiler.check_pinned(&mut source, None,
+    |_, _| Err(ProviderError::Missing),
+    |_, _| Err(ProviderError::Missing))?;
+assert_eq!(checked.as_nat(), Some(7));
+```
+
+The compiler decodes UTF-8, scans comments and tokens, and finishes the source token transcript before checking imports or terms. It keeps tokens and checked terms, but not the complete source bytes. The first profile still limits a source to 32,768 tokens and one token spelling to 16 MiB. Raise `Limits::source_bytes` when the caller can supply a larger unit; its default is 1 MiB. The CLI, C API, imported source units, and raw byte units still use their in-memory paths. [Large-input status](implementation-gaps.md#large-inputs-and-self-hosting)
+
 For binary data, `Compiler::add_raw_unit("weights", bytes)` registers an immutable `ByteString` value. `bytes` can be an owned vector or a borrowed slice; the latter is copied for this in-memory table. The registered allocation is shared with checked and cloned kernels. Pass `--raw weights=weights.bin` to `sigmalc` to make the file's exact bytes available as `.weights`, including invalid UTF-8 and zero bytes. The C `sigmal_build_with_evidence_into` entry uses `SIGMAL_EVIDENCE_RAW` in its evidence table. A registered raw ID takes precedence over resolver source lookup for that ID. Source units continue to use `--unit` or `Compiler::add_unit`. Program IR generation charges its work allowance during formatting of a large embedded byte literal. The current in-memory raw path is limited by `resolver_bytes`; [large storage-backed units](implementation-gaps.md#large-inputs-and-self-hosting) remain open.
 
 The returned `Checked` value also offers `as_u8`, `as_u16`, `as_u32`, `as_u64`, the corresponding [signed accessors](#adding-signed-bytes), [floating-point bit accessors](#rounding-a-literal-to-a-floating-point-format) and `llvm_ir`. With [an embedded backend](#choosing-an-output-target), `object` and `link` take an export name, an argument count and a target. Each returns an owned byte vector on success. Keep the supplied snapshot so you can interpret [diagnostic locations](compiler-library.md#locating-a-diagnostic-in-source). For a failed lookup, the compiler reports the key of the unit that performed the lookup and the byte range of the missing name. In `U.Bad` the range covers only `Bad`. For a quoted name it includes both backticks and the original escape sequences.

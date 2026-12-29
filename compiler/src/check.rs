@@ -17,8 +17,8 @@ pub(crate) mod sites;
 mod symbols;
 
 use crate::{
-    Checked, Compiler, Diagnostic, Lookup, ProviderError, ProviderResult, Result, kernel::*, lexer,
-    parser, syntax::*,
+    Checked, Compiler, Diagnostic, Lookup, PinnedSource, ProviderError, ProviderResult, Result,
+    kernel::*, lexer, parser, syntax::*,
 };
 use alloc::{borrow::Cow, collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use core::cell::OnceCell;
@@ -133,14 +133,47 @@ impl Application {
     }
 }
 
+pub(crate) enum Entry<'a> {
+    Bytes(&'a [u8]),
+    Scanned {
+        tokens: Vec<lexer::Token>,
+        length: usize,
+        digest: [u8; 32],
+    },
+}
+
+impl Entry<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Bytes(bytes) => bytes.len(),
+            Self::Scanned { length, .. } => *length,
+        }
+    }
+}
+
+pub(crate) fn scan_entry(source: &mut dyn PinnedSource, limit: usize) -> Result<Entry<'static>> {
+    let mut transcript = replay::Sha256::new();
+    transcript.update(b"sigmal-interface-inputs-v3-tokens");
+    let (tokens, length) = lexer::lex_stream(source, limit, |spelling| {
+        transcript.update(&(spelling.len() as u64).to_be_bytes());
+        transcript.update(spelling);
+    })?;
+    Ok(Entry::Scanned {
+        tokens,
+        length,
+        digest: resolver::source_digest(transcript.finish()),
+    })
+}
+
 pub(crate) fn check(
     compiler: &Compiler,
-    source: &[u8],
+    source: Entry<'_>,
     entry_id: Option<&str>,
     mut provider: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     mut imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     proof: Option<&[u8]>,
 ) -> Result<Checked> {
+    let source_len = source.len();
     if let Some(bytes) = proof.filter(|p| p.len() > compiler.limits.source_bytes) {
         return Err(replay::Role::Request(entry_id).error(
             bytes.len(),
@@ -154,7 +187,7 @@ pub(crate) fn check(
     let mut result = checker.entry(source, entry_id)?;
     if let Some(bytes) = proof {
         result =
-            checker.verify_package(result, source.len(), replay::Role::Request(entry_id), bytes)?;
+            checker.verify_package(result, source_len, replay::Role::Request(entry_id), bytes)?;
     }
     let mut snapshot = checker
         .inputs
@@ -336,6 +369,18 @@ impl<'a> Checker<'a> {
         // The syntax owns its text. Release a fetched unit before checking
         // its imports so a dependency chain can reuse the same buffer space.
         drop(input);
+        self.term(&body, &mut Env::default(), None, depth)
+    }
+
+    fn unit_scanned(
+        &mut self,
+        tokens: Vec<lexer::Token>,
+        origin: Origin,
+        digest: [u8; 32],
+        depth: usize,
+    ) -> Result<Item> {
+        self.inputs.source_digest(digest);
+        let body = parser::parse_unit_tokens(tokens, origin)?;
         self.term(&body, &mut Env::default(), None, depth)
     }
 
