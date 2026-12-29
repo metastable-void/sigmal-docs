@@ -16,7 +16,7 @@ The Rust prototype already checks source and proofs, emits native and Wasm code,
 | [Safe libraries](#o1-enforcing-safe-authority) | The ownership checker rejects duplicate exclusive uses and tracks local loans. | Publish complete usage evidence and retain grants through pending work and cleanup. |
 | [Compiler delivery](#foreign-interfaces-lowering-and-artifacts) | Rust and C kernel hosts obtain linked bytes in memory and run the checksum export. | Finish the outstanding backend, recovery, and cross-target cases before a complete release. |
 
-The pure checker has no LLVM dependency. The raw target can be exercised before the safe libraries exist. Current target work prioritizes x86-64 and AArch64 Linux, x86-64 and AArch64 macOS without Apple SDKs, and x86-64 Windows without Visual Studio. Additional target and library work appears at the end.
+The pure checker has no LLVM dependency. The raw target can be exercised before the safe libraries exist. Current target work prioritizes both native compiler hosts and linked Sigmal outputs for x86-64 and AArch64 Linux, x86-64 and AArch64 macOS, and x86-64 Windows. Sigmal output builds must not require an Apple SDK or Visual Studio. Compiler host builds may use the ordinary Rust target toolchain. FreeBSD compiler hosts and outputs are a secondary target tier, starting with x86-64. Additional target and library work appears below.
 
 ## Source text and elaboration
 
@@ -690,7 +690,7 @@ The [two-byte option source fixture](option-wire.md#running-the-callers-from-the
 
 The [checked function example](running-compiler.md#importing-a-checked-function) supplies a source client, the library’s type, a closed package and an export signature. The C test compares the linked Wasm and ELF bytes with a source build. In QEMU, [separate boots](running-compiler.md#checking-a-proof-across-boots) publish the function, pin its definition by digest and compile the client against that reference. The Wasm caller and a separately booted x86-64 program both get `42` from `addTwo(40)`.
 
-A first profile can explicitly defer proof-assistant tactics, effect rows, error-propagation shorthand, cross-language unwinding, additional artifact formats, and reproducibility of packaging or signing. The [doc-comment fixture](core/source-tokens.md#which-binding-a-doc-comment-describes) checks attachment to two same-named bindings across formatting, and to record fields and constructors. A comment before a final expression describes no item. Implementation choices such as internal symbol numbering, resolver storage, or the kernel's choice of normalization algorithm can remain private wherever the observable rules above determine the result.
+A focused conformance profile can defer proof-assistant tactics, effect rows, error-propagation shorthand, cross-language unwinding, additional artifact formats, and reproducibility of packaging or signing. Such a profile does not narrow the [first release gate](#implementation-priorities): every feature still marked open in this book must be completed before `0.1.0` is released. The [doc-comment fixture](core/source-tokens.md#which-binding-a-doc-comment-describes) checks attachment to two same-named bindings across formatting, and to record fields and constructors. A comment before a final expression describes no item. Implementation choices such as internal symbol numbering, resolver storage, or the kernel's choice of normalization algorithm can remain private wherever the observable rules above determine the result.
 
 ## Running the Rust fixtures
 

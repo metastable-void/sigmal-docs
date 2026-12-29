@@ -18,6 +18,8 @@ Choose the adapter per platform. On macOS it can call documented functions in `l
 
 The target profile can supply the declarations and linker inputs for those calls. A Linux host can build a Windows DLL that uses `KERNEL32.dll` or a macOS dynamic library that uses `libSystem` without installing the vendor’s development tools. [Cross-linking Windows and macOS](compilation.md#cross-linking-windows-and-macos-without-a-vendor-sdk)
 
+The current porting priority covers compiler hosts and Sigmal output targets on x86-64 and AArch64 Linux, x86-64 and AArch64 macOS, and x86-64 Windows. FreeBSD hosts and outputs are a secondary tier, beginning with x86-64. A compiler host may use its ordinary Rust build toolchain. Compiling and linking Sigmal output for macOS or Windows must not depend on an Apple SDK or Visual Studio: the target profile supplies the ABI declarations and explicit link inputs it needs. Each hosted library still needs an implementation and tests for the OS services it promises; sharing a CPU target does not supply those services.
+
 ### What it costs to support a target
 
 For each hosted target, Sigmal takes responsibility for the work a libc would otherwise do for the operations the profile promises. A port must implement or bind each operation, translate native errors into its published results, and test those results on the supported OS versions. For example, a portable byte reader needs to distinguish a delivered byte, end of input, and an error on every target. A Linux system-call handler and a Windows handler can satisfy that contract through different platform interfaces. [Reader contract](#a-reader-shared-between-two-environments)
