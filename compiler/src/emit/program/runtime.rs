@@ -357,6 +357,11 @@ decode_done:
             )
             .unwrap();
             for (index, byte) in bytes.iter().enumerate() {
+                // DECISION(2026-12-29): Charge literal IR every 4096 bytes. Why: a rejected asset must not allocate its full IR first. Rejected: charging only after emission (it can exhaust host memory).
+                if index % 4096 == 0 {
+                    program.kernel.spend(ir.len() - charged)?;
+                    charged = ir.len();
+                }
                 if index != 0 {
                     ir.push_str(", ");
                 }

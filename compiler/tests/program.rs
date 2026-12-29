@@ -604,6 +604,32 @@ fn byte_string_value_lowers_through_an_option() {
 }
 
 #[test]
+fn raw_literal_ir_respects_the_checking_allowance() {
+    let source = include_str!("../../book/src/examples/program-byte-string-value.sigmal")
+        .replace("b\"\\x00\\xffdata\\n\"", "(.asset)");
+    let mut small = Compiler::new();
+    small.add_raw_unit("asset", vec![42; 16 * 1024]).unwrap();
+    let checked = small.check(source.as_bytes()).unwrap();
+    assert!(
+        checked
+            .program_ir("smallRaw", Target::X86_64)
+            .unwrap()
+            .contains("[16384 x i8]")
+    );
+
+    let mut large = Compiler::new();
+    large.add_raw_unit("asset", vec![42; 256 * 1024]).unwrap();
+    let checked = large.check(source.as_bytes()).unwrap();
+    assert_eq!(
+        checked
+            .program_ir("largeRaw", Target::X86_64)
+            .unwrap_err()
+            .kind,
+        ErrorKind::Limit
+    );
+}
+
+#[test]
 fn byte_string_runtime_position_keeps_its_checked_bounds() {
     let unit = Compiler::new()
         .check(include_bytes!(
