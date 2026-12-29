@@ -1,0 +1,31 @@
+&{ List; Result; } = .std.core;
+&{ U8; eqWord64; } = .machine;
+bytes = .std.core.bytes;
+core = .sourceCheckCore;
+Bytes = List U8;
+
+:: Carry Nat and an identity function across three consecutive source items.
+:: Their absolute offsets cross 2^32, including the final numeral's span.
+typeRows = bytes.toList b"\x0a\xf5\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09\xf0\xff\xff\xff\x00\x00\x00\x00\xf7\xff\xff\xff\x00\x00\x00\x00";
+functionRows = bytes.toList b"\x08\x01\x00\x00\x00\x01\x00\x00\x00\xf0\xff\xff\xff\x00\x00\x00\x00\x06\xfd\xff\xff\xff\x00\x00\x00\x00\xfe\xff\xff\xff\x00\x00\x00\x00\x08\x09\x00\x00\x00\x01\x00\x00\x00\xf0\xff\xff\xff\x00\x00\x00\x00\x08\x0f\x00\x00\x00\x01\x00\x00\x00\xfd\xff\xff\xff\x00\x00\x00\x00\x07\xfa\xff\xff\xff\x00\x00\x00\x00\x10\x00\x00\x00\x01\x00\x00\x00\x09\xf7\xff\xff\xff\x00\x00\x00\x00\x11\x00\x00\x00\x01\x00\x00\x00";
+finalRows = bytes.toList b"\x08\x11\x00\x00\x00\x01\x00\x00\x00\xf7\xff\xff\xff\x00\x00\x00\x00\x02\x14\x00\x00\x00\x01\x00\x00\x00\x16\x00\x00\x00\x01\x00\x00\x00\x04\x11\x00\x00\x00\x01\x00\x00\x00\x16\x00\x00\x00\x01\x00\x00\x00";
+failure = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
+\ (input : Bytes) -> Result Bytes Bytes =
+    ^ core.consume 2 typeRows (bytes.toList b"Nat=.n;")
+        0xffff_fff0 0xffff_fff7 4096 core.initial {
+    Err code => failure code;
+    Ok types => ^ core.consume 6 functionRows
+        (bytes.toList b"id=\\ (x : Nat) -> Nat = x;")
+        0xffff_fff7 0x1_0000_0011 4096 (types : core.Check) {
+        Err code => failure code;
+        Ok functions => ^ eqWord64 (core.sourceLength input) 5 {
+            False => failure 8;
+            True => ^ core.consume 3 finalRows input
+                0x1_0000_0011 0x1_0000_0016 4096 functions {
+                Err code => failure code;
+                Ok final => core.finish final;
+            };
+        };
+    };
+}

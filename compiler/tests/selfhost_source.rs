@@ -12,6 +12,10 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
             None,
             |query, offer| {
                 offer(match query {
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
                     Lookup::Text("unitResolve") => b"unitResolve",
                     Lookup::Read("unitResolve") => {
                         include_bytes!("../../book/src/examples/program-unit-resolve.sigmal")
@@ -36,6 +40,74 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
             .unwrap();
         assert!(ir.contains("@sourceCheck("));
     }
+}
+
+#[test]
+fn source_checker_reuses_context_across_source_windows() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 1_000_000;
+    compiler.limits.steps = 10_000_000;
+    let checked = compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/program-source-check-window.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    let proof = checked.eval_program(b"id 24").unwrap().unwrap();
+    assert_eq!(checked.eval_program(b"id xx").unwrap(), Err(vec![8]));
+    assert_eq!(checked.eval_program(b"id 24 extra").unwrap(), Err(vec![8]));
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("checkWindow", 0)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@checkWindow("));
+    }
+
+    let mut replay = Compiler::new();
+    replay.add_portable_package("p", proof).unwrap();
+    let actual = replay.check(b".p").unwrap().into_proof_package().unwrap();
+    let expected = Compiler::new()
+        .check(b"24")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn shared_source_checker_rejects_reused_definition_keys() {
+    const SOURCE: &[u8] = br#"
+        &{ List; } = .std.core;
+        &{ U8; } = .machine;
+        core = .sourceCheckCore;
+        rows = .std.core.bytes.toList b"\x0a\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00\x0a\x0f\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00\x11\x00\x00\x00\x00\x00\x00\x00";
+        result : U8 = ^ core.consume 4 rows (List.Nil U8)
+            0 0 4096 core.initial { Err code => code; Ok _ => 0; };
+        result
+    "#;
+    let checked = Compiler::new()
+        .check_with(SOURCE, None, |query, offer| {
+            offer(match query {
+                Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                Lookup::Read("sourceCheckCore") => {
+                    include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                }
+                _ => panic!("{query:?}"),
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(checked.as_u8(), Some(8));
 }
 
 #[test]

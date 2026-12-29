@@ -1150,6 +1150,7 @@ case $(uname -s):$(uname -m) in
             'check_simple() => i32:0'
         "$cli" x86_64-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1215,6 +1216,7 @@ case $(uname -s):$(uname -m) in
         "$work/source-proof-id-caller"
         "$cli" wasm32-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1268,6 +1270,10 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-source-raw-proof.c \
             "$work/source-check.o" -o "$work/source-raw-proof"
+        printf 'id 24' | "$cli" eval book/src/examples/program-source-check-window.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            > "$work/source-window-proof.cbor"
+        cmp "$work/source-window-proof.cbor" "$work/source-proof-10.cbor"
         for n in 0 1 24 25; do
             "$work/unit-log-proof-caller" s "$n" > "$work/stored-source-$n.sigmal"
             "$work/unit-log-proof-caller" p "$n" > "$work/stored-proof-$n.cbor"
