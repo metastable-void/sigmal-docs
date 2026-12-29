@@ -1293,6 +1293,21 @@ case $(uname -s):$(uname -m) in
                 < "$work/source-proof-import.sigmal" \
                 > "$work/stored-replayed-$n-$shape.cbor"
         done
+        for pair in 0:n 1:n 1:a 25:a 25:z; do
+            n=${pair%%:*}
+            shape=${pair#*:}
+            "$work/unit-log-proof-caller" s "$n" "$shape" \
+                > "$work/stored-final-$n-$shape.sigmal"
+            "$work/unit-log-proof-caller" p "$n" "$shape" \
+                > "$work/stored-final-$n-$shape.cbor"
+            "$work/source-raw-proof" < "$work/stored-final-$n-$shape.sigmal" \
+                > "$work/stored-final-reference-$n-$shape.cbor"
+            cmp "$work/stored-final-$n-$shape.cbor" \
+                "$work/stored-final-reference-$n-$shape.cbor"
+            "$cli" prove --portable "p=$work/stored-final-$n-$shape.cbor" \
+                < "$work/source-proof-import.sigmal" \
+                > "$work/stored-final-replayed-$n-$shape.cbor"
+        done
         if cmp -s "$work/stored-proof-3-r.cbor" \
             "$work/stored-proof-3-f.cbor"; then
             exit 1

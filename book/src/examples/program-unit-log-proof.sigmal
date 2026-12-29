@@ -7,17 +7,19 @@ bytes = .std.core.bytes;
 
 :: Stream a version 2 proof package from the pinned 64-byte rows written
 :: by unitStore. Each call writes one bounded chunk at the returned offset.
-:: Input 0 followed by unitStore's nine-byte completion packet starts the pass.
-:: A later input is 1, the returned row offset, log end and next proof offset, then a
-:: reply tag (0 with exactly one row, or 1 for a failed read).
+:: Input 0 followed by unitStore's 25-byte completion packet (tag 8) starts the pass.
+:: Final kinds are 0 for a Nat numeral, 1 for a definition slot, and 2 for Unit.
+:: A later input is 1, the returned row offset, log end, next proof offset,
+:: final kind and value, then a reply tag (0 with exactly one row, or 1 for a failed read).
 :: Ok is phase 1 for another row or phase 2 for completion, followed by
-:: row offset, log end, next proof offset, write offset and chunk bytes.
+:: row offset, log end, next proof offset, write offset, final kind and value,
+:: and chunk bytes.
 :: The host writes the chunk at that offset before reading the next row.
 :: Retrying a call rewrites the same range; it never appends blindly.
 :: The host pins the checked log revision through the complete pass.
 :: This fixture protocol is not a language ABI.
-:: shortcut: rows carry U64 Nat values or earlier definition slots, and the
-:: final claim is Unit; extend the row format for general terms and final expressions.
+:: shortcut: all rows and nonempty final expressions have type Nat; extend
+:: the row format when the checker handles general terms and types.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -67,51 +69,85 @@ head = \ (major : U8) (n : U64) (tail : Bytes) -> Bytes =
         };
     };
 };
-prefix = bytes.toList
+prefixUnit = bytes.toList
     b"\x88\x6csigmal-proof\x02\x65first\x80\x82\x82\x67profile\x63Nat\x82\x67profile\x64Unit";
-suffix = bytes.toList b"\x82\x0a\x01\x83\x0b\x01\x82\x00\x64unit";
+unitSuffix = bytes.toList b"\x82\x0a\x01\x83\x0b\x01\x82\x00\x64unit";
+numberValue = \ (value : U64) -> Bytes =
+    cons 0x83 (cons 19 (cons 0x81 (cons 0 (head 0 value nil))));
+referenceValue = \ (slot : U64) -> Bytes =
+    cons 0x82 (cons 1 (head 0 slot nil));
 numberDefinition = \ (value : U64) -> Bytes =
-    cons 0x82 (cons 0x82 (cons 10 (cons 0
-    (cons 0x83 (cons 19 (cons 0x81 (cons 0
-    (head 0 value nil))))))));
+    cons 0x82 (cons 0x82 (cons 10 (cons 0 (numberValue value))));
 referenceDefinition = \ (slot : U64) -> Bytes =
-    cons 0x82 (cons 0x82 (cons 10 (cons 0
-    (cons 0x82 (cons 1 (head 0 slot nil))))));
+    cons 0x82 (cons 0x82 (cons 10 (cons 0 (referenceValue slot))));
+finalTerm = \ (kind : U64) (value : U64) -> Bytes =
+    ^ eqWord64 kind 2 {
+    True => unitSuffix;
+    False => append (bytes.toList b"\x82\x0a\x00")
+        (^ eqWord64 kind 0 {
+            True => numberValue value;
+            False => referenceValue value;
+        });
+};
+validFinal = \ (kind : U64) (value : U64) (count : U64) -> Bool =
+    ^ eqWord64 kind 0 {
+    True => Bool.True;
+    False => ^ eqWord64 kind 1 {
+        True => ltWord64 value count;
+        False => ^ eqWord64 kind 2 {
+            True => eqWord64 value 0;
+            False => Bool.False;
+        };
+    };
+};
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
 packet = \ (phase : U8) (at : U64) (end : U64)
-    (nextOut : U64) (writeAt : U64) (chunk : Bytes)
+    (nextOut : U64) (writeAt : U64) (kind : U64) (value : U64)
+    (chunk : Bytes)
     -> Result Bytes Bytes = Result.Ok Bytes Bytes
-    (cons phase (u64 at (u64 end (u64 nextOut (u64 writeAt chunk)))));
+    (cons phase (u64 at (u64 end (u64 nextOut (u64 writeAt
+        (u64 kind (u64 value chunk)))))));
 emit = \ (at : U64) (end : U64) (outAt : U64)
-    (chunk : Bytes) (phase : U8) -> Result Bytes Bytes =
+    (kind : U64) (value : U64) (chunk : Bytes) (phase : U8)
+    -> Result Bytes Bytes =
     ^ checked.add outAt (length chunk) {
         Err _ => error 3;
-        Ok nextOut => packet phase at end nextOut outAt chunk;
+        Ok nextOut => packet phase at end nextOut outAt kind value chunk;
     };
 aligned = \ (n : U64) -> Bool =
     eqWord64 (shiftLeft64 (shiftRight64 n 6) 6) n;
 begin = \ (input : Bytes) -> Result Bytes Bytes =
     ^ input {
     Nil => error 253;
-    Cons completed rest => ^ eqWord8 completed 7 {
+    Cons completed rest => ^ eqWord8 completed 8 {
         False => error 253;
         True => ^ read64 8 0 0 rest {
             None => error 253;
-            Some logEnd => ^ logEnd.rest {
+            Some logEnd => ^ read64 8 0 0 logEnd.rest {
+                None => error 253;
+                Some kind => ^ read64 8 0 0 kind.rest {
+                    None => error 253;
+                    Some value => ^ value.rest {
                 Cons _ _ => error 253;
                 Nil => {
                     count = shiftRight64 logEnd.value 6;
                     ^ aligned logEnd.value {
                         False => error 1;
+                        True => ^ validFinal kind.value value.value count {
+                        False => error 1;
                         True => {
-                            start = append prefix (head 0x80 count nil);
+                            start = append prefixUnit (head 0x80 count nil);
                             ^ eqWord64 count 0 {
-                                True => emit 0 0 0 (append start suffix) 2;
-                                False => emit 0 logEnd.value 0 start 1;
+                                True => emit 0 0 0 kind.value value.value
+                                    (append start (finalTerm kind.value value.value)) 2;
+                                False => emit 0 logEnd.value 0 kind.value value.value start 1;
                             }
                         };
+                        };
                     }
+                };
+                    };
                 };
             };
         };
@@ -170,7 +206,8 @@ rowBody = \ (at : U64) (r : Row) -> Result Bytes U8 =
         };
     };
 };
-row = \ (at : U64) (end : U64) (outAt : U64) (input : Bytes)
+row = \ (at : U64) (end : U64) (outAt : U64)
+    (kind : U64) (value : U64) (input : Bytes)
     -> Result Bytes Bytes =
     ^ readRow input {
     None => error 253;
@@ -185,8 +222,9 @@ row = \ (at : U64) (end : U64) (outAt : U64) (input : Bytes)
                     True => ^ ltWord64 end next {
                         True => error 253;
                         False => ^ eqWord64 next end {
-                            True => emit next end outAt (append body suffix) 2;
-                            False => emit next end outAt body 1;
+                            True => emit next end outAt kind value
+                                (append body (finalTerm kind value)) 2;
+                            False => emit next end outAt kind value body 1;
                         };
                     };
                 }
@@ -201,7 +239,11 @@ step = \ (input : Bytes) -> Result Bytes Bytes =
         None => error 253;
         Some end => ^ read64 8 0 0 end.rest {
             None => error 253;
-            Some outAt => ^ outAt.rest {
+        Some outAt => ^ read64 8 0 0 outAt.rest {
+            None => error 253;
+            Some kind => ^ read64 8 0 0 kind.rest {
+                None => error 253;
+                Some value => ^ value.rest {
                 Nil => error 253;
                 Cons tag rest => ^ eqWord8 tag 1 {
                     True => ^ rest {
@@ -210,18 +252,24 @@ step = \ (input : Bytes) -> Result Bytes Bytes =
                     };
                     False => ^ eqWord8 tag 0 {
                         False => error 253;
-                        True => ^ aligned at.value {
+                        True => ^ validFinal kind.value value.value
+                            (shiftRight64 end.value 6) {
+                            False => error 1;
+                            True => ^ aligned at.value {
                             False => error 253;
                             True => ^ aligned end.value {
                                 False => error 253;
                                 True => ^ ltWord64 at.value end.value {
                                     False => error 253;
                                     True => row at.value end.value
-                                        outAt.value rest;
+                                        outAt.value kind.value value.value rest;
                                 };
                             };
                         };
+                        };
                     };
+                };
+            };
                 };
             };
         };

@@ -8,9 +8,10 @@ checked = .std.low.u64.checked;
 :: and token store, and writes fixed 64-byte binding rows at requested offsets.
 :: Each row holds the name span, an eight-byte name prefix, a term kind, and
 :: either a checked U64 numeral or an earlier definition slot. Phase 7 reads
-:: at most 32 numeral bytes.
+:: at most 32 numeral bytes. A final atom is checked without adding a row.
 :: The host writes a row at logEnd and can repeat that write at the same offset.
-:: Completion returns the exact log length after confirmed EOF.
+:: Completion tag 8 returns the exact log length, final kind and value after confirmed EOF.
+:: Final kinds are 0 for a Nat numeral, 1 for a definition slot, and 2 for Unit.
 :: Each call is pure; the host returns a reply to the continuation it receives.
 :: This fixture protocol is not a language ABI.
 :: The host preserves state bytes from the previous output. Forged state is outside
@@ -297,9 +298,12 @@ nextToken = \ (s : State) -> Result Bytes Bytes =
             remaining = wrapSub64 s.progress.tokenEnd s.progress.tokenPos;
             ^ eqWord64 remaining 17 {
                 True => request 1 s nil;
-                False => ^ ltWord64 remaining 85 {
-                    True => error 2;
-                    False => request 1 s nil;
+                False => ^ eqWord64 remaining 34 {
+                    True => request 1 s nil;
+                    False => ^ ltWord64 remaining 85 {
+                        True => error 2;
+                        False => request 1 s nil;
+                    };
                 };
             }
         };
@@ -315,9 +319,15 @@ writeCurrent = \ (s : State) -> Result Bytes Bytes =
     request 6 s (u64 s.name.first (u64 s.name.end
         (u64 s.name.prefix (u64 s.name.kind (u64 s.name.value
         (u64 0 (u64 0 (u64 0 nil))))))));
+finish = \ (s : State) (kind : U64) (value : U64)
+    -> Result Bytes Bytes = Result.Ok Bytes Bytes
+    (cons 8 (u64 s.progress.logEnd (u64 kind (u64 value nil))));
 found = \ (s : State) -> Result Bytes Bytes =
     ^ eqWord64 s.search.mode 2 {
-    False => error 6;
+    False => ^ eqWord64 s.search.mode 3 {
+        True => finish s 1 (shiftRight64 s.search.scan 6);
+        False => error 6;
+    };
     True => writeCurrent (withName s (&{
         first = s.name.first; end = s.name.end;
         prefix = s.name.prefix; digitAt = s.name.digitAt;
@@ -367,6 +377,52 @@ isName = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
 isAtom = \ (kind : U8) -> Bool = ^ eqWord8 kind 2 {
     True => Bool.True;
     False => isName kind;
+};
+nextDigit = \ (s : State) -> Result Bytes Bytes =
+    ^ validSpan s.progress.sourceEnd s.name.digitAt s.name.digitEnd {
+        False => error 253;
+        True => request 7 s nil;
+    };
+parseFinal = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
+    ^ token bytes {
+    None => error 253;
+    Some atom => ^ token atom.rest {
+        None => error 253;
+        Some eof => ^ eof.rest {
+            Cons _ _ => error 253;
+            Nil => ^ isAtom atom.kind {
+                False => error 2;
+                True => ^ eqWord8 eof.kind 5 {
+                    False => error 1;
+                    True => ^ validSpan s.progress.sourceEnd atom.first atom.end {
+                        False => error 1;
+                        True => ^ eqWord64 eof.first s.progress.sourceEnd {
+                            False => error 1;
+                            True => ^ eqWord64 eof.end s.progress.sourceEnd {
+                                False => error 1;
+                                True => {
+                                    current = withName s (&{
+                                        first = atom.first; end = atom.end;
+                                        prefix = 0; digitAt = atom.first;
+                                        digitEnd = atom.end; value = 0;
+                                        kind = 2;
+                                    });
+                                    ^ eqWord8 atom.kind 2 {
+                                        True => nextDigit current;
+                                        False => request 2 (withSearch current (&{
+                                            scan = 0; priorFirst = 0;
+                                            priorEnd = 0; compared = 0;
+                                            lastEnd = 0; mode = 3;
+                                        })) nil;
+                                    }
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
 };
 parseDef = \ (sourceEnd : U64) (bytes : Bytes) -> Result Name U8 =
     ^ token bytes {
@@ -444,11 +500,6 @@ initial = \ (bytes : Bytes) -> Result Bytes Bytes = ^ read64 8 0 0 bytes {
         };
     };
 };
-nextDigit = \ (s : State) -> Result Bytes Bytes =
-    ^ validSpan s.progress.sourceEnd s.name.digitAt s.name.digitEnd {
-        False => error 253;
-        True => request 7 s nil;
-    };
 digitChunk = \ (digits : Bytes) (value : U64) -> Result U64 U8 =
     ^ digits {
     Nil => Result.Ok U64 U8 value;
@@ -485,15 +536,19 @@ phaseTokens = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                                     False => error 1;
                                     True => ^ eqWord64 t.end s.progress.sourceEnd {
                                         False => error 1;
-                                        True => Result.Ok Bytes Bytes
-                                            (cons 7 (u64 s.progress.logEnd nil));
+                                        True => finish s 2 0;
                                     };
                                 };
                             };
                         };
                     };
                 };
-                False => ^ eqWord64 (length body) 68 {
+                False => ^ eqWord64 remaining 34 {
+                    True => ^ eqWord64 (length body) 34 {
+                        False => error 253;
+                        True => parseFinal s body;
+                    };
+                    False => ^ eqWord64 (length body) 68 {
                     False => error 253;
                     True => ^ parseDef s.progress.sourceEnd body {
                         Err code => error code;
@@ -507,6 +562,7 @@ phaseTokens = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                                 })) nil;
                             }
                         };
+                    };
                     };
                 };
             }
@@ -530,7 +586,10 @@ phaseDigit = \ (s : State) (bytes : Bytes) -> Result Bytes Bytes =
                         kind = s.name.kind;
                     });
                     ^ eqWord64 next s.name.digitEnd {
-                        True => request 2 updated nil;
+                        True => ^ eqWord64 s.name.kind 2 {
+                            True => finish updated 0 value;
+                            False => request 2 updated nil;
+                        };
                         False => nextDigit updated;
                     }
                 };
