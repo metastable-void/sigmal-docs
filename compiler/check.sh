@@ -1037,6 +1037,18 @@ case $(uname -s):$(uname -m) in
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             < book/src/examples/program-token-replay.sigmal > "$work/token-replay.wasm.o"
         wasm-validate "$work/token-replay.wasm.o"
+        "$cli" x86_64-object itemOutline program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-item-outline.sigmal > "$work/item-outline.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-item-outline-caller.c \
+            "$work/token-replay.o" "$work/item-outline.o" \
+            -o "$work/item-outline-caller"
+        "$work/item-outline-caller"
+        "$cli" wasm32-object itemOutline program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-item-outline.sigmal > "$work/item-outline.wasm.o"
+        wasm-validate "$work/item-outline.wasm.o"
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"

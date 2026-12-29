@@ -1,0 +1,190 @@
+&{ List; Nat; Option; Result; } = .std.core;
+&{ U8; U64; bitAnd64; bitOr64; eqWord8; eqWord64; lowByte; lowWord; ltWord8;
+   shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; wrapSub8; widen;
+   widenWord; } = .machine;
+
+:: Input is 19 outline-state bytes followed by 17-byte lexer records.
+:: Output is the next outline state followed by 17-byte item records.
+:: Kind 59 closes an item at a top-level semicolon; kind 5 ends the final item.
+:: Kinds 245, 246 and 247 report a bad closer, unclosed opener and depth limit.
+:: Kind 253 reports malformed records; state fault 254 marks completed EOF.
+:: shortcut: this outlines only the ASCII scanner profile, extend the lexer before full parsing.
+:: shortcut: state and record bytes are trusted, validate them before accepting untrusted callers.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+State = &{ first : U64; depth : U8; stack : U64; seen : U8; fault : U8; };
+Word = &{ value : U64; rest : Bytes; };
+Input = &{ state : State; records : Bytes; };
+Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
+Scan = &{ state : State; out : Bytes; status : U8; };
+
+append = \ (a : Bytes) (b : Bytes) -> Bytes = ^ a {
+    Nil => b;
+    Cons x xs => cons x (append xs b);
+};
+length = \ (bytes : Bytes) -> Nat = ^ bytes {
+    Nil => 0;
+    Cons _ rest => Nat.S (length rest);
+};
+read64 = \ (n : Nat) (shift : U64) (value : U64) (bytes : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = bytes; });
+    S k => ^ bytes {
+        Nil => Option.None Word;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+parse = \ (bytes : Bytes) -> Option Input = ^ read64 8 0 0 bytes {
+    None => Option.None Input;
+    Some first => ^ first.rest {
+        Nil => Option.None Input;
+        Cons depth tail => ^ read64 8 0 0 tail {
+            None => Option.None Input;
+            Some stack => ^ stack.rest {
+                Nil => Option.None Input;
+                Cons seen tail => ^ tail {
+                    Nil => Option.None Input;
+                    Cons fault records => Option.Some Input (&{
+                        state = &{ first = first.value; depth = depth;
+                            stack = stack.value; seen = seen; fault = fault; };
+                        records = records;
+                    });
+                };
+            };
+        };
+    };
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+event = \ (kind : U8) (first : U64) (end : U64) (tail : Bytes)
+    -> Bytes = cons kind (u64 first (u64 end tail));
+pack = \ (s : State) (out : Bytes) -> Bytes =
+    u64 s.first (cons s.depth (u64 s.stack
+        (cons s.seen (cons s.fault out))));
+token = \ (bytes : Bytes) -> Option Token = ^ bytes {
+    Nil => Option.None Token;
+    Cons kind tail => ^ read64 8 0 0 tail {
+        None => Option.None Token;
+        Some first => ^ read64 8 0 0 first.rest {
+            None => Option.None Token;
+            Some last => Option.Some Token (&{ kind = kind; first = first.value;
+                end = last.value; rest = last.rest; });
+        };
+    };
+};
+
+mark = \ (s : State) (at : U64) -> State = &{
+    first = ^ eqWord8 s.seen 0 { True => at; False => s.first; };
+    depth = s.depth; stack = s.stack; seen = 1; fault = s.fault;
+};
+failed = \ (s : State) (code : U8) (at : U64) -> Scan = &{
+    state = &{ first = at; depth = s.depth; stack = s.stack;
+        seen = s.seen; fault = code; };
+    out = event code at at nil;
+    status = code;
+};
+open = \ (s : State) (at : U64) (bit : U64) -> Scan =
+    ^ eqWord8 s.depth 64 {
+        True => failed s 247 at;
+        False => &{ state = &{ first = s.first;
+            depth = wrapAdd8 s.depth 1;
+            stack = bitOr64 (shiftLeft64 s.stack 1) bit;
+            seen = s.seen; fault = 0; }; out = nil; status = 0; };
+    };
+close = \ (s : State) (at : U64) (bit : U64) -> Scan =
+    ^ eqWord8 s.depth 0 {
+        True => failed s 245 at;
+        False => ^ eqWord64 (bitAnd64 s.stack 1) bit {
+            True => &{ state = &{ first = s.first;
+                depth = wrapSub8 s.depth 1;
+                stack = shiftRight64 s.stack 1;
+                seen = s.seen; fault = 0; }; out = nil; status = 0; };
+            False => failed s 245 at;
+        };
+    };
+advance = \ (s : State) (t : Token) -> Scan = {
+    p = mark s t.first;
+    ^ eqWord8 t.kind 5 {
+        True => ^ eqWord8 s.depth 0 {
+            True => &{ state = &{ first = t.first; depth = 0; stack = 0;
+                seen = 0; fault = 254; };
+                out = event 5 p.first t.first nil; status = 0; };
+            False => failed p 246 t.first;
+        };
+        False => ^ eqWord8 t.kind 59 {
+            True => ^ eqWord8 s.depth 0 {
+                True => &{ state = &{ first = t.end; depth = 0;
+                    stack = 0; seen = 0; fault = 0; };
+                    out = event 59 p.first t.end nil; status = 0; };
+                False => &{ state = p; out = nil; status = 0; };
+            };
+            False => ^ eqWord8 t.kind 40 {
+                True => open p t.first 1;
+                False => ^ eqWord8 t.kind 123 {
+                    True => open p t.first 0;
+                    False => ^ eqWord8 t.kind 41 {
+                        True => close p t.first 1;
+                        False => ^ eqWord8 t.kind 125 {
+                            True => close p t.first 0;
+                            False => &{ state = p; out = nil; status = 0; };
+                        };
+                    };
+                };
+            };
+        };
+    }
+};
+scan = \ (fuel : Nat) (bytes : Bytes) (s : State) -> Scan = ^ fuel {
+    Zero => &{ state = s; out = nil; status = 0; };
+    S k => ^ bytes {
+        Nil => &{ state = s; out = nil; status = 0; };
+        Cons _ _ => ^ token bytes {
+            None => failed s 253 s.first;
+            Some t => ^ eqWord8 s.fault 254 {
+                True => failed s 253 t.first;
+                False => ^ ltWord8 247 t.kind {
+                    True => ^ eqWord8 t.kind 251 {
+                        True => &{ state = s;
+                            out = event 251 t.first t.end nil;
+                            status = 251; };
+                        False => failed s t.kind t.first;
+                    };
+                    False => {
+                        part = advance s t;
+                        ^ eqWord8 part.status 0 {
+                            True => {
+                                later = scan k t.rest part.state;
+                                &{ state = later.state;
+                                   out = append part.out later.out;
+                                   status = later.status; }
+                            };
+                            False => part;
+                        }
+                    };
+                };
+            };
+        };
+    };
+};
+
+\ (input : Bytes) -> Result Bytes Bytes = ^ parse input {
+    None => Result.Err Bytes Bytes nil;
+    Some p => ^ eqWord8 p.state.fault 0 {
+        False => Result.Err Bytes Bytes
+            (pack p.state (event p.state.fault p.state.first p.state.first nil));
+        True => {
+            part = scan (length p.records) p.records p.state;
+            out = pack part.state part.out;
+            ^ eqWord8 part.status 0 {
+                True => Result.Ok Bytes Bytes out;
+                False => Result.Err Bytes Bytes out;
+            }
+        };
+    };
+}
