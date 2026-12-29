@@ -8,8 +8,10 @@
 :: Input is tag 0 followed by source bytes, or tag 2 for failed source read.
 :: The U32 word is a total scanner-record allowance, including EOF.
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
-:: use start/binder start. Kind 9 marks a definition with binder start and
-:: semicolon end. Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
+:: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
+:: definition. Kind 9 has binder start and semicolon end. A lambda binder
+:: enters scope at kind 6 and leaves at kind 7.
+:: Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
 :: 4 depth, 5 unbound, 6 duplicate, or a scanner fault (248 through 253).
 :: shortcut: complete source and parser calls retain scratch; use pinned
 :: ranged reads and reclaimable storage for large units.
@@ -181,9 +183,7 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                         stopEnd = t.end; remaining = k; });
                     False => Result.Err Item U8 1;
                 };
-                False => ^ eqWord8 t.kind 92 {
-                    True => Result.Err Item U8 2;
-                    False => ^ eqWord8 t.kind 123 {
+                False => ^ eqWord8 t.kind 123 {
                     True => Result.Err Item U8 2;
                     False => ^ eqWord8 t.kind 125 {
                         True => Result.Err Item U8 2;
@@ -207,7 +207,6 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                             };
                         };
                     };
-                    };
                 };
             };
         };
@@ -224,17 +223,31 @@ resolveRows = \ (fuel : Nat) (source : Bytes) (size : U64)
         Nil => Result.Ok Bytes Bytes nil;
         Cons _ _ => ^ token bytes {
             None => error 253;
-            Some t => ^ resolveRows k source size names t.rest {
-                Err code => Result.Err Bytes Bytes code;
-                Ok tail => ^ isName t.kind {
-                    True => ^ lookup source size t.first t.end names {
-                        None => error 5;
-                        Some binder => Result.Ok Bytes Bytes
-                            (record 8 t.first binder tail);
+            Some t => {
+                scope : Bindings = ^ eqWord8 t.kind 6 {
+                    True => binding (&{ first = t.first; end = t.end;
+                        text = skip (.std.low.convert.u64.nat t.first)
+                            source; }) names;
+                    False => ^ eqWord8 t.kind 7 {
+                        True => ^ names {
+                            Nil => names;
+                            Cons _ outer => outer;
+                        };
+                        False => names;
                     };
-                    False => Result.Ok Bytes Bytes
-                        (record t.kind t.first t.end tail);
                 };
+                ^ resolveRows k source size scope t.rest {
+                    Err code => Result.Err Bytes Bytes code;
+                    Ok tail => ^ isName t.kind {
+                        True => ^ lookup source size t.first t.end names {
+                            None => error 5;
+                            Some binder => Result.Ok Bytes Bytes
+                                (record 8 t.first binder tail);
+                        };
+                        False => Result.Ok Bytes Bytes
+                            (record t.kind t.first t.end tail);
+                    };
+                }
             };
         };
     };

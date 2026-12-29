@@ -103,6 +103,67 @@ int check_unit_resolve(void) {
         length != 119 || !row(output, 4, 8, 8, 0) ||
         !row(output, 5, 8, 13, 4) || !row(output, 6, 5, 8, 14))
         return 30;
+    if (run("N=1;f=\\ (x : N) -> N = x;f", 0, 40,
+            output, &length) != 0 || length != 153 ||
+        !row(output, 2, 8, 13, 0) || !row(output, 3, 6, 9, 10) ||
+        !row(output, 4, 8, 19, 0) || !row(output, 5, 8, 23, 9) ||
+        !row(output, 6, 7, 6, 24) || !row(output, 8, 8, 25, 4))
+        return 31;
+    if (run("N=1;x=2;f=\\ (x : N) -> N = x;x", 0, 50,
+            output, &length) != 0 || length != 187 ||
+        !row(output, 7, 8, 27, 13) ||
+        !row(output, 10, 8, 29, 4))
+        return 32;
+    if (run("N=1;f=\\ (x : N) -> N = \\ (y : N) -> N = x;f",
+            0, 60, output, &length) != 0 || length != 221 ||
+        !row(output, 8, 8, 40, 9))
+        return 33;
+    if (run("N=1;x=2;f=\\ (x : x) -> x = x;f", 0, 50,
+            output, &length) != 0 || length != 187 ||
+        !row(output, 4, 8, 17, 4) || !row(output, 6, 8, 23, 13) ||
+        !row(output, 7, 8, 27, 13))
+        return 35;
+    if (run("N=1;x=2;f=(\\ (x : N) -> N = x) x;f", 0, 50,
+            output, &length) != 0 || length != 221 ||
+        !row(output, 7, 8, 28, 14) || !row(output, 8, 7, 10, 30) ||
+        !row(output, 9, 8, 31, 4))
+        return 36;
+    if (run("N=1;f=\\ (x : N) -> N = (\\ (x : N) -> N = x) x;f",
+            0, 60, output, &length) != 0 || length != 255 ||
+        !row(output, 8, 8, 41, 27) || !row(output, 10, 8, 44, 9))
+        return 37;
+    if (!fails("N=1;T=(\\ (x : N) -> N);T", 0, 40, 2) ||
+        !fails("N=1;f=\\ (g : \\ (y : N) -> N) -> N = 1;f",
+               0, 50, 2))
+        return 38;
+    if (run("N=1;f=\\ (x : N) -> N = x;f", 0, 19,
+            output, &length) != 0 ||
+        !fails("N=1;f=\\ (x : N) -> N = x;f", 0, 18, 3))
+        return 39;
+    if (run("N=1;f=\\ (x : N) -> N = x;x=2;x", 0, 50,
+            output, &length) != 0 || length != 187 ||
+        !row(output, 10, 8, 29, 25))
+        return 40;
+    if (!fails("N=1;T=(\\ (x : N) -> N = \\ (y : N) -> N);T",
+               0, 60, 2) ||
+        !fails("N=1;f=\\ (g : \\ (y : N) -> N = "
+               "\\ (z : N) -> N) -> N = 1;f", 0, 70, 2))
+        return 41;
+    if (!fails("N=1;f=\\ (x : \\ (y : N) -> N = y) -> N = y;f",
+               0, 60, 5))
+        return 42;
+    if (run("N=1;\\ (x : N) -> N = x", 0, 40,
+            output, &length) != 0 || length != 119 ||
+        !row(output, 5, 8, 21, 7))
+        return 43;
+    if (run("N=1;f=\\ (A : N) -> N = \\ (x : A) -> A = x;f",
+            0, 60, output, &length) != 0 || length != 221 ||
+        !row(output, 5, 8, 30, 9) || !row(output, 7, 8, 36, 9) ||
+        !row(output, 8, 8, 40, 26))
+        return 44;
+    if (!fails("N=1;f=\\ (x : x) -> N = x;f", 0, 40, 5) ||
+        !fails("N=1;f=\\ (x : N) -> N = x;x", 0, 40, 5))
+        return 34;
     if (!fails("x", 0, 10, 5) || !fails("x = x;", 0, 20, 5) ||
         !fails("a = b; b = 1; a", 0, 30, 5))
         return 6;
@@ -115,7 +176,6 @@ int check_unit_resolve(void) {
         !fails("f x = 1; x", 0, 20, 2) ||
         !fails("_ = 1;", 0, 20, 2) ||
         !fails("&{ Nat; } = .std.core; Nat", 0, 30, 2) ||
-        !fails("N=1;x=2;f=\\ (x : N) -> N = x;f", 0, 50, 2) ||
         !fails("a = ({ x = 1; x });", 0, 30, 2) ||
         !fails("a = (1; a", 0, 20, 1))
         return 18;

@@ -1371,6 +1371,28 @@ mod tests {
             flatten(&parse(source).unwrap(), &tokens, &mut expected);
             assert_eq!(actual, expected, "{source:?}");
         }
+        for (source, code) in [
+            ("\\ (x : N) -> N)", 1),
+            ("(\\ (x : N) -> N", 1),
+            ("(\\ (x : N) -> N)", 2),
+            ("(\\ (x : N) -> N = \\ (y : N) -> N)", 2),
+        ] {
+            let tokens = lex(source).unwrap();
+            let mut session = scanner.session().unwrap();
+            let mut frame = Vec::new();
+            frame.push(1);
+            frame.extend_from_slice(source.as_bytes());
+            let mut input = session.step(&frame).unwrap().unwrap();
+            input.extend(session.step(&[0]).unwrap().unwrap());
+            assert_eq!(
+                checked
+                    .eval_program_with_words(&input, &[(tokens.len() + 1) as u32])
+                    .unwrap()
+                    .unwrap_err(),
+                [code],
+                "{source:?}"
+            );
+        }
         for count in [63, 64] {
             let application = "f ".repeat(count);
             let grouping = "(".repeat(count) + "f" + &")".repeat(count);
@@ -1405,12 +1427,47 @@ mod tests {
             ("a=1; :: note\n a", &[(14, 0)][..]),
             ("f=1;x=2;f x", &[(8, 0), (10, 4)][..]),
             ("f=1;x=2;f (x)", &[(8, 0), (11, 4)][..]),
+            (
+                "N=1;f=\\ (x : N) -> N = x;f",
+                &[(13, 0), (19, 0), (23, 9), (25, 4)][..],
+            ),
+            ("N=1;x=2;f=\\ (x : N) -> N = x;x", &[(27, 13), (29, 4)][..]),
+            (
+                "N=1;f=\\ (x : N) -> N = \\ (y : N) -> N = x;f",
+                &[(40, 9)][..],
+            ),
+            (
+                "N=1;x=2;f=\\ (x : x) -> x = x;f",
+                &[(17, 4), (23, 13), (27, 13)][..],
+            ),
+            (
+                "N=1;x=2;f=(\\ (x : N) -> N = x) x;f",
+                &[(28, 14), (31, 4)][..],
+            ),
+            (
+                "N=1;f=\\ (x : N) -> N = (\\ (x : N) -> N = x) x;f",
+                &[(41, 27), (44, 9)][..],
+            ),
+            ("N=1;f=\\ (x : N) -> N = x;x=2;x", &[(29, 25)][..]),
+            ("N=1;\\ (x : N) -> N = x", &[(21, 7)][..]),
+            (
+                "N=1;f=\\ (A : N) -> N = \\ (x : A) -> A = x;f",
+                &[(30, 9), (36, 9), (40, 26)][..],
+            ),
         ] {
             assert!(parse(source).is_ok(), "{source}");
             for &(at, binder) in uses {
                 let target = crate::source_definition_at(source, at).unwrap().unwrap();
                 assert_eq!(target.start, binder, "{source} at {at}");
             }
+        }
+        for (source, at) in [
+            ("N=1;f=\\ (x : x) -> N = x;f", 13),
+            ("N=1;f=\\ (x : N) -> N = x;x", 25),
+            ("N=1;f=\\ (x : \\ (y : N) -> N = y) -> N = y;f", 40),
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+            assert!(crate::source_definition_at(source, at).unwrap().is_none());
         }
         let compiler = crate::Compiler::new();
         for source in ["a = 1; a", "a = 1;", "^ = 1; 2", "&@ = 1; 2", "#@ = 1; 2"] {

@@ -174,6 +174,21 @@ withPhase = \ (s : State) (rest : List Frame) (base : Base)
     arrows = s.arrows; depth = s.depth; current = s.current;
     previous = end; rows = s.rows;
 });
+hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
+    Nil => Bool.False;
+    Cons frame rest => ^ frame {
+        Group _ => Bool.True;
+        Lambda info => ^ info.phase {
+            Domain _ => Bool.True;
+            Body _ => hasCloser rest;
+            Signature _ => hasCloser rest;
+            Open => Bool.False;
+            Name => Bool.False;
+            Colon _ => Bool.False;
+            Arrow _ => Bool.False;
+        };
+    };
+};
 closeBodies = \ (frames : List Frame) (current : Option Tree)
     (arrows : List Tree) (rows : Entries) (depth : U8) (previous : U64)
     (closing : Bool)
@@ -223,9 +238,15 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
             };
             Signature _ => ^ current {
                 None => Result.Err State U8 1;
-                Some _ => ^ closing {
-                    True => Result.Err State U8 1;
-                    False => Result.Err State U8 2;
+                Some _ => ^ hasCloser rest {
+                    True => ^ closing {
+                        True => Result.Err State U8 2;
+                        False => Result.Err State U8 1;
+                    };
+                    False => ^ closing {
+                        True => Result.Err State U8 1;
+                        False => Result.Err State U8 2;
+                    };
                 };
             };
             Open => Result.Err State U8 1;
