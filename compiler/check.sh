@@ -1015,6 +1015,13 @@ case $(uname -s):$(uname -m) in
             "$work/retained-shared.o" "$work/retained-closure.o" \
             -o "$work/retained-caller"
         "$work/retained-caller"
+        "$cli" x86_64-object tokenSeed retained \
+            --check-steps 10000000 --check-nodes 1000000 \
+            < book/src/examples/program-token-seed.sigmal > "$work/token-seed.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-token-seed-caller.c "$work/token-seed.o" \
+            -o "$work/token-seed-caller"
+        "$work/token-seed-caller"
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"
