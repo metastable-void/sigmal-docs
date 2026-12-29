@@ -1,13 +1,17 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
 &{ U8; U32; U64; bitAnd8; bitOr64; eqWord8; eqWord64;
-   ltWord8; ltWord64; lowWord; shiftLeft64; widen; widenWord; } = .machine;
+   ltWord8; ltWord64; lowWord; shiftLeft64; widen; widenWord;
+   wrapSub64; } = .machine;
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1 package or a version 2 package with Nat/Unit profile slots.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
-:: Terms use forms 0 through 6, family and unit references, and U64 Nat
-:: literals; definitions are transparent. Other families stay unsupported.
+:: Terms use forms 0 through 6, standard Nat/Unit family and constructor
+:: references, and U64 Nat literals; definitions are transparent.
+:: Zero and the compact literal 0 coincide; S converts against a
+:: compact numeral by comparing their predecessors. Other families
+:: stay unsupported.
 :: shortcut: local values can be rechecked after substitution; use a
 :: checked local context when storage-backed state is available.
 :: Success checks the package's own claim and, for tag 18, the goal.
@@ -20,7 +24,7 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-Atom = #{ Nat; Unit; UnitValue; Number(value : U64); };
+Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor; };
 Term = #{
     Var(i : Nat);
     Def(i : Nat);
@@ -330,19 +334,63 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
     Nat => ^ b {
         Nat => Bool.True; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.False;
     };
     Unit => ^ b {
         Nat => Bool.False; Unit => Bool.True;
         UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.False;
     };
     UnitValue => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.True; Number _ => Bool.False;
+        Successor => Bool.False;
     };
     Number n => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number m => eqWord64 n m;
+        Successor => Bool.False;
     };
+    Successor => ^ b {
+        Nat => Bool.False; Unit => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.True;
+    };
+};
+predecessor = \ (term : Term) -> Option Term = ^ term {
+    App p => ^ p.left {
+        Atom a => ^ a {
+            Successor => Option.Some Term p.right;
+            Nat => Option.None Term;
+            Unit => Option.None Term;
+            UnitValue => Option.None Term;
+            Number _ => Option.None Term;
+        };
+        Var _ => Option.None Term;
+        Def _ => Option.None Term;
+        Sort _ => Option.None Term;
+        Pi _ => Option.None Term;
+        Lam _ => Option.None Term;
+        App _ => Option.None Term;
+        Let _ => Option.None Term;
+    };
+    Atom a => ^ a {
+        Number n => ^ eqWord64 n 0 {
+            True => Option.None Term;
+            False => Option.Some Term
+                (Term.Atom (Atom.Number (wrapSub64 n 1)));
+        };
+        Nat => Option.None Term;
+        Unit => Option.None Term;
+        UnitValue => Option.None Term;
+        Successor => Option.None Term;
+    };
+    Var _ => Option.None Term;
+    Def _ => Option.None Term;
+    Sort _ => Option.None Term;
+    Pi _ => Option.None Term;
+    Lam _ => Option.None Term;
+    Let _ => Option.None Term;
 };
 conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
@@ -432,7 +480,14 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
                     Let _ => okBool Bool.False b.work;
-                    Atom _ => okBool Bool.False b.work;
+                    Atom _ => ^ predecessor a.value {
+                        None => okBool Bool.False b.work;
+                        Some beforeLeft => ^ predecessor b.value {
+                            None => okBool Bool.False b.work;
+                            Some beforeRight => conv rest defs beforeLeft
+                                beforeRight b.work;
+                        };
+                    };
                 };
                 Atom x => ^ b.value {
                     Atom y => okBool (sameAtom x y) b.work;
@@ -441,7 +496,7 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Sort _ => okBool Bool.False b.work;
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
-                    App _ => okBool Bool.False b.work;
+                    App _ => conv rest defs b.value a.value b.work;
                     Let _ => okBool Bool.False b.work;
                 };
                 Let _ => failBool 2;
@@ -473,6 +528,10 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                 Unit => okTerm (Term.Sort 0) spare;
                 UnitValue => okTerm (Term.Atom Atom.Unit) spare;
                 Number _ => okTerm (Term.Atom Atom.Nat) spare;
+                Successor => okTerm (Term.Pi (&{
+                    left = Term.Atom Atom.Nat;
+                    right = Term.Atom Atom.Nat;
+                })) spare;
             };
             Pi p => ^ infer rest defs context p.left spare {
                 Err code => failTerm code;
@@ -972,15 +1031,22 @@ readProfileConstructor = \ (families : Families) (input : Bytes)
                                     };
                                     Nat => ^ sameBytes key.value
                                         (bytes.toList b"Zero") {
-                                        True => Result.Err (Parsed Term) U8 4;
+                                        True => Result.Ok (Parsed Term) U8 (&{
+                                            value = Term.Atom (Atom.Number 0);
+                                            rest = key.rest;
+                                        });
                                         False => ^ sameBytes key.value
                                             (bytes.toList b"S") {
-                                            True => Result.Err (Parsed Term) U8 4;
+                                            True => Result.Ok (Parsed Term) U8 (&{
+                                                value = Term.Atom Atom.Successor;
+                                                rest = key.rest;
+                                            });
                                             False => Result.Err (Parsed Term) U8 2;
                                         };
                                     };
                                     UnitValue => Result.Err (Parsed Term) U8 2;
                                     Number _ => Result.Err (Parsed Term) U8 2;
+                                    Successor => Result.Err (Parsed Term) U8 2;
                                 };
                                 Var _ => Result.Err (Parsed Term) U8 2;
                                 Def _ => Result.Err (Parsed Term) U8 2;

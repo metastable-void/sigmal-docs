@@ -245,6 +245,40 @@ fn identity_function_and_let_keep_the_written_domains() {
 }
 
 #[test]
+fn standard_natural_constructors_convert_to_compact_numbers() {
+    let natural = family(0);
+    let zero = ctor("Zero");
+    let one = a![Uint(19), a![Uint(0)], Uint(1)];
+    let successor = app(ctor("S"), zero.clone());
+    let function = pi(natural, universe(0));
+    let dependent = |a: Item, b: Item| {
+        let applies = |index, value| app(var(index), value);
+        profile_package(
+            "Nat",
+            pi(function.clone(), pi(applies(0, a.clone()), applies(1, b))),
+            lam(function.clone(), lam(applies(0, a), var(0))),
+        )
+    };
+    for (a, b, valid) in [
+        (zero.clone(), a![Uint(19), a![Uint(0)], Uint(0)], true),
+        (successor.clone(), one.clone(), true),
+        (one.clone(), successor.clone(), true),
+        (successor, a![Uint(19), a![Uint(0)], Uint(0)], false),
+    ] {
+        let mut compiler = Compiler::new();
+        compiler
+            .add_portable_package("p", bytes(&dependent(a, b)))
+            .unwrap();
+        assert_eq!(compiler.check(b".p").is_ok(), valid);
+    }
+    let mut alias = dependent(app(a![Uint(1), Uint(0)], zero), one);
+    *edit(&mut alias, &[5]) = a![a![pi(family(0), family(0)), ctor("S")]];
+    let mut compiler = Compiler::new();
+    compiler.add_portable_package("p", bytes(&alias)).unwrap();
+    compiler.check(b".p").unwrap();
+}
+
+#[test]
 fn constructor_split_and_positivity_are_rechecked() {
     let bad = pi(family(0), family(0));
     reject(
