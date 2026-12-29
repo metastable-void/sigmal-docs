@@ -1040,15 +1040,41 @@ case $(uname -s):$(uname -m) in
         "$cli" x86_64-object itemOutline program \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-item-outline.sigmal > "$work/item-outline.o"
+        "$cli" x86_64-object scanOutline program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit tokenReplay=book/src/examples/program-token-replay.sigmal \
+            --unit itemOutline=book/src/examples/program-item-outline.sigmal \
+            < book/src/examples/program-token-outline.sigmal > "$work/token-outline.o"
+        llvm_nm=$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llvm-nm
+        test -z "$("$llvm_nm" -u "$work/token-outline.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-item-outline-caller.c \
-            "$work/token-replay.o" "$work/item-outline.o" \
+            "$work/token-replay.o" "$work/item-outline.o" "$work/token-outline.o" \
             -o "$work/item-outline-caller"
         "$work/item-outline-caller"
         "$cli" wasm32-object itemOutline program \
             --check-steps 10000000 --check-nodes 1000000 \
             < book/src/examples/program-item-outline.sigmal > "$work/item-outline.wasm.o"
         wasm-validate "$work/item-outline.wasm.o"
+        "$cli" wasm32-object scanOutline program \
+            --check-steps 10000000 --check-nodes 1000000 \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit tokenReplay=book/src/examples/program-token-replay.sigmal \
+            --unit itemOutline=book/src/examples/program-item-outline.sigmal \
+            < book/src/examples/program-token-outline.sigmal > "$work/token-outline.wasm.o"
+        wasm-validate "$work/token-outline.wasm.o"
+        test -z "$("$llvm_nm" -u "$work/token-outline.wasm.o")"
+        "${CLANG:-clang}" --target=wasm32-unknown-unknown -ffreestanding -O2 \
+            -std=c11 -Wall -Wextra -Werror \
+            -c compiler/tests/program-token-outline-wasm.c \
+            -o "$work/token-outline-caller.wasm.o"
+        "$cli" wasm32 --link-objects check_scan_outline \
+            --object "caller=$work/token-outline-caller.wasm.o" \
+            --object "composed=$work/token-outline.wasm.o" \
+            > "$work/token-outline-caller.wasm"
+        test "$(wasm-interp "$work/token-outline-caller.wasm" -r check_scan_outline)" = \
+            'check_scan_outline() => i32:0'
         "$cli" x86_64-object freeRetained retained \
             --unit free=book/src/examples/free.sigmal \
             < book/src/examples/program-free-retained.sigmal > "$work/free-retained.o"

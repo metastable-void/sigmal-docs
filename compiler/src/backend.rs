@@ -29,6 +29,7 @@ type Allocate = unsafe extern "C" fn(*mut c_void, usize, usize) -> *mut u8;
 unsafe extern "C" {
     fn sigmal_emit_object(
         target: u32,
+        optimize_program: u32,
         ir: *const u8,
         length: usize,
         context: *mut c_void,
@@ -59,9 +60,26 @@ unsafe extern "C" {
 }
 
 pub(crate) fn object(ir: &str, target: Target) -> Result<Vec<u8>, String> {
+    emit_object(ir, target, false)
+}
+
+pub(crate) fn program_object(ir: &str, target: Target) -> Result<Vec<u8>, String> {
+    emit_object(ir, target, true)
+}
+
+fn emit_object(ir: &str, target: Target, optimize_program: bool) -> Result<Vec<u8>, String> {
     let output = run_backend(usize::MAX, |context| {
         // Both input and receiver live until the synchronous call returns.
-        unsafe { sigmal_emit_object(target as u32, ir.as_ptr(), ir.len(), context, receive) }
+        unsafe {
+            sigmal_emit_object(
+                target as u32,
+                u32::from(optimize_program),
+                ir.as_ptr(),
+                ir.len(),
+                context,
+                receive,
+            )
+        }
     })?;
     if output.reply.is_empty() {
         return Err("backend returned no object".into());
@@ -673,6 +691,26 @@ mod tests {
 
     unsafe extern "C" fn no_copy(_: *mut c_void, _: *const u8, _: usize) -> bool {
         false
+    }
+
+    #[cfg(feature = "llvm-wasm")]
+    #[test]
+    fn program_optimizer_rejects_unchecked_wasm_data() {
+        let ir = "@s = internal global [2 x i32] zeroinitializer
+define i32 @run(i32 %x) {
+  %p = getelementptr i8, ptr @s, i32 4
+  %a = load i32, ptr @s
+  %b = load i32, ptr %p
+  store i32 %x, ptr %p
+  store i32 %b, ptr @s
+  ret i32 %a
+}
+";
+        assert!(object(ir, Target::Wasm32).is_ok());
+        assert_eq!(
+            program_object(ir, Target::Wasm32).unwrap_err(),
+            "program optimization introduced unchecked data"
+        );
     }
 
     #[test]

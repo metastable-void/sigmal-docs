@@ -1,0 +1,51 @@
+&{ List; Nat; Option; Result; } = .std.core;
+&{ U8; } = .machine;
+
+:: Input is 18 scanner-state bytes, 19 outline-state bytes, then a scanner frame.
+:: Output carries both next states followed by item or error records.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Parts = &{ head : Bytes; tail : Bytes; };
+
+append = \ (a : Bytes) (b : Bytes) -> Bytes = ^ a {
+    Nil => b;
+    Cons x rest => cons x (append rest b);
+};
+split = \ (n : Nat) (bytes : Bytes) -> Option Parts = ^ n {
+    Zero => Option.Some Parts (&{ head = nil; tail = bytes; });
+    S k => ^ bytes {
+        Nil => Option.None Parts;
+        Cons x rest => ^ split k rest {
+            None => Option.None Parts;
+            Some p => Option.Some Parts (&{
+                head = cons x p.head; tail = p.tail;
+            });
+        };
+    };
+};
+
+scanner = .tokenReplay;
+outliner = .itemOutline;
+outline = \ (state : Bytes) (answer : Bytes) -> Result Bytes Bytes =
+    ^ split 18 answer {
+        None => Result.Err Bytes Bytes nil;
+        Some p => ^ outliner (append state p.tail) {
+            Ok out => Result.Ok Bytes Bytes (append p.head out);
+            Err error => Result.Err Bytes Bytes (append p.head error);
+        };
+    };
+\ (input : Bytes) -> Result Bytes Bytes = ^ split 18 input {
+    None => Result.Err Bytes Bytes nil;
+    Some scanner_state => ^ split 19 scanner_state.tail {
+        None => Result.Err Bytes Bytes nil;
+        Some outline_state => ^ scanner (append scanner_state.head
+                                                  outline_state.tail) {
+            Ok out => outline outline_state.head out;
+            Err error => ^ outline outline_state.head error {
+                Ok out => Result.Err Bytes Bytes out;
+                Err out => Result.Err Bytes Bytes out;
+            };
+        };
+    };
+}

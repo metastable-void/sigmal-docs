@@ -8,6 +8,8 @@ extern int tokenReplay(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
 extern int itemOutline(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
                        uint64_t *, size_t);
+extern int scanOutline(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                       uint64_t *, size_t);
 
 enum { CHUNK = 13, SCRATCH_WORDS = 131072 };
 static uint64_t scratch[SCRATCH_WORDS + 1];
@@ -69,6 +71,28 @@ static int step(uint8_t lexer[18], uint8_t outline[19], uint8_t tag,
     *event_len = outline_len - 19;
     memcpy(events, outline_output + 19, *event_len);
     return lex_status == 4 || outline_status == 4 ? 4 : 0;
+}
+
+static int composed_step(uint8_t state[37], uint8_t tag,
+                         const uint8_t *data, size_t count,
+                         uint8_t *events, size_t *event_len) {
+    if (count > CHUNK)
+        return -1;
+    uint8_t input[37 + 1 + CHUNK], output[4096];
+    memcpy(input, state, 37);
+    input[37] = tag;
+    if (count != 0)
+        memcpy(input + 38, data, count);
+    size_t length = 0;
+    int status = scanOutline(input, 38 + count, output, sizeof output,
+                             &length, scratch, SCRATCH_WORDS);
+    if ((status != 0 && status != 4) || length < 37 ||
+        length > sizeof output || (length - 37) % 17)
+        return status == 0 || status == 4 ? -2 : status;
+    memcpy(state, output, 37);
+    *event_len = length - 37;
+    memcpy(events, output + 37, *event_len);
+    return status;
 }
 
 static int run_text(const uint8_t *source, size_t size, uint8_t *events,
@@ -318,5 +342,63 @@ int main(void) {
         !record(events, 59, 0, 2) ||
         !record(events + 12 * 17, 59, 13, 14))
         return 32;
+
+    uint8_t combined[37] = {0}, part[4096];
+    size_t combined_len = 0;
+    for (size_t pos = 0; pos < sizeof source - 1; pos += CHUNK) {
+        size_t count = sizeof source - 1 - pos < CHUNK
+                           ? sizeof source - 1 - pos : CHUNK;
+        if (composed_step(combined, 1, source + pos, count, part,
+                          &length) != 0 || combined_len + length > sizeof events)
+            return 36;
+        memcpy(events + combined_len, part, length);
+        combined_len += length;
+    }
+    if (composed_step(combined, 0, NULL, 0, part, &length) != 0 ||
+        combined_len + length > sizeof events)
+        return 37;
+    memcpy(events + combined_len, part, length);
+    combined_len += length;
+    if (combined_len != 51 || !record(events, 59, 0, 4) ||
+        !record(events + 17, 59, 5, 14) ||
+        !record(events + 34, 5, 15, 16))
+        return 38;
+    memset(combined, 0, sizeof combined);
+    if (composed_step(combined, 1, prefix, 1, events, &length) != 0 ||
+        length != 0)
+        return 39;
+    uint8_t saved_combined[37];
+    memcpy(saved_combined, combined, sizeof combined);
+    if (composed_step(combined, 2, NULL, 0, events, &length) != 4 ||
+        length != 17 || !record(events, 251, 1, 1) ||
+        memcmp(combined, saved_combined, sizeof combined) != 0)
+        return 40;
+    if (composed_step(combined, 1, retry, sizeof retry - 1,
+                      events, &length) != 0 || length != 17 ||
+        !record(events, 59, 0, 4))
+        return 41;
+    memset(combined, 0, sizeof combined);
+    if (composed_step(combined, 1, open, sizeof open - 1,
+                      events, &length) != 0 || length != 0)
+        return 42;
+    if (composed_step(combined, 0, NULL, 0, events, &length) != 4 ||
+        length != 17 || !record(events, 246, 1, 1))
+        return 43;
+    if (composed_step(combined, 1, NULL, 0, events, &length) != 4 ||
+        length != 17 || !record(events, 246, 1, 1))
+        return 44;
+    uint8_t combined_input[40] = {0}, short_combined[53];
+    combined_input[37] = 1;
+    combined_input[38] = 'a';
+    combined_input[39] = ';';
+    memset(short_combined, 0xa5, sizeof short_combined);
+    size_t combined_output_len = 99;
+    if (scanOutline(combined_input, sizeof combined_input, short_combined,
+                    sizeof short_combined, &combined_output_len, scratch,
+                    SCRATCH_WORDS) != 3)
+        return 45;
+    for (size_t i = 0; i < sizeof short_combined; ++i)
+        if (short_combined[i] != 0xa5)
+            return 46;
     return scratch[SCRATCH_WORDS] == UINT64_C(0x123456789abcdef0) ? 0 : 19;
 }

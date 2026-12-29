@@ -2,6 +2,8 @@
 //! A small explicit evaluator for the checked List U8 term graph.
 use super::*;
 
+const TERM_CHUNK_SIZE: usize = 64;
+
 pub(crate) fn program_ir(
     unit: &Checked,
     name: &str,
@@ -267,18 +269,20 @@ decode_done:
         ir.push_str("  ]\nterm_dispatch:\n");
     }
     ir.push_str("  switch i64 %pc, label %invalid [\n");
-    for id in program.terms.keys() {
-        writeln!(ir, "    i64 {id}, label %term{id}").unwrap();
+    for (index, id) in program.terms.keys().enumerate() {
+        writeln!(
+            ir,
+            "    i64 {id}, label %term_chunk{}",
+            index / TERM_CHUNK_SIZE
+        )
+        .unwrap();
     }
     ir.push_str("  ]\n");
+    for chunk in 0..program.terms.len().div_ceil(TERM_CHUNK_SIZE) {
+        writeln!(ir, "term_chunk{chunk}:\n  %term_chunk{chunk}_result = call i32 @sigmal.program.terms{chunk}(ptr %scratch, i64 %pc)\n  switch i32 %term_chunk{chunk}_result, label %invalid [\n    i32 0, label %resume\n    i32 1, label %dispatch\n    i32 2, label %exhausted\n  ]").unwrap();
+    }
     program.kernel.spend(ir.len())?;
     let mut charged = ir.len();
-    let mut next = program.terms.keys().next_back().copied().unwrap_or(0) + 1;
-    for (&id, expr) in &program.terms {
-        emit_term(&mut ir, id, expr, &mut program.kernel, &mut next)?;
-        program.kernel.spend(ir.len() - charged)?;
-        charged = ir.len();
-    }
     if memo {
         emit_memo_probe(&mut ir);
     }
@@ -314,6 +318,28 @@ decode_done:
         ir.push_str("noncanonical:\n  ret i32 1\n");
     }
     ir.push_str("exhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
+    // DECISION(2026-12-29): Compile term blocks in bounded noinline functions. Why: Wasm code generation of one composed VM function did not finish within the build limit. Rejected: lowering optimization alone (the combined Wasm object still stalled).
+    let mut next = program.terms.keys().next_back().copied().unwrap_or(0) + 1;
+    let ids: Vec<_> = program.terms.keys().copied().collect();
+    for (chunk, group) in ids.chunks(TERM_CHUNK_SIZE).enumerate() {
+        writeln!(ir, "define internal i32 @sigmal.program.terms{chunk}(ptr %scratch, i64 %pc) #1 {{\nentry:\n  %pc_slot = getelementptr i64, ptr %scratch, i64 2\n  %env_slot = getelementptr i64, ptr %scratch, i64 3\n  %value_slot = getelementptr i64, ptr %scratch, i64 4\n  switch i64 %pc, label %invalid [").unwrap();
+        for id in group {
+            writeln!(ir, "    i64 {id}, label %term{id}").unwrap();
+        }
+        ir.push_str("  ]\n");
+        for id in group {
+            emit_term(
+                &mut ir,
+                *id,
+                &program.terms[id],
+                &mut program.kernel,
+                &mut next,
+            )?;
+            program.kernel.spend(ir.len() - charged)?;
+            charged = ir.len();
+        }
+        ir.push_str("resume:\n  ret i32 0\ndispatch:\n  ret i32 1\nexhausted:\n  ret i32 2\ninvalid:\n  call void @llvm.trap()\n  unreachable\n}\n");
+    }
     emit_helpers(&mut ir, &program.memo, program.retained.is_some());
     if nat_input
         || matches!(
@@ -370,7 +396,7 @@ decode_done:
             ir.push_str("]\n");
         }
     }
-    ir.push_str("declare void @llvm.trap()\nattributes #0 = { \"no-builtins\" }\n");
+    ir.push_str("declare void @llvm.trap()\nattributes #0 = { \"no-builtins\" }\nattributes #1 = { noinline \"no-builtins\" }\n");
     program.kernel.spend(ir.len() - charged)?;
     Ok(ir)
 }

@@ -9,6 +9,7 @@
 #include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/StringSet.h>
 #include <llvm/ADT/Twine.h>
+#include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/AsmParser/Parser.h>
 #include <llvm/BinaryFormat/COFF.h>
 #include <llvm/BinaryFormat/ELF.h>
@@ -24,6 +25,7 @@
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/Wasm.h>
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileOutputBuffer.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
@@ -80,7 +82,8 @@ struct Destination {
 };
 
 static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
-                       llvm::SmallVectorImpl<char> &object) {
+                       llvm::SmallVectorImpl<char> &object,
+                       bool optimizeProgram = false) {
   static bool initialized = false;
   if (!initialized) {
 #ifdef SIGMAL_WEBASSEMBLY
@@ -136,6 +139,49 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
   module->setTargetTriple(triple);
   module->setDataLayout(machine->createDataLayout());
 
+  if (optimizeProgram) {
+    // DECISION(2026-12-29): Optimize pure VM IR before code generation. Why: a composed scanner/parser otherwise makes one large unoptimized dispatch function slow to compile. Rejected: unoptimized machine code (it makes the scanner much slower).
+    const bool wasm = llvm::Triple(triple).isWasm();
+    llvm::StringSet<> checkedData;
+    if (wasm) {
+      for (const auto &global : module->globals())
+        checkedData.insert(global.getName());
+      for (auto &function : *module)
+        if (!function.isDeclaration())
+          function.addFnAttr("no-jump-tables", "true");
+    }
+    llvm::PipelineTuningOptions tuning;
+    tuning.LoopInterleaving = false;
+    tuning.LoopVectorization = false;
+    tuning.SLPVectorization = false;
+    llvm::PassBuilder builder(machine.get(), tuning);
+    llvm::LoopAnalysisManager loops;
+    llvm::FunctionAnalysisManager functions;
+    llvm::CGSCCAnalysisManager cgscc;
+    llvm::ModuleAnalysisManager modules;
+    llvm::TargetLibraryInfoImpl libraries{llvm::Triple(triple)};
+    libraries.disableAllFunctions();
+    functions.registerPass([&] { return llvm::TargetLibraryAnalysis(libraries); });
+    builder.registerModuleAnalyses(modules);
+    builder.registerCGSCCAnalyses(cgscc);
+    builder.registerFunctionAnalyses(functions);
+    builder.registerLoopAnalyses(loops);
+    builder.crossRegisterProxies(loops, functions, cgscc, modules);
+    builder.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O1)
+        .run(*module, modules);
+    if (llvm::verifyModule(*module, &errors))
+      return dest.error(diagnostic);
+    // DECISION(2026-12-29): Reject optimizer-created Wasm data. Why: caller buffers can overlap new linear-memory data without a runtime guard. Rejected: trusting new data tables (they could be corrupted).
+    if (wasm) {
+      for (const auto &global : module->globals())
+        if (!checkedData.contains(global.getName()))
+          return dest.error("program optimization introduced unchecked data");
+      for (auto &function : *module)
+        if (!function.isDeclaration())
+          function.removeFnAttr("no-jump-tables");
+    }
+  }
+
   llvm::raw_svector_ostream output(object);
   llvm::legacy::PassManager passes;
   if (machine->addPassesToEmitFile(passes, output, nullptr, llvm::CodeGenFileType::ObjectFile))
@@ -146,7 +192,8 @@ static bool emitObject(const char *triple, llvm::StringRef ir, Destination dest,
   return true;
 }
 
-extern "C" bool sigmal_emit_object(unsigned target, const char *ir, size_t length,
+extern "C" bool sigmal_emit_object(unsigned target, unsigned optimizeProgram,
+                                   const char *ir, size_t length,
                                    void *context, Receive receive) noexcept {
   std::lock_guard<std::mutex> guard(backendMutex);
   Destination dest{context, receive};
@@ -157,7 +204,8 @@ extern "C" bool sigmal_emit_object(unsigned target, const char *ir, size_t lengt
                        : target == 2 ? "x86_64-pc-windows-msvc"
                                      : "aarch64-none-elf";
   llvm::SmallVector<char, 0> object;
-  return emitObject(triple, {ir, length}, dest, object) &&
+  return emitObject(triple, {ir, length}, dest, object,
+                    optimizeProgram != 0) &&
          dest.ok({object.data(), object.size()});
 }
 

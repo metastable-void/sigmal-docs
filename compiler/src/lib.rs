@@ -927,8 +927,8 @@ impl<'a> Export<'a> {
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     pub fn nat_program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        let object =
-            backend::object(&self.nat_program_ir(unit, target)?, target).map_err(backend_error)?;
+        let object = backend::program_object(&self.nat_program_ir(unit, target)?, target)
+            .map_err(backend_error)?;
         if target == Target::WindowsX86_64 {
             let inputs = [LinkInput {
                 key: "entry",
@@ -942,8 +942,8 @@ impl<'a> Export<'a> {
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     pub fn int_program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        let object =
-            backend::object(&self.int_program_ir(unit, target)?, target).map_err(backend_error)?;
+        let object = backend::program_object(&self.int_program_ir(unit, target)?, target)
+            .map_err(backend_error)?;
         if target == Target::WindowsX86_64 {
             let inputs = [LinkInput {
                 key: "entry",
@@ -957,8 +957,8 @@ impl<'a> Export<'a> {
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     pub fn program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        let object =
-            backend::object(&self.program_ir(unit, target)?, target).map_err(backend_error)?;
+        let object = backend::program_object(&self.program_ir(unit, target)?, target)
+            .map_err(backend_error)?;
         if target == Target::WindowsX86_64 {
             let inputs = [LinkInput {
                 key: "entry",
@@ -973,7 +973,7 @@ impl<'a> Export<'a> {
     #[cfg(any(feature = "llvm-wasm", feature = "llvm-x86", feature = "llvm-aarch64"))]
     pub fn retained_program_object(self, unit: &Checked, target: Target) -> Result<Vec<u8>> {
         target.require_backend()?;
-        let object = backend::object(&self.retained_program_ir(unit, target)?, target)
+        let object = backend::program_object(&self.retained_program_ir(unit, target)?, target)
             .map_err(backend_error)?;
         if target == Target::WindowsX86_64 {
             let inputs = [LinkInput {
