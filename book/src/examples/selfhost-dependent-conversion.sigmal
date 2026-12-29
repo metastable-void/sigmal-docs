@@ -1,0 +1,4 @@
+Arrow = \ (A : $ { 0 }) -> $ { 0 } = A -> A;
+apply = \ (F : $ { 0 } -> $ { 0 }) (A : $ { 0 })
+    (x : F A) -> F A = x;
+\ (A : $ { 0 }) (f : A -> A) -> Arrow A = apply Arrow A f

@@ -2,6 +2,32 @@
 use sigmal::{Compiler, Export, Lookup, Target};
 
 #[test]
+fn dependent_conversion_has_a_reference_verdict_for_self_hosting() {
+    assert!(
+        Compiler::new()
+            .check(include_bytes!(
+                "../../book/src/examples/selfhost-dependent-conversion.sigmal"
+            ))
+            .is_ok()
+    );
+    assert!(
+        Compiler::new()
+            .check(include_bytes!(
+                "../../book/src/examples/selfhost-dependent-capture-reject.sigmal"
+            ))
+            .is_err()
+    );
+    assert!(
+        Compiler::new()
+            .check(
+                br"pick = \ (A : $ { 0 }) (B : $ { 0 }) -> $ { 0 } = A;
+            \ (B : $ { 0 }) (A : $ { 0 }) (x : pick B A) -> B = x"
+            )
+            .is_ok()
+    );
+}
+
+#[test]
 fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
     let mut compiler = Compiler::new();
     compiler.limits.nodes = 1_000_000;
