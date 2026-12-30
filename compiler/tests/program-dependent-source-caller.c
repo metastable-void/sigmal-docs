@@ -38,6 +38,42 @@ static const char nat_definition_source[] =
     "Nat = .nat; n = 5; \\ (x : Nat) -> Nat = n";
 static const char shadowed_name[] =
     "A = $ { 1 }; \\ (A : $ { 0 }) (x : A) -> A = x";
+static const char final_application_source[] =
+    "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; id Nat 5";
+static const char applied_body_source[] =
+    "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; "
+    "y = id Nat 5; y";
+static const char nested_arrow_source[] =
+    "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
+static const char shifted_nested_arrow_source[] =
+    "\\ (A : $ { 0 }) (B : $ { 0 }) -> $ { 0 } = A -> B -> A";
+static const char good_three[] =
+    "\\ (A : $ { 0 }) (B : $ { 0 }) (x : A) -> A = x";
+static const char top_sort_source[] = "T = $ { 254 };";
+
+static void fill_deep_arrow(char text[512]) {
+    const char prefix[] = "Nat = .nat; F = ";
+    size_t at = sizeof(prefix) - 1;
+    memcpy(text, prefix, at);
+    for (size_t i = 0; i < 62; ++i) {
+        memcpy(text + at, "Nat -> ", 7);
+        at += 7;
+    }
+    memcpy(text + at, "Nat; F", sizeof("Nat; F"));
+}
+
+static void fill_deep_lambda(char text[512]) {
+    const char prefix[] = "Nat = .nat; \\ ";
+    size_t at = sizeof(prefix) - 1;
+    memcpy(text, prefix, at);
+    for (size_t i = 0; i < 40; ++i) {
+        char binder[] = "(a : Nat) ";
+        binder[1] = i < 26 ? (char)('a' + i) : (char)('A' + i - 26);
+        memcpy(text + at, binder, sizeof(binder) - 1);
+        at += sizeof(binder) - 1;
+    }
+    memcpy(text + at, "-> Nat = a", sizeof("-> Nat = a"));
+}
 
 static int source_key(const char *key, const char *text, uint8_t *output,
                       size_t capacity, size_t *length) {
@@ -78,8 +114,6 @@ static int replays(const uint8_t *package, size_t length) {
 }
 
 int check_dependent_source(void) {
-    static const char good_three[] =
-        "\\ (A : $ { 0 }) (B : $ { 0 }) (x : A) -> A = x";
     static const char bad[] =
         "\\ (A : $ { 0 }) (B : $ { 0 }) (x : A) -> B = x";
     static const char nested_bad[] =
@@ -96,6 +130,9 @@ int check_dependent_source(void) {
         "T = $ { 0 }; U = $ { 1 }; \\ (A : T) -> U = A";
     static const char shadowed_wrong[] =
         "A = $ { 0 }; \\ (A : $ { 0 }) -> $ { 1 } = A";
+    static const char bad_applied_argument[] =
+        "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; id Nat Nat";
+    static const char bad_final_arrow[] = "Nat = .nat; 5 -> Nat";
     static const uint8_t prefix[] =
         "\x88\x6csigmal-proof\x02\x65" "first\x80\x82"
         "\x82\x67profile\x63Nat\x82\x67profile\x64Unit";
@@ -154,6 +191,26 @@ int check_dependent_source(void) {
         0x81, 0x82, 0x82, 0x02, 0x02, 0x82, 0x02, 0x01, 0x83, 0x03, 0x82, 0x02,
         0x00, 0x83, 0x03, 0x82, 0x00, 0x00, 0x82, 0x00, 0x01, 0x83, 0x04, 0x82,
         0x02, 0x00, 0x83, 0x04, 0x82, 0x00, 0x00, 0x82, 0x00, 0x00,
+    };
+    static const uint8_t final_application[] = {
+        0x82, 0x82, 0x82, 0x02, 0x00, 0x82, 0x0a, 0x00, 0x82, 0x83, 0x03, 0x82,
+        0x02, 0x00, 0x83, 0x03, 0x82, 0x00, 0x00, 0x82, 0x00, 0x01, 0x83, 0x04,
+        0x82, 0x02, 0x00, 0x83, 0x04, 0x82, 0x00, 0x00, 0x82, 0x00, 0x00, 0x82,
+        0x01, 0x00, 0x83, 0x05, 0x83, 0x05, 0x82, 0x01, 0x01, 0x82, 0x01, 0x00,
+        0x83, 0x13, 0x81, 0x00, 0x05,
+    };
+    static const uint8_t applied_body[] = {
+        0x83, 0x82, 0x82, 0x02, 0x00, 0x82, 0x0a, 0x00, 0x82, 0x83, 0x03, 0x82,
+        0x02, 0x00, 0x83, 0x03, 0x82, 0x00, 0x00, 0x82, 0x00, 0x01, 0x83, 0x04,
+        0x82, 0x02, 0x00, 0x83, 0x04, 0x82, 0x00, 0x00, 0x82, 0x00, 0x00, 0x82,
+        0x82, 0x01, 0x00, 0x83, 0x05, 0x83, 0x05, 0x82, 0x01, 0x01, 0x82, 0x01,
+        0x00, 0x83, 0x13, 0x81, 0x00, 0x05, 0x82, 0x01, 0x00, 0x82, 0x01, 0x02,
+    };
+    static const uint8_t shifted_nested_arrow[] = {
+        0x80, 0x83, 0x03, 0x82, 0x02, 0x00, 0x83, 0x03, 0x82, 0x02, 0x00, 0x82,
+        0x02, 0x00, 0x83, 0x04, 0x82, 0x02, 0x00, 0x83, 0x04, 0x82, 0x02, 0x00,
+        0x83, 0x03, 0x82, 0x00, 0x01, 0x83, 0x03, 0x82, 0x00, 0x01, 0x82, 0x00,
+        0x03,
     };
     uint8_t package[4096], answer[8];
     size_t length = 0;
@@ -249,12 +306,61 @@ int check_dependent_source(void) {
         memcmp(package + sizeof(prefix) - 1, nat_definition,
                sizeof(nat_definition)) != 0 || !replays(package, length))
         return 20;
+    if (source_key("nat", final_application_source, package,
+                   sizeof(package), &length) != 0 ||
+        length != sizeof(prefix) - 1 + sizeof(final_application) ||
+        memcmp(package, prefix, sizeof(prefix) - 1) != 0 ||
+        memcmp(package + sizeof(prefix) - 1, final_application,
+               sizeof(final_application)) != 0 || !replays(package, length))
+        return 22;
+    if (source_key("nat", applied_body_source, package,
+                   sizeof(package), &length) != 0 ||
+        length != sizeof(prefix) - 1 + sizeof(applied_body) ||
+        memcmp(package, prefix, sizeof(prefix) - 1) != 0 ||
+        memcmp(package + sizeof(prefix) - 1, applied_body,
+               sizeof(applied_body)) != 0 || !replays(package, length))
+        return 23;
+    if (source(nested_arrow_source, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 24;
+    if (source(shifted_nested_arrow_source, package, sizeof(package),
+               &length) != 0 ||
+        length != sizeof(prefix) - 1 + sizeof(shifted_nested_arrow) ||
+        memcmp(package, prefix, sizeof(prefix) - 1) != 0 ||
+        memcmp(package + sizeof(prefix) - 1, shifted_nested_arrow,
+               sizeof(shifted_nested_arrow)) != 0 || !replays(package, length))
+        return 25;
+    if (source_key("nat", bad_applied_argument, answer,
+                   sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 26;
+    if (source_key("nat", bad_final_arrow, answer,
+                   sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 27;
+    char deep_arrow[512];
+    fill_deep_arrow(deep_arrow);
+    if (source_key("nat", deep_arrow, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 28;
+    if (source(top_sort_source, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 29;
+    if (source("T = $ { 255 };", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 30;
+    char deep_lambda[512];
+    fill_deep_lambda(deep_lambda);
+    if (source_key("nat", deep_lambda, package, sizeof(package),
+                   &length) != 0 || !replays(package, length))
+        return 31;
     return 0;
 }
 
 #if defined(SIGMAL_PROOF_OUTPUT)
 int main(int argc, char **argv) {
     uint8_t package[4096];
+    char deep_arrow[512], deep_lambda[512];
     size_t length = 0;
     const char *text = identity_source;
     const char *key = "";
@@ -282,6 +388,32 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "shadowed-name") == 0)
         text = shadowed_name;
+    else if (argc == 2 && strcmp(argv[1], "final-application") == 0) {
+        text = final_application_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "applied-body") == 0) {
+        text = applied_body_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)
+        text = nested_arrow_source;
+    else if (argc == 2 && strcmp(argv[1], "shifted-nested-arrow") == 0)
+        text = shifted_nested_arrow_source;
+    else if (argc == 2 && strcmp(argv[1], "good-three") == 0)
+        text = good_three;
+    else if (argc == 2 && strcmp(argv[1], "top-sort") == 0)
+        text = top_sort_source;
+    else if (argc == 2 && strcmp(argv[1], "deep-arrow") == 0) {
+        fill_deep_arrow(deep_arrow);
+        text = deep_arrow;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "deep-lambda") == 0) {
+        fill_deep_lambda(deep_lambda);
+        text = deep_lambda;
+        key = "nat";
+    }
     else if (argc != 1 && (argc != 2 || strcmp(argv[1], "identity") != 0))
         return 7;
     if (source_key(key, text, package, sizeof(package), &length) != 0)

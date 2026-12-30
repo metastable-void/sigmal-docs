@@ -1170,7 +1170,9 @@ case $(uname -s):$(uname -m) in
             -o "$work/dependent-source-emit"
         for proof_case in identity shifted interior result-arrow \
             definition applied-definition aliases levels empty-definition named-codomain \
-            nat-definition shadowed-name; do
+            nat-definition shadowed-name final-application applied-body \
+            nested-arrow shifted-nested-arrow good-three top-sort \
+            deep-arrow deep-lambda; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             printf '.p' | "$cli" prove \
