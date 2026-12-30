@@ -424,6 +424,16 @@ int check_dependent_source(void) {
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 40;
+    if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
+                   "^ n { Zero => 0; S a b => a; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 41;
+    if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
+                   "^ n { Zero => 0; S a b => b; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 42;
     return 0;
 }
 

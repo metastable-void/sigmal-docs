@@ -4,18 +4,18 @@
    widenWord; } = .machine;
 
 :: Parse names, numerals, grouping, application, function types, named
-:: lambda parameters, and a two-arm Nat match in the initial source subset.
+:: lambda parameters, and two-arm matches with one or two binders in the
+:: second arm in the initial source subset.
 :: Input is 17-byte token records, including EOF. The resolver can fold
 :: `$ { numeral }` into a synthetic kind-11 token before parsing.
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
 :: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
-:: 13 second arm key, 14 match close. The match uses Zero then S binder;
-:: checking the key spellings belongs to the dependent source checker.
-:: After kind 13, kind 6 has no domain row; a match checker must give its
-:: binder the scrutinee family's constructor-field type before kind 7.
-:: shortcut: only a nullary first arm and unary second arm have rows;
-:: generalize the arm stream when other families are elaborated.
+:: 13 second arm key, 14 match close. Checking constructor keys belongs to
+:: the dependent source checker. After kind 13, each kind 6 has no domain
+:: row; a match checker supplies each constructor-field type before kind 7.
+:: shortcut: only a nullary first arm and a one- or two-binder second arm
+:: have rows; generalize the arm stream when other families are elaborated.
 :: Leaf and binder spans cover their tokens. The outermost composite row
 :: includes grouping; inner lambda closes retain their written spans.
 :: Err is one byte: 1 invalid, 2 unsupported, 3 step allowance spent,
@@ -53,9 +53,9 @@ Phase = #{
 LambdaFrame = &{ base : Base; phase : Phase;
                 outer : List BinderType; count : U8; };
 MatchStage = #{ Subject; ZeroKey; ZeroArrow; ZeroBody;
-    SKey; SBinder; SArrow; SBody; Close; };
+    SKey; SBinder; SArrowOrBinder; SArrow; SBody; Close; };
 MatchFrame = &{ base : Base; stage : MatchStage;
-    deepest : U8; binder : Binder; };
+    deepest : U8; binder : Binder; second : Option Binder; };
 Frame = #{ Group(base : Base); Lambda(info : LambdaFrame);
     Match(info : MatchFrame); };
 State = &{ frames : List Frame; arrows : List Tree; depth : U8;
@@ -211,7 +211,14 @@ nextMatch = \ (s : State) (rest : List Frame) (info : MatchFrame)
     (rows : Entries) (end : U64) -> Option Step =
     Option.Some Step (matchStep s rest (&{
         base = info.base; stage = stage;
-        deepest = deepest; binder = binder;
+        deepest = deepest; binder = binder; second = info.second;
+    }) rows end);
+nextSecond = \ (s : State) (rest : List Frame) (info : MatchFrame)
+    (laterBinder : Binder) (rows : Entries) (end : U64) -> Option Step =
+    Option.Some Step (matchStep s rest (&{
+        base = info.base; stage = MatchStage.SArrow;
+        deepest = info.deepest; binder = info.binder;
+        second = Option.Some Binder laterBinder;
     }) rows end);
 maxDepth = \ (a : U8) (b : U8) -> U8 =
     ^ ltWord8 a b { True => b; False => a; };
@@ -380,10 +387,21 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
     };
     SBinder => ^ eqWord8 t.kind 1 {
         False => Option.Some Step (badMatchToken t.kind);
-        True => nextMatch s rest info MatchStage.SArrow
+        True => nextMatch s rest info MatchStage.SArrowOrBinder
             info.deepest (&{ first = t.first; end = t.end; })
             (entry (&{ kind = 6; first = t.first; end = t.end; }) s.rows)
             t.end;
+    };
+    SArrowOrBinder => ^ eqWord8 t.kind 129 {
+        True => nextMatch s rest info MatchStage.SBody
+            info.deepest info.binder s.rows t.end;
+        False => ^ eqWord8 t.kind 1 {
+            False => Option.Some Step (badMatchToken t.kind);
+            True => nextSecond s rest info
+                (&{ first = t.first; end = t.end; })
+                (entry (&{ kind = 6; first = t.first;
+                    end = t.end; }) s.rows) t.end;
+        };
     };
     SArrow => ^ eqWord8 t.kind 129 {
         False => Option.Some Step (badMatchToken t.kind);
@@ -396,10 +414,18 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
             None => Option.Some Step (Step.Failure 1);
             Some body => ^ finishArrows s.arrows body s.rows {
                 Err code => Option.Some Step (Step.Failure code);
-                Ok done => nextMatch s rest info MatchStage.Close
-                    (maxDepth info.deepest done.tree.depth) info.binder
-                    (entry (&{ kind = 7; first = info.binder.first;
-                        end = done.tree.end; }) done.rows) t.end;
+                Ok done => {
+                    closed = ^ info.second {
+                        None => done.rows;
+                        Some second => entry (&{ kind = 7;
+                            first = second.first; end = done.tree.end;
+                        }) done.rows;
+                    };
+                    nextMatch s rest info MatchStage.Close
+                        (maxDepth info.deepest done.tree.depth) info.binder
+                        (entry (&{ kind = 7; first = info.binder.first;
+                            end = done.tree.end; }) closed) t.end
+                };
             };
         };
     };
@@ -700,6 +726,7 @@ startMatch = \ (s : State) (t : Token) -> Step =
                 depth = s.depth; first = t.first; };
             stage = MatchStage.Subject; deepest = 0;
             binder = &{ first = 0; end = 0; };
+            second = Option.None Binder;
         })) s.frames;
         arrows = List.Nil Tree; depth = wrapAdd8 s.depth 1;
         current = Option.None Tree; previous = t.end; rows = s.rows;

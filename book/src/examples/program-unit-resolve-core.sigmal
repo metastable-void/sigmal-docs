@@ -11,7 +11,7 @@
 :: `$ { numeral }` becomes one synthetic parser step (two token records) and
 :: spends one unit.
 :: Braces keep match-arm semicolons inside the item; the parser checks their
-:: structure. The resolver gives an S-arm binder the usual kind-6/7 scope.
+:: structure. The resolver gives each match-arm binder kind-6/7 scope.
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder

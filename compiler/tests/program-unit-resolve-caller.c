@@ -288,6 +288,27 @@ int check_unit_resolve(void) {
     if (run("n=1;^ n { Zero => 0; S n => n; }", 0, 35,
             output, &length) != 0 || !row(output, 7, 8, 28, 23))
         return 101;
+    if (run("n=1;^ n { Nil => 0; Cons x xs => x; }", 0, 45,
+            output, &length) != 0 || length != 12 * 17 ||
+        !row(output, 5, 13, 20, 24) ||
+        !row(output, 6, 6, 25, 26) ||
+        !row(output, 7, 6, 27, 29) ||
+        !row(output, 8, 8, 33, 25) ||
+        !row(output, 9, 7, 27, 34) ||
+        !row(output, 10, 7, 25, 34) ||
+        !row(output, 11, 14, 4, 37))
+        return 115;
+    if (!fails("n=1;^ n { Nil => 0; Cons x xs => x; } xs",
+               0, 50, 5))
+        return 116;
+    if (!fails("n=1;^ n { Nil => 0; Cons x xs => x; } x",
+               0, 50, 5) ||
+        !fails("n=1;^ n { Nil => xs; Cons x xs => x; }",
+               0, 45, 5))
+        return 118;
+    if (run("n=1;^ n { Nil => 0; Cons x xs => xs; }", 0, 45,
+            output, &length) != 0 || !row(output, 8, 8, 33, 27))
+        return 117;
     if (run("n=1;^ n { Zero => 0; S k => ^ k { Zero => 0; S j => j; }; }",
             0, 60, output, &length) != 0 || length != 17 * 17 ||
         !row(output, 16, 14, 4, 59))

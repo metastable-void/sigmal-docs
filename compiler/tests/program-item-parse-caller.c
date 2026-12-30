@@ -453,6 +453,32 @@ int check_item_parse(void) {
             &length) != 0 || length != 10 * 17 ||
         !equal(output, 8, 14, 2, 30) || !equal(output, 9, 4, 0, 30))
         return 97;
+    static const struct {
+        uint8_t kind;
+        uint64_t first, end;
+    } list_match[] = {
+        {94, 0, 1}, {1, 2, 3}, {123, 4, 5},
+        {1, 6, 9}, {129, 10, 12}, {2, 13, 14}, {59, 14, 15},
+        {1, 16, 20}, {1, 21, 22}, {1, 23, 25}, {129, 26, 28},
+        {1, 29, 30}, {59, 30, 31}, {125, 32, 33}, {5, 33, 33},
+    };
+    for (size_t i = 0; i < sizeof(list_match) / sizeof(list_match[0]); ++i)
+        token(input + i * 17, list_match[i].kind,
+              list_match[i].first, list_match[i].end);
+    if (run(input, sizeof(list_match) / sizeof(list_match[0]),
+            output, &length) != 0 || length != 10 * 17 ||
+        !equal(output, 3, 13, 16, 20) ||
+        !equal(output, 4, 6, 21, 22) ||
+        !equal(output, 5, 6, 23, 25) ||
+        !equal(output, 6, 1, 29, 30) ||
+        !equal(output, 7, 7, 23, 30) ||
+        !equal(output, 8, 7, 21, 30) ||
+        !equal(output, 9, 14, 0, 33))
+        return 115;
+    token(input + 10 * 17, 1, 26, 27);
+    if (run(input, sizeof(list_match) / sizeof(list_match[0]),
+            output, &length) != 4 || length != 1 || output[0] != 2)
+        return 116;
     {
         size_t count = 0;
         uint64_t at = 0;
