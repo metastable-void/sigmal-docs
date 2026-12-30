@@ -1282,7 +1282,9 @@ case $(uname -s):$(uname -m) in
             nat-two-fixed-inner-two nat-two-fixed-generic \
             nat-generic-inner \
             nat-match-inner-lambda enum-left enum-right enum-three \
-            enum-alias; do
+            enum-alias enum-match-zero enum-match-swapped \
+            enum-match-lambda enum-match-open enum-match-recursive \
+            nat-match-base-lambda; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             printf '.p' | "$cli" prove \

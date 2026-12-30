@@ -50,9 +50,9 @@ emit = \ (fuel : Nat) (claim : Term) (evidence : Term)
     Err code => error code;
     Ok checked => ^ checked.value {
         False => error 1;
-        True => ^ writer.encodeTerm fuel evidence nil {
+        True => ^ writer.encodeTerm fuel families evidence nil {
             Err code => error code;
-            Ok encodedEvidence => ^ writer.encodeTerm fuel claim
+            Ok encodedEvidence => ^ writer.encodeTerm fuel families claim
                 encodedEvidence {
                 Err code => error code;
                 Ok encodedClaim => Result.Ok Bytes Bytes

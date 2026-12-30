@@ -4,7 +4,8 @@
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
-:: Two-arm Nat and List matches lower to their shared-kernel eliminators.
+:: Two-arm Nat, List, and fieldless structural enum matches lower to their
+:: shared-kernel eliminators. Enum branches follow constructor keys, not arm order.
 :: Fieldless structural enum declarations add checked families and proof rows.
 :: The caller checks the term and supplies matching family rows.
 :: A recursive definition uses the matched child's eliminator hypothesis.
@@ -39,12 +40,16 @@ Node = &{ term : Term; claim : Option Term; literal : Option U64;
     first : U64; end : U64; };
 Marker = &{ first : U64; domain : Node; };
 MatchSubject = &{ node : Node; list : Bool; };
+EnumSubject = &{ node : Node; family : Nat; firstKey : Bytes; };
+EnumBase = &{ subject : Node; family : Nat; firstKey : Bytes;
+    base : Node; ty : Term; level : Nat; };
 MatchBase = &{ subject : Node; base : Node; ty : Term; level : Nat;
     parameter : Option Term; tailFirst : Option U64;
     tailClosed : Bool; };
 MatchStep = &{ base : MatchBase; step : Term; };
 Match = #{ Subject(info : MatchSubject); Base(info : MatchBase);
-    Step(info : MatchStep); };
+    Step(info : MatchStep); EnumFirst(info : EnumSubject);
+    EnumSecond(info : EnumBase); };
 Entry = #{ Value(node : Node); Binder(marker : Marker);
     Matching(state : Match); };
 Stack = List Entry;
@@ -160,7 +165,8 @@ asListRec = \ (term : Term) -> Option ListRecInfo = ^ term {
 ListRecView = &{ family : Nat; level : Nat; parameter : Term;
     motive : Term; base : Term; step : Term; subject : Term; };
 noListRec = Option.None ListRecView;
-listRecView = \ (term : Term) -> Option ListRecView = ^ asApp term {
+listRecView = \ (families : kernel.Families) (term : Term)
+    -> Option ListRecView = ^ asApp term {
     None => noListRec;
     Some fifth => ^ asApp fifth.left {
         None => noListRec;
@@ -172,12 +178,61 @@ listRecView = \ (term : Term) -> Option ListRecView = ^ asApp term {
                     None => noListRec;
                     Some first => ^ asListRec first.left {
                         None => noListRec;
-                        Some info => Option.Some ListRecView (&{
-                            family = info.family; level = info.level;
-                            parameter = first.right; motive = second.right;
-                            base = third.right; step = fourth.right;
-                            subject = fifth.right;
-                        });
+                        Some info => ^ kernel.familyAt info.family families {
+                            None => noListRec;
+                            Some found => ^ found {
+                                ProfileList => Option.Some ListRecView (&{
+                                    family = info.family; level = info.level;
+                                    parameter = first.right;
+                                    motive = second.right;
+                                    base = third.right; step = fourth.right;
+                                    subject = fifth.right;
+                                });
+                                ProfileNat => noListRec;
+                                ProfileUnit => noListRec;
+                                ProfileU8 => noListRec;
+                                Structural _ => noListRec;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+EnumRecView = &{ family : Nat; level : Nat; keys : kernel.EnumKeys;
+    motive : Term; first : Term; second : Term; subject : Term; };
+noEnumRec = Option.None EnumRecView;
+enumRecView = \ (families : kernel.Families) (term : Term)
+    -> Option EnumRecView = ^ asApp term {
+    None => noEnumRec;
+    Some fourth => ^ asApp fourth.left {
+        None => noEnumRec;
+        Some third => ^ asApp third.left {
+            None => noEnumRec;
+            Some second => ^ asApp second.left {
+                None => noEnumRec;
+                Some first => ^ asListRec first.left {
+                    None => noEnumRec;
+                    Some info => ^ kernel.familyAt info.family families {
+                        None => noEnumRec;
+                        Some found => ^ found {
+                            Structural details => ^ kernel.orderedEnumKeys
+                                details.keys {
+                                None => noEnumRec;
+                                Some keys => Option.Some EnumRecView (&{
+                                    family = info.family; level = info.level;
+                                    keys = keys; motive = first.right;
+                                    first = second.right;
+                                    second = third.right;
+                                    subject = fourth.right;
+                                });
+                            };
+                            ProfileNat => noEnumRec;
+                            ProfileUnit => noEnumRec;
+                            ProfileList => noEnumRec;
+                            ProfileU8 => noEnumRec;
+                        };
                     };
                 };
             };
@@ -190,7 +245,8 @@ encodeKey = \ (key : Bytes) (tail : Bytes) -> Result Bytes U8 =
     Ok size => Result.Ok Bytes U8 (cons 0x82 (cons 0
         (simple.head 0x60 size (simple.append key tail))));
 };
-encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
+encodeTerm = \ (fuel : Nat) (families : kernel.Families)
+    -> Term -> Bytes -> Result Bytes U8 =
     ^ fuel {
     Zero => \ (_ : Term) (_ : Bytes) -> Result Bytes U8 =
         Result.Err Bytes U8 3;
@@ -210,49 +266,92 @@ encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
         Ok value => Result.Ok Bytes U8
             (cons 0x82 (cons 2 (simple.head 0 value tail)));
     };
-    Pi pair => ^ encodeTerm prior pair.right tail {
+    Pi pair => ^ encodeTerm prior families pair.right tail {
         Err code => Result.Err Bytes U8 code;
-        Ok right => ^ encodeTerm prior pair.left right {
+        Ok right => ^ encodeTerm prior families pair.left right {
             Err code => Result.Err Bytes U8 code;
             Ok left => Result.Ok Bytes U8 (cons 0x83 (cons 3 left));
         };
     };
-    Lam pair => ^ encodeTerm prior pair.right tail {
+    Lam pair => ^ encodeTerm prior families pair.right tail {
         Err code => Result.Err Bytes U8 code;
-        Ok right => ^ encodeTerm prior pair.left right {
+        Ok right => ^ encodeTerm prior families pair.left right {
             Err code => Result.Err Bytes U8 code;
             Ok left => Result.Ok Bytes U8 (cons 0x83 (cons 4 left));
         };
     };
     App pair => ^ recView term {
-        None => ^ listRecView term {
-            None => ^ encodeTerm prior pair.right tail {
-                Err code => Result.Err Bytes U8 code;
-                Ok right => ^ encodeTerm prior pair.left right {
+        None => ^ listRecView families term {
+            None => ^ enumRecView families term {
+                None => ^ encodeTerm prior families pair.right tail {
                     Err code => Result.Err Bytes U8 code;
-                    Ok left => Result.Ok Bytes U8 (cons 0x83 (cons 5 left));
+                    Ok right => ^ encodeTerm prior families pair.left right {
+                        Err code => Result.Err Bytes U8 code;
+                        Ok left => Result.Ok Bytes U8
+                            (cons 0x83 (cons 5 left));
+                    };
+                };
+                Some rec => ^ smallNat rec.family 0 {
+                    Err code => Result.Err Bytes U8 code;
+                    Ok family => ^ smallNat rec.level 0 {
+                        Err code => Result.Err Bytes U8 code;
+                        Ok level => ^ encodeTerm prior families
+                            rec.subject tail {
+                            Err code => Result.Err Bytes U8 code;
+                            Ok subject => ^ encodeTerm prior families
+                                rec.second (cons 0x80 subject) {
+                                Err code => Result.Err Bytes U8 code;
+                                Ok second => ^ encodeKey rec.keys.second
+                                    second {
+                                    Err code => Result.Err Bytes U8 code;
+                                    Ok secondArm => ^ encodeTerm prior
+                                        families rec.first
+                                        (cons 0x82 secondArm) {
+                                        Err code => Result.Err Bytes U8 code;
+                                        Ok first => ^ encodeKey
+                                            rec.keys.first first {
+                                            Err code => Result.Err Bytes U8
+                                                code;
+                                            Ok firstArm => ^ encodeTerm
+                                                prior families rec.motive
+                                                (cons 0x82
+                                                    (cons 0x82 firstArm)) {
+                                                Err code => Result.Err
+                                                    Bytes U8 code;
+                                                Ok motive => Result.Ok Bytes
+                                                    U8 (cons 0x88 (cons 12
+                                                    (simple.head 0 family
+                                                    (simple.head 0 level
+                                                    (cons 0x80 motive)))));
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
                 };
             };
             Some rec => ^ smallNat rec.family 0 {
                 Err code => Result.Err Bytes U8 code;
                 Ok family => ^ smallNat rec.level 0 {
                     Err code => Result.Err Bytes U8 code;
-                    Ok level => ^ encodeTerm prior rec.subject tail {
+                    Ok level => ^ encodeTerm prior families rec.subject tail {
                         Err code => Result.Err Bytes U8 code;
-                        Ok subject => ^ encodeTerm prior rec.step
+                        Ok subject => ^ encodeTerm prior families rec.step
                             (cons 0x80 subject) {
                             Err code => Result.Err Bytes U8 code;
-                            Ok step => ^ encodeTerm prior rec.base
+                            Ok step => ^ encodeTerm prior families rec.base
                                 (cons 0x82 (simple.append
                                     (.std.core.bytes.toList
                                         b"\x82\x00\x64Cons") step)) {
                                 Err code => Result.Err Bytes U8 code;
-                                Ok base => ^ encodeTerm prior rec.motive
+                                Ok base => ^ encodeTerm prior families rec.motive
                                     (cons 0x82 (cons 0x82 (simple.append
                                         (.std.core.bytes.toList
                                             b"\x82\x00\x63Nil") base))) {
                                     Err code => Result.Err Bytes U8 code;
-                                    Ok motive => ^ encodeTerm prior
+                                    Ok motive => ^ encodeTerm prior families
                                         rec.parameter motive {
                                         Err code => Result.Err Bytes U8 code;
                                         Ok parameter => Result.Ok Bytes U8
@@ -270,17 +369,17 @@ encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
         };
         Some rec => ^ smallNat rec.level 0 {
             Err code => Result.Err Bytes U8 code;
-            Ok level => ^ encodeTerm prior rec.subject tail {
+            Ok level => ^ encodeTerm prior families rec.subject tail {
                 Err code => Result.Err Bytes U8 code;
-                Ok subject => ^ encodeTerm prior rec.step
+                Ok subject => ^ encodeTerm prior families rec.step
                     (cons 0x80 subject) {
                     Err code => Result.Err Bytes U8 code;
-                    Ok step => ^ encodeTerm prior rec.base
+                    Ok step => ^ encodeTerm prior families rec.base
                         (cons 0x82 (simple.append
                             (.std.core.bytes.toList b"\x82\x00\x61S")
                             step)) {
                         Err code => Result.Err Bytes U8 code;
-                        Ok base => ^ encodeTerm prior rec.motive
+                        Ok base => ^ encodeTerm prior families rec.motive
                             (cons 0x82 (cons 0x82 (simple.append
                                 (.std.core.bytes.toList
                                     b"\x82\x00\x64Zero") base))) {
@@ -323,14 +422,15 @@ encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
     };
     };
 };
-encodeDefinitions = \ (fuel : Nat) (defs : kernel.Definitions) (tail : Bytes)
+encodeDefinitions = \ (fuel : Nat) (families : kernel.Families)
+    (defs : kernel.Definitions) (tail : Bytes)
     -> Result Bytes U8 = ^ defs {
     Nil => Result.Ok Bytes U8 tail;
-    Cons item rest => ^ encodeDefinitions fuel rest tail {
+    Cons item rest => ^ encodeDefinitions fuel families rest tail {
         Err code => Result.Err Bytes U8 code;
-        Ok after => ^ encodeTerm fuel item.body after {
+        Ok after => ^ encodeTerm fuel families item.body after {
             Err code => Result.Err Bytes U8 code;
-            Ok body => ^ encodeTerm fuel item.ty body {
+            Ok body => ^ encodeTerm fuel families item.ty body {
                 Err code => Result.Err Bytes U8 code;
                 Ok ty => Result.Ok Bytes U8 (cons 0x82 ty);
             };
@@ -682,6 +782,8 @@ nearestMatch = \ (stack : Stack) -> Option MatchBase = ^ stack {
         Matching state => ^ state {
             Subject _ => Option.None MatchBase;
             Step _ => Option.None MatchBase;
+            EnumFirst _ => nearestMatch rest;
+            EnumSecond _ => nearestMatch rest;
             Base info => Option.Some MatchBase info;
         };
     };
@@ -881,7 +983,9 @@ firstBinder = \ (s : Check) (t : Row) (domain : Node)
         Value _ => bindValue s t domain rest s.work;
         Binder _ => bindValue s t domain rest s.work;
         Matching state => ^ state {
-            Subject _ => Result.Err Check U8 2;
+            Subject _ => bindValue s t domain rest s.work;
+            EnumFirst _ => bindValue s t domain rest s.work;
+            EnumSecond _ => bindValue s t domain rest s.work;
             Step _ => bindValue s t domain rest s.work;
             Base info => ^ info.parameter {
                 Some _ => bindValue s t domain rest s.work;
@@ -920,6 +1024,8 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
             Cons frame bottom => ^ frame {
                 Matching state => ^ state {
                     Subject _ => Result.Err Check U8 8;
+                    EnumFirst _ => Result.Err Check U8 8;
+                    EnumSecond _ => Result.Err Check U8 8;
                     Step _ => Result.Err Check U8 8;
                     Base info => listBinder s t first info bottom;
                 };
@@ -942,17 +1048,80 @@ beginMatch = \ (s : Check) (list : Bool) -> Result Check U8 =
             Matching _ => Result.Err Check U8 8;
         };
     };
-:: shortcut: match dispatch still recognizes Nat and List by the first key;
-:: other valid arm shapes return unsupported until dispatch uses the type.
+asFamilyRef = \ (term : Term) -> Option Nat = ^ term {
+    Atom atom => ^ atom {
+        FamilyRef family => Option.Some Nat family;
+        Nat => Option.None Nat; Unit => Option.None Nat;
+        UnitValue => Option.None Nat; Number _ => Option.None Nat;
+        Successor => Option.None Nat; NatRec _ => Option.None Nat;
+        Rec _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
+    };
+    Var _ => Option.None Nat; Def _ => Option.None Nat;
+    Sort _ => Option.None Nat; Pi _ => Option.None Nat;
+    Lam _ => Option.None Nat; App _ => Option.None Nat;
+    Let _ => Option.None Nat;
+};
+beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
+    (key : Bytes) (rest : Stack) (work : Nat) -> Result Check U8 =
+    Result.Ok Check U8 (replace s
+        (List.Cons Entry (Entry.Matching (Match.EnumFirst (&{
+            node = subject; family = family; firstKey = key;
+        }))) rest) s.context s.bounds work);
+enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
+    (subject : Node) (rest : Stack) (family : Nat) (work : Nat)
+    -> Result Check U8 = ^ kernel.familyAt family s.families {
+    None => Result.Err Check U8 8;
+    Some found => ^ found {
+        Structural info => ^ kernel.orderedEnumKeys info.keys {
+            None => Result.Err Check U8 2;
+            Some keys => ^ keyIs t source base keys.first {
+                True => beginEnumMatch s subject family keys.first rest work;
+                False => ^ keyIs t source base keys.second {
+                    True => beginEnumMatch s subject family keys.second
+                        rest work;
+                    False => Result.Err Check U8 7;
+                };
+            };
+        };
+        ProfileNat => Result.Err Check U8 2;
+        ProfileUnit => Result.Err Check U8 2;
+        ProfileList => Result.Err Check U8 2;
+        ProfileU8 => Result.Err Check U8 2;
+    };
+};
 matchSubject = \ (s : Check) (t : Row) (source : Bytes)
-    (base : U64) -> Result Check U8 =
-    ^ keyIs t source base (.std.core.bytes.toList b"Zero") {
-    True => beginMatch s Bool.False;
-    False => ^ s.withList {
-        False => Result.Err Check U8 2;
-        True => ^ keyIs t source base (.std.core.bytes.toList b"Nil") {
-            False => Result.Err Check U8 2;
-            True => beginMatch s Bool.True;
+    (base : U64) -> Result Check U8 = ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons entry rest => ^ entry {
+        Binder _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 8;
+        Value subject => ^ kernel.infer s.fuel s.families s.defs
+            s.context subject.term s.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+                inferred.value inferred.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok exposed => ^ asFamilyRef exposed.value {
+                    Some family => enumSubject s t source base subject rest
+                        family exposed.work;
+                    None => {
+                        checked = replace s s.stack s.context s.bounds
+                            exposed.work;
+                        ^ keyIs t source base
+                            (.std.core.bytes.toList b"Zero") {
+                            True => beginMatch checked Bool.False;
+                            False => ^ s.withList {
+                                False => Result.Err Check U8 2;
+                                True => ^ keyIs t source base
+                                    (.std.core.bytes.toList b"Nil") {
+                                    False => Result.Err Check U8 2;
+                                    True => beginMatch checked Bool.True;
+                                };
+                            };
+                        }
+                    };
+                };
+            };
         };
     };
 };
@@ -992,6 +1161,63 @@ baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
         };
     };
 };
+enumBase = \ (s : Check) (t : Row) (source : Bytes)
+    (base : U64) (subject : EnumSubject) (branch : Node)
+    (tail : Stack) -> Result Check U8 =
+    ^ kernel.familyAt subject.family s.families {
+    None => Result.Err Check U8 8;
+    Some found => ^ found {
+        Structural info => ^ kernel.orderedEnumKeys info.keys {
+            None => Result.Err Check U8 8;
+            Some keys => {
+                other = ^ kernel.sameBytes subject.firstKey keys.first {
+                    True => keys.second; False => keys.first;
+                };
+                ^ keyIs t source base other {
+                    False => Result.Err Check U8 7;
+                    True => ^ claimOf s branch.term branch.claim {
+                        Err code => Result.Err Check U8 (mapKernel code);
+                        Ok inferred => ^ kernel.infer s.fuel s.families
+                            s.defs s.context inferred.value inferred.work {
+                            Err code => Result.Err Check U8 (mapKernel code);
+                            Ok kind => ^ kernel.whnf s.fuel s.families
+                                s.defs kind.value kind.work {
+                                Err code => Result.Err Check U8
+                                    (mapKernel code);
+                                Ok exposed => ^ exposed.value {
+                                    Sort level => Result.Ok Check U8
+                                        (replace s (List.Cons Entry
+                                            (Entry.Matching
+                                                (Match.EnumSecond (&{
+                                                    family = subject.family;
+                                                    firstKey =
+                                                        subject.firstKey;
+                                                    base = branch;
+                                                    ty = inferred.value;
+                                                    level = level;
+                                                    subject = subject.node;
+                                                }))) tail)
+                                            s.context s.bounds exposed.work);
+                                    Var _ => Result.Err Check U8 7;
+                                    Def _ => Result.Err Check U8 7;
+                                    Pi _ => Result.Err Check U8 7;
+                                    Lam _ => Result.Err Check U8 7;
+                                    App _ => Result.Err Check U8 7;
+                                    Let _ => Result.Err Check U8 7;
+                                    Atom _ => Result.Err Check U8 7;
+                                };
+                            };
+                        };
+                    };
+                }
+            };
+        };
+        ProfileNat => Result.Err Check U8 8;
+        ProfileUnit => Result.Err Check U8 8;
+        ProfileList => Result.Err Check U8 8;
+        ProfileU8 => Result.Err Check U8 8;
+    };
+};
 matchBase = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -1006,6 +1232,9 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
                 Matching state => ^ state {
                     Base _ => Result.Err Check U8 2;
                     Step _ => Result.Err Check U8 2;
+                    EnumSecond _ => Result.Err Check U8 2;
+                    EnumFirst subject => enumBase s t source base subject
+                        branch tail;
                     Subject subject => {
                         key = ^ subject.list {
                             False => .std.core.bytes.toList b"S";
@@ -1126,6 +1355,8 @@ matchStep = \ (s : Check) (_ : Row) (body : Node)
     (marker : Marker) (state : Match) (bottom : Stack)
     -> Result Check U8 = ^ state {
     Subject _ => Result.Err Check U8 8;
+    EnumFirst _ => Result.Err Check U8 8;
+    EnumSecond _ => Result.Err Check U8 8;
     Step _ => Result.Err Check U8 8;
     Base info => ^ info.parameter {
         Some _ => ^ info.tailClosed {
@@ -1180,14 +1411,80 @@ afterMatch = \ (s : Check) (subject : Node) (result : Check) -> Check =
         True => withRecursion result RecState.Sealed;
     };
 };
+enumFinish = \ (s : Check) (t : Row) (second : Node)
+    (found : EnumBase) (rest : Stack) -> Result Check U8 =
+    ^ kernel.familyAt found.family s.families {
+    None => Result.Err Check U8 8;
+    Some family => ^ family {
+        Structural info => ^ kernel.orderedEnumKeys info.keys {
+            None => Result.Err Check U8 8;
+            Some keys => ^ kernel.shift found.ty 0 s.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok shifted => {
+                    motive = Term.Lam (&{
+                        left = Term.Atom (Atom.FamilyRef found.family);
+                        right = shifted.value;
+                    });
+                    first = ^ kernel.sameBytes found.firstKey keys.first {
+                        True => found.base.term; False => second.term;
+                    };
+                    last = ^ kernel.sameBytes found.firstKey keys.first {
+                        True => second.term; False => found.base.term;
+                    };
+                    rec = app (app (app (app
+                        (Term.Atom (Atom.Rec (&{
+                            family = found.family; level = found.level;
+                        }))) motive) first) last) found.subject.term;
+                    ^ kernel.infer s.fuel s.families s.defs s.context
+                        rec shifted.work {
+                        Err code => Result.Err Check U8 (mapKernel code);
+                        Ok inferred => ^ kernel.conv s.fuel s.families
+                            s.defs inferred.value found.ty inferred.work {
+                            Err code => Result.Err Check U8 (mapKernel code);
+                            Ok same => ^ same.value {
+                                False => Result.Err Check U8 7;
+                                True => Result.Ok Check U8 (afterMatch s
+                                    found.subject (withValue s rest
+                                    (&{ term = rec;
+                                        claim = Option.Some Term found.ty;
+                                        literal = Option.None U64;
+                                        first = t.first; end = t.end;
+                                    }) same.work));
+                            };
+                        };
+                    }
+                };
+            };
+        };
+        ProfileNat => Result.Err Check U8 8;
+        ProfileUnit => Result.Err Check U8 8;
+        ProfileList => Result.Err Check U8 8;
+        ProfileU8 => Result.Err Check U8 8;
+    };
+};
 matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
     Cons entry rest => ^ entry {
-        Value _ => Result.Err Check U8 2;
+        Value second => ^ rest {
+            Nil => Result.Err Check U8 2;
+            Cons entry tail => ^ entry {
+                Matching state => ^ state {
+                    EnumSecond found => enumFinish s t second found tail;
+                    Subject _ => Result.Err Check U8 2;
+                    Base _ => Result.Err Check U8 2;
+                    Step _ => Result.Err Check U8 2;
+                    EnumFirst _ => Result.Err Check U8 2;
+                };
+                Value _ => Result.Err Check U8 2;
+                Binder _ => Result.Err Check U8 8;
+            };
+        };
         Binder _ => Result.Err Check U8 8;
         Matching state => ^ state {
             Subject _ => Result.Err Check U8 2;
             Base _ => Result.Err Check U8 2;
+            EnumFirst _ => Result.Err Check U8 2;
+            EnumSecond _ => Result.Err Check U8 2;
             Step found => ^ kernel.shift found.base.ty 0 s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok shifted => {
@@ -1367,6 +1664,8 @@ closeArmTail = \ (s : Check) (t : Row) (body : Node)
                 Binder _ => closeImplicit s t body tail rest;
                 Matching state => ^ state {
                     Subject _ => closeImplicit s t body tail rest;
+                    EnumFirst _ => closeImplicit s t body tail rest;
+                    EnumSecond _ => closeImplicit s t body tail rest;
                     Step _ => closeImplicit s t body tail rest;
                     Base info => ^ info.tailFirst {
                         None => closeImplicit s t body tail rest;
@@ -1408,6 +1707,8 @@ lambda = \ (s : Check) (t : Row) -> Result Check U8 =
                         Matching state => ^ state {
                             Base _ => matchStep s t value found state bottom;
                             Subject _ => closeImplicit s t value found tail;
+                            EnumFirst _ => closeImplicit s t value found tail;
+                            EnumSecond _ => closeImplicit s t value found tail;
                             Step _ => closeImplicit s t value found tail;
                         };
                         Binder _ => closeArmTail s t value found tail;
@@ -1508,19 +1809,6 @@ definition = \ (s : Check) (t : Row) -> Result Check U8 =
             };
         };
     };
-};
-asFamilyRef = \ (term : Term) -> Option Nat = ^ term {
-    Atom atom => ^ atom {
-        FamilyRef family => Option.Some Nat family;
-        Nat => Option.None Nat; Unit => Option.None Nat;
-        UnitValue => Option.None Nat; Number _ => Option.None Nat;
-        Successor => Option.None Nat; NatRec _ => Option.None Nat;
-        Rec _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
-    };
-    Var _ => Option.None Nat; Def _ => Option.None Nat;
-    Sort _ => Option.None Nat; Pi _ => Option.None Nat;
-    Lam _ => Option.None Nat; App _ => Option.None Nat;
-    Let _ => Option.None Nat;
 };
 pickKey = \ (keys : List Bytes) (t : Row) (source : Bytes)
     (base : U64) -> Option Bytes = ^ keys {
@@ -1701,6 +1989,8 @@ waitingHeadClose = \ (stack : Stack) -> Bool = ^ stack {
                         Binder _ => Bool.False;
                         Matching state => ^ state {
                             Subject _ => Bool.False;
+                            EnumFirst _ => Bool.False;
+                            EnumSecond _ => Bool.False;
                             Step _ => Bool.False;
                             Base info => info.tailClosed;
                         };
@@ -1827,11 +2117,11 @@ finishValue = \ (s : Check) (value : Term) (written : Option Term)
         Err code => error (mapKernel code);
         Ok accepted => ^ accepted.value {
             False => error 7;
-            True => ^ encodeTerm s.fuel value nil {
+            True => ^ encodeTerm s.fuel s.families value nil {
                 Err code => error code;
-                Ok body => ^ encodeTerm s.fuel claim.value body {
+                Ok body => ^ encodeTerm s.fuel s.families claim.value body {
                     Err code => error code;
-                    Ok tail => ^ encodeDefinitions s.fuel s.defs tail {
+                    Ok tail => ^ encodeDefinitions s.fuel s.families s.defs tail {
                         Err code => error code;
                         Ok encoded => ^ proofHead s {
                             Err code => error code;

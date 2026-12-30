@@ -3,8 +3,8 @@
 
 :: Check one complete ASCII unit with the shared dependent kernel.
 :: This adapter accepts definitions and an optional final expression.
-:: The dependent row checker handles fieldless enum construction; matches
-:: on those enums still belong to the later source elaborator.
+:: The dependent row checker handles fieldless enum construction and two-arm
+:: matches on two-constructor structural enums.
 :: Tag 0 uses the original single external key. Tag 1 supplies separate Nat
 :: and List keys; the resolver checks both before this adapter checks rows.
 Bytes = List U8;

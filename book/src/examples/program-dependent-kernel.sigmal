@@ -15,7 +15,8 @@
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
-:: shortcut: list lookups and Nat index comparisons are uncharged;
+:: shortcut: list lookups, Nat index comparisons, and enum key ordering
+:: are uncharged;
 :: account for them in the full resource contract.
 Bytes = List U8;
 bytes = .std.core.bytes;
@@ -113,9 +114,13 @@ orderedEnumKeys = \ (keys : List Bytes) -> Option EnumKeys = ^ keys {
         Cons second tail => ^ tail {
             Cons _ _ => Option.None EnumKeys;
             Nil => ^ lessBytes second first {
-                True => Option.Some EnumKeys (&{
-                    first = second; second = first;
-                });
+                :: FAILED(2026-12-30): Reversed enum keys collapsed to one key -> false arm lookup. Now: bind original keys before record fields.
+                True => {
+                    lower = second; upper = first;
+                    Option.Some EnumKeys (&{
+                        first = lower; second = upper;
+                    })
+                };
                 False => Option.Some EnumKeys (&{
                     first = first; second = second;
                 });
