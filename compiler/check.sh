@@ -1162,6 +1162,10 @@ case $(uname -s):$(uname -m) in
             < "$work/structural-constructor-conversion.cbor"
         "$work/dependent-proof-caller" --stdin-no-nat-unit \
             < "$work/structural-nat-shape.cbor"
+        "$cli" prove < book/src/examples/runtime-nat-pred.sigmal \
+            > "$work/runtime-nat-pred.cbor"
+        "$work/dependent-proof-caller" --stdin-pred \
+            < "$work/runtime-nat-pred.cbor"
         if "$work/dependent-proof-caller" --stdin \
             < book/src/examples/closed-identity.cbor; then
             exit 1

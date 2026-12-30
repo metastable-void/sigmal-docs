@@ -10,11 +10,11 @@
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
-:: Terms use forms 0 through 6, Nat/Unit and checked enum family and
-:: constructor references, and U64 Nat literals; definitions are transparent.
+:: Terms use forms 0 through 6, form 12 for Nat elimination, Nat/Unit and
+:: checked enum references, and U64 Nat literals; definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
 :: compact numeral by comparing their predecessors. Headers, stored
-:: constructor fields, non-ASCII keys, and eliminators stay unsupported.
+:: constructor fields, non-ASCII keys, and other eliminators stay unsupported.
 :: shortcut: local values can be rechecked after substitution; use a
 :: checked local context when storage-backed state is available.
 :: Success checks the package's own claim and, for tags 18 and 19, the goal.
@@ -529,6 +529,123 @@ readLiteral = \ (input : Bytes) -> Result (Parsed Term) U8 =
         };
     };
 };
+NatArm = &{ key : Bytes; body : Term; };
+NatArms = &{ base : Term; step : Term; };
+readNatArm = \ (readBody : Bytes -> Result (Parsed Term) U8)
+    (input : Bytes) -> Result (Parsed NatArm) U8 =
+    ^ readHead 0x80 input {
+    Err code => Result.Err (Parsed NatArm) U8 code;
+    Ok pair => ^ sameNat pair.value 2 {
+        False => Result.Err (Parsed NatArm) U8 2;
+        True => ^ readKey pair.rest {
+            Err code => Result.Err (Parsed NatArm) U8 code;
+            Ok key => ^ readBody key.rest {
+                Err code => Result.Err (Parsed NatArm) U8 code;
+                Ok body => Result.Ok (Parsed NatArm) U8 (&{
+                    value = &{ key = key.value; body = body.value; };
+                    rest = body.rest;
+                });
+            };
+        };
+    };
+};
+orderNatArms = \ (first : NatArm) (second : NatArm)
+    -> Option NatArms = ^ sameBytes first.key
+        (bytes.toList b"Zero") {
+    True => ^ sameBytes second.key (bytes.toList b"S") {
+        True => Option.Some NatArms (&{
+            base = first.body; step = second.body;
+        });
+        False => Option.None NatArms;
+    };
+    False => ^ sameBytes first.key (bytes.toList b"S") {
+        False => Option.None NatArms;
+        True => ^ sameBytes second.key (bytes.toList b"Zero") {
+            True => Option.Some NatArms (&{
+                base = second.body; step = first.body;
+            });
+            False => Option.None NatArms;
+        };
+    };
+};
+natRecTerm = \ (level : Nat) (motive : Term)
+    (arms : NatArms) (subject : Term) -> Term =
+    app (app (app (app (Term.Atom (Atom.NatRec level)) motive)
+        arms.base) arms.step) subject;
+readNatElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
+    (scope : Scope) (input : Bytes) -> Result (Parsed Term) U8 =
+    ^ readHead 0 input {
+    Err code => Result.Err (Parsed Term) U8 code;
+    Ok slot => ^ familyAt slot.value scope.families {
+        None => Result.Err (Parsed Term) U8 2;
+        Some family => ^ family {
+            Structural _ => Result.Err (Parsed Term) U8 4;
+            ProfileUnit => Result.Err (Parsed Term) U8 4;
+            ProfileNat => ^ readHead 0 slot.rest {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok level => ^ readHead 0x80 level.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok params => ^ sameNat params.value 0 {
+                        False => Result.Err (Parsed Term) U8 2;
+                        True => ^ readBody params.rest {
+                            Err code => Result.Err (Parsed Term) U8 code;
+                            Ok motive => ^ readHead 0x80 motive.rest {
+                                Err code => Result.Err (Parsed Term) U8 code;
+                                Ok count => ^ sameNat count.value 2 {
+                                    False => Result.Err (Parsed Term) U8 2;
+                                    True => ^ readNatArm readBody count.rest {
+                                        Err code => Result.Err (Parsed Term) U8
+                                            code;
+                                        Ok first => ^ readNatArm readBody
+                                            first.rest {
+                                            Err code => Result.Err
+                                                (Parsed Term) U8 code;
+                                            Ok second => ^ orderNatArms
+                                                first.value second.value {
+                                                None => Result.Err
+                                                    (Parsed Term) U8 2;
+                                                Some arms => ^ readHead 0x80
+                                                    second.rest {
+                                                    Err code => Result.Err
+                                                        (Parsed Term) U8 code;
+                                                    Ok indices => ^ sameNat
+                                                        indices.value 0 {
+                                                        False => Result.Err
+                                                            (Parsed Term) U8 2;
+                                                        True => ^ readBody
+                                                            indices.rest {
+                                                            Err code =>
+                                                                Result.Err
+                                                                (Parsed Term)
+                                                                U8 code;
+                                                            Ok subject =>
+                                                                Result.Ok
+                                                                (Parsed Term)
+                                                                U8 (&{
+                                                                    value =
+                                                                        natRecTerm
+                                                                        level.value
+                                                                        motive.value
+                                                                        arms
+                                                                        subject.value;
+                                                                    rest =
+                                                                        subject.rest;
+                                                                });
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
     -> Result (Parsed Term) U8 = ^ fuel {
     Zero => \ (_ : Scope) (_ : Nat) (_ : Nat) (_ : Bytes)
@@ -605,7 +722,14 @@ readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
                                     False => Result.Err (Parsed Term) U8 2;
                                     True => readProfileConstructor scope form.rest;
                                 };
-                                False => ^ sameNat form.value 19 {
+                                False => ^ sameNat form.value 12 {
+                                    True => ^ sameNat outer.value 8 {
+                                        False => Result.Err (Parsed Term) U8 2;
+                                        True => readNatElim
+                                            (readTerm prior scope locals defs)
+                                            scope form.rest;
+                                    };
+                                    False => ^ sameNat form.value 19 {
                                     True => ^ sameNat outer.value 3 {
                                         False => Result.Err (Parsed Term) U8 2;
                                         True => readLiteral form.rest;
@@ -613,6 +737,7 @@ readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
                                     False => ^ ltNat form.value 21 {
                                         False => Result.Err (Parsed Term) U8 2;
                                         True => Result.Err (Parsed Term) U8 4;
+                                    };
                                     };
                                 };
                             };

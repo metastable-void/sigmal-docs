@@ -20,5 +20,10 @@ int main(void) {
                     scratch, 1048576) != 4 ||
         length != 1 || output[0] != 3)
         return 2;
+    const uint8_t pred = 1;
+    if (kernelProbe(&pred, 1, 8192, output, sizeof(output), &length,
+                    scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 3;
     return 0;
 }

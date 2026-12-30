@@ -92,6 +92,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-twins") == 0 ||
                        strcmp(argv[1], "--stdin-level") == 0 ||
                        strcmp(argv[1], "--stdin-constructor") == 0 ||
+                       strcmp(argv[1], "--stdin-pred") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -103,6 +104,43 @@ int main(int argc, char **argv) {
             int good = framed_goal(argv[2], package, length);
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
+        }
+        if (strcmp(argv[1], "--stdin-pred") == 0) {
+            if (length != 99 || replay(package, length) != 257 ||
+                framed_goal("function", package, length) != 257 ||
+                framed_goal("nat", package, length) != 1 ||
+                replay_at(package, length, 0) != 3 ||
+                replay_at(package, length, UINT32_MAX) != 257)
+                return 88;
+            for (size_t prefix = 0; prefix < length; ++prefix)
+                if (replay(package, prefix) == 257)
+                    return 89;
+            uint8_t changed[99];
+            memcpy(changed, package, length);
+            changed[0x32] = 0x87;
+            if (replay(changed, length) != 2)
+                return 90;
+            memcpy(changed, package, length);
+            changed[0x36] = 0x81;
+            if (replay(changed, length) != 2)
+                return 91;
+            memcpy(changed, package, length);
+            changed[0x3f] = 0x81;
+            if (replay(changed, length) != 2)
+                return 92;
+            memcpy(changed, package, length);
+            changed[0x44] = 'X';
+            if (replay(changed, length) != 2)
+                return 95;
+            memcpy(changed, package, length);
+            changed[0x50] = 2;
+            if (replay(changed, length) != 1)
+                return 96;
+            memcpy(changed, package, length);
+            changed[0x5f] = 0x81;
+            if (replay(changed, length) != 2)
+                return 99;
+            return 0;
         }
         if (strcmp(argv[1], "--stdin-no-nat-unit") == 0) {
             static const uint8_t nat_goal[] = {

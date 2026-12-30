@@ -1,6 +1,6 @@
-&{ Bool; List; Result; } = .std.core;
+&{ Bool; List; Nat; Result; } = .std.core;
 &{ U8; U32; } = .machine;
-&{ Term; Definition; standardFamilies; infer; put; conv; checkClaim; } =
+&{ Term; Atom; Definition; standardFamilies; infer; put; conv; checkClaim; } =
     .dependentKernel;
 
 definitions = List.Nil Definition;
@@ -10,10 +10,48 @@ nil = List.Nil U8;
 cons = List.Cons U8;
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
-\ (_input : Bytes) (allowance : U32)
+app = \ (left : Term) (right : Term) -> Term =
+    Term.App (&{ left = left; right = right; });
+lam = \ (left : Term) (right : Term) -> Term =
+    Term.Lam (&{ left = left; right = right; });
+nat = Term.Atom Atom.Nat;
+number = \ (value : U8) -> Term =
+    Term.Atom (Atom.Number (.std.low.convert.u8.u64 value));
+pred = \ (subject : Term) -> Term = app (app (app (app (Term.Atom (Atom.NatRec 0))
+    (lam nat nat)) (number 0))
+    (lam nat (lam nat (Term.Var 1)))) subject;
+checkPred = \ (work : Nat) -> Result Bytes Bytes =
+    ^ infer work standardFamilies definitions context (pred (number 3)) work {
+    Err code => error code;
+    Ok inferred => ^ conv inferred.work standardFamilies definitions
+        inferred.value nat inferred.work {
+        Err code => error code;
+        Ok typeOk => ^ typeOk.value {
+            False => error 1;
+            True => ^ conv typeOk.work standardFamilies definitions
+                (pred (number 3)) (number 2) typeOk.work {
+                Err code => error code;
+                Ok reduced => ^ reduced.value {
+                    False => error 1;
+                    True => ^ conv reduced.work standardFamilies definitions
+                        (pred (number 0)) (number 0) reduced.work {
+                        Err code => error code;
+                        Ok base => ^ base.value {
+                            False => error 1;
+                            True => Result.Ok Bytes Bytes (cons 1 nil);
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+\ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
-    ^ put (Term.Var 0) 0 (Term.Sort 0) work {
+    ^ input {
+    Cons _ _ => checkPred work;
+    Nil => ^ put (Term.Var 0) 0 (Term.Sort 0) work {
         Err code => error code;
         Ok substituted => ^ infer substituted.work standardFamilies
             definitions context
@@ -35,5 +73,6 @@ error = \ (code : U8) -> Result Bytes Bytes =
                 };
             };
         };
+    };
     }
 }

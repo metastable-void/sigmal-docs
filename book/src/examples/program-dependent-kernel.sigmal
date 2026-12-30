@@ -20,7 +20,9 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
+:: DECISION(2026-12-30): Represent the Nat recursor as an applied atom. Why: ordinary application checks every arm and preserves lazy induction hypotheses. Rejected: a separate case term (it duplicates substitution and application rules).
 Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor;
+    NatRec(level : Nat);
     StructuralFamily(index : Nat);
     StructuralConstructor(ref : &{ family : Nat; key : Bytes; });
 };
@@ -402,6 +404,97 @@ definitionAt = \ (index : Nat) (items : Definitions)
     };
 };
 
+predecessor = \ (term : Term) -> Option Term = ^ term {
+    App p => ^ p.left {
+        Atom a => ^ a {
+            Successor => Option.Some Term p.right;
+            Nat => Option.None Term;
+            Unit => Option.None Term;
+            UnitValue => Option.None Term;
+            Number _ => Option.None Term;
+            NatRec _ => Option.None Term;
+            StructuralFamily _ => Option.None Term;
+            StructuralConstructor _ => Option.None Term;
+        };
+        Var _ => Option.None Term;
+        Def _ => Option.None Term;
+        Sort _ => Option.None Term;
+        Pi _ => Option.None Term;
+        Lam _ => Option.None Term;
+        App _ => Option.None Term;
+        Let _ => Option.None Term;
+    };
+    Atom a => ^ a {
+        Number n => ^ eqWord64 n 0 {
+            True => Option.None Term;
+            False => Option.Some Term
+                (Term.Atom (Atom.Number (wrapSub64 n 1)));
+        };
+        Nat => Option.None Term;
+        Unit => Option.None Term;
+        UnitValue => Option.None Term;
+        Successor => Option.None Term;
+        NatRec _ => Option.None Term;
+        StructuralFamily _ => Option.None Term;
+        StructuralConstructor _ => Option.None Term;
+    };
+    Var _ => Option.None Term;
+    Def _ => Option.None Term;
+    Sort _ => Option.None Term;
+    Pi _ => Option.None Term;
+    Lam _ => Option.None Term;
+    Let _ => Option.None Term;
+};
+NatRecParts = &{ base : Term; step : Term; };
+noNatRec = Option.None NatRecParts;
+natRecParts = \ (term : Term) -> Option NatRecParts = ^ term {
+    App p3 => ^ p3.left {
+        App p2 => ^ p2.left {
+            App p1 => ^ p1.left {
+                Atom a => ^ a {
+                    NatRec _ => Option.Some NatRecParts (&{
+                        base = p2.right; step = p3.right;
+                    });
+                    Nat => noNatRec; Unit => noNatRec;
+                    UnitValue => noNatRec; Number _ => noNatRec;
+                    Successor => noNatRec;
+                    StructuralFamily _ => noNatRec;
+                    StructuralConstructor _ => noNatRec;
+                };
+                Var _ => noNatRec; Def _ => noNatRec;
+                Sort _ => noNatRec; Pi _ => noNatRec;
+                Lam _ => noNatRec; App _ => noNatRec;
+                Let _ => noNatRec;
+            };
+            Var _ => noNatRec; Def _ => noNatRec;
+            Sort _ => noNatRec; Pi _ => noNatRec;
+            Lam _ => noNatRec; Atom _ => noNatRec;
+            Let _ => noNatRec;
+        };
+        Var _ => noNatRec; Def _ => noNatRec;
+        Sort _ => noNatRec; Pi _ => noNatRec;
+        Lam _ => noNatRec; Atom _ => noNatRec;
+        Let _ => noNatRec;
+    };
+    Var _ => noNatRec; Def _ => noNatRec;
+    Sort _ => noNatRec; Pi _ => noNatRec;
+    Lam _ => noNatRec; Atom _ => noNatRec;
+    Let _ => noNatRec;
+};
+zeroNat = \ (term : Term) -> Bool = ^ term {
+    Atom a => ^ a {
+        Number n => eqWord64 n 0;
+        Nat => Bool.False; Unit => Bool.False;
+        UnitValue => Bool.False; Successor => Bool.False;
+        NatRec _ => Bool.False;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False;
+};
 whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {
     Zero => \ (_ : Definitions) (_ : Term) (_ : Nat)
@@ -441,9 +534,35 @@ whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
                     Pi _ => okTerm (Term.App (&{
                         left = function.value; right = p.right;
                     })) function.work;
-                    App _ => okTerm (Term.App (&{
-                        left = function.value; right = p.right;
-                    })) function.work;
+                    App _ => ^ natRecParts function.value {
+                        None => okTerm (Term.App (&{
+                            left = function.value; right = p.right;
+                        })) function.work;
+                        Some arms => ^ whnf rest defs p.right function.work {
+                            Err code => failTerm code;
+                            Ok subject => ^ predecessor subject.value {
+                                Some prior => {
+                                    hypothesis = Term.App (&{
+                                        left = function.value; right = prior;
+                                    });
+                                    step = Term.App (&{
+                                        left = arms.step; right = prior;
+                                    });
+                                    whnf rest defs (Term.App (&{
+                                        left = step; right = hypothesis;
+                                    })) subject.work
+                                };
+                                None => ^ zeroNat subject.value {
+                                    True => whnf rest defs arms.base
+                                        subject.work;
+                                    False => okTerm (Term.App (&{
+                                        left = function.value;
+                                        right = subject.value;
+                                    })) subject.work;
+                                };
+                            };
+                        };
+                    };
                     Let _ => failTerm 2;
                     Atom _ => okTerm (Term.App (&{
                         left = function.value; right = p.right;
@@ -458,28 +577,28 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
     Nat => ^ b {
         Nat => Bool.True; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
-        Successor => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
         StructuralFamily _ => Bool.False;
         StructuralConstructor _ => Bool.False;
     };
     Unit => ^ b {
         Nat => Bool.False; Unit => Bool.True;
         UnitValue => Bool.False; Number _ => Bool.False;
-        Successor => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
         StructuralFamily _ => Bool.False;
         StructuralConstructor _ => Bool.False;
     };
     UnitValue => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.True; Number _ => Bool.False;
-        Successor => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
         StructuralFamily _ => Bool.False;
         StructuralConstructor _ => Bool.False;
     };
     Number n => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number m => eqWord64 n m;
-        Successor => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
         StructuralFamily _ => Bool.False;
         StructuralConstructor _ => Bool.False;
     };
@@ -487,6 +606,15 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.True;
+        NatRec _ => Bool.False;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
+    };
+    NatRec level => ^ b {
+        NatRec other => sameNat level other;
+        Nat => Bool.False; Unit => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.False;
         StructuralFamily _ => Bool.False;
         StructuralConstructor _ => Bool.False;
     };
@@ -511,6 +639,7 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     UnitValue => okBool (sameAtom a b) work;
     Number _ => okBool (sameAtom a b) work;
     Successor => okBool (sameAtom a b) work;
+    NatRec _ => okBool (sameAtom a b) work;
     StructuralFamily i => ^ b {
         StructuralFamily j => sameFamilyAt families i j work;
         Nat => okBool Bool.False work;
@@ -518,6 +647,7 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         UnitValue => okBool Bool.False work;
         Number _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
+        NatRec _ => okBool Bool.False work;
         StructuralConstructor _ => okBool Bool.False work;
     };
     StructuralConstructor r => ^ b {
@@ -534,47 +664,24 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         UnitValue => okBool Bool.False work;
         Number _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
+        NatRec _ => okBool Bool.False work;
         StructuralFamily _ => okBool Bool.False work;
     };
 };
-predecessor = \ (term : Term) -> Option Term = ^ term {
-    App p => ^ p.left {
-        Atom a => ^ a {
-            Successor => Option.Some Term p.right;
-            Nat => Option.None Term;
-            Unit => Option.None Term;
-            UnitValue => Option.None Term;
-            Number _ => Option.None Term;
-            StructuralFamily _ => Option.None Term;
-            StructuralConstructor _ => Option.None Term;
-        };
-        Var _ => Option.None Term;
-        Def _ => Option.None Term;
-        Sort _ => Option.None Term;
-        Pi _ => Option.None Term;
-        Lam _ => Option.None Term;
-        App _ => Option.None Term;
-        Let _ => Option.None Term;
-    };
-    Atom a => ^ a {
-        Number n => ^ eqWord64 n 0 {
-            True => Option.None Term;
-            False => Option.Some Term
-                (Term.Atom (Atom.Number (wrapSub64 n 1)));
-        };
-        Nat => Option.None Term;
-        Unit => Option.None Term;
-        UnitValue => Option.None Term;
-        Successor => Option.None Term;
-        StructuralFamily _ => Option.None Term;
-        StructuralConstructor _ => Option.None Term;
-    };
-    Var _ => Option.None Term;
-    Def _ => Option.None Term;
-    Sort _ => Option.None Term;
-    Pi _ => Option.None Term;
-    Lam _ => Option.None Term;
-    Let _ => Option.None Term;
+natRecType = \ (level : Nat) -> Term = {
+    pi = \ (left : Term) (right : Term) -> Term =
+        Term.Pi (&{ left = left; right = right; });
+    app = \ (left : Term) (right : Term) -> Term =
+        Term.App (&{ left = left; right = right; });
+    nat = Term.Atom Atom.Nat;
+    zero = Term.Atom (Atom.Number 0);
+    successor = Term.Atom Atom.Successor;
+    motive = pi nat (Term.Sort level);
+    base = app (Term.Var 0) zero;
+    step = pi nat (pi (app (Term.Var 2) (Term.Var 0))
+        (app (Term.Var 3) (app successor (Term.Var 1))));
+    answer = pi nat (app (Term.Var 3) (Term.Var 0));
+    pi motive (pi base (pi step answer))
 };
 conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
@@ -719,6 +826,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                     left = Term.Atom Atom.Nat;
                     right = Term.Atom Atom.Nat;
                 })) spare;
+                NatRec level => okTerm (natRecType level) spare;
                 StructuralFamily index => ^ familyAt index families {
                     None => failTerm 2;
                     Some family => ^ family {

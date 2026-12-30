@@ -91,6 +91,7 @@ encodeTerm = \ (term : Term) (tail : Bytes) -> Result Bytes U8 =
         Number number => Result.Ok Bytes U8
             (simple.append (simple.termNumber number) tail);
         Successor => Result.Err Bytes U8 2;
+        NatRec _ => Result.Err Bytes U8 2;
         StructuralFamily _ => Result.Err Bytes U8 2;
         StructuralConstructor _ => Result.Err Bytes U8 2;
     };
