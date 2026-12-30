@@ -1,0 +1,61 @@
+&{ Bool; List; Result; } = .std.core;
+&{ U8; U32; eqWord8; widenWord; } = .machine;
+bytes = .std.core.bytes;
+resolver = .unitResolveCore;
+checker = .sourceCheckDependentCore;
+Bytes = List U8;
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
+external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
+
+:: Keep one dependent checker state across separately resolved source windows.
+:: The final window comes from the caller; this fixture pins the first two.
+:: Resolver allowance restarts for each window; dependent checking work does not.
+:: shortcut: the item resolver cannot yet resolve a recursive definition's own name.
+\ (finalSource : Bytes) (allowance : U32) -> Result Bytes Bytes =
+    ^ resolver.one Bool.False 0xffff_fff0 (bytes.toList b"Nat=.n;")
+        resolver.noBindings external allowance {
+    Err code => Result.Err Bytes Bytes code;
+    Ok firstItem => ^ eqWord8 firstItem.mode 0 {
+        False => error 8;
+        True => ^ checker.consume (checker.length firstItem.rows) firstItem.rows
+            firstItem.source firstItem.base firstItem.end
+            (checker.initial (widenWord allowance)) {
+        Err code => error code;
+        Ok types => {
+            names = resolver.binding (&{ first = firstItem.base;
+                end = firstItem.nameEnd; text = bytes.toList b"Nat"; })
+                resolver.noBindings;
+            ^ resolver.one Bool.False firstItem.end
+                (bytes.toList b"id=\\ (A:$ {0}) (x:A)->A=x;")
+                names external allowance {
+            Err code => Result.Err Bytes Bytes code;
+            Ok second => ^ eqWord8 second.mode 0 {
+                False => error 8;
+                True => ^ checker.consume (checker.length second.rows)
+                    second.rows second.source second.base second.end types {
+                Err code => error code;
+                Ok functions => {
+                    latest = resolver.binding (&{ first = second.base;
+                        end = second.nameEnd; text = bytes.toList b"id"; })
+                        names;
+                    ^ resolver.one Bool.True second.end finalSource
+                        latest external allowance {
+                    Err code => Result.Err Bytes Bytes code;
+                    Ok last => ^ eqWord8 last.mode 0 {
+                        True => error 8;
+                        False => ^ checker.consume (checker.length last.rows)
+                            last.rows last.source last.base last.end functions {
+                        Err code => error code;
+                        Ok checked => checker.finish checked;
+                    };
+                    };
+                    }
+                };
+                };
+            };
+            }
+        };
+        };
+    };
+    }
