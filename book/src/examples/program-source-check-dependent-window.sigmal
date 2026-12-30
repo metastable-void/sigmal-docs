@@ -1,4 +1,4 @@
-&{ Bool; List; Result; } = .std.core;
+&{ Bool; List; Option; Result; } = .std.core;
 &{ U8; U32; eqWord8; widenWord; } = .machine;
 bytes = .std.core.bytes;
 resolver = .unitResolveCore;
@@ -13,7 +13,7 @@ external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
 :: Resolver allowance restarts for each window; dependent checking work does not.
 \ (finalSource : Bytes) (allowance : U32) -> Result Bytes Bytes =
     ^ resolver.one Bool.False 0xffff_fff0 (bytes.toList b"Nat=.n;")
-        resolver.noBindings external allowance {
+        resolver.noBindings external (Option.None resolver.External) allowance {
     Err code => Result.Err Bytes Bytes code;
     Ok firstItem => ^ eqWord8 firstItem.mode 0 {
         False => error 8;
@@ -27,7 +27,7 @@ external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
                 resolver.noBindings;
             ^ resolver.one Bool.False firstItem.end
                 (bytes.toList b"id=\\ (A:$ {0}) (x:A)->A=x;")
-                names external allowance {
+                names external (Option.None resolver.External) allowance {
             Err code => Result.Err Bytes Bytes code;
             Ok second => ^ eqWord8 second.mode 0 {
                 False => error 8;
@@ -39,7 +39,7 @@ external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
                         end = second.nameEnd; text = bytes.toList b"id"; })
                         names;
                     ^ resolver.one Bool.True second.end finalSource
-                        latest external allowance {
+                        latest external (Option.None resolver.External) allowance {
                     Err code => Result.Err Bytes Bytes code;
                     Ok last => ^ eqWord8 last.mode 0 {
                         True => error 8;

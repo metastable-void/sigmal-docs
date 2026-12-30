@@ -7,6 +7,8 @@ extern int dependentWindow(const uint8_t *, size_t, uint32_t, uint8_t *,
                            size_t, size_t *, uint64_t *, size_t);
 extern int dependentRecursiveWindow(const uint8_t *, size_t, uint32_t, uint8_t *,
                                     size_t, size_t *, uint64_t *, size_t);
+extern int dependentListWindow(const uint8_t *, size_t, uint32_t, uint8_t *,
+                               size_t, size_t *, uint64_t *, size_t);
 extern int dependentSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
                                 size_t, size_t *, uint64_t *, size_t);
 
@@ -16,6 +18,7 @@ static uint8_t whole_proof[65536];
 static const uint8_t prefix[] =
     "\0\1nNat=.n;id=\\ (A:$ {0}) (x:A)->A=x;";
 static const uint8_t recursive_prefix[] = "\0\1nNat=.n;";
+static const uint8_t list_prefix[] = "\1\1n\1lNat=.n;List=.l;";
 
 static int same_proof(const char *final) {
     size_t final_size = strlen(final);
@@ -102,6 +105,31 @@ static int whole_recursive_error(const char *definition) {
     return status == 4 && answer_size == 1 ? whole_proof[0] : 200;
 }
 
+static int same_list_result(const char *definition, int expected_status,
+                            uint8_t expected_error) {
+    size_t size = strlen(definition);
+    uint8_t whole[256];
+    if (sizeof(list_prefix) - 1 + size > sizeof(whole))
+        return 1;
+    memcpy(whole, list_prefix, sizeof(list_prefix) - 1);
+    memcpy(whole + sizeof(list_prefix) - 1, definition, size);
+    size_t window_size = 0;
+    scratch[4194304] = UINT64_C(0x9aa73ef715c204db);
+    int window_status = dependentListWindow(
+        (const uint8_t *)definition, size, 8192, window_proof,
+        sizeof(window_proof), &window_size, scratch, 4194304);
+    size_t whole_size = 0;
+    int whole_status = dependentSourceCheck(
+        whole, sizeof(list_prefix) - 1 + size, 8192,
+        whole_proof, sizeof(whole_proof), &whole_size, scratch, 4194304);
+    return scratch[4194304] == UINT64_C(0x9aa73ef715c204db) &&
+           window_status == expected_status && whole_status == expected_status &&
+           (expected_status != 4 ||
+            (whole_size == 1 && whole_proof[0] == expected_error)) &&
+           whole_size == window_size &&
+           memcmp(window_proof, whole_proof, whole_size) == 0 ? 0 : 4;
+}
+
 int main(void) {
     if (same_proof("id Nat 5") != 0 || same_proof(" id Nat 5") != 0 ||
         same_proof("(\\ (y:Nat)->Nat=y) 5") != 0 || same_proof("") != 0)
@@ -135,5 +163,13 @@ int main(void) {
     if (recursive_error(header_self) == 200 ||
         whole_recursive_error(header_self) == 200)
         return 44;
+    if (same_list_result(
+            "zeroOnList=\\ (xs:List Nat)->Nat= ^ xs {"
+            "Nil=>0;Cons h t=>zeroOnList t;};", 0, 0) != 0)
+        return 50;
+    if (same_list_result(
+            "zeroOnList=\\ (xs:List Nat)->Nat= ^ xs {"
+            "Nil=>0;Cons h t=>zeroOnList xs;};", 4, 8) != 0)
+        return 51;
     return 0;
 }

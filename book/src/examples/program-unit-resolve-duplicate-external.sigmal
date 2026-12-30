@@ -1,0 +1,12 @@
+&{ Bool; List; Option; Result; } = .std.core;
+&{ U8; } = .machine;
+bytes = .std.core.bytes;
+resolver = .unitResolveCore;
+Bytes = List U8;
+external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
+\ (_ : Bytes) -> Result Bytes Bytes =
+    ^ resolver.one Bool.False 0 (bytes.toList b"Nat=.n;")
+        resolver.noBindings external (Option.Some resolver.External external) 8192 {
+    Err code => Result.Err Bytes Bytes code;
+    Ok _ => Result.Ok Bytes Bytes (List.Nil U8);
+    }

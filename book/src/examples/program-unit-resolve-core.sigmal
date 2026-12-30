@@ -8,6 +8,9 @@
 :: Input tag 0 carries one byte of external key length, that key, then source.
 :: Tag 1 carries two nonempty, distinct length-prefixed keys, then source.
 :: Tag 2 reports a failed source read. A tag-0 length zero has no key.
+:: `one` receives those keys in the same order as explicit descriptors. Pass
+:: the same descriptors for every window of a unit and choose the matching
+:: checker profile; a second descriptor must be nonempty and distinct.
 :: The U32 word limits parser steps after scanning, including EOF. A
 :: `$ { numeral }` becomes one synthetic parser step (two token records) and
 :: spends one unit.
@@ -131,6 +134,39 @@ sameBytes = \ (n : Nat) (a : Bytes) (b : Bytes) -> Bool = ^ n {
             Cons y ys => ^ eqWord8 x y {
                 True => sameBytes k xs ys;
                 False => Bool.False;
+            };
+        };
+    };
+};
+validExternal = \ (entry : External) -> Bool =
+    ^ ltWord64 entry.size 256 {
+    False => Bool.False;
+    True => ^ drop (.std.low.convert.u64.nat entry.size) entry.text {
+        None => Bool.False;
+        Some _ => Bool.True;
+    };
+};
+externalFault = \ (first : External) (second : Option External) -> U8 =
+    ^ validExternal first {
+    False => 253;
+    True => ^ second {
+        None => 0;
+        Some next => ^ validExternal next {
+            False => 253;
+            True => ^ eqWord64 first.size 0 {
+                True => 253;
+                False => ^ eqWord64 next.size 0 {
+                    True => 253;
+                    False => ^ eqWord64 first.size next.size {
+                        False => 0;
+                        True => ^ sameBytes
+                            (.std.low.convert.u64.nat first.size)
+                            first.text next.text {
+                            True => 6;
+                            False => 0;
+                        };
+                    };
+                };
             };
         };
     };
@@ -668,6 +704,7 @@ NamedCase = &{
     source : Bytes; base : U64; size : U64; names : Bindings;
     binder : Row; part : Item; equals : Row; rhs : Rows;
     allowance : U32; external : External;
+    secondExternal : Option External;
 };
 resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
     ^ eqWord8 c.equals.kind 61 {
@@ -694,7 +731,7 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
                         False => c.names;
                         True => selfName;
                     }) c.rhs c.part.stopFirst c.allowance c.external
-                    (Option.None External) {
+                    c.secondExternal {
                 Err code => Result.Err Resolved Bytes code;
                 Ok tree => {
                     :: FAILED(2026-12-30): A record base field shadowed the source cursor -> leading trivia reached the checker. Now: trim before constructing the record.
@@ -719,8 +756,9 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
         };
     };
 };
-one = \ (atEof : Bool) (base : U64) (source : Bytes)
-    (names : Bindings) (external : External) (allowance : U32)
+oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
+    (names : Bindings) (external : External)
+    (secondExternal : Option External) (allowance : U32)
     -> Result Resolved Bytes = {
     size = wrapAdd64 base (sourceLength source);
     ^ ltWord64 size base {
@@ -783,6 +821,8 @@ one = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                                 rhs = rhs;
                                                                 allowance = allowance;
                                                                 external = external;
+                                                                secondExternal =
+                                                                    secondExternal;
                                                             });
                                                     };
                                                 };
@@ -825,6 +865,17 @@ one = \ (atEof : Bool) (base : U64) (source : Bytes)
                 };
             }
         };
+    }
+};
+one = \ (atEof : Bool) (base : U64) (source : Bytes)
+    (names : Bindings) (external : External)
+    (secondExternal : Option External) (allowance : U32)
+    -> Result Resolved Bytes = {
+    fault = externalFault external secondExternal;
+    ^ eqWord8 fault 0 {
+        False => itemError fault;
+        True => oneUnchecked atEof base source names external
+            secondExternal allowance;
     }
 };
 &{ whole = whole; one = one; noBindings = noBindings;

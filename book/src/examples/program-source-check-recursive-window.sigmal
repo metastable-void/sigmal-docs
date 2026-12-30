@@ -1,4 +1,4 @@
-&{ Bool; List; Result; } = .std.core;
+&{ Bool; List; Option; Result; } = .std.core;
 &{ U8; U32; eqWord8; widenWord; } = .machine;
 bytes = .std.core.bytes;
 resolver = .unitResolveCore;
@@ -13,7 +13,7 @@ external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
 :: dependent checker still validates every recursive call against a child.
 \ (definitionSource : Bytes) (allowance : U32) -> Result Bytes Bytes =
     ^ resolver.one Bool.False 0xffff_fffd (bytes.toList b"Nat=.n;")
-        resolver.noBindings external allowance {
+        resolver.noBindings external (Option.None resolver.External) allowance {
     Err code => Result.Err Bytes Bytes code;
     Ok firstItem => ^ eqWord8 firstItem.mode 0 {
         False => error 8;
@@ -26,7 +26,7 @@ external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
                 end = firstItem.nameEnd; text = bytes.toList b"Nat"; })
                 resolver.noBindings;
             ^ resolver.one Bool.False firstItem.end definitionSource
-                names external allowance {
+                names external (Option.None resolver.External) allowance {
             Err code => Result.Err Bytes Bytes code;
             Ok second => ^ eqWord8 second.mode 0 {
                 False => error 8;

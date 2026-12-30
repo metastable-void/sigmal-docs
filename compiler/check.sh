@@ -487,6 +487,20 @@ fi
 cargo test "$@" --locked --offline --workspace --features cli
 cargo build "$@" --locked --offline --workspace --features cli
 sh compiler/tests/cli.sh "$cli"
+if "$cli" eval book/src/examples/program-unit-resolve-duplicate-external.sigmal \
+    --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+    --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+    --unit itemParse=book/src/examples/program-item-parse.sigmal \
+    < /dev/null > "$work/duplicate-external.out" \
+    2> "$work/duplicate-external.err"; then
+    echo 'duplicate resolver external key was accepted' >&2
+    exit 1
+else
+    test "$?" -eq 4
+fi
+test ! -s "$work/duplicate-external.out"
+printf '\006' > "$work/duplicate-external.expected"
+cmp "$work/duplicate-external.expected" "$work/duplicate-external.err"
 if [ "$musl" = yes ]; then
     check_c "$unwind" -static -Wl,--no-dynamic-linker
     if [ "$core_musl" = yes ]; then
@@ -1296,10 +1310,25 @@ case $(uname -s):$(uname -m) in
             -o "$work/dependent-recursive-window.o" \
             "$work/dependent-recursive-window.ll"
         test -z "$("$llvm_nm" -u "$work/dependent-recursive-window.o")"
+        "$cli" x86_64-ir dependentListWindow program/1 \
+            --check-steps 500000000 --check-nodes 10000000 \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            < book/src/examples/program-source-check-list-window.sigmal \
+            > "$work/dependent-list-window.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/dependent-list-window.o" "$work/dependent-list-window.ll"
+        test -z "$("$llvm_nm" -u "$work/dependent-list-window.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-dependent-window-caller.c \
             "$work/dependent-window.o" \
-            "$work/dependent-recursive-window.o" "$work/dependent-source.o" \
+            "$work/dependent-recursive-window.o" \
+            "$work/dependent-list-window.o" "$work/dependent-source.o" \
             -o "$work/dependent-window-caller"
         "$work/dependent-window-caller"
         "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \

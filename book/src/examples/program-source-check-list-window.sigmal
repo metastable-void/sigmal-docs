@@ -1,0 +1,64 @@
+&{ Bool; List; Option; Result; } = .std.core;
+&{ U8; U32; eqWord8; widenWord; } = .machine;
+bytes = .std.core.bytes;
+resolver = .unitResolveCore;
+checker = .sourceCheckDependentCore;
+Bytes = List U8;
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
+natKey : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
+listKey : resolver.External = &{ text = bytes.toList b"l"; size = 1; };
+both = Option.Some resolver.External listKey;
+
+:: Check a recursive List definition after separately resolved Nat and List
+:: items. The source and checked state remain in one evaluation in this fixture.
+lastItem = \ (state : checker.Check) (names : resolver.Bindings)
+    (cursor : .machine.U64) (source : Bytes) (allowance : U32)
+    -> Result Bytes Bytes =
+    ^ resolver.one Bool.False cursor source names natKey both allowance {
+    Err code => Result.Err Bytes Bytes code;
+    Ok item => ^ eqWord8 item.mode 0 {
+        False => error 8;
+        True => ^ checker.consume (checker.length item.rows) item.rows
+            item.source item.base item.end state {
+            Err code => error code;
+            Ok checked => checker.finish checked;
+        };
+    };
+};
+\ (definitionSource : Bytes) (allowance : U32) -> Result Bytes Bytes =
+    ^ resolver.one Bool.False 0xffff_fffd (bytes.toList b"Nat=.n;")
+        resolver.noBindings natKey both allowance {
+    Err code => Result.Err Bytes Bytes code;
+    Ok firstItem => ^ eqWord8 firstItem.mode 0 {
+        False => error 8;
+        True => ^ checker.consume (checker.length firstItem.rows)
+            firstItem.rows firstItem.source firstItem.base firstItem.end
+            (checker.initialList (widenWord allowance)) {
+        Err code => error code;
+        Ok types => {
+            names = resolver.binding (&{ first = firstItem.base;
+                end = firstItem.nameEnd; text = bytes.toList b"Nat"; })
+                resolver.noBindings;
+            ^ resolver.one Bool.False firstItem.end
+                (bytes.toList b"List=.l;") names natKey both allowance {
+            Err code => Result.Err Bytes Bytes code;
+            Ok second => ^ eqWord8 second.mode 0 {
+                False => error 8;
+                True => ^ checker.consume (checker.length second.rows)
+                    second.rows second.source second.base second.end types {
+                Err code => error code;
+                Ok lists => {
+                    latest = resolver.binding (&{ first = second.base;
+                        end = second.nameEnd; text = bytes.toList b"List"; })
+                        names;
+                    lastItem lists latest second.end definitionSource
+                        allowance
+                };
+                };
+            };
+            }
+        };
+    };
+    };
+    }

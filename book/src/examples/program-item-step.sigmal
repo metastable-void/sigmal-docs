@@ -153,7 +153,7 @@ checked = \ (tag : U8) (count : U64) (cursor : U64)
         (wrapSub64 count 1) cursor entryBytes {
         Err _ => bad 253;
         Ok prior => ^ resolver.one (eqWord8 tag 0) cursor source
-            prior.names external allowance {
+            prior.names external (Option.None resolver.External) allowance {
             Err code => Result.Err Bytes Bytes code;
             Ok item => {
                 frame = cons item.mode
