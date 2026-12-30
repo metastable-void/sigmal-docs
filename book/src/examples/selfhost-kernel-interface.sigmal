@@ -1,6 +1,7 @@
 &{ Bool; List; Nat; Result; } = .std.core;
-&{ U8; U32; } = .machine;
-&{ Term; Atom; Definition; standardFamilies; infer; put; conv; checkClaim; } =
+&{ U8; U32; eqWord8; } = .machine;
+&{ Term; Atom; Family; Definition; standardFamilies;
+   infer; put; conv; checkClaim; } =
     .dependentKernel;
 
 definitions = List.Nil Definition;
@@ -46,11 +47,149 @@ checkPred = \ (work : Nat) -> Result Bytes Bytes =
         };
     };
 };
+listFamilies = List.Cons Family Family.ProfileList
+    (List.Cons Family Family.ProfileU8 (List.Nil Family));
+u8 = Term.Atom (Atom.FamilyRef 1);
+list = app (Term.Atom (Atom.FamilyRef 0)) u8;
+empty = app (Term.Atom (Atom.ConstructorRef (&{
+    family = 0; key = .std.core.bytes.toList b"Nil";
+}))) u8;
+makeCons = \ (head : Term) (tail : Term) -> Term =
+    app (app (app (Term.Atom (Atom.ConstructorRef (&{
+        family = 0; key = .std.core.bytes.toList b"Cons";
+    }))) u8) head) tail;
+singleton = makeCons (Term.Var 0) empty;
+listStep = lam u8 (lam list (lam nat
+    (app (Term.Atom Atom.Successor) (Term.Var 0))));
+listLength = \ (subject : Term) -> Term =
+    app (app (app (app (app (Term.Atom (Atom.Rec (&{
+        family = 0; level = 0;
+    }))) u8) (lam list nat)) (number 0)) listStep) subject;
+checkList = \ (work : Nat) -> Result Bytes Bytes =
+    ^ infer work listFamilies definitions (List.Cons Term u8 context)
+        (listLength singleton) work {
+    Err code => error code;
+    Ok inferred => ^ conv inferred.work listFamilies definitions
+        inferred.value nat inferred.work {
+        Err code => error code;
+        Ok typeOk => ^ typeOk.value {
+            False => error 1;
+            True => ^ conv typeOk.work listFamilies definitions
+                (listLength singleton) (number 1) typeOk.work {
+                Err code => error code;
+                Ok reduced => ^ reduced.value {
+                    False => error 1;
+                    True => ^ conv reduced.work listFamilies definitions
+                        (listLength empty) (number 0) reduced.work {
+                        Err code => error code;
+                        Ok base => ^ base.value {
+                            False => error 1;
+                            True => Result.Ok Bytes Bytes (cons 1 nil);
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+listAppend = \ (left : Term) (right : Term) -> Term = {
+    rec = Term.Atom (Atom.Rec (&{ family = 0; level = 0; }));
+    step = lam u8 (lam list (lam list
+        (makeCons (Term.Var 2) (Term.Var 0))));
+    app (app (app (app (app rec u8) (lam list list)) right) step) left
+};
+checkAppend = \ (work : Nat) -> Result Bytes Bytes = {
+    right = makeCons (Term.Var 2) empty;
+    left = makeCons (Term.Var 0)
+        (makeCons (Term.Var 1) empty);
+    expected = makeCons (Term.Var 0)
+        (makeCons (Term.Var 1) right);
+    context3 = List.Cons Term u8
+        (List.Cons Term u8 (List.Cons Term u8 context));
+    ^ infer work listFamilies definitions context3
+        (listAppend left right) work {
+    Err code => error code;
+    Ok inferred => ^ conv inferred.work listFamilies definitions
+        inferred.value list inferred.work {
+        Err code => error code;
+        Ok typeOk => ^ typeOk.value {
+            False => error 1;
+            True => ^ conv typeOk.work listFamilies definitions
+                (listAppend left right) expected typeOk.work {
+                Err code => error code;
+                Ok reduced => ^ reduced.value {
+                    False => error 1;
+                    True => ^ conv reduced.work listFamilies definitions
+                        (listAppend empty right) right reduced.work {
+                        Err code => error code;
+                        Ok base => ^ base.value {
+                            False => error 1;
+                            True => Result.Ok Bytes Bytes (cons 1 nil);
+                        };
+                    };
+                };
+            };
+        };
+    };
+    }
+};
+checkWrongRecFamily = \ (work : Nat) -> Result Bytes Bytes = {
+    rec = Term.Atom (Atom.Rec (&{ family = 0; level = 0; }));
+    ^ conv work standardFamilies definitions rec rec work {
+        Err code => ^ eqWord8 code 2 {
+            True => Result.Ok Bytes Bytes (cons 1 nil);
+            False => error code;
+        };
+        Ok _ => error 1;
+    }
+};
+checkAliasList = \ (work : Nat) -> Result Bytes Bytes = {
+    families = List.Cons Family Family.ProfileList
+        (List.Cons Family Family.ProfileU8
+            (List.Cons Family Family.ProfileList (List.Nil Family)));
+    aliasNil = app (Term.Atom (Atom.ConstructorRef (&{
+        family = 2; key = .std.core.bytes.toList b"Nil";
+    }))) u8;
+    aliasCons = app (app (app (Term.Atom (Atom.ConstructorRef (&{
+        family = 2; key = .std.core.bytes.toList b"Cons";
+    }))) u8) (Term.Var 0)) aliasNil;
+    ^ infer work families definitions (List.Cons Term u8 context)
+        (listLength aliasCons) work {
+        Err code => error code;
+        Ok inferred => ^ conv inferred.work families definitions
+            inferred.value nat inferred.work {
+            Err code => error code;
+            Ok typeOk => ^ typeOk.value {
+                False => error 1;
+                True => ^ conv typeOk.work families definitions
+                    (listLength aliasCons) (number 1) typeOk.work {
+                    Err code => error code;
+                    Ok reduced => ^ reduced.value {
+                        False => error 1;
+                        True => Result.Ok Bytes Bytes (cons 1 nil);
+                    };
+                };
+            };
+        };
+    }
+};
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
-    Cons _ _ => checkPred work;
+    Cons tag _ => ^ eqWord8 tag 2 {
+        True => checkList work;
+        False => ^ eqWord8 tag 3 {
+            True => checkAppend work;
+            False => ^ eqWord8 tag 4 {
+                True => checkWrongRecFamily work;
+                False => ^ eqWord8 tag 5 {
+                    True => checkAliasList work;
+                    False => checkPred work;
+                };
+            };
+        };
+    };
     Nil => ^ put (Term.Var 0) 0 (Term.Sort 0) work {
         Err code => error code;
         Ok substituted => ^ infer substituted.work standardFamilies

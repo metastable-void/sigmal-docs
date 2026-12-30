@@ -1,0 +1,8 @@
+&{ List; Nat; Unit; unit; } = .std.core;
+&{ U8; } = .machine;
+
+P = \ (xs : List U8) -> $ { 0 } =
+    ^ xs { Nil => Unit; Cons x tail => Nat; };
+f = \ (xs : List U8) -> P xs =
+    ^ xs : P { Nil => unit; Cons x tail => 0; };
+f

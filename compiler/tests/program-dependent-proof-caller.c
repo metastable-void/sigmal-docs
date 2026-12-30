@@ -95,6 +95,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-pred") == 0 ||
                        strcmp(argv[1], "--stdin-list") == 0 ||
                        strcmp(argv[1], "--stdin-list-nil") == 0 ||
+                       strcmp(argv[1], "--stdin-list-elim") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -189,6 +190,36 @@ int main(int argc, char **argv) {
                                        package, length) != 1)
                 return 165;
             return 0;
+        }
+        if (strcmp(argv[1], "--stdin-list-elim") == 0) {
+            static const uint8_t caller[] = {
+                0x83,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x63, 'N', 'a', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x62, 'U', '8',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x64, 'L', 'i', 's', 't',
+                0x83, 3, 0x83, 5, 0x82, 10, 2, 0x82, 10, 1,
+                0x82, 10, 0,
+            };
+            if (replay(package, length) != 257 ||
+                replay_at(package, length, 0) != 3 ||
+                framed_structural_goal(caller, sizeof(caller),
+                                       package, length) != 257)
+                return 166;
+            for (size_t i = 0; i + 5 < length; ++i) {
+                if (package[i] != 0x88 || package[i + 1] != 12 ||
+                    package[i + 4] != 0x81)
+                    continue;
+                package[i + 2] = 1;
+                if (replay(package, length) != 2)
+                    return 169;
+                package[i + 2] = 0;
+                package[i + 4] = 0x80;
+                return replay(package, length) == 2 ? 0 : 167;
+            }
+            return 168;
         }
         if (strcmp(argv[1], "--stdin-no-nat-unit") == 0) {
             static const uint8_t nat_goal[] = {

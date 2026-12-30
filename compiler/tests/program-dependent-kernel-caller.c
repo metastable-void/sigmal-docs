@@ -25,5 +25,25 @@ int main(void) {
                     scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 3;
+    const uint8_t list = 2;
+    if (kernelProbe(&list, 1, 8192, output, sizeof(output), &length,
+                    scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 4;
+    const uint8_t append = 3;
+    if (kernelProbe(&append, 1, 8192, output, sizeof(output), &length,
+                    scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 5;
+    const uint8_t wrong_rec_family = 4;
+    if (kernelProbe(&wrong_rec_family, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 6;
+    const uint8_t alias_list = 5;
+    if (kernelProbe(&alias_list, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 7;
     return 0;
 }

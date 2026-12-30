@@ -1174,6 +1174,20 @@ case $(uname -s):$(uname -m) in
             > "$work/selfhost-list-constructor.cbor"
         "$work/dependent-proof-caller" --stdin-list \
             < "$work/selfhost-list-constructor.cbor"
+        printf '%s' '.core.length' | "$cli" prove \
+            --unit core=book/src/examples/program-source-check-core.sigmal \
+            > "$work/selfhost-list-length.cbor"
+        "$work/dependent-proof-caller" --stdin-list-elim \
+            < "$work/selfhost-list-length.cbor"
+        printf '%s' '.core.append' | "$cli" prove \
+            --unit core=book/src/examples/program-source-check-core.sigmal \
+            > "$work/selfhost-list-append.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-list-append.cbor"
+        "$cli" prove < book/src/examples/selfhost-list-dependent.sigmal \
+            > "$work/selfhost-list-dependent.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-list-dependent.cbor"
         if "$work/dependent-proof-caller" --stdin \
             < book/src/examples/closed-identity.cbor; then
             exit 1

@@ -9,8 +9,8 @@
 :: `checkPackage` validates both lists first. A caller that
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
-:: that binder and removes it. `Nat.Zero` converts to literal zero, and
-:: successors convert to compact numerals by comparing predecessors.
+:: that binder and removes it. `Nat.Zero` converts to literal zero, successors
+:: convert to compact numerals, and List recurses at Nil and Cons.
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
@@ -23,6 +23,7 @@ cons = List.Cons U8;
 :: DECISION(2026-12-30): Represent the Nat recursor as an applied atom. Why: ordinary application checks every arm and preserves lazy induction hypotheses. Rejected: a separate case term (it duplicates substitution and application rules).
 Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor;
     NatRec(level : Nat);
+    Rec(info : &{ family : Nat; level : Nat; });
     FamilyRef(index : Nat);
     ConstructorRef(ref : &{ family : Nat; key : Bytes; });
 };
@@ -222,6 +223,17 @@ checkFamilies = \ (families : Families) -> Nat
                 False => okBool Bool.False valid.work;
                 True => checkFamilies rest valid.work;
             };
+        };
+    };
+};
+sameFamilyAt = \ (families : Families) (left : Nat) (right : Nat)
+    (work : Nat) -> Result (Progress Bool) U8 = ^ familyAt left families {
+    None => failBool 2;
+    Some a => ^ sameNat left right {
+        True => okBool Bool.True work;
+        False => ^ familyAt right families {
+            None => failBool 2;
+            Some b => sameFamilyWork a b work;
         };
     };
 };
@@ -435,6 +447,7 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
             UnitValue => Option.None Term;
             Number _ => Option.None Term;
             NatRec _ => Option.None Term;
+            Rec _ => Option.None Term;
             FamilyRef _ => Option.None Term;
             ConstructorRef _ => Option.None Term;
         };
@@ -457,6 +470,7 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
         UnitValue => Option.None Term;
         Successor => Option.None Term;
         NatRec _ => Option.None Term;
+        Rec _ => Option.None Term;
         FamilyRef _ => Option.None Term;
         ConstructorRef _ => Option.None Term;
     };
@@ -477,6 +491,7 @@ natRecParts = \ (term : Term) -> Option NatRecParts = ^ term {
                     NatRec _ => Option.Some NatRecParts (&{
                         base = p2.right; step = p3.right;
                     });
+                    Rec _ => noNatRec;
                     Nat => noNatRec; Unit => noNatRec;
                     UnitValue => noNatRec; Number _ => noNatRec;
                     Successor => noNatRec;
@@ -509,6 +524,7 @@ zeroNat = \ (term : Term) -> Bool = ^ term {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Successor => Bool.False;
         NatRec _ => Bool.False;
+        Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
@@ -517,11 +533,123 @@ zeroNat = \ (term : Term) -> Bool = ^ term {
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False;
 };
-whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
+TermPair = &{ left : Term; right : Term; };
+asApp = \ (term : Term) -> Option TermPair = ^ term {
+    App pair => Option.Some TermPair pair;
+    Var _ => Option.None TermPair; Def _ => Option.None TermPair;
+    Sort _ => Option.None TermPair; Pi _ => Option.None TermPair;
+    Lam _ => Option.None TermPair; Let _ => Option.None TermPair;
+    Atom _ => Option.None TermPair;
+};
+RecInfo = &{ family : Nat; level : Nat; };
+asRec = \ (term : Term) -> Option RecInfo = ^ term {
+    Atom atom => ^ atom {
+        Rec info => Option.Some RecInfo info;
+        Nat => Option.None RecInfo; Unit => Option.None RecInfo;
+        UnitValue => Option.None RecInfo; Number _ => Option.None RecInfo;
+        Successor => Option.None RecInfo; NatRec _ => Option.None RecInfo;
+        FamilyRef _ => Option.None RecInfo;
+        ConstructorRef _ => Option.None RecInfo;
+    };
+    Var _ => Option.None RecInfo; Def _ => Option.None RecInfo;
+    Sort _ => Option.None RecInfo; Pi _ => Option.None RecInfo;
+    Lam _ => Option.None RecInfo; App _ => Option.None RecInfo;
+    Let _ => Option.None RecInfo;
+};
+ConstructorRef = &{ family : Nat; key : Bytes; };
+asConstructor = \ (term : Term) -> Option ConstructorRef = ^ term {
+    Atom atom => ^ atom {
+        ConstructorRef ref => Option.Some ConstructorRef ref;
+        Nat => Option.None ConstructorRef; Unit => Option.None ConstructorRef;
+        UnitValue => Option.None ConstructorRef;
+        Number _ => Option.None ConstructorRef;
+        Successor => Option.None ConstructorRef;
+        NatRec _ => Option.None ConstructorRef;
+        Rec _ => Option.None ConstructorRef;
+        FamilyRef _ => Option.None ConstructorRef;
+    };
+    Var _ => Option.None ConstructorRef;
+    Def _ => Option.None ConstructorRef;
+    Sort _ => Option.None ConstructorRef;
+    Pi _ => Option.None ConstructorRef;
+    Lam _ => Option.None ConstructorRef;
+    App _ => Option.None ConstructorRef;
+    Let _ => Option.None ConstructorRef;
+};
+ListRecParts = &{ family : Nat; base : Term; step : Term; };
+noListRec = Option.None ListRecParts;
+listRecParts = \ (term : Term) -> Option ListRecParts =
+    ^ asApp term {
+    None => noListRec;
+    Some fourth => ^ asApp fourth.left {
+        None => noListRec;
+        Some third => ^ asApp third.left {
+            None => noListRec;
+            Some second => ^ asApp second.left {
+                None => noListRec;
+                Some first => ^ asRec first.left {
+                    None => noListRec;
+                    Some info => Option.Some ListRecParts (&{
+                        family = info.family;
+                        base = third.right; step = fourth.right;
+                    });
+                };
+            };
+        };
+    };
+};
+ListCase = #{ Empty; Full(fields : &{ head : Term; tail : Term; }); };
+noListCase = Option.None ListCase;
+listKey = \ (families : Families) (ref : ConstructorRef)
+    (key : Bytes) -> Bool = ^ familyAt ref.family families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileList => sameBytes ref.key key;
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileU8 => Bool.False; Structural _ => Bool.False;
+    };
+};
+listCase = \ (families : Families) (term : Term)
+    -> Option ListCase = ^ asApp term {
+    None => noListCase;
+    Some last => ^ asConstructor last.left {
+        Some ref => ^ listKey families ref (bytes.toList b"Nil") {
+            True => Option.Some ListCase ListCase.Empty;
+            False => noListCase;
+        };
+        None => ^ asApp last.left {
+            None => noListCase;
+            Some second => ^ asApp second.left {
+                None => noListCase;
+                Some first => ^ asConstructor first.left {
+                    None => noListCase;
+                    Some ref => ^ listKey families ref
+                        (bytes.toList b"Cons") {
+                        False => noListCase;
+                        True => Option.Some ListCase (ListCase.Full (&{
+                            head = second.right; tail = last.right;
+                        }));
+                    };
+                };
+            };
+        };
+    };
+};
+isListFamily = \ (families : Families) (index : Nat) -> Bool =
+    ^ familyAt index families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileList => Bool.True;
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileU8 => Bool.False; Structural _ => Bool.False;
+    };
+};
+whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {
-    Zero => \ (_ : Definitions) (_ : Term) (_ : Nat)
+    Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Nat)
         -> Result (Progress Term) U8 = failTerm 3;
-    S rest => \ (defs : Definitions) (term : Term) (work : Nat)
+    S rest => \ (families : Families) (defs : Definitions)
+        (term : Term) (work : Nat)
         -> Result (Progress Term) U8 = ^ work {
         Zero => failTerm 3;
         S spare => ^ term {
@@ -532,19 +660,20 @@ whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
             Lam p => okTerm (Term.Lam p) spare;
             Def i => ^ definitionAt i defs {
                 None => failTerm 2;
-                Some found => whnf rest defs found.body spare;
+                Some found => whnf rest families defs found.body spare;
             };
             Let binding => ^ put binding.body 0 binding.value spare {
                 Err code => failTerm code;
-                Ok reduced => whnf rest defs reduced.value reduced.work;
+                Ok reduced => whnf rest families defs reduced.value
+                    reduced.work;
             };
-            App p => ^ whnf rest defs p.left spare {
+            App p => ^ whnf rest families defs p.left spare {
                 Err code => failTerm code;
                 Ok function => ^ function.value {
                     Lam body => ^ put body.right 0 p.right function.work {
                         Err code => failTerm code;
-                        Ok substituted => whnf rest defs substituted.value
-                            substituted.work;
+                        Ok substituted => whnf rest families defs
+                            substituted.value substituted.work;
                     };
                     Var _ => okTerm (Term.App (&{
                         left = function.value; right = p.right;
@@ -557,10 +686,51 @@ whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
                         left = function.value; right = p.right;
                     })) function.work;
                     App _ => ^ natRecParts function.value {
-                        None => okTerm (Term.App (&{
-                            left = function.value; right = p.right;
-                        })) function.work;
-                        Some arms => ^ whnf rest defs p.right function.work {
+                        None => ^ listRecParts function.value {
+                            None => okTerm (Term.App (&{
+                                left = function.value; right = p.right;
+                            })) function.work;
+                            Some arms => ^ isListFamily families arms.family {
+                                False => okTerm (Term.App (&{
+                                    left = function.value; right = p.right;
+                                })) function.work;
+                                True => ^ whnf rest families defs p.right
+                                    function.work {
+                                    Err code => failTerm code;
+                                    Ok subject => ^ listCase families
+                                        subject.value {
+                                        None => okTerm (Term.App (&{
+                                            left = function.value;
+                                            right = subject.value;
+                                        })) subject.work;
+                                        Some branch => ^ branch {
+                                            Empty => whnf rest families defs
+                                                arms.base subject.work;
+                                            Full fields => {
+                                                hypothesis = Term.App (&{
+                                                    left = function.value;
+                                                    right = fields.tail;
+                                                });
+                                                step = Term.App (&{
+                                                    left = Term.App (&{
+                                                        left = Term.App (&{
+                                                            left = arms.step;
+                                                            right = fields.head;
+                                                        });
+                                                        right = fields.tail;
+                                                    });
+                                                    right = hypothesis;
+                                                });
+                                                whnf rest families defs step
+                                                    subject.work
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                        Some arms => ^ whnf rest families defs p.right
+                            function.work {
                             Err code => failTerm code;
                             Ok subject => ^ predecessor subject.value {
                                 Some prior => {
@@ -570,12 +740,12 @@ whnf = \ (fuel : Nat) -> Definitions -> Term -> Nat
                                     step = Term.App (&{
                                         left = arms.step; right = prior;
                                     });
-                                    whnf rest defs (Term.App (&{
+                                    whnf rest families defs (Term.App (&{
                                         left = step; right = hypothesis;
                                     })) subject.work
                                 };
                                 None => ^ zeroNat subject.value {
-                                    True => whnf rest defs arms.base
+                                    True => whnf rest families defs arms.base
                                         subject.work;
                                     False => okTerm (Term.App (&{
                                         left = function.value;
@@ -600,6 +770,7 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.True; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
@@ -607,6 +778,7 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.False; Unit => Bool.True;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
@@ -614,6 +786,7 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.True; Number _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
@@ -621,6 +794,7 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number m => eqWord64 n m;
         Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
@@ -629,30 +803,22 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.True;
         NatRec _ => Bool.False;
+        Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
     NatRec level => ^ b {
         NatRec other => sameNat level other;
+        Rec _ => Bool.False;
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
+    Rec _ => Bool.False;
     FamilyRef _ => Bool.False;
     ConstructorRef _ => Bool.False;
-};
-sameFamilyAt = \ (families : Families) (left : Nat) (right : Nat)
-    (work : Nat) -> Result (Progress Bool) U8 = ^ familyAt left families {
-    None => failBool 2;
-    Some a => ^ sameNat left right {
-        True => okBool Bool.True work;
-        False => ^ familyAt right families {
-            None => failBool 2;
-            Some b => sameFamilyWork a b work;
-        };
-    };
 };
 sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     (work : Nat) -> Result (Progress Bool) U8 = ^ a {
@@ -662,6 +828,28 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     Number _ => okBool (sameAtom a b) work;
     Successor => okBool (sameAtom a b) work;
     NatRec _ => okBool (sameAtom a b) work;
+    :: DECISION(2026-12-30): Compare Rec only for List. Why: structural families compare key sets across declaration orders. Rejected: structural Rec before canonical arm ordering (branches could change meaning).
+    Rec info => ^ b {
+        Rec other => ^ isListFamily families info.family {
+            False => failBool 2;
+            True => ^ isListFamily families other.family {
+                False => failBool 2;
+                True => ^ sameNat info.level other.level {
+                    False => okBool Bool.False work;
+                    True => sameFamilyAt families info.family other.family
+                        work;
+                };
+            };
+        };
+        Nat => okBool Bool.False work;
+        Unit => okBool Bool.False work;
+        UnitValue => okBool Bool.False work;
+        Number _ => okBool Bool.False work;
+        Successor => okBool Bool.False work;
+        NatRec _ => okBool Bool.False work;
+        FamilyRef _ => okBool Bool.False work;
+        ConstructorRef _ => okBool Bool.False work;
+    };
     FamilyRef i => ^ b {
         FamilyRef j => sameFamilyAt families i j work;
         Nat => okBool Bool.False work;
@@ -670,6 +858,7 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         Number _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
+        Rec _ => okBool Bool.False work;
         ConstructorRef _ => okBool Bool.False work;
     };
     ConstructorRef r => ^ b {
@@ -687,6 +876,7 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         Number _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
+        Rec _ => okBool Bool.False work;
         FamilyRef _ => okBool Bool.False work;
     };
 };
@@ -721,6 +911,40 @@ listConsType = \ (family : Nat) -> Term = Term.Pi (&{
         });
     });
 });
+listNil = \ (family : Nat) (element : Term) -> Term = Term.App (&{
+    left = Term.Atom (Atom.ConstructorRef (&{
+        family = family; key = bytes.toList b"Nil";
+    })); right = element;
+});
+listCons = \ (family : Nat) (element : Term) (head : Term)
+    (tail : Term) -> Term = Term.App (&{
+    left = Term.App (&{
+        left = Term.App (&{
+            left = Term.Atom (Atom.ConstructorRef (&{
+                family = family; key = bytes.toList b"Cons";
+            })); right = element;
+        }); right = head;
+    }); right = tail;
+});
+:: shortcut: Rec derives only the versioned List profile; checked constructor
+:: telescopes and canonical arm order are needed for other families.
+listRecType = \ (family : Nat) (level : Nat) -> Term = {
+    pi = \ (left : Term) (right : Term) -> Term =
+        Term.Pi (&{ left = left; right = right; });
+    app = \ (left : Term) (right : Term) -> Term =
+        Term.App (&{ left = left; right = right; });
+    parameter = Term.Sort 0;
+    motive = pi (listAt family (Term.Var 0)) (Term.Sort level);
+    base = app (Term.Var 0) (listNil family (Term.Var 1));
+    step = pi (Term.Var 2)
+        (pi (listAt family (Term.Var 3))
+            (pi (app (Term.Var 3) (Term.Var 0))
+                (app (Term.Var 4) (listCons family (Term.Var 5)
+                    (Term.Var 2) (Term.Var 1)))));
+    answer = pi (listAt family (Term.Var 3))
+        (app (Term.Var 3) (Term.Var 0));
+    pi parameter (pi motive (pi base (pi step answer)))
+};
 conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
@@ -729,9 +953,9 @@ conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
         (left : Term) (right : Term)
         (work : Nat) -> Result (Progress Bool) U8 = ^ work {
         Zero => failBool 3;
-        S spare => ^ whnf rest defs left spare {
+        S spare => ^ whnf rest families defs left spare {
         Err code => failBool code;
-        Ok a => ^ whnf rest defs right a.work {
+        Ok a => ^ whnf rest families defs right a.work {
             Err code => failBool code;
             Ok b => ^ a.value {
                 Var i => ^ b.value {
@@ -865,6 +1089,17 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                     right = Term.Atom Atom.Nat;
                 })) spare;
                 NatRec level => okTerm (natRecType level) spare;
+                Rec info => ^ familyAt info.family families {
+                    None => failTerm 2;
+                    Some family => ^ family {
+                        ProfileList => okTerm (listRecType info.family
+                            info.level) spare;
+                        ProfileNat => failTerm 2;
+                        ProfileUnit => failTerm 2;
+                        ProfileU8 => failTerm 2;
+                        Structural _ => failTerm 2;
+                    };
+                };
                 FamilyRef index => ^ familyAt index families {
                     None => failTerm 2;
                     Some family => ^ family {
@@ -907,7 +1142,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
             };
             Pi p => ^ infer rest families defs context p.left spare {
                 Err code => failTerm code;
-                Ok domainType => ^ whnf rest defs domainType.value
+                Ok domainType => ^ whnf rest families defs domainType.value
                     domainType.work {
                     Err code => failTerm code;
                     Ok domainSort => ^ domainSort.value {
@@ -915,7 +1150,8 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                             (List.Cons Term p.left context) p.right
                             domainSort.work {
                             Err code => failTerm code;
-                            Ok bodyType => ^ whnf rest defs bodyType.value
+                            Ok bodyType => ^ whnf rest families defs
+                                bodyType.value
                                 bodyType.work {
                                 Err code => failTerm code;
                                 Ok bodySort => ^ bodySort.value {
@@ -944,7 +1180,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
             };
             Lam p => ^ infer rest families defs context p.left spare {
                 Err code => failTerm code;
-                Ok domainType => ^ whnf rest defs domainType.value
+                Ok domainType => ^ whnf rest families defs domainType.value
                     domainType.work {
                     Err code => failTerm code;
                     Ok domainSort => ^ domainSort.value {
@@ -968,7 +1204,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
             };
             App p => ^ infer rest families defs context p.left spare {
                 Err code => failTerm code;
-                Ok functionType => ^ whnf rest defs functionType.value
+                Ok functionType => ^ whnf rest families defs functionType.value
                     functionType.work {
                     Err code => failTerm code;
                     Ok exposed => ^ exposed.value {
@@ -998,7 +1234,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
             };
             Let binding => ^ infer rest families defs context binding.ty spare {
                 Err code => failTerm code;
-                Ok typeType => ^ whnf rest defs typeType.value
+                Ok typeType => ^ whnf rest families defs typeType.value
                     typeType.work {
                     Err code => failTerm code;
                     Ok exposed => ^ exposed.value {
@@ -1049,7 +1285,7 @@ checkDefinitions = \ (families : Families) (pending : Definitions)
         Zero => failDefinitions 3;
         S spare => ^ infer fuel families checked (List.Nil Term) item.ty spare {
             Err code => failDefinitions code;
-            Ok typeType => ^ whnf fuel checked typeType.value
+            Ok typeType => ^ whnf fuel families checked typeType.value
                 typeType.work {
                 Err code => failDefinitions code;
                 Ok exposed => ^ exposed.value {
@@ -1085,7 +1321,7 @@ checkClaim = \ (fuel : Nat) (families : Families)
     -> Result (Progress Bool) U8 =
     ^ infer fuel families definitions (List.Nil Term) claim work {
     Err code => failBool code;
-    Ok claimType => ^ whnf fuel definitions claimType.value
+    Ok claimType => ^ whnf fuel families definitions claimType.value
         claimType.work {
         Err code => failBool code;
         Ok exposed => ^ exposed.value {

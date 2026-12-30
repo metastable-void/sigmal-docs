@@ -62,6 +62,7 @@ asApp = \ (term : Term) -> Option Pair = ^ term {
 asNatRec = \ (term : Term) -> Option Nat = ^ term {
     Atom atom => ^ atom {
         NatRec level => Option.Some Nat level;
+        Rec _ => Option.None Nat;
         Nat => Option.None Nat; Unit => Option.None Nat;
         UnitValue => Option.None Nat; Number _ => Option.None Nat;
         Successor => Option.None Nat;
@@ -174,6 +175,7 @@ encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
             (simple.append (simple.termNumber number) tail);
         Successor => Result.Err Bytes U8 2;
         NatRec _ => Result.Err Bytes U8 2;
+        Rec _ => Result.Err Bytes U8 2;
         FamilyRef _ => Result.Err Bytes U8 2;
         ConstructorRef _ => Result.Err Bytes U8 2;
     };
@@ -363,7 +365,7 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
         True => ^ kernel.infer s.fuel kernel.standardFamilies s.defs s.context
             domain.term s.work {
             Err code => Result.Err Check U8 (mapKernel code);
-            Ok inferred => ^ kernel.whnf s.fuel s.defs inferred.value
+            Ok inferred => ^ kernel.whnf s.fuel kernel.standardFamilies s.defs inferred.value
                 inferred.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ exposed.value {
@@ -427,7 +429,7 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
                                 inferred.value inferred.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok kind => ^ kernel.whnf s.fuel s.defs
+                                Ok kind => ^ kernel.whnf s.fuel kernel.standardFamilies s.defs
                                     kind.value kind.work {
                                     Err code => Result.Err Check U8
                                         (mapKernel code);
@@ -469,7 +471,8 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
         Nat => Bool.True;
         Unit => Bool.False; UnitValue => Bool.False;
         Number _ => Bool.False; Successor => Bool.False;
-        NatRec _ => Bool.False; FamilyRef _ => Bool.False;
+        NatRec _ => Bool.False; Rec _ => Bool.False;
+        FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
     Var _ => Bool.False; Def _ => Bool.False;
@@ -606,7 +609,7 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
                 ^ kernel.infer s.fuel kernel.standardFamilies s.defs
                     s.context annotation s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
-                Ok annotationType => ^ kernel.whnf s.fuel s.defs
+                Ok annotationType => ^ kernel.whnf s.fuel kernel.standardFamilies s.defs
                     annotationType.value annotationType.work {
                     Err code => Result.Err Check U8 (mapKernel code);
                     Ok exposed => ^ exposed.value {
