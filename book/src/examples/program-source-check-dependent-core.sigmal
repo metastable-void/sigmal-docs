@@ -23,6 +23,10 @@ simple = .sourceCheckCore;
 kernel = .dependentKernel;
 &{ Atom; Term; } = kernel;
 noDefs = List.Nil kernel.Definition;
+listFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
+    (List.Cons kernel.Family kernel.Family.ProfileUnit
+    (List.Cons kernel.Family kernel.Family.ProfileList
+        (List.Nil kernel.Family)));
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
@@ -39,7 +43,8 @@ Bound = &{ first : U64; slot : Option U64; };
 Bounds = List Bound;
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
     defs : kernel.Definitions; count : U64;
-    fuel : Nat; work : Nat; };
+    fuel : Nat; work : Nat; families : kernel.Families;
+    withList : Bool; };
 Row = simple.Row;
 
 error = \ (code : U8) -> Result Bytes Bytes =
@@ -307,7 +312,8 @@ replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
     &{ stack = stack; context = context; bounds = bounds;
        defs = s.defs; count = s.count;
-       fuel = s.fuel; work = work; };
+       fuel = s.fuel; work = work;
+       families = s.families; withList = s.withList; };
 push = \ (s : Check) (entry : Entry) -> Check =
     replace s (List.Cons Entry entry s.stack) s.context s.bounds s.work;
 withValue = \ (s : Check) (rest : Stack) (value : Node)
@@ -316,7 +322,7 @@ withValue = \ (s : Check) (rest : Stack) (value : Node)
         s.context s.bounds work;
 claimOf = \ (s : Check) (term : Term) (written : Option Term)
     -> Result (kernel.Progress Term) U8 = ^ written {
-    None => kernel.infer s.fuel kernel.standardFamilies s.defs
+    None => kernel.infer s.fuel s.families s.defs
         s.context term s.work;
     Some claim => Result.Ok (kernel.Progress Term) U8 (&{
         value = claim; work = s.work;
@@ -466,10 +472,10 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
         Matching _ => Result.Err Check U8 8;
         Value domain => ^ laterKey t.first s.bounds {
         False => Result.Err Check U8 8;
-        True => ^ kernel.infer s.fuel kernel.standardFamilies s.defs s.context
+        True => ^ kernel.infer s.fuel s.families s.defs s.context
             domain.term s.work {
             Err code => Result.Err Check U8 (mapKernel code);
-            Ok inferred => ^ kernel.whnf s.fuel kernel.standardFamilies s.defs inferred.value
+            Ok inferred => ^ kernel.whnf s.fuel s.families s.defs inferred.value
                 inferred.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ exposed.value {
@@ -529,11 +535,11 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
                         Subject subject => ^ claimOf s zero.term zero.claim {
                             Err code => Result.Err Check U8 (mapKernel code);
                             Ok inferred => ^ kernel.infer s.fuel
-                                kernel.standardFamilies s.defs s.context
+                                s.families s.defs s.context
                                 inferred.value inferred.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok kind => ^ kernel.whnf s.fuel kernel.standardFamilies s.defs
+                                Ok kind => ^ kernel.whnf s.fuel s.families s.defs
                                     kind.value kind.work {
                                     Err code => Result.Err Check U8
                                         (mapKernel code);
@@ -646,11 +652,11 @@ matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                             }); right = found.base.base.term;
                         }); right = found.step;
                     }); right = found.base.subject.term; });
-                    ^ kernel.infer s.fuel kernel.standardFamilies s.defs
+                    ^ kernel.infer s.fuel s.families s.defs
                         s.context rec shifted.work {
                         Err code => Result.Err Check U8 (mapKernel code);
                         Ok inferred => ^ kernel.conv s.fuel
-                            kernel.standardFamilies s.defs inferred.value
+                            s.families s.defs inferred.value
                             found.base.ty inferred.work {
                             Err code => Result.Err Check U8
                                 (mapKernel code);
@@ -710,20 +716,20 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
         True => ^ s.context {
             Nil => Result.Err Check U8 8;
             Cons _ outerContext =>
-                ^ kernel.infer s.fuel kernel.standardFamilies s.defs
+                ^ kernel.infer s.fuel s.families s.defs
                     s.context annotation s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
-                Ok annotationType => ^ kernel.whnf s.fuel kernel.standardFamilies s.defs
+                Ok annotationType => ^ kernel.whnf s.fuel s.families s.defs
                     annotationType.value annotationType.work {
                     Err code => Result.Err Check U8 (mapKernel code);
                     Ok exposed => ^ exposed.value {
-                        Sort _ => ^ kernel.infer s.fuel kernel.standardFamilies
+                        Sort _ => ^ kernel.infer s.fuel s.families
                             s.defs s.context
                             body.term exposed.work {
                             Err code => Result.Err Check U8
                                 (mapKernel code);
                             Ok actual => ^ kernel.conv s.fuel
-                                kernel.standardFamilies s.defs
+                                s.families s.defs
                                 actual.value annotation actual.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
@@ -807,7 +813,7 @@ definition = \ (s : Check) (t : Row) -> Result Check U8 =
                             Err code => Result.Err Check U8
                                 (mapKernel code);
                             Ok claim => ^ kernel.checkDefinitions
-                                kernel.standardFamilies
+                                s.families
                                 (List.Cons kernel.Definition (&{
                                     ty = claim.value; body = value.term;
                                 }) noDefs) s.fuel s.defs claim.work {
@@ -824,6 +830,8 @@ definition = \ (s : Check) (t : Row) -> Result Check U8 =
                                     count = wrapAdd64 s.count 1;
                                     fuel = s.fuel;
                                     work = checked.work;
+                                    families = s.families;
+                                    withList = s.withList;
                                 });
                             };
                         };
@@ -854,7 +862,25 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64)
                             True => reference s t;
                             False => ^ eqWord8 t.kind 10 {
                                 True => ^ eqWord64 t.end 0 {
-                                    False => Result.Err Check U8 8;
+                                    False => ^ s.withList {
+                                        False => Result.Err Check U8 8;
+                                        True => ^ eqWord64 t.end 1 {
+                                            False => Result.Err Check U8 8;
+                                            True => Result.Ok Check U8
+                                                (push s (Entry.Value (&{
+                                                    term = Term.Atom
+                                                        (Atom.FamilyRef 2);
+                                                    claim = Option.Some Term
+                                                        (Term.Pi (&{
+                                                            left = Term.Sort 0;
+                                                            right = Term.Sort 0;
+                                                        }));
+                                                    literal = Option.None U64;
+                                                    first = t.first;
+                                                    end = t.first;
+                                                })));
+                                        };
+                                    };
                                     True => Result.Ok Check U8 (push s
                                         (Entry.Value (&{
                                             term = Term.Atom Atom.Nat;
@@ -906,11 +932,16 @@ consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
         };
     };
 };
+:: The family order must match listFamilies and the kind-10 slot mapping.
+listProofHead = \ (count : U64) -> Bytes = simple.append
+    (.std.core.bytes.toList
+        b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x82\x67profile\x64List")
+    (simple.head 0x80 count nil);
 finishValue = \ (s : Check) (value : Term) (written : Option Term)
     -> Result Bytes Bytes = ^ claimOf s value written {
     Err code => error (mapKernel code);
     Ok claim => ^ kernel.checkClaim s.fuel
-        kernel.standardFamilies s.defs
+        s.families s.defs
         claim.value value claim.work {
         Err code => error (mapKernel code);
         Ok accepted => ^ accepted.value {
@@ -922,8 +953,10 @@ finishValue = \ (s : Check) (value : Term) (written : Option Term)
                     Ok tail => ^ encodeDefinitions s.fuel s.defs tail {
                         Err code => error code;
                         Ok encoded => Result.Ok Bytes Bytes
-                            (simple.append (simple.proofHead s.count)
-                                encoded);
+                            (simple.append (^ s.withList {
+                                False => simple.proofHead s.count;
+                                True => listProofHead s.count;
+                            }) encoded);
                     };
                 };
             };
@@ -945,14 +978,23 @@ finish = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
         };
     };
 };
-initial = \ (allowance : U64) -> Check = &{
+makeInitial = \ (allowance : U64) (listMode : Bool) -> Check = &{
     stack = List.Nil Entry;
     context = List.Nil Term;
     bounds = List.Nil Bound;
     defs = noDefs; count = 0;
     fuel = .std.low.convert.u64.nat allowance;
     work = .std.low.convert.u64.nat allowance;
+    families = ^ listMode {
+        False => kernel.standardFamilies;
+        True => listFamilies;
+    };
+    withList = listMode;
 };
-&{ Check = Check; initial = initial; consume = consume; finish = finish;
+initial = \ (allowance : U64) -> Check = makeInitial allowance Bool.False;
+initialList = \ (allowance : U64) -> Check =
+    makeInitial allowance Bool.True;
+&{ Check = Check; initial = initial; initialList = initialList;
+   consume = consume; finish = finish;
    length = simple.length; drop = simple.drop;
    sourceLength = simple.sourceLength; encodeTerm = encodeTerm; }

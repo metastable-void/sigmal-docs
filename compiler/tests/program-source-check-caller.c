@@ -152,6 +152,14 @@ int check_source_check(void) {
     static const uint8_t unit[] = {0x82, 10, 1};
     uint8_t output[32];
     size_t length = 0;
+    static const uint8_t two_key_frame[] = {
+        1, 1, 'a', 3, 'z', 'z', '9', ' ', ' ', ' ', '7'
+    };
+    if (sourceCheck(two_key_frame, sizeof(two_key_frame), 8192,
+                    output, sizeof(output), &length, scratch,
+                    SCRATCH_WORDS) != 4 ||
+        length != 1 || output[0] != 2)
+        return 130;
     if (!succeeds("\\ (x : Nat) -> Nat = x", function, sizeof(function)))
         return 1;
     if (!succeeds("Nat", type, sizeof(type)) ||

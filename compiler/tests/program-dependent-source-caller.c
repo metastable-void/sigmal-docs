@@ -60,6 +60,9 @@ static const char nat_match_level_source[] =
 static const char nat_match_outer_source[] =
     "Nat = .nat; \\ (A : $ { 0 }) (a : A) (n : Nat) -> A = "
     "^ n { Zero => a; S k => a; }";
+static const char list_identity_source[] =
+    "Nat = .nat; List = .list; "
+    "\\ (xs : List Nat) -> List Nat = xs";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
@@ -114,6 +117,29 @@ static int source_key(const char *key, const char *text, uint8_t *output,
 static int source(const char *text, uint8_t *output, size_t capacity,
                   size_t *length) {
     return source_key("", text, output, capacity, length);
+}
+
+static int source_two(const char *first, const char *second,
+                      const char *text, uint8_t *output, size_t capacity,
+                      size_t *length) {
+    uint8_t input[512];
+    size_t a = strlen(first), b = strlen(second), size = strlen(text);
+    if (a > 255 || b > 255 || a + b + size + 3 > sizeof(input))
+        return -1;
+    input[0] = 1;
+    input[1] = (uint8_t)a;
+    memcpy(input + 2, first, a);
+    input[2 + a] = (uint8_t)b;
+    memcpy(input + 3 + a, second, b);
+    memcpy(input + 3 + a + b, text, size);
+    source_scratch[SOURCE_SCRATCH_WORDS] = UINT64_C(0x1423b6e50ac9d778);
+    int status = dependentSourceCheck(input, a + b + size + 3, 8192,
+                                      output, capacity, length, source_scratch,
+                                      SOURCE_SCRATCH_WORDS);
+    return source_scratch[SOURCE_SCRATCH_WORDS] ==
+                   UINT64_C(0x1423b6e50ac9d778)
+               ? status
+               : -1;
 }
 
 static int replays(const uint8_t *package, size_t length) {
@@ -390,6 +416,26 @@ int check_dependent_source(void) {
     if (source_key("nat", poly_nat_source, package,
                    sizeof(package), &length) != 0 || !replays(package, length))
         return 32;
+    if (source_two("nat", "list", list_identity_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 43;
+    if (source_two("same", "same", list_identity_source,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 6 ||
+        source_two("nat", "list", "Nat = .other;",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 5)
+        return 44;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "\\ (xs : List Nat) -> Nat = xs",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 45;
+    if (source_two("nat", "list", nat_match_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 46;
     if (source_key("nat", nat_match_source,
                    package, sizeof(package), &length) != 0 ||
         !has_form12(package, length) || !replays(package, length))
@@ -444,6 +490,7 @@ int main(int argc, char **argv) {
     size_t length = 0;
     const char *text = identity_source;
     const char *key = "";
+    int two = 0;
     if (argc == 2 && strcmp(argv[1], "shifted") == 0)
         text = shifted_source;
     else if (argc == 2 && strcmp(argv[1], "interior") == 0)
@@ -500,6 +547,10 @@ int main(int argc, char **argv) {
         text = nat_match_outer_source;
         key = "nat";
     }
+    else if (argc == 2 && strcmp(argv[1], "list-identity") == 0) {
+        text = list_identity_source;
+        two = 1;
+    }
     else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)
         text = nested_arrow_source;
     else if (argc == 2 && strcmp(argv[1], "shifted-nested-arrow") == 0)
@@ -524,9 +575,13 @@ int main(int argc, char **argv) {
     (void)package;
     (void)length;
     (void)key;
+    (void)two;
     return fwrite(text, 1, strlen(text), stdout) == strlen(text) ? 0 : 6;
 #else
-    if (source_key(key, text, package, sizeof(package), &length) != 0)
+    if ((two ? source_two("nat", "list", text, package,
+                          sizeof(package), &length)
+             : source_key(key, text, package,
+                          sizeof(package), &length)) != 0)
         return 5;
     return fwrite(package, 1, length, stdout) == length ? 0 : 6;
 #endif

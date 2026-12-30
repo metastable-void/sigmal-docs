@@ -1,8 +1,9 @@
 &{ List; Result; } = .std.core;
-&{ U8; U32; widen; widenWord; } = .machine;
+&{ U8; U32; eqWord8; widen; widenWord; } = .machine;
 
 :: Resolve a complete ASCII unit, then check its rows with the shared checker.
 :: Input is tag 0, one byte of external key length, that key, then source.
+:: Reject tag 1 after resolution; its second key changes the source offset.
 :: The selected external key must denote standard Nat. The U32 word limits
 :: parser records and expanded type size; errors retain resolver codes 1-6
 :: and scanner codes 248-253.
@@ -16,7 +17,9 @@ resolver = .unitResolve;
     Err code => Result.Err Bytes Bytes code;
     Ok rows => ^ input {
         Nil => error 8;
-        Cons _ rest => ^ rest {
+        Cons tag rest => ^ eqWord8 tag 0 {
+            False => error 2;
+            True => ^ rest {
             Nil => error 8;
             Cons keySize tail => ^ core.drop
                 (.std.low.convert.u32.nat (widen keySize)) tail {
@@ -27,6 +30,7 @@ resolver = .unitResolve;
                     Err code => error code;
                     Ok checked => core.finish checked;
                 };
+            };
             };
         };
     };

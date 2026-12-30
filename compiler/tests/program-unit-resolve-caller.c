@@ -45,6 +45,31 @@ static int run(const char *source, uint8_t tag, uint32_t allowance,
     return run_key("", source, tag, allowance, output, length);
 }
 
+static int run_two(const char *first, const char *second, const char *source,
+                   uint8_t *output, size_t *length) {
+    uint8_t input[512];
+    size_t a = 0, b = 0, size = 0;
+    while (first[a] != '\0')
+        ++a;
+    while (second[b] != '\0')
+        ++b;
+    while (source[size] != '\0')
+        ++size;
+    if (a > 255 || b > 255 || a + b + size + 3 > sizeof(input))
+        return -1;
+    input[0] = 1;
+    input[1] = (uint8_t)a;
+    for (size_t i = 0; i < a; ++i)
+        input[2 + i] = (uint8_t)first[i];
+    input[2 + a] = (uint8_t)b;
+    for (size_t i = 0; i < b; ++i)
+        input[3 + a + i] = (uint8_t)second[i];
+    for (size_t i = 0; i < size; ++i)
+        input[3 + a + b + i] = (uint8_t)source[i];
+    return unitResolve(input, 3 + a + b + size, 100, output,
+                       4096, length, scratch, 524288);
+}
+
 static int fails(const char *source, uint8_t tag, uint32_t allowance,
                  uint8_t code) {
     uint8_t output[4096];
@@ -59,6 +84,30 @@ int check_unit_resolve(void) {
     scratch[524288] = UINT64_C(0x123456789abcdef0);
     if (run("", 0, 10, output, &length) != 0 || length != 0)
         return 1;
+    if (run_two("nat", "list", "Nat=.nat;List=.list;Nat",
+                output, &length) != 0 || length != 5 * 17 ||
+        !row(output, 0, 10, 5, 0) || !row(output, 2, 10, 15, 1) ||
+        !row(output, 4, 8, 20, 0))
+        return 119;
+    if (run_two("abc", "abd", "A=.abc;B=.abd;B",
+                output, &length) != 0 || length != 5 * 17 ||
+        !row(output, 0, 10, 3, 0) || !row(output, 2, 10, 10, 1))
+        return 122;
+    if (run_two("same", "same", "", output, &length) != 4 ||
+        length != 1 || output[0] != 6 ||
+        run_two("", "list", "", output, &length) != 4 ||
+        length != 1 || output[0] != 253)
+        return 120;
+    static const uint8_t truncated_keys[] = {1, 3, 'n', 'a', 't', 4, 'l', 'i'};
+    if (unitResolve(truncated_keys, sizeof(truncated_keys), 100,
+                    output, sizeof(output), &length, scratch, 524288) != 4 ||
+        length != 1 || output[0] != 253)
+        return 121;
+    static const uint8_t truncated_first_key[] = {1, 4, 'n', 'a', 't'};
+    if (unitResolve(truncated_first_key, sizeof(truncated_first_key), 100,
+                    output, sizeof(output), &length, scratch, 524288) != 4 ||
+        length != 1 || output[0] != 253)
+        return 123;
     if (run("$ { 0 }", 0, 10, output, &length) != 0 ||
         length != 34 || !row(output, 0, 2, 4, 5) ||
         !row(output, 1, 11, 0, 7))

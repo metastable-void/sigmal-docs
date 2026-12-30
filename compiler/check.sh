@@ -1264,6 +1264,7 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source.o" "$work/dependent-proof.o" \
             -o "$work/dependent-source-text"
         printf '%s' '.std.core.Nat' > "$work/dependent-standard-nat.sigmal"
+        printf '%s' '.std.core.List' > "$work/dependent-standard-list.sigmal"
         for proof_case in identity shifted interior result-arrow \
             definition applied-definition aliases levels empty-definition named-codomain \
             nat-definition shadowed-name final-application applied-body \
@@ -1284,6 +1285,22 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
+        "$work/dependent-source-emit" list-identity \
+            > "$work/dependent-source-list-identity.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-source-list-identity.cbor"
+        printf '.p' | "$cli" prove --portable \
+            "p=$work/dependent-source-list-identity.cbor" \
+            > "$work/dependent-source-list-identity-replayed.cbor"
+        "$work/dependent-source-text" list-identity \
+            > "$work/dependent-source-list-identity.sigmal"
+        "$cli" prove \
+            --unit "nat=$work/dependent-standard-nat.sigmal" \
+            --unit "list=$work/dependent-standard-list.sigmal" \
+            < "$work/dependent-source-list-identity.sigmal" \
+            > "$work/dependent-source-list-identity-reference.cbor"
+        cmp "$work/dependent-source-list-identity-replayed.cbor" \
+            "$work/dependent-source-list-identity-reference.cbor"
         "$cli" x86_64-object kernelProbe program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
