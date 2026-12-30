@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
         return 15;
     static const uint8_t field_family[] = {
         0x83, 0x80, 0x82, 2, 0, 0x81, 0x83, 0x82, 0,
-        0x61, 'A', 0x81, 0x82, 10, 0, 0x82, 10, 3,
+        0x61, 'A', 0x81, 0x82, 10, 1, 0x82, 10, 3,
     };
     invalid_family = state;
     memcpy(invalid_family.families, field_family, sizeof(field_family));
@@ -251,6 +251,25 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "emit") == 0 &&
         fwrite(output, 1, size, stdout) != size)
         return 8;
+    struct state field_state = {.cursor = UINT64_C(0xfffffffd)};
+    static const char field_definition[] =
+        "Row = #{ Apply; Name (first : Nat) (second : Nat); };";
+    static const char field_final[] = "Row.Name 3 5";
+    static const char field_source[] =
+        "\1\1n\1lNat=.n;"
+        "Row = #{ Apply; Name (first : Nat) (second : Nat); };"
+        "Row.Name 3 5";
+    if (definition(&field_state, nat, "Nat") != 0 ||
+        definition(&field_state, field_definition, "Row") != 0 ||
+        field_state.family_count != 1 ||
+        step(&field_state, 0, field_final, &size) != 0)
+        return 23;
+    if (dependentSourceCheck((const uint8_t *)field_source,
+                             sizeof(field_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 24;
     struct state byte_state = {.cursor = UINT64_C(0xfffffffd), .profile = 1};
     static const char byte_type[] = "U8=.b;";
     static const char byte_list[] = "List=.l;";

@@ -106,6 +106,11 @@ static const char nat_match_base_lambda_source[] =
 static const char enum_list_source[] =
     "List = .list; Choice = #{ Left; Right; }; "
     "List.Cons Choice Choice.Left (List.Nil Choice)";
+static const char enum_fields_source[] =
+    "Nat=.nat;Row = #{ Apply; Name (first : Nat) (second : Nat); };"
+    "Row.Name 3 5";
+static const char enum_fields_alias_source[] =
+    "Nat=.nat;N=Nat;Row = #{ Name (value : N); }; Row.Name 3";
 static const char enum_under_binder_source[] =
     "F = \\ (T : $ { 0 }) -> $ { 0 } = #{ A; }; "
     "\\ (P : $ { 0 }) (Q : $ { 0 }) (x : F P) -> F Q = x";
@@ -982,10 +987,26 @@ int check_dependent_source(void) {
     if (source_two("nat", "list", enum_list_source, package,
                    sizeof(package), &length) != 0 || !replays(package, length))
         return 187;
-    if (source("Bad = #{ Some(value : Nat); }; Bad",
+    if (source_key("nat", enum_fields_source, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 214;
+    if (source_key("nat", enum_fields_alias_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 211;
+    if (source_key("nat", "Nat=.nat;Row = #{ Name (value : Nat); };"
+                   "pick = \\ (r : Row) -> Nat = ^ r { Name x => x; };"
+                   "pick (Row.Name 3)", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 212;
+    if (source("Bad = #{ Some(value : $ { 0 }); }; Bad",
                answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
         return 188;
+    if (source("Outer = #{ Name (row : #{ Inner; }); }; Outer",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 213;
     if (source("Bad = #{ Some : Nat -> Bad; }; Bad",
                answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
@@ -994,6 +1015,11 @@ int check_dependent_source(void) {
                sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
         return 189;
+    if (source_key("nat", "Nat=.nat;\\ (y : Nat) "
+                   "(x : #{ A; }) -> Nat = y",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 215;
     return 0;
 }
 
@@ -1104,6 +1130,14 @@ int main(int argc, char **argv) {
     else if (argc == 2 && strcmp(argv[1], "enum-list") == 0) {
         text = enum_list_source;
         two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields") == 0) {
+        text = enum_fields_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-alias") == 0) {
+        text = enum_fields_alias_source;
+        key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "nat-match") == 0) {
         text = nat_match_source;

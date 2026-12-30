@@ -23,7 +23,7 @@ kernel = .dependentKernel;
 :: Canonical, checked logs alone do not prove that they correspond to
 :: the source windows.
 :: External keys are fixed to n and l, b and l, or b, l, and n;
-:: new families are fieldless enums.
+:: new families are structural enums with closed Nat fields.
 :: shortcut: each call decodes, re-encodes, and rechecks the full logs before
 :: checking the new item. Encoding is not charged to the work allowance.
 :: Use indexed checked storage for large units.

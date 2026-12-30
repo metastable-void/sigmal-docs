@@ -1391,11 +1391,12 @@ case $(uname -s):$(uname -m) in
             enum-match-lambda enum-match-open enum-match-recursive \
             enum-match-one enum-match-three enum-match-three-type \
             enum-match-three-recursive enum-match-four \
+            enum-fields enum-fields-alias \
             nat-match-base-lambda; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             case "$proof_case" in
-                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four)
+                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four|enum-fields|enum-fields-alias)
                     "$work/dependent-proof-caller" --stdin \
                         < "$work/dependent-source-$proof_case.cbor" ;;
             esac

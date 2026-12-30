@@ -523,6 +523,56 @@ int check_item_parse(void) {
         !equal(output, 1, 17, 7, 12) ||
         !equal(output, 2, 18, 0, 14))
         return 181;
+    static const struct {
+        uint8_t kind;
+        uint64_t first, end;
+    } enum_fields[] = {
+        {35, 0, 1}, {123, 1, 2}, {1, 2, 6},
+        {40, 6, 7}, {1, 7, 8}, {58, 8, 9}, {1, 9, 12}, {41, 12, 13},
+        {40, 13, 14}, {1, 14, 15}, {58, 15, 16}, {1, 16, 19},
+        {41, 19, 20}, {59, 20, 21}, {125, 21, 22}, {5, 22, 22},
+    };
+    for (size_t i = 0; i < sizeof(enum_fields) / sizeof(enum_fields[0]); ++i)
+        token(input + i * 17, enum_fields[i].kind,
+              enum_fields[i].first, enum_fields[i].end);
+    if (run(input, sizeof(enum_fields) / sizeof(enum_fields[0]),
+            output, &length) != 0 || length != 8 * 17 ||
+        !equal(output, 0, 17, 2, 6) ||
+        !equal(output, 1, 1, 9, 12) ||
+        !equal(output, 2, 6, 7, 8) ||
+        !equal(output, 3, 1, 16, 19) ||
+        !equal(output, 4, 6, 14, 15) ||
+        !equal(output, 5, 7, 14, 21) ||
+        !equal(output, 6, 7, 7, 21) ||
+        !equal(output, 7, 18, 0, 22))
+        return 187;
+    token(input + 4 * 17, 95, 7, 8);
+    if (run(input, sizeof(enum_fields) / sizeof(enum_fields[0]),
+            output, &length) != 4 || length != 1 || output[0] != 2)
+        return 188;
+    token(input + 4 * 17, 1, 7, 8);
+    token(input + 5 * 17, 123, 8, 9);
+    if (run(input, sizeof(enum_fields) / sizeof(enum_fields[0]),
+            output, &length) != 4 || length != 1 || output[0] != 2)
+        return 189;
+    for (unsigned names = 62; names <= 63; ++names) {
+        size_t count = 0;
+        static const uint8_t prefix[] = {35, 123, 1, 40, 1, 58};
+        static const uint8_t suffix[] = {41, 59, 125};
+        for (size_t i = 0; i < sizeof(prefix); ++i, ++count)
+            token(input + count * 17, prefix[i], count, count + 1);
+        for (unsigned i = 0; i < names; ++i, ++count)
+            token(input + count * 17, 1, count, count + 1);
+        for (size_t i = 0; i < sizeof(suffix); ++i, ++count)
+            token(input + count * 17, suffix[i], count, count + 1);
+        token(input + count * 17, 5, count, count);
+        ++count;
+        int status = run(input, count, output, &length);
+        if (names == 62 && status != 0)
+            return 190;
+        if (names == 63 && (status != 4 || length != 1 || output[0] != 4))
+            return 191;
+    }
     token(input, 35, 0, 1);
     token(input + 17, 123, 1, 2);
     token(input + 34, 125, 2, 3);

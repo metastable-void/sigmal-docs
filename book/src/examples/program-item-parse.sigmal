@@ -5,14 +5,16 @@
 
 :: Parse names, numerals, grouping, application, function types, named
 :: lambda parameters, and matches with one or more arms and up to 63 bare
-:: binders per arm, plus fieldless structural enum expressions with text keys.
+:: binders per arm, plus structural enum expressions with text keys and
+:: grouped constructor field binders.
 :: Input is 17-byte token records, including EOF. The resolver can fold
 :: `$ { numeral }` into a synthetic kind-11 token before parsing.
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
 :: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
 :: 13 later arm key, 14 match close, 15 projection with the key span,
-:: 17 fieldless enum key and 18 fieldless enum close.
+:: 17 enum key and 18 enum close. A constructor field uses its domain rows,
+:: kind 6 binder, and kind 7 close in written and reverse written order.
 :: Checking constructor keys belongs to
 :: the dependent source checker. After kind 12 or 13, each kind 6 has no domain
 :: row; a match checker supplies each constructor-field type before kind 7.
@@ -21,8 +23,10 @@
 :: shortcut: an empty match returns unsupported until its row stream can
 :: distinguish an inner empty match close from its enclosing match close.
 :: shortcut: grouped typed pattern binders return unsupported.
-:: shortcut: enum constructor fields return unsupported; add telescope rows
-:: when the source checker can validate their types and positivity.
+:: shortcut: the dependent source checker currently accepts only closed Nat
+:: constructor fields; extend its family formation before relying on other types.
+:: shortcut: a constructor field domain cannot contain a nested enum expression;
+:: give nested declarations their own frame storage before accepting them.
 :: Leaf and binder spans cover their tokens. The outermost composite row
 :: includes grouping except a projection's key row; inner lambda closes
 :: retain their written spans.
@@ -64,8 +68,10 @@ MatchStage = #{ Subject; KeyOrClose; Binders; Body; };
 MatchFrame = &{ base : Base; stage : MatchStage;
     deepest : U8; binders : List Binder; count : U8;
     hadArm : Bool; };
-EnumStage = #{ Open; KeyOrClose; KeyEnd; };
-EnumFrame = &{ base : Base; stage : EnumStage; };
+EnumStage = #{ Open; KeyOrClose; KeyEnd; FieldName;
+    FieldColon(binder : Binder); FieldDomain(binder : Binder); };
+EnumFrame = &{ base : Base; stage : EnumStage;
+    binders : List Binder; count : U8; deepest : U8; };
 Frame = #{ Group(base : Base); Lambda(info : LambdaFrame);
     Match(info : MatchFrame); Enum(info : EnumFrame); };
 State = &{ frames : List Frame; arrows : List Tree; depth : U8;
@@ -383,8 +389,11 @@ nextEnum = \ (s : State) (rest : List Frame) (info : EnumFrame)
     Option.Some Step (Step.Continue (&{
         frames = List.Cons Frame (Frame.Enum (&{
             base = info.base; stage = stage;
+            binders = info.binders; count = info.count;
+            deepest = info.deepest;
         })) rest;
-        arrows = List.Nil Tree; depth = wrapAdd8 info.base.depth 1;
+        arrows = List.Nil Tree;
+        depth = wrapAdd8 (wrapAdd8 info.base.depth 1) info.count;
         current = Option.None Tree; previous = end; rows = rows;
     }));
 enumPhaseStep = \ (s : State) (t : Token) (info : EnumFrame)
@@ -399,30 +408,79 @@ enumPhaseStep = \ (s : State) (t : Token) (info : EnumFrame)
             t.end;
         False => ^ eqWord8 t.kind 125 {
             False => Option.Some Step (Step.Failure 2);
-            True => {
-                tree : Tree = &{ kind = 18; first = info.base.first;
-                    end = t.end; depth = 1; };
-                rows = entry (&{ kind = 18; first = tree.first;
-                    end = tree.end; }) s.rows;
-                ^ merge info.base.parent tree rows {
-                    Err code => Option.Some Step (Step.Failure code);
-                    Ok joined => Option.Some Step (Step.Continue (&{
-                        frames = rest; arrows = info.base.arrows;
-                        depth = info.base.depth;
-                        current = Option.Some Tree joined.tree;
-                        previous = t.end; rows = joined.rows;
-                    }));
-                }
+            True => ^ eqWord8 info.deepest 63 {
+                True => Option.Some Step (Step.Failure 4);
+                False => {
+                    tree : Tree = &{ kind = 18; first = info.base.first;
+                        end = t.end;
+                        depth = wrapAdd8 info.deepest 1; };
+                    rows = entry (&{ kind = 18; first = tree.first;
+                        end = tree.end; }) s.rows;
+                    ^ merge info.base.parent tree rows {
+                        Err code => Option.Some Step (Step.Failure code);
+                        Ok joined => Option.Some Step (Step.Continue (&{
+                            frames = rest; arrows = info.base.arrows;
+                            depth = info.base.depth;
+                            current = Option.Some Tree joined.tree;
+                            previous = t.end; rows = joined.rows;
+                        }));
+                    }
+                };
             };
         };
     };
     KeyEnd => ^ eqWord8 t.kind 59 {
-        True => nextEnum s rest info EnumStage.KeyOrClose s.rows t.end;
+        True => nextEnum s rest (&{ base = info.base;
+            stage = info.stage; binders = List.Nil Binder; count = 0;
+            deepest = info.deepest;
+        }) EnumStage.KeyOrClose
+            (closeBinders info.binders t.end s.rows) t.end;
         False => ^ eqWord8 t.kind 40 {
-            True => Option.Some Step (Step.Failure 2);
+            True => nextEnum s rest info EnumStage.FieldName s.rows t.end;
             False => ^ eqWord8 t.kind 58 {
                 True => Option.Some Step (Step.Failure 2);
                 False => Option.Some Step (Step.Failure 1);
+            };
+        };
+    };
+    FieldName => ^ isBinder t.kind {
+        True => nextEnum s rest info
+            (EnumStage.FieldColon (&{ first = t.first; end = t.end; }))
+            s.rows t.end;
+        False => ^ eqWord8 t.kind 95 {
+            True => Option.Some Step (Step.Failure 2);
+            False => Option.Some Step (Step.Failure 1);
+        };
+    };
+    FieldColon binder => ^ eqWord8 t.kind 58 {
+        True => nextEnum s rest info (EnumStage.FieldDomain binder)
+            s.rows t.end;
+        False => ^ eqWord8 t.kind 123 {
+            True => Option.Some Step (Step.Failure 2);
+            False => Option.Some Step (Step.Failure 1);
+        };
+    };
+    FieldDomain binder => ^ eqWord8 t.kind 41 {
+        False => Option.None Step;
+        True => ^ s.current {
+            None => Option.Some Step (Step.Failure 1);
+            Some domain => ^ finishArrows s.arrows domain s.rows {
+                Err code => Option.Some Step (Step.Failure code);
+                Ok done => {
+                    count = wrapAdd8 info.count 1;
+                    depth = wrapAdd8 (wrapAdd8 info.base.depth 1) count;
+                    ^ ltWord8 depth 64 {
+                        False => Option.Some Step (Step.Failure 4);
+                        True => nextEnum s rest (&{ base = info.base;
+                            stage = info.stage;
+                            binders = List.Cons Binder binder info.binders;
+                            count = count;
+                            deepest = maxDepth info.deepest done.tree.depth;
+                        }) EnumStage.KeyEnd
+                            (entry (&{ kind = 6; first = binder.first;
+                                end = binder.end; }) done.rows) t.end;
+                    }
+                };
             };
         };
     };
@@ -630,18 +688,39 @@ sigilOpensBrace = \ (t : Token) -> Bool = ^ braceSigil t.kind {
         Some next => eqWord8 next.kind 123;
     };
 };
+insideEnumField = \ (frames : List Frame) -> Bool = ^ frames {
+    Nil => Bool.False;
+    Cons frame rest => ^ frame {
+        Group _ => insideEnumField rest;
+        Lambda _ => insideEnumField rest;
+        Match _ => insideEnumField rest;
+        Enum info => ^ info.stage {
+            FieldDomain _ => Bool.True;
+            Open => insideEnumField rest;
+            KeyOrClose => insideEnumField rest;
+            KeyEnd => insideEnumField rest;
+            FieldName => insideEnumField rest;
+            FieldColon _ => insideEnumField rest;
+        };
+    };
+};
 startEnum = \ (s : State) (t : Token) -> Step =
-    ^ eqWord8 s.depth 63 {
+    ^ insideEnumField s.frames {
+    True => Step.Failure 2;
+    False => ^ eqWord8 s.depth 63 {
     True => Step.Failure 4;
     False => Step.Continue (&{
         frames = List.Cons Frame (Frame.Enum (&{
             base = &{ parent = s.current; arrows = s.arrows;
                 depth = s.depth; first = t.first; };
             stage = EnumStage.Open;
+            binders = List.Nil Binder; count = 0;
+            deepest = 0;
         })) s.frames;
         arrows = List.Nil Tree; depth = wrapAdd8 s.depth 1;
         current = Option.None Tree; previous = t.end; rows = s.rows;
     });
+    };
 };
 projectLeaf = \ (s : State) (t : Token) -> Step = ^ s.rows {
     Nil => Step.Failure 1;
@@ -708,7 +787,10 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                             Some action => action;
                         };
                         Match _ => Step.Failure 1;
-                        Enum _ => Step.Failure 1;
+                        Enum _ => ^ phaseStep closed t {
+                            None => Step.Failure 1;
+                            Some action => action;
+                        };
                         Group base => ^ closed.current {
                             None => Step.Failure 1;
                             Some tree => ^ finishArrows
