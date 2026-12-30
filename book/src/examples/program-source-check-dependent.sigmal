@@ -1,0 +1,31 @@
+&{ List; Result; } = .std.core;
+&{ U8; U32; widen; widenWord; } = .machine;
+
+:: Check one complete ASCII unit with the shared dependent kernel.
+:: This first adapter accepts a final expression and no definitions.
+:: Its input frame and result match program-source-check.sigmal.
+Bytes = List U8;
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
+core = .sourceCheckDependentCore;
+resolver = .unitResolve;
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes =
+    ^ resolver input allowance {
+    Err code => Result.Err Bytes Bytes code;
+    Ok rows => ^ input {
+        Nil => error 8;
+        Cons _ rest => ^ rest {
+            Nil => error 8;
+            Cons keySize tail => ^ core.drop
+                (.std.low.convert.u32.nat (widen keySize)) tail {
+                None => error 8;
+                Some source => ^ core.consume (core.length rows) rows source
+                    0 (core.sourceLength source)
+                    (core.initial (widenWord allowance)) {
+                    Err code => error code;
+                    Ok checked => core.finish checked;
+                };
+            };
+        };
+    };
+}

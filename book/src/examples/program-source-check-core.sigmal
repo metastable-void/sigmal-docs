@@ -453,7 +453,7 @@ definition = \ (s : Check) (first : U64) -> Result Check U8 =
     };
 };
 hasSpan = \ (kind : U8) -> Bool = ^ ltWord8 kind 4 {
-    True => Bool.False;
+    True => eqWord8 kind 2;
     False => ^ ltWord8 kind 8 {
         True => Bool.True;
         False => ^ eqWord8 kind 9 {
@@ -579,4 +579,10 @@ initial : Check = &{ stack = List.Nil Judgment;
    initial = initial; consume = consume; finish = finish;
    finishTail = finishTail; proofHead = proofHead;
    makeFun = makeFun; encodeType = encodeType;
+   Row = Row; row = row; validRow = validRow;
+   append = append; skip = skip; digits = digits;
+   head = head; node2 = node2;
+   termNat = termNat; termUnit = termUnit;
+   termUnitValue = termUnitValue; termVar = termVar;
+   termDef = termDef; termNumber = termNumber;
    length = length; drop = drop; sourceLength = sourceLength; }

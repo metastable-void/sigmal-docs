@@ -1,0 +1,466 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U64; eqWord8; eqWord64; ltWord64; wrapAdd64; wrapSub64; } = .machine;
+
+:: Dependent row elaboration for one complete expression. The resolver supplies
+:: postorder rows and a pinned source window. Typing uses dependentKernel.
+:: Definitions and other unhandled source forms return unsupported code 2.
+:: Codes 7 and 8 mean ill-typed and malformed rows, respectively.
+:: shortcut: this fixture retains rows and source in memory; use checked
+:: storage before accepting general compile units.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+simple = .sourceCheckCore;
+kernel = .dependentKernel;
+&{ Atom; Term; } = kernel;
+noDefs = List.Nil kernel.Definition;
+Context = kernel.Context;
+:: Every claim stores one term and the bytes assembled from that same term.
+Claim = &{ term : Term; code : Bytes; };
+Node = &{ term : Term; code : Bytes; claim : Option Claim;
+    literal : Option U64;
+    first : U64; end : U64; };
+Marker = &{ first : U64; domain : Node; };
+Entry = #{ Value(node : Node); Binder(marker : Marker); };
+Stack = List Entry;
+Bounds = List U64;
+Check = &{ stack : Stack; context : Context; bounds : Bounds;
+    fuel : Nat; work : Nat; };
+Row = simple.Row;
+
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+mapKernel = \ (code : U8) -> U8 = ^ eqWord8 code 1 {
+    True => 7;
+    False => ^ eqWord8 code 2 { True => 8; False => code; };
+};
+node = \ (term : Term) (code : Bytes) (first : U64) (end : U64)
+    -> Node = &{ term = term; code = code;
+        claim = Option.None Claim; literal = Option.None U64;
+        first = first; end = end; };
+replace = \ (s : Check) (stack : Stack) (context : Context)
+    (bounds : Bounds) (work : Nat) -> Check =
+    &{ stack = stack; context = context; bounds = bounds;
+       fuel = s.fuel; work = work; };
+push = \ (s : Check) (entry : Entry) -> Check =
+    replace s (List.Cons Entry entry s.stack) s.context s.bounds s.work;
+withValue = \ (s : Check) (rest : Stack) (value : Node)
+    (work : Nat) -> Check =
+    replace s (List.Cons Entry (Entry.Value value) rest)
+        s.context s.bounds work;
+
+encode = \ (term : Term) -> Result Bytes U8 = ^ term {
+    Var i => ^ .std.low.convert.nat.u64 i {
+        Err _ => Result.Err Bytes U8 2;
+        Ok index => Result.Ok Bytes U8 (simple.termVar index);
+    };
+    Def i => ^ .std.low.convert.nat.u64 i {
+        Err _ => Result.Err Bytes U8 2;
+        Ok index => Result.Ok Bytes U8 (simple.termDef index);
+    };
+    Sort n => ^ .std.low.convert.nat.u64 n {
+        Err _ => Result.Err Bytes U8 2;
+        Ok level => Result.Ok Bytes U8
+            (cons 0x82 (cons 2 (simple.head 0 level nil)));
+    };
+    Pi pair => ^ encode pair.left {
+        Err code => Result.Err Bytes U8 code;
+        Ok left => ^ encode pair.right {
+            Err code => Result.Err Bytes U8 code;
+            Ok right => Result.Ok Bytes U8 (simple.node2 3 left right);
+        };
+    };
+    Lam pair => ^ encode pair.left {
+        Err code => Result.Err Bytes U8 code;
+        Ok left => ^ encode pair.right {
+            Err code => Result.Err Bytes U8 code;
+            Ok right => Result.Ok Bytes U8 (simple.node2 4 left right);
+        };
+    };
+    App pair => ^ encode pair.left {
+        Err code => Result.Err Bytes U8 code;
+        Ok left => ^ encode pair.right {
+            Err code => Result.Err Bytes U8 code;
+            Ok right => Result.Ok Bytes U8 (simple.node2 5 left right);
+        };
+    };
+    Let _ => Result.Err Bytes U8 2;
+    Atom atom => ^ atom {
+        Nat => Result.Ok Bytes U8 simple.termNat;
+        Unit => Result.Ok Bytes U8 simple.termUnit;
+        UnitValue => Result.Ok Bytes U8 simple.termUnitValue;
+        Number value => Result.Ok Bytes U8 (simple.termNumber value);
+        Successor => Result.Err Bytes U8 2;
+    };
+};
+find = \ (first : U64) (bounds : Bounds) (depth : U64)
+    -> Option U64 = ^ bounds {
+    Nil => Option.None U64;
+    Cons head rest => ^ eqWord64 first head {
+        True => Option.Some U64 depth;
+        False => find first rest (wrapAdd64 depth 1);
+    };
+};
+laterKey = \ (first : U64) (bounds : Bounds) -> Bool = ^ bounds {
+    Nil => Bool.True;
+    Cons previous _ => ltWord64 previous first;
+};
+number = \ (t : Row) (source : Bytes) (base : U64)
+    -> Result Node U8 = {
+    count = .std.low.convert.u64.nat (wrapSub64 t.end t.first);
+    offset = .std.low.convert.u64.nat (wrapSub64 t.first base);
+    ^ simple.digits count (simple.skip offset source) 0 {
+        Err code => Result.Err Node U8 code;
+        Ok value => Result.Ok Node U8 (&{
+            term = Term.Atom (Atom.Number value);
+            code = simple.termNumber value;
+            claim = Option.Some Claim (&{
+                term = Term.Atom Atom.Nat; code = simple.termNat;
+            });
+            literal = Option.Some U64 value;
+            first = t.first; end = t.end;
+        });
+    }
+};
+sort = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons top rest => ^ top {
+        Binder _ => Result.Err Check U8 8;
+        Value value => ^ value.literal {
+            None => Result.Err Check U8 8;
+            Some level => ^ ltWord64 t.first value.first {
+                False => Result.Err Check U8 8;
+                True => ^ ltWord64 value.end t.end {
+                    False => Result.Err Check U8 8;
+                    True => ^ ltWord64 level 255 {
+                        False => Result.Err Check U8 2;
+                        True => Result.Ok Check U8 (withValue s rest
+                            (&{ term = Term.Sort
+                                    (.std.low.convert.u64.nat level);
+                                code = cons 0x82 (cons 2
+                                    (simple.head 0 level nil));
+                                claim = Option.Some Claim (&{
+                                    term = Term.Sort (Nat.S
+                                        (.std.low.convert.u64.nat level));
+                                    code = cons 0x82 (cons 2
+                                        (simple.head 0
+                                            (wrapAdd64 level 1) nil));
+                                });
+                                literal = Option.None U64;
+                                first = t.first; end = t.end;
+                            }) s.work);
+                    };
+                };
+            };
+        };
+    };
+};
+reference = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ find t.end s.bounds 0 {
+    None => Result.Err Check U8 8;
+    Some index => {
+        term = Term.Var (.std.low.convert.u64.nat index);
+        Result.Ok Check U8 (push s (Entry.Value
+            (node term (simple.termVar index) t.first t.first)))
+    };
+};
+application = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons argument rest => ^ argument {
+        Binder _ => Result.Err Check U8 8;
+        Value arg => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons function tail => ^ function {
+                Binder _ => Result.Err Check U8 8;
+                Value fun => {
+                    term = Term.App (&{ left = fun.term; right = arg.term; });
+                    ^ kernel.infer s.fuel noDefs s.context term s.work {
+                        Err code => Result.Err Check U8 (mapKernel code);
+                        Ok inferred => Result.Ok Check U8 (withValue s tail
+                            (node term (simple.node2 5 fun.code arg.code)
+                                t.first t.end) inferred.work);
+                    }
+                };
+            };
+        };
+    };
+};
+functionType = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons codomain rest => ^ codomain {
+        Binder _ => Result.Err Check U8 8;
+        Value right => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons domain tail => ^ domain {
+                Binder _ => Result.Err Check U8 8;
+                Value left => ^ kernel.shift right.term 0 s.work {
+                    Err code => Result.Err Check U8 (mapKernel code);
+                    Ok shifted => ^ encode shifted.value {
+                        Err code => Result.Err Check U8 code;
+                        Ok rightCode => {
+                            term = Term.Pi (&{
+                                left = left.term; right = shifted.value;
+                            });
+                            ^ kernel.infer s.fuel noDefs s.context term
+                                shifted.work {
+                                Err code => Result.Err Check U8
+                                    (mapKernel code);
+                                Ok checked => Result.Ok Check U8
+                                    (withValue s tail (node term
+                                        (simple.node2 3 left.code rightCode)
+                                        t.first t.end) checked.work);
+                            }
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+binder = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons entry rest => ^ entry {
+        Binder _ => Result.Err Check U8 8;
+        Value domain => ^ laterKey t.first s.bounds {
+        False => Result.Err Check U8 8;
+        True => ^ kernel.infer s.fuel noDefs s.context
+            domain.term s.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok inferred => ^ kernel.whnf s.fuel noDefs inferred.value
+                inferred.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok exposed => ^ exposed.value {
+                    Sort _ => Result.Ok Check U8 (replace s
+                        (List.Cons Entry (Entry.Binder (&{
+                            first = t.first; domain = domain;
+                        })) rest)
+                        (List.Cons Term domain.term s.context)
+                        (List.Cons U64 t.first s.bounds) exposed.work);
+                    Var _ => Result.Err Check U8 7;
+                    Def _ => Result.Err Check U8 7;
+                    Pi _ => Result.Err Check U8 7;
+                    Lam _ => Result.Err Check U8 7;
+                    App _ => Result.Err Check U8 7;
+                    Let _ => Result.Err Check U8 7;
+                    Atom _ => Result.Err Check U8 7;
+                };
+            };
+        };
+        };
+    };
+};
+closeWith = \ (s : Check) (t : Row) (body : Node)
+    (annotation : Node) (marker : Marker) (bottom : Stack)
+    -> Result Check U8 = ^ s.bounds {
+    Nil => Result.Err Check U8 8;
+    Cons first outerBounds => ^ eqWord64 first marker.first {
+        False => Result.Err Check U8 8;
+        True => ^ s.context {
+            Nil => Result.Err Check U8 8;
+            Cons _ outerContext =>
+                ^ kernel.infer s.fuel noDefs s.context annotation.term
+                    s.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok annotationType => ^ kernel.whnf s.fuel noDefs
+                    annotationType.value annotationType.work {
+                    Err code => Result.Err Check U8 (mapKernel code);
+                    Ok exposed => ^ exposed.value {
+                        Sort _ => ^ kernel.infer s.fuel noDefs s.context
+                            body.term exposed.work {
+                            Err code => Result.Err Check U8
+                                (mapKernel code);
+                            Ok actual => ^ kernel.conv s.fuel noDefs
+                                actual.value annotation.term actual.work {
+                                Err code => Result.Err Check U8
+                                    (mapKernel code);
+                                Ok same => ^ same.value {
+                                    False => Result.Err Check U8 7;
+                                    True => {
+                                        term = Term.Lam (&{
+                                            left = marker.domain.term;
+                                            right = body.term;
+                                        });
+                                        Result.Ok Check U8 (replace s
+                                            (List.Cons Entry (Entry.Value
+                                                (&{ term = term;
+                                                    code = simple.node2 4
+                                                        marker.domain.code
+                                                        body.code;
+                                                    claim =
+                                                        Option.Some Claim (&{
+                                                            term = Term.Pi
+                                                                (&{
+                                                                left = marker.domain.term;
+                                                                right = annotation.term;
+                                                            });
+                                                            code = simple.node2
+                                                                3
+                                                                marker.domain.code
+                                                                annotation.code;
+                                                        });
+                                                    literal =
+                                                        Option.None U64;
+                                                    first = t.first;
+                                                    end = t.end;
+                                                }))
+                                                bottom)
+                                            outerContext outerBounds
+                                            same.work)
+                                    };
+                                };
+                            };
+                        };
+                        Var _ => Result.Err Check U8 7;
+                        Def _ => Result.Err Check U8 7;
+                        Pi _ => Result.Err Check U8 7;
+                        Lam _ => Result.Err Check U8 7;
+                        App _ => Result.Err Check U8 7;
+                        Let _ => Result.Err Check U8 7;
+                        Atom _ => Result.Err Check U8 7;
+                    };
+                };
+            };
+        };
+    };
+};
+lambda = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons body rest => ^ body {
+        Binder _ => Result.Err Check U8 8;
+        Value value => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons next tail => ^ next {
+                Value annotation => ^ tail {
+                    Nil => Result.Err Check U8 8;
+                    Cons marker bottom => ^ marker {
+                        Value _ => Result.Err Check U8 8;
+                        Binder found => closeWith s t value annotation
+                            found bottom;
+                    };
+                };
+                Binder found => ^ value.claim {
+                        None => Result.Err Check U8 2;
+                        Some claim => closeWith s t value
+                            (node claim.term claim.code t.first t.end)
+                            found tail;
+                };
+            };
+        };
+    };
+};
+applyRow = \ (t : Row) (source : Bytes) (base : U64)
+    (end : U64) (s : Check) -> Result Check U8 =
+    ^ simple.validRow t base end {
+    False => Result.Err Check U8 8;
+    True => ^ eqWord8 t.kind 2 {
+        True => ^ number t source base {
+            Err code => Result.Err Check U8 code;
+            Ok value => Result.Ok Check U8 (push s (Entry.Value value));
+        };
+        False => ^ eqWord8 t.kind 4 {
+            True => application s t;
+            False => ^ eqWord8 t.kind 5 {
+                True => functionType s t;
+                False => ^ eqWord8 t.kind 6 {
+                    True => binder s t;
+                    False => ^ eqWord8 t.kind 7 {
+                        True => lambda s t;
+                        False => ^ eqWord8 t.kind 8 {
+                            True => reference s t;
+                            False => ^ eqWord8 t.kind 10 {
+                                True => ^ eqWord64 t.end 0 {
+                                    False => Result.Err Check U8 8;
+                                    True => Result.Ok Check U8 (push s
+                                        (Entry.Value (&{
+                                            term = Term.Atom Atom.Nat;
+                                            code = simple.termNat;
+                                            claim = Option.Some Claim (&{
+                                                term = Term.Sort 0;
+                                                code = cons 0x82 (cons 2
+                                                    (simple.head 0 0 nil));
+                                            });
+                                            literal = Option.None U64;
+                                            first = t.first; end = t.first;
+                                        })));
+                                };
+                                False => ^ eqWord8 t.kind 11 {
+                                    True => sort s t;
+                                    False => ^ eqWord8 t.kind 9 {
+                                        True => Result.Err Check U8 2;
+                                        False => Result.Err Check U8 8;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
+    (base : U64) (end : U64) (s : Check)
+    -> Result Check U8 = ^ fuel {
+    Zero => ^ rows {
+        Nil => Result.Ok Check U8 s;
+        Cons _ _ => Result.Err Check U8 3;
+    };
+    S k => ^ rows {
+        Nil => Result.Ok Check U8 s;
+        Cons _ _ => ^ simple.row rows {
+            None => Result.Err Check U8 8;
+            Some next => ^ applyRow next source base end s {
+                Err code => Result.Err Check U8 code;
+                Ok checked => consume k next.rest source base end checked;
+            };
+        };
+    };
+};
+finishValue = \ (s : Check) (value : Term) (code : Bytes)
+    (claim : Option Claim) -> Result Bytes Bytes = ^ claim {
+    None => error 2;
+    Some claim => ^ kernel.checkPackage s.fuel noDefs
+        claim.term value (Option.None Term) s.work {
+        Err problem => error (mapKernel problem);
+        Ok accepted => ^ accepted.value {
+            False => error 7;
+            True => Result.Ok Bytes Bytes
+                (simple.append (simple.proofHead 0)
+                    (simple.append claim.code code));
+        };
+    };
+};
+finish = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
+    Cons _ _ => error 8;
+    Nil => ^ s.bounds {
+        Cons _ _ => error 8;
+        Nil => ^ s.stack {
+            Nil => finishValue s (Term.Atom Atom.UnitValue)
+                simple.termUnitValue (Option.Some Claim (&{
+                    term = Term.Atom Atom.Unit; code = simple.termUnit;
+                }));
+            Cons top rest => ^ rest {
+                Cons _ _ => error 8;
+                Nil => ^ top {
+                    Binder _ => error 8;
+                    Value value => finishValue s value.term value.code
+                        value.claim;
+                };
+            };
+        };
+    };
+};
+initial = \ (allowance : U64) -> Check = &{
+    stack = List.Nil Entry;
+    context = List.Nil Term;
+    bounds = List.Nil U64;
+    fuel = .std.low.convert.u64.nat allowance;
+    work = .std.low.convert.u64.nat allowance;
+};
+&{ Check = Check; initial = initial; consume = consume; finish = finish;
+   length = simple.length; drop = simple.drop;
+   sourceLength = simple.sourceLength; }

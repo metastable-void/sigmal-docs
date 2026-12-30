@@ -1144,6 +1144,34 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        "$cli" x86_64-ir dependentSourceCheck program/1 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-source-check-dependent.sigmal \
+            > "$work/dependent-source.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/dependent-source.o" "$work/dependent-source.ll"
+        test -z "$("$llvm_nm" -u "$work/dependent-source.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-dependent-source-caller.c \
+            "$work/dependent-source.o" "$work/dependent-proof.o" \
+            -o "$work/dependent-source-caller"
+        "$work/dependent-source-caller"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            compiler/tests/program-dependent-source-caller.c \
+            "$work/dependent-source.o" "$work/dependent-proof.o" \
+            -o "$work/dependent-source-emit"
+        "$work/dependent-source-emit" > "$work/dependent-source.cbor"
+        printf '.p' | "$cli" prove \
+            --portable "p=$work/dependent-source.cbor" \
+            > "$work/dependent-source-replayed.cbor"
         "$cli" x86_64-object kernelProbe program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
