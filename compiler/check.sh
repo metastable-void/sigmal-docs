@@ -1168,7 +1168,9 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \
             -o "$work/dependent-source-emit"
-        for proof_case in identity shifted interior result-arrow; do
+        for proof_case in identity shifted interior result-arrow \
+            definition applied-definition aliases levels empty-definition named-codomain \
+            nat-definition shadowed-name; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             printf '.p' | "$cli" prove \

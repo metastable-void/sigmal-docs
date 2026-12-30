@@ -2,7 +2,7 @@
 &{ U8; U32; widen; widenWord; } = .machine;
 
 :: Check one complete ASCII unit with the shared dependent kernel.
-:: This first adapter accepts a final expression and no definitions.
+:: This adapter accepts definitions and an optional final expression.
 :: Its input frame and result match program-source-check.sigmal.
 Bytes = List U8;
 error = \ (code : U8) -> Result Bytes Bytes =

@@ -1,12 +1,12 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
 &{ U8; U64; eqWord8; eqWord64; ltWord64; wrapAdd64; wrapSub64; } = .machine;
 
-:: Dependent row elaboration for one complete expression. The resolver supplies
+:: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
-:: Definitions and other unhandled source forms return unsupported code 2.
+:: Unsupported claim forms return code 2; at most 255 definitions are accepted.
 :: Codes 7 and 8 mean ill-typed and malformed rows, respectively.
-:: shortcut: this fixture retains rows and source in memory; use checked
-:: storage before accepting general compile units.
+:: shortcut: this fixture retains rows, source, definitions, and proof bytes
+:: in memory; use checked storage before accepting general compile units.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -15,7 +15,7 @@ kernel = .dependentKernel;
 &{ Atom; Term; } = kernel;
 noDefs = List.Nil kernel.Definition;
 Context = kernel.Context;
-:: Every claim stores one term and the bytes assembled from that same term.
+:: Row builders carry each claim's term and CBOR bytes in parallel.
 Claim = &{ term : Term; code : Bytes; };
 :: Carry the known U64 index or level to avoid a wide Nat conversion.
 Node = &{ term : Term; code : Bytes; claim : Option Claim;
@@ -24,8 +24,10 @@ Node = &{ term : Term; code : Bytes; claim : Option Claim;
 Marker = &{ first : U64; domain : Node; };
 Entry = #{ Value(node : Node); Binder(marker : Marker); };
 Stack = List Entry;
-Bounds = List U64;
+Bound = &{ first : U64; slot : Option U64; claim : Option Claim; };
+Bounds = List Bound;
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
+    defs : kernel.Definitions; codes : Bytes; count : U64;
     fuel : Nat; work : Nat; };
 Row = simple.Row;
 
@@ -43,6 +45,7 @@ node = \ (term : Term) (code : Bytes) (first : U64) (end : U64)
 replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
     &{ stack = stack; context = context; bounds = bounds;
+       defs = s.defs; codes = s.codes; count = s.count;
        fuel = s.fuel; work = work; };
 push = \ (s : Check) (entry : Entry) -> Check =
     replace s (List.Cons Entry entry s.stack) s.context s.bounds s.work;
@@ -51,17 +54,39 @@ withValue = \ (s : Check) (rest : Stack) (value : Node)
     replace s (List.Cons Entry (Entry.Value value) rest)
         s.context s.bounds work;
 
-find = \ (first : U64) (bounds : Bounds) (depth : U64)
-    -> Option U64 = ^ bounds {
-    Nil => Option.None U64;
-    Cons head rest => ^ eqWord64 first head {
-        True => Option.Some U64 depth;
-        False => find first rest (wrapAdd64 depth 1);
+find = \ (key : U64) (use : U64) (bounds : Bounds) (depth : U64)
+    -> Option Node = ^ bounds {
+    Nil => Option.None Node;
+    Cons bound rest => ^ eqWord64 key bound.first {
+        True => ^ bound.slot {
+            None => Option.Some Node (&{
+                term = Term.Var (.std.low.convert.u64.nat depth);
+                code = simple.termVar depth;
+                claim = Option.None Claim; literal = Option.None U64;
+                ordinal = Option.Some U64 depth;
+                first = use; end = use;
+            });
+            Some index => ^ bound.claim {
+                None => Option.None Node;
+                Some claim => Option.Some Node (&{
+                    term = Term.Def (.std.low.convert.u64.nat index);
+                    code = simple.termDef index;
+                    claim = Option.Some Claim claim;
+                    literal = Option.None U64;
+                    ordinal = Option.None U64;
+                    first = use; end = use;
+                });
+            };
+        };
+        False => ^ bound.slot {
+            None => find key use rest (wrapAdd64 depth 1);
+            Some _ => find key use rest depth;
+        };
     };
 };
 laterKey = \ (first : U64) (bounds : Bounds) -> Bool = ^ bounds {
     Nil => Bool.True;
-    Cons previous _ => ltWord64 previous first;
+    Cons previous _ => ltWord64 previous.first first;
 };
 number = \ (t : Row) (source : Bytes) (base : U64)
     -> Result Node U8 = {
@@ -116,17 +141,9 @@ sort = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     };
 };
 reference = \ (s : Check) (t : Row) -> Result Check U8 =
-    ^ find t.end s.bounds 0 {
+    ^ find t.end t.first s.bounds 0 {
     None => Result.Err Check U8 8;
-    Some index => {
-        term = Term.Var (.std.low.convert.u64.nat index);
-        Result.Ok Check U8 (push s (Entry.Value (&{
-            term = term; code = simple.termVar index;
-            claim = Option.None Claim; literal = Option.None U64;
-            ordinal = Option.Some U64 index;
-            first = t.first; end = t.first;
-        })))
-    };
+    Some found => Result.Ok Check U8 (push s (Entry.Value found));
 };
 application = \ (s : Check) (t : Row) -> Result Check U8 =
     ^ s.stack {
@@ -139,7 +156,7 @@ application = \ (s : Check) (t : Row) -> Result Check U8 =
                 Binder _ => Result.Err Check U8 8;
                 Value fun => {
                     term = Term.App (&{ left = fun.term; right = arg.term; });
-                    ^ kernel.infer s.fuel noDefs s.context term s.work {
+                    ^ kernel.infer s.fuel s.defs s.context term s.work {
                         Err code => Result.Err Check U8 (mapKernel code);
                         Ok inferred => Result.Ok Check U8 (withValue s tail
                             (node term (simple.node2 5 fun.code arg.code)
@@ -193,12 +210,28 @@ functionType = \ (s : Check) (t : Row) -> Result Check U8 =
                                         t.first t.end) shifted.work)
                             };
                         };
-                        Def _ => Result.Err Check U8 2;
+                        Def _ => {
+                            term = Term.Pi (&{
+                                left = left.term; right = shifted.value;
+                            });
+                            Result.Ok Check U8 (withValue s tail
+                                (node term
+                                    (simple.node2 3 left.code right.code)
+                                    t.first t.end) shifted.work)
+                        };
                         Pi _ => Result.Err Check U8 2;
                         Lam _ => Result.Err Check U8 2;
                         App _ => Result.Err Check U8 2;
                         Let _ => Result.Err Check U8 2;
-                        Atom _ => Result.Err Check U8 2;
+                        Atom _ => {
+                            term = Term.Pi (&{
+                                left = left.term; right = shifted.value;
+                            });
+                            Result.Ok Check U8 (withValue s tail
+                                (node term
+                                    (simple.node2 3 left.code right.code)
+                                    t.first t.end) shifted.work)
+                        };
                     };
                 };
             };
@@ -212,10 +245,10 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
         Binder _ => Result.Err Check U8 8;
         Value domain => ^ laterKey t.first s.bounds {
         False => Result.Err Check U8 8;
-        True => ^ kernel.infer s.fuel noDefs s.context
+        True => ^ kernel.infer s.fuel s.defs s.context
             domain.term s.work {
             Err code => Result.Err Check U8 (mapKernel code);
-            Ok inferred => ^ kernel.whnf s.fuel noDefs inferred.value
+            Ok inferred => ^ kernel.whnf s.fuel s.defs inferred.value
                 inferred.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ exposed.value {
@@ -224,7 +257,10 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
                             first = t.first; domain = domain;
                         })) rest)
                         (List.Cons Term domain.term s.context)
-                        (List.Cons U64 t.first s.bounds) exposed.work);
+                        (List.Cons Bound (&{
+                            first = t.first; slot = Option.None U64;
+                            claim = Option.None Claim;
+                        }) s.bounds) exposed.work);
                     Var _ => Result.Err Check U8 7;
                     Def _ => Result.Err Check U8 7;
                     Pi _ => Result.Err Check U8 7;
@@ -242,23 +278,23 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
     (annotation : Node) (marker : Marker) (bottom : Stack)
     -> Result Check U8 = ^ s.bounds {
     Nil => Result.Err Check U8 8;
-    Cons first outerBounds => ^ eqWord64 first marker.first {
+    Cons first outerBounds => ^ eqWord64 first.first marker.first {
         False => Result.Err Check U8 8;
         True => ^ s.context {
             Nil => Result.Err Check U8 8;
             Cons _ outerContext =>
-                ^ kernel.infer s.fuel noDefs s.context annotation.term
+                ^ kernel.infer s.fuel s.defs s.context annotation.term
                     s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
-                Ok annotationType => ^ kernel.whnf s.fuel noDefs
+                Ok annotationType => ^ kernel.whnf s.fuel s.defs
                     annotationType.value annotationType.work {
                     Err code => Result.Err Check U8 (mapKernel code);
                     Ok exposed => ^ exposed.value {
-                        Sort _ => ^ kernel.infer s.fuel noDefs s.context
+                        Sort _ => ^ kernel.infer s.fuel s.defs s.context
                             body.term exposed.work {
                             Err code => Result.Err Check U8
                                 (mapKernel code);
-                            Ok actual => ^ kernel.conv s.fuel noDefs
+                            Ok actual => ^ kernel.conv s.fuel s.defs
                                 actual.value annotation.term actual.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
@@ -340,6 +376,51 @@ lambda = \ (s : Check) (t : Row) -> Result Check U8 =
         };
     };
 };
+definition = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.context {
+    Cons _ _ => Result.Err Check U8 8;
+    Nil => ^ s.stack {
+        Nil => Result.Err Check U8 8;
+        Cons entry rest => ^ rest {
+            Cons _ _ => Result.Err Check U8 8;
+            Nil => ^ entry {
+                Binder _ => Result.Err Check U8 8;
+                Value value => ^ value.claim {
+                    None => Result.Err Check U8 2;
+                    Some claim => ^ laterKey t.first s.bounds {
+                        False => Result.Err Check U8 8;
+                        True => ^ ltWord64 s.count 255 {
+                            False => Result.Err Check U8 2;
+                            True => ^ kernel.checkDefinitions
+                                (List.Cons kernel.Definition (&{
+                                    ty = claim.term; body = value.term;
+                                }) noDefs) s.fuel s.defs s.work {
+                                Err code => Result.Err Check U8
+                                    (mapKernel code);
+                                Ok checked => Result.Ok Check U8 (&{
+                                    stack = List.Nil Entry;
+                                    context = s.context;
+                                    bounds = List.Cons Bound (&{
+                                        first = t.first;
+                                        slot = Option.Some U64 s.count;
+                                        claim = Option.Some Claim claim;
+                                    }) s.bounds;
+                                    defs = checked.value;
+                                    codes = simple.append s.codes
+                                        (cons 0x82 (simple.append
+                                            claim.code value.code));
+                                    count = wrapAdd64 s.count 1;
+                                    fuel = s.fuel;
+                                    work = checked.work;
+                                });
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 applyRow = \ (t : Row) (source : Bytes) (base : U64)
     (end : U64) (s : Check) -> Result Check U8 =
     ^ simple.validRow t base end {
@@ -379,7 +460,7 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64)
                                 False => ^ eqWord8 t.kind 11 {
                                     True => sort s t;
                                     False => ^ eqWord8 t.kind 9 {
-                                        True => Result.Err Check U8 2;
+                                        True => definition s t;
                                         False => Result.Err Check U8 8;
                                     };
                                 };
@@ -412,33 +493,31 @@ consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
 finishValue = \ (s : Check) (value : Term) (code : Bytes)
     (claim : Option Claim) -> Result Bytes Bytes = ^ claim {
     None => error 2;
-    Some claim => ^ kernel.checkPackage s.fuel noDefs
-        claim.term value (Option.None Term) s.work {
+    Some claim => ^ kernel.checkClaim s.fuel s.defs
+        claim.term value s.work {
         Err problem => error (mapKernel problem);
         Ok accepted => ^ accepted.value {
             False => error 7;
             True => Result.Ok Bytes Bytes
-                (simple.append (simple.proofHead 0)
-                    (simple.append claim.code code));
+                (simple.append (simple.proofHead s.count)
+                    (simple.append s.codes
+                        (simple.append claim.code code)));
         };
     };
 };
 finish = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
     Cons _ _ => error 8;
-    Nil => ^ s.bounds {
-        Cons _ _ => error 8;
-        Nil => ^ s.stack {
-            Nil => finishValue s (Term.Atom Atom.UnitValue)
-                simple.termUnitValue (Option.Some Claim (&{
-                    term = Term.Atom Atom.Unit; code = simple.termUnit;
-                }));
-            Cons top rest => ^ rest {
-                Cons _ _ => error 8;
-                Nil => ^ top {
-                    Binder _ => error 8;
-                    Value value => finishValue s value.term value.code
-                        value.claim;
-                };
+    Nil => ^ s.stack {
+        Nil => finishValue s (Term.Atom Atom.UnitValue)
+            simple.termUnitValue (Option.Some Claim (&{
+                term = Term.Atom Atom.Unit; code = simple.termUnit;
+            }));
+        Cons top rest => ^ rest {
+            Cons _ _ => error 8;
+            Nil => ^ top {
+                Binder _ => error 8;
+                Value value => finishValue s value.term value.code
+                    value.claim;
             };
         };
     };
@@ -446,7 +525,8 @@ finish = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
 initial = \ (allowance : U64) -> Check = &{
     stack = List.Nil Entry;
     context = List.Nil Term;
-    bounds = List.Nil U64;
+    bounds = List.Nil Bound;
+    defs = noDefs; codes = nil; count = 0;
     fuel = .std.low.convert.u64.nat allowance;
     work = .std.low.convert.u64.nat allowance;
 };
