@@ -33,6 +33,7 @@
 :: defining-chain grammar.
 :: Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
 :: 4 depth, 5 unbound, 6 duplicate, or a scanner fault (248 through 253).
+:: The item boundary reader keeps 254 private for an open delimiter at EOF.
 :: shortcut: complete source and parser calls retain scratch; use pinned
 :: ranged reads and reclaimable storage for large units.
 Bytes = List U8;
@@ -50,6 +51,7 @@ Bindings = List Binding;
 noBindings = List.Nil Binding;
 binding = List.Cons Binding;
 External = &{ text : Bytes; size : U64; };
+incomplete = 254 : U8;
 Word = &{ value : U64; rest : Bytes; };
 Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
 Item = &{ rows : Rows; tail : Bytes; stop : U8;
@@ -237,6 +239,8 @@ beforeKey = \ (rows : Rows) -> Bool = ^ rows {
         };
     };
 };
+:: shortcut: item boundaries count delimiter depth, not kind; crossed
+:: delimiters can look incomplete until EOF. Check kinds in a full reader.
 take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
     -> Result Item U8 = ^ fuel {
     Zero => Result.Err Item U8 3;
@@ -244,7 +248,7 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
         None => Result.Err Item U8 253;
         Some t => ^ eqWord8 t.kind 5 {
             True => ^ eqWord8 depth 0 {
-                False => Result.Err Item U8 1;
+                False => Result.Err Item U8 incomplete;
                 True => ^ t.rest {
                     Nil => Result.Ok Item U8 (&{ rows = reverse acc empty;
                         tail = nil; stop = 5; stopFirst = t.first;
@@ -501,7 +505,10 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
     -> Result Bytes Bytes = ^ fuel {
     Zero => error 3;
     S k => ^ take budget 0 bytes empty {
-    Err code => error code;
+    Err code => ^ eqWord8 code incomplete {
+        True => error 1;
+        False => error code;
+    };
     Ok part => ^ part.rows {
         Nil => ^ eqWord8 part.stop 5 {
             True => Result.Ok Bytes Bytes (flatten out nil);
@@ -778,18 +785,18 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                             Ok ending => ^ take
                                 (.std.low.convert.u32.nat allowance) 0
                                 (append tokens ending) empty {
-                                Err code => ^ atEof {
-                                    True => itemError code;
-                                    False => ^ eqWord8 code 1 {
-                                        True => itemError 253;
-                                        False => itemError code;
+                                Err code => ^ eqWord8 code incomplete {
+                                    False => itemError code;
+                                    True => ^ atEof {
+                                        True => itemError 1;
+                                        False => itemError 253;
                                     };
                                 };
                                 Ok part => ^ part.rows {
-                                    Nil => ^ atEof {
-                                        False => itemError 253;
-                                        True => ^ eqWord8 part.stop 5 {
-                                            False => itemError 1;
+                                    Nil => ^ eqWord8 part.stop 5 {
+                                        False => itemError 1;
+                                        True => ^ atEof {
+                                            False => itemError 253;
                                             True => Result.Ok Resolved Bytes
                                                 (&{ mode = 2; base = size;
                                                     end = size; rows = nil;

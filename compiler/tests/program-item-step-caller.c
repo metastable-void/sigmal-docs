@@ -199,6 +199,36 @@ int check_item_step(void) {
     if (call(1, 1, one_end, &n, NULL, "f=1", 3,
              out, &length) != 4 || length != 1 || out[0] != 253)
         return 20;
+    if (call(1, 1, one_end, &n, NULL, "f=);", 4,
+             out, &length) != 4 || length != 1 || out[0] != 1)
+        return 49;
+    static const char whole_malformed[] = "N=.n;f=);";
+    input[0] = 0; input[1] = 1; input[2] = 'n';
+    memcpy(input + 3, whole_malformed, sizeof(whole_malformed) - 1);
+    if (sourceCheck(input, 3 + sizeof(whole_malformed) - 1, 4096,
+                    out, sizeof(out), &length, scratch, SCRATCH_WORDS) != 4 ||
+        length != 1 || out[0] != 1)
+        return 50;
+    if (call(1, 1, one_end, &n, NULL, "f=(", 3,
+             out, &length) != 4 || length != 1 || out[0] != 253)
+        return 51;
+    if (call(0, 1, one_end, &n, NULL, "f=(", 3,
+             out, &length) != 4 || length != 1 || out[0] != 1)
+        return 52;
+    if (call(1, 1, one_end, &n, NULL, ";", 1,
+             out, &length) != 4 || length != 1 || out[0] != 1)
+        return 53;
+    static const char whole_bare[] = "N=.n;;";
+    input[0] = 0; input[1] = 1; input[2] = 'n';
+    memcpy(input + 3, whole_bare, sizeof(whole_bare) - 1);
+    if (sourceCheck(input, 3 + sizeof(whole_bare) - 1, 4096,
+                    out, sizeof(out), &length, scratch, SCRATCH_WORDS) != 4 ||
+        length != 1 || out[0] != 1)
+        return 55;
+    static const char inner_arm[] = "f=^ N {Zero=>0;";
+    if (call(1, 1, one_end, &n, NULL, inner_arm, sizeof(inner_arm) - 1,
+             out, &length) != 4 || length != 1 || out[0] != 253)
+        return 54;
     const uint64_t high = UINT64_C(0x100000003);
     struct bound high_n = {0};
     if (call(1, 0, high, NULL, NULL, first, sizeof(first) - 1,
