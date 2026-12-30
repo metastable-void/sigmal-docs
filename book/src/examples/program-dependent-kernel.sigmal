@@ -25,7 +25,9 @@ bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
 :: DECISION(2026-12-30): Represent the Nat recursor as an applied atom. Why: ordinary application checks every arm and preserves lazy induction hypotheses. Rejected: a separate case term (it duplicates substitution and application rules).
-Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor;
+:: DECISION(2026-12-31): Give the standard U8 type and byte literals slot-free atoms. Why: form 19 names a carrier, not a package family slot. Rejected: requiring a ProfileU8 row for every literal (the carrier does not reference one).
+Atom = #{ Nat; Unit; U8; UnitValue; Number(value : U64);
+    Byte(value : U8); Successor;
     NatRec(level : Nat);
     Rec(info : &{ family : Nat; level : Nat; });
     FamilyRef(index : Nat);
@@ -204,16 +206,19 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
     Atom a => ^ right {
         Atom b => ^ a {
             Nat => ^ b { Nat => Bool.True; Unit => Bool.False;
-                UnitValue => Bool.False; Number _ => Bool.False;
+                U8 => Bool.False;
+                UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
                 Successor => Bool.False; NatRec _ => Bool.False;
                 Rec _ => Bool.False; FamilyRef _ => Bool.False;
                 ConstructorRef _ => Bool.False; };
             Unit => ^ b { Unit => Bool.True; Nat => Bool.False;
-                UnitValue => Bool.False; Number _ => Bool.False;
+                U8 => Bool.False;
+                UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
                 Successor => Bool.False; NatRec _ => Bool.False;
                 Rec _ => Bool.False; FamilyRef _ => Bool.False;
                 ConstructorRef _ => Bool.False; };
-            UnitValue => Bool.False; Number _ => Bool.False;
+            U8 => Bool.False;
+            UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
             Successor => Bool.False; NatRec _ => Bool.False;
             Rec _ => Bool.False; FamilyRef _ => Bool.False;
             ConstructorRef _ => Bool.False;
@@ -230,8 +235,8 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
 };
 validClosedField = \ (field : Term) -> Bool = ^ field {
     Atom atom => ^ atom {
-        Nat => Bool.True; Unit => Bool.True;
-        UnitValue => Bool.False; Number _ => Bool.False;
+        Nat => Bool.True; Unit => Bool.True; U8 => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
         Rec _ => Bool.False; FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
@@ -629,8 +634,9 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
             Successor => Option.Some Term p.right;
             Nat => Option.None Term;
             Unit => Option.None Term;
+            U8 => Option.None Term;
             UnitValue => Option.None Term;
-            Number _ => Option.None Term;
+            Number _ => Option.None Term; Byte _ => Option.None Term;
             NatRec _ => Option.None Term;
             Rec _ => Option.None Term;
             FamilyRef _ => Option.None Term;
@@ -650,8 +656,10 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
             False => Option.Some Term
                 (Term.Atom (Atom.Number (wrapSub64 n 1)));
         };
+        Byte _ => Option.None Term;
         Nat => Option.None Term;
         Unit => Option.None Term;
+        U8 => Option.None Term;
         UnitValue => Option.None Term;
         Successor => Option.None Term;
         NatRec _ => Option.None Term;
@@ -677,8 +685,8 @@ natRecParts = \ (term : Term) -> Option NatRecParts = ^ term {
                         base = p2.right; step = p3.right;
                     });
                     Rec _ => noNatRec;
-                    Nat => noNatRec; Unit => noNatRec;
-                    UnitValue => noNatRec; Number _ => noNatRec;
+                    Nat => noNatRec; Unit => noNatRec; U8 => noNatRec;
+                    UnitValue => noNatRec; Number _ => noNatRec; Byte _ => noNatRec;
                     Successor => noNatRec;
                     FamilyRef _ => noNatRec;
                     ConstructorRef _ => noNatRec;
@@ -706,7 +714,8 @@ natRecParts = \ (term : Term) -> Option NatRecParts = ^ term {
 zeroNat = \ (term : Term) -> Bool = ^ term {
     Atom a => ^ a {
         Number n => eqWord64 n 0;
-        Nat => Bool.False; Unit => Bool.False;
+        Byte _ => Bool.False;
+        Nat => Bool.False; Unit => Bool.False; U8 => Bool.False;
         UnitValue => Bool.False; Successor => Bool.False;
         NatRec _ => Bool.False;
         Rec _ => Bool.False;
@@ -731,7 +740,8 @@ asRec = \ (term : Term) -> Option RecInfo = ^ term {
     Atom atom => ^ atom {
         Rec info => Option.Some RecInfo info;
         Nat => Option.None RecInfo; Unit => Option.None RecInfo;
-        UnitValue => Option.None RecInfo; Number _ => Option.None RecInfo;
+        U8 => Option.None RecInfo;
+        UnitValue => Option.None RecInfo; Number _ => Option.None RecInfo; Byte _ => Option.None RecInfo;
         Successor => Option.None RecInfo; NatRec _ => Option.None RecInfo;
         FamilyRef _ => Option.None RecInfo;
         ConstructorRef _ => Option.None RecInfo;
@@ -746,8 +756,9 @@ asConstructor = \ (term : Term) -> Option ConstructorRef = ^ term {
     Atom atom => ^ atom {
         ConstructorRef ref => Option.Some ConstructorRef ref;
         Nat => Option.None ConstructorRef; Unit => Option.None ConstructorRef;
+        U8 => Option.None ConstructorRef;
         UnitValue => Option.None ConstructorRef;
-        Number _ => Option.None ConstructorRef;
+        Number _ => Option.None ConstructorRef; Byte _ => Option.None ConstructorRef;
         Successor => Option.None ConstructorRef;
         NatRec _ => Option.None ConstructorRef;
         Rec _ => Option.None ConstructorRef;
@@ -805,7 +816,8 @@ recSpine = \ (term : Term) -> List Term -> Option RecSpine = ^ term {
             family = info.family; args = args;
         });
         Nat => Option.None RecSpine; Unit => Option.None RecSpine;
-        UnitValue => Option.None RecSpine; Number _ => Option.None RecSpine;
+        U8 => Option.None RecSpine;
+        UnitValue => Option.None RecSpine; Number _ => Option.None RecSpine; Byte _ => Option.None RecSpine;
         Successor => Option.None RecSpine; NatRec _ => Option.None RecSpine;
         FamilyRef _ => Option.None RecSpine;
         ConstructorRef _ => Option.None RecSpine;
@@ -844,8 +856,9 @@ constructorSpine = \ (term : Term) -> List Term
         });
         Nat => Option.None ConstructorSpine;
         Unit => Option.None ConstructorSpine;
+        U8 => Option.None ConstructorSpine;
         UnitValue => Option.None ConstructorSpine;
-        Number _ => Option.None ConstructorSpine;
+        Number _ => Option.None ConstructorSpine; Byte _ => Option.None ConstructorSpine;
         Successor => Option.None ConstructorSpine;
         NatRec _ => Option.None ConstructorSpine;
         Rec _ => Option.None ConstructorSpine;
@@ -1146,40 +1159,58 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
 
 sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
     Nat => ^ b {
-        Nat => Bool.True; Unit => Bool.False;
-        UnitValue => Bool.False; Number _ => Bool.False;
+        Nat => Bool.True; Unit => Bool.False; U8 => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
         Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
     Unit => ^ b {
-        Nat => Bool.False; Unit => Bool.True;
-        UnitValue => Bool.False; Number _ => Bool.False;
+        Nat => Bool.False; Unit => Bool.True; U8 => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
         Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
-    UnitValue => ^ b {
+    U8 => ^ b {
+        U8 => Bool.True;
         Nat => Bool.False; Unit => Bool.False;
-        UnitValue => Bool.True; Number _ => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False; FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
+    };
+    UnitValue => ^ b {
+        Nat => Bool.False; Unit => Bool.False; U8 => Bool.False;
+        UnitValue => Bool.True; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
         Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
     Number n => ^ b {
-        Nat => Bool.False; Unit => Bool.False;
+        Nat => Bool.False; Unit => Bool.False; U8 => Bool.False;
         UnitValue => Bool.False; Number m => eqWord64 n m;
+        Byte _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
         Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
-    Successor => ^ b {
+    Byte info => ^ b {
+        Byte other => eqWord8 info other;
         Nat => Bool.False; Unit => Bool.False;
+        U8 => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False; FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
+    };
+    Successor => ^ b {
+        Nat => Bool.False; Unit => Bool.False; U8 => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.True;
         NatRec _ => Bool.False;
         Rec _ => Bool.False;
@@ -1189,8 +1220,8 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
     NatRec level => ^ b {
         NatRec other => sameNat level other;
         Rec _ => Bool.False;
-        Nat => Bool.False; Unit => Bool.False;
-        UnitValue => Bool.False; Number _ => Bool.False;
+        Nat => Bool.False; Unit => Bool.False; U8 => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
@@ -1203,8 +1234,10 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     (work : Nat) -> Result (Progress Bool) U8 = ^ a {
     Nat => okBool (sameAtom a b) work;
     Unit => okBool (sameAtom a b) work;
+    U8 => okBool (sameAtom a b) work;
     UnitValue => okBool (sameAtom a b) work;
     Number _ => okBool (sameAtom a b) work;
+    Byte _ => okBool (sameAtom a b) work;
     Successor => okBool (sameAtom a b) work;
     NatRec _ => okBool (sameAtom a b) work;
     :: DECISION(2026-12-30): Compare Rec for List and structural enums after ordering enum arms by key. Why: equivalent family declarations may exchange constructor order. Rejected: comparing arms in declaration order (that changes their meaning).
@@ -1222,8 +1255,9 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         };
         Nat => okBool Bool.False work;
         Unit => okBool Bool.False work;
+        U8 => okBool Bool.False work;
         UnitValue => okBool Bool.False work;
-        Number _ => okBool Bool.False work;
+        Number _ => okBool Bool.False work; Byte _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
         FamilyRef _ => okBool Bool.False work;
@@ -1233,8 +1267,9 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         FamilyRef j => sameFamilyAt families i j work;
         Nat => okBool Bool.False work;
         Unit => okBool Bool.False work;
+        U8 => okBool Bool.False work;
         UnitValue => okBool Bool.False work;
-        Number _ => okBool Bool.False work;
+        Number _ => okBool Bool.False work; Byte _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
         Rec _ => okBool Bool.False work;
@@ -1251,8 +1286,9 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         };
         Nat => okBool Bool.False work;
         Unit => okBool Bool.False work;
+        U8 => okBool Bool.False work;
         UnitValue => okBool Bool.False work;
-        Number _ => okBool Bool.False work;
+        Number _ => okBool Bool.False work; Byte _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
         Rec _ => okBool Bool.False work;
@@ -1612,8 +1648,10 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
             Atom a => ^ a {
                 Nat => okTerm (Term.Sort 0) spare;
                 Unit => okTerm (Term.Sort 0) spare;
+                U8 => okTerm (Term.Sort 0) spare;
                 UnitValue => okTerm (Term.Atom Atom.Unit) spare;
                 Number _ => okTerm (Term.Atom Atom.Nat) spare;
+                Byte _ => okTerm (Term.Atom Atom.U8) spare;
                 Successor => okTerm (Term.Pi (&{
                     left = Term.Atom Atom.Nat;
                     right = Term.Atom Atom.Nat;
@@ -1647,7 +1685,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         ProfileList => okTerm (Term.Pi (&{
                             left = Term.Sort 0; right = Term.Sort 0;
                         })) spare;
-                        ProfileU8 => okTerm (Term.Sort 0) spare;
+                        ProfileU8 => failTerm 2;
                     };
                 };
                 ConstructorRef ref => ^ familyAt ref.family families {

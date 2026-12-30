@@ -96,7 +96,8 @@ asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
                 True => Option.Some Term applied.right;
             };
             Nat => Option.None Term; Unit => Option.None Term;
-            UnitValue => Option.None Term; Number _ => Option.None Term;
+            U8 => Option.None Term;
+            UnitValue => Option.None Term; Number _ => Option.None Term; Byte _ => Option.None Term;
             Successor => Option.None Term; NatRec _ => Option.None Term;
             Rec _ => Option.None Term; ConstructorRef _ => Option.None Term;
         };
@@ -115,7 +116,8 @@ asNatRec = \ (term : Term) -> Option Nat = ^ term {
         NatRec level => Option.Some Nat level;
         Rec _ => Option.None Nat;
         Nat => Option.None Nat; Unit => Option.None Nat;
-        UnitValue => Option.None Nat; Number _ => Option.None Nat;
+        U8 => Option.None Nat;
+        UnitValue => Option.None Nat; Number _ => Option.None Nat; Byte _ => Option.None Nat;
         Successor => Option.None Nat;
         FamilyRef _ => Option.None Nat;
         ConstructorRef _ => Option.None Nat;
@@ -153,8 +155,9 @@ asListRec = \ (term : Term) -> Option ListRecInfo = ^ term {
     Atom atom => ^ atom {
         Rec info => Option.Some ListRecInfo info;
         Nat => Option.None ListRecInfo; Unit => Option.None ListRecInfo;
+        U8 => Option.None ListRecInfo;
         UnitValue => Option.None ListRecInfo;
-        Number _ => Option.None ListRecInfo;
+        Number _ => Option.None ListRecInfo; Byte _ => Option.None ListRecInfo;
         Successor => Option.None ListRecInfo;
         NatRec _ => Option.None ListRecInfo;
         FamilyRef _ => Option.None ListRecInfo;
@@ -226,8 +229,9 @@ enumRecSpine = \ (term : Term) -> List Term -> Option EnumRecSpine =
             info = info; args = args;
         });
         Nat => Option.None EnumRecSpine; Unit => Option.None EnumRecSpine;
+        U8 => Option.None EnumRecSpine;
         UnitValue => Option.None EnumRecSpine;
-        Number _ => Option.None EnumRecSpine;
+        Number _ => Option.None EnumRecSpine; Byte _ => Option.None EnumRecSpine;
         Successor => Option.None EnumRecSpine;
         NatRec _ => Option.None EnumRecSpine;
         FamilyRef _ => Option.None EnumRecSpine;
@@ -469,10 +473,13 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
     Atom value => ^ value {
         Nat => Result.Ok Bytes U8 (simple.append simple.termNat tail);
         Unit => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
+        :: shortcut: source item windows do not admit U8 terms yet; encode them with U8 source checking.
+        U8 => Result.Err Bytes U8 2;
         UnitValue => Result.Ok Bytes U8
             (simple.append simple.termUnitValue tail);
         Number number => Result.Ok Bytes U8
             (simple.append (simple.termNumber number) tail);
+        Byte _ => Result.Err Bytes U8 2;
         Successor => Result.Ok Bytes U8 (cons 0x83
             (cons 11 (cons 0 (simple.append
                 (.std.core.bytes.toList b"\x82\x00\x61S") tail))));
@@ -1126,7 +1133,8 @@ asFamilyRef = \ (term : Term) -> Option Nat = ^ term {
     Atom atom => ^ atom {
         FamilyRef family => Option.Some Nat family;
         Nat => Option.None Nat; Unit => Option.None Nat;
-        UnitValue => Option.None Nat; Number _ => Option.None Nat;
+        U8 => Option.None Nat;
+        UnitValue => Option.None Nat; Number _ => Option.None Nat; Byte _ => Option.None Nat;
         Successor => Option.None Nat; NatRec _ => Option.None Nat;
         Rec _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
     };
@@ -1392,8 +1400,8 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
 isNatTerm = \ (term : Term) -> Bool = ^ term {
     Atom atom => ^ atom {
         Nat => Bool.True;
-        Unit => Bool.False; UnitValue => Bool.False;
-        Number _ => Bool.False; Successor => Bool.False;
+        Unit => Bool.False; U8 => Bool.False; UnitValue => Bool.False;
+        Number _ => Bool.False; Byte _ => Bool.False; Successor => Bool.False;
         NatRec _ => Bool.False; Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;

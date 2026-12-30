@@ -115,6 +115,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-list") == 0 ||
                        strcmp(argv[1], "--stdin-list-nil") == 0 ||
                        strcmp(argv[1], "--stdin-list-elim") == 0 ||
+                       strcmp(argv[1], "--stdin-u8") == 0 ||
                        strcmp(argv[1], "--stdin-enum-elim") == 0 ||
                        strcmp(argv[1], "--stdin-enum-three") == 0 ||
                        strcmp(argv[1], "--stdin-fields") == 0 ||
@@ -129,6 +130,77 @@ int main(int argc, char **argv) {
             int good = framed_goal(argv[2], package, length);
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
+        }
+        if (strcmp(argv[1], "--stdin-u8") == 0) {
+            if (length != 47 || replay(package, length) != 257)
+                return 180;
+            if (replay_at(package, length, 0) != 3)
+                return 188;
+            if (framed_goal("nat", package, length) != 1)
+                return 189;
+            uint8_t frame[16];
+            memcpy(frame, package + 22, 13);
+            memcpy(frame + 13, package + 36, 3);
+            if (framed_structural_goal(frame, sizeof(frame), package, length) != 257)
+                return 190;
+            uint8_t changed[48];
+            memcpy(changed, package, length);
+            changed[43] = 16;
+            if (replay(changed, length) != 4)
+                return 181;
+            changed[43] = 8;
+            changed[44] = 1;
+            if (replay(changed, length) != 4)
+                return 182;
+            changed[44] = 0;
+            changed[45] = 0x19;
+            changed[46] = 1;
+            changed[47] = 0;
+            if (replay(changed, sizeof(changed)) != 2)
+                return 183;
+            changed[45] = 0x18;
+            changed[46] = 23;
+            if (replay(changed, length) != 2)
+                return 184;
+            static const uint8_t large_payload[] = {
+                0x1b, 0, 0, 0, 1, 0, 0, 0, 0xff,
+            };
+            uint8_t large[45 + sizeof(large_payload)];
+            memcpy(large, package, 45);
+            memcpy(large + 45, large_payload, sizeof(large_payload));
+            if (replay(large, sizeof(large)) != 2)
+                return 187;
+            static const uint8_t nat_payload[] = {
+                0x83, 19, 0x81, 0, 0x18, 0xff,
+            };
+            uint8_t wrong_type[39 + sizeof(nat_payload)];
+            memcpy(wrong_type, package, 39);
+            memcpy(wrong_type + 39, nat_payload, sizeof(nat_payload));
+            if (replay(wrong_type, sizeof(wrong_type)) != 1)
+                return 191;
+            static const uint8_t claim[] = {
+                0x83, 3, 0x83, 3, 0x82, 10, 0, 0x82, 2, 0,
+                0x83, 3, 0x83, 5, 0x82, 0, 0,
+                0x83, 19, 0x83, 3, 8, 0, 0x18, 0xff,
+                0x83, 5, 0x82, 0, 1,
+                0x83, 19, 0x83, 3, 8, 0, 0x18, 0xfe,
+            };
+            static const uint8_t evidence[] = {
+                0x83, 4, 0x83, 3, 0x82, 10, 0, 0x82, 2, 0,
+                0x83, 4, 0x83, 5, 0x82, 0, 0,
+                0x83, 19, 0x83, 3, 8, 0, 0x18, 0xff,
+                0x82, 0, 0,
+            };
+            uint8_t dependent[36 + sizeof(claim) + sizeof(evidence)];
+            memcpy(dependent, package, 36);
+            memcpy(dependent + 36, claim, sizeof(claim));
+            memcpy(dependent + 36 + sizeof(claim), evidence, sizeof(evidence));
+            if (replay(dependent, sizeof(dependent)) != 1)
+                return 185;
+            dependent[36 + sizeof(claim) - 1] = 0xff;
+            if (replay(dependent, sizeof(dependent)) != 257)
+                return 186;
+            return 0;
         }
         if (strcmp(argv[1], "--stdin-pred") == 0) {
             if (length != 99 || replay(package, length) != 257 ||

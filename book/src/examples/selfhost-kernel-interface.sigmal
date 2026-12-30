@@ -49,7 +49,7 @@ checkPred = \ (work : Nat) -> Result Bytes Bytes =
 };
 listFamilies = List.Cons Family Family.ProfileList
     (List.Cons Family Family.ProfileU8 (List.Nil Family));
-u8 = Term.Atom (Atom.FamilyRef 1);
+u8 = Term.Atom Atom.U8;
 list = app (Term.Atom (Atom.FamilyRef 0)) u8;
 empty = app (Term.Atom (Atom.ConstructorRef (&{
     family = 0; key = .std.core.bytes.toList b"Nil";
@@ -137,7 +137,14 @@ checkWrongRecFamily = \ (work : Nat) -> Result Bytes Bytes = {
     rec = Term.Atom (Atom.Rec (&{ family = 0; level = 0; }));
     ^ conv work standardFamilies definitions rec rec work {
         Err code => ^ eqWord8 code 2 {
-            True => Result.Ok Bytes Bytes (cons 1 nil);
+            True => ^ infer work listFamilies definitions context
+                (Term.Atom (Atom.FamilyRef 1)) work {
+                Err refCode => ^ eqWord8 refCode 2 {
+                    True => Result.Ok Bytes Bytes (cons 1 nil);
+                    False => error refCode;
+                };
+                Ok _ => error 1;
+            };
             False => error code;
         };
         Ok _ => error 1;

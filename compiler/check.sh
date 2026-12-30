@@ -1159,6 +1159,10 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        printf '%s' 'n : .machine.U8 = 255; n' | "$cli" prove \
+            > "$work/dependent-u8.cbor"
+        "$work/dependent-proof-caller" --stdin-u8 \
+            < "$work/dependent-u8.cbor"
         for family_case in structural-choice structural-choice-twins \
             structural-choice-elim structural-choice-elim-closed \
             structural-choice-elim-conversion \

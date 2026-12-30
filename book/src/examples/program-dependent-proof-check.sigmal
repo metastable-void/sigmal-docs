@@ -1,6 +1,6 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
 &{ U8; U32; U64; bitAnd8; bitOr64; eqWord8; eqWord64;
-   ltWord8; ltWord64; lowWord; shiftLeft64; widen; widenWord;
+   ltWord8; ltWord64; lowByte; lowWord; shiftLeft64; widen; widenWord;
    wrapSub64; } = .machine;
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
@@ -11,7 +11,7 @@
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
 :: Terms use forms 0 through 6, form 12 for Nat, List, and structural enum
-:: elimination, checked family references, and U64 Nat literals.
+:: elimination, checked family references, U64 Nat literals, and U8 literals.
 :: Definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
 :: compact numeral by comparing their predecessors. Header parameters,
@@ -528,9 +528,7 @@ readFamilyRef = \ (scope : Scope) (input : Bytes)
                 rest = index.rest;
             });
             ProfileU8 => Result.Ok (Parsed Term) U8 (&{
-                value = Term.Atom (Atom.FamilyRef
-                    (slotAfter scope.before index.value));
-                rest = index.rest;
+                value = Term.Atom Atom.U8; rest = index.rest;
             });
             Structural _ => Result.Ok (Parsed Term) U8 (&{
                 value = Term.Atom (Atom.FamilyRef
@@ -619,30 +617,64 @@ readBigLiteral = \ (input : Bytes) -> Result (Parsed Term) U8 =
         };
     };
 };
-readLiteral = \ (input : Bytes) -> Result (Parsed Term) U8 =
+readU8Literal = \ (input : Bytes)
+    -> Result (Parsed Term) U8 = ^ readHead 0 input {
+    Err code => Result.Err (Parsed Term) U8 code;
+    Ok kind => ^ sameNat kind.value 3 {
+        False => Result.Err (Parsed Term) U8 4;
+        True => ^ readHead 0 kind.rest {
+            Err code => Result.Err (Parsed Term) U8 code;
+            Ok width => ^ sameNat width.value 8 {
+                False => Result.Err (Parsed Term) U8 4;
+                True => ^ readHead 0 width.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok signed => ^ sameNat signed.value 0 {
+                        False => Result.Err (Parsed Term) U8 4;
+                        True => ^ readHeadWord 0 signed.rest {
+                            Err code => Result.Err (Parsed Term) U8 code;
+                            Ok number => ^ ltWord64 number.value 256 {
+                                False => Result.Err (Parsed Term) U8 2;
+                                True => Result.Ok (Parsed Term) U8 (&{
+                                    value = Term.Atom (Atom.Byte
+                                        (lowByte (lowWord number.value)));
+                                    rest = number.rest;
+                                });
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+readLiteral = \ (input : Bytes)
+    -> Result (Parsed Term) U8 =
     ^ readHead 0x80 input {
     Err code => Result.Err (Parsed Term) U8 code;
-    Ok carrier => ^ sameNat carrier.value 1 {
-        False => Result.Err (Parsed Term) U8 4;
-        True => ^ readHead 0 carrier.rest {
-            Err code => Result.Err (Parsed Term) U8 code;
-            Ok tag => ^ sameNat tag.value 0 {
-                False => ^ ltNat tag.value 8 {
-                    True => Result.Err (Parsed Term) U8 4;
-                    False => Result.Err (Parsed Term) U8 2;
-                };
-                True => ^ readByte tag.rest {
-                    Err code => Result.Err (Parsed Term) U8 code;
-                    Ok start => ^ eqWord8
-                        (bitAnd8 start.value 0xe0) 0x40 {
-                        True => readBigLiteral tag.rest;
-                        False => ^ readHeadWord 0 tag.rest {
-                            Err code => Result.Err (Parsed Term) U8 code;
-                            Ok number => Result.Ok (Parsed Term) U8 (&{
-                                value = Term.Atom
-                                    (Atom.Number number.value);
-                                rest = number.rest;
-                            });
+    Ok carrier => ^ sameNat carrier.value 3 {
+        True => readU8Literal carrier.rest;
+        False => ^ sameNat carrier.value 1 {
+            False => Result.Err (Parsed Term) U8 4;
+            True => ^ readHead 0 carrier.rest {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok tag => ^ sameNat tag.value 0 {
+                    False => ^ ltNat tag.value 8 {
+                        True => Result.Err (Parsed Term) U8 4;
+                        False => Result.Err (Parsed Term) U8 2;
+                    };
+                    True => ^ readByte tag.rest {
+                        Err code => Result.Err (Parsed Term) U8 code;
+                        Ok start => ^ eqWord8
+                            (bitAnd8 start.value 0xe0) 0x40 {
+                            True => readBigLiteral tag.rest;
+                            False => ^ readHeadWord 0 tag.rest {
+                                Err code => Result.Err (Parsed Term) U8 code;
+                                Ok number => Result.Ok (Parsed Term) U8 (&{
+                                    value = Term.Atom
+                                        (Atom.Number number.value);
+                                    rest = number.rest;
+                                });
+                            };
                         };
                     };
                 };
