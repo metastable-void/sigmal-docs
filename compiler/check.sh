@@ -1168,10 +1168,13 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \
             -o "$work/dependent-source-emit"
-        "$work/dependent-source-emit" > "$work/dependent-source.cbor"
-        printf '.p' | "$cli" prove \
-            --portable "p=$work/dependent-source.cbor" \
-            > "$work/dependent-source-replayed.cbor"
+        for proof_case in identity shifted interior result-arrow; do
+            "$work/dependent-source-emit" "$proof_case" \
+                > "$work/dependent-source-$proof_case.cbor"
+            printf '.p' | "$cli" prove \
+                --portable "p=$work/dependent-source-$proof_case.cbor" \
+                > "$work/dependent-source-$proof_case-replayed.cbor"
+        done
         "$cli" x86_64-object kernelProbe program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \

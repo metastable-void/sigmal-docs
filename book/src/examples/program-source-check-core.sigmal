@@ -584,5 +584,5 @@ initial : Check = &{ stack = List.Nil Judgment;
    head = head; node2 = node2;
    termNat = termNat; termUnit = termUnit;
    termUnitValue = termUnitValue; termVar = termVar;
-   termDef = termDef; termNumber = termNumber;
+   termNumber = termNumber;
    length = length; drop = drop; sourceLength = sourceLength; }

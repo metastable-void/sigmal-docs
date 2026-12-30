@@ -17,8 +17,9 @@ noDefs = List.Nil kernel.Definition;
 Context = kernel.Context;
 :: Every claim stores one term and the bytes assembled from that same term.
 Claim = &{ term : Term; code : Bytes; };
+:: Carry the known U64 index or level to avoid a wide Nat conversion.
 Node = &{ term : Term; code : Bytes; claim : Option Claim;
-    literal : Option U64;
+    literal : Option U64; ordinal : Option U64;
     first : U64; end : U64; };
 Marker = &{ first : U64; domain : Node; };
 Entry = #{ Value(node : Node); Binder(marker : Marker); };
@@ -37,6 +38,7 @@ mapKernel = \ (code : U8) -> U8 = ^ eqWord8 code 1 {
 node = \ (term : Term) (code : Bytes) (first : U64) (end : U64)
     -> Node = &{ term = term; code = code;
         claim = Option.None Claim; literal = Option.None U64;
+        ordinal = Option.None U64;
         first = first; end = end; };
 replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
@@ -49,50 +51,6 @@ withValue = \ (s : Check) (rest : Stack) (value : Node)
     replace s (List.Cons Entry (Entry.Value value) rest)
         s.context s.bounds work;
 
-encode = \ (term : Term) -> Result Bytes U8 = ^ term {
-    Var i => ^ .std.low.convert.nat.u64 i {
-        Err _ => Result.Err Bytes U8 2;
-        Ok index => Result.Ok Bytes U8 (simple.termVar index);
-    };
-    Def i => ^ .std.low.convert.nat.u64 i {
-        Err _ => Result.Err Bytes U8 2;
-        Ok index => Result.Ok Bytes U8 (simple.termDef index);
-    };
-    Sort n => ^ .std.low.convert.nat.u64 n {
-        Err _ => Result.Err Bytes U8 2;
-        Ok level => Result.Ok Bytes U8
-            (cons 0x82 (cons 2 (simple.head 0 level nil)));
-    };
-    Pi pair => ^ encode pair.left {
-        Err code => Result.Err Bytes U8 code;
-        Ok left => ^ encode pair.right {
-            Err code => Result.Err Bytes U8 code;
-            Ok right => Result.Ok Bytes U8 (simple.node2 3 left right);
-        };
-    };
-    Lam pair => ^ encode pair.left {
-        Err code => Result.Err Bytes U8 code;
-        Ok left => ^ encode pair.right {
-            Err code => Result.Err Bytes U8 code;
-            Ok right => Result.Ok Bytes U8 (simple.node2 4 left right);
-        };
-    };
-    App pair => ^ encode pair.left {
-        Err code => Result.Err Bytes U8 code;
-        Ok left => ^ encode pair.right {
-            Err code => Result.Err Bytes U8 code;
-            Ok right => Result.Ok Bytes U8 (simple.node2 5 left right);
-        };
-    };
-    Let _ => Result.Err Bytes U8 2;
-    Atom atom => ^ atom {
-        Nat => Result.Ok Bytes U8 simple.termNat;
-        Unit => Result.Ok Bytes U8 simple.termUnit;
-        UnitValue => Result.Ok Bytes U8 simple.termUnitValue;
-        Number value => Result.Ok Bytes U8 (simple.termNumber value);
-        Successor => Result.Err Bytes U8 2;
-    };
-};
 find = \ (first : U64) (bounds : Bounds) (depth : U64)
     -> Option U64 = ^ bounds {
     Nil => Option.None U64;
@@ -118,6 +76,7 @@ number = \ (t : Row) (source : Bytes) (base : U64)
                 term = Term.Atom Atom.Nat; code = simple.termNat;
             });
             literal = Option.Some U64 value;
+            ordinal = Option.None U64;
             first = t.first; end = t.end;
         });
     }
@@ -147,6 +106,7 @@ sort = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                             (wrapAdd64 level 1) nil));
                                 });
                                 literal = Option.None U64;
+                                ordinal = Option.Some U64 level;
                                 first = t.first; end = t.end;
                             }) s.work);
                     };
@@ -160,8 +120,12 @@ reference = \ (s : Check) (t : Row) -> Result Check U8 =
     None => Result.Err Check U8 8;
     Some index => {
         term = Term.Var (.std.low.convert.u64.nat index);
-        Result.Ok Check U8 (push s (Entry.Value
-            (node term (simple.termVar index) t.first t.first)))
+        Result.Ok Check U8 (push s (Entry.Value (&{
+            term = term; code = simple.termVar index;
+            claim = Option.None Claim; literal = Option.None U64;
+            ordinal = Option.Some U64 index;
+            first = t.first; end = t.first;
+        })))
     };
 };
 application = \ (s : Check) (t : Row) -> Result Check U8 =
@@ -197,22 +161,44 @@ functionType = \ (s : Check) (t : Row) -> Result Check U8 =
                 Binder _ => Result.Err Check U8 8;
                 Value left => ^ kernel.shift right.term 0 s.work {
                     Err code => Result.Err Check U8 (mapKernel code);
-                    Ok shifted => ^ encode shifted.value {
-                        Err code => Result.Err Check U8 code;
-                        Ok rightCode => {
-                            term = Term.Pi (&{
-                                left = left.term; right = shifted.value;
-                            });
-                            ^ kernel.infer s.fuel noDefs s.context term
-                                shifted.work {
-                                Err code => Result.Err Check U8
-                                    (mapKernel code);
-                                Ok checked => Result.Ok Check U8
-                                    (withValue s tail (node term
-                                        (simple.node2 3 left.code rightCode)
-                                        t.first t.end) checked.work);
-                            }
+                    Ok shifted => ^ shifted.value {
+                        Var _ => ^ right.ordinal {
+                            None => Result.Err Check U8 2;
+                            Some index => ^ ltWord64 index
+                                0xffff_ffff_ffff_ffff {
+                                False => Result.Err Check U8 2;
+                                True => {
+                                    term = Term.Pi (&{
+                                        left = left.term;
+                                        right = shifted.value;
+                                    });
+                                    Result.Ok Check U8 (withValue s tail
+                                        (node term (simple.node2 3 left.code
+                                            (simple.termVar
+                                                (wrapAdd64 index 1)))
+                                            t.first t.end) shifted.work)
+                                };
+                            };
                         };
+                        Sort _ => ^ right.ordinal {
+                            None => Result.Err Check U8 2;
+                            Some level => {
+                                term = Term.Pi (&{
+                                    left = left.term; right = shifted.value;
+                                });
+                                Result.Ok Check U8 (withValue s tail
+                                    (node term (simple.node2 3 left.code
+                                        (cons 0x82 (cons 2
+                                            (simple.head 0 level nil))))
+                                        t.first t.end) shifted.work)
+                            };
+                        };
+                        Def _ => Result.Err Check U8 2;
+                        Pi _ => Result.Err Check U8 2;
+                        Lam _ => Result.Err Check U8 2;
+                        App _ => Result.Err Check U8 2;
+                        Let _ => Result.Err Check U8 2;
+                        Atom _ => Result.Err Check U8 2;
                     };
                 };
             };
@@ -303,6 +289,8 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
                                                         });
                                                     literal =
                                                         Option.None U64;
+                                                    ordinal =
+                                                        Option.None U64;
                                                     first = t.first;
                                                     end = t.end;
                                                 }))
@@ -384,6 +372,7 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64)
                                                     (simple.head 0 0 nil));
                                             });
                                             literal = Option.None U64;
+                                            ordinal = Option.None U64;
                                             first = t.first; end = t.first;
                                         })));
                                 };
