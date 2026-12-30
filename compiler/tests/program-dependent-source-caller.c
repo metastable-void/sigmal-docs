@@ -182,6 +182,28 @@ static const char nat_trailing_source[] =
 static const char nat_leading_trailing_source[] =
     "Nat=.nat;keep=\\ (a:Nat)(n:Nat)(x:Nat)->Nat= "
     "^ n {Zero=>a;S k=>keep a k x;};keep 5 3 7";
+static const char nat_function_accumulator_source[] =
+    "Nat=.nat;walk=\\ (n:Nat)->Nat->Nat= ^ n {"
+    "Zero=>\\ (a:Nat)->Nat=a;"
+    "S k=>\\ (a:Nat)->Nat=(walk k) (Nat.S a);};walk 3 4";
+static const char list_function_accumulator_source[] =
+    "Nat=.nat;List=.list;walk=\\ (xs:List Nat)->Nat->Nat= ^ xs {"
+    "Nil=>\\ (a:Nat)->Nat=a;"
+    "Cons h t=>\\ (a:Nat)->Nat=(walk t) (Nat.S a);};"
+    "walk (List.Cons Nat 2 (List.Cons Nat 3 (List.Nil Nat))) 4";
+static const char list_head_accumulator_source[] =
+    "Nat=.nat;List=.list;walk=\\ (xs:List Nat)->Nat->Nat= ^ xs {"
+    "Nil=>\\ (a:Nat)->Nat=a;"
+    "Cons h t=>\\ (a:Nat)->Nat=(walk t) h;};"
+    "walk";
+static const char bad_function_accumulator_parent[] =
+    "Nat=.nat;List=.list;walk=\\ (xs:List Nat)->Nat->Nat= "
+    "^ xs {Nil=>\\ (a:Nat)->Nat=a;"
+    "Cons h t=>\\ (a:Nat)->Nat=(walk xs) h;};walk";
+static const char bad_function_accumulator_shadow[] =
+    "Nat=.nat;List=.list;walk=\\ (xs:List Nat)->"
+    "List Nat->Nat= ^ xs {Nil=>\\ (a:List Nat)->Nat=0;"
+    "Cons h t=>\\ (t:List Nat)->Nat=(walk t) t;};walk";
 static const char nat_recursive_subject_source[] =
     "Nat=.nat;down=\\ (n:Nat)->Nat= ^ n {"
     "Zero=>0;S k=> ^ down k {Zero=>0;S j=>j;};};down 2";
@@ -793,6 +815,26 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 253;
+    if (source_key("nat", nat_function_accumulator_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 232;
+    if (source_two("nat", "list", list_function_accumulator_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 233;
+    if (source_two("nat", "list", list_head_accumulator_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 234;
+    if (source_two("nat", "list", bad_function_accumulator_parent,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 235;
+    if (source_two("nat", "list", bad_function_accumulator_shadow,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 236;
     if (source_key("nat", "Nat=.nat;keep=\\ (n:Nat)(x:Nat)->Nat= "
                    "^ n {Zero=>x;S k=>keep k (Nat.S x);};keep 3 7",
                    answer, sizeof(answer), &length) != 4 ||
@@ -1516,6 +1558,18 @@ int main(int argc, char **argv) {
     else if (argc == 2 && strcmp(argv[1], "nat-leading-trailing") == 0) {
         text = nat_leading_trailing_source;
         key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-function-accumulator") == 0) {
+        text = nat_function_accumulator_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-function-accumulator") == 0) {
+        text = list_function_accumulator_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-head-accumulator") == 0) {
+        text = list_head_accumulator_source;
+        two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nat-recursive-nested-match") == 0) {
         text = nat_recursive_nested_match_source;

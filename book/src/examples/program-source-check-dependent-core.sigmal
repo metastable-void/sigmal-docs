@@ -11,8 +11,8 @@
 :: Structural enums with closed Nat fields, U8 fields in byte-list mode,
 :: or direct self fields add checked families and proof rows. Matches on a
 :: family with direct self fields remain outside this source subset.
-:: shortcut: recursive calls may keep only one trailing parameter unchanged;
-:: changing an accumulator needs a function-valued recursor motive.
+:: shortcut: a trailing binder in a recursive header must remain unchanged;
+:: an explicit function result and lambdas in the arms can change its argument.
 :: shortcut: a trailing parameter type may not mention the matched value;
 :: dependent trailing arguments need a motive that rechecks each child.
 :: shortcut: structural enum match motives are constant in the subject and
@@ -23,7 +23,7 @@
 :: shortcut: this source checker accepts a direct defining match, unchanged
 :: leading parameters, at most one unchanged trailing parameter, and a
 :: result type independent of the matched value. General recursive headers,
-:: changing trailing arguments, aliases of the child or fixed argument,
+:: concise changed trailing arguments, aliases of the child or fixed argument,
 :: and dependent motives remain for the full elaborator.
 :: shortcut: neither arm of a recursive match may mention its parent subject;
 :: the full elaborator must substitute the current constructor there.

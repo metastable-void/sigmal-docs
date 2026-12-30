@@ -1394,6 +1394,8 @@ case $(uname -s):$(uname -m) in
             nat-match-application nat-match-nested nat-match-level \
             nat-match-outer nat-recursive nat-recursive-nested-match \
             nat-trailing nat-leading-trailing \
+            nat-function-accumulator list-function-accumulator \
+            list-head-accumulator \
             nat-recursive-inner-answer nat-recursive-current-subject \
             nat-recursive-subject \
             nat-recursive-pi nat-two-fixed nat-two-fixed-inner \
@@ -1427,6 +1429,7 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source-text" "$proof_case" \
                 > "$work/dependent-source-$proof_case.sigmal"
             "$cli" prove --unit "nat=$work/dependent-standard-nat.sigmal" \
+                --unit "list=$work/dependent-standard-list.sigmal" \
                 < "$work/dependent-source-$proof_case.sigmal" \
                 > "$work/dependent-source-$proof_case-reference.cbor"
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
