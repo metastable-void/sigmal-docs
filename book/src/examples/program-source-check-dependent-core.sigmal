@@ -1032,6 +1032,90 @@ finishStep = \ (s : Check) (info : MatchBase) (step : Term)
         (List.Cons Entry (Entry.Matching (Match.Step (&{
             base = info; step = step;
         }))) bottom) outerContext outerBounds work);
+answerTerm = \ (term : Term) (work : Nat)
+    -> Result (kernel.Progress Term) U8 =
+    Result.Ok (kernel.Progress Term) U8 (&{
+        value = term; work = work;
+    });
+:: FAILED(2026-12-30): kernel.put on the answer marker -> shifted the
+::   hypothesis to Var 255. Now: rename only the marker and keep other indices.
+answer = \ (term : Term) (marker : Nat) (binder : Nat) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ term {
+    Var index => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => ^ kernel.sameNat index marker {
+            True => answerTerm (Term.Var binder) spare;
+            False => answerTerm (Term.Var index) spare;
+        };
+    };
+    Def index => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => answerTerm (Term.Def index) spare;
+    };
+    Sort level => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => answerTerm (Term.Sort level) spare;
+    };
+    Atom value => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => answerTerm (Term.Atom value) spare;
+    };
+    Pi pair => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => ^ answer pair.left marker binder spare {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok left => ^ answer pair.right (Nat.S marker)
+                (Nat.S binder) left.work {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok right => answerTerm (Term.Pi (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    Lam pair => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => ^ answer pair.left marker binder spare {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok left => ^ answer pair.right (Nat.S marker)
+                (Nat.S binder) left.work {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok right => answerTerm (Term.Lam (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    App pair => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => ^ answer pair.left marker binder spare {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok left => ^ answer pair.right marker binder left.work {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok right => answerTerm (Term.App (&{
+                    left = left.value; right = right.value;
+                })) right.work;
+            };
+        };
+    };
+    Let binding => ^ work {
+        Zero => Result.Err (kernel.Progress Term) U8 3;
+        S spare => ^ answer binding.ty marker binder spare {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok ty => ^ answer binding.value marker binder ty.work {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok value => ^ answer binding.body (Nat.S marker)
+                    (Nat.S binder) value.work {
+                    Err code => Result.Err (kernel.Progress Term) U8 code;
+                    Ok body => answerTerm (Term.Let (&{
+                        ty = ty.value; value = value.value;
+                        body = body.value;
+                    })) body.work;
+                };
+            };
+        };
+    };
+};
 stepBody = \ (s : Check) (info : MatchBase) (body : Term)
     (work : Nat) -> Result (kernel.Progress Term) U8 =
     ^ kernel.shift body 0 work {
@@ -1041,8 +1125,7 @@ stepBody = \ (s : Check) (info : MatchBase) (body : Term)
         Sealed => Result.Ok (kernel.Progress Term) U8 shifted;
         Using first => ^ eqWord64 first info.subject.first {
             False => Result.Ok (kernel.Progress Term) U8 shifted;
-            True => kernel.put shifted.value 255 (Term.Var 0)
-                shifted.work;
+            True => answer shifted.value 255 0 shifted.work;
         };
     };
 };
