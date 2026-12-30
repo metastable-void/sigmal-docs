@@ -43,13 +43,15 @@ static const char final_application_source[] =
 static const char applied_body_source[] =
     "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; "
     "y = id Nat 5; y";
+static const char poly_nat_source[] =
+    "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; id Nat";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
     "\\ (A : $ { 0 }) (B : $ { 0 }) -> $ { 0 } = A -> B -> A";
 static const char good_three[] =
     "\\ (A : $ { 0 }) (B : $ { 0 }) (x : A) -> A = x";
-static const char top_sort_source[] = "T = $ { 254 };";
+static const char top_sort_source[] = "T = $ { 254 }; T";
 
 static void fill_deep_arrow(char text[512]) {
     const char prefix[] = "Nat = .nat; F = ";
@@ -170,6 +172,11 @@ int check_dependent_source(void) {
         0x83, 3, 0x82, 1, 0, 0x82, 1, 0,
         0x83, 4, 0x82, 1, 0, 0x82, 1, 1,
     };
+    static const uint8_t empty_definition[] = {
+        0x81, 0x82, 0x82, 0x02, 0x01, 0x82, 0x02, 0x00,
+        0x82, 0x0a, 0x01, 0x83, 0x0b, 0x01, 0x82, 0x00,
+        0x64, 0x75, 0x6e, 0x69, 0x74,
+    };
     static const uint8_t alias_chain[] = {
         0x83, 0x82, 0x83, 0x03, 0x82, 0x02, 0x00, 0x83, 0x03, 0x82, 0x00, 0x00,
         0x82, 0x00, 0x01, 0x83, 0x04, 0x82, 0x02, 0x00, 0x83, 0x04, 0x82, 0x00,
@@ -282,7 +289,11 @@ int check_dependent_source(void) {
         !replays(package, length))
         return 14;
     if (source(empty_definition_source, package, sizeof(package),
-               &length) != 0 || !replays(package, length))
+               &length) != 0 ||
+        length != sizeof(prefix) - 1 + sizeof(empty_definition) ||
+        memcmp(package, prefix, sizeof(prefix) - 1) != 0 ||
+        memcmp(package + sizeof(prefix) - 1, empty_definition,
+               sizeof(empty_definition)) != 0 || !replays(package, length))
         return 15;
     if (source(shadowed_name, package, sizeof(package), &length) != 0 ||
         length != sizeof(prefix) - 1 + sizeof(shadowed_definition) ||
@@ -354,6 +365,9 @@ int check_dependent_source(void) {
     if (source_key("nat", deep_lambda, package, sizeof(package),
                    &length) != 0 || !replays(package, length))
         return 31;
+    if (source_key("nat", poly_nat_source, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 32;
     return 0;
 }
 
@@ -396,6 +410,10 @@ int main(int argc, char **argv) {
         text = applied_body_source;
         key = "nat";
     }
+    else if (argc == 2 && strcmp(argv[1], "poly-nat") == 0) {
+        text = poly_nat_source;
+        key = "nat";
+    }
     else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)
         text = nested_arrow_source;
     else if (argc == 2 && strcmp(argv[1], "shifted-nested-arrow") == 0)
@@ -416,9 +434,16 @@ int main(int argc, char **argv) {
     }
     else if (argc != 1 && (argc != 2 || strcmp(argv[1], "identity") != 0))
         return 7;
+#ifdef SIGMAL_SOURCE_OUTPUT
+    (void)package;
+    (void)length;
+    (void)key;
+    return fwrite(text, 1, strlen(text), stdout) == strlen(text) ? 0 : 6;
+#else
     if (source_key(key, text, package, sizeof(package), &length) != 0)
         return 5;
     return fwrite(package, 1, length, stdout) == length ? 0 : 6;
+#endif
 }
 #elif !defined(SIGMAL_WASM)
 int main(void) { return check_dependent_source(); }

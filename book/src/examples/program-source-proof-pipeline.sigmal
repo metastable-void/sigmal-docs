@@ -3,6 +3,9 @@
 
 :: The Sigmal source checker emits a package. The Sigmal proof checker
 :: checks it against the caller's closed goal before returning that package.
+:: .sourceCheck is an abstract source-checker import: the simple checker or
+:: dependent row checker may supply it. The latter shares .dependentKernel
+:: with .dependentProof.
 :: Input is one byte giving the length of the complete canonical CBOR
 :: goal frame, then that frame, then the source checker's input frame.
 :: The caller supplies the goal, source tag and external type key; only the

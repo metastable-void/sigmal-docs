@@ -10,6 +10,10 @@ extern int sourceProof(const uint8_t *, size_t, uint32_t, uint32_t,
                        uint8_t *, size_t, size_t *, uint64_t *, size_t);
 
 static uint64_t scratch[4194305];
+#ifdef SIGMAL_DEPENDENT_SOURCE
+static const char dependent_identity[] =
+    "id=\\ (A : $ { 0 }) (x : A) -> A = x;id Nat";
+#endif
 
 static int run(const uint8_t *goal, size_t goal_len, const char *source,
                uint32_t source_allowance, uint32_t proof_allowance) {
@@ -51,7 +55,11 @@ int main(void) {
         0x48, 0x83, 3, 0x82, 10, 0, 0x82, 10, 0
     };
     int verdict = run(function, sizeof(function),
+#ifdef SIGMAL_DEPENDENT_SOURCE
+                      dependent_identity, 8192, 8192);
+#else
                       "id=\\ (x : Nat) -> Nat = x;id", 100, 8192);
+#endif
     if (verdict != 256)
         fprintf(stderr, "pipeline emit verdict %d\n", verdict);
     return verdict == 256 ? 0 : 1;
@@ -74,6 +82,8 @@ int main(void) {
         return 9;
     if (run(nat, sizeof(nat), identity, 100, 0) != 19)
         return 4;
+    if (run(nat, sizeof(nat), identity, 10, 8192) != 3)
+        return 12;
     if (run(nat, sizeof(nat), "id=\\ (x : Nat) -> Nat = x;id Nat",
             100, 8192) != 7)
         return 5;
@@ -90,6 +100,14 @@ int main(void) {
                     output, sizeof(output), &length, scratch, 4194304) != 4 ||
         length != 2 || output[0] != 2 || output[1] != 2)
         return 8;
+#ifdef SIGMAL_DEPENDENT_SOURCE
+    if (run(function, sizeof(function), dependent_identity, 8192, 8192) != 256)
+        return 10;
+    if (run(nat, sizeof(nat), dependent_identity, 8192, 8192) != 17)
+        return 11;
+    if (run(function, sizeof(function), dependent_identity, 90, 8192) != 3)
+        return 13;
+#endif
     return 0;
 }
 #endif

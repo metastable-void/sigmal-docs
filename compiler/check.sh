@@ -1158,7 +1158,8 @@ case $(uname -s):$(uname -m) in
         "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
             -relocation-model=pic -filetype=obj \
             -o "$work/dependent-source.o" "$work/dependent-source.ll"
-        test -z "$("$llvm_nm" -u "$work/dependent-source.o")"
+        "$llvm_nm" -u "$work/dependent-source.o" > "$work/dependent-source-undefined.txt"
+        test ! -s "$work/dependent-source-undefined.txt"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \
@@ -1168,16 +1169,29 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \
             -o "$work/dependent-source-emit"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            -DSIGMAL_SOURCE_OUTPUT \
+            compiler/tests/program-dependent-source-caller.c \
+            "$work/dependent-source.o" "$work/dependent-proof.o" \
+            -o "$work/dependent-source-text"
+        printf '%s' '.std.core.Nat' > "$work/dependent-standard-nat.sigmal"
         for proof_case in identity shifted interior result-arrow \
             definition applied-definition aliases levels empty-definition named-codomain \
             nat-definition shadowed-name final-application applied-body \
             nested-arrow shifted-nested-arrow good-three top-sort \
-            deep-arrow deep-lambda; do
+            deep-arrow deep-lambda poly-nat; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             printf '.p' | "$cli" prove \
                 --portable "p=$work/dependent-source-$proof_case.cbor" \
                 > "$work/dependent-source-$proof_case-replayed.cbor"
+            "$work/dependent-source-text" "$proof_case" \
+                > "$work/dependent-source-$proof_case.sigmal"
+            "$cli" prove --unit "nat=$work/dependent-standard-nat.sigmal" \
+                < "$work/dependent-source-$proof_case.sigmal" \
+                > "$work/dependent-source-$proof_case-reference.cbor"
+            cmp "$work/dependent-source-$proof_case-replayed.cbor" \
+                "$work/dependent-source-$proof_case-reference.cbor"
         done
         "$cli" x86_64-object kernelProbe program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
@@ -1233,7 +1247,8 @@ case $(uname -s):$(uname -m) in
         "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
             -relocation-model=pic -filetype=obj \
             -o "$work/source-proof-pipeline.o" "$work/source-proof-pipeline.ll"
-        test -z "$("$llvm_nm" -u "$work/source-proof-pipeline.o")"
+        "$llvm_nm" -u "$work/source-proof-pipeline.o" > "$work/source-proof-pipeline-undefined.txt"
+        test ! -s "$work/source-proof-pipeline-undefined.txt"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-source-proof-pipeline-caller.c \
             "$work/source-proof-pipeline.o" -o "$work/source-proof-pipeline-caller"
@@ -1270,6 +1285,40 @@ case $(uname -s):$(uname -m) in
         "$cli" prove --portable "p=$work/source-proof-pipeline.cbor" \
             < "$work/source-proof-import.sigmal" \
             > "$work/source-proof-pipeline-replayed.cbor"
+        "$cli" x86_64-ir sourceProof program/2 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit sourceCheck=book/src/examples/program-source-check-dependent.sigmal \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit dependentProof=book/src/examples/program-dependent-proof-check.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-source-proof-pipeline.sigmal \
+            > "$work/source-proof-dependent-pipeline.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/source-proof-dependent-pipeline.o" \
+            "$work/source-proof-dependent-pipeline.ll"
+        "$llvm_nm" -u "$work/source-proof-dependent-pipeline.o" \
+            > "$work/source-proof-dependent-pipeline-undefined.txt"
+        test ! -s "$work/source-proof-dependent-pipeline-undefined.txt"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_DEPENDENT_SOURCE \
+            compiler/tests/program-source-proof-pipeline-caller.c \
+            "$work/source-proof-dependent-pipeline.o" \
+            -o "$work/source-proof-dependent-pipeline-caller"
+        "$work/source-proof-dependent-pipeline-caller"
+        "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
+            -DSIGMAL_DEPENDENT_SOURCE \
+            compiler/tests/program-source-proof-pipeline-caller.c \
+            "$work/source-proof-dependent-pipeline.o" \
+            -o "$work/source-proof-dependent-pipeline-emit"
+        "$work/source-proof-dependent-pipeline-emit" \
+            > "$work/source-proof-dependent-pipeline.cbor"
+        cmp "$work/source-proof-dependent-pipeline.cbor" \
+            "$work/dependent-source-poly-nat.cbor"
         "$cli" x86_64-object itemCheck program \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
@@ -1380,6 +1429,15 @@ case $(uname -s):$(uname -m) in
             "$work/source-proof-pipeline-id.o" \
             -o "$work/source-proof-pipeline-id-caller"
         "$work/source-proof-pipeline-id-caller"
+        "$cli" x86_64-object selfhostId 'Nat->Nat@program' \
+            --portable "p=$work/source-proof-dependent-pipeline.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/source-proof-dependent-pipeline-id.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-proof-client.c \
+            "$work/source-proof-dependent-pipeline-id.o" \
+            -o "$work/source-proof-dependent-pipeline-id-caller"
+        "$work/source-proof-dependent-pipeline-id-caller"
         "$cli" wasm32-object sourceCheck program/1 \
             --check-steps 10000000 --check-nodes 1000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
@@ -1452,6 +1510,17 @@ case $(uname -s):$(uname -m) in
             --object "id=$work/source-proof-pipeline-id.wasm.o" \
             > "$work/source-proof-pipeline-id-caller.wasm"
         test "$(wasm-interp "$work/source-proof-pipeline-id-caller.wasm" -r check_selfhost_id)" = \
+            'check_selfhost_id() => i32:0'
+        "$cli" wasm32-object selfhostId 'Nat->Nat@program' \
+            --portable "p=$work/source-proof-dependent-pipeline.cbor" \
+            < "$work/source-proof-import.sigmal" \
+            > "$work/source-proof-dependent-pipeline-id.wasm.o"
+        wasm-validate "$work/source-proof-dependent-pipeline-id.wasm.o"
+        "$cli" wasm32 --link-objects check_selfhost_id \
+            --object "caller=$work/source-proof-id-caller.wasm.o" \
+            --object "id=$work/source-proof-dependent-pipeline-id.wasm.o" \
+            > "$work/source-proof-dependent-pipeline-id-caller.wasm"
+        test "$(wasm-interp "$work/source-proof-dependent-pipeline-id-caller.wasm" -r check_selfhost_id)" = \
             'check_selfhost_id() => i32:0'
         "$cli" x86_64-object unitStore program \
             --check-steps 100000000 --check-nodes 5000000 \
