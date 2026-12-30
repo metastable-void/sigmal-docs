@@ -230,6 +230,17 @@ static const char list_two_fixed_source[] =
     "Nil=>List.Cons Nat b a;"
     "Cons h t=>List.Cons Nat h (grow a b t);};"
     "grow (List.Nil Nat) 9 (List.Cons Nat 1 (List.Nil Nat))";
+static const char nat_recursive_nested_match_source[] =
+    "Nat=.nat;f=\\ (g:Nat)(n:Nat)->Nat= ^ n {"
+    "Zero=>g;S k=> ^ g {Zero=>0;S j=>f g k;};};f 2 3";
+static const char nat_recursive_inner_answer_source[] =
+    "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {"
+    "Zero=>1;S k=> ^ f k {Zero=>0;S j=>f k;};};f 2";
+static const char list_recursive_nested_match_source[] =
+    "Nat=.nat;List=.list;len=\\ (xs:List Nat)->Nat= ^ xs {"
+    "Nil=>0;Cons h t=> ^ h {Zero=>Nat.S (len t);"
+    "S j=>Nat.S (len t);};};"
+    "len (List.Cons Nat 2 (List.Cons Nat 1 (List.Nil Nat)))";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
@@ -808,6 +819,25 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 57;
+    if (source_key("nat", nat_recursive_nested_match_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_key("nat", nat_recursive_inner_answer_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_two("nat", "list", list_recursive_nested_match_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 224;
+    if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {"
+                   "Zero=>0;S k=> ^ k {Zero=>0;S j=>f j;};};f 2",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8 ||
+        source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {"
+                   "Zero=> ^ n {Zero=>0;S j=>f j;};S k=>0;};f 1",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 225;
     if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {"
                    "Zero=>0;S k=> ^ k {Zero=>0;S j=>f n j;};};f 1",
                    answer, sizeof(answer), &length) != 4 ||
@@ -1271,6 +1301,18 @@ int main(int argc, char **argv) {
     else if (argc == 2 && strcmp(argv[1], "nat-recursive") == 0) {
         text = nat_recursive_source;
         key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-recursive-nested-match") == 0) {
+        text = nat_recursive_nested_match_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-recursive-inner-answer") == 0) {
+        text = nat_recursive_inner_answer_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-recursive-nested-match") == 0) {
+        text = list_recursive_nested_match_source;
+        two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nat-recursive-subject") == 0) {
         text = nat_recursive_subject_source;

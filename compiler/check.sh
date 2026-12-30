@@ -1382,7 +1382,9 @@ case $(uname -s):$(uname -m) in
             nested-arrow shifted-nested-arrow good-three top-sort \
             deep-arrow deep-lambda poly-nat nat-match \
             nat-match-application nat-match-nested nat-match-level \
-            nat-match-outer nat-recursive nat-recursive-subject \
+            nat-match-outer nat-recursive nat-recursive-nested-match \
+            nat-recursive-inner-answer \
+            nat-recursive-subject \
             nat-recursive-pi nat-two-fixed nat-two-fixed-inner \
             nat-two-fixed-inner-two nat-two-fixed-generic \
             nat-generic-inner \
@@ -1490,7 +1492,7 @@ case $(uname -s):$(uname -m) in
         for proof_case in list-identity list-match list-match-tail \
             list-constructor list-append list-type-append \
             list-to-nat list-repeat list-generic-inner \
-            list-generic-inner-two \
+            list-generic-inner-two list-recursive-nested-match \
             list-two-fixed enum-list; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
@@ -1508,6 +1510,26 @@ case $(uname -s):$(uname -m) in
                 > "$work/dependent-source-$proof_case-reference.cbor"
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
+        done
+        eq_prefix='&{ Nat; } = .std.core; Eq = \ (T : $ { 0 }) (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq T x x; }; answer : Eq Nat (.p) '
+        for proof_case in nat-recursive-nested-match \
+            nat-recursive-inner-answer list-recursive-nested-match; do
+            expected=2
+            wrong=3
+            if test "$proof_case" = nat-recursive-inner-answer; then
+                expected=1
+                wrong=0
+            fi
+            printf '%s%s = Eq.Refl Nat %s;' \
+                "$eq_prefix" "$expected" "$expected" |
+                "$cli" check --portable \
+                    "p=$work/dependent-source-$proof_case.cbor"
+            if printf '%s%s = Eq.Refl Nat %s;' \
+                "$eq_prefix" "$wrong" "$wrong" |
+                "$cli" check --portable \
+                    "p=$work/dependent-source-$proof_case.cbor"; then
+                exit 1
+            fi
         done
         "$cli" x86_64-object kernelProbe program/1 \
             --check-steps 100000000 --check-nodes 5000000 \

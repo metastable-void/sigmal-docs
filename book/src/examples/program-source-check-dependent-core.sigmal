@@ -11,10 +11,11 @@
 :: fields. Dependent result types need a motive elaborator.
 :: The caller checks the term and supplies matching family rows.
 :: A recursive definition uses the matched child's eliminator hypothesis.
+:: A nested Nat or List match can use its enclosing match's hypothesis.
 :: shortcut: this source checker accepts a direct defining match, unchanged
-:: leading parameters, and a result type independent of the matched value. General
-:: recursive headers, aliases of the child or fixed argument, and dependent
-:: motives remain for the full elaborator.
+:: leading parameters, and a result type independent of the matched value.
+:: General recursive headers, trailing parameters, aliases of the child
+:: or fixed argument, and dependent motives remain for the full elaborator.
 :: shortcut: standalone Successor uses Nat at family slot 0; pass a table
 :: with that profile first until the writer accepts a slot map.
 :: Unsupported syntax or encodings return code 2; at most 255 definitions fit.
@@ -978,20 +979,36 @@ recursiveSpine = \ (function : Term) (argument : Term)
     False => Bool.False;
     True => fixedSpine expected.fixedCount function expected.firstFixed;
 };
-nearestMatch = \ (stack : Stack) -> Option MatchBase = ^ stack {
-    Nil => Option.None MatchBase;
-    Cons item rest => ^ item {
-        Value _ => nearestMatch rest;
-        Binder _ => nearestMatch rest;
-        Matching state => ^ state {
-            Subject _ => Option.None MatchBase;
-            Step _ => Option.None MatchBase;
-            EnumFirst _ => nearestMatch rest;
-            EnumSecond _ => nearestMatch rest;
-            Base info => Option.Some MatchBase info;
+:: The outermost active match is the only one that may close a recursive
+:: definition; inner matches cannot supply its induction answer.
+outerMatch = \ (stack : Stack) -> Option Match = ^ stack {
+    Nil => Option.None Match;
+    Cons item rest => ^ outerMatch rest {
+        Some outer => Option.Some Match outer;
+        None => ^ item {
+            Value _ => Option.None Match;
+            Binder _ => Option.None Match;
+            Matching state => Option.Some Match state;
         };
     };
 };
+recursiveAt = \ (info : MatchBase) (bounds : Bounds)
+    (function : Term) (argument : Term) -> Option RecArgs =
+    ^ info.tailFirst {
+    None => Option.None RecArgs;
+    Some site => ^ varAt info.subject.term 0 {
+        False => Option.None RecArgs;
+        True => ^ findChild site bounds 0
+            (^ info.parameter { None => Bool.False; Some _ => Bool.True; }) {
+            None => Option.None RecArgs;
+            Some expected => ^ recursiveSpine function argument expected {
+                False => Option.None RecArgs;
+                True => Option.Some RecArgs expected;
+            };
+        };
+    };
+};
+:: DECISION(2026-12-31): Use only the outermost match for defining recursion. Why: a nested match's answer belongs to another computation. Rejected: accepting any matching child (it may select an inner answer).
 mentions = \ (term : Term) (depth : Nat) -> Bool = ^ term {
     Var index => kernel.sameNat index depth;
     Def _ => Bool.False; Sort _ => Bool.False; Atom _ => Bool.False;
@@ -1102,27 +1119,21 @@ markCall = \ (s : Check) (t : Row) (tail : Stack)
     };
 };
 tryRecursive = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
-    (tail : Stack) -> Result Check U8 = ^ nearestMatch tail {
+    (tail : Stack) -> Result Check U8 =
+    ^ outerMatch tail {
     None => plainCall s t arg fun tail;
-    Some info => ^ info.tailFirst {
-        None => plainCall s t arg fun tail;
-        Some site => ^ varAt info.subject.term 0 {
-            False => plainCall s t arg fun tail;
-            True => ^ findChild site s.bounds 0
-                (^ info.parameter {
-                    None => Bool.False;
-                    Some _ => Bool.True;
-                }) {
-                None => plainCall s t arg fun tail;
-                Some expected => ^ recursiveSpine fun.term arg.term expected {
-                    False => plainCall s t arg fun tail;
-                    True => ^ independentResult s info {
-                        Err code => Result.Err Check U8 (mapKernel code);
-                        Ok stable => ^ stable.value {
-                            False => Result.Err Check U8 7;
-                            True => markCall s t tail info expected stable.work;
-                        };
-                    };
+    Some state => ^ state {
+        Subject _ => plainCall s t arg fun tail;
+        Step _ => plainCall s t arg fun tail;
+        EnumFirst _ => plainCall s t arg fun tail;
+        EnumSecond _ => plainCall s t arg fun tail;
+        Base info => ^ recursiveAt info s.bounds fun.term arg.term {
+            None => plainCall s t arg fun tail;
+            Some expected => ^ independentResult s info {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok stable => ^ stable.value {
+                    False => Result.Err Check U8 7;
+                    True => markCall s t tail info expected stable.work;
                 };
             };
         };
