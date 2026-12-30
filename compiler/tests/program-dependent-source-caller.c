@@ -176,6 +176,12 @@ static const char nat_match_outer_source[] =
     "^ n { Zero => a; S k => a; }";
 static const char nat_recursive_source[] =
     "Nat=.nat;down=\\ (n:Nat)->Nat= ^ n {Zero=>0;S k=>down k;};down 4";
+static const char nat_trailing_source[] =
+    "Nat=.nat;keep=\\ (n:Nat)(x:Nat)->Nat= "
+    "^ n {Zero=>x;S k=>keep k x;};keep 3 7";
+static const char nat_leading_trailing_source[] =
+    "Nat=.nat;keep=\\ (a:Nat)(n:Nat)(x:Nat)->Nat= "
+    "^ n {Zero=>a;S k=>keep a k x;};keep 5 3 7";
 static const char nat_recursive_subject_source[] =
     "Nat=.nat;down=\\ (n:Nat)->Nat= ^ n {"
     "Zero=>0;S k=> ^ down k {Zero=>0;S j=>j;};};down 2";
@@ -229,6 +235,13 @@ static const char list_constructor_source[] =
     "(List.Cons Nat 1 (List.Cons Nat 2 (List.Nil Nat)))"
 static const char list_append_source[] = APPEND_HEAD
     "List.Cons Nat h (append ys t)" APPEND_TAIL;
+#define BYTE_APPEND_HEAD "U8=.b;List=.l;Bytes=List U8;" \
+    "append=\\ (left:Bytes)(right:Bytes)->Bytes= ^ left {" \
+    "Nil=>right;Cons head tail=>"
+#define BYTE_APPEND_TAIL ";};append " \
+    "(List.Cons U8 3 (List.Nil U8)) (List.Cons U8 4 (List.Nil U8))"
+static const char byte_append_trailing_source[] = BYTE_APPEND_HEAD
+    "List.Cons U8 head (append tail right)" BYTE_APPEND_TAIL;
 static const char list_type_append_source[] =
     "Nat=.nat;List=.list;append=\\ (ys:List Nat) "
     "(xs:List Nat)-> $ { 0 }= ^ xs {"
@@ -768,6 +781,56 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 54;
+    if (source_two_tag(3, "b", "l", byte_append_trailing_source,
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 249;
+    if (source_key("nat", nat_trailing_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 251;
+    if (source_key("nat", nat_leading_trailing_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 253;
+    if (source_key("nat", "Nat=.nat;keep=\\ (n:Nat)(x:Nat)->Nat= "
+                   "^ n {Zero=>x;S k=>keep k (Nat.S x);};keep 3 7",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 252;
+    if (source_key("nat",
+                   "Nat=.nat;keep=\\ (a:Nat)(n:Nat)(x:Nat)->Nat= "
+                   "^ n {Zero=>a;S k=>keep x k x;};keep 5 3 7",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 254;
+    static const char *const bad_trailing_append[] = {
+        BYTE_APPEND_HEAD "List.Cons U8 head (append left right)"
+            BYTE_APPEND_TAIL,
+        BYTE_APPEND_HEAD "List.Cons U8 head "
+            "(append tail (List.Cons U8 head right))" BYTE_APPEND_TAIL,
+        BYTE_APPEND_HEAD "List.Cons U8 head (append tail)"
+            BYTE_APPEND_TAIL,
+        BYTE_APPEND_HEAD "List.Cons U8 head "
+            "(^ right { Nil=>append tail right;"
+            " Cons x xs=>append tail xs; })" BYTE_APPEND_TAIL,
+        "U8=.b;List=.l;Bytes=List U8;"
+            "append=\\ (left:Bytes)(right:Bytes)->Bytes= ^ left {"
+            "Nil=>left;Cons head tail=>List.Cons U8 head "
+            "(append tail right);};append",
+        "U8=.b;List=.l;Bytes=List U8;"
+            "append=\\ (left:Bytes)(right:Bytes)->Bytes= ^ left {"
+            "Nil=>right;Cons head right=>List.Cons U8 head "
+            "(append right right);};append",
+    };
+    for (size_t i = 0;
+         i < sizeof(bad_trailing_append) / sizeof(bad_trailing_append[0]);
+         ++i) {
+        if (source_two_tag(3, "b", "l", bad_trailing_append[i],
+                           answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != (i == 4 ? 2 : 8))
+            return 250;
+    }
     if (source_key("nat", nat_recursive_pi_source,
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
@@ -1434,12 +1497,24 @@ int main(int argc, char **argv) {
         text = list_append_source;
         two = 1;
     }
+    else if (argc == 2 && strcmp(argv[1], "byte-append-trailing") == 0) {
+        text = byte_append_trailing_source;
+        byte = 1;
+    }
     else if (argc == 2 && strcmp(argv[1], "list-type-append") == 0) {
         text = list_type_append_source;
         two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nat-recursive") == 0) {
         text = nat_recursive_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-trailing") == 0) {
+        text = nat_trailing_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-leading-trailing") == 0) {
+        text = nat_leading_trailing_source;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "nat-recursive-nested-match") == 0) {

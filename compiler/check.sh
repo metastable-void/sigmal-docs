@@ -1393,6 +1393,7 @@ case $(uname -s):$(uname -m) in
             deep-arrow deep-lambda poly-nat nat-match \
             nat-match-application nat-match-nested nat-match-level \
             nat-match-outer nat-recursive nat-recursive-nested-match \
+            nat-trailing nat-leading-trailing \
             nat-recursive-inner-answer nat-recursive-current-subject \
             nat-recursive-subject \
             nat-recursive-pi nat-two-fixed nat-two-fixed-inner \
@@ -1432,22 +1433,24 @@ case $(uname -s):$(uname -m) in
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
         printf '%s' '.machine.U8' > "$work/dependent-standard-u8.sigmal"
-        "$work/dependent-source-emit" byte-list \
-            > "$work/dependent-source-byte-list.cbor"
-        "$work/dependent-proof-caller" --stdin \
-            < "$work/dependent-source-byte-list.cbor"
-        printf '.p' | "$cli" prove \
-            --portable "p=$work/dependent-source-byte-list.cbor" \
-            > "$work/dependent-source-byte-list-replayed.cbor"
-        "$work/dependent-source-text" byte-list \
-            > "$work/dependent-source-byte-list.sigmal"
-        "$cli" prove \
-            --unit "b=$work/dependent-standard-u8.sigmal" \
-            --unit "l=$work/dependent-standard-list.sigmal" \
-            < "$work/dependent-source-byte-list.sigmal" \
-            > "$work/dependent-source-byte-list-reference.cbor"
-        cmp "$work/dependent-source-byte-list-replayed.cbor" \
-            "$work/dependent-source-byte-list-reference.cbor"
+        for proof_case in byte-list byte-append-trailing; do
+            "$work/dependent-source-emit" "$proof_case" \
+                > "$work/dependent-source-$proof_case.cbor"
+            "$work/dependent-proof-caller" --stdin \
+                < "$work/dependent-source-$proof_case.cbor"
+            printf '.p' | "$cli" prove \
+                --portable "p=$work/dependent-source-$proof_case.cbor" \
+                > "$work/dependent-source-$proof_case-replayed.cbor"
+            "$work/dependent-source-text" "$proof_case" \
+                > "$work/dependent-source-$proof_case.sigmal"
+            "$cli" prove \
+                --unit "b=$work/dependent-standard-u8.sigmal" \
+                --unit "l=$work/dependent-standard-list.sigmal" \
+                < "$work/dependent-source-$proof_case.sigmal" \
+                > "$work/dependent-source-$proof_case-reference.cbor"
+            cmp "$work/dependent-source-$proof_case-replayed.cbor" \
+                "$work/dependent-source-$proof_case-reference.cbor"
+        done
         "$work/dependent-source-emit" three-key \
             > "$work/dependent-source-three-key.cbor"
         "$work/dependent-proof-caller" --stdin \

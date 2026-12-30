@@ -5,19 +5,26 @@
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
 :: Nat, List, and structural enum matches lower to their
-:: shared-kernel eliminators. Enum branches follow constructor keys, not arm order.
+:: shared-kernel eliminators. A recursive Nat or List match can keep one
+:: trailing parameter unchanged. Enum branches follow constructor keys,
+:: not arm order.
 :: Structural enums with closed Nat fields, U8 fields in byte-list mode,
 :: or direct self fields add checked families and proof rows. Matches on a
 :: family with direct self fields remain outside this source subset.
+:: shortcut: recursive calls may keep only one trailing parameter unchanged;
+:: changing an accumulator needs a function-valued recursor motive.
+:: shortcut: a trailing parameter type may not mention the matched value;
+:: dependent trailing arguments need a motive that rechecks each child.
 :: shortcut: structural enum match motives are constant in the subject and
 :: fields. Dependent result types need a motive elaborator.
 :: The caller checks the term and supplies matching family rows.
 :: A recursive definition uses the matched child's eliminator hypothesis.
 :: A nested Nat or List match can use its enclosing match's hypothesis.
 :: shortcut: this source checker accepts a direct defining match, unchanged
-:: leading parameters, and a result type independent of the matched value.
-:: General recursive headers, trailing parameters, aliases of the child
-:: or fixed argument, and dependent motives remain for the full elaborator.
+:: leading parameters, at most one unchanged trailing parameter, and a
+:: result type independent of the matched value. General recursive headers,
+:: changing trailing arguments, aliases of the child or fixed argument,
+:: and dependent motives remain for the full elaborator.
 :: shortcut: neither arm of a recursive match may mention its parent subject;
 :: the full elaborator must substitute the current constructor there.
 :: shortcut: Successor and the writer's Nat and Unit type forms use family
@@ -961,7 +968,8 @@ topActive = \ (bounds : Bounds) -> Bool = ^ bounds {
     Nil => Bool.False;
     Cons top _ => activeBound top;
 };
-RecArgs = &{ child : Nat; firstFixed : Nat; fixedCount : Nat; };
+RecArgs = &{ child : Nat; firstFixed : Nat; fixedCount : Nat;
+    trailing : Option Nat; };
 :: An accepted recursive match closes through its defining lambdas only;
 :: rowAllowed rejects a wrapper before the definition can be checked.
 countFixed = \ (rest : Bounds) -> Option Nat = ^ rest {
@@ -978,6 +986,7 @@ countFixed = \ (rest : Bounds) -> Option Nat = ^ rest {
     };
 };
 afterSubject = \ (rest : Bounds) (child : Nat) (firstFixed : Nat)
+    (trailing : Option Nat)
     -> Option RecArgs = ^ rest {
     Nil => Option.None RecArgs;
     Cons subject remaining => ^ localBound subject {
@@ -986,34 +995,46 @@ afterSubject = \ (rest : Bounds) (child : Nat) (firstFixed : Nat)
             None => Option.None RecArgs;
             Some count => Option.Some RecArgs (&{
                 child = child; firstFixed = firstFixed;
-                fixedCount = count;
+                fixedCount = count; trailing = trailing;
             });
         };
     };
 };
+afterTail = \ (rest : Bounds) (child : Nat) (next : Nat)
+    (trailing : Bool) -> Option RecArgs = ^ trailing {
+    False => afterSubject rest child (Nat.S next) (Option.None Nat);
+    True => ^ rest {
+        Nil => Option.None RecArgs;
+        Cons argument following => ^ localBound argument {
+            False => Option.None RecArgs;
+            True => afterSubject following child (Nat.S (Nat.S next))
+                (Option.Some Nat next);
+        };
+    };
+};
 afterChild = \ (rest : Bounds) (child : Nat) (list : Bool)
-    -> Option RecArgs = ^ list {
-    False => afterSubject rest child (Nat.S (Nat.S child));
+    (trailing : Bool) -> Option RecArgs = ^ list {
+    False => afterTail rest child (Nat.S child) trailing;
     True => ^ rest {
         Nil => Option.None RecArgs;
         Cons head following => ^ localBound head {
             False => Option.None RecArgs;
-            True => afterSubject following child
-                (Nat.S (Nat.S (Nat.S child)));
+            True => afterTail following child
+                (Nat.S (Nat.S child)) trailing;
         };
     };
 };
 findChild = \ (site : U64) (bounds : Bounds) (depth : Nat)
-    (list : Bool) -> Option RecArgs = ^ bounds {
+    (list : Bool) (trailing : Bool) -> Option RecArgs = ^ bounds {
     Nil => Option.None RecArgs;
     Cons next rest => ^ eqWord64 site next.first {
         True => ^ localBound next {
             False => Option.None RecArgs;
-            True => afterChild rest depth list;
+            True => afterChild rest depth list trailing;
         };
         False => ^ localBound next {
             False => Option.None RecArgs;
-            True => findChild site rest (Nat.S depth) list;
+            True => findChild site rest (Nat.S depth) list trailing;
         };
     };
 };
@@ -1022,6 +1043,13 @@ varAt = \ (term : Term) (expected : Nat) -> Bool = ^ term {
     Def _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
     Atom _ => Bool.False;
+};
+varIndex = \ (term : Term) -> Option Nat = ^ term {
+    Var index => Option.Some Nat index;
+    Def _ => Option.None Nat; Sort _ => Option.None Nat;
+    Pi _ => Option.None Nat; Lam _ => Option.None Nat;
+    App _ => Option.None Nat; Let _ => Option.None Nat;
+    Atom _ => Option.None Nat;
 };
 fixedSpine = \ (count : Nat) (function : Term) (depth : Nat)
     -> Bool = ^ count {
@@ -1035,10 +1063,36 @@ fixedSpine = \ (count : Nat) (function : Term) (depth : Nat)
     };
 };
 recursiveSpine = \ (function : Term) (argument : Term)
-    (expected : RecArgs) -> Bool = ^ varAt argument expected.child {
-    False => Bool.False;
-    True => fixedSpine expected.fixedCount function expected.firstFixed;
+    (expected : RecArgs) -> Bool = ^ expected.trailing {
+    None => ^ varAt argument expected.child {
+        False => Bool.False;
+        True => fixedSpine expected.fixedCount function expected.firstFixed;
+    };
+    Some index => ^ varAt argument index {
+        False => Bool.False;
+        True => ^ asApp function {
+            None => Bool.False;
+            Some applied => ^ varAt applied.right expected.child {
+                False => Bool.False;
+                True => fixedSpine expected.fixedCount applied.left
+                    expected.firstFixed;
+            };
+        };
+    };
 };
+:: DECISION(2026-12-31): Recognize one unchanged trailing argument only at the saturated recursive call. Why: the recursor captures it inside its enclosing lambda, and a partial self call must not become an induction answer.
+matchedCall = \ (info : MatchBase) (bounds : Bounds)
+    (function : Term) (argument : Term) (site : U64)
+    (trailing : Bool) -> Option RecArgs =
+    ^ findChild site bounds 0
+        (^ info.parameter { None => Bool.False; Some _ => Bool.True; })
+        trailing {
+        None => Option.None RecArgs;
+        Some expected => ^ recursiveSpine function argument expected {
+            False => Option.None RecArgs;
+            True => Option.Some RecArgs expected;
+        };
+    };
 :: The outermost active match is the only one that may close a recursive
 :: definition; inner matches cannot supply its induction answer.
 outerMatch = \ (stack : Stack) -> Option Match = ^ stack {
@@ -1056,14 +1110,13 @@ recursiveAt = \ (info : MatchBase) (bounds : Bounds)
     (function : Term) (argument : Term) -> Option RecArgs =
     ^ info.tailFirst {
     None => Option.None RecArgs;
-    Some site => ^ varAt info.subject.term 0 {
-        False => Option.None RecArgs;
-        True => ^ findChild site bounds 0
-            (^ info.parameter { None => Bool.False; Some _ => Bool.True; }) {
-            None => Option.None RecArgs;
-            Some expected => ^ recursiveSpine function argument expected {
+    Some site => ^ varIndex info.subject.term {
+        None => Option.None RecArgs;
+        Some index => ^ kernel.sameNat index 0 {
+            True => matchedCall info bounds function argument site Bool.False;
+            False => ^ kernel.sameNat index 1 {
                 False => Option.None RecArgs;
-                True => Option.Some RecArgs expected;
+                True => matchedCall info bounds function argument site Bool.True;
             };
         };
     };
@@ -1097,9 +1150,12 @@ independentResult = \ (s : Check) (info : MatchBase)
     ^ kernel.whnf s.fuel s.families s.defs info.ty s.work {
     Err code => Result.Err (kernel.Progress Bool) U8 code;
     Ok exposed => Result.Ok (kernel.Progress Bool) U8 (&{
-        value = ^ mentions exposed.value 0 {
-            True => Bool.False;
-            False => Bool.True;
+        value = ^ varIndex info.subject.term {
+            None => Bool.False;
+            Some index => ^ mentions exposed.value index {
+                True => Bool.False;
+                False => Bool.True;
+            };
         };
         work = exposed.work;
     });
@@ -1178,6 +1234,27 @@ markCall = \ (s : Check) (t : Row) (tail : Stack)
         True => markChild s t tail info expected work;
     };
 };
+checkRecursive = \ (s : Check) (t : Row) (tail : Stack)
+    (info : MatchBase) (expected : RecArgs) -> Result Check U8 =
+    ^ independentResult s info {
+        Err code => Result.Err Check U8 (mapKernel code);
+        Ok stable => ^ stable.value {
+            False => Result.Err Check U8 7;
+            True => markCall s t tail info expected stable.work;
+        };
+    };
+checkTrailing = \ (s : Check) (t : Row) (tail : Stack)
+    (info : MatchBase) (expected : RecArgs) -> Result Check U8 =
+    ^ expected.trailing {
+        None => checkRecursive s t tail info expected;
+        Some index => ^ kernel.at index s.context {
+            None => Result.Err Check U8 8;
+            Some domain => ^ mentions domain 0 {
+                True => Result.Err Check U8 2;
+                False => checkRecursive s t tail info expected;
+            };
+        };
+    };
 tryRecursive = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
     (tail : Stack) -> Result Check U8 =
     ^ outerMatch tail {
@@ -1189,13 +1266,7 @@ tryRecursive = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
         EnumSecond _ => plainCall s t arg fun tail;
         Base info => ^ recursiveAt info s.bounds fun.term arg.term {
             None => plainCall s t arg fun tail;
-            Some expected => ^ independentResult s info {
-                Err code => Result.Err Check U8 (mapKernel code);
-                Ok stable => ^ stable.value {
-                    False => Result.Err Check U8 7;
-                    True => markCall s t tail info expected stable.work;
-                };
-            };
+            Some expected => checkTrailing s t tail info expected;
         };
     };
 };
@@ -1780,9 +1851,12 @@ parentCaptured = \ (state : RecState) (info : MatchBase)
     Sealed => Bool.False;
     Using site => ^ eqWord64 site info.subject.first {
         False => Bool.False;
-        True => ^ mentions info.base.term 0 {
-            True => Bool.True;
-            False => mentions step 0;
+        True => ^ varIndex info.subject.term {
+            None => Bool.False;
+            Some index => ^ mentions info.base.term index {
+                True => Bool.True;
+                False => mentions step index;
+            };
         };
     };
 };
