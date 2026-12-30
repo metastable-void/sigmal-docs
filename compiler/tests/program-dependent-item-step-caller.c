@@ -282,6 +282,11 @@ int main(int argc, char **argv) {
     static const char tree_source[] =
         "\1\1n\1lTree = #{ End; Node(child : Tree); };"
         "Tree.Node Tree.End";
+    static const char tree_match[] =
+        "^ Tree.End { End => Tree.End; Node c => c; }";
+    static const char tree_match_source[] =
+        "\1\1n\1lTree = #{ End; Node(child : Tree); };"
+        "^ Tree.End { End => Tree.End; Node c => c; }";
     if (definition(&tree_state, tree_definition, "Tree") != 0 ||
         tree_state.family_count != 1 ||
         step(&tree_state, 0, tree_final, &size) != 0)
@@ -292,10 +297,14 @@ int main(int argc, char **argv) {
                              SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 37;
-    if (step(&tree_state, 0,
-             "^ Tree.End { End => Tree.End; Node c => c; }", &size) != 4 ||
-        size != 1 || output[0] != 2)
+    if (step(&tree_state, 0, tree_match, &size) != 0)
         return 38;
+    if (dependentSourceCheck((const uint8_t *)tree_match_source,
+                             sizeof(tree_match_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 39;
     struct state byte_state = {.cursor = UINT64_C(0xfffffffd), .profile = 1};
     static const char byte_type[] = "U8=.b;";
     static const char byte_list[] = "List=.l;";

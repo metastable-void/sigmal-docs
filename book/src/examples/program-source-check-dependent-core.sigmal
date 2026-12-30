@@ -10,7 +10,9 @@
 :: not arm order.
 :: Structural enums with closed Nat fields, U8 fields in byte-list mode,
 :: or direct self fields add checked families and proof rows. Matches on a
-:: family with direct self fields remain outside this source subset.
+:: direct self field can inspect it but cannot yet call the defining function.
+:: shortcut: result-type inference needs a first arm without a self field;
+:: accept self fields in the first arm once its motive can be inferred.
 :: shortcut: a trailing binder in a recursive header must remain unchanged;
 :: an explicit function result and lambdas in the arms can change its argument.
 :: shortcut: a trailing parameter type may not mention the matched value;
@@ -1423,6 +1425,11 @@ firstBinder = \ (s : Check) (t : Row) (domain : Node)
     };
 };
 EnumBinderTarget = &{ domain : Term; stack : Stack; };
+enumFieldDomain = \ (family : Nat) (field : Term) -> Term =
+    ^ kernel.isSelfField field {
+        True => Term.Atom (Atom.FamilyRef family);
+        False => field;
+    };
 noEnumBinder = Result.Ok (Option EnumBinderTarget) U8
     (Option.None EnumBinderTarget);
 enumBinderTarget = \ (stack : Stack)
@@ -1439,7 +1446,7 @@ enumBinderTarget = \ (stack : Stack)
                 Cons domain remaining => Result.Ok
                     (Option EnumBinderTarget) U8
                     (Option.Some EnumBinderTarget (&{
-                        domain = domain;
+                        domain = enumFieldDomain info.family domain;
                         stack = List.Cons Entry (Entry.Matching
                             (Match.EnumFirst (&{
                                 node = info.node; family = info.family;
@@ -1454,7 +1461,7 @@ enumBinderTarget = \ (stack : Stack)
                 Cons domain remaining => Result.Ok
                     (Option EnumBinderTarget) U8
                     (Option.Some EnumBinderTarget (&{
-                        domain = domain;
+                        domain = enumFieldDomain info.family domain;
                         stack = List.Cons Entry (Entry.Matching
                             (Match.EnumSecond (&{
                                 subject = info.subject;
@@ -1598,9 +1605,7 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 = ^ kernel.familyAt family s.families {
     None => Result.Err Check U8 8;
     Some found => ^ found {
-        Structural info => ^ selfRows info.fields {
-            True => Result.Err Check U8 2;
-            False => ^ kernel.orderedEnumKeyList info.keys {
+        Structural info => ^ kernel.orderedEnumKeyList info.keys {
             None => Result.Err Check U8 2;
             Some keys => ^ findEnumKey keys (List.Nil Bytes)
                 t source base {
@@ -1610,7 +1615,6 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                     Some fields => beginEnumMatch s subject family keys key
                         fields rest work;
                 };
-            };
             };
         };
         ProfileNat => Result.Err Check U8 2;
@@ -1729,6 +1733,80 @@ enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
         };
     };
 };
+enumSelfCount = \ (fields : List Term) -> Nat = ^ fields {
+    Nil => 0;
+    Cons field rest => ^ kernel.isSelfField field {
+        True => Nat.S (enumSelfCount rest);
+        False => enumSelfCount rest;
+    };
+};
+enumAnswerLambdas = \ (count : Nat) (ty : Term) (depth : Nat)
+    (body : Term) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ count {
+    Zero => Result.Ok (kernel.Progress Term) U8
+        (&{ value = body; work = work; });
+    S rest => ^ kernel.shiftBy depth ty work {
+        Err code => Result.Err (kernel.Progress Term) U8
+            (mapKernel code);
+        Ok domain => ^ enumAnswerLambdas rest ty (Nat.S depth) body
+            domain.work {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok inner => Result.Ok (kernel.Progress Term) U8 (&{
+                value = Term.Lam (&{
+                    left = domain.value; right = inner.value;
+                });
+                work = inner.work;
+            });
+        };
+    };
+};
+enumArmLambdas = \ (fields : List Term) (ty : Term) (body : Term)
+    (depth : Nat) (answers : Nat) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ fields {
+    Nil => ^ kernel.shiftBy answers body work {
+        Err code => Result.Err (kernel.Progress Term) U8
+            (mapKernel code);
+        Ok shifted => enumAnswerLambdas answers ty depth
+            shifted.value shifted.work;
+    };
+    Cons _ rest => ^ body {
+        Lam pair => ^ enumArmLambdas rest ty pair.right
+            (Nat.S depth) answers work {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok inner => Result.Ok (kernel.Progress Term) U8 (&{
+                value = Term.Lam (&{
+                    left = pair.left; right = inner.value;
+                });
+                work = inner.work;
+            });
+        };
+        Var _ => Result.Err (kernel.Progress Term) U8 7;
+        Def _ => Result.Err (kernel.Progress Term) U8 7;
+        Sort _ => Result.Err (kernel.Progress Term) U8 7;
+        Pi _ => Result.Err (kernel.Progress Term) U8 7;
+        App _ => Result.Err (kernel.Progress Term) U8 7;
+        Let _ => Result.Err (kernel.Progress Term) U8 7;
+        Atom _ => Result.Err (kernel.Progress Term) U8 7;
+    };
+};
+:: DECISION(2026-12-31): Add one hidden lambda per direct self field after all visible field lambdas. Why: the kernel's structural recursor binds all fields before their induction answers.
+enumArmAnswers = \ (fields : List Term) (ty : Term)
+    (branch : Node) (work : Nat)
+    -> Result (kernel.Progress Node) U8 = {
+    count = enumSelfCount fields;
+    ^ count {
+        Zero => Result.Ok (kernel.Progress Node) U8 (&{
+            value = branch; work = work;
+        });
+        S _ => ^ enumArmLambdas fields ty branch.term 0 count work {
+            Err code => Result.Err (kernel.Progress Node) U8 code;
+            Ok prepared => Result.Ok (kernel.Progress Node) U8 (&{
+                value = node prepared.value branch.first branch.end;
+                work = prepared.work;
+            });
+        };
+    }
+};
 enumBase = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) (subject : EnumSubject) (branch : Node)
     (tail : Stack) -> Result Check U8 = ^ subject.remaining {
@@ -1744,18 +1822,23 @@ enumBase = \ (s : Check) (t : Row) (source : Bytes)
                 None => Result.Err Check U8 8;
                 Some firstFields => ^ enumCandidate s branch firstFields {
                     Err code => Result.Err Check U8 code;
-                    Ok candidate => Result.Ok Check U8 (replace s
+                    Ok candidate => ^ enumArmAnswers firstFields
+                        candidate.ty branch candidate.work {
+                    Err code => Result.Err Check U8 code;
+                    Ok prepared => Result.Ok Check U8 (replace s
                         (List.Cons Entry (Entry.Matching
                             (Match.EnumSecond (&{
                                 family = subject.family;
                                 keys = subject.keys; pending = next;
                                 remaining = fields; bound = 0;
                                 arms = List.Cons EnumArm (&{
-                                    key = subject.pending; branch = branch;
+                                    key = subject.pending;
+                                    branch = prepared.value;
                                 }) (List.Nil EnumArm);
                                 ty = candidate.ty; level = candidate.level;
                                 subject = subject.node;
-                            }))) tail) s.context s.bounds candidate.work);
+                            }))) tail) s.context s.bounds prepared.work);
+                    };
                 };
             };
         };
@@ -1771,16 +1854,24 @@ enumContinue = \ (s : Check) (t : Row) (source : Bytes)
         None => Result.Err Check U8 7;
         Some next => ^ enumFields s.families found.family next {
             None => Result.Err Check U8 8;
-            Some fields => Result.Ok Check U8 (replace s
+            Some fields => ^ enumFields s.families found.family
+                found.pending {
+            None => Result.Err Check U8 8;
+            Some previous => ^ enumArmAnswers previous found.ty branch
+                s.work {
+            Err code => Result.Err Check U8 code;
+            Ok prepared => Result.Ok Check U8 (replace s
                 (List.Cons Entry (Entry.Matching (Match.EnumSecond (&{
                     subject = found.subject; family = found.family;
                     keys = found.keys; pending = next;
                     remaining = fields; bound = 0;
                     arms = List.Cons EnumArm (&{
-                        key = found.pending; branch = branch;
+                        key = found.pending; branch = prepared.value;
                     }) found.arms;
                     ty = found.ty; level = found.level;
-                }))) tail) s.context s.bounds s.work);
+                }))) tail) s.context s.bounds prepared.work);
+            };
+            };
         };
     };
 };
@@ -2049,7 +2140,15 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
 enumFinish = \ (s : Check) (t : Row) (second : Node)
     (found : EnumBase) (rest : Stack) -> Result Check U8 =
     ^ found.remaining {
-    Nil => enumFinishOld s t second found rest;
+    Nil => ^ enumFields s.families found.family found.pending {
+        None => Result.Err Check U8 8;
+        Some fields => ^ enumArmAnswers fields found.ty second s.work {
+            Err code => Result.Err Check U8 code;
+            Ok prepared => enumFinishOld
+                (replace s s.stack s.context s.bounds prepared.work)
+                t prepared.value found rest;
+        };
+    };
     Cons _ _ => Result.Err Check U8 7;
 };
 enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)

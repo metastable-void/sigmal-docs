@@ -131,6 +131,29 @@ static const char recursive_enum_asymmetric_source[] =
     "Nat=.nat;Other = #{ X; };"
     "Tree = #{ End; Node(value : Nat) (child : Tree); };"
     "Tree.Node 7 Tree.End";
+static const char recursive_enum_match_source[] =
+    "Tree = #{ End; Node(child : Tree); };"
+    "pred = \\ (t : Tree) -> Tree = ^ t {"
+    "End => Tree.End; Node child => child; };"
+    "pred (Tree.Node (Tree.Node Tree.End))";
+static const char recursive_enum_match_two_source[] =
+    "Tree = #{ End; Fork(left : Tree) (right : Tree); };"
+    "pick = \\ (t : Tree) -> Tree = ^ t {"
+    "End => Tree.End; Fork left right => left; }; pick";
+static const char recursive_enum_match_mixed_source[] =
+    "Nat=.nat;Tree = #{ End;"
+    "Fork(left : Tree) (value : Nat) (right : Tree); };"
+    "pick = \\ (t : Tree) -> Nat = ^ t {"
+    "End => 0; Fork left value right => value; };"
+    "pick (Tree.Fork Tree.End 7 Tree.End)";
+static const char recursive_enum_match_bad_call[] =
+    "Nat=.nat;Tree = #{ End; Node(child : Tree); };"
+    "size = \\ (t : Tree) -> Nat = ^ t {"
+    "End => 0; Node child => Nat.S (size child); }; size";
+static const char recursive_enum_match_outer_type[] =
+    "Tree = #{ End; Fork(left : Tree) (right : Tree); };"
+    "choose = \\ (A : $ { 0 }) (x : A) (t : Tree) -> A = ^ t {"
+    "End => x; Fork left right => x; }; choose";
 static const char enum_fields_alias_source[] =
     "Nat=.nat;N=Nat;Row = #{ Name (value : N); }; Row.Name 3";
 static const char enum_fields_match_source[] =
@@ -1244,6 +1267,23 @@ int check_dependent_source(void) {
     if (source_key("nat", recursive_enum_asymmetric_source, package,
                    sizeof(package), &length) != 0 || !replays(package, length))
         return 248;
+    if (source(recursive_enum_match_source, package,
+               sizeof(package), &length) != 0 || !replays(package, length))
+        return 237;
+    if (source(recursive_enum_match_two_source, package,
+               sizeof(package), &length) != 0 || !replays(package, length))
+        return 238;
+    if (source_key("nat", recursive_enum_match_mixed_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 239;
+    if (source_key("nat", recursive_enum_match_bad_call,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 179;
+    if (source(recursive_enum_match_outer_type, package,
+               sizeof(package), &length) != 0 || !replays(package, length))
+        return 178;
     if (source("Other = #{ X; }; Tree = #{ End;"
                "Fork(left : Tree) (right : Tree); };"
                "Tree.Fork Tree.End (Tree.Fork Tree.End Tree.End)",
@@ -1269,8 +1309,8 @@ int check_dependent_source(void) {
         return 243;
     if (source("Tree = #{ End; Node(child : Tree); };"
                "^ Tree.End { End => Tree.End; Node c => c; }",
-               answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 2)
+               package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
         return 244;
     if (source("T = \\ (x : #{ End; Node(c : T); })"
                " -> $ { 0 } = $ { 0 };",
@@ -1475,6 +1515,16 @@ int main(int argc, char **argv) {
         text = recursive_enum_asymmetric_source;
         key = "nat";
     }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-match") == 0)
+        text = recursive_enum_match_source;
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-match-two") == 0)
+        text = recursive_enum_match_two_source;
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-match-mixed") == 0) {
+        text = recursive_enum_match_mixed_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-match-outer-type") == 0)
+        text = recursive_enum_match_outer_type;
     else if (argc == 2 && strcmp(argv[1], "enum-fields-alias") == 0) {
         text = enum_fields_alias_source;
         key = "nat";
