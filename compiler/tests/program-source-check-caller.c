@@ -275,6 +275,8 @@ int check_source_check(void) {
             length != 1 || output[0] != 253)
             return 18;
     }
+    if (!fails("^ 0 { Zero => 0; S k => k; }", 2))
+        return 97;
     return scratch[524288] == UINT64_C(0x123456789abcdef0) ? 0 : 11;
 }
 

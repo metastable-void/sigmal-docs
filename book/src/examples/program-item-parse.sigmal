@@ -3,18 +3,24 @@
    shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; widen;
    widenWord; } = .machine;
 
-:: Parse names, numerals, grouping, application, function types, and
-:: named lambda parameters in the initial source subset.
+:: Parse names, numerals, grouping, application, function types, named
+:: lambda parameters, and a two-arm Nat match in the initial source subset.
 :: Input is 17-byte token records, including EOF. The resolver can fold
 :: `$ { numeral }` into a synthetic kind-11 token before parsing.
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
-:: 6 binder, 7 lambda close (one per parameter), 11 a resolver-folded sort.
+:: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
+:: 13 second arm key, 14 match close. The match uses Zero then S binder;
+:: checking the key spellings belongs to the dependent source checker.
+:: After kind 13, kind 6 has no domain row; a match checker must give its
+:: binder the scrutinee family's constructor-field type before kind 7.
+:: shortcut: only a nullary first arm and unary second arm have rows;
+:: generalize the arm stream when other families are elaborated.
 :: Leaf and binder spans cover their tokens. The outermost composite row
 :: includes grouping; inner lambda closes retain their written spans.
 :: Err is one byte: 1 invalid, 2 unsupported, 3 step allowance spent,
 :: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
-:: Each written parameter counts toward this seed's 63-level tree limit.
+:: Each written lambda parameter counts toward this seed's 63-level tree limit.
 :: The U32 allowance counts parser steps. A folded sort and its numeral
 :: record form one step.
 :: shortcut: records come from the pinned scanner; validate them before
@@ -46,7 +52,12 @@ Phase = #{
 };
 LambdaFrame = &{ base : Base; phase : Phase;
                 outer : List BinderType; count : U8; };
-Frame = #{ Group(base : Base); Lambda(info : LambdaFrame); };
+MatchStage = #{ Subject; ZeroKey; ZeroArrow; ZeroBody;
+    SKey; SBinder; SArrow; SBody; Close; };
+MatchFrame = &{ base : Base; stage : MatchStage;
+    deepest : U8; binder : Binder; };
+Frame = #{ Group(base : Base); Lambda(info : LambdaFrame);
+    Match(info : MatchFrame); };
 State = &{ frames : List Frame; arrows : List Tree; depth : U8;
            current : Option Tree;
            previous : U64; rows : Entries; };
@@ -189,10 +200,26 @@ withPhase = \ (s : State) (rest : List Frame) (info : LambdaFrame)
     arrows = s.arrows; depth = s.depth; current = s.current;
     previous = end; rows = s.rows;
 });
+matchStep = \ (s : State) (rest : List Frame) (info : MatchFrame)
+    (rows : Entries) (end : U64) -> Step = Step.Continue (&{
+    frames = List.Cons Frame (Frame.Match info) rest;
+    arrows = List.Nil Tree; depth = wrapAdd8 info.base.depth 1;
+    current = Option.None Tree; previous = end; rows = rows;
+});
+nextMatch = \ (s : State) (rest : List Frame) (info : MatchFrame)
+    (stage : MatchStage) (deepest : U8) (binder : Binder)
+    (rows : Entries) (end : U64) -> Option Step =
+    Option.Some Step (matchStep s rest (&{
+        base = info.base; stage = stage;
+        deepest = deepest; binder = binder;
+    }) rows end);
+maxDepth = \ (a : U8) (b : U8) -> U8 =
+    ^ ltWord8 a b { True => b; False => a; };
 hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
     Nil => Bool.False;
     Cons frame rest => ^ frame {
         Group _ => Bool.True;
+        Match _ => Bool.True;
         Lambda info => ^ info.phase {
             Domain _ => Bool.True;
             Body _ => hasCloser rest;
@@ -231,6 +258,10 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
     });
     Cons frame rest => ^ frame {
         Group _ => Result.Ok State U8 (&{
+            frames = frames; arrows = arrows; depth = depth;
+            current = current; previous = previous; rows = rows;
+        });
+        Match _ => Result.Ok State U8 (&{
             frames = frames; arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
@@ -296,10 +327,109 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
         };
     };
 };
+badMatchToken = \ (kind : U8) -> Step = ^ eqWord8 kind 2 {
+    True => Step.Failure 1;
+    False => ^ eqWord8 kind 5 {
+        True => Step.Failure 1;
+        False => Step.Failure 2;
+    };
+};
+matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
+    (rest : List Frame) -> Option Step = ^ info.stage {
+    Subject => ^ eqWord8 t.kind 123 {
+        False => Option.None Step;
+        True => ^ s.current {
+            None => Option.Some Step (Step.Failure 1);
+            Some subject => ^ finishArrows s.arrows subject s.rows {
+                Err code => Option.Some Step (Step.Failure code);
+                Ok done => nextMatch s rest info MatchStage.ZeroKey
+                    done.tree.depth info.binder done.rows t.end;
+            };
+        };
+    };
+    ZeroKey => ^ eqWord8 t.kind 1 {
+        False => Option.Some Step (badMatchToken t.kind);
+        True => nextMatch s rest info MatchStage.ZeroArrow
+            info.deepest info.binder
+            (entry (&{ kind = 12; first = t.first; end = t.end; }) s.rows)
+            t.end;
+    };
+    ZeroArrow => ^ eqWord8 t.kind 129 {
+        False => Option.Some Step (badMatchToken t.kind);
+        True => nextMatch s rest info MatchStage.ZeroBody
+            info.deepest info.binder s.rows t.end;
+    };
+    ZeroBody => ^ eqWord8 t.kind 59 {
+        False => Option.None Step;
+        True => ^ s.current {
+            None => Option.Some Step (Step.Failure 1);
+            Some body => ^ finishArrows s.arrows body s.rows {
+                Err code => Option.Some Step (Step.Failure code);
+                Ok done => nextMatch s rest info MatchStage.SKey
+                    (maxDepth info.deepest done.tree.depth)
+                    info.binder done.rows t.end;
+            };
+        };
+    };
+    SKey => ^ eqWord8 t.kind 1 {
+        False => Option.Some Step (badMatchToken t.kind);
+        True => nextMatch s rest info MatchStage.SBinder
+            info.deepest info.binder
+            (entry (&{ kind = 13; first = t.first; end = t.end; }) s.rows)
+            t.end;
+    };
+    SBinder => ^ eqWord8 t.kind 1 {
+        False => Option.Some Step (badMatchToken t.kind);
+        True => nextMatch s rest info MatchStage.SArrow
+            info.deepest (&{ first = t.first; end = t.end; })
+            (entry (&{ kind = 6; first = t.first; end = t.end; }) s.rows)
+            t.end;
+    };
+    SArrow => ^ eqWord8 t.kind 129 {
+        False => Option.Some Step (badMatchToken t.kind);
+        True => nextMatch s rest info MatchStage.SBody
+            info.deepest info.binder s.rows t.end;
+    };
+    SBody => ^ eqWord8 t.kind 59 {
+        False => Option.None Step;
+        True => ^ s.current {
+            None => Option.Some Step (Step.Failure 1);
+            Some body => ^ finishArrows s.arrows body s.rows {
+                Err code => Option.Some Step (Step.Failure code);
+                Ok done => nextMatch s rest info MatchStage.Close
+                    (maxDepth info.deepest done.tree.depth) info.binder
+                    (entry (&{ kind = 7; first = info.binder.first;
+                        end = done.tree.end; }) done.rows) t.end;
+            };
+        };
+    };
+    Close => ^ eqWord8 t.kind 125 {
+        False => Option.Some Step (badMatchToken t.kind);
+        True => ^ eqWord8 info.deepest 63 {
+            True => Option.Some Step (Step.Failure 4);
+            False => {
+                tree : Tree = &{ kind = 14; first = info.base.first;
+                    end = t.end; depth = wrapAdd8 info.deepest 1; };
+                rows = entry (&{ kind = 14; first = tree.first;
+                    end = tree.end; }) s.rows;
+                ^ merge info.base.parent tree rows {
+                    Err code => Option.Some Step (Step.Failure code);
+                    Ok joined => Option.Some Step (Step.Continue (&{
+                        frames = rest; arrows = info.base.arrows;
+                        depth = info.base.depth;
+                        current = Option.Some Tree joined.tree;
+                        previous = t.end; rows = joined.rows;
+                    }));
+                }
+            };
+        };
+    };
+};
 phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
     Nil => Option.None Step;
     Cons frame rest => ^ frame {
         Group _ => Option.None Step;
+        Match info => matchPhaseStep s t info rest;
         Lambda info => ^ info.phase {
             Open => ^ eqWord8 t.kind 40 {
                 True => Option.Some Step
@@ -404,6 +534,23 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
         };
     };
 };
+braceSigil = \ (kind : U8) -> Bool = ^ eqWord8 kind 35 {
+    True => Bool.True;
+    False => ^ eqWord8 kind 36 {
+        True => Bool.True;
+        False => ^ eqWord8 kind 38 {
+            True => Bool.True;
+            False => eqWord8 kind 64;
+        };
+    };
+};
+sigilOpensBrace = \ (t : Token) -> Bool = ^ braceSigil t.kind {
+    False => Bool.False;
+    True => ^ token t.rest {
+        None => Bool.False;
+        Some next => eqWord8 next.kind 123;
+    };
+};
 ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
     True => ^ t.rest {
         Cons _ _ => Step.Failure 1;
@@ -448,6 +595,7 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                             None => Step.Failure 1;
                             Some action => action;
                         };
+                        Match _ => Step.Failure 1;
                         Group base => ^ closed.current {
                             None => Step.Failure 1;
                             Some tree => ^ finishArrows
@@ -511,24 +659,27 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                         });
                     };
                     False => ^ leaf t.kind {
-                        True => {
-                            kind = leafKind t.kind;
-                            ^ merge s.current (&{
-                                kind = kind; first = t.first;
-                                end = t.end;
-                                depth = ^ eqWord8 kind 11 {
-                                    True => 2; False => 1;
-                                };
-                            }) (entry (&{ kind = kind; first = t.first;
-                                end = t.end; }) s.rows) {
-                                Err code => Step.Failure code;
-                                Ok joined => Step.Continue (&{
-                                    frames = s.frames; arrows = s.arrows;
-                                    depth = s.depth;
-                                    current = Option.Some Tree joined.tree;
-                                    previous = t.end; rows = joined.rows;
-                                });
-                            }
+                        True => ^ sigilOpensBrace t {
+                            True => Step.Failure 2;
+                            False => {
+                                kind = leafKind t.kind;
+                                ^ merge s.current (&{
+                                    kind = kind; first = t.first;
+                                    end = t.end;
+                                    depth = ^ eqWord8 kind 11 {
+                                        True => 2; False => 1;
+                                    };
+                                }) (entry (&{ kind = kind; first = t.first;
+                                    end = t.end; }) s.rows) {
+                                    Err code => Step.Failure code;
+                                    Ok joined => Step.Continue (&{
+                                        frames = s.frames; arrows = s.arrows;
+                                        depth = s.depth;
+                                        current = Option.Some Tree joined.tree;
+                                        previous = t.end; rows = joined.rows;
+                                    });
+                                }
+                            };
                         };
                         False => ^ eqWord8 t.kind 0 {
                             True => Step.Failure 1;
@@ -538,6 +689,37 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                 };
             };
         };
+    };
+};
+startMatch = \ (s : State) (t : Token) -> Step =
+    ^ eqWord8 s.depth 63 {
+    True => Step.Failure 4;
+    False => Step.Continue (&{
+        frames = List.Cons Frame (Frame.Match (&{
+            base = &{ parent = s.current; arrows = s.arrows;
+                depth = s.depth; first = t.first; };
+            stage = MatchStage.Subject; deepest = 0;
+            binder = &{ first = 0; end = 0; };
+        })) s.frames;
+        arrows = List.Nil Tree; depth = wrapAdd8 s.depth 1;
+        current = Option.None Tree; previous = t.end; rows = s.rows;
+    });
+};
+closeMatchDelimiter = \ (s : State) (t : Token) -> Step =
+    ^ closeBodies s.frames s.current s.arrows s.rows
+        s.depth s.previous Bool.True {
+    Err code => Step.Failure code;
+    Ok closed => ^ phaseStep closed t {
+        None => Step.Failure 2;
+        Some action => action;
+    };
+};
+matchDelimiter = \ (s : State) (t : Token) -> Step =
+    ^ eqWord8 t.kind 123 {
+    False => closeMatchDelimiter s t;
+    True => ^ s.current {
+        None => Step.Failure 2;
+        Some _ => closeMatchDelimiter s t;
     };
 };
 Prepared = &{ current : Token; state : State; };
@@ -593,7 +775,26 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
                         Ok ready => {
                             action : Step = ^ phaseStep
                                 ready.state ready.current {
-                                None => ordinary ready.state ready.current;
+                                None => ^ eqWord8 ready.current.kind 94 {
+                                    True => startMatch ready.state
+                                        ready.current;
+                                    False => ^ eqWord8 ready.current.kind 123 {
+                                        True => matchDelimiter ready.state
+                                            ready.current;
+                                        False => ^ eqWord8
+                                            ready.current.kind 59 {
+                                            True => matchDelimiter ready.state
+                                                ready.current;
+                                            False => ^ eqWord8
+                                                ready.current.kind 125 {
+                                                True => matchDelimiter
+                                                    ready.state ready.current;
+                                                False => ordinary ready.state
+                                                    ready.current;
+                                            };
+                                        };
+                                    };
+                                };
                                 Some special => special;
                             };
                             ^ action {

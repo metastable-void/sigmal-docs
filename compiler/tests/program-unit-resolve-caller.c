@@ -276,6 +276,35 @@ int check_unit_resolve(void) {
     if (!fails("x", 0, 10, 5) || !fails("x = x;", 0, 20, 5) ||
         !fails("a = b; b = 1; a", 0, 30, 5))
         return 6;
+    if (run("n=1;^ n { Zero => 0; S k => k; }", 0, 35,
+            output, &length) != 0 || length != 10 * 17 ||
+        !row(output, 2, 8, 6, 0) || !row(output, 3, 12, 10, 14) ||
+        !row(output, 5, 13, 21, 22) || !row(output, 6, 6, 23, 24) ||
+        !row(output, 7, 8, 28, 23) || !row(output, 9, 14, 4, 32))
+        return 99;
+    if (!fails("n=1;^ n { Zero => k; S k => k; }", 0, 35, 5) ||
+        !fails("n=1;^ n { Zero => 0; S k => k; } k", 0, 40, 5))
+        return 100;
+    if (run("n=1;^ n { Zero => 0; S n => n; }", 0, 35,
+            output, &length) != 0 || !row(output, 7, 8, 28, 23))
+        return 101;
+    if (run("n=1;^ n { Zero => 0; S k => ^ k { Zero => 0; S j => j; }; }",
+            0, 60, output, &length) != 0 || length != 17 * 17 ||
+        !row(output, 16, 14, 4, 59))
+        return 102;
+    if (run("N=1;\\ (n : N) -> N = ^ n { Zero => 0; S k => k; }",
+            0, 60, output, &length) != 0)
+        return 103;
+    if (length != 14 * 17)
+        return 104;
+    if (!row(output, 13, 7, 4, 49))
+        return 105;
+    if (!fails("& = 1; ^ & { Zero => 0; S k => k; }", 0, 40, 2))
+        return 106;
+    if (!fails("n=1;^ n { True => 1; False => 0; }", 0, 40, 2))
+        return 108;
+    if (!fails("N=1;f=\\ (x : N) -> N = { x };f", 0, 40, 2))
+        return 109;
     if (!fails("a = 1; a = 2; a", 0, 30, 6))
         return 7;
     if (!fails("a = 1", 0, 20, 1) || !fails("1;", 0, 10, 1) ||

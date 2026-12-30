@@ -10,6 +10,8 @@
 :: The U32 word limits parser steps after scanning, including EOF. A
 :: `$ { numeral }` becomes one synthetic parser step (two token records) and
 :: spends one unit.
+:: Braces keep match-arm semicolons inside the item; the parser checks their
+:: structure. The resolver gives an S-arm binder the usual kind-6/7 scope.
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder
@@ -209,7 +211,9 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                     True => Result.Ok Item U8 (&{ rows = reverse acc empty;
                         tail = t.rest; stop = 59; stopFirst = t.first;
                         stopEnd = t.end; remaining = k; });
-                    False => Result.Err Item U8 1;
+                    False => take k depth t.rest (row (&{
+                        kind = t.kind; first = t.first; end = t.end;
+                    }) acc);
                 };
                 False => ^ eqWord8 t.kind 36 {
                 True => ^ beforeKey acc {
@@ -254,9 +258,19 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
                 };
                 };
                 False => ^ eqWord8 t.kind 123 {
-                    True => Result.Err Item U8 2;
+                    True => ^ eqWord8 depth 63 {
+                        True => Result.Err Item U8 4;
+                        False => take k (wrapAdd8 depth 1) t.rest
+                            (row (&{ kind = t.kind; first = t.first;
+                                end = t.end; }) acc);
+                    };
                     False => ^ eqWord8 t.kind 125 {
-                        True => Result.Err Item U8 2;
+                        True => ^ eqWord8 depth 0 {
+                            True => Result.Err Item U8 1;
+                            False => take k (wrapSub8 depth 1) t.rest
+                                (row (&{ kind = t.kind; first = t.first;
+                                    end = t.end; }) acc);
+                        };
                         False => ^ eqWord8 t.kind 40 {
                             True => ^ eqWord8 depth 63 {
                                 True => Result.Err Item U8 4;

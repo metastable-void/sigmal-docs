@@ -423,6 +423,66 @@ int check_item_parse(void) {
     token(input + 190 * 17, 5, 253, 253);
     if (run(input, 191, output, &length) != 4 || length != 1 || output[0] != 4)
         return 22;
+    static const struct {
+        uint8_t kind;
+        uint64_t first, end;
+    } match[] = {
+        {94, 0, 1}, {1, 2, 3}, {123, 4, 5},
+        {1, 6, 10}, {129, 11, 13}, {2, 14, 15}, {59, 15, 16},
+        {1, 17, 18}, {1, 19, 20}, {129, 21, 23},
+        {1, 24, 25}, {59, 25, 26}, {125, 27, 28}, {5, 28, 28},
+    };
+    for (size_t i = 0; i < sizeof(match) / sizeof(match[0]); ++i)
+        token(input + i * 17, match[i].kind, match[i].first, match[i].end);
+    if (run(input, sizeof(match) / sizeof(match[0]), output, &length) != 0 ||
+        length != 8 * 17 || !equal(output, 0, 1, 2, 3) ||
+        !equal(output, 1, 12, 6, 10) || !equal(output, 2, 2, 14, 15) ||
+        !equal(output, 3, 13, 17, 18) || !equal(output, 4, 6, 19, 20) ||
+        !equal(output, 5, 1, 24, 25) || !equal(output, 6, 7, 19, 25) ||
+        !equal(output, 7, 14, 0, 28))
+        return 95;
+    token(input + 3 * 17, 2, 6, 10);
+    if (run(input, sizeof(match) / sizeof(match[0]), output, &length) != 4 ||
+        length != 1 || output[0] != 1)
+        return 96;
+    token(input, 1, 0, 1);
+    for (size_t i = 0; i < sizeof(match) / sizeof(match[0]); ++i)
+        token(input + (i + 1) * 17, match[i].kind,
+              match[i].first + 2, match[i].end + 2);
+    if (run(input, 1 + sizeof(match) / sizeof(match[0]), output,
+            &length) != 0 || length != 10 * 17 ||
+        !equal(output, 8, 14, 2, 30) || !equal(output, 9, 4, 0, 30))
+        return 97;
+    {
+        size_t count = 0;
+        uint64_t at = 0;
+        const uint8_t open[] = {94, 1, 123, 1, 129};
+        for (size_t i = 0; i < sizeof(open); ++i) {
+            token(input + 17 * count++, open[i], at, at + 1);
+            ++at;
+        }
+        for (size_t i = 0; i < 32; ++i) {
+            token(input + 17 * count++, 2, at, at + 1); ++at;
+            token(input + 17 * count++, 128, at, at + 1); ++at;
+        }
+        token(input + 17 * count++, 2, at, at + 1); ++at;
+        const uint8_t middle[] = {59, 1, 1, 129};
+        for (size_t i = 0; i < sizeof(middle); ++i) {
+            token(input + 17 * count++, middle[i], at, at + 1);
+            ++at;
+        }
+        for (size_t i = 0; i < 31; ++i) {
+            token(input + 17 * count++, 2, at, at + 1); ++at;
+            token(input + 17 * count++, 128, at, at + 1); ++at;
+        }
+        token(input + 17 * count++, 2, at, at + 1); ++at;
+        token(input + 17 * count++, 59, at, at + 1); ++at;
+        token(input + 17 * count++, 125, at, at + 1); ++at;
+        token(input + 17 * count++, 5, at, at);
+        if (run(input, count, output, &length) != 0 ||
+            length != 134 * 17 || !equal(output, 133, 14, 0, at))
+            return 98;
+    }
     return scratch[262144] == UINT64_C(0x123456789abcdef0) ? 0 : 6;
 }
 

@@ -368,6 +368,10 @@ int check_dependent_source(void) {
     if (source_key("nat", poly_nat_source, package,
                    sizeof(package), &length) != 0 || !replays(package, length))
         return 32;
+    if (source_key("nat", "Nat = .nat; ^ 0 { Zero => 0; S k => k; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 33;
     return 0;
 }
 

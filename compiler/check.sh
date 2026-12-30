@@ -1099,7 +1099,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/item-parse-caller.wasm" -r check_item_parse)" = \
             'check_item_parse() => i32:0'
         "$cli" x86_64-object unitResolve program/1 \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 20000000 --check-nodes 1000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1110,7 +1110,7 @@ case $(uname -s):$(uname -m) in
             "$work/unit-resolve.o" -o "$work/unit-resolve-caller"
         "$work/unit-resolve-caller"
         "$cli" wasm32-object unitResolve program/1 \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 20000000 --check-nodes 1000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1247,7 +1247,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/simple-check-caller.wasm" -r check_simple)" = \
             'check_simple() => i32:0'
         "$cli" x86_64-object sourceCheck program/1 \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 20000000 --check-nodes 1000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
@@ -1467,7 +1467,7 @@ case $(uname -s):$(uname -m) in
             -o "$work/source-proof-dependent-pipeline-id-caller"
         "$work/source-proof-dependent-pipeline-id-caller"
         "$cli" wasm32-object sourceCheck program/1 \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 20000000 --check-nodes 1000000 \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
