@@ -10,13 +10,13 @@
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
-:: convert to compact numerals, List recurses at Nil and Cons, and fieldless
-:: structural enums reduce by constructor key.
+:: convert to compact numerals, List recurses at Nil and Cons, and
+:: structural enums with closed Nat or Unit fields reduce by constructor key.
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
-:: shortcut: list lookups, Nat index comparisons, enum key ordering, and
-:: recursor-spine discovery are uncharged;
+:: shortcut: list and field-row lookups, Nat index comparisons, enum key
+:: ordering, generated arm types, and constructor-spine discovery are uncharged;
 :: account for them in the full resource contract.
 Bytes = List U8;
 bytes = .std.core.bytes;
@@ -44,7 +44,8 @@ Definitions = List Definition;
 Context = List Term;
 :: DECISION(2026-12-30): Resolve structural atoms through checked family rows. Why: package terms cannot authorize undeclared types or constructors. Rejected: storing term signatures inside Atom (nested recursive data).
 Family = #{ ProfileNat; ProfileUnit; ProfileList; ProfileU8;
-    Structural(info : &{ level : Nat; keys : List Bytes; });
+    Structural(info : &{ level : Nat; keys : List Bytes;
+        fields : List (List Term); });
 };
 Families = List Family;
 noFamilies = List.Nil Family;
@@ -136,6 +137,11 @@ orderedEnumKeyList = \ (keys : List Bytes) -> Option (List Bytes) =
     Nil => Option.None (List Bytes);
     Cons _ _ => sortEnumKeys keys;
 };
+emptyFieldRows = \ (keys : List Bytes) -> List (List Term) = ^ keys {
+    Nil => List.Nil (List Term);
+    Cons _ rest => List.Cons (List Term) (List.Nil Term)
+        (emptyFieldRows rest);
+};
 familyAt = \ (index : Nat) (families : Families) -> Option Family =
     ^ index {
     Zero => ^ families {
@@ -192,6 +198,124 @@ keysInWork = \ (left : List Bytes) -> List Bytes -> Nat
         };
     };
 };
+sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
+    Atom a => ^ right {
+        Atom b => ^ a {
+            Nat => ^ b { Nat => Bool.True; Unit => Bool.False;
+                UnitValue => Bool.False; Number _ => Bool.False;
+                Successor => Bool.False; NatRec _ => Bool.False;
+                Rec _ => Bool.False; FamilyRef _ => Bool.False;
+                ConstructorRef _ => Bool.False; };
+            Unit => ^ b { Unit => Bool.True; Nat => Bool.False;
+                UnitValue => Bool.False; Number _ => Bool.False;
+                Successor => Bool.False; NatRec _ => Bool.False;
+                Rec _ => Bool.False; FamilyRef _ => Bool.False;
+                ConstructorRef _ => Bool.False; };
+            UnitValue => Bool.False; Number _ => Bool.False;
+            Successor => Bool.False; NatRec _ => Bool.False;
+            Rec _ => Bool.False; FamilyRef _ => Bool.False;
+            ConstructorRef _ => Bool.False;
+        };
+        Var _ => Bool.False; Def _ => Bool.False;
+        Sort _ => Bool.False; Pi _ => Bool.False;
+        Lam _ => Bool.False; App _ => Bool.False;
+        Let _ => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False;
+};
+validClosedField = \ (field : Term) -> Bool = ^ field {
+    Atom atom => ^ atom {
+        Nat => Bool.True; Unit => Bool.True;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False; FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False;
+};
+validClosedFields = \ (fields : List Term) -> Nat
+    -> Result (Progress Bool) U8 = ^ fields {
+    Nil => \ (work : Nat) -> Result (Progress Bool) U8 =
+        okBool Bool.True work;
+    Cons field rest => \ (work : Nat) -> Result (Progress Bool) U8 =
+        ^ work {
+            Zero => failBool 3;
+            S spare => ^ validClosedField field {
+                False => okBool Bool.False spare;
+                True => validClosedFields rest spare;
+            };
+        };
+};
+validFieldRows = \ (keys : List Bytes) (rows : List (List Term))
+    (work : Nat) -> Result (Progress Bool) U8 = ^ keys {
+    Nil => ^ rows {
+        Nil => okBool Bool.True work;
+        Cons _ _ => okBool Bool.False work;
+    };
+    Cons _ rest => ^ rows {
+        Nil => okBool Bool.False work;
+        Cons fields tail => ^ validClosedFields fields work {
+            Err code => failBool code;
+            Ok checked => ^ checked.value {
+                False => okBool Bool.False checked.work;
+                True => validFieldRows rest tail checked.work;
+            };
+        };
+    };
+};
+findFieldRow = \ (keys : List Bytes) (rows : List (List Term))
+    (key : Bytes) -> Option (List Term) = ^ keys {
+    Nil => Option.None (List Term);
+    Cons first rest => ^ rows {
+        Nil => Option.None (List Term);
+        Cons fields tail => ^ sameBytes key first {
+            True => Option.Some (List Term) fields;
+            False => findFieldRow rest tail key;
+        };
+    };
+};
+sameClosedFieldsWork = \ (left : List Term) (right : List Term)
+    (work : Nat) -> Result (Progress Bool) U8 = ^ left {
+    Nil => ^ right {
+        Nil => okBool Bool.True work;
+        Cons _ _ => okBool Bool.False work;
+    };
+    Cons first rest => ^ right {
+        Nil => okBool Bool.False work;
+        Cons other tail => ^ work {
+            Zero => failBool 3;
+            S spare => ^ sameClosedField first other {
+                False => okBool Bool.False spare;
+                True => sameClosedFieldsWork rest tail spare;
+            };
+        };
+    };
+};
+sameFieldRowsWork = \ (keys : List Bytes) (rows : List (List Term))
+    (otherKeys : List Bytes) (otherRows : List (List Term)) (work : Nat)
+    -> Result (Progress Bool) U8 = ^ keys {
+    Nil => okBool Bool.True work;
+    Cons key rest => ^ rows {
+        Nil => okBool Bool.False work;
+        Cons fields tail => ^ findFieldRow otherKeys otherRows key {
+            None => okBool Bool.False work;
+            Some compared => ^ sameClosedFieldsWork fields compared work {
+                Err code => failBool code;
+                Ok same => ^ same.value {
+                    False => okBool Bool.False same.work;
+                    True => sameFieldRowsWork rest tail otherKeys
+                        otherRows same.work;
+                };
+            };
+        };
+    };
+};
 sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
     -> Result (Progress Bool) U8 = ^ left {
     ProfileNat => ^ right {
@@ -233,7 +357,14 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
                 Err code => failBool code;
                 Ok first => ^ first.value {
                     False => okBool Bool.False first.work;
-                    True => keysInWork b.keys a.keys first.work;
+                    True => ^ keysInWork b.keys a.keys first.work {
+                        Err code => failBool code;
+                        Ok reverse => ^ reverse.value {
+                            False => okBool Bool.False reverse.work;
+                            True => sameFieldRowsWork a.keys a.fields
+                                b.keys b.fields reverse.work;
+                        };
+                    };
                 };
             };
         };
@@ -266,7 +397,14 @@ checkFamilies = \ (families : Families) -> Nat
             Err code => failBool code;
             Ok valid => ^ valid.value {
                 False => okBool Bool.False valid.work;
-                True => checkFamilies rest valid.work;
+                True => ^ validFieldRows info.keys info.fields
+                    valid.work {
+                    Err code => failBool code;
+                    Ok fields => ^ fields.value {
+                        False => okBool Bool.False fields.work;
+                        True => checkFamilies rest fields.work;
+                    };
+                };
             };
         };
     };
@@ -684,7 +822,53 @@ sameLength = \ (keys : List Bytes) (arms : List Term) -> Bool = ^ keys {
         Cons _ tail => sameLength rest tail;
     };
 };
-EnumRecParts = &{ family : Nat; keys : List Bytes; arms : List Term; };
+sameTermLength = \ (fields : List Term) (args : List Term) -> Bool =
+    ^ fields {
+    Nil => ^ args { Nil => Bool.True; Cons _ _ => Bool.False; };
+    Cons _ rest => ^ args {
+        Nil => Bool.False;
+        Cons _ tail => sameTermLength rest tail;
+    };
+};
+ConstructorSpine = &{ ref : ConstructorRef; args : List Term; };
+constructorSpine = \ (term : Term) -> List Term
+    -> Option ConstructorSpine = ^ term {
+    App pair => \ (args : List Term) -> Option ConstructorSpine =
+        constructorSpine pair.left (List.Cons Term pair.right args);
+    Atom atom => \ (args : List Term) -> Option ConstructorSpine =
+        ^ atom {
+        ConstructorRef ref => Option.Some ConstructorSpine (&{
+            ref = ref; args = args;
+        });
+        Nat => Option.None ConstructorSpine;
+        Unit => Option.None ConstructorSpine;
+        UnitValue => Option.None ConstructorSpine;
+        Number _ => Option.None ConstructorSpine;
+        Successor => Option.None ConstructorSpine;
+        NatRec _ => Option.None ConstructorSpine;
+        Rec _ => Option.None ConstructorSpine;
+        FamilyRef _ => Option.None ConstructorSpine;
+    };
+    Var _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+    Def _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+    Sort _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+    Pi _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+    Lam _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+    Let _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+};
+applyTerms = \ (args : List Term) -> Term -> Term = ^ args {
+    Nil => \ (term : Term) -> Term = term;
+    Cons arg rest => \ (term : Term) -> Term =
+        applyTerms rest (Term.App (&{ left = term; right = arg; }));
+};
+EnumRecParts = &{ family : Nat; keys : List Bytes; rowKeys : List Bytes;
+    rows : List (List Term); arms : List Term; };
 noEnumRec = Option.None EnumRecParts;
 enumRecParts = \ (families : Families) (term : Term)
     -> Option EnumRecParts = ^ recSpine term (List.Nil Term) {
@@ -699,7 +883,9 @@ enumRecParts = \ (families : Families) (term : Term)
                     Cons _ arms => ^ sameLength keys arms {
                         False => noEnumRec;
                         True => Option.Some EnumRecParts (&{
-                            family = spine.family; keys = keys; arms = arms;
+                            family = spine.family; keys = keys;
+                            rowKeys = info.keys;
+                            rows = info.fields; arms = arms;
                         });
                     };
                 };
@@ -830,14 +1016,14 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                                     True => ^ whnf rest families defs p.right
                                         function.work {
                                         Err code => failTerm code;
-                                        Ok subject => ^ asConstructor
-                                            subject.value {
+                                        Ok subject => ^ constructorSpine
+                                            subject.value (List.Nil Term) {
                                             None => okTerm (Term.App (&{
                                                 left = function.value;
                                                 right = subject.value;
                                             })) subject.work;
-                                            Some ref => ^ sameFamilyAt families
-                                                arms.family ref.family
+                                            Some found => ^ sameFamilyAt families
+                                                arms.family found.ref.family
                                                 subject.work {
                                                 Err code => failTerm code;
                                                 Ok same => ^ same.value {
@@ -846,13 +1032,34 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                                                             left = function.value;
                                                             right = subject.value;
                                                         })) same.work;
-                                                    True => ^ enumBranch
-                                                        arms.keys arms.arms
-                                                        ref.key {
+                                                    True => ^ findFieldRow
+                                                        arms.rowKeys arms.rows
+                                                        found.ref.key {
                                                         None => failTerm 2;
-                                                        Some branch => whnf
-                                                            rest families defs
-                                                            branch same.work;
+                                                        Some fields =>
+                                                            ^ sameTermLength
+                                                                fields
+                                                                found.args {
+                                                            False => okTerm
+                                                                (Term.App (&{
+                                                                    left = function.value;
+                                                                    right = subject.value;
+                                                                })) same.work;
+                                                            True => ^ enumBranch
+                                                                arms.keys
+                                                                arms.arms
+                                                                found.ref.key {
+                                                                None => failTerm 2;
+                                                                Some branch =>
+                                                                    whnf rest
+                                                                        families
+                                                                        defs
+                                                                        (applyTerms
+                                                                            found.args
+                                                                            branch)
+                                                                        same.work;
+                                                            };
+                                                        };
                                                     };
                                                 };
                                             };
@@ -998,7 +1205,7 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     Number _ => okBool (sameAtom a b) work;
     Successor => okBool (sameAtom a b) work;
     NatRec _ => okBool (sameAtom a b) work;
-    :: DECISION(2026-12-30): Compare Rec for List and fieldless enums after ordering enum arms by key. Why: equivalent family declarations may exchange constructor order. Rejected: comparing arms in declaration order (that changes their meaning).
+    :: DECISION(2026-12-30): Compare Rec for List and structural enums after ordering enum arms by key. Why: equivalent family declarations may exchange constructor order. Rejected: comparing arms in declaration order (that changes their meaning).
     Rec info => ^ b {
         Rec other => ^ isRecFamily families info.family {
             False => failBool 2;
@@ -1096,8 +1303,15 @@ listCons = \ (family : Nat) (element : Term) (head : Term)
         }); right = head;
     }); right = tail;
 });
-:: shortcut: Rec derives List and fieldless structural enums;
-:: checked constructor telescopes are needed for other families.
+constructorType = \ (family : Nat) (fields : List Term) -> Term =
+    ^ fields {
+    Nil => Term.Atom (Atom.FamilyRef family);
+    Cons field rest => Term.Pi (&{
+        left = field; right = constructorType family rest;
+    });
+};
+:: shortcut: Rec derives List and nonrecursive closed-field structural enums;
+:: dependent fields and recursive constructor children need fuller telescopes.
 listRecType = \ (family : Nat) (level : Nat) -> Term = {
     pi = \ (left : Term) (right : Term) -> Term =
         Term.Pi (&{ left = left; right = right; });
@@ -1115,32 +1329,74 @@ listRecType = \ (family : Nat) (level : Nat) -> Term = {
         (app (Term.Var 3) (Term.Var 0));
     pi parameter (pi motive (pi base (pi step answer)))
 };
+addNat = \ (left : Nat) (right : Nat) -> Nat = ^ left {
+    Zero => right;
+    S prior => Nat.S (addNat prior right);
+};
+fieldCount = \ (fields : List Term) -> Nat = ^ fields {
+    Nil => 0;
+    Cons _ rest => Nat.S (fieldCount rest);
+};
+applyFieldVars = \ (fields : List Term) -> Term -> Nat -> Term =
+    ^ fields {
+    Nil => \ (term : Term) (_ : Nat) -> Term = term;
+    Cons _ rest => \ (term : Term) (remaining : Nat) -> Term =
+        applyFieldVars rest (Term.App (&{
+            left = term; right = Term.Var (pred remaining);
+        })) (pred remaining);
+};
+piClosedFields = \ (fields : List Term) (body : Term) -> Term =
+    ^ fields {
+    Nil => body;
+    Cons field rest => Term.Pi (&{
+        left = field; right = piClosedFields rest body;
+    });
+};
+enumArmType = \ (family : Nat) (key : Bytes) (fields : List Term)
+    (depth : Nat) -> Term = {
+    count = fieldCount fields;
+    constructor = applyFieldVars fields
+        (Term.Atom (Atom.ConstructorRef (&{
+            family = family; key = key;
+        }))) count;
+    piClosedFields fields (Term.App (&{
+        left = Term.Var (addNat depth count);
+        right = constructor;
+    }))
+};
 enumArmsType = \ (family : Nat) (keys : List Bytes)
-    (depth : Nat) -> Term = ^ keys {
-    Nil => Term.Pi (&{
+    (rows : List (List Term)) (ordered : List Bytes) (depth : Nat)
+    -> Option Term = ^ ordered {
+    Nil => Option.Some Term (Term.Pi (&{
         left = Term.Atom (Atom.FamilyRef family);
         right = Term.App (&{
             left = Term.Var (Nat.S depth); right = Term.Var 0;
         });
-    });
-    Cons key rest => Term.Pi (&{
-        left = Term.App (&{
-            left = Term.Var depth;
-            right = Term.Atom (Atom.ConstructorRef (&{
-                family = family; key = key;
+    }));
+    Cons key rest => ^ findFieldRow keys rows key {
+        None => Option.None Term;
+        Some fields => ^ enumArmsType family keys rows rest (Nat.S depth) {
+            None => Option.None Term;
+            Some body => Option.Some Term (Term.Pi (&{
+                left = enumArmType family key fields depth;
+                right = body;
             }));
-        });
-        right = enumArmsType family rest (Nat.S depth);
-    });
+        };
+    };
 };
 enumRecType = \ (family : Nat) (level : Nat)
-    (keys : List Bytes) -> Term = Term.Pi (&{
-    left = Term.Pi (&{
-        left = Term.Atom (Atom.FamilyRef family);
-        right = Term.Sort level;
-    });
-    right = enumArmsType family keys 0;
-});
+    (keys : List Bytes) (rows : List (List Term))
+    (ordered : List Bytes) -> Option Term =
+    ^ enumArmsType family keys rows ordered 0 {
+    None => Option.None Term;
+    Some body => Option.Some Term (Term.Pi (&{
+        left = Term.Pi (&{
+            left = Term.Atom (Atom.FamilyRef family);
+            right = Term.Sort level;
+        });
+        right = body;
+    }));
+};
 conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
@@ -1296,8 +1552,11 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         Structural details => ^ orderedEnumKeyList
                             details.keys {
                             None => failTerm 2;
-                            Some keys => okTerm (enumRecType info.family
-                                info.level keys) spare;
+                            Some keys => ^ enumRecType info.family
+                                info.level details.keys details.fields keys {
+                                None => failTerm 2;
+                                Some ty => okTerm ty spare;
+                            };
                         };
                     };
                 };
@@ -1321,9 +1580,13 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                             Err code => failTerm code;
                             Ok found => ^ found.value {
                                 False => failTerm 2;
-                                True => okTerm (Term.Atom
-                                    (Atom.FamilyRef ref.family))
-                                    found.work;
+                                True => ^ findFieldRow info.keys info.fields
+                                    ref.key {
+                                    None => failTerm 2;
+                                    Some fields => okTerm
+                                        (constructorType ref.family fields)
+                                        found.work;
+                                };
                             };
                         };
                         ProfileNat => failTerm 2;
@@ -1583,6 +1846,7 @@ checkPackage = \ (fuel : Nat) (families : Families)
     Progress = Progress; sameNat = sameNat; ltNat = ltNat;
     sameBytes = sameBytes;
     orderedEnumKeyList = orderedEnumKeyList;
+    emptyFieldRows = emptyFieldRows;
     checkFamilies = checkFamilies;
     pred = pred; at = at; shift = shift; shiftBy = shiftBy;
     put = put; whnf = whnf;

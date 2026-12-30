@@ -1,0 +1,7 @@
+&{ Nat; Unit; } = .std.core;
+
+Row = #{ Apply; Name(n : Nat)(marker : Unit); };
+\ (r : Row) -> Nat = ^ r {
+    Apply => 0;
+    Name n _marker => n;
+}

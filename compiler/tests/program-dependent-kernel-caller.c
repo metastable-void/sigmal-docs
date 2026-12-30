@@ -45,5 +45,10 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 7;
+    const uint8_t fields = 6;
+    if (kernelProbe(&fields, 1, 8192, output, sizeof(output), &length,
+                    scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 8;
     return 0;
 }

@@ -98,6 +98,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-list-elim") == 0 ||
                        strcmp(argv[1], "--stdin-enum-elim") == 0 ||
                        strcmp(argv[1], "--stdin-enum-three") == 0 ||
+                       strcmp(argv[1], "--stdin-fields") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -201,6 +202,60 @@ int main(int argc, char **argv) {
             package[b + 4] = 'X';
             if (replay(package, length) != 2)
                 return 215;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-fields") == 0) {
+            static const uint8_t frame[] = {
+                0x84,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x64, 'U', 'n', 'i', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x63, 'N', 'a', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x64, 'L', 'i', 's', 't',
+                0x83, 0x80, 0x82, 0x02, 0x00, 0x82,
+                0x83, 0x82, 0x00, 0x64, 'N', 'a', 'm', 'e',
+                0x82, 0x82, 10, 1, 0x82, 10, 1, 0x82, 10, 3,
+                0x83, 0x82, 0x00, 0x65, 'A', 'p', 'p', 'l', 'y',
+                0x80, 0x82, 10, 3,
+                0x83, 3, 0x83, 5, 0x82, 10, 2, 0x82, 10, 3,
+                0x82, 10, 1,
+            };
+            if (replay(package, length) != 257 ||
+                framed_structural_goal(frame, sizeof(frame), package,
+                                       length) != 257)
+                return 216;
+            static const uint8_t name[] = {
+                0x83, 0x82, 0x00, 0x64, 'N', 'a', 'm', 'e', 0x82,
+            };
+            size_t pos = sizeof(frame);
+            for (size_t i = 0; i + sizeof(name) <= sizeof(frame); ++i)
+                if (memcmp(frame + i, name, sizeof(name)) == 0)
+                    pos = i;
+            if (pos == sizeof(frame))
+                return 217;
+            uint8_t changed[sizeof(frame)];
+            memcpy(changed, frame, sizeof(frame));
+            changed[pos + 11] = 0;
+            if (framed_structural_goal(changed, sizeof(changed), package,
+                                       length) != 1)
+                return 218;
+            changed[pos + 11] = 3;
+            if (framed_structural_goal(changed, sizeof(changed), package,
+                                       length) != 4)
+                return 219;
+            changed[pos + 11] = 4;
+            if (framed_structural_goal(changed, sizeof(changed), package,
+                                       length) != 2)
+                return 220;
+            uint8_t shorter[sizeof(frame) - 3];
+            memcpy(shorter, frame, pos + 12);
+            memcpy(shorter + pos + 12, frame + pos + 15,
+                   sizeof(frame) - pos - 15);
+            shorter[pos + 8] = 0x81;
+            if (framed_structural_goal(shorter, sizeof(shorter), package,
+                                       length) != 1)
+                return 221;
             return 0;
         }
         if (strcmp(argv[1], "--stdin-list") == 0) {

@@ -640,6 +640,8 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
             Ok _ => {
                 family = kernel.Family.Structural (&{
                     level = 0; keys = reverseKeys s.keys (List.Nil Bytes);
+                    fields = kernel.emptyFieldRows
+                        (reverseKeys s.keys (List.Nil Bytes));
                 });
                 families = appendFamily s.families family;
                 ^ kernel.checkFamilies families s.work {
@@ -2214,6 +2216,20 @@ encodeCtorKeys = \ (keys : List Bytes) (slot : U64) (tail : Bytes)
         };
     };
 };
+fieldRowsEmpty = \ (keys : List Bytes)
+    (rows : List (List kernel.Term)) -> Bool = ^ keys {
+    Nil => ^ rows {
+        Nil => Bool.True;
+        Cons _ _ => Bool.False;
+    };
+    Cons _ rest => ^ rows {
+        Nil => Bool.False;
+        Cons fields later => ^ fields {
+            Nil => fieldRowsEmpty rest later;
+            Cons _ _ => Bool.False;
+        };
+    };
+};
 encodeFamily = \ (family : kernel.Family) (slot : Nat) (tail : Bytes)
     -> Result Bytes U8 = ^ family {
     ProfileNat => Result.Ok Bytes U8 (simple.append
@@ -2224,7 +2240,9 @@ encodeFamily = \ (family : kernel.Family) (slot : Nat) (tail : Bytes)
         (.std.core.bytes.toList b"\x82\x67profile\x64List") tail);
     ProfileU8 => Result.Ok Bytes U8 (simple.append
         (.std.core.bytes.toList b"\x82\x67profile\x62U8") tail);
-    Structural info => ^ smallNat slot 0 {
+    Structural info => ^ fieldRowsEmpty info.keys info.fields {
+        False => Result.Err Bytes U8 4;
+        True => ^ smallNat slot 0 {
         Err code => Result.Err Bytes U8 code;
         Ok index => ^ smallNat info.level 0 {
             Err code => Result.Err Bytes U8 code;
@@ -2239,6 +2257,7 @@ encodeFamily = \ (family : kernel.Family) (slot : Nat) (tail : Bytes)
                 };
             };
         };
+    };
     };
 };
 encodeFamilies = \ (families : kernel.Families) (slot : Nat)

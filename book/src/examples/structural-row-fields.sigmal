@@ -1,0 +1,11 @@
+&{ List; Nat; } = .std.core;
+
+Row = #{ Apply; Name(first : Nat)(second : Nat); };
+value = \ (r : Row) -> Nat = ^ r {
+    Apply => 0;
+    Name first second => first;
+};
+\ (rows : List Row) -> Nat = ^ rows {
+    Nil => 0;
+    Cons row rest => value row;
+}

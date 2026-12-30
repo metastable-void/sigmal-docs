@@ -1150,12 +1150,18 @@ case $(uname -s):$(uname -m) in
             structural-choice-elim-cross \
             structural-choice-elim-reordered structural-choice-level \
             structural-choice-three-elim \
+            structural-row-fields \
+            structural-row-unit \
             structural-nat-shape \
             structural-constructor-conversion structural-mixed-family; do
             "$cli" prove < "book/src/examples/$family_case.sigmal" \
                 > "$work/$family_case.cbor"
             "$work/dependent-proof-caller" --stdin \
                 < "$work/$family_case.cbor"
+            if test "$family_case" = structural-row-fields; then
+                "$work/dependent-proof-caller" --stdin-fields \
+                    < "$work/$family_case.cbor"
+            fi
         done
         "$work/dependent-proof-caller" --stdin-structural \
             < "$work/structural-choice.cbor"
