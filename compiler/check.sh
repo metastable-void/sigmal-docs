@@ -1414,6 +1414,23 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
+        printf '%s' '.machine.U8' > "$work/dependent-standard-u8.sigmal"
+        "$work/dependent-source-emit" byte-list \
+            > "$work/dependent-source-byte-list.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-source-byte-list.cbor"
+        printf '.p' | "$cli" prove \
+            --portable "p=$work/dependent-source-byte-list.cbor" \
+            > "$work/dependent-source-byte-list-replayed.cbor"
+        "$work/dependent-source-text" byte-list \
+            > "$work/dependent-source-byte-list.sigmal"
+        "$cli" prove \
+            --unit "b=$work/dependent-standard-u8.sigmal" \
+            --unit "l=$work/dependent-standard-list.sigmal" \
+            < "$work/dependent-source-byte-list.sigmal" \
+            > "$work/dependent-source-byte-list-reference.cbor"
+        cmp "$work/dependent-source-byte-list-replayed.cbor" \
+            "$work/dependent-source-byte-list-reference.cbor"
         "$cli" prove < book/src/examples/source-structural-choice.sigmal \
             > "$work/source-structural-choice.cbor"
         cmp "$work/source-structural-choice.cbor" \

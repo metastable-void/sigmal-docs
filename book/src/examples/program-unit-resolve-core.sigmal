@@ -6,7 +6,7 @@
 :: Shared ASCII scanner and resolver for whole units and individual items.
 :: Expressions use the item parser subset.
 :: Input tag 0 carries one byte of external key length, that key, then source.
-:: Tag 1 carries two nonempty, distinct length-prefixed keys, then source.
+:: Tags 1 and 3 carry two nonempty, distinct length-prefixed keys, then source.
 :: Tag 2 reports a failed source read. A tag-0 length zero has no key.
 :: `one` receives those keys in the same order as explicit descriptors. Pass
 :: the same descriptors for every window of a unit and choose the matching
@@ -651,7 +651,10 @@ whole = \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
         False => ^ eqWord8 tag 0 {
             False => ^ eqWord8 tag 1 {
                 True => scanTwo rest allowance;
-                False => error 253;
+                False => ^ eqWord8 tag 3 {
+                    True => scanTwo rest allowance;
+                    False => error 253;
+                };
             };
             True => ^ rest {
                 Nil => error 253;

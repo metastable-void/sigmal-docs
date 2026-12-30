@@ -26,7 +26,8 @@ static const char recursive[] =
 static const char final[] = "pick Choice.Left";
 
 struct state {
-    uint8_t count, family_count, names[2048], log[65536], families[65536];
+    uint8_t count, family_count, profile, names[2048], log[65536],
+            families[65536];
     size_t names_size, log_size, family_size;
     uint64_t cursor;
 };
@@ -47,6 +48,8 @@ static uint64_t get64(const uint8_t *from) {
 
 static int step(const struct state *state, uint8_t tag, const char *source,
                 size_t *answer_size) {
+    if (tag != 2 && (tag >= 3) != state->profile)
+        return -1;
     uint8_t frame[131072];
     size_t source_size = strlen(source);
     size_t needed = 3 + 8 + state->names_size + 8 + state->log_size +
@@ -71,10 +74,10 @@ static int step(const struct state *state, uint8_t tag, const char *source,
                              answer_size, scratch, SCRATCH_WORDS);
 }
 
-static int definition(struct state *state, const char *source,
-                      const char *expected_name) {
+static int definition_tag(struct state *state, uint8_t tag,
+                          const char *source, const char *expected_name) {
     size_t answer_size = 0;
-    if (step(state, 1, source, &answer_size) != 0 || answer_size < 34)
+    if (step(state, tag, source, &answer_size) != 0 || answer_size < 34)
         return 1;
     uint64_t next = get64(output), first = get64(output + 8);
     size_t name_size = output[16], expected_size = strlen(expected_name);
@@ -114,6 +117,11 @@ static int definition(struct state *state, const char *source,
     state->cursor = next;
     ++state->count;
     return 0;
+}
+
+static int definition(struct state *state, const char *source,
+                      const char *expected_name) {
+    return definition_tag(state, 1, source, expected_name);
 }
 
 static int whole_proof(size_t *proof_size) {
@@ -242,5 +250,41 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "emit") == 0 &&
         fwrite(output, 1, size, stdout) != size)
         return 8;
+    struct state byte_state = {.cursor = UINT64_C(0xfffffffd), .profile = 1};
+    static const char byte_type[] = "U8=.b;";
+    static const char byte_list[] = "List=.l;";
+    static const char byte_alias[] = "Bytes=List U8;";
+    static const char byte_nil[] = "nil=List.Nil U8;";
+    static const char byte_cons[] = "cons=List.Cons U8;";
+    static const char byte_error[] =
+        "error=\\ (code:U8)->Bytes=cons code nil;";
+    static const char byte_seven[] = "seven=cons 7 nil;";
+    static const char byte_final[] = "error 255";
+    if (step(&byte_state, 1, byte_type, &size) != -1)
+        return 22;
+    if (definition_tag(&byte_state, 3, byte_type, "U8") != 0 ||
+        definition_tag(&byte_state, 3, byte_list, "List") != 0 ||
+        definition_tag(&byte_state, 3, byte_alias, "Bytes") != 0 ||
+        definition_tag(&byte_state, 3, byte_nil, "nil") != 0 ||
+        definition_tag(&byte_state, 3, byte_cons, "cons") != 0 ||
+        definition_tag(&byte_state, 3, byte_error, "error") != 0 ||
+        definition_tag(&byte_state, 3, byte_seven, "seven") != 0 ||
+        byte_state.family_count != 0)
+        return 19;
+    if (step(&byte_state, 4, "error 256", &size) != 4 ||
+        size != 1 || output[0] != 7 ||
+        step(&byte_state, 4, byte_final, &size) != 0)
+        return 21;
+    static const char byte_source[] =
+        "\3\1b\1lU8=.b;List=.l;Bytes=List U8;nil=List.Nil U8;"
+        "cons=List.Cons U8;"
+        "error=\\ (code:U8)->Bytes=cons code nil;"
+        "seven=cons 7 nil;error 255";
+    if (dependentSourceCheck((const uint8_t *)byte_source,
+                             sizeof(byte_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 20;
     return 0;
 }

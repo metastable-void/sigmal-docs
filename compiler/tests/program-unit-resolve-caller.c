@@ -46,8 +46,8 @@ static int run(const char *source, uint8_t tag, uint32_t allowance,
     return run_key("", source, tag, allowance, output, length);
 }
 
-static int run_two(const char *first, const char *second, const char *source,
-                   uint8_t *output, size_t *length) {
+static int run_two_tag(uint8_t tag, const char *first, const char *second,
+                       const char *source, uint8_t *output, size_t *length) {
     uint8_t input[512];
     size_t a = 0, b = 0, size = 0;
     while (first[a] != '\0')
@@ -58,7 +58,7 @@ static int run_two(const char *first, const char *second, const char *source,
         ++size;
     if (a > 255 || b > 255 || a + b + size + 3 > sizeof(input))
         return -1;
-    input[0] = 1;
+    input[0] = tag;
     input[1] = (uint8_t)a;
     for (size_t i = 0; i < a; ++i)
         input[2 + i] = (uint8_t)first[i];
@@ -69,6 +69,11 @@ static int run_two(const char *first, const char *second, const char *source,
         input[3 + a + b + i] = (uint8_t)source[i];
     return unitResolve(input, 3 + a + b + size, 100, output,
                        4096, length, scratch, 524288);
+}
+
+static int run_two(const char *first, const char *second, const char *source,
+                   uint8_t *output, size_t *length) {
+    return run_two_tag(1, first, second, source, output, length);
 }
 
 static int fails(const char *source, uint8_t tag, uint32_t allowance,
@@ -90,6 +95,11 @@ int check_unit_resolve(void) {
         !row(output, 0, 10, 5, 0) || !row(output, 2, 10, 15, 1) ||
         !row(output, 4, 8, 20, 0))
         return 119;
+    if (run_two_tag(3, "b", "l", "U8=.b;List=.l;U8",
+                    output, &length) != 0 || length != 5 * 17 ||
+        !row(output, 0, 10, 4, 0) || !row(output, 2, 10, 12, 1) ||
+        !row(output, 4, 8, 14, 0))
+        return 123;
     if (run_two("abc", "abd", "A=.abc;B=.abd;B",
                 output, &length) != 0 || length != 5 * 17 ||
         !row(output, 0, 10, 3, 0) || !row(output, 2, 10, 10, 1))
@@ -421,7 +431,7 @@ int check_unit_resolve(void) {
         return 18;
     if (!fails("1e5", 0, 10, 248) || !fails("x = ;", 2, 10, 251))
         return 9;
-    if (!fails("a = 1; a", 0, 1, 3) || !fails("a = 1; a", 3, 20, 253))
+    if (!fails("a = 1; a", 0, 1, 3) || !fails("a = 1; a", 4, 20, 253))
         return 10;
     if (!fails("a=1;b=2;b", 0, 5, 3) ||
         run("a=1;b=2;b", 0, 10, output, &length) != 0 || length != 85)

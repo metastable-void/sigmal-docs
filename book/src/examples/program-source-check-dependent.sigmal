@@ -5,8 +5,8 @@
 :: This adapter accepts definitions and an optional final expression.
 :: The dependent row checker handles fieldless enum construction and
 :: matches on structural enums with one or more nullary constructors.
-:: Tag 0 uses the original single external key. Tag 1 supplies separate Nat
-:: and List keys; the resolver checks both before this adapter checks rows.
+:: Tag 0 uses one external key. Tag 1 supplies Nat and List keys; tag 3
+:: supplies U8 and List keys. The resolver validates both keys first.
 Bytes = List U8;
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
@@ -19,39 +19,44 @@ checkRows = \ (rows : Bytes) (source : Bytes) (state : core.Check)
     Err code => error code;
     Ok checked => core.finish checked;
 };
+checkTwo = \ (rows : Bytes) (rest : Bytes) (state : core.Check)
+    -> Result Bytes Bytes = ^ rest {
+    Nil => error 8;
+    Cons firstSize firstBytes => ^ core.drop
+        (.std.low.convert.u32.nat (widen firstSize)) firstBytes {
+        None => error 8;
+        Some afterFirst => ^ afterFirst {
+            Nil => error 8;
+            Cons secondSize secondBytes => ^ core.drop
+                (.std.low.convert.u32.nat (widen secondSize))
+                secondBytes {
+                None => error 8;
+                Some source => checkRows rows source state;
+            };
+        };
+    };
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes =
     ^ resolver input allowance {
     Err code => Result.Err Bytes Bytes code;
     Ok rows => ^ input {
         Nil => error 8;
         Cons tag rest => ^ eqWord8 tag 1 {
-            False => ^ rest {
-                Nil => error 8;
-                Cons keySize tail => ^ core.drop
-                    (.std.low.convert.u32.nat (widen keySize)) tail {
-                    None => error 8;
-                    Some source => checkRows rows source
-                        (core.initial (widenWord allowance));
-                };
-            };
-            True => ^ rest {
-                Nil => error 8;
-                Cons firstSize firstBytes => ^ core.drop
-                    (.std.low.convert.u32.nat (widen firstSize))
-                    firstBytes {
-                    None => error 8;
-                    Some afterFirst => ^ afterFirst {
-                        Nil => error 8;
-                        Cons secondSize secondBytes => ^ core.drop
-                            (.std.low.convert.u32.nat (widen secondSize))
-                            secondBytes {
-                            None => error 8;
-                            Some source => checkRows rows source
-                                (core.initialList (widenWord allowance));
-                        };
+            False => ^ eqWord8 tag 3 {
+                True => checkTwo rows rest
+                    (core.initialByteList (widenWord allowance));
+                False => ^ rest {
+                    Nil => error 8;
+                    Cons keySize tail => ^ core.drop
+                        (.std.low.convert.u32.nat (widen keySize)) tail {
+                        None => error 8;
+                        Some source => checkRows rows source
+                            (core.initial (widenWord allowance));
                     };
                 };
             };
+            True => checkTwo rows rest
+                (core.initialList (widenWord allowance));
         };
     };
 }

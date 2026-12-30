@@ -36,6 +36,11 @@ static const char named_codomain_source[] =
     "T = $ { 0 }; F = \\ (A : T) -> $ { 1 } = A -> T; F";
 static const char nat_definition_source[] =
     "Nat = .nat; n = 5; \\ (x : Nat) -> Nat = n";
+static const char byte_source[] =
+    "U8=.b;List=.l;Bytes=List U8;nil=List.Nil U8;"
+    "cons=List.Cons U8;"
+    "error=\\ (code:U8)->Bytes=cons code nil;"
+    "seven=cons 7 nil;error 255";
 static const char shadowed_name[] =
     "A = $ { 1 }; \\ (A : $ { 0 }) (x : A) -> A = x";
 static const char final_application_source[] =
@@ -245,14 +250,14 @@ static int source(const char *text, uint8_t *output, size_t capacity,
     return source_key("", text, output, capacity, length);
 }
 
-static int source_two(const char *first, const char *second,
-                      const char *text, uint8_t *output, size_t capacity,
-                      size_t *length) {
+static int source_two_tag(uint8_t tag, const char *first, const char *second,
+                          const char *text, uint8_t *output, size_t capacity,
+                          size_t *length) {
     uint8_t input[512];
     size_t a = strlen(first), b = strlen(second), size = strlen(text);
     if (a > 255 || b > 255 || a + b + size + 3 > sizeof(input))
         return -1;
-    input[0] = 1;
+    input[0] = tag;
     input[1] = (uint8_t)a;
     memcpy(input + 2, first, a);
     input[2 + a] = (uint8_t)b;
@@ -266,6 +271,12 @@ static int source_two(const char *first, const char *second,
                    UINT64_C(0x1423b6e50ac9d778)
                ? status
                : -1;
+}
+
+static int source_two(const char *first, const char *second,
+                      const char *text, uint8_t *output, size_t capacity,
+                      size_t *length) {
+    return source_two_tag(1, first, second, text, output, capacity, length);
 }
 
 static int replays(const uint8_t *package, size_t length) {
@@ -546,6 +557,29 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 43;
+    if (source_two_tag(3, "b", "l", byte_source, package,
+                       sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 94;
+    if (source_two_tag(3, "b", "l",
+                       "U8=.b;List=.l;Flag=#{No;Yes;};",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 97;
+    if (source_two_tag(3, "b", "l",
+                       "U8=.b;one=\\ (code:U8)->U8=7;one 8",
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 95;
+    if (source_two_tag(3, "b", "l",
+                       "U8=.b;one=\\ (code:U8)->U8=code;one 256",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7 ||
+        source_two_tag(3, "b", "l",
+                       "U8=.b;n=7;one=\\ (code:U8)->U8=code;one n",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 96;
     if (source_two("same", "same", list_identity_source,
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 6 ||
@@ -922,7 +956,7 @@ int main(int argc, char **argv) {
     size_t length = 0;
     const char *text = identity_source;
     const char *key = "";
-    int two = 0;
+    int two = 0, byte = 0;
     if (argc == 2 && strcmp(argv[1], "shifted") == 0)
         text = shifted_source;
     else if (argc == 2 && strcmp(argv[1], "interior") == 0)
@@ -958,6 +992,10 @@ int main(int argc, char **argv) {
     else if (argc == 2 && strcmp(argv[1], "poly-nat") == 0) {
         text = poly_nat_source;
         key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "byte-list") == 0) {
+        text = byte_source;
+        byte = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "enum-left") == 0)
         text = enum_left_source;
@@ -1140,9 +1178,12 @@ int main(int argc, char **argv) {
     (void)length;
     (void)key;
     (void)two;
+    (void)byte;
     return fwrite(text, 1, strlen(text), stdout) == strlen(text) ? 0 : 6;
 #else
-    if ((two ? source_two("nat", "list", text, package,
+    if ((byte ? source_two_tag(3, "b", "l", text, package,
+                             sizeof(package), &length)
+              : two ? source_two("nat", "list", text, package,
                           sizeof(package), &length)
              : source_key(key, text, package,
                           sizeof(package), &length)) != 0)

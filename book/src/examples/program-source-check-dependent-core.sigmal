@@ -1,5 +1,5 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U64; eqWord8; eqWord64; ltWord8; ltWord64;
+&{ U8; U64; eqWord8; eqWord64; lowByte; lowWord; ltWord8; ltWord64;
    wrapAdd64; wrapSub64; } = .machine;
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
@@ -35,6 +35,11 @@ listFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
     (List.Cons kernel.Family kernel.Family.ProfileUnit
     (List.Cons kernel.Family kernel.Family.ProfileList
         (List.Nil kernel.Family)));
+byteListFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
+    (List.Cons kernel.Family kernel.Family.ProfileUnit
+    (List.Cons kernel.Family kernel.Family.ProfileList
+    (List.Cons kernel.Family kernel.Family.ProfileU8
+        (List.Nil kernel.Family))));
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
@@ -79,6 +84,28 @@ smallNat = \ (value : Nat) (total : U64) -> Result U64 U8 =
         True => smallNat prior (wrapAdd64 total 1);
     };
 };
+u8Slot = \ (families : kernel.Families) (slot : Nat) -> Option Nat =
+    ^ families {
+    Nil => Option.None Nat;
+    Cons first rest => ^ first {
+        ProfileU8 => Option.Some Nat slot;
+        ProfileNat => u8Slot rest (Nat.S slot);
+        ProfileUnit => u8Slot rest (Nat.S slot);
+        ProfileList => u8Slot rest (Nat.S slot);
+        Structural _ => u8Slot rest (Nat.S slot);
+    };
+};
+byteMode = \ (families : kernel.Families) -> Bool =
+    ^ kernel.familyAt 3 families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileU8 => Bool.True;
+        ProfileNat => Bool.False;
+        ProfileUnit => Bool.False;
+        ProfileList => Bool.False;
+        Structural _ => Bool.False;
+    };
+};
 Pair = &{ left : Term; right : Term; };
 asApp = \ (term : Term) -> Option Pair = ^ term {
     App pair => Option.Some Pair pair;
@@ -86,6 +113,13 @@ asApp = \ (term : Term) -> Option Pair = ^ term {
     Sort _ => Option.None Pair; Pi _ => Option.None Pair;
     Lam _ => Option.None Pair; Let _ => Option.None Pair;
     Atom _ => Option.None Pair;
+};
+piDomain = \ (term : Term) -> Option Term = ^ term {
+    Pi pair => Option.Some Term pair.left;
+    Var _ => Option.None Term; Def _ => Option.None Term;
+    Sort _ => Option.None Term; Lam _ => Option.None Term;
+    App _ => Option.None Term; Let _ => Option.None Term;
+    Atom _ => Option.None Term;
 };
 asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
     None => Option.None Term;
@@ -473,13 +507,21 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
     Atom value => ^ value {
         Nat => Result.Ok Bytes U8 (simple.append simple.termNat tail);
         Unit => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
-        :: shortcut: source item windows do not admit U8 terms yet; encode them with U8 source checking.
-        U8 => Result.Err Bytes U8 2;
+        U8 => ^ u8Slot families 0 {
+            None => Result.Err Bytes U8 2;
+            Some slot => ^ smallNat slot 0 {
+                Err code => Result.Err Bytes U8 code;
+                Ok index => Result.Ok Bytes U8
+                    (cons 0x82 (cons 10 (simple.head 0 index tail)));
+            };
+        };
         UnitValue => Result.Ok Bytes U8
             (simple.append simple.termUnitValue tail);
         Number number => Result.Ok Bytes U8
             (simple.append (simple.termNumber number) tail);
-        Byte _ => Result.Err Bytes U8 2;
+        Byte bits => Result.Ok Bytes U8
+            (cons 0x83 (cons 19 (cons 0x83 (cons 3 (cons 8 (cons 0
+                (simple.head 0 (.std.low.convert.u8.u64 bits) tail)))))));
         Successor => Result.Ok Bytes U8 (cons 0x83
             (cons 11 (cons 0 (simple.append
                 (.std.core.bytes.toList b"\x82\x00\x61S") tail))));
@@ -904,9 +946,57 @@ independentResult = \ (s : Check) (info : MatchBase)
         work = exposed.work;
     });
 };
+retagAt = \ (s : Check) (expected : Term) (value : Node)
+    (work : Nat) -> Result (kernel.Progress Node) U8 =
+    ^ value.literal {
+    None => Result.Ok (kernel.Progress Node) U8 (&{
+        value = value; work = work;
+    });
+    Some number => ^ kernel.conv s.fuel s.families s.defs expected
+        (Term.Atom Atom.U8) work {
+        Err code => Result.Err (kernel.Progress Node) U8 code;
+        Ok same => ^ same.value {
+            False => Result.Ok (kernel.Progress Node) U8 (&{
+                value = value; work = same.work;
+            });
+            True => ^ ltWord64 number 256 {
+                False => Result.Err (kernel.Progress Node) U8 1;
+                True => Result.Ok (kernel.Progress Node) U8 (&{
+                    value = &{
+                        term = Term.Atom (Atom.Byte
+                            (lowByte (lowWord number)));
+                        claim = Option.Some Term (Term.Atom Atom.U8);
+                        literal = Option.None U64;
+                        first = value.first; end = value.end;
+                    };
+                    work = same.work;
+                });
+            };
+        };
+    };
+};
 plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
-    (tail : Stack) -> Result Check U8 = Result.Ok Check U8
-    (withValue s tail (node (app fun.term arg.term) t.first t.end) s.work);
+    (tail : Stack) -> Result Check U8 = ^ arg.literal {
+    None => Result.Ok Check U8 (withValue s tail
+        (node (app fun.term arg.term) t.first t.end) s.work);
+    Some _ => ^ kernel.infer s.fuel s.families s.defs s.context
+        fun.term s.work {
+        Err code => Result.Err Check U8 (mapKernel code);
+        Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+            inferred.value inferred.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok exposed => ^ piDomain exposed.value {
+                None => Result.Err Check U8 7;
+                Some domain => ^ retagAt s domain arg exposed.work {
+                    Err code => Result.Err Check U8 (mapKernel code);
+                    Ok adjusted => Result.Ok Check U8 (withValue s tail
+                        (node (app fun.term adjusted.value.term)
+                            t.first t.end) adjusted.work);
+                };
+            };
+        };
+    };
+};
 :: The answer sits immediately before the matched child in the context.
 markChild = \ (s : Check) (t : Row) (tail : Stack)
     (info : MatchBase) (expected : RecArgs) (work : Nat)
@@ -1743,22 +1833,26 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
                     annotationType.value annotationType.work {
                     Err code => Result.Err Check U8 (mapKernel code);
                     Ok exposed => ^ exposed.value {
-                        Sort _ => ^ kernel.infer s.fuel s.families
-                            s.defs s.context
-                            body.term exposed.work {
-                            Err code => Result.Err Check U8
-                                (mapKernel code);
-                            Ok actual => ^ kernel.conv s.fuel
-                                s.families s.defs
-                                actual.value annotation actual.work {
+                        Sort _ => ^ retagAt s annotation body exposed.work {
+                            Err code => Result.Err Check U8 (mapKernel code);
+                            Ok adjusted => ^ kernel.infer s.fuel s.families
+                                s.defs s.context
+                                adjusted.value.term adjusted.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok same => ^ same.value {
-                                    False => Result.Err Check U8 7;
-                                    True => Result.Ok Check U8
-                                        (closedLambda s t body annotation
-                                            marker bottom outerContext
-                                            outerBounds same.work);
+                                Ok actual => ^ kernel.conv s.fuel
+                                    s.families s.defs
+                                    actual.value annotation actual.work {
+                                    Err code => Result.Err Check U8
+                                        (mapKernel code);
+                                    Ok same => ^ same.value {
+                                        False => Result.Err Check U8 7;
+                                        True => Result.Ok Check U8
+                                            (closedLambda s t adjusted.value
+                                                annotation marker bottom
+                                                outerContext outerBounds
+                                                same.work);
+                                    };
                                 };
                             };
                         };
@@ -2077,14 +2171,26 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                 })));
                                         };
                                     };
-                                    True => Result.Ok Check U8 (push s
-                                        (Entry.Value (&{
-                                            term = Term.Atom Atom.Nat;
-                                            claim = Option.Some Term
-                                                (Term.Sort 0);
-                                            literal = Option.None U64;
-                                            first = t.first; end = t.first;
-                                        })));
+                                    True => ^ byteMode s.families {
+                                        False => Result.Ok Check U8 (push s
+                                            (Entry.Value (&{
+                                                term = Term.Atom Atom.Nat;
+                                                claim = Option.Some Term
+                                                    (Term.Sort 0);
+                                                literal = Option.None U64;
+                                                first = t.first;
+                                                end = t.first;
+                                            })));
+                                        True => Result.Ok Check U8 (push s
+                                            (Entry.Value (&{
+                                                term = Term.Atom Atom.U8;
+                                                claim = Option.Some Term
+                                                    (Term.Sort 0);
+                                                literal = Option.None U64;
+                                                first = t.first;
+                                                end = t.first;
+                                            })));
+                                    };
                                 };
                                 False => ^ eqWord8 t.kind 11 {
                                     True => sort s t;
@@ -2344,23 +2450,24 @@ finish = \ (s : Check) -> Result Bytes Bytes = ^ s.keys {
         Sealed => error 8;
     };
 };
-makeInitial = \ (allowance : U64) (listMode : Bool) -> Check = &{
+makeInitial = \ (allowance : U64) (families : kernel.Families)
+    (listMode : Bool) -> Check = &{
     stack = List.Nil Entry;
     context = List.Nil Term;
     bounds = List.Nil Bound;
     defs = noDefs; count = 0;
     fuel = .std.low.convert.u64.nat allowance;
     work = .std.low.convert.u64.nat allowance;
-    families = ^ listMode {
-        False => kernel.standardFamilies;
-        True => listFamilies;
-    };
+    families = families;
     keys = List.Nil Bytes; withList = listMode;
     recursion = RecState.Ready;
 };
-initial = \ (allowance : U64) -> Check = makeInitial allowance Bool.False;
+initial = \ (allowance : U64) -> Check =
+    makeInitial allowance kernel.standardFamilies Bool.False;
 initialList = \ (allowance : U64) -> Check =
-    makeInitial allowance Bool.True;
+    makeInitial allowance listFamilies Bool.True;
+initialByteList = \ (allowance : U64) -> Check =
+    makeInitial allowance byteListFamilies Bool.True;
 definitionCount = \ (defs : kernel.Definitions) -> Nat = ^ defs {
     Nil => 0;
     Cons _ rest => Nat.S (definitionCount rest);
@@ -2430,4 +2537,5 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
    encodeDefinitions = encodeDefinitions;
    encodeFamilies = encodeFamilies; smallNat = smallNat;
    length = simple.length; drop = simple.drop;
-   sourceLength = simple.sourceLength; encodeTerm = encodeTerm; }
+   sourceLength = simple.sourceLength; encodeTerm = encodeTerm;
+   initialByteList = initialByteList; }
