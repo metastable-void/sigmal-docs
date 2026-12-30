@@ -4,7 +4,7 @@
    widenWord; } = .machine;
 
 :: Parse names, numerals, grouping, application, function types, named
-:: lambda parameters, and two-arm matches with one or two binders in the
+:: lambda parameters, and two-arm matches with zero to two binders in the
 :: second arm in the initial source subset.
 :: Input is 17-byte token records, including EOF. The resolver can fold
 :: `$ { numeral }` into a synthetic kind-11 token before parsing.
@@ -17,7 +17,7 @@
 :: row; a match checker supplies each constructor-field type before kind 7.
 :: shortcut: projection takes a bare text receiver and key; extend it with
 :: the full key and receiver grammar before using this as a general parser.
-:: shortcut: only a nullary first arm and a one- or two-binder second arm
+:: shortcut: only a nullary first arm and a zero- to two-binder second arm
 :: have rows; generalize the arm stream when other families are elaborated.
 :: Leaf and binder spans cover their tokens. The outermost composite row
 :: includes grouping except a projection's key row; inner lambda closes
@@ -57,7 +57,7 @@ Phase = #{
 LambdaFrame = &{ base : Base; phase : Phase;
                 outer : List BinderType; count : U8; };
 MatchStage = #{ Subject; ZeroKey; ZeroArrow; ZeroBody;
-    SKey; SBinder; SArrowOrBinder; SArrow; SBody; Close; };
+    SKey; SBinder; SArrowOrBinder; SArrow; SBody; BareBody; Close; };
 MatchFrame = &{ base : Base; stage : MatchStage;
     deepest : U8; binder : Binder; second : Option Binder; };
 Frame = #{ Group(base : Base); Lambda(info : LambdaFrame);
@@ -345,6 +345,34 @@ badMatchToken = \ (kind : U8) -> Step = ^ eqWord8 kind 2 {
         False => Step.Failure 2;
     };
 };
+finishMatchBody = \ (s : State) (t : Token) (info : MatchFrame)
+    (rest : List Frame) (bare : Bool) -> Option Step =
+    ^ eqWord8 t.kind 59 {
+    False => Option.None Step;
+    True => ^ s.current {
+        None => Option.Some Step (Step.Failure 1);
+        Some body => ^ finishArrows s.arrows body s.rows {
+            Err code => Option.Some Step (Step.Failure code);
+            Ok done => {
+                closed = ^ info.second {
+                    None => done.rows;
+                    Some second => entry (&{ kind = 7;
+                        first = second.first; end = done.tree.end;
+                    }) done.rows;
+                };
+                rows = ^ bare {
+                    True => closed;
+                    False => entry (&{ kind = 7;
+                        first = info.binder.first; end = done.tree.end;
+                    }) closed;
+                };
+                nextMatch s rest info MatchStage.Close
+                    (maxDepth info.deepest done.tree.depth) info.binder
+                    rows t.end
+            };
+        };
+    };
+};
 matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
     (rest : List Frame) -> Option Step = ^ info.stage {
     Subject => ^ eqWord8 t.kind 123 {
@@ -390,7 +418,11 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
             t.end;
     };
     SBinder => ^ eqWord8 t.kind 1 {
-        False => Option.Some Step (badMatchToken t.kind);
+        False => ^ eqWord8 t.kind 129 {
+            True => nextMatch s rest info MatchStage.BareBody
+                info.deepest info.binder s.rows t.end;
+            False => Option.Some Step (badMatchToken t.kind);
+        };
         True => nextMatch s rest info MatchStage.SArrowOrBinder
             info.deepest (&{ first = t.first; end = t.end; })
             (entry (&{ kind = 6; first = t.first; end = t.end; }) s.rows)
@@ -412,27 +444,8 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
         True => nextMatch s rest info MatchStage.SBody
             info.deepest info.binder s.rows t.end;
     };
-    SBody => ^ eqWord8 t.kind 59 {
-        False => Option.None Step;
-        True => ^ s.current {
-            None => Option.Some Step (Step.Failure 1);
-            Some body => ^ finishArrows s.arrows body s.rows {
-                Err code => Option.Some Step (Step.Failure code);
-                Ok done => {
-                    closed = ^ info.second {
-                        None => done.rows;
-                        Some second => entry (&{ kind = 7;
-                            first = second.first; end = done.tree.end;
-                        }) done.rows;
-                    };
-                    nextMatch s rest info MatchStage.Close
-                        (maxDepth info.deepest done.tree.depth) info.binder
-                        (entry (&{ kind = 7; first = info.binder.first;
-                            end = done.tree.end; }) closed) t.end
-                };
-            };
-        };
-    };
+    SBody => finishMatchBody s t info rest Bool.False;
+    BareBody => finishMatchBody s t info rest Bool.True;
     Close => ^ eqWord8 t.kind 125 {
         False => Option.Some Step (badMatchToken t.kind);
         True => ^ eqWord8 info.deepest 63 {

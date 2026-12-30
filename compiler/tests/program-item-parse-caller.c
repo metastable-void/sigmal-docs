@@ -492,6 +492,24 @@ int check_item_parse(void) {
     static const struct {
         uint8_t kind;
         uint64_t first, end;
+    } nullary_match[] = {
+        {94, 0, 1}, {1, 2, 3}, {123, 4, 5},
+        {1, 6, 10}, {129, 11, 13}, {2, 14, 15}, {59, 15, 16},
+        {1, 17, 22}, {129, 23, 25}, {2, 26, 27}, {59, 27, 28},
+        {125, 29, 30}, {5, 30, 30},
+    };
+    for (size_t i = 0; i < sizeof(nullary_match) / sizeof(nullary_match[0]); ++i)
+        token(input + i * 17, nullary_match[i].kind,
+              nullary_match[i].first, nullary_match[i].end);
+    if (run(input, sizeof(nullary_match) / sizeof(nullary_match[0]),
+            output, &length) != 0 || length != 6 * 17 ||
+        !equal(output, 0, 1, 2, 3) || !equal(output, 1, 12, 6, 10) ||
+        !equal(output, 2, 2, 14, 15) || !equal(output, 3, 13, 17, 22) ||
+        !equal(output, 4, 2, 26, 27) || !equal(output, 5, 14, 0, 30))
+        return 180;
+    static const struct {
+        uint8_t kind;
+        uint64_t first, end;
     } list_match[] = {
         {94, 0, 1}, {1, 2, 3}, {123, 4, 5},
         {1, 6, 9}, {129, 10, 12}, {2, 13, 14}, {59, 14, 15},

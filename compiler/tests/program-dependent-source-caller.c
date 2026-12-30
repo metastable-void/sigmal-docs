@@ -644,6 +644,11 @@ int check_dependent_source(void) {
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 8)
         return 42;
+    if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
+                   "^ n { Zero => 0; S => 1; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 43;
     return 0;
 }
 

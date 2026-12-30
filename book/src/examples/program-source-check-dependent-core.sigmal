@@ -1015,7 +1015,7 @@ afterMatch = \ (s : Check) (subject : Node) (result : Check) -> Check =
 matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
     Cons entry rest => ^ entry {
-        Value _ => Result.Err Check U8 8;
+        Value _ => Result.Err Check U8 7;
         Binder _ => Result.Err Check U8 8;
         Matching state => ^ state {
             Subject _ => Result.Err Check U8 8;
