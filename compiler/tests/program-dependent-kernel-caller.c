@@ -55,5 +55,10 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 9;
+    for (uint8_t tree = 8; tree <= 9; ++tree)
+        if (kernelProbe(&tree, 1, 8192, output, sizeof(output),
+                        &length, scratch, 1048576) != 0 ||
+            length != 1 || output[0] != 1)
+            return 10 + tree;
     return 0;
 }

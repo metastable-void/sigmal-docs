@@ -236,6 +236,83 @@ checkFields = \ (work : Nat) -> Result Bytes Bytes =
     };
 };
 };
+tree = Term.Atom (Atom.FamilyRef 1);
+treeFamilies = List.Cons Family Family.ProfileU8
+    (List.Cons Family (Family.Structural (&{
+        level = 0;
+        keys = List.Cons Bytes (.std.core.bytes.toList b"Fork")
+            (List.Cons Bytes (.std.core.bytes.toList b"Leaf")
+                (List.Nil Bytes));
+        fields = List.Cons (List Term)
+            (List.Cons Term (Term.Var 255)
+                (List.Cons Term (Term.Var 255) (List.Nil Term)))
+            (List.Cons (List Term)
+                (List.Cons Term u8 (List.Nil Term))
+                (List.Nil (List Term)));
+    })) (List.Nil Family));
+leaf = \ (value : U8) -> Term =
+    app (Term.Atom (Atom.ConstructorRef (&{
+        family = 1; key = .std.core.bytes.toList b"Leaf";
+    }))) (Term.Atom (Atom.Byte value));
+fork = \ (left : Term) (right : Term) -> Term =
+    app (app (Term.Atom (Atom.ConstructorRef (&{
+        family = 1; key = .std.core.bytes.toList b"Fork";
+    }))) left) right;
+treeSubject = fork (leaf 7) (fork (leaf 9) (leaf 11));
+treeFold = \ (right : Bool) -> Term = {
+    branch = ^ right {
+        False => lam tree (lam tree (lam u8 (lam u8 (Term.Var 1))));
+        True => lam tree (lam tree (lam u8 (lam u8 (Term.Var 0))));
+    };
+    app (app (app (app
+        (Term.Atom (Atom.Rec (&{ family = 1; level = 0; })))
+        (lam tree u8)) branch) (lam u8 (Term.Var 0))) treeSubject
+};
+checkTree = \ (right : Bool) (work : Nat) -> Result Bytes Bytes =
+    ^ checkFamilies treeFamilies work {
+    Err code => error code;
+    Ok checked => ^ checked.value {
+        False => error 2;
+        True => ^ infer checked.work treeFamilies definitions context
+            (treeFold right) checked.work {
+            Err code => error code;
+            Ok inferred => ^ conv inferred.work treeFamilies definitions
+                inferred.value u8 inferred.work {
+                Err code => error code;
+                Ok typeOk => ^ typeOk.value {
+                    False => error 1;
+                    True => {
+                        expected = ^ right {
+                            False => Term.Atom (Atom.Byte 7);
+                            True => Term.Atom (Atom.Byte 11);
+                        };
+                        wrong = ^ right {
+                            False => Term.Atom (Atom.Byte 11);
+                            True => Term.Atom (Atom.Byte 7);
+                        };
+                        ^ conv typeOk.work treeFamilies definitions
+                            (treeFold right) expected typeOk.work {
+                        Err code => error code;
+                        Ok correct => ^ correct.value {
+                            False => error 1;
+                            True => ^ conv correct.work treeFamilies
+                                definitions (treeFold right) wrong
+                                correct.work {
+                                Err code => error code;
+                                Ok mistaken => ^ mistaken.value {
+                                    True => error 1;
+                                    False => Result.Ok Bytes Bytes
+                                        (cons 1 nil);
+                                };
+                            };
+                        };
+                        }
+                    };
+                };
+            };
+        };
+    };
+};
 checkUnboundPair = \ (work : Nat) -> Result Bytes Bytes =
     ^ conv work standardFamilies definitions (Term.Def 255) (Term.Def 255)
         work {
@@ -261,7 +338,13 @@ checkUnboundPair = \ (work : Nat) -> Result Bytes Bytes =
                     True => checkFields work;
                     False => ^ eqWord8 tag 7 {
                         True => checkUnboundPair work;
-                        False => checkPred work;
+                        False => ^ eqWord8 tag 8 {
+                            True => checkTree Bool.False work;
+                            False => ^ eqWord8 tag 9 {
+                                True => checkTree Bool.True work;
+                                False => checkPred work;
+                            };
+                        };
                     };
                 };
                 };

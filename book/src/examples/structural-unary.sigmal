@@ -1,0 +1,2 @@
+Tree = #{ End; Next(child : Tree); };
+Tree.Next Tree.End

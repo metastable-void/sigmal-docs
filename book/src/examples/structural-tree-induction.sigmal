@@ -1,0 +1,11 @@
+&{ U8; } = .machine;
+Tree = #{ Leaf(value : U8); Node(left : Tree) (key : U8) (right : Tree); };
+induct = \ (P : Tree -> $ { 0 })
+    (leaf : \ (v : U8) -> P (Tree.Leaf v))
+    (node : \ (l : Tree) (k : U8) (r : Tree) ->
+        P l -> P r -> P (Tree.Node l k r))
+    (tree : Tree) -> P tree = ^ tree : P {
+    Leaf v => leaf v;
+    Node l k r => node l k r (induct P leaf node l) (induct P leaf node r);
+};
+induct

@@ -1,9 +1,10 @@
 &{ Bool; List; Nat; Result; } = .std.core;
 &{ U8; U32; eqWord8; } = .machine;
 
-:: Encode checked core List terms in a version 2 proof package. The empty
+:: Encode checked core terms in version 2 proof packages. The empty
 :: input selects an open singleton function; input byte 1 selects a closed
-:: List recursor whose result must convert to one.
+:: List recursor whose result must convert to one. Input byte 2 writes a
+:: family with a direct recursive field.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -39,6 +40,29 @@ listRec = app (app (app (app (app
 families = List.Cons Family Family.ProfileNat
     (List.Cons Family Family.ProfileUnit
     (List.Cons Family Family.ProfileList (List.Nil Family)));
+treeFamilies = List.Cons Family Family.ProfileNat
+    (List.Cons Family Family.ProfileUnit
+    (List.Cons Family Family.ProfileU8
+    (List.Cons Family (Family.Structural (&{
+        level = 0;
+        keys = List.Cons Bytes (.std.core.bytes.toList b"Leaf")
+            (List.Cons Bytes (.std.core.bytes.toList b"Node")
+                (List.Nil Bytes));
+        fields = List.Cons (List Term)
+            (List.Cons Term (Term.Atom Atom.U8) (List.Nil Term))
+            (List.Cons (List Term)
+                (List.Cons Term (Term.Var 255) (List.Nil Term))
+                (List.Nil (List Term)));
+    })) (List.Nil Family))));
+tree = Term.Atom (Atom.FamilyRef 3);
+treeLeaf = app (Term.Atom (Atom.ConstructorRef (&{
+    family = 3; key = .std.core.bytes.toList b"Leaf";
+}))) (Term.Atom (Atom.Byte 7));
+treeNode = app (Term.Atom (Atom.ConstructorRef (&{
+    family = 3; key = .std.core.bytes.toList b"Node";
+}))) treeLeaf;
+treePrefix = .std.core.bytes.toList
+    b"\x88\x6csigmal-proof\x02\x65first\x80\x84";
 header = .std.core.bytes.toList
     b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x82\x67profile\x64List\x80";
 error = \ (code : U8) -> Result Bytes Bytes =
@@ -61,6 +85,33 @@ emit = \ (fuel : Nat) (claim : Term) (evidence : Term)
         };
     };
 };
+emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ kernel.checkFamilies treeFamilies fuel {
+    Err code => error code;
+    Ok checked => ^ checked.value {
+        False => error 1;
+        True => ^ kernel.checkClaim checked.work treeFamilies
+            (List.Nil kernel.Definition) tree treeNode checked.work {
+            Err code => error code;
+            Ok claim => ^ claim.value {
+                False => error 1;
+                True => ^ writer.encodeTerm fuel treeFamilies treeNode nil {
+                    Err code => error code;
+                    Ok evidence => ^ writer.encodeTerm fuel treeFamilies tree
+                        evidence {
+                        Err code => error code;
+                        Ok typed => ^ writer.encodeFamilies treeFamilies
+                            treeFamilies 0 (cons 0x80 typed) {
+                            Err code => error code;
+                            Ok rows => Result.Ok Bytes Bytes
+                                (simple.append treePrefix rows);
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = {
     fuel = .std.low.convert.u32.nat allowance;
     ^ input {
@@ -76,16 +127,19 @@ emit = \ (fuel : Nat) (claim : Term) (evidence : Term)
         Cons tag rest => ^ rest {
             Cons _ _ => error 2;
             Nil => ^ eqWord8 tag 1 {
-                False => error 2;
-                True => ^ kernel.conv fuel families
-                (List.Nil kernel.Definition) listRec
-                (Term.Atom (Atom.Number 1)) fuel {
-                Err code => error code;
-                Ok equal => ^ equal.value {
-                    False => error 1;
-                    True => emit fuel nat listRec;
+                False => ^ eqWord8 tag 2 {
+                    False => error 2;
+                    True => emitTree fuel;
                 };
-            };
+                True => ^ kernel.conv fuel families
+                    (List.Nil kernel.Definition) listRec
+                    (Term.Atom (Atom.Number 1)) fuel {
+                    Err code => error code;
+                    Ok equal => ^ equal.value {
+                        False => error 1;
+                        True => emit fuel nat listRec;
+                    };
+                };
             };
         };
     }

@@ -1,0 +1,7 @@
+&{ U8; } = .machine;
+Tree = #{ Leaf(value : U8); Fork(left : Tree) (right : Tree); };
+leftmost = \ (tree : Tree) -> U8 = ^ tree {
+    Leaf value => value;
+    Fork left right => leftmost left;
+};
+leftmost

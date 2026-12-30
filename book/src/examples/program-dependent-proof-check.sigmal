@@ -4,8 +4,9 @@
    wrapSub64; } = .machine;
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
-:: version 1 or 2 package with structural enums; version 2 also accepts
-:: Nat, Unit, List, and U8 profile slots and closed Nat, Unit, or U8 fields.
+:: version 1 or 2 package with structural enums and direct self fields.
+:: Version 2 also accepts Nat, Unit, List, and U8 profile slots and closed
+:: Nat, Unit, or U8 fields.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
@@ -15,7 +16,7 @@
 :: Definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
 :: compact numeral by comparing their predecessors. Header parameters,
-:: dependent or recursive stored fields, non-ASCII keys, and other
+:: dependent or nested recursive stored fields, non-ASCII keys, and other
 :: eliminators stay unsupported.
 :: shortcut: local values can be rechecked after substitution; use a
 :: checked local context when storage-backed state is available.
@@ -305,7 +306,9 @@ readClosedFieldType = \ (slot : Nat) (seen : Families) (input : Bytes)
                 True => ^ readHead 0 form.rest {
                     Err code => Result.Err (Parsed Term) U8 code;
                     Ok index => ^ sameNat index.value slot {
-                        True => Result.Err (Parsed Term) U8 4;
+                        True => Result.Ok (Parsed Term) U8 (&{
+                            value = Term.Var 255; rest = index.rest;
+                        });
                         False => ^ ltNat index.value slot {
                             False => Result.Err (Parsed Term) U8 2;
                             True => ^ familyAt index.value seen {

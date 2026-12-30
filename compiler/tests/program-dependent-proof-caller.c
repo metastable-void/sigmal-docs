@@ -120,6 +120,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-enum-three") == 0 ||
                        strcmp(argv[1], "--stdin-fields") == 0 ||
                        strcmp(argv[1], "--stdin-u8-fields") == 0 ||
+                       strcmp(argv[1], "--stdin-tree") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -131,6 +132,39 @@ int main(int argc, char **argv) {
             int good = framed_goal(argv[2], package, length);
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
+        }
+        if (strcmp(argv[1], "--stdin-tree") == 0) {
+            if (length != 153 || replay(package, length) != 257 ||
+                replay_at(package, length, 0) != 3)
+                return 233;
+            static const uint8_t frame[] = {
+                0x82, 0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x62, 'U', '8',
+                0x83, 0x80, 0x82, 2, 0, 0x82,
+                0x83, 0x82, 0, 0x64, 'L', 'e', 'a', 'f',
+                0x81, 0x82, 10, 0, 0x82, 10, 1,
+                0x83, 0x82, 0, 0x64, 'F', 'o', 'r', 'k',
+                0x82, 0x82, 10, 1, 0x82, 10, 1, 0x82, 10, 1,
+                0x83, 3, 0x82, 10, 1, 0x82, 10, 0,
+            };
+            if (framed_structural_goal(frame, sizeof(frame), package,
+                                       length) != 257)
+                return 236;
+            uint8_t wrong_frame[sizeof(frame)];
+            memcpy(wrong_frame, frame, sizeof(frame));
+            wrong_frame[0x2d] = 0; /* A caller child becomes U8. */
+            if (framed_structural_goal(wrong_frame, sizeof(wrong_frame),
+                                       package, length) != 1)
+                return 237;
+            uint8_t changed[153];
+            memcpy(changed, package, length);
+            changed[0x34] = 2; /* Fork.left points past the family table. */
+            if (replay(changed, length) != 2)
+                return 234;
+            changed[0x34] = 0; /* Fork.left is U8, but its arm expects an IH. */
+            if (replay(changed, length) != 1)
+                return 235;
+            return 0;
         }
         if (strcmp(argv[1], "--stdin-u8") == 0) {
             if (length != 47 || replay(package, length) != 257)
@@ -334,7 +368,7 @@ int main(int argc, char **argv) {
                 return 218;
             changed[pos + 11] = 3;
             if (framed_structural_goal(changed, sizeof(changed), package,
-                                       length) != 4)
+                                       length) != 1)
                 return 219;
             changed[pos + 11] = 4;
             if (framed_structural_goal(changed, sizeof(changed), package,

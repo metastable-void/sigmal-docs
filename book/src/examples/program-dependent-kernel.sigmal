@@ -11,7 +11,8 @@
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
 :: convert to compact numerals, List recurses at Nil and Cons, and
-:: structural enums with closed Nat, Unit, or U8 fields reduce by constructor key.
+:: structural enums with closed Nat, Unit, U8, or direct self fields reduce
+:: by constructor key and supply one answer per direct self field.
 :: Conversion reuses proved-equal pairs of checked definition slots within
 :: one call. It checks slot membership before accepting an equal slot.
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
@@ -233,7 +234,16 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
         Lam _ => Bool.False; App _ => Bool.False;
         Let _ => Bool.False;
     };
-    Var _ => Bool.False; Def _ => Bool.False;
+    Var i => ^ right {
+        Var j => ^ sameNat i 255 {
+            True => sameNat j 255; False => Bool.False;
+        };
+        Def _ => Bool.False; Sort _ => Bool.False;
+        Pi _ => Bool.False; Lam _ => Bool.False;
+        App _ => Bool.False; Let _ => Bool.False;
+        Atom _ => Bool.False;
+    };
+    Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False;
@@ -246,10 +256,18 @@ validClosedField = \ (field : Term) -> Bool = ^ field {
         Rec _ => Bool.False; FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
     };
-    Var _ => Bool.False; Def _ => Bool.False;
+    Var i => sameNat i 255; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False;
+};
+:: DECISION(2026-12-31): Var 255 marks a direct self field in a closed family row. Why: it is distinct from the source checker's Def 255 self-reference and becomes a family reference before term checking. Rejected: Var 0 (it could refer to a binder).
+isSelfField = \ (field : Term) -> Bool = ^ field {
+    Var i => sameNat i 255;
+    Def _ => Bool.False; Sort _ => Bool.False;
+    Pi _ => Bool.False; Lam _ => Bool.False;
+    App _ => Bool.False; Let _ => Bool.False;
+    Atom _ => Bool.False;
 };
 validClosedFields = \ (fields : List Term) -> Nat
     -> Result (Progress Bool) U8 = ^ fields {
@@ -887,6 +905,24 @@ applyTerms = \ (args : List Term) -> Term -> Term = ^ args {
     Cons arg rest => \ (term : Term) -> Term =
         applyTerms rest (Term.App (&{ left = term; right = arg; }));
 };
+applyEnumAnswers = \ (fields : List Term) (args : List Term)
+    (rec : Term) (branch : Term) -> Option Term = ^ fields {
+    Nil => ^ args {
+        Nil => Option.Some Term branch;
+        Cons _ _ => Option.None Term;
+    };
+    Cons field rest => ^ args {
+        Nil => Option.None Term;
+        Cons arg remaining => ^ isSelfField field {
+            False => applyEnumAnswers rest remaining rec branch;
+            True => applyEnumAnswers rest remaining rec
+                (Term.App (&{
+                    left = branch;
+                    right = Term.App (&{ left = rec; right = arg; });
+                }));
+        };
+    };
+};
 EnumRecParts = &{ family : Nat; keys : List Bytes; rowKeys : List Bytes;
     rows : List (List Term); arms : List Term; };
 noEnumRec = Option.None EnumRecParts;
@@ -1071,13 +1107,21 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                                                                 found.ref.key {
                                                                 None => failTerm 2;
                                                                 Some branch =>
-                                                                    whnf rest
-                                                                        families
-                                                                        defs
+                                                                    ^ applyEnumAnswers
+                                                                        fields
+                                                                        found.args
+                                                                        function.value
                                                                         (applyTerms
                                                                             found.args
-                                                                            branch)
-                                                                        same.work;
+                                                                            branch) {
+                                                                    None => failTerm 2;
+                                                                    Some applied =>
+                                                                        whnf rest
+                                                                            families
+                                                                            defs
+                                                                            applied
+                                                                            same.work;
+                                                                    };
                                                             };
                                                         };
                                                     };
@@ -1346,15 +1390,21 @@ listCons = \ (family : Nat) (element : Term) (head : Term)
         }); right = head;
     }); right = tail;
 });
+closedFieldType = \ (family : Nat) (field : Term) -> Term =
+    ^ isSelfField field {
+    True => Term.Atom (Atom.FamilyRef family);
+    False => field;
+};
 constructorType = \ (family : Nat) (fields : List Term) -> Term =
     ^ fields {
     Nil => Term.Atom (Atom.FamilyRef family);
     Cons field rest => Term.Pi (&{
-        left = field; right = constructorType family rest;
+        left = closedFieldType family field;
+        right = constructorType family rest;
     });
 };
-:: shortcut: Rec derives List and nonrecursive closed-field structural enums;
-:: dependent fields and recursive constructor children need fuller telescopes.
+:: shortcut: Rec derives List and closed-field structural enums with direct self fields;
+:: dependent fields and nested recursive children need fuller telescopes.
 listRecType = \ (family : Nat) (level : Nat) -> Term = {
     pi = \ (left : Term) (right : Term) -> Term =
         Term.Pi (&{ left = left; right = right; });
@@ -1388,24 +1438,46 @@ applyFieldVars = \ (fields : List Term) -> Term -> Nat -> Term =
             left = term; right = Term.Var (pred remaining);
         })) (pred remaining);
 };
-piClosedFields = \ (fields : List Term) (body : Term) -> Term =
+piClosedFields = \ (family : Nat) (fields : List Term)
+    (body : Term) -> Term =
     ^ fields {
     Nil => body;
     Cons field rest => Term.Pi (&{
-        left = field; right = piClosedFields rest body;
+        left = closedFieldType family field;
+        right = piClosedFields family rest body;
     });
+};
+enumHypotheses = \ (fields : List Term) (all : List Term)
+    (family : Nat) (key : Bytes) (depth : Nat)
+    (count : Nat) (remaining : Nat) (seen : Nat) -> Term = ^ fields {
+    Nil => {
+        constructor = applyFieldVars all
+            (Term.Atom (Atom.ConstructorRef (&{
+                family = family; key = key;
+            }))) (addNat count seen);
+        Term.App (&{
+            left = Term.Var (addNat depth (addNat count seen));
+            right = constructor;
+        })
+    };
+    Cons field rest => ^ isSelfField field {
+        False => enumHypotheses rest all family key depth
+            count (pred remaining) seen;
+        True => Term.Pi (&{
+            left = Term.App (&{
+                left = Term.Var (addNat depth (addNat count seen));
+                right = Term.Var (addNat (pred remaining) seen);
+            });
+            right = enumHypotheses rest all family key depth
+                count (pred remaining) (Nat.S seen);
+        });
+    };
 };
 enumArmType = \ (family : Nat) (key : Bytes) (fields : List Term)
     (depth : Nat) -> Term = {
     count = fieldCount fields;
-    constructor = applyFieldVars fields
-        (Term.Atom (Atom.ConstructorRef (&{
-            family = family; key = key;
-        }))) count;
-    piClosedFields fields (Term.App (&{
-        left = Term.Var (addNat depth count);
-        right = constructor;
-    }))
+    piClosedFields family fields
+        (enumHypotheses fields fields family key depth count count 0)
 };
 enumArmsType = \ (family : Nat) (keys : List Bytes)
     (rows : List (List Term)) (ordered : List Bytes) (depth : Nat)

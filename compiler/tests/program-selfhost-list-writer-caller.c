@@ -11,7 +11,8 @@ static uint64_t scratch[4194305];
 
 int main(int argc, char **argv) {
     static const uint8_t rec[] = {1};
-    static const uint8_t invalid[] = {2};
+    static const uint8_t tree[] = {2};
+    static const uint8_t invalid[] = {3};
     static const uint8_t trailing[] = {1, 7};
     uint8_t output[4096] = {0};
     size_t length = 0;
@@ -22,6 +23,9 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "rec") == 0) {
         input = rec;
         input_len = sizeof(rec);
+    } else if (strcmp(argv[1], "tree") == 0) {
+        input = tree;
+        input_len = sizeof(tree);
     } else if (strcmp(argv[1], "singleton") != 0) {
         return 1;
     }

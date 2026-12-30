@@ -1163,7 +1163,8 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-u8.cbor"
         "$work/dependent-proof-caller" --stdin-u8 \
             < "$work/dependent-u8.cbor"
-        for family_case in structural-choice structural-choice-twins \
+        for family_case in structural-unary \
+            structural-choice structural-choice-twins \
             structural-choice-elim structural-choice-elim-closed \
             structural-choice-elim-conversion \
             structural-choice-elim-cross \
@@ -1171,6 +1172,7 @@ case $(uname -s):$(uname -m) in
             structural-choice-three-elim \
             structural-row-fields \
             structural-row-unit structural-row-u8 \
+            structural-tree-fold structural-tree-induction \
             structural-nat-shape \
             structural-constructor-conversion structural-mixed-family; do
             "$cli" prove < "book/src/examples/$family_case.sigmal" \
@@ -1183,6 +1185,10 @@ case $(uname -s):$(uname -m) in
             fi
             if test "$family_case" = structural-row-u8; then
                 "$work/dependent-proof-caller" --stdin-u8-fields \
+                    < "$work/$family_case.cbor"
+            fi
+            if test "$family_case" = structural-tree-fold; then
+                "$work/dependent-proof-caller" --stdin-tree \
                     < "$work/$family_case.cbor"
             fi
         done
@@ -1240,7 +1246,7 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-selfhost-list-writer-caller.c \
             "$work/selfhost-list-writer.o" -o "$work/selfhost-list-writer"
-        for proof_case in singleton rec; do
+        for proof_case in singleton rec tree; do
             "$work/selfhost-list-writer" "$proof_case" \
                 > "$work/selfhost-list-writer-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \
