@@ -57,8 +57,27 @@ static int framed_goal(const char *name, const uint8_t *package,
     return run(packet, 2 + goal_len + package_len, 8192);
 }
 
+static int replay_at(const uint8_t *package, size_t length,
+                     uint32_t allowance) {
+    if (length > 65535)
+        return -1;
+    uint8_t packet[65536];
+    packet[0] = 17;
+    memcpy(packet + 1, package, length);
+    return run(packet, length + 1, allowance);
+}
+
+static int replay(const uint8_t *package, size_t length) {
+    return replay_at(package, length, 8192);
+}
+
 int main(int argc, char **argv) {
-    if ((argc == 2 && strcmp(argv[1], "--stdin") == 0) ||
+    if ((argc == 2 && (strcmp(argv[1], "--stdin") == 0 ||
+                       strcmp(argv[1], "--stdin-structural") == 0 ||
+                       strcmp(argv[1], "--stdin-twins") == 0 ||
+                       strcmp(argv[1], "--stdin-level") == 0 ||
+                       strcmp(argv[1], "--stdin-constructor") == 0 ||
+                       strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
         static uint8_t package[65535];
@@ -70,10 +89,133 @@ int main(int argc, char **argv) {
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
         }
-        static uint8_t packet[65536];
-        packet[0] = 17;
-        memcpy(packet + 1, package, length);
-        int result = run(packet, length + 1, 8192);
+        if (strcmp(argv[1], "--stdin-no-nat-unit") == 0)
+            return replay(package, length) != 257 ||
+                           framed_goal("nat", package, length) != 1 ||
+                           framed_goal("unit", package, length) != 1
+                       ? 97
+                       : 0;
+        if (strcmp(argv[1], "--stdin-structural") == 0) {
+            if (length != 68 || replay(package, length) != 257 ||
+                framed_goal("nat", package, length) != 1 ||
+                framed_goal("unit", package, length) != 1)
+                return 98;
+            if (replay_at(package, length, 4) != 3)
+                return 123;
+            if (replay_at(package, length, UINT32_MAX) != 257)
+                return 129;
+            for (size_t prefix = 0; prefix < length; ++prefix)
+                if (replay(package, prefix) == 257)
+                    return 124;
+            uint8_t changed[68];
+            memcpy(changed, package, length);
+            changed[64] = 'X';
+            if (replay(changed, length) != 2)
+                return 99;
+            memcpy(changed, package, length);
+            changed[40] = 1;
+            if (replay(changed, length) != 2)
+                return 100;
+            memcpy(changed, package, length);
+            changed[56] = 2;
+            if (replay(changed, length) != 1)
+                return 101;
+            memcpy(changed, package, length);
+            changed[24] = 0x81;
+            if (replay(changed, length) != 4)
+                return 102;
+            memcpy(changed, package, length);
+            changed[37] = 0x81;
+            if (replay(changed, length) != 4)
+                return 103;
+            memcpy(changed, package, length);
+            changed[33] = 0xc3;
+            changed[34] = 0xa9;
+            if (replay(changed, length) != 4)
+                return 104;
+            memcpy(changed, package, length);
+            changed[29] = 0x82;
+            if (replay(changed, length) != 2)
+                return 120;
+            memcpy(changed, package, length);
+            changed[31] = 9;
+            if (replay(changed, length) != 2)
+                return 121;
+            memcpy(changed, package, length);
+            changed[31] = 1;
+            if (replay(changed, length) != 4)
+                return 122;
+            memcpy(changed, package, length);
+            changed[26] = 0;
+            if (replay(changed, length) != 2)
+                return 125;
+            memcpy(changed, package, length);
+            changed[39] = 1;
+            if (replay(changed, length) != 2)
+                return 126;
+            memcpy(changed, package, length);
+            changed[39] = 2;
+            if (replay(changed, length) != 1)
+                return 127;
+            memcpy(changed, package, length);
+            changed[25] = 0x80;
+            if (replay(changed, length) != 2)
+                return 128;
+            memcpy(changed, package, length);
+            changed[44] = 0x64;
+            memcpy(changed + 45, package + 33, 4);
+            memmove(changed + 49, package + 50, 18);
+            if (replay(changed, length - 1) != 2)
+                return 105;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-twins") == 0) {
+            if (length != 82 || replay(package, length) != 257)
+                return 106;
+            uint8_t changed[82], first[9];
+            memcpy(changed, package, length);
+            memcpy(first, changed + 53, sizeof(first));
+            memcpy(changed + 53, changed + 62, sizeof(first));
+            memcpy(changed + 62, first, sizeof(first));
+            if (replay(changed, length) != 257)
+                return 107;
+            memcpy(changed, package, length);
+            changed[66] = 'Z';
+            if (replay(changed, length) != 1)
+                return 108;
+            memcpy(changed, package, length);
+            changed[51] = 1;
+            if (replay(changed, length) != 1)
+                return 109;
+            memcpy(changed, package, length);
+            changed[61] = 0;
+            if (replay(changed, length) != 1)
+                return 110;
+            memcpy(changed, package, length);
+            changed[52] = 0x81;
+            memmove(changed + 62, changed + 71, length - 71);
+            if (replay(changed, length - 9) != 1)
+                return 118;
+            memcpy(changed, package, length);
+            changed[28] = 0x81;
+            memmove(changed + 38, changed + 47, length - 47);
+            if (replay(changed, length - 9) != 1)
+                return 119;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-level") == 0) {
+            if (length != 61 || replay(package, length) != 257)
+                return 111;
+            package[57] = 0;
+            return replay(package, length) == 1 ? 0 : 112;
+        }
+        if (strcmp(argv[1], "--stdin-constructor") == 0) {
+            if (length != 135 || replay(package, length) != 257)
+                return 116;
+            package[95] = 'R';
+            return replay(package, length) == 1 ? 0 : 117;
+        }
+        int result = replay(package, length);
         return result == 257 ? 0 : result > 0 && result < 256 ? result : 90;
     }
     if (argc != 1)
@@ -416,6 +558,14 @@ int main(int argc, char **argv) {
     };
     if (run(standard_nat, sizeof(standard_nat), 128) != 257)
         return 64;
+    uint8_t duplicate_nat[sizeof(standard_nat) - 1];
+    memcpy(duplicate_nat, standard_nat, 37);
+    memcpy(duplicate_nat + 37, standard_nat + 24, 13);
+    memcpy(duplicate_nat + 50, standard_nat + 51,
+           sizeof(standard_nat) - 51);
+    duplicate_nat[53] = 1;
+    if (run(duplicate_nat, sizeof(duplicate_nat), 128) != 257)
+        return 115;
     static const uint8_t unit_suffix[] = {
         0x82, 10, 1, 0x83, 11, 1, 0x82, 0, 0x64, 'u', 'n', 'i', 't'
     };
@@ -569,7 +719,7 @@ int main(int argc, char **argv) {
     uint8_t structural[23 + sizeof(structural_suffix)];
     memcpy(structural, package, 23);
     memcpy(structural + 23, structural_suffix, sizeof(structural_suffix));
-    if (run(structural, sizeof(structural), 128) != 4)
+    if (run(structural, sizeof(structural), 128) != 257)
         return 79;
     standard_nat[34] = 'R';
     if (run(standard_nat, sizeof(standard_nat), 128) != 4)

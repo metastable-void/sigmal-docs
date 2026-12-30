@@ -91,6 +91,8 @@ encodeTerm = \ (term : Term) (tail : Bytes) -> Result Bytes U8 =
         Number number => Result.Ok Bytes U8
             (simple.append (simple.termNumber number) tail);
         Successor => Result.Err Bytes U8 2;
+        StructuralFamily _ => Result.Err Bytes U8 2;
+        StructuralConstructor _ => Result.Err Bytes U8 2;
     };
 };
 encodeDefinitions = \ (defs : kernel.Definitions) (tail : Bytes)
@@ -124,7 +126,8 @@ withValue = \ (s : Check) (rest : Stack) (value : Node)
         s.context s.bounds work;
 claimOf = \ (s : Check) (term : Term) (written : Option Term)
     -> Result (kernel.Progress Term) U8 = ^ written {
-    None => kernel.infer s.fuel s.defs s.context term s.work;
+    None => kernel.infer s.fuel kernel.standardFamilies s.defs
+        s.context term s.work;
     Some claim => Result.Ok (kernel.Progress Term) U8 (&{
         value = claim; work = s.work;
     });
@@ -248,7 +251,7 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
         Binder _ => Result.Err Check U8 8;
         Value domain => ^ laterKey t.first s.bounds {
         False => Result.Err Check U8 8;
-        True => ^ kernel.infer s.fuel s.defs s.context
+        True => ^ kernel.infer s.fuel kernel.standardFamilies s.defs s.context
             domain.term s.work {
             Err code => Result.Err Check U8 (mapKernel code);
             Ok inferred => ^ kernel.whnf s.fuel s.defs inferred.value
@@ -315,17 +318,20 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
         True => ^ s.context {
             Nil => Result.Err Check U8 8;
             Cons _ outerContext =>
-                ^ kernel.infer s.fuel s.defs s.context annotation s.work {
+                ^ kernel.infer s.fuel kernel.standardFamilies s.defs
+                    s.context annotation s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok annotationType => ^ kernel.whnf s.fuel s.defs
                     annotationType.value annotationType.work {
                     Err code => Result.Err Check U8 (mapKernel code);
                     Ok exposed => ^ exposed.value {
-                        Sort _ => ^ kernel.infer s.fuel s.defs s.context
+                        Sort _ => ^ kernel.infer s.fuel kernel.standardFamilies
+                            s.defs s.context
                             body.term exposed.work {
                             Err code => Result.Err Check U8
                                 (mapKernel code);
-                            Ok actual => ^ kernel.conv s.fuel s.defs
+                            Ok actual => ^ kernel.conv s.fuel
+                                kernel.standardFamilies s.defs
                                 actual.value annotation actual.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
@@ -392,6 +398,7 @@ definition = \ (s : Check) (t : Row) -> Result Check U8 =
                             Err code => Result.Err Check U8
                                 (mapKernel code);
                             Ok claim => ^ kernel.checkDefinitions
+                                kernel.standardFamilies
                                 (List.Cons kernel.Definition (&{
                                     ty = claim.value; body = value.term;
                                 }) noDefs) s.fuel s.defs claim.work {
@@ -484,7 +491,8 @@ consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
 finishValue = \ (s : Check) (value : Term) (written : Option Term)
     -> Result Bytes Bytes = ^ claimOf s value written {
     Err code => error (mapKernel code);
-    Ok claim => ^ kernel.checkClaim s.fuel s.defs
+    Ok claim => ^ kernel.checkClaim s.fuel
+        kernel.standardFamilies s.defs
         claim.value value claim.work {
         Err code => error (mapKernel code);
         Ok accepted => ^ accepted.value {

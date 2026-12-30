@@ -1,0 +1,2 @@
+FakeNat = #{ Zero; S; };
+FakeNat.Zero

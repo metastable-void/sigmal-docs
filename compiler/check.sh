@@ -1144,6 +1144,30 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        for family_case in structural-choice structural-choice-twins \
+            structural-choice-level structural-nat-shape \
+            structural-constructor-conversion structural-mixed-family; do
+            "$cli" prove < "book/src/examples/$family_case.sigmal" \
+                > "$work/$family_case.cbor"
+            "$work/dependent-proof-caller" --stdin \
+                < "$work/$family_case.cbor"
+        done
+        "$work/dependent-proof-caller" --stdin-structural \
+            < "$work/structural-choice.cbor"
+        "$work/dependent-proof-caller" --stdin-twins \
+            < "$work/structural-choice-twins.cbor"
+        "$work/dependent-proof-caller" --stdin-level \
+            < "$work/structural-choice-level.cbor"
+        "$work/dependent-proof-caller" --stdin-constructor \
+            < "$work/structural-constructor-conversion.cbor"
+        "$work/dependent-proof-caller" --stdin-no-nat-unit \
+            < "$work/structural-nat-shape.cbor"
+        if "$work/dependent-proof-caller" --stdin \
+            < book/src/examples/closed-identity.cbor; then
+            exit 1
+        else
+            test "$?" -eq 4
+        fi
         "$cli" x86_64-ir dependentSourceCheck program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \

@@ -5,8 +5,8 @@
 
 :: Reusable dependent term checking for the first proof profile.
 :: The package reader uses these judgments; source elaboration can reuse them.
-:: `infer`, `conv`, and `checkClaim` require previously checked definitions;
-:: `checkDefinitions` validates a closed definition list first. A caller that
+:: `infer`, `conv`, and `checkClaim` require checked families and definitions;
+:: `checkPackage` validates both lists first. A caller that
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, and
@@ -14,13 +14,16 @@
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
-:: shortcut: list lookup and Nat index comparisons are uncharged; account
-:: for them in the full self-hosted compiler's resource contract.
+:: shortcut: list lookups and Nat index comparisons are uncharged;
+:: account for them in the full resource contract.
 Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor; };
+Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor;
+    StructuralFamily(index : Nat);
+    StructuralConstructor(ref : &{ family : Nat; key : Bytes; });
+};
 Term = #{
     Var(i : Nat);
     Def(i : Nat);
@@ -34,11 +37,14 @@ Term = #{
 Definition = &{ ty : Term; body : Term; };
 Definitions = List Definition;
 Context = List Term;
-Families = List Term;
-noFamilies = List.Nil Term;
-standardFamilies = List.Cons Term (Term.Atom Atom.Nat)
-    (List.Cons Term (Term.Atom Atom.Unit) noFamilies);
-Checked = &{ defs : Definitions; };
+:: DECISION(2026-12-30): Resolve structural atoms through checked family rows. Why: package terms cannot authorize undeclared types or constructors. Rejected: storing term signatures inside Atom (nested recursive data).
+Family = #{ ProfileNat; ProfileUnit;
+    Structural(info : &{ level : Nat; keys : List Bytes; });
+};
+Families = List Family;
+noFamilies = List.Nil Family;
+standardFamilies = List.Cons Family Family.ProfileNat
+    (List.Cons Family Family.ProfileUnit noFamilies);
 Progress = \ (A : $ { 0 }) -> $ { 0 } =
     &{ value : A; work : Nat; };
 okTerm = \ (value : Term) (work : Nat)
@@ -72,7 +78,129 @@ maxNat = \ (a : Nat) (b : Nat) -> Nat = ^ ltNat a b {
     True => b; False => a;
 };
 pred = \ (n : Nat) -> Nat = ^ n { Zero => 0; S k => k; };
-
+sameBytes = \ (left : Bytes) (right : Bytes) -> Bool = ^ left {
+    Nil => ^ right { Nil => Bool.True; Cons _ _ => Bool.False; };
+    Cons byte rest => ^ right {
+        Nil => Bool.False;
+        Cons other tail => ^ eqWord8 byte other {
+            False => Bool.False;
+            True => sameBytes rest tail;
+        };
+    };
+};
+familyAt = \ (index : Nat) (families : Families) -> Option Family =
+    ^ index {
+    Zero => ^ families {
+        Nil => Option.None Family;
+        Cons family _ => Option.Some Family family;
+    };
+    S prior => ^ families {
+        Nil => Option.None Family;
+        Cons _ rest => familyAt prior rest;
+    };
+};
+sameBytesWork = \ (work : Nat) -> Bytes -> Bytes
+    -> Result (Progress Bool) U8 = ^ work {
+    Zero => \ (_ : Bytes) (_ : Bytes) -> Result (Progress Bool) U8 =
+        failBool 3;
+    S spare => \ (left : Bytes) (right : Bytes)
+        -> Result (Progress Bool) U8 = ^ left {
+        Nil => ^ right {
+            Nil => okBool Bool.True spare;
+            Cons _ _ => okBool Bool.False spare;
+        };
+        Cons byte rest => ^ right {
+            Nil => okBool Bool.False spare;
+            Cons other tail => ^ eqWord8 byte other {
+                False => okBool Bool.False spare;
+                True => sameBytesWork spare rest tail;
+            };
+        };
+    };
+};
+keyInWork = \ (keys : List Bytes) -> Bytes -> Nat
+    -> Result (Progress Bool) U8 = ^ keys {
+    Nil => \ (_ : Bytes) (work : Nat) -> Result (Progress Bool) U8 =
+        okBool Bool.False work;
+    Cons first rest => \ (key : Bytes) (work : Nat)
+        -> Result (Progress Bool) U8 = ^ sameBytesWork work key first {
+        Err code => failBool code;
+        Ok same => ^ same.value {
+            True => okBool Bool.True same.work;
+            False => keyInWork rest key same.work;
+        };
+    };
+};
+keysInWork = \ (left : List Bytes) -> List Bytes -> Nat
+    -> Result (Progress Bool) U8 = ^ left {
+    Nil => \ (_ : List Bytes) (work : Nat)
+        -> Result (Progress Bool) U8 = okBool Bool.True work;
+    Cons key rest => \ (right : List Bytes) (work : Nat)
+        -> Result (Progress Bool) U8 = ^ keyInWork right key work {
+        Err code => failBool code;
+        Ok found => ^ found.value {
+            False => okBool Bool.False found.work;
+            True => keysInWork rest right found.work;
+        };
+    };
+};
+sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
+    -> Result (Progress Bool) U8 = ^ left {
+    ProfileNat => ^ right {
+        ProfileNat => okBool Bool.True work;
+        ProfileUnit => okBool Bool.False work;
+        Structural _ => okBool Bool.False work;
+    };
+    ProfileUnit => ^ right {
+        ProfileNat => okBool Bool.False work;
+        ProfileUnit => okBool Bool.True work;
+        Structural _ => okBool Bool.False work;
+    };
+    Structural a => ^ right {
+        ProfileNat => okBool Bool.False work;
+        ProfileUnit => okBool Bool.False work;
+        Structural b => ^ sameNat a.level b.level {
+            False => okBool Bool.False work;
+            True => ^ keysInWork a.keys b.keys work {
+                Err code => failBool code;
+                Ok first => ^ first.value {
+                    False => okBool Bool.False first.work;
+                    True => keysInWork b.keys a.keys first.work;
+                };
+            };
+        };
+    };
+};
+uniqueKeysWork = \ (keys : List Bytes) -> Nat
+    -> Result (Progress Bool) U8 = ^ keys {
+    Nil => \ (work : Nat) -> Result (Progress Bool) U8 =
+        okBool Bool.True work;
+    Cons key rest => \ (work : Nat) -> Result (Progress Bool) U8 =
+        ^ keyInWork rest key work {
+        Err code => failBool code;
+        Ok found => ^ found.value {
+            True => okBool Bool.False found.work;
+            False => uniqueKeysWork rest found.work;
+        };
+    };
+};
+checkFamilies = \ (families : Families) -> Nat
+    -> Result (Progress Bool) U8 = ^ families {
+    Nil => \ (work : Nat) -> Result (Progress Bool) U8 =
+        okBool Bool.True work;
+    Cons family rest => \ (work : Nat) -> Result (Progress Bool) U8 =
+        ^ family {
+        ProfileNat => checkFamilies rest work;
+        ProfileUnit => checkFamilies rest work;
+        Structural info => ^ uniqueKeysWork info.keys work {
+            Err code => failBool code;
+            Ok valid => ^ valid.value {
+                False => okBool Bool.False valid.work;
+                True => checkFamilies rest valid.work;
+            };
+        };
+    };
+};
 shift = \ (term : Term) -> Nat -> Nat
     -> Result (Progress Term) U8 = ^ term {
     Var i => \ (cutoff : Nat) (work : Nat)
@@ -331,26 +459,82 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.True; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
     };
     Unit => ^ b {
         Nat => Bool.False; Unit => Bool.True;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
     };
     UnitValue => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.True; Number _ => Bool.False;
         Successor => Bool.False;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
     };
     Number n => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number m => eqWord64 n m;
         Successor => Bool.False;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
     };
     Successor => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.True;
+        StructuralFamily _ => Bool.False;
+        StructuralConstructor _ => Bool.False;
+    };
+    StructuralFamily _ => Bool.False;
+    StructuralConstructor _ => Bool.False;
+};
+sameFamilyAt = \ (families : Families) (left : Nat) (right : Nat)
+    (work : Nat) -> Result (Progress Bool) U8 = ^ familyAt left families {
+    None => failBool 2;
+    Some a => ^ sameNat left right {
+        True => okBool Bool.True work;
+        False => ^ familyAt right families {
+            None => failBool 2;
+            Some b => sameFamilyWork a b work;
+        };
+    };
+};
+sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
+    (work : Nat) -> Result (Progress Bool) U8 = ^ a {
+    Nat => okBool (sameAtom a b) work;
+    Unit => okBool (sameAtom a b) work;
+    UnitValue => okBool (sameAtom a b) work;
+    Number _ => okBool (sameAtom a b) work;
+    Successor => okBool (sameAtom a b) work;
+    StructuralFamily i => ^ b {
+        StructuralFamily j => sameFamilyAt families i j work;
+        Nat => okBool Bool.False work;
+        Unit => okBool Bool.False work;
+        UnitValue => okBool Bool.False work;
+        Number _ => okBool Bool.False work;
+        Successor => okBool Bool.False work;
+        StructuralConstructor _ => okBool Bool.False work;
+    };
+    StructuralConstructor r => ^ b {
+        StructuralConstructor s => ^ sameBytesWork work r.key s.key {
+            Err code => failBool code;
+            Ok sameKey => ^ sameKey.value {
+                False => okBool Bool.False sameKey.work;
+                True => sameFamilyAt families r.family s.family
+                    sameKey.work;
+            };
+        };
+        Nat => okBool Bool.False work;
+        Unit => okBool Bool.False work;
+        UnitValue => okBool Bool.False work;
+        Number _ => okBool Bool.False work;
+        Successor => okBool Bool.False work;
+        StructuralFamily _ => okBool Bool.False work;
     };
 };
 predecessor = \ (term : Term) -> Option Term = ^ term {
@@ -361,6 +545,8 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
             Unit => Option.None Term;
             UnitValue => Option.None Term;
             Number _ => Option.None Term;
+            StructuralFamily _ => Option.None Term;
+            StructuralConstructor _ => Option.None Term;
         };
         Var _ => Option.None Term;
         Def _ => Option.None Term;
@@ -380,6 +566,8 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
         Unit => Option.None Term;
         UnitValue => Option.None Term;
         Successor => Option.None Term;
+        StructuralFamily _ => Option.None Term;
+        StructuralConstructor _ => Option.None Term;
     };
     Var _ => Option.None Term;
     Def _ => Option.None Term;
@@ -388,11 +576,12 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
     Lam _ => Option.None Term;
     Let _ => Option.None Term;
 };
-conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
+conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
-    Zero => \ (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
+    Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
         -> Result (Progress Bool) U8 = failBool 3;
-    S rest => \ (defs : Definitions) (left : Term) (right : Term)
+    S rest => \ (families : Families) (defs : Definitions)
+        (left : Term) (right : Term)
         (work : Nat) -> Result (Progress Bool) U8 = ^ work {
         Zero => failBool 3;
         S spare => ^ whnf rest defs left spare {
@@ -431,11 +620,11 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Atom _ => okBool Bool.False b.work;
                 };
                 Pi p => ^ b.value {
-                    Pi q => ^ conv rest defs p.left q.left b.work {
+                    Pi q => ^ conv rest families defs p.left q.left b.work {
                         Err code => failBool code;
                         Ok sameDomain => ^ sameDomain.value {
                             False => okBool Bool.False sameDomain.work;
-                            True => conv rest defs p.right q.right sameDomain.work;
+                            True => conv rest families defs p.right q.right sameDomain.work;
                         };
                     };
                     Var _ => okBool Bool.False b.work;
@@ -447,11 +636,11 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Atom _ => okBool Bool.False b.work;
                 };
                 Lam p => ^ b.value {
-                    Lam q => ^ conv rest defs p.left q.left b.work {
+                    Lam q => ^ conv rest families defs p.left q.left b.work {
                         Err code => failBool code;
                         Ok sameDomain => ^ sameDomain.value {
                             False => okBool Bool.False sameDomain.work;
-                            True => conv rest defs p.right q.right sameDomain.work;
+                            True => conv rest families defs p.right q.right sameDomain.work;
                         };
                     };
                     Var _ => okBool Bool.False b.work;
@@ -463,11 +652,11 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                     Atom _ => okBool Bool.False b.work;
                 };
                 App p => ^ b.value {
-                    App q => ^ conv rest defs p.left q.left b.work {
+                    App q => ^ conv rest families defs p.left q.left b.work {
                         Err code => failBool code;
                         Ok sameHead => ^ sameHead.value {
                             False => okBool Bool.False sameHead.work;
-                            True => conv rest defs p.right q.right sameHead.work;
+                            True => conv rest families defs p.right q.right sameHead.work;
                         };
                     };
                     Var _ => okBool Bool.False b.work;
@@ -480,19 +669,19 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
                         None => okBool Bool.False b.work;
                         Some beforeLeft => ^ predecessor b.value {
                             None => okBool Bool.False b.work;
-                            Some beforeRight => conv rest defs beforeLeft
+                            Some beforeRight => conv rest families defs beforeLeft
                                 beforeRight b.work;
                         };
                     };
                 };
                 Atom x => ^ b.value {
-                    Atom y => okBool (sameAtom x y) b.work;
+                    Atom y => sameAtomChecked families x y b.work;
                     Var _ => okBool Bool.False b.work;
                     Def _ => okBool Bool.False b.work;
                     Sort _ => okBool Bool.False b.work;
                     Pi _ => okBool Bool.False b.work;
                     Lam _ => okBool Bool.False b.work;
-                    App _ => conv rest defs b.value a.value b.work;
+                    App _ => conv rest families defs b.value a.value b.work;
                     Let _ => okBool Bool.False b.work;
                 };
                 Let _ => failBool 2;
@@ -502,11 +691,13 @@ conv = \ (fuel : Nat) -> Definitions -> Term -> Term -> Nat
     };
 };
 
-infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
+infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {
-    Zero => \ (_ : Definitions) (_ : Context) (_ : Term) (_ : Nat)
+    Zero => \ (_ : Families) (_ : Definitions) (_ : Context)
+        (_ : Term) (_ : Nat)
         -> Result (Progress Term) U8 = failTerm 3;
-    S rest => \ (defs : Definitions) (context : Context) (term : Term)
+    S rest => \ (families : Families) (defs : Definitions)
+        (context : Context) (term : Term)
         (work : Nat) -> Result (Progress Term) U8 = ^ work {
         Zero => failTerm 3;
         S spare => ^ term {
@@ -528,14 +719,39 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                     left = Term.Atom Atom.Nat;
                     right = Term.Atom Atom.Nat;
                 })) spare;
+                StructuralFamily index => ^ familyAt index families {
+                    None => failTerm 2;
+                    Some family => ^ family {
+                        Structural info => okTerm (Term.Sort info.level) spare;
+                        ProfileNat => failTerm 2;
+                        ProfileUnit => failTerm 2;
+                    };
+                };
+                StructuralConstructor ref => ^ familyAt ref.family families {
+                    None => failTerm 2;
+                    Some family => ^ family {
+                        Structural info => ^ keyInWork info.keys ref.key
+                            spare {
+                            Err code => failTerm code;
+                            Ok found => ^ found.value {
+                                False => failTerm 2;
+                                True => okTerm (Term.Atom
+                                    (Atom.StructuralFamily ref.family))
+                                    found.work;
+                            };
+                        };
+                        ProfileNat => failTerm 2;
+                        ProfileUnit => failTerm 2;
+                    };
+                };
             };
-            Pi p => ^ infer rest defs context p.left spare {
+            Pi p => ^ infer rest families defs context p.left spare {
                 Err code => failTerm code;
                 Ok domainType => ^ whnf rest defs domainType.value
                     domainType.work {
                     Err code => failTerm code;
                     Ok domainSort => ^ domainSort.value {
-                        Sort i => ^ infer rest defs
+                        Sort i => ^ infer rest families defs
                             (List.Cons Term p.left context) p.right
                             domainSort.work {
                             Err code => failTerm code;
@@ -566,13 +782,13 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                     };
                 };
             };
-            Lam p => ^ infer rest defs context p.left spare {
+            Lam p => ^ infer rest families defs context p.left spare {
                 Err code => failTerm code;
                 Ok domainType => ^ whnf rest defs domainType.value
                     domainType.work {
                     Err code => failTerm code;
                     Ok domainSort => ^ domainSort.value {
-                        Sort _ => ^ infer rest defs
+                        Sort _ => ^ infer rest families defs
                             (List.Cons Term p.left context) p.right
                             domainSort.work {
                             Err code => failTerm code;
@@ -590,16 +806,16 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                     };
                 };
             };
-            App p => ^ infer rest defs context p.left spare {
+            App p => ^ infer rest families defs context p.left spare {
                 Err code => failTerm code;
                 Ok functionType => ^ whnf rest defs functionType.value
                     functionType.work {
                     Err code => failTerm code;
                     Ok exposed => ^ exposed.value {
-                        Pi signature => ^ infer rest defs context p.right
+                        Pi signature => ^ infer rest families defs context p.right
                             exposed.work {
                             Err code => failTerm code;
-                            Ok argumentType => ^ conv rest defs
+                            Ok argumentType => ^ conv rest families defs
                                 argumentType.value signature.left
                                 argumentType.work {
                                 Err code => failTerm code;
@@ -620,16 +836,16 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                     };
                 };
             };
-            Let binding => ^ infer rest defs context binding.ty spare {
+            Let binding => ^ infer rest families defs context binding.ty spare {
                 Err code => failTerm code;
                 Ok typeType => ^ whnf rest defs typeType.value
                     typeType.work {
                     Err code => failTerm code;
                     Ok exposed => ^ exposed.value {
-                        Sort _ => ^ infer rest defs context binding.value
+                        Sort _ => ^ infer rest families defs context binding.value
                             exposed.work {
                             Err code => failTerm code;
-                            Ok valueType => ^ conv rest defs valueType.value
+                            Ok valueType => ^ conv rest families defs valueType.value
                                 binding.ty valueType.work {
                                 Err code => failTerm code;
                                 Ok sameType => ^ sameType.value {
@@ -637,7 +853,7 @@ infer = \ (fuel : Nat) -> Definitions -> Context -> Term -> Nat
                                     True => ^ put binding.body 0 binding.value
                                         sameType.work {
                                         Err code => failTerm code;
-                                        Ok body => infer rest defs context
+                                        Ok body => infer rest families defs context
                                             body.value body.work;
                                     };
                                 };
@@ -663,28 +879,29 @@ appendDefinition = \ (item : Definition) (items : Definitions)
     Cons first rest => List.Cons Definition first
         (appendDefinition item rest);
 };
-checkDefinitions = \ (pending : Definitions) -> Nat -> Definitions
+checkDefinitions = \ (families : Families) (pending : Definitions)
+    -> Nat -> Definitions
     -> Nat -> Result (Progress Definitions) U8 = ^ pending {
     Nil => \ (_ : Nat) (checked : Definitions) (work : Nat)
         -> Result (Progress Definitions) U8 = okDefinitions checked work;
     Cons item rest => \ (fuel : Nat) (checked : Definitions)
         (work : Nat) -> Result (Progress Definitions) U8 = ^ work {
         Zero => failDefinitions 3;
-        S spare => ^ infer fuel checked (List.Nil Term) item.ty spare {
+        S spare => ^ infer fuel families checked (List.Nil Term) item.ty spare {
             Err code => failDefinitions code;
             Ok typeType => ^ whnf fuel checked typeType.value
                 typeType.work {
                 Err code => failDefinitions code;
                 Ok exposed => ^ exposed.value {
-                    Sort _ => ^ infer fuel checked (List.Nil Term)
+                    Sort _ => ^ infer fuel families checked (List.Nil Term)
                         item.body exposed.work {
                         Err code => failDefinitions code;
-                        Ok bodyType => ^ conv fuel checked
+                        Ok bodyType => ^ conv fuel families checked
                             bodyType.value item.ty bodyType.work {
                             Err code => failDefinitions code;
                             Ok sameType => ^ sameType.value {
                                 False => failDefinitions 1;
-                                True => checkDefinitions rest fuel
+                                True => checkDefinitions families rest fuel
                                     (appendDefinition item checked)
                                     sameType.work;
                             };
@@ -702,19 +919,20 @@ checkDefinitions = \ (pending : Definitions) -> Nat -> Definitions
         };
     };
 };
-checkClaim = \ (fuel : Nat) (definitions : Definitions)
+checkClaim = \ (fuel : Nat) (families : Families)
+    (definitions : Definitions)
     (claim : Term) (evidence : Term) (work : Nat)
     -> Result (Progress Bool) U8 =
-    ^ infer fuel definitions (List.Nil Term) claim work {
+    ^ infer fuel families definitions (List.Nil Term) claim work {
     Err code => failBool code;
     Ok claimType => ^ whnf fuel definitions claimType.value
         claimType.work {
         Err code => failBool code;
         Ok exposed => ^ exposed.value {
-            Sort _ => ^ infer fuel definitions (List.Nil Term)
+            Sort _ => ^ infer fuel families definitions (List.Nil Term)
                 evidence exposed.work {
                 Err code => failBool code;
-                Ok evidenceType => ^ conv fuel definitions
+                Ok evidenceType => ^ conv fuel families definitions
                     evidenceType.value claim evidenceType.work {
                     Err code => failBool code;
                     Ok sameType => ^ sameType.value {
@@ -733,30 +951,40 @@ checkClaim = \ (fuel : Nat) (definitions : Definitions)
         };
     };
 };
-checkPackage = \ (fuel : Nat) (definitions : Definitions)
+checkPackage = \ (fuel : Nat) (families : Families)
+    (definitions : Definitions)
     (claim : Term) (evidence : Term) (goal : Option Term) (work : Nat)
     -> Result (Progress Bool) U8 =
-    ^ checkDefinitions definitions fuel (List.Nil Definition) work {
+    ^ checkFamilies families work {
     Err code => failBool code;
-    Ok checked => ^ checkClaim fuel checked.value claim evidence
+    Ok valid => ^ valid.value {
+    False => failBool 2;
+    True => ^ checkDefinitions families definitions fuel
+        (List.Nil Definition) valid.work {
+    Err code => failBool code;
+    Ok checked => ^ checkClaim fuel families checked.value claim evidence
         checked.work {
         Err code => failBool code;
         Ok own => ^ own.value {
             False => failBool 1;
             True => ^ goal {
                 None => okBool Bool.True own.work;
-                Some expected => checkClaim fuel checked.value expected
+                Some expected => checkClaim fuel families checked.value expected
                     evidence own.work;
             };
         };
+    };
+    };
     };
 };
 
 &{
     Atom = Atom; Term = Term; Definition = Definition;
-    Definitions = Definitions; Context = Context; Families = Families;
+    Definitions = Definitions; Context = Context;
+    Family = Family; Families = Families; familyAt = familyAt;
     noFamilies = noFamilies; standardFamilies = standardFamilies;
     Progress = Progress; sameNat = sameNat; ltNat = ltNat;
+    sameBytes = sameBytes; checkFamilies = checkFamilies;
     pred = pred; at = at; shift = shift; shiftBy = shiftBy;
     put = put; whnf = whnf;
     conv = conv; infer = infer; checkDefinitions = checkDefinitions;

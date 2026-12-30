@@ -4,14 +4,15 @@
    wrapSub64; } = .machine;
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
-:: version 1 package or a version 2 package with Nat/Unit profile slots.
+:: version 1 or 2 package with fieldless structural enums; version 2
+:: also accepts Nat/Unit profile slots.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
-:: Terms use forms 0 through 6, standard Nat/Unit family and constructor
-:: references, and U64 Nat literals; definitions are transparent.
+:: Terms use forms 0 through 6, Nat/Unit and checked enum family and
+:: constructor references, and U64 Nat literals; definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
-:: compact numeral by comparing their predecessors. Other families
-:: stay unsupported.
+:: compact numeral by comparing their predecessors. Headers, stored
+:: constructor fields, non-ASCII keys, and eliminators stay unsupported.
 :: shortcut: local values can be rechecked after substitution; use a
 :: checked local context when storage-backed state is available.
 :: Success checks the package's own claim and, for tag 18, the goal.
@@ -24,8 +25,9 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-&{ Atom; Term; Definition; Definitions; Families; noFamilies;
-   standardFamilies; sameNat; ltNat; pred; at; checkPackage; } =
+&{ Atom; Term; Definition; Definitions; Family; Families; noFamilies;
+   standardFamilies; sameNat; ltNat; pred; at; familyAt;
+   sameBytes; checkPackage; } =
     .dependentKernel;
 pi = \ (domain : Term) (body : Term) -> Term = Term.Pi (&{
     left = domain; right = body;
@@ -89,9 +91,10 @@ argumentEvidence = lam sort0 (lam (pi (Term.Var 0) sort0)
         (lam (app (Term.Var 2) (Term.Var 1)) (Term.Var 0)))));
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
-answerFor = \ (fuel : Nat) (defs : Definitions) (ty : Term)
+answerFor = \ (fuel : Nat) (families : Families)
+    (defs : Definitions) (ty : Term)
     (value : Term) (goal : Option Term)
-    -> Result Bytes Bytes = ^ checkPackage fuel defs ty value goal fuel {
+    -> Result Bytes Bytes = ^ checkPackage fuel families defs ty value goal fuel {
     Err code => error code;
     Ok accepted => ^ accepted.value {
         False => error 1;
@@ -99,7 +102,7 @@ answerFor = \ (fuel : Nat) (defs : Definitions) (ty : Term)
     };
 };
 answer = \ (fuel : Nat) (defs : Definitions) (ty : Term) (value : Term)
-    -> Result Bytes Bytes = answerFor fuel defs ty value
+    -> Result Bytes Bytes = answerFor fuel standardFamilies defs ty value
         (Option.None Term);
 Parsed = \ (A : $ { 0 }) -> $ { 0 } =
     &{ value : A; rest : Bytes; };
@@ -205,41 +208,64 @@ readText = \ (input : Bytes) -> Result (Parsed Bytes) U8 =
     Err code => Result.Err (Parsed Bytes) U8 code;
     Ok length => takeBytes length.value length.rest;
 };
-sameBytes = \ (left : Bytes) (right : Bytes) -> Bool = ^ left {
-    Nil => ^ right { Nil => Bool.True; Cons _ _ => Bool.False; };
-    Cons byte rest => ^ right {
-        Nil => Bool.False;
-        Cons other tail => ^ eqWord8 byte other {
-            False => Bool.False;
-            True => sameBytes rest tail;
+ascii = \ (value : Bytes) -> Bool = ^ value {
+    Nil => Bool.True;
+    Cons byte rest => ^ ltWord8 byte 128 {
+        False => Bool.False;
+        True => ascii rest;
+    };
+};
+readKey = \ (input : Bytes) -> Result (Parsed Bytes) U8 =
+    ^ readHead 0x80 input {
+    Err code => Result.Err (Parsed Bytes) U8 code;
+    Ok pair => ^ sameNat pair.value 2 {
+        False => Result.Err (Parsed Bytes) U8 2;
+        True => ^ readHead 0 pair.rest {
+            Err code => Result.Err (Parsed Bytes) U8 code;
+            Ok kind => ^ sameNat kind.value 0 {
+                False => ^ ltNat kind.value 4 {
+                    True => Result.Err (Parsed Bytes) U8 4;
+                    False => Result.Err (Parsed Bytes) U8 2;
+                };
+                True => ^ readText kind.rest {
+                    Err code => Result.Err (Parsed Bytes) U8 code;
+                    Ok key => ^ ascii key.value {
+                        False => Result.Err (Parsed Bytes) U8 4;
+                        True => Result.Ok (Parsed Bytes) U8 key;
+                    };
+                };
+            };
         };
     };
 };
-readFamily = \ (input : Bytes) -> Result (Parsed Term) U8 =
-    ^ readHead 0x80 input {
-    Err code => Result.Err (Parsed Term) U8 code;
+readEnumResult = \ (slot : Nat) (input : Bytes)
+    -> Result (Parsed Nat) U8 = ^ readHead 0x80 input {
+    Err code => Result.Err (Parsed Nat) U8 code;
     Ok pair => ^ sameNat pair.value 2 {
-        False => Result.Err (Parsed Term) U8 4;
-        True => ^ readText pair.rest {
-            Err code => Result.Err (Parsed Term) U8 code;
-            Ok marker => ^ sameBytes marker.value
-                (bytes.toList b"profile") {
-                False => Result.Err (Parsed Term) U8 4;
-                True => ^ readText marker.rest {
-                    Err code => Result.Err (Parsed Term) U8 code;
-                    Ok role => ^ sameBytes role.value
-                        (bytes.toList b"Nat") {
-                        True => Result.Ok (Parsed Term) U8 (&{
-                            value = Term.Atom Atom.Nat;
-                            rest = role.rest;
-                        });
-                        False => ^ sameBytes role.value
-                            (bytes.toList b"Unit") {
-                            True => Result.Ok (Parsed Term) U8 (&{
-                                value = Term.Atom Atom.Unit;
-                                rest = role.rest;
-                            });
-                            False => Result.Err (Parsed Term) U8 4;
+        False => ^ ltNat pair.value 3 {
+            True => Result.Err (Parsed Nat) U8 2;
+            False => Result.Err (Parsed Nat) U8 4;
+        };
+        True => ^ readHead 0 pair.rest {
+            Err code => Result.Err (Parsed Nat) U8 code;
+            Ok form => ^ sameNat form.value 10 {
+                False => ^ ltNat form.value 2 {
+                    True => Result.Err (Parsed Nat) U8 2;
+                    False => ^ sameNat form.value 2 {
+                        False => Result.Err (Parsed Nat) U8 4;
+                        True => ^ readHead 0 form.rest {
+                            Err code => Result.Err (Parsed Nat) U8 code;
+                            Ok _ => Result.Err (Parsed Nat) U8 1;
+                        };
+                    };
+                };
+                True => ^ readHead 0 form.rest {
+                    Err code => Result.Err (Parsed Nat) U8 code;
+                    Ok index => ^ sameNat index.value slot {
+                        True => Result.Ok (Parsed Nat) U8 index;
+                        False => ^ ltNat index.value slot {
+                            True => Result.Err (Parsed Nat) U8 1;
+                            False => Result.Err (Parsed Nat) U8 2;
                         };
                     };
                 };
@@ -247,19 +273,133 @@ readFamily = \ (input : Bytes) -> Result (Parsed Term) U8 =
         };
     };
 };
-readFamilies = \ (count : Nat) -> Bytes
-    -> Result (Parsed Families) U8 = ^ count {
-    Zero => \ (input : Bytes) -> Result (Parsed Families) U8 =
-        Result.Ok (Parsed Families) U8 (&{
-            value = noFamilies; rest = input;
-        });
-    S prior => \ (input : Bytes) -> Result (Parsed Families) U8 =
-        ^ readFamily input {
+readEnumConstructor = \ (slot : Nat) (input : Bytes)
+    -> Result (Parsed Bytes) U8 = ^ readHead 0x80 input {
+    Err code => Result.Err (Parsed Bytes) U8 code;
+    Ok outer => ^ sameNat outer.value 3 {
+        False => Result.Err (Parsed Bytes) U8 2;
+        True => ^ readKey outer.rest {
+            Err code => Result.Err (Parsed Bytes) U8 code;
+            Ok key => ^ readHead 0x80 key.rest {
+                Err code => Result.Err (Parsed Bytes) U8 code;
+                Ok fields => ^ sameNat fields.value 0 {
+                    False => Result.Err (Parsed Bytes) U8 4;
+                    True => ^ readEnumResult slot fields.rest {
+                        Err code => Result.Err (Parsed Bytes) U8 code;
+                        Ok result => Result.Ok (Parsed Bytes) U8 (&{
+                            value = key.value; rest = result.rest;
+                        });
+                    };
+                };
+            };
+        };
+    };
+};
+readEnumConstructors = \ (count : Nat) (slot : Nat) (input : Bytes)
+    -> Result (Parsed (List Bytes)) U8 = ^ count {
+    Zero => Result.Ok (Parsed (List Bytes)) U8 (&{
+        value = List.Nil Bytes; rest = input;
+    });
+    S prior => ^ readEnumConstructor slot input {
+        Err code => Result.Err (Parsed (List Bytes)) U8 code;
+        Ok first => ^ readEnumConstructors prior slot first.rest {
+            Err code => Result.Err (Parsed (List Bytes)) U8 code;
+            Ok tail => Result.Ok (Parsed (List Bytes)) U8 (&{
+                value = List.Cons Bytes first.value tail.value;
+                rest = tail.rest;
+            });
+        };
+    };
+};
+readEnumFamily = \ (slot : Nat) (input : Bytes)
+    -> Result (Parsed Family) U8 = ^ readHead 0x80 input {
+    Err code => Result.Err (Parsed Family) U8 code;
+    Ok header => ^ sameNat header.value 0 {
+        False => Result.Err (Parsed Family) U8 4;
+        True => ^ readHead 0x80 header.rest {
+            Err code => Result.Err (Parsed Family) U8 code;
+            Ok result => ^ sameNat result.value 2 {
+                False => ^ sameNat result.value 0 {
+                    True => Result.Err (Parsed Family) U8 2;
+                    False => Result.Err (Parsed Family) U8 4;
+                };
+                True => ^ readHead 0 result.rest {
+                    Err code => Result.Err (Parsed Family) U8 code;
+                    Ok form => ^ sameNat form.value 2 {
+                        False => ^ ltNat form.value 2 {
+                            True => Result.Err (Parsed Family) U8 2;
+                            False => Result.Err (Parsed Family) U8 4;
+                        };
+                        True => ^ readHead 0 form.rest {
+                            Err code => Result.Err (Parsed Family) U8 code;
+                            Ok level => ^ readHead 0x80 level.rest {
+                                Err code => Result.Err (Parsed Family) U8 code;
+                                Ok count => ^ readEnumConstructors
+                                    count.value slot count.rest {
+                                    Err code => Result.Err (Parsed Family) U8
+                                        code;
+                                    Ok ctors => Result.Ok (Parsed Family) U8
+                                        (&{ value = Family.Structural (&{
+                                            level = level.value;
+                                            keys = ctors.value;
+                                        }); rest = ctors.rest; });
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+readFamily = \ (version : Nat) (slot : Nat) (input : Bytes)
+    -> Result (Parsed Family) U8 = ^ readHead 0x80 input {
+    Err code => Result.Err (Parsed Family) U8 code;
+    Ok pair => ^ sameNat pair.value 2 {
+        True => ^ sameNat version 1 {
+            True => Result.Err (Parsed Family) U8 2;
+            False => ^ readText pair.rest {
+                Err code => Result.Err (Parsed Family) U8 code;
+                Ok marker => ^ sameBytes marker.value
+                    (bytes.toList b"profile") {
+                    False => Result.Err (Parsed Family) U8 4;
+                    True => ^ readText marker.rest {
+                        Err code => Result.Err (Parsed Family) U8 code;
+                        Ok role => ^ sameBytes role.value
+                            (bytes.toList b"Nat") {
+                            True => Result.Ok (Parsed Family) U8 (&{
+                                value = Family.ProfileNat; rest = role.rest;
+                            });
+                            False => ^ sameBytes role.value
+                                (bytes.toList b"Unit") {
+                                True => Result.Ok (Parsed Family) U8 (&{
+                                    value = Family.ProfileUnit;
+                                    rest = role.rest;
+                                });
+                                False => Result.Err (Parsed Family) U8 4;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        False => ^ sameNat pair.value 3 {
+            False => Result.Err (Parsed Family) U8 2;
+            True => readEnumFamily slot pair.rest;
+        };
+    };
+};
+readFamilies = \ (version : Nat) (count : Nat) (slot : Nat)
+    (input : Bytes) -> Result (Parsed Families) U8 = ^ count {
+    Zero => Result.Ok (Parsed Families) U8 (&{
+        value = noFamilies; rest = input;
+    });
+    S prior => ^ readFamily version slot input {
         Err code => Result.Err (Parsed Families) U8 code;
-        Ok first => ^ readFamilies prior first.rest {
+        Ok first => ^ readFamilies version prior (Nat.S slot) first.rest {
             Err code => Result.Err (Parsed Families) U8 code;
             Ok tail => Result.Ok (Parsed Families) U8 (&{
-                value = List.Cons Term first.value tail.value;
+                value = List.Cons Family first.value tail.value;
                 rest = tail.rest;
             });
         };
@@ -268,68 +408,59 @@ readFamilies = \ (count : Nat) -> Bytes
 readFamilyRef = \ (families : Families) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
-    Ok index => ^ at index.value families {
+    Ok index => ^ familyAt index.value families {
         None => Result.Err (Parsed Term) U8 2;
-        Some term => Result.Ok (Parsed Term) U8 (&{
-            value = term; rest = index.rest;
-        });
+        Some family => ^ family {
+            ProfileNat => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom Atom.Nat; rest = index.rest;
+            });
+            ProfileUnit => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom Atom.Unit; rest = index.rest;
+            });
+            Structural _ => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom (Atom.StructuralFamily index.value);
+                rest = index.rest;
+            });
+        };
     };
 };
 readProfileConstructor = \ (families : Families) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
-    Ok index => ^ at index.value families {
+    Ok index => ^ familyAt index.value families {
         None => Result.Err (Parsed Term) U8 2;
-        Some family => ^ readHead 0x80 index.rest {
+        Some family => ^ readKey index.rest {
             Err code => Result.Err (Parsed Term) U8 code;
-            Ok pair => ^ sameNat pair.value 2 {
-                False => Result.Err (Parsed Term) U8 2;
-                True => ^ readHead 0 pair.rest {
-                    Err code => Result.Err (Parsed Term) U8 code;
-                    Ok kind => ^ sameNat kind.value 0 {
+            Ok key => ^ family {
+                ProfileUnit => ^ sameBytes key.value
+                    (bytes.toList b"unit") {
+                    False => Result.Err (Parsed Term) U8 2;
+                    True => Result.Ok (Parsed Term) U8 (&{
+                        value = Term.Atom Atom.UnitValue;
+                        rest = key.rest;
+                    });
+                };
+                ProfileNat => ^ sameBytes key.value
+                    (bytes.toList b"Zero") {
+                    True => Result.Ok (Parsed Term) U8 (&{
+                        value = Term.Atom (Atom.Number 0);
+                        rest = key.rest;
+                    });
+                    False => ^ sameBytes key.value
+                        (bytes.toList b"S") {
+                        True => Result.Ok (Parsed Term) U8 (&{
+                            value = Term.Atom Atom.Successor;
+                            rest = key.rest;
+                        });
                         False => Result.Err (Parsed Term) U8 2;
-                        True => ^ readText kind.rest {
-                            Err code => Result.Err (Parsed Term) U8 code;
-                            Ok key => ^ family {
-                                Atom role => ^ role {
-                                    Unit => ^ sameBytes key.value
-                                        (bytes.toList b"unit") {
-                                        False => Result.Err (Parsed Term) U8 2;
-                                        True => Result.Ok (Parsed Term) U8 (&{
-                                            value = Term.Atom Atom.UnitValue;
-                                            rest = key.rest;
-                                        });
-                                    };
-                                    Nat => ^ sameBytes key.value
-                                        (bytes.toList b"Zero") {
-                                        True => Result.Ok (Parsed Term) U8 (&{
-                                            value = Term.Atom (Atom.Number 0);
-                                            rest = key.rest;
-                                        });
-                                        False => ^ sameBytes key.value
-                                            (bytes.toList b"S") {
-                                            True => Result.Ok (Parsed Term) U8 (&{
-                                                value = Term.Atom Atom.Successor;
-                                                rest = key.rest;
-                                            });
-                                            False => Result.Err (Parsed Term) U8 2;
-                                        };
-                                    };
-                                    UnitValue => Result.Err (Parsed Term) U8 2;
-                                    Number _ => Result.Err (Parsed Term) U8 2;
-                                    Successor => Result.Err (Parsed Term) U8 2;
-                                };
-                                Var _ => Result.Err (Parsed Term) U8 2;
-                                Def _ => Result.Err (Parsed Term) U8 2;
-                                Sort _ => Result.Err (Parsed Term) U8 2;
-                                Pi _ => Result.Err (Parsed Term) U8 2;
-                                Lam _ => Result.Err (Parsed Term) U8 2;
-                                App _ => Result.Err (Parsed Term) U8 2;
-                                Let _ => Result.Err (Parsed Term) U8 2;
-                            };
-                        };
                     };
                 };
+                Structural _ => Result.Ok (Parsed Term) U8 (&{
+                    value = Term.Atom (Atom.StructuralConstructor (&{
+                        family = index.value; key = key.value;
+                    }));
+                    rest = key.rest;
+                });
             };
         };
     };
@@ -546,21 +677,8 @@ readDefinitions = \ (count : Nat) -> Nat -> Families -> Nat -> Bytes
         };
 };
 readPackageFamilies = \ (version : Nat) (count : Nat) (input : Bytes)
-    -> Result (Parsed Families) U8 = ^ sameNat version 1 {
-    True => ^ sameNat count 0 {
-        False => ^ readHead 0x80 input {
-            Err code => Result.Err (Parsed Families) U8 code;
-            Ok family => ^ sameNat family.value 3 {
-                True => Result.Err (Parsed Families) U8 4;
-                False => Result.Err (Parsed Families) U8 2;
-            };
-        };
-        True => Result.Ok (Parsed Families) U8 (&{
-            value = noFamilies; rest = input;
-        });
-    };
-    False => readFamilies count input;
-};
+    -> Result (Parsed Families) U8 =
+    readFamilies version count 0 input;
 readPackageBody = \ (fuel : Nat) (goal : Option Term)
     (version : Nat) (input : Bytes)
     -> Result Bytes Bytes = ^ readText input {
@@ -589,7 +707,7 @@ readPackageBody = \ (fuel : Nat) (goal : Option Term)
                                         Err code => error code;
                                         Ok evidence => ^ evidence.rest {
                                             Cons _ _ => error 2;
-                                            Nil => answerFor fuel
+                                            Nil => answerFor fuel table.value
                                                 definitions.value claim.value
                                                 evidence.value goal;
                                         };

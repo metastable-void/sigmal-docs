@@ -1,0 +1,2 @@
+Choice : $ { 1 } = #{ Left; Right; };
+Choice
