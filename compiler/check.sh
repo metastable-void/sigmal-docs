@@ -1285,22 +1285,24 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
-        "$work/dependent-source-emit" list-identity \
-            > "$work/dependent-source-list-identity.cbor"
-        "$work/dependent-proof-caller" --stdin \
-            < "$work/dependent-source-list-identity.cbor"
-        printf '.p' | "$cli" prove --portable \
-            "p=$work/dependent-source-list-identity.cbor" \
-            > "$work/dependent-source-list-identity-replayed.cbor"
-        "$work/dependent-source-text" list-identity \
-            > "$work/dependent-source-list-identity.sigmal"
-        "$cli" prove \
-            --unit "nat=$work/dependent-standard-nat.sigmal" \
-            --unit "list=$work/dependent-standard-list.sigmal" \
-            < "$work/dependent-source-list-identity.sigmal" \
-            > "$work/dependent-source-list-identity-reference.cbor"
-        cmp "$work/dependent-source-list-identity-replayed.cbor" \
-            "$work/dependent-source-list-identity-reference.cbor"
+        for proof_case in list-identity list-match list-match-tail; do
+            "$work/dependent-source-emit" "$proof_case" \
+                > "$work/dependent-source-$proof_case.cbor"
+            "$work/dependent-proof-caller" --stdin \
+                < "$work/dependent-source-$proof_case.cbor"
+            printf '.p' | "$cli" prove --portable \
+                "p=$work/dependent-source-$proof_case.cbor" \
+                > "$work/dependent-source-$proof_case-replayed.cbor"
+            "$work/dependent-source-text" "$proof_case" \
+                > "$work/dependent-source-$proof_case.sigmal"
+            "$cli" prove \
+                --unit "nat=$work/dependent-standard-nat.sigmal" \
+                --unit "list=$work/dependent-standard-list.sigmal" \
+                < "$work/dependent-source-$proof_case.sigmal" \
+                > "$work/dependent-source-$proof_case-reference.cbor"
+            cmp "$work/dependent-source-$proof_case-replayed.cbor" \
+                "$work/dependent-source-$proof_case-reference.cbor"
+        done
         "$cli" x86_64-object kernelProbe program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \

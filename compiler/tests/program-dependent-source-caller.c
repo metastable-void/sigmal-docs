@@ -63,6 +63,14 @@ static const char nat_match_outer_source[] =
 static const char list_identity_source[] =
     "Nat = .nat; List = .list; "
     "\\ (xs : List Nat) -> List Nat = xs";
+static const char list_match_source[] =
+    "Nat = .nat; List = .list; "
+    "\\ (A : $ { 0 }) (d : A) (xs : List A) -> A = "
+    "^ xs { Nil => d; Cons h t => h; }";
+static const char list_match_tail_source[] =
+    "Nat = .nat; List = .list; "
+    "\\ (A : $ { 0 }) (xs : List A) -> List A = "
+    "^ xs { Nil => xs; Cons h t => t; }";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
@@ -436,6 +444,32 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 46;
+    if (source_two("nat", "list", list_match_source,
+                   package, sizeof(package), &length) != 0 ||
+        !has_form12(package, length) || !replays(package, length))
+        return 47;
+    if (source_two("nat", "list", list_match_tail_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 48;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "\\ (A : $ { 0 }) (d : A) (xs : List A) -> A = "
+                   "^ xs { Nil => d; Cons h t => t; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 49;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "\\ (xs : List Nat) -> Nat = "
+                   "^ xs { Nil => 0; Cons h => "
+                   "\\ (x : Nat) -> Nat = h; }",
+                   answer, sizeof(answer), &length) == 0)
+        return 50;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "\\ (A : $ { 0 }) (xs : List A) -> List A = "
+                   "^ xs { Nil => xs; Cons h h => h; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 6)
+        return 51;
     if (source_key("nat", nat_match_source,
                    package, sizeof(package), &length) != 0 ||
         !has_form12(package, length) || !replays(package, length))
@@ -549,6 +583,14 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "list-identity") == 0) {
         text = list_identity_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-match") == 0) {
+        text = list_match_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-match-tail") == 0) {
+        text = list_match_tail_source;
         two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)

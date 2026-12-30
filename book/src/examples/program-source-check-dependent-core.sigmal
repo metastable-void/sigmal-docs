@@ -4,10 +4,8 @@
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
-:: The two-arm Nat match lowers to the shared kernel's Nat eliminator. The
-:: exported term encoder also writes List references and recursors; the
-:: caller checks the term and supplies matching family rows. This source
-:: parser does not yet elaborate List syntax.
+:: Two-arm Nat and List matches lower to their shared-kernel eliminators.
+:: The caller checks the term and supplies matching family rows.
 :: shortcut: standalone Successor uses Nat at family slot 0; pass a table
 :: with that profile first until the writer accepts a slot map.
 :: Unsupported syntax or encodings return code 2; at most 255 definitions fit.
@@ -32,9 +30,12 @@ Context = kernel.Context;
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
     first : U64; end : U64; };
 Marker = &{ first : U64; domain : Node; };
-MatchBase = &{ subject : Node; base : Node; ty : Term; level : Nat; };
+MatchSubject = &{ node : Node; list : Bool; };
+MatchBase = &{ subject : Node; base : Node; ty : Term; level : Nat;
+    parameter : Option Term; tailFirst : Option U64;
+    tailClosed : Bool; };
 MatchStep = &{ base : MatchBase; step : Term; };
-Match = #{ Subject(node : Node); Base(info : MatchBase);
+Match = #{ Subject(info : MatchSubject); Base(info : MatchBase);
     Step(info : MatchStep); };
 Entry = #{ Value(node : Node); Binder(marker : Marker);
     Matching(state : Match); };
@@ -69,6 +70,29 @@ asApp = \ (term : Term) -> Option Pair = ^ term {
     Lam _ => Option.None Pair; Let _ => Option.None Pair;
     Atom _ => Option.None Pair;
 };
+asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
+    None => Option.None Term;
+    Some applied => ^ applied.left {
+        Atom atom => ^ atom {
+            FamilyRef family => ^ kernel.sameNat family 2 {
+                False => Option.None Term;
+                True => Option.Some Term applied.right;
+            };
+            Nat => Option.None Term; Unit => Option.None Term;
+            UnitValue => Option.None Term; Number _ => Option.None Term;
+            Successor => Option.None Term; NatRec _ => Option.None Term;
+            Rec _ => Option.None Term; ConstructorRef _ => Option.None Term;
+        };
+        Var _ => Option.None Term; Def _ => Option.None Term;
+        Sort _ => Option.None Term; Pi _ => Option.None Term;
+        Lam _ => Option.None Term; App _ => Option.None Term;
+        Let _ => Option.None Term;
+    };
+};
+app = \ (left : Term) (right : Term) -> Term =
+    Term.App (&{ left = left; right = right; });
+listAt = \ (element : Term) -> Term =
+    app (Term.Atom (Atom.FamilyRef 2)) element;
 asNatRec = \ (term : Term) -> Option Nat = ^ term {
     Atom atom => ^ atom {
         NatRec level => Option.Some Nat level;
@@ -464,19 +488,15 @@ functionType = \ (s : Check) (t : Row) -> Result Check U8 =
         };
     };
 };
-binder = \ (s : Check) (t : Row) -> Result Check U8 =
-    ^ s.stack {
-    Nil => Result.Err Check U8 8;
-    Cons entry rest => ^ entry {
-        Binder _ => Result.Err Check U8 8;
-        Matching _ => Result.Err Check U8 8;
-        Value domain => ^ laterKey t.first s.bounds {
+bindValue = \ (s : Check) (t : Row) (domain : Node)
+    (rest : Stack) (work : Nat) -> Result Check U8 =
+    ^ laterKey t.first s.bounds {
         False => Result.Err Check U8 8;
         True => ^ kernel.infer s.fuel s.families s.defs s.context
-            domain.term s.work {
+            domain.term work {
             Err code => Result.Err Check U8 (mapKernel code);
-            Ok inferred => ^ kernel.whnf s.fuel s.families s.defs inferred.value
-                inferred.work {
+            Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+                inferred.value inferred.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ exposed.value {
                     Sort _ => Result.Ok Check U8 (replace s
@@ -497,79 +517,161 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
                 };
             };
         };
+    };
+listBinder = \ (s : Check) (t : Row) (first : Marker)
+    (info : MatchBase) (bottom : Stack) -> Result Check U8 =
+    ^ info.parameter {
+    None => Result.Err Check U8 8;
+    Some parameter => ^ info.tailFirst {
+        Some _ => Result.Err Check U8 8;
+        None => ^ kernel.shift parameter 0 s.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok shifted => {
+                updated = &{ subject = info.subject; base = info.base;
+                    ty = info.ty; level = info.level;
+                    parameter = info.parameter;
+                    tailFirst = Option.Some U64 t.first;
+                    tailClosed = Bool.False; };
+                rest = List.Cons Entry (Entry.Binder first)
+                    (List.Cons Entry (Entry.Matching
+                        (Match.Base updated)) bottom);
+                bindValue s t (node (listAt shifted.value)
+                    t.first t.end) rest shifted.work
+            };
         };
     };
 };
-matchSubject = \ (s : Check) (t : Row) (source : Bytes)
-    (base : U64) -> Result Check U8 =
-    ^ keyIs t source base (.std.core.bytes.toList b"Zero") {
-    False => Result.Err Check U8 7;
-    True => ^ s.stack {
+binder = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons entry rest => ^ entry {
+        Value domain => bindValue s t domain rest s.work;
+        Matching _ => Result.Err Check U8 8;
+        Binder first => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons frame bottom => ^ frame {
+                Matching state => ^ state {
+                    Subject _ => Result.Err Check U8 8;
+                    Step _ => Result.Err Check U8 8;
+                    Base info => listBinder s t first info bottom;
+                };
+                Binder _ => Result.Err Check U8 8;
+                Value _ => Result.Err Check U8 8;
+            };
+        };
+    };
+};
+beginMatch = \ (s : Check) (list : Bool) -> Result Check U8 =
+    ^ s.stack {
         Nil => Result.Err Check U8 8;
         Cons entry rest => ^ entry {
             Value subject => Result.Ok Check U8 (replace s
-                (List.Cons Entry (Entry.Matching (Match.Subject subject)) rest)
+                (List.Cons Entry (Entry.Matching (Match.Subject (&{
+                    node = subject; list = list;
+                }))) rest)
                 s.context s.bounds s.work);
             Binder _ => Result.Err Check U8 8;
             Matching _ => Result.Err Check U8 8;
         };
     };
+matchSubject = \ (s : Check) (t : Row) (source : Bytes)
+    (base : U64) -> Result Check U8 =
+    ^ keyIs t source base (.std.core.bytes.toList b"Zero") {
+    True => beginMatch s Bool.False;
+    False => ^ s.withList {
+        False => Result.Err Check U8 7;
+        True => ^ keyIs t source base (.std.core.bytes.toList b"Nil") {
+            False => Result.Err Check U8 7;
+            True => beginMatch s Bool.True;
+        };
+    };
+};
+baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
+    (branch : Node) (ty : Term) (level : Nat) (tail : Stack)
+    (work : Nat) -> Result Check U8 = ^ subject.list {
+    False => Result.Ok Check U8 (replace s
+        (List.Cons Entry (Entry.Value (node (Term.Atom Atom.Nat)
+            t.first t.end))
+            (List.Cons Entry (Entry.Matching (Match.Base (&{
+                subject = subject.node; base = branch; ty = ty;
+                level = level; parameter = Option.None Term;
+                tailFirst = Option.None U64;
+                tailClosed = Bool.False;
+            }))) tail))
+        s.context s.bounds work);
+    True => ^ kernel.infer s.fuel s.families s.defs s.context
+        subject.node.term work {
+        Err code => Result.Err Check U8 (mapKernel code);
+        Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+            inferred.value inferred.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok exposed => ^ asListParameter exposed.value {
+                None => Result.Err Check U8 7;
+                Some parameter => Result.Ok Check U8 (replace s
+                    (List.Cons Entry (Entry.Value
+                        (node parameter t.first t.end))
+                        (List.Cons Entry (Entry.Matching (Match.Base (&{
+                            subject = subject.node; base = branch; ty = ty;
+                            level = level;
+                            parameter = Option.Some Term parameter;
+                            tailFirst = Option.None U64;
+                            tailClosed = Bool.False;
+                        }))) tail))
+                    s.context s.bounds exposed.work);
+            };
+        };
+    };
 };
 matchBase = \ (s : Check) (t : Row) (source : Bytes)
-    (base : U64) -> Result Check U8 =
-    ^ keyIs t source base (.std.core.bytes.toList b"S") {
-    False => Result.Err Check U8 7;
-    True => ^ s.stack {
-        Nil => Result.Err Check U8 8;
-        Cons entry rest => ^ entry {
-            Binder _ => Result.Err Check U8 8;
-            Matching _ => Result.Err Check U8 8;
-            Value zero => ^ rest {
-                Nil => Result.Err Check U8 8;
-                Cons next tail => ^ next {
-                    Value _ => Result.Err Check U8 8;
-                    Binder _ => Result.Err Check U8 8;
-                    Matching state => ^ state {
-                        Base _ => Result.Err Check U8 8;
-                        Step _ => Result.Err Check U8 8;
-                        Subject subject => ^ claimOf s zero.term zero.claim {
-                            Err code => Result.Err Check U8 (mapKernel code);
-                            Ok inferred => ^ kernel.infer s.fuel
-                                s.families s.defs s.context
-                                inferred.value inferred.work {
+    (base : U64) -> Result Check U8 = ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons entry rest => ^ entry {
+        Binder _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 8;
+        Value branch => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons next tail => ^ next {
+                Value _ => Result.Err Check U8 8;
+                Binder _ => Result.Err Check U8 8;
+                Matching state => ^ state {
+                    Base _ => Result.Err Check U8 8;
+                    Step _ => Result.Err Check U8 8;
+                    Subject subject => {
+                        key = ^ subject.list {
+                            False => .std.core.bytes.toList b"S";
+                            True => .std.core.bytes.toList b"Cons";
+                        };
+                        ^ keyIs t source base key {
+                            False => Result.Err Check U8 7;
+                            True => ^ claimOf s branch.term branch.claim {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok kind => ^ kernel.whnf s.fuel s.families s.defs
-                                    kind.value kind.work {
+                                Ok inferred => ^ kernel.infer s.fuel
+                                    s.families s.defs s.context
+                                    inferred.value inferred.work {
                                     Err code => Result.Err Check U8
                                         (mapKernel code);
-                                    Ok exposed => ^ exposed.value {
-                                        Sort level => Result.Ok Check U8
-                                            (replace s (List.Cons Entry
-                                                (Entry.Value (node
-                                                    (Term.Atom Atom.Nat)
-                                                    t.first t.end))
-                                                (List.Cons Entry
-                                                    (Entry.Matching
-                                                        (Match.Base (&{
-                                                            subject = subject;
-                                                            base = zero;
-                                                            ty = inferred.value;
-                                                            level = level;
-                                                        }))) tail))
-                                                s.context s.bounds
-                                                exposed.work);
-                                        Var _ => Result.Err Check U8 7;
-                                        Def _ => Result.Err Check U8 7;
-                                        Pi _ => Result.Err Check U8 7;
-                                        Lam _ => Result.Err Check U8 7;
-                                        App _ => Result.Err Check U8 7;
-                                        Let _ => Result.Err Check U8 7;
-                                        Atom _ => Result.Err Check U8 7;
+                                    Ok kind => ^ kernel.whnf s.fuel
+                                        s.families s.defs kind.value
+                                        kind.work {
+                                        Err code => Result.Err Check U8
+                                            (mapKernel code);
+                                        Ok exposed => ^ exposed.value {
+                                            Sort level => baseReady s t
+                                                subject branch inferred.value
+                                                level tail exposed.work;
+                                            Var _ => Result.Err Check U8 7;
+                                            Def _ => Result.Err Check U8 7;
+                                            Pi _ => Result.Err Check U8 7;
+                                            Lam _ => Result.Err Check U8 7;
+                                            App _ => Result.Err Check U8 7;
+                                            Let _ => Result.Err Check U8 7;
+                                            Atom _ => Result.Err Check U8 7;
+                                        };
                                     };
                                 };
                             };
-                        };
+                        }
                     };
                 };
             };
@@ -590,42 +692,76 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False;
 };
-matchStep = \ (s : Check) (t : Row) (body : Node)
-    (marker : Marker) (state : Match) (bottom : Stack)
-    -> Result Check U8 = ^ state {
-    Subject _ => Result.Err Check U8 8;
-    Step _ => Result.Err Check U8 8;
-    Base info => ^ isNatTerm marker.domain.term {
-    False => Result.Err Check U8 8;
-    True => ^ s.bounds {
-        Nil => Result.Err Check U8 8;
-        Cons first outerBounds => ^ eqWord64 first.first marker.first {
+finishStep = \ (s : Check) (info : MatchBase) (step : Term)
+    (bottom : Stack) (outerContext : Context) (outerBounds : Bounds)
+    (work : Nat) -> Result Check U8 = Result.Ok Check U8 (replace s
+        (List.Cons Entry (Entry.Matching (Match.Step (&{
+            base = info; step = step;
+        }))) bottom) outerContext outerBounds work);
+buildMatchStep = \ (s : Check) (body : Node) (marker : Marker)
+    (info : MatchBase) (bottom : Stack) (outerContext : Context)
+    (outerBounds : Bounds) -> Result Check U8 = ^ info.parameter {
+    None => ^ info.tailClosed {
+        True => Result.Err Check U8 8;
+        False => ^ isNatTerm marker.domain.term {
             False => Result.Err Check U8 8;
-            True => ^ s.context {
-                Nil => Result.Err Check U8 8;
-                Cons _ outerContext => ^ kernel.shift info.ty 0 s.work {
+            True => ^ kernel.shift info.ty 0 s.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok domain => ^ kernel.shift body.term 0 domain.work {
                     Err code => Result.Err Check U8 (mapKernel code);
-                    Ok domain => ^ kernel.shift body.term 0 domain.work {
+                    Ok shifted => finishStep s info (Term.Lam (&{
+                        left = Term.Atom Atom.Nat;
+                        right = Term.Lam (&{
+                            left = domain.value; right = shifted.value;
+                        });
+                    })) bottom outerContext outerBounds shifted.work;
+                };
+            };
+        };
+    };
+    Some parameter => ^ info.tailClosed {
+        False => Result.Err Check U8 8;
+        True => ^ kernel.shift parameter 0 s.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok element => ^ kernel.shift info.ty 0 element.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok resultOne => ^ kernel.shift resultOne.value 0
+                    resultOne.work {
+                    Err code => Result.Err Check U8 (mapKernel code);
+                    Ok resultTwo => ^ kernel.shift body.term 0
+                        resultTwo.work {
                         Err code => Result.Err Check U8 (mapKernel code);
-                        Ok shifted => {
-                            step = Term.Lam (&{
-                                left = Term.Atom Atom.Nat;
+                        Ok shifted => finishStep s info (Term.Lam (&{
+                            left = parameter;
+                            right = Term.Lam (&{
+                                left = listAt element.value;
                                 right = Term.Lam (&{
-                                    left = domain.value;
+                                    left = resultTwo.value;
                                     right = shifted.value;
                                 });
                             });
-                            Result.Ok Check U8 (replace s (List.Cons Entry
-                                (Entry.Matching (Match.Step (&{
-                                    base = info; step = step;
-                                }))) bottom) outerContext outerBounds
-                                shifted.work)
-                        };
+                        })) bottom outerContext outerBounds shifted.work;
                     };
                 };
             };
         };
     };
+};
+matchStep = \ (s : Check) (_ : Row) (body : Node)
+    (marker : Marker) (state : Match) (bottom : Stack)
+    -> Result Check U8 = ^ state {
+    Subject _ => Result.Err Check U8 8;
+    Step _ => Result.Err Check U8 8;
+    Base info => ^ s.bounds {
+        Nil => Result.Err Check U8 8;
+        Cons first outerBounds => ^ eqWord64 first.first marker.first {
+            False => Result.Err Check U8 8;
+            True => ^ s.context {
+                Nil => Result.Err Check U8 8;
+                Cons _ outerContext => buildMatchStep s body marker info
+                    bottom outerContext outerBounds;
+            };
+        };
     };
 };
 matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
@@ -639,19 +775,26 @@ matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
             Step found => ^ kernel.shift found.base.ty 0 s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok shifted => {
+                    domain = ^ found.base.parameter {
+                        None => Term.Atom Atom.Nat;
+                        Some parameter => listAt parameter;
+                    };
                     motive = Term.Lam (&{
-                        left = Term.Atom Atom.Nat;
+                        left = domain;
                         right = shifted.value;
                     });
-                    rec = Term.App (&{ left = Term.App (&{
-                        left = Term.App (&{
-                            left = Term.App (&{
-                                left = Term.Atom
-                                    (Atom.NatRec found.base.level);
-                                right = motive;
-                            }); right = found.base.base.term;
-                        }); right = found.step;
-                    }); right = found.base.subject.term; });
+                    rec = ^ found.base.parameter {
+                        None => app (app (app (app (Term.Atom
+                            (Atom.NatRec found.base.level)) motive)
+                            found.base.base.term) found.step)
+                            found.base.subject.term;
+                        Some parameter => app (app (app (app (app
+                            (Term.Atom (Atom.Rec (&{
+                                family = 2; level = found.base.level;
+                            }))) parameter) motive)
+                            found.base.base.term) found.step)
+                            found.base.subject.term;
+                    };
                     ^ kernel.infer s.fuel s.families s.defs
                         s.context rec shifted.work {
                         Err code => Result.Err Check U8 (mapKernel code);
@@ -760,6 +903,57 @@ closeImplicit = \ (s : Check) (t : Row) (value : Node)
     None => Result.Err Check U8 2;
     Some claim => closeKnown s t value claim found tail;
 };
+closeListTail = \ (s : Check) (body : Node) (tail : Marker)
+    (head : Marker) (info : MatchBase) (bottom : Stack)
+    -> Result Check U8 = ^ s.bounds {
+    Nil => Result.Err Check U8 8;
+    Cons first outerBounds => ^ eqWord64 first.first tail.first {
+        False => Result.Err Check U8 8;
+        True => ^ s.context {
+            Nil => Result.Err Check U8 8;
+            Cons _ outerContext => Result.Ok Check U8 (replace s
+                (List.Cons Entry (Entry.Value body)
+                    (List.Cons Entry (Entry.Binder head)
+                    (List.Cons Entry (Entry.Matching (Match.Base (&{
+                        subject = info.subject; base = info.base;
+                        ty = info.ty; level = info.level;
+                        parameter = info.parameter;
+                        tailFirst = info.tailFirst;
+                        tailClosed = Bool.True;
+                    }))) bottom))) outerContext outerBounds s.work);
+        };
+    };
+};
+closeArmTail = \ (s : Check) (t : Row) (body : Node)
+    (tail : Marker) (rest : Stack) -> Result Check U8 = ^ rest {
+    Nil => closeImplicit s t body tail rest;
+    Cons frame bottom => ^ frame {
+        Value _ => closeImplicit s t body tail rest;
+        Matching _ => closeImplicit s t body tail rest;
+        Binder head => ^ bottom {
+            Nil => closeImplicit s t body tail rest;
+            Cons next lower => ^ next {
+                Value _ => closeImplicit s t body tail rest;
+                Binder _ => closeImplicit s t body tail rest;
+                Matching state => ^ state {
+                    Subject _ => closeImplicit s t body tail rest;
+                    Step _ => closeImplicit s t body tail rest;
+                    Base info => ^ info.tailFirst {
+                        None => closeImplicit s t body tail rest;
+                        Some site => ^ eqWord64 site tail.first {
+                            False => closeImplicit s t body tail rest;
+                            True => ^ info.tailClosed {
+                                True => Result.Err Check U8 8;
+                                False => closeListTail s body tail head
+                                    info lower;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 lambda = \ (s : Check) (t : Row) -> Result Check U8 =
     ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -786,7 +980,7 @@ lambda = \ (s : Check) (t : Row) -> Result Check U8 =
                             Subject _ => closeImplicit s t value found tail;
                             Step _ => closeImplicit s t value found tail;
                         };
-                        Binder _ => closeImplicit s t value found tail;
+                        Binder _ => closeArmTail s t value found tail;
                         Value _ => closeImplicit s t value found tail;
                     };
                     Nil => closeImplicit s t value found tail;

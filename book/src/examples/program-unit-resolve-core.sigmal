@@ -300,6 +300,36 @@ take = \ (fuel : Nat) (depth : U8) (bytes : Bytes) (acc : Rows)
     };
 };
 
+sameBinder = \ (source : Bytes) (base : U64) (size : U64)
+    (first : Token) (second : Token) -> Bool =
+    ^ valid base size first.first first.end {
+    False => Bool.False;
+    True => ^ valid base size second.first second.end {
+        False => Bool.False;
+        True => {
+            count = wrapSub64 first.end first.first;
+            ^ eqWord64 count (wrapSub64 second.end second.first) {
+                False => Bool.False;
+                True => sameBytes (.std.low.convert.u64.nat count)
+                    (at source base first.first)
+                    (at source base second.first);
+            }
+        };
+    };
+};
+:: DECISION(2026-12-30): Adjacent binder rows belong to one pattern. Why: lambda domains place rows between their binders. Rejected: global uniqueness (it would ban shadowing).
+:: shortcut: the parser omits `_` field binders and grouped lambda binders; revisit this check when it admits either form.
+duplicateArmBinders = \ (source : Bytes) (base : U64) (size : U64)
+    (first : Token) -> Bool = ^ eqWord8 first.kind 6 {
+    False => Bool.False;
+    True => ^ token first.rest {
+        None => Bool.False;
+        Some second => ^ eqWord8 second.kind 6 {
+            False => Bool.False;
+            True => sameBinder source base size first second;
+        };
+    };
+};
 resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
     (names : Bindings) (bytes : Bytes) -> Result Bytes Bytes = ^ fuel {
     Zero => ^ bytes {
@@ -310,7 +340,9 @@ resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
         Nil => Result.Ok Bytes Bytes nil;
         Cons _ _ => ^ token bytes {
             None => error 253;
-            Some t => {
+            Some t => ^ duplicateArmBinders source base size t {
+                True => error 6;
+                False => {
                 scope : Bindings = ^ eqWord8 t.kind 6 {
                     True => binding (&{ first = t.first; end = t.end;
                         text = at source base t.first; }) names;
@@ -334,6 +366,7 @@ resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
                             (record t.kind t.first t.end tail);
                     };
                 }
+                };
             };
         };
     };

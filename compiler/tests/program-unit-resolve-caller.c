@@ -358,6 +358,11 @@ int check_unit_resolve(void) {
     if (run("n=1;^ n { Nil => 0; Cons x xs => xs; }", 0, 45,
             output, &length) != 0 || !row(output, 8, 8, 33, 27))
         return 117;
+    if (!fails("n=1;^ n { Nil => 0; Cons h h => h; }",
+               0, 45, 6) ||
+        run("N=1;\\ (x : N) (x : N) -> N = x", 0, 45,
+            output, &length) != 0)
+        return 124;
     if (run("n=1;^ n { Zero => 0; S k => ^ k { Zero => 0; S j => j; }; }",
             0, 60, output, &length) != 0 || length != 17 * 17 ||
         !row(output, 16, 14, 4, 59))
