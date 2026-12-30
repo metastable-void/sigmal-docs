@@ -510,6 +510,29 @@ int check_item_parse(void) {
     static const struct {
         uint8_t kind;
         uint64_t first, end;
+    } enum_type[] = {
+        {35, 0, 1}, {123, 1, 2}, {1, 2, 6}, {59, 6, 7},
+        {1, 7, 12}, {59, 12, 13}, {125, 13, 14}, {5, 14, 14},
+    };
+    for (size_t i = 0; i < sizeof(enum_type) / sizeof(enum_type[0]); ++i)
+        token(input + i * 17, enum_type[i].kind,
+              enum_type[i].first, enum_type[i].end);
+    if (run(input, sizeof(enum_type) / sizeof(enum_type[0]),
+            output, &length) != 0 || length != 3 * 17 ||
+        !equal(output, 0, 17, 2, 6) ||
+        !equal(output, 1, 17, 7, 12) ||
+        !equal(output, 2, 18, 0, 14))
+        return 181;
+    token(input, 35, 0, 1);
+    token(input + 17, 123, 1, 2);
+    token(input + 34, 125, 2, 3);
+    token(input + 51, 5, 3, 3);
+    if (run(input, 4, output, &length) != 0 || length != 17 ||
+        !equal(output, 0, 18, 0, 3))
+        return 182;
+    static const struct {
+        uint8_t kind;
+        uint64_t first, end;
     } list_match[] = {
         {94, 0, 1}, {1, 2, 3}, {123, 4, 5},
         {1, 6, 9}, {129, 10, 12}, {2, 13, 14}, {59, 14, 15},

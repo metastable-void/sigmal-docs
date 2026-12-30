@@ -376,7 +376,8 @@ int check_unit_resolve(void) {
         return 105;
     if (!fails("& = 1; ^ & { Zero => 0; S k => k; }", 0, 40, 2))
         return 106;
-    if (!fails("n=1;^ n { True => 1; False => 0; }", 0, 40, 2))
+    if (run("n=1;^ n { True => 1; False => 0; }",
+            0, 40, output, &length) != 0 || length != 8 * 17)
         return 108;
     if (!fails("N=1;f=\\ (x : N) -> N = { x };f", 0, 40, 2))
         return 109;

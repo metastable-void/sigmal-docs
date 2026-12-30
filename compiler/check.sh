@@ -1076,7 +1076,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/token-outline-caller.wasm" -r check_scan_outline)" = \
             'check_scan_outline() => i32:0'
         "$cli" x86_64-object itemParse program/1 \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 20000000 --check-nodes 1000000 \
             < book/src/examples/program-item-parse.sigmal > "$work/item-parse.o"
         test -z "$("$llvm_nm" -u "$work/item-parse.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
@@ -1084,7 +1084,7 @@ case $(uname -s):$(uname -m) in
             "$work/item-parse.o" -o "$work/item-parse-caller"
         "$work/item-parse-caller"
         "$cli" wasm32-object itemParse program/1 \
-            --check-steps 10000000 --check-nodes 1000000 \
+            --check-steps 20000000 --check-nodes 1000000 \
             < book/src/examples/program-item-parse.sigmal > "$work/item-parse.wasm.o"
         wasm-validate "$work/item-parse.wasm.o"
         test -z "$("$llvm_nm" -u "$work/item-parse.wasm.o")"
@@ -1099,7 +1099,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/item-parse-caller.wasm" -r check_item_parse)" = \
             'check_item_parse() => i32:0'
         "$cli" x86_64-object unitResolve program/1 \
-            --check-steps 20000000 --check-nodes 1000000 \
+            --check-steps 30000000 --check-nodes 1000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1110,7 +1110,7 @@ case $(uname -s):$(uname -m) in
             "$work/unit-resolve.o" -o "$work/unit-resolve-caller"
         "$work/unit-resolve-caller"
         "$cli" wasm32-object unitResolve program/1 \
-            --check-steps 20000000 --check-nodes 1000000 \
+            --check-steps 30000000 --check-nodes 1000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1279,7 +1279,8 @@ case $(uname -s):$(uname -m) in
             nat-match-application nat-match-nested nat-match-level \
             nat-match-outer nat-recursive nat-two-fixed \
             nat-two-fixed-generic nat-two-fixed-inner \
-            nat-match-inner-lambda; do
+            nat-match-inner-lambda enum-left enum-right enum-three \
+            enum-alias; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             printf '.p' | "$cli" prove \
@@ -1293,9 +1294,13 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
+        "$cli" prove < book/src/examples/source-structural-choice.sigmal \
+            > "$work/source-structural-choice.cbor"
+        cmp "$work/source-structural-choice.cbor" \
+            "$work/dependent-source-enum-left-reference.cbor"
         for proof_case in list-identity list-match list-match-tail \
             list-constructor list-append list-to-nat list-repeat \
-            list-two-fixed; do
+            list-two-fixed enum-list; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \

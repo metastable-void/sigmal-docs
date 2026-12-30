@@ -43,6 +43,21 @@ static const char final_application_source[] =
 static const char applied_body_source[] =
     "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; "
     "y = id Nat 5; y";
+static const char enum_left_source[] =
+    "Choice = #{ Left; Right; }; Choice.Left";
+static const char enum_right_source[] =
+    "Choice = #{ Left; Right; }; Choice.Right";
+static const char enum_three_source[] =
+    "Choice = #{ One; Two; Three; }; Choice.Three";
+static const char enum_alias_source[] =
+    "A = #{ Left; Right; }; B = #{ Right; Left; }; "
+    "id = \\ (x : A) -> A = x; id B.Left";
+static const char enum_list_source[] =
+    "List = .list; Choice = #{ Left; Right; }; "
+    "List.Cons Choice Choice.Left (List.Nil Choice)";
+static const char enum_under_binder_source[] =
+    "F = \\ (T : $ { 0 }) -> $ { 0 } = #{ A; }; "
+    "\\ (P : $ { 0 }) (Q : $ { 0 }) (x : F P) -> F Q = x";
 static const char poly_nat_source[] =
     "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; id Nat";
 static const char nat_match_source[] =
@@ -61,7 +76,7 @@ static const char nat_match_outer_source[] =
     "Nat = .nat; \\ (A : $ { 0 }) (a : A) (n : Nat) -> A = "
     "^ n { Zero => a; S k => a; }";
 static const char nat_recursive_source[] =
-    "Nat=.nat;down=\\ (n:Nat)->Nat=^ n {Zero=>0;S k=>down k;};down 4";
+    "Nat=.nat;down=\\ (n:Nat)->Nat= ^ n {Zero=>0;S k=>down k;};down 4";
 #define CHOOSE_HEAD "Nat=.nat;choose=\\ (a:Nat)(b:Nat)(n:Nat)->Nat=" \
     "^ n {Zero=>a;S k=>"
 #define CHOOSE_TAIL ";};choose 2 3 2"
@@ -73,7 +88,7 @@ static const char nat_two_fixed_generic_source[] =
     "Nat=.nat;keep=\\ (A:$ { 0 })(x:A)(n:Nat)->A="
     "^ n {Zero=>x;S k=>keep A x k;};keep Nat 3 2";
 static const char nat_match_inner_lambda_source[] =
-    "Nat=.nat;f=\\ (n:Nat)->Nat=^ n {Zero=>0;"
+    "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {Zero=>0;"
     "S k=>(\\ (x:Nat)->Nat=x) k;};f 1";
 static const char list_identity_source[] =
     "Nat = .nat; List = .list; "
@@ -91,7 +106,7 @@ static const char list_constructor_source[] =
     "\\ (A : $ { 0 }) (x : A) -> List A = "
     "L.Cons A x (L .Nil A)";
 #define APPEND_HEAD "Nat=.nat;List=.list;append=\\ (ys:List Nat) " \
-    "(xs:List Nat)->List Nat=^ xs {Nil=>ys;Cons h t=>"
+    "(xs:List Nat)->List Nat= ^ xs {Nil=>ys;Cons h t=>"
 #define APPEND_TAIL ";};append (List.Cons Nat 3 (List.Nil Nat)) " \
     "(List.Cons Nat 1 (List.Cons Nat 2 (List.Nil Nat)))"
 static const char list_append_source[] = APPEND_HEAD
@@ -106,7 +121,7 @@ static const char list_repeat_source[] =
     "List.Cons Nat 7 (rep k);};rep 2";
 static const char list_two_fixed_source[] =
     "Nat=.nat;List=.list;grow=\\ (a:List Nat)(b:Nat)"
-    "(xs:List Nat)->List Nat=^ xs {"
+    "(xs:List Nat)->List Nat= ^ xs {"
     "Nil=>List.Cons Nat b a;"
     "Cons h t=>List.Cons Nat h (grow a b t);};"
     "grow (List.Nil Nat) 9 (List.Cons Nat 1 (List.Nil Nat))";
@@ -523,14 +538,14 @@ int check_dependent_source(void) {
         APPEND_HEAD "List.Cons Nat h (append ys)" APPEND_TAIL,
         APPEND_HEAD "List.Cons Nat h append" APPEND_TAIL,
         "Nat=.nat;List=.list;append=\\ (ys:List Nat) "
-            "(xs:List Nat)->List Nat=^ xs {"
+            "(xs:List Nat)->List Nat= ^ xs {"
             "Nil=>append ys xs;Cons h t=>t;};append",
         "Nat=.nat;List=.list;id=\\ (x:List Nat)->List Nat=x;"
             "append=\\ (ys:List Nat)(xs:List Nat)->List Nat="
             "id (^ xs {Nil=>ys;Cons h t=>"
             "List.Cons Nat h (append ys t);});append",
         "Nat=.nat;List=.list;append=\\ (ys:List Nat) "
-            "(xs:List Nat)->$ { 0 }=^ xs {"
+            "(xs:List Nat)->$ { 0 }= ^ xs {"
             "Nil=>List Nat;Cons h t=>append ys t;};append",
     };
     for (size_t i = 0; i < sizeof(bad_append) / sizeof(bad_append[0]); ++i) {
@@ -570,7 +585,7 @@ int check_dependent_source(void) {
             return 59;
     }
     if (source_key("nat", "Nat=.nat;f=\\ (a:Nat)->Nat="
-                   "(\\ (n:Nat)->Nat=^ n {Zero=>0;S k=>f a k;}) a;f 3",
+                   "(\\ (n:Nat)->Nat= ^ n {Zero=>0;S k=>f a k;}) a;f 3",
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 60;
@@ -587,7 +602,7 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 57;
-    if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat=^ n {"
+    if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {"
                    "Zero=>0;S k=>^ k {Zero=>0;S j=>f n j;};};f 1",
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
@@ -648,7 +663,45 @@ int check_dependent_source(void) {
                    "^ n { Zero => 0; S => 1; }",
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
-        return 43;
+        return 190;
+    if (source(enum_left_source, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 180;
+    if (source(enum_right_source, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 181;
+    if (source(enum_three_source, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 182;
+    if (source(enum_alias_source, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 183;
+    if (source("Choice = #{ Left; Left; }; Choice.Left",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 184;
+    if (source("Choice = #{ Left; Right; }; Choice.Middle",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 185;
+    if (source("Empty = #{}; Empty", package,
+               sizeof(package), &length) != 0 || !replays(package, length))
+        return 186;
+    if (source_two("nat", "list", enum_list_source, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 187;
+    if (source("Bad = #{ Some(value : Nat); }; Bad",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 188;
+    if (source("Bad = #{ Some : Nat -> Bad; }; Bad",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 191;
+    if (source(enum_under_binder_source, answer,
+               sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 189;
     return 0;
 }
 
@@ -695,6 +748,18 @@ int main(int argc, char **argv) {
     else if (argc == 2 && strcmp(argv[1], "poly-nat") == 0) {
         text = poly_nat_source;
         key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-left") == 0)
+        text = enum_left_source;
+    else if (argc == 2 && strcmp(argv[1], "enum-right") == 0)
+        text = enum_right_source;
+    else if (argc == 2 && strcmp(argv[1], "enum-three") == 0)
+        text = enum_three_source;
+    else if (argc == 2 && strcmp(argv[1], "enum-alias") == 0)
+        text = enum_alias_source;
+    else if (argc == 2 && strcmp(argv[1], "enum-list") == 0) {
+        text = enum_list_source;
+        two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nat-match") == 0) {
         text = nat_match_source;

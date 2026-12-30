@@ -96,7 +96,7 @@ reject 'requires an entry object' "$target" --link-objects answer
 reject 'only objects' "$target" --link-objects answer "$@" --call-u32 other/0
 if [ -z "$kernel" ]; then
     reject 'no source units' "$target" --link-objects answer "$@" --unit "extra=$work/missing"
-    reject 'no source units or check allowances' "$target" --link-objects answer "$@" --check-nodes 5
+    reject 'no source units or allowances' "$target" --link-objects answer "$@" --check-nodes 5
     reject 'requires a linked output' "$target-object" --link-objects answer "$@"
 fi
 echo "Saved links on $target matched direct builds and returned 107, 209, 109 and 99."
