@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+extern int selfhostListWriter(const uint8_t *, size_t, uint32_t, uint8_t *,
+                             size_t, size_t *, uint64_t *, size_t);
+
+static uint64_t scratch[4194305];
+
+int main(int argc, char **argv) {
+    static const uint8_t rec[] = {1};
+    static const uint8_t invalid[] = {2};
+    static const uint8_t trailing[] = {1, 7};
+    uint8_t output[4096] = {0};
+    size_t length = 0;
+    if (argc != 2)
+        return 1;
+    const uint8_t *input = NULL;
+    size_t input_len = 0;
+    if (strcmp(argv[1], "rec") == 0) {
+        input = rec;
+        input_len = sizeof(rec);
+    } else if (strcmp(argv[1], "singleton") != 0) {
+        return 1;
+    }
+    scratch[4194304] = UINT64_C(0x1423b6e50ac9d778);
+    if (selfhostListWriter(invalid, sizeof(invalid), 8192, output,
+                           sizeof(output), &length, scratch, 4194304) != 4 ||
+        length != 1 || output[0] != 2 ||
+        selfhostListWriter(trailing, sizeof(trailing), 8192, output,
+                           sizeof(output), &length, scratch, 4194304) != 4 ||
+        length != 1 || output[0] != 2)
+        return 1;
+    length = 0;
+    int status = selfhostListWriter(input, input_len, 8192, output,
+                                    sizeof(output), &length, scratch, 4194304);
+    if (status != 0 || length == 0 || length > sizeof(output) ||
+        scratch[4194304] != UINT64_C(0x1423b6e50ac9d778)) {
+        fprintf(stderr, "list writer: status %d, length %zu, code %u\n",
+                status, length, length ? output[0] : 0);
+        return 1;
+    }
+    return fwrite(output, 1, length, stdout) == length ? 0 : 1;
+}

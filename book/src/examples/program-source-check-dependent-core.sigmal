@@ -4,7 +4,12 @@
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
-:: The two-arm Nat match lowers to the shared kernel's Nat eliminator.
+:: The two-arm Nat match lowers to the shared kernel's Nat eliminator. The
+:: exported term encoder also writes List references and recursors; the
+:: caller checks the term and supplies matching family rows. This source
+:: parser does not yet elaborate List syntax.
+:: shortcut: standalone Successor uses Nat at family slot 0; pass a table
+:: with that profile first until the writer accepts a slot map.
 :: Unsupported syntax or encodings return code 2; at most 255 definitions fit.
 :: Codes 7 and 8 mean ill-typed and malformed rows, respectively.
 :: shortcut: this fixture retains rows, source, definitions, and proof bytes
@@ -97,6 +102,56 @@ recView = \ (term : Term) -> Option RecView = ^ asApp term {
         };
     };
 };
+ListRecInfo = &{ family : Nat; level : Nat; };
+asListRec = \ (term : Term) -> Option ListRecInfo = ^ term {
+    Atom atom => ^ atom {
+        Rec info => Option.Some ListRecInfo info;
+        Nat => Option.None ListRecInfo; Unit => Option.None ListRecInfo;
+        UnitValue => Option.None ListRecInfo;
+        Number _ => Option.None ListRecInfo;
+        Successor => Option.None ListRecInfo;
+        NatRec _ => Option.None ListRecInfo;
+        FamilyRef _ => Option.None ListRecInfo;
+        ConstructorRef _ => Option.None ListRecInfo;
+    };
+    Var _ => Option.None ListRecInfo; Def _ => Option.None ListRecInfo;
+    Sort _ => Option.None ListRecInfo; Pi _ => Option.None ListRecInfo;
+    Lam _ => Option.None ListRecInfo; App _ => Option.None ListRecInfo;
+    Let _ => Option.None ListRecInfo;
+};
+ListRecView = &{ family : Nat; level : Nat; parameter : Term;
+    motive : Term; base : Term; step : Term; subject : Term; };
+noListRec = Option.None ListRecView;
+listRecView = \ (term : Term) -> Option ListRecView = ^ asApp term {
+    None => noListRec;
+    Some fifth => ^ asApp fifth.left {
+        None => noListRec;
+        Some fourth => ^ asApp fourth.left {
+            None => noListRec;
+            Some third => ^ asApp third.left {
+                None => noListRec;
+                Some second => ^ asApp second.left {
+                    None => noListRec;
+                    Some first => ^ asListRec first.left {
+                        None => noListRec;
+                        Some info => Option.Some ListRecView (&{
+                            family = info.family; level = info.level;
+                            parameter = first.right; motive = second.right;
+                            base = third.right; step = fourth.right;
+                            subject = fifth.right;
+                        });
+                    };
+                };
+            };
+        };
+    };
+};
+encodeKey = \ (key : Bytes) (tail : Bytes) -> Result Bytes U8 =
+    ^ smallNat (simple.length key) 0 {
+    Err code => Result.Err Bytes U8 code;
+    Ok size => Result.Ok Bytes U8 (cons 0x82 (cons 0
+        (simple.head 0x60 size (simple.append key tail))));
+};
 encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
     ^ fuel {
     Zero => \ (_ : Term) (_ : Bytes) -> Result Bytes U8 =
@@ -132,11 +187,47 @@ encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
         };
     };
     App pair => ^ recView term {
-        None => ^ encodeTerm prior pair.right tail {
-            Err code => Result.Err Bytes U8 code;
-            Ok right => ^ encodeTerm prior pair.left right {
+        None => ^ listRecView term {
+            None => ^ encodeTerm prior pair.right tail {
                 Err code => Result.Err Bytes U8 code;
-                Ok left => Result.Ok Bytes U8 (cons 0x83 (cons 5 left));
+                Ok right => ^ encodeTerm prior pair.left right {
+                    Err code => Result.Err Bytes U8 code;
+                    Ok left => Result.Ok Bytes U8 (cons 0x83 (cons 5 left));
+                };
+            };
+            Some rec => ^ smallNat rec.family 0 {
+                Err code => Result.Err Bytes U8 code;
+                Ok family => ^ smallNat rec.level 0 {
+                    Err code => Result.Err Bytes U8 code;
+                    Ok level => ^ encodeTerm prior rec.subject tail {
+                        Err code => Result.Err Bytes U8 code;
+                        Ok subject => ^ encodeTerm prior rec.step
+                            (cons 0x80 subject) {
+                            Err code => Result.Err Bytes U8 code;
+                            Ok step => ^ encodeTerm prior rec.base
+                                (cons 0x82 (simple.append
+                                    (.std.core.bytes.toList
+                                        b"\x82\x00\x64Cons") step)) {
+                                Err code => Result.Err Bytes U8 code;
+                                Ok base => ^ encodeTerm prior rec.motive
+                                    (cons 0x82 (cons 0x82 (simple.append
+                                        (.std.core.bytes.toList
+                                            b"\x82\x00\x63Nil") base))) {
+                                    Err code => Result.Err Bytes U8 code;
+                                    Ok motive => ^ encodeTerm prior
+                                        rec.parameter motive {
+                                        Err code => Result.Err Bytes U8 code;
+                                        Ok parameter => Result.Ok Bytes U8
+                                            (cons 0x88 (cons 12
+                                                (simple.head 0 family
+                                                (simple.head 0 level
+                                                (cons 0x81 parameter)))));
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
             };
         };
         Some rec => ^ smallNat rec.level 0 {
@@ -173,11 +264,24 @@ encodeTerm = \ (fuel : Nat) -> Term -> Bytes -> Result Bytes U8 =
             (simple.append simple.termUnitValue tail);
         Number number => Result.Ok Bytes U8
             (simple.append (simple.termNumber number) tail);
-        Successor => Result.Err Bytes U8 2;
+        Successor => Result.Ok Bytes U8 (cons 0x83
+            (cons 11 (cons 0 (simple.append
+                (.std.core.bytes.toList b"\x82\x00\x61S") tail))));
         NatRec _ => Result.Err Bytes U8 2;
         Rec _ => Result.Err Bytes U8 2;
-        FamilyRef _ => Result.Err Bytes U8 2;
-        ConstructorRef _ => Result.Err Bytes U8 2;
+        FamilyRef index => ^ smallNat index 0 {
+            Err code => Result.Err Bytes U8 code;
+            Ok value => Result.Ok Bytes U8
+                (cons 0x82 (cons 10 (simple.head 0 value tail)));
+        };
+        ConstructorRef ref => ^ smallNat ref.family 0 {
+            Err code => Result.Err Bytes U8 code;
+            Ok family => ^ encodeKey ref.key tail {
+                Err code => Result.Err Bytes U8 code;
+                Ok key => Result.Ok Bytes U8
+                    (cons 0x83 (cons 11 (simple.head 0 family key)));
+            };
+        };
     };
     };
 };
@@ -851,4 +955,4 @@ initial = \ (allowance : U64) -> Check = &{
 };
 &{ Check = Check; initial = initial; consume = consume; finish = finish;
    length = simple.length; drop = simple.drop;
-   sourceLength = simple.sourceLength; }
+   sourceLength = simple.sourceLength; encodeTerm = encodeTerm; }

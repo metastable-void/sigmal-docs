@@ -1,0 +1,92 @@
+&{ Bool; List; Nat; Result; } = .std.core;
+&{ U8; U32; eqWord8; } = .machine;
+
+:: Encode checked core List terms in a version 2 proof package. The empty
+:: input selects an open singleton function; input byte 1 selects a closed
+:: List recursor whose result must convert to one.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+kernel = .dependentKernel;
+writer = .sourceCheckDependentCore;
+simple = .sourceCheckCore;
+&{ Atom; Term; Family; } = kernel;
+app = \ (f : Term) (x : Term) -> Term =
+    Term.App (&{ left = f; right = x; });
+lam = \ (A : Term) (body : Term) -> Term =
+    Term.Lam (&{ left = A; right = body; });
+pi = \ (A : Term) (body : Term) -> Term =
+    Term.Pi (&{ left = A; right = body; });
+nat = Term.Atom Atom.Nat;
+list = Term.Atom (Atom.FamilyRef 2);
+listNat = app list nat;
+nilCtor = Term.Atom (Atom.ConstructorRef (&{
+    family = 2; key = .std.core.bytes.toList b"Nil";
+}));
+consCtor = Term.Atom (Atom.ConstructorRef (&{
+    family = 2; key = .std.core.bytes.toList b"Cons";
+}));
+empty = app nilCtor nat;
+one = app (app (app consCtor nat) (Term.Atom (Atom.Number 3))) empty;
+singleton = lam nat (app (app (app consCtor nat) (Term.Var 0)) empty);
+singletonType = pi nat listNat;
+motive = lam listNat nat;
+step = lam nat (lam listNat (lam nat
+    (app (Term.Atom Atom.Successor) (Term.Var 0))));
+listRec = app (app (app (app (app
+    (Term.Atom (Atom.Rec (&{ family = 2; level = 0; }))) nat)
+    motive) (Term.Atom (Atom.Number 0))) step) one;
+families = List.Cons Family Family.ProfileNat
+    (List.Cons Family Family.ProfileUnit
+    (List.Cons Family Family.ProfileList (List.Nil Family)));
+header = .std.core.bytes.toList
+    b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x82\x67profile\x64List\x80";
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+emit = \ (fuel : Nat) (claim : Term) (evidence : Term)
+    -> Result Bytes Bytes =
+    ^ kernel.checkClaim fuel families (List.Nil kernel.Definition)
+        claim evidence fuel {
+    Err code => error code;
+    Ok checked => ^ checked.value {
+        False => error 1;
+        True => ^ writer.encodeTerm fuel evidence nil {
+            Err code => error code;
+            Ok encodedEvidence => ^ writer.encodeTerm fuel claim
+                encodedEvidence {
+                Err code => error code;
+                Ok encodedClaim => Result.Ok Bytes Bytes
+                    (simple.append header encodedClaim);
+            };
+        };
+    };
+};
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = {
+    fuel = .std.low.convert.u32.nat allowance;
+    ^ input {
+        Nil => ^ kernel.conv fuel families
+            (List.Nil kernel.Definition)
+            (app singleton (Term.Atom (Atom.Number 3))) one fuel {
+            Err code => error code;
+            Ok equal => ^ equal.value {
+                False => error 1;
+                True => emit fuel singletonType singleton;
+            };
+        };
+        Cons tag rest => ^ rest {
+            Cons _ _ => error 2;
+            Nil => ^ eqWord8 tag 1 {
+                False => error 2;
+                True => ^ kernel.conv fuel families
+                (List.Nil kernel.Definition) listRec
+                (Term.Atom (Atom.Number 1)) fuel {
+                Err code => error code;
+                Ok equal => ^ equal.value {
+                    False => error 1;
+                    True => emit fuel nat listRec;
+                };
+            };
+            };
+        };
+    }
+}

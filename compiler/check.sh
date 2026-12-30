@@ -1188,6 +1188,45 @@ case $(uname -s):$(uname -m) in
             > "$work/selfhost-list-dependent.cbor"
         "$work/dependent-proof-caller" --stdin \
             < "$work/selfhost-list-dependent.cbor"
+        "$cli" x86_64-ir selfhostListWriter program/1 \
+            --check-steps 100000000 --check-nodes 5000000 \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            < book/src/examples/program-selfhost-list-writer.sigmal \
+            > "$work/selfhost-list-writer.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/selfhost-list-writer.o" "$work/selfhost-list-writer.ll"
+        "$llvm_nm" -u "$work/selfhost-list-writer.o" \
+            > "$work/selfhost-list-writer-undefined.txt"
+        test ! -s "$work/selfhost-list-writer-undefined.txt"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-selfhost-list-writer-caller.c \
+            "$work/selfhost-list-writer.o" -o "$work/selfhost-list-writer"
+        for proof_case in singleton rec; do
+            "$work/selfhost-list-writer" "$proof_case" \
+                > "$work/selfhost-list-writer-$proof_case.cbor"
+            "$work/dependent-proof-caller" --stdin \
+                < "$work/selfhost-list-writer-$proof_case.cbor"
+            printf '.p' | "$cli" prove --portable \
+                "p=$work/selfhost-list-writer-$proof_case.cbor" \
+                > "$work/selfhost-list-writer-$proof_case-replayed.cbor"
+            "$work/dependent-proof-caller" --stdin \
+                < "$work/selfhost-list-writer-$proof_case-replayed.cbor"
+        done
+        printf '.p 3' | "$cli" prove --portable \
+            "p=$work/selfhost-list-writer-singleton.cbor" \
+            > "$work/selfhost-list-writer-applied.cbor"
+        printf '%s' \
+            '&{ List; Nat; } = .std.core; List.Cons Nat 3 (List.Nil Nat)' \
+            | "$cli" prove > "$work/selfhost-list-writer-expected-list.cbor"
+        cmp "$work/selfhost-list-writer-applied.cbor" \
+            "$work/selfhost-list-writer-expected-list.cbor"
+        printf '1' | "$cli" prove \
+            > "$work/selfhost-list-writer-expected-one.cbor"
+        cmp "$work/selfhost-list-writer-rec-replayed.cbor" \
+            "$work/selfhost-list-writer-expected-one.cbor"
         if "$work/dependent-proof-caller" --stdin \
             < book/src/examples/closed-identity.cbor; then
             exit 1
