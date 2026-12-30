@@ -48,7 +48,8 @@ static uint64_t get64(const uint8_t *from) {
 
 static int step(const struct state *state, uint8_t tag, const char *source,
                 size_t *answer_size) {
-    if (tag != 2 && (tag >= 3) != state->profile)
+    uint8_t mode = tag <= 1 ? 0 : tag <= 4 ? 1 : 2;
+    if (tag != 2 && mode != state->profile)
         return -1;
     uint8_t frame[131072];
     size_t source_size = strlen(source);
@@ -288,5 +289,33 @@ int main(int argc, char **argv) {
                              SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 20;
+    struct state all_state = {.cursor = UINT64_C(0xfffffffd), .profile = 2};
+    static const char all_nat[] = "Nat=.n;";
+    static const char all_length[] =
+        "length=\\ (xs:Bytes)->Nat= ^ xs {Nil=>Nat.Zero;"
+        "Cons h t=>Nat.S (length t);};";
+    static const char all_final[] =
+        "length (List.Cons U8 7 (List.Nil U8))";
+    if (step(&byte_state, 5, all_nat, &size) != -1 ||
+        step(&all_state, 3, byte_type, &size) != -1)
+        return 25;
+    if (definition_tag(&all_state, 5, byte_type, "U8") != 0 ||
+        definition_tag(&all_state, 5, byte_list, "List") != 0 ||
+        definition_tag(&all_state, 5, all_nat, "Nat") != 0 ||
+        definition_tag(&all_state, 5, byte_alias, "Bytes") != 0 ||
+        definition_tag(&all_state, 5, all_length, "length") != 0 ||
+        step(&all_state, 6, all_final, &size) != 0)
+        return 23;
+    static const char all_source[] =
+        "\5\1b\1l\1nU8=.b;List=.l;Nat=.n;Bytes=List U8;"
+        "length=\\ (xs:Bytes)->Nat= ^ xs {Nil=>Nat.Zero;"
+        "Cons h t=>Nat.S (length t);};"
+        "length (List.Cons U8 7 (List.Nil U8))";
+    if (dependentSourceCheck((const uint8_t *)all_source,
+                             sizeof(all_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 24;
     return 0;
 }

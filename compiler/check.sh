@@ -1431,6 +1431,23 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-source-byte-list-reference.cbor"
         cmp "$work/dependent-source-byte-list-replayed.cbor" \
             "$work/dependent-source-byte-list-reference.cbor"
+        "$work/dependent-source-emit" three-key \
+            > "$work/dependent-source-three-key.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-source-three-key.cbor"
+        printf '.p' | "$cli" prove \
+            --portable "p=$work/dependent-source-three-key.cbor" \
+            > "$work/dependent-source-three-key-replayed.cbor"
+        "$work/dependent-source-text" three-key \
+            > "$work/dependent-source-three-key.sigmal"
+        "$cli" prove \
+            --unit "b=$work/dependent-standard-u8.sigmal" \
+            --unit "l=$work/dependent-standard-list.sigmal" \
+            --unit "n=$work/dependent-standard-nat.sigmal" \
+            < "$work/dependent-source-three-key.sigmal" \
+            > "$work/dependent-source-three-key-reference.cbor"
+        cmp "$work/dependent-source-three-key-replayed.cbor" \
+            "$work/dependent-source-three-key-reference.cbor"
         "$cli" prove < book/src/examples/source-structural-choice.sigmal \
             > "$work/source-structural-choice.cbor"
         cmp "$work/source-structural-choice.cbor" \

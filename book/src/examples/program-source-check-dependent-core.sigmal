@@ -2075,15 +2075,28 @@ pickKey = \ (keys : List Bytes) (t : Row) (source : Bytes)
         False => pickKey rest t source base;
     };
 };
-finishProjection = \ (s : Check) (t : Row) (rest : Stack)
-    (family : Nat) (key : Bytes) (work : Nat) -> Result Check U8 = {
-    constructor = Term.Atom (Atom.ConstructorRef (&{
-        family = family; key = key;
-    }));
-    chosen = node constructor t.first t.end;
+finishProjectionTerm = \ (s : Check) (t : Row) (rest : Stack)
+    (term : Term) (work : Nat) -> Result Check U8 = {
+    chosen = node term t.first t.end;
     Result.Ok Check U8 (replace s
         (List.Cons Entry (Entry.Value chosen) rest)
         s.context s.bounds work)
+};
+finishProjection = \ (s : Check) (t : Row) (rest : Stack)
+    (family : Nat) (key : Bytes) (work : Nat) -> Result Check U8 =
+    finishProjectionTerm s t rest (Term.Atom (Atom.ConstructorRef (&{
+        family = family; key = key;
+    }))) work;
+projectNat = \ (s : Check) (t : Row) (source : Bytes)
+    (base : U64) (rest : Stack) (work : Nat) -> Result Check U8 =
+    ^ keyIs t source base (.std.core.bytes.toList b"Zero") {
+    True => finishProjectionTerm s t rest
+        (Term.Atom (Atom.Number 0)) work;
+    False => ^ keyIs t source base (.std.core.bytes.toList b"S") {
+        True => finishProjectionTerm s t rest
+            (Term.Atom Atom.Successor) work;
+        False => Result.Err Check U8 7;
+    };
 };
 projectFamily = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) (rest : Stack) (family : Nat) (work : Nat)
@@ -2123,7 +2136,10 @@ projection = \ (s : Check) (t : Row)
                 receiver.term inferred.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ asFamilyRef exposed.value {
-                    None => Result.Err Check U8 7;
+                    None => ^ isNatTerm exposed.value {
+                        True => projectNat s t source base rest exposed.work;
+                        False => Result.Err Check U8 7;
+                    };
                     Some family => projectFamily s t source base rest
                         family exposed.work;
                 };
@@ -2131,6 +2147,13 @@ projection = \ (s : Check) (t : Row)
         };
     };
 };
+externalNat = \ (s : Check) (t : Row) -> Result Check U8 =
+    Result.Ok Check U8 (push s (Entry.Value (&{
+        term = Term.Atom Atom.Nat;
+        claim = Option.Some Term (Term.Sort 0);
+        literal = Option.None U64;
+        first = t.first; end = t.first;
+    })));
 applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
     (end : U64) (s : Check) -> Result Check U8 =
     ^ simple.validRow t base end {
@@ -2155,7 +2178,13 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                     False => ^ s.withList {
                                         False => Result.Err Check U8 8;
                                         True => ^ eqWord64 t.end 1 {
-                                            False => Result.Err Check U8 8;
+                                            False => ^ eqWord64 t.end 2 {
+                                                False => Result.Err Check U8 8;
+                                                True => ^ byteMode s.families {
+                                                    False => Result.Err Check U8 8;
+                                                    True => externalNat s t;
+                                                };
+                                            };
                                             True => Result.Ok Check U8
                                                 (push s (Entry.Value (&{
                                                     term = Term.Atom
@@ -2172,15 +2201,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                         };
                                     };
                                     True => ^ byteMode s.families {
-                                        False => Result.Ok Check U8 (push s
-                                            (Entry.Value (&{
-                                                term = Term.Atom Atom.Nat;
-                                                claim = Option.Some Term
-                                                    (Term.Sort 0);
-                                                literal = Option.None U64;
-                                                first = t.first;
-                                                end = t.first;
-                                            })));
+                                        False => externalNat s t;
                                         True => Result.Ok Check U8 (push s
                                             (Entry.Value (&{
                                                 term = Term.Atom Atom.U8;

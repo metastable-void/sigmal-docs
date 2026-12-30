@@ -7,10 +7,11 @@
 :: Expressions use the item parser subset.
 :: Input tag 0 carries one byte of external key length, that key, then source.
 :: Tags 1 and 3 carry two nonempty, distinct length-prefixed keys, then source.
+:: Tag 5 carries three nonempty, distinct length-prefixed keys, then source.
 :: Tag 2 reports a failed source read. A tag-0 length zero has no key.
-:: `one` receives those keys in the same order as explicit descriptors. Pass
+:: `one` and `oneThree` receive keys in descriptor order. Pass
 :: the same descriptors for every window of a unit and choose the matching
-:: checker profile; a second descriptor must be nonempty and distinct.
+:: checker profile; every key in a multi-key frame must be nonempty and distinct.
 :: The U32 word limits parser steps after scanning, including EOF. A
 :: `$ { numeral }` becomes one synthetic parser step (two token records) and
 :: spends one unit.
@@ -19,9 +20,9 @@
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
 :: use start/binder start. Its binder is a kind 6 lambda parameter or a kind 9
 :: definition. Kind 9 has binder start and semicolon end. A lambda binder
-:: enters scope at kind 6 and leaves at kind 7. Kind 10 names external key 0
-:: or 1 through its end field
-:: from an exact `name = .key;` initializer. Kind 11 is a finite sort after
+:: enters scope at kind 6 and leaves at kind 7. Kind 10 names an external key
+:: index through its end field from an exact `name = .key;` initializer.
+:: Kind 11 is a finite sort after
 :: its kind-2 numeral child; its span covers the whole expression.
 :: Kind 16 opens the current definition's name for a direct lambda body
 :: that refers to itself; the checker must validate every recursive call.
@@ -51,6 +52,9 @@ Bindings = List Binding;
 noBindings = List.Nil Binding;
 binding = List.Cons Binding;
 External = &{ text : Bytes; size : U64; };
+Externals = List External;
+noExternals = List.Nil External;
+withExternal = List.Cons External;
 incomplete = 254 : U8;
 Word = &{ value : U64; rest : Bytes; };
 Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
@@ -148,29 +152,50 @@ validExternal = \ (entry : External) -> Bool =
         Some _ => Bool.True;
     };
 };
-externalFault = \ (first : External) (second : Option External) -> U8 =
-    ^ validExternal first {
-    False => 253;
-    True => ^ second {
-        None => 0;
-        Some next => ^ validExternal next {
-            False => 253;
-            True => ^ eqWord64 first.size 0 {
-                True => 253;
-                False => ^ eqWord64 next.size 0 {
-                    True => 253;
-                    False => ^ eqWord64 first.size next.size {
-                        False => 0;
-                        True => ^ sameBytes
-                            (.std.low.convert.u64.nat first.size)
-                            first.text next.text {
-                            True => 6;
-                            False => 0;
-                        };
-                    };
-                };
+validExternals = \ (entries : Externals) (allowEmpty : Bool) -> Bool =
+    ^ entries {
+    Nil => Bool.False;
+    Cons first rest => ^ validExternal first {
+        False => Bool.False;
+        True => ^ eqWord64 first.size 0 {
+            True => ^ rest {
+                Nil => allowEmpty;
+                Cons _ _ => Bool.False;
+            };
+            False => ^ rest {
+                Nil => Bool.True;
+                Cons _ _ => validExternals rest Bool.False;
             };
         };
+    };
+};
+sameExternal = \ (first : External) (second : External) -> Bool =
+    ^ eqWord64 first.size second.size {
+    False => Bool.False;
+    True => sameBytes (.std.low.convert.u64.nat first.size)
+        first.text second.text;
+};
+duplicateExternal = \ (entry : External) (rest : Externals) -> Bool =
+    ^ rest {
+    Nil => Bool.False;
+    Cons next later => ^ sameExternal entry next {
+        True => Bool.True;
+        False => duplicateExternal entry later;
+    };
+};
+duplicateExternals = \ (entries : Externals) -> Bool = ^ entries {
+    Nil => Bool.False;
+    Cons first rest => ^ duplicateExternal first rest {
+        True => Bool.True;
+        False => duplicateExternals rest;
+    };
+};
+externalFault = \ (entries : Externals) (allowEmpty : Bool) -> U8 =
+    ^ validExternals entries allowEmpty {
+    False => 253;
+    True => ^ duplicateExternals entries {
+        True => 6;
+        False => 0;
     };
 };
 valid = \ (base : U64) (size : U64) (first : U64) (end : U64) -> Bool =
@@ -459,24 +484,28 @@ keyMatches = \ (source : Bytes) (base : U64) (size : U64) (key : Row)
             (at source base key.first) external.text;
     };
 };
+externalIndex = \ (source : Bytes) (base : U64) (size : U64)
+    (key : Row) (entries : Externals) (index : U64) -> Option U64 =
+    ^ entries {
+    Nil => Option.None U64;
+    Cons first rest => ^ keyMatches source base size key first {
+        True => Option.Some U64 index;
+        False => externalIndex source base size key rest
+            (wrapAdd64 index 1);
+    };
+};
 parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
     (names : Bindings)
-    (rows : Rows) (at : U64) (allowance : U32) (external : External)
-    (secondExternal : Option External)
+    (rows : Rows) (at : U64) (allowance : U32)
+    (externals : Externals)
     -> Result Bytes Bytes = ^ rootKey rows {
     None => parseExpression source base size names rows at allowance;
     Some key => ^ isName key.kind {
         False => error 1;
-    True => ^ keyMatches source base size key external {
-            False => ^ secondExternal {
-                None => error 5;
-                Some second => ^ keyMatches source base size key second {
-                    False => error 5;
-                    True => Result.Ok Bytes Bytes
-                        (record 10 key.first 1 nil);
-                };
-            };
-            True => Result.Ok Bytes Bytes (record 10 key.first 0 nil);
+        True => ^ externalIndex source base size key externals 0 {
+            None => error 5;
+            Some index => Result.Ok Bytes Bytes
+                (record 10 key.first index nil);
         };
     };
 };
@@ -501,7 +530,7 @@ containsSelf = \ (fuel : Nat) (owner : U64) (bytes : Bytes) -> Bool =
 unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
     (size : U64)
     (bytes : Bytes) (names : Bindings) (out : Chunks) (allowance : U32)
-    (external : External) (secondExternal : Option External)
+    (externals : Externals)
     -> Result Bytes Bytes = ^ fuel {
     Zero => error 3;
     S k => ^ take budget 0 bytes empty {
@@ -540,7 +569,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                                         first = first.first;
                                     }) names;
                                 }) rhs
-                                part.stopFirst allowance external secondExternal {
+                                part.stopFirst allowance externals {
                                 Err code => Result.Err Bytes Bytes code;
                                 Ok tree => {
                                     prior = ^ containsSelf (length tree)
@@ -558,7 +587,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                                         (chunk (record 9 first.first
                                             part.stopEnd nil)
                                             (chunk tree prior))
-                                        allowance external secondExternal
+                                        allowance externals
                                 };
                             };
                         };
@@ -585,8 +614,8 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
 };
 
 scanner = .tokenSeed;
-scan = \ (source : Bytes) (external : External)
-    (secondExternal : Option External) (allowance : U32)
+scan = \ (source : Bytes) (externals : Externals)
+    (allowance : U32)
     -> Result Bytes Bytes = {
     first = scanner.step scanner.start (cons 1 source);
     ^ first.output {
@@ -598,7 +627,7 @@ scan = \ (source : Bytes) (external : External)
                 Ok end => unit (.std.low.convert.u32.nat allowance)
                     (.std.low.convert.u32.nat allowance)
                     source 0 (sourceLength source) (append tokens end)
-                    noBindings noChunks allowance external secondExternal;
+                    noBindings noChunks allowance externals;
             }
         };
     }
@@ -624,18 +653,52 @@ scanTwo = \ (rest : Bytes) (allowance : U32)
                                 size = widenWord (widen firstSize); };
                             second = &{ text = secondBytes;
                                 size = widenWord (widen secondSize); };
-                            ^ eqWord8 firstSize secondSize {
-                                False => scan source first
-                                    (Option.Some External second) allowance;
-                                True => ^ sameBytes
-                                    (.std.low.convert.u32.nat
-                                        (widen firstSize))
-                                    firstBytes secondBytes {
-                                    True => error 6;
-                                    False => scan source first
-                                        (Option.Some External second)
-                                        allowance;
-                                };
+                            entries = withExternal first
+                                (withExternal second noExternals);
+                            fault = externalFault entries Bool.False;
+                            ^ eqWord8 fault 0 {
+                                False => error fault;
+                                True => scan source entries allowance;
+                            }
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+scanThree = \ (rest : Bytes) (allowance : U32)
+    -> Result Bytes Bytes = ^ rest {
+    Nil => error 253;
+    Cons firstSize firstBytes => ^ drop
+        (.std.low.convert.u32.nat (widen firstSize)) firstBytes {
+        None => error 253;
+        Some afterFirst => ^ afterFirst {
+            Nil => error 253;
+            Cons secondSize secondBytes => ^ drop
+                (.std.low.convert.u32.nat (widen secondSize)) secondBytes {
+                None => error 253;
+                Some afterSecond => ^ afterSecond {
+                    Nil => error 253;
+                    Cons thirdSize thirdBytes => ^ drop
+                        (.std.low.convert.u32.nat (widen thirdSize))
+                        thirdBytes {
+                        None => error 253;
+                        Some source => {
+                            entries = withExternal (&{
+                                text = firstBytes;
+                                size = widenWord (widen firstSize);
+                            }) (withExternal (&{
+                                text = secondBytes;
+                                size = widenWord (widen secondSize);
+                            }) (withExternal (&{
+                                text = thirdBytes;
+                                size = widenWord (widen thirdSize);
+                            }) noExternals));
+                            fault = externalFault entries Bool.False;
+                            ^ eqWord8 fault 0 {
+                                False => error fault;
+                                True => scan source entries allowance;
                             }
                         };
                     };
@@ -653,7 +716,10 @@ whole = \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
                 True => scanTwo rest allowance;
                 False => ^ eqWord8 tag 3 {
                     True => scanTwo rest allowance;
-                    False => error 253;
+                    False => ^ eqWord8 tag 5 {
+                        True => scanThree rest allowance;
+                        False => error 253;
+                    };
                 };
             };
             True => ^ rest {
@@ -661,9 +727,9 @@ whole = \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
                 Cons keySize tail =>
                     ^ drop (.std.low.convert.u32.nat (widen keySize)) tail {
                     None => error 253;
-                    Some source => scan source (&{
+                    Some source => scan source (withExternal (&{
                         text = tail; size = widenWord (widen keySize);
-                    }) (Option.None External) allowance;
+                    }) noExternals) allowance;
                 };
             };
         };
@@ -713,8 +779,7 @@ ready = \ (atEof : Bool) (mode : U8) (source : Bytes) -> Bool = ^ atEof {
 NamedCase = &{
     source : Bytes; base : U64; size : U64; names : Bindings;
     binder : Row; part : Item; equals : Row; rhs : Rows;
-    allowance : U32; external : External;
-    secondExternal : Option External;
+    allowance : U32; externals : Externals;
 };
 resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
     ^ eqWord8 c.equals.kind 61 {
@@ -740,8 +805,7 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
                     (^ startsLambda c.rhs {
                         False => c.names;
                         True => selfName;
-                    }) c.rhs c.part.stopFirst c.allowance c.external
-                    c.secondExternal {
+                    }) c.rhs c.part.stopFirst c.allowance c.externals {
                 Err code => Result.Err Resolved Bytes code;
                 Ok tree => {
                     :: FAILED(2026-12-30): A record base field shadowed the source cursor -> leading trivia reached the checker. Now: trim before constructing the record.
@@ -767,8 +831,8 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
     };
 };
 oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
-    (names : Bindings) (external : External)
-    (secondExternal : Option External) (allowance : U32)
+    (names : Bindings) (externals : Externals)
+    (allowance : U32)
     -> Result Resolved Bytes = {
     size = wrapAdd64 base (sourceLength source);
     ^ ltWord64 size base {
@@ -830,9 +894,8 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                                 equals = equals;
                                                                 rhs = rhs;
                                                                 allowance = allowance;
-                                                                external = external;
-                                                                secondExternal =
-                                                                    secondExternal;
+                                                                externals =
+                                                                    externals;
                                                             });
                                                     };
                                                 };
@@ -881,13 +944,30 @@ one = \ (atEof : Bool) (base : U64) (source : Bytes)
     (names : Bindings) (external : External)
     (secondExternal : Option External) (allowance : U32)
     -> Result Resolved Bytes = {
-    fault = externalFault external secondExternal;
+    entries = ^ secondExternal {
+        None => withExternal external noExternals;
+        Some second => withExternal external
+            (withExternal second noExternals);
+    };
+    fault = externalFault entries Bool.True;
     ^ eqWord8 fault 0 {
         False => itemError fault;
-        True => oneUnchecked atEof base source names external
-            secondExternal allowance;
+        True => oneUnchecked atEof base source names entries allowance;
     }
 };
-&{ whole = whole; one = one; noBindings = noBindings;
+oneThree = \ (atEof : Bool) (base : U64) (source : Bytes)
+    (names : Bindings) (first : External) (second : External)
+    (third : External) (allowance : U32)
+    -> Result Resolved Bytes = {
+    entries = withExternal first (withExternal second
+        (withExternal third noExternals));
+    fault = externalFault entries Bool.False;
+    ^ eqWord8 fault 0 {
+        False => itemError fault;
+        True => oneUnchecked atEof base source names entries allowance;
+    }
+};
+&{ whole = whole; one = one; oneThree = oneThree;
+   noBindings = noBindings;
    binding = binding; Bindings = Bindings; External = External;
    find = find; }

@@ -41,6 +41,11 @@ static const char byte_source[] =
     "cons=List.Cons U8;"
     "error=\\ (code:U8)->Bytes=cons code nil;"
     "seven=cons 7 nil;Flag = #{No;Yes;};error 255";
+static const char three_key_source[] =
+    "U8=.b;List=.l;Nat=.n;Bytes=List U8;"
+    "length=\\ (xs:Bytes)->Nat= ^ xs {Nil=>Nat.Zero;"
+    "Cons h t=>Nat.S (length t);};"
+    "length";
 static const char shadowed_name[] =
     "A = $ { 1 }; \\ (A : $ { 0 }) (x : A) -> A = x";
 static const char final_application_source[] =
@@ -277,6 +282,33 @@ static int source_two(const char *first, const char *second,
                       const char *text, uint8_t *output, size_t capacity,
                       size_t *length) {
     return source_two_tag(1, first, second, text, output, capacity, length);
+}
+
+static int source_three(const char *first, const char *second,
+                        const char *third, const char *text,
+                        uint8_t *output, size_t capacity, size_t *length) {
+    uint8_t input[512];
+    size_t a = strlen(first), b = strlen(second), c = strlen(third);
+    size_t size = strlen(text);
+    if (a > 255 || b > 255 || c > 255 ||
+        a + b + c + size + 4 > sizeof(input))
+        return -1;
+    input[0] = 5;
+    input[1] = (uint8_t)a;
+    memcpy(input + 2, first, a);
+    input[2 + a] = (uint8_t)b;
+    memcpy(input + 3 + a, second, b);
+    input[3 + a + b] = (uint8_t)c;
+    memcpy(input + 4 + a + b, third, c);
+    memcpy(input + 4 + a + b + c, text, size);
+    source_scratch[SOURCE_SCRATCH_WORDS] = UINT64_C(0x1423b6e50ac9d778);
+    int status = dependentSourceCheck(input, a + b + c + size + 4, 8192,
+                                      output, capacity, length, source_scratch,
+                                      SOURCE_SCRATCH_WORDS);
+    return source_scratch[SOURCE_SCRATCH_WORDS] ==
+                   UINT64_C(0x1423b6e50ac9d778)
+               ? status
+               : -1;
 }
 
 static int replays(const uint8_t *package, size_t length) {
@@ -561,6 +593,27 @@ int check_dependent_source(void) {
                        sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 94;
+    if (source_three("b", "l", "n", three_key_source,
+                     package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 97;
+    if (source_three("b", "l", "b", three_key_source,
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 6 ||
+        source_three("b", "l", "", three_key_source,
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 253 ||
+        source_three("b", "l", "n", "U8=.b;List=.l;Nat=.other;",
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 5 ||
+        source_three("b", "l", "n", "Nat=.n;Nat.Bad",
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7 ||
+        source_three("b", "l", "n",
+                     "U8=.b;Nat=.n;one=\\ (c:U8)->U8=c;one Nat.Zero",
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 98;
     if (source_two_tag(3, "b", "l",
                        "U8=.b;one=\\ (code:U8)->U8=7;one 8",
                        package, sizeof(package), &length) != 0 ||
@@ -951,7 +1004,7 @@ int main(int argc, char **argv) {
     size_t length = 0;
     const char *text = identity_source;
     const char *key = "";
-    int two = 0, byte = 0;
+    int two = 0, byte = 0, three = 0;
     if (argc == 2 && strcmp(argv[1], "shifted") == 0)
         text = shifted_source;
     else if (argc == 2 && strcmp(argv[1], "interior") == 0)
@@ -991,6 +1044,10 @@ int main(int argc, char **argv) {
     else if (argc == 2 && strcmp(argv[1], "byte-list") == 0) {
         text = byte_source;
         byte = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "three-key") == 0) {
+        text = three_key_source;
+        three = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "enum-left") == 0)
         text = enum_left_source;
@@ -1174,9 +1231,12 @@ int main(int argc, char **argv) {
     (void)key;
     (void)two;
     (void)byte;
+    (void)three;
     return fwrite(text, 1, strlen(text), stdout) == strlen(text) ? 0 : 6;
 #else
-    if ((byte ? source_two_tag(3, "b", "l", text, package,
+    if ((three ? source_three("b", "l", "n", text, package,
+                             sizeof(package), &length)
+               : byte ? source_two_tag(3, "b", "l", text, package,
                              sizeof(package), &length)
               : two ? source_two("nat", "list", text, package,
                           sizeof(package), &length)

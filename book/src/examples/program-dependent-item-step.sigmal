@@ -8,7 +8,8 @@ checker = .sourceCheckDependentCore;
 kernel = .dependentKernel;
 
 :: One dependent source item per call. The frame contains a tag (1 definition,
-:: 0 confirmed-EOF final, 2 failed read, 3 U8 definition, 4 U8 EOF),
+:: 0 confirmed-EOF final, 2 failed read, 3 U8 definition, 4 U8 EOF,
+:: 5 U8/List/Nat definition, 6 U8/List/Nat EOF),
 :: prior definition count U8, prior
 :: added-family count U8, cursor U64, names newest first (start U64, size U8,
 :: bytes), definition-log length U64 and oldest-first bytes, family-log length
@@ -17,11 +18,11 @@ kernel = .dependentKernel;
 :: name start U64, name size U8, name bytes,
 :: definition-entry length U64 and bytes, then added-family count U8,
 :: family-entry length U64 and bytes. A final call returns a portable proof
-:: package. The host pins the Nat/List or U8/List profile mode with windows,
+:: package. The host pins the exact key list and profile mode with windows,
 :: names, counts, both logs, and confirmed EOF as one unit revision.
-:: Canonical, checked logs alone do not prove that
-:: they correspond to the source windows.
-:: External keys are fixed to n and l, or b and l for U8 frames;
+:: Canonical, checked logs alone do not prove that they correspond to
+:: the source windows.
+:: External keys are fixed to n and l, b and l, or b, l, and n;
 :: new families are fieldless enums.
 :: shortcut: each call decodes, re-encodes, and rechecks the full logs before
 :: checking the new item. Encoding is not charged to the work allowance.
@@ -196,6 +197,7 @@ mapDecode = \ (code : U8) -> U8 = ^ eqWord8 code 3 {
     False => 8;
 };
 checkedWindow = \ (atEof : Bool) (byteMode : Bool)
+    (allMode : Bool)
     (count : U8) (cursor : U64)
     (prior : Prior) (window : Bytes) (defs : kernel.Definitions)
     (families : kernel.Families) (allowance : U32)
@@ -203,29 +205,37 @@ checkedWindow = \ (atEof : Bool) (byteMode : Bool)
     ^ checker.resumeList (widenWord allowance) (widenWord (widen count))
         cursor prior.starts families defs {
     Err code => bad code;
-    Ok state => ^ resolver.one atEof cursor window prior.names
-        (^ byteMode { True => byteKey; False => natKey; }) both
-        allowance {
-        Err code => Result.Err Bytes Bytes code;
-        Ok item => ^ checker.consume (checker.length item.rows)
-            item.rows item.source item.base item.end state {
-            Err code => bad code;
-            Ok checked => ^ eqWord8 item.mode 0 {
-                True => ^ atEof {
-                    True => bad 1;
-                    False => checkpoint item.end item.base item.nameEnd
-                        item.source state.families checked
-                        (.std.low.convert.u32.nat allowance);
-                };
-                False => ^ atEof {
-                    False => bad 8;
-                    True => checker.finish checked;
+    Ok state => {
+        resolved = ^ allMode {
+            True => resolver.oneThree atEof cursor window prior.names
+                byteKey listKey natKey allowance;
+            False => resolver.one atEof cursor window prior.names
+                (^ byteMode { True => byteKey; False => natKey; }) both
+                allowance;
+        };
+        ^ resolved {
+            Err code => Result.Err Bytes Bytes code;
+            Ok item => ^ checker.consume (checker.length item.rows)
+                item.rows item.source item.base item.end state {
+                Err code => bad code;
+                Ok checked => ^ eqWord8 item.mode 0 {
+                    True => ^ atEof {
+                        True => bad 1;
+                        False => checkpoint item.end item.base item.nameEnd
+                            item.source state.families checked
+                            (.std.low.convert.u32.nat allowance);
+                    };
+                    False => ^ atEof {
+                        False => bad 8;
+                        True => checker.finish checked;
+                    };
                 };
             };
-        };
+        }
     };
 };
 restore = \ (atEof : Bool) (byteMode : Bool)
+    (allMode : Bool)
     (count : U8) (added : U8)
     (cursor : U64) (prior : Prior) (definitionLog : Bytes)
     (familyLog : Bytes) (window : Bytes) (allowance : U32)
@@ -266,7 +276,8 @@ restore = \ (atEof : Bool) (byteMode : Bool)
                                         ^ kernel.sameBytes canonical
                                             definitionLog {
                                         False => bad 8;
-                                        True => checkedWindow atEof byteMode count
+                                        True => checkedWindow atEof byteMode
+                                            allMode count
                                             cursor prior window defs families
                                             allowance;
                                     };
@@ -279,7 +290,7 @@ restore = \ (atEof : Bool) (byteMode : Bool)
     };
     }
 };
-run = \ (atEof : Bool) (byteMode : Bool)
+run = \ (atEof : Bool) (byteMode : Bool) (allMode : Bool)
     (frame : Bytes) (allowance : U32)
     -> Result Bytes Bytes = ^ frame {
     Nil => bad 253;
@@ -299,7 +310,8 @@ run = \ (atEof : Bool) (byteMode : Bool)
                             Some familySize =>
                                 ^ cut familySize.value familySize.rest {
                                 None => bad 253;
-                                Some familyStored => restore atEof byteMode count
+                                Some familyStored => restore atEof byteMode
+                                    allMode count
                                     added cursor.value prior stored.head
                                     familyStored.head familyStored.tail
                                     allowance;
@@ -316,14 +328,23 @@ run = \ (atEof : Bool) (byteMode : Bool)
     Cons tag frame => ^ eqWord8 tag 2 {
         True => bad 251;
         False => ^ eqWord8 tag 0 {
-            True => run Bool.True Bool.False frame allowance;
+            True => run Bool.True Bool.False Bool.False frame allowance;
             False => ^ eqWord8 tag 1 {
-                True => run Bool.False Bool.False frame allowance;
+                True => run Bool.False Bool.False Bool.False frame allowance;
                 False => ^ eqWord8 tag 3 {
-                    True => run Bool.False Bool.True frame allowance;
+                    True => run Bool.False Bool.True Bool.False frame allowance;
                     False => ^ eqWord8 tag 4 {
-                        True => run Bool.True Bool.True frame allowance;
-                        False => bad 253;
+                        True => run Bool.True Bool.True Bool.False
+                            frame allowance;
+                        False => ^ eqWord8 tag 5 {
+                            True => run Bool.False Bool.True Bool.True
+                                frame allowance;
+                            False => ^ eqWord8 tag 6 {
+                                True => run Bool.True Bool.True Bool.True
+                                    frame allowance;
+                                False => bad 253;
+                            };
+                        };
                     };
                 };
             };

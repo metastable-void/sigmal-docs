@@ -76,6 +76,38 @@ static int run_two(const char *first, const char *second, const char *source,
     return run_two_tag(1, first, second, source, output, length);
 }
 
+static int run_three(const char *first, const char *second,
+                     const char *third, const char *source,
+                     uint8_t *output, size_t *length) {
+    uint8_t input[512];
+    size_t a = 0, b = 0, c = 0, size = 0;
+    while (first[a] != '\0')
+        ++a;
+    while (second[b] != '\0')
+        ++b;
+    while (third[c] != '\0')
+        ++c;
+    while (source[size] != '\0')
+        ++size;
+    if (a > 255 || b > 255 || c > 255 ||
+        a + b + c + size + 4 > sizeof(input))
+        return -1;
+    input[0] = 5;
+    input[1] = (uint8_t)a;
+    for (size_t i = 0; i < a; ++i)
+        input[2 + i] = (uint8_t)first[i];
+    input[2 + a] = (uint8_t)b;
+    input[3 + a + b] = (uint8_t)c;
+    for (size_t i = 0; i < b; ++i)
+        input[3 + a + i] = (uint8_t)second[i];
+    for (size_t i = 0; i < c; ++i)
+        input[4 + a + b + i] = (uint8_t)third[i];
+    for (size_t i = 0; i < size; ++i)
+        input[4 + a + b + c + i] = (uint8_t)source[i];
+    return unitResolve(input, a + b + c + size + 4, 100, output,
+                       4096, length, scratch, 524288);
+}
+
 static int fails(const char *source, uint8_t tag, uint32_t allowance,
                  uint8_t code) {
     uint8_t output[4096];
@@ -100,6 +132,21 @@ int check_unit_resolve(void) {
         !row(output, 0, 10, 4, 0) || !row(output, 2, 10, 12, 1) ||
         !row(output, 4, 8, 14, 0))
         return 123;
+    if (run_three("b", "l", "n", "U8=.b;List=.l;Nat=.n;Nat",
+                  output, &length) != 0 || length != 7 * 17 ||
+        !row(output, 0, 10, 4, 0) || !row(output, 2, 10, 12, 1) ||
+        !row(output, 4, 10, 19, 2) || !row(output, 6, 8, 21, 14))
+        return 124;
+    if (run_three("b", "l", "b", "", output, &length) != 4 ||
+        length != 1 || output[0] != 6 ||
+        run_three("b", "l", "", "", output, &length) != 4 ||
+        length != 1 || output[0] != 253)
+        return 125;
+    static const uint8_t short_third[] = "\5\1b\1l\2n";
+    if (unitResolve(short_third, sizeof(short_third) - 1, 100,
+                    output, sizeof(output), &length, scratch,
+                    524288) != 4 || length != 1 || output[0] != 253)
+        return 127;
     if (run_two("abc", "abd", "A=.abc;B=.abd;B",
                 output, &length) != 0 || length != 5 * 17 ||
         !row(output, 0, 10, 3, 0) || !row(output, 2, 10, 10, 1))

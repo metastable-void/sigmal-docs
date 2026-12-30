@@ -6,7 +6,8 @@
 :: The dependent row checker handles fieldless enum construction and
 :: matches on structural enums with one or more nullary constructors.
 :: Tag 0 uses one external key. Tag 1 supplies Nat and List keys; tag 3
-:: supplies U8 and List keys. The resolver validates both keys first.
+:: supplies U8 and List keys. Tag 5 adds a Nat key after U8 and List.
+:: The resolver validates the supplied keys first.
 Bytes = List U8;
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
@@ -36,6 +37,15 @@ checkTwo = \ (rows : Bytes) (rest : Bytes) (state : core.Check)
         };
     };
 };
+checkThree = \ (rows : Bytes) (rest : Bytes) (state : core.Check)
+    -> Result Bytes Bytes = ^ rest {
+    Nil => error 8;
+    Cons firstSize firstBytes => ^ core.drop
+        (.std.low.convert.u32.nat (widen firstSize)) firstBytes {
+        None => error 8;
+        Some afterFirst => checkTwo rows afterFirst state;
+    };
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes =
     ^ resolver input allowance {
     Err code => Result.Err Bytes Bytes code;
@@ -45,13 +55,17 @@ checkTwo = \ (rows : Bytes) (rest : Bytes) (state : core.Check)
             False => ^ eqWord8 tag 3 {
                 True => checkTwo rows rest
                     (core.initialByteList (widenWord allowance));
-                False => ^ rest {
-                    Nil => error 8;
-                    Cons keySize tail => ^ core.drop
-                        (.std.low.convert.u32.nat (widen keySize)) tail {
-                        None => error 8;
-                        Some source => checkRows rows source
-                            (core.initial (widenWord allowance));
+                False => ^ eqWord8 tag 5 {
+                    True => checkThree rows rest
+                        (core.initialByteList (widenWord allowance));
+                    False => ^ rest {
+                        Nil => error 8;
+                        Cons keySize tail => ^ core.drop
+                            (.std.low.convert.u32.nat (widen keySize)) tail {
+                            None => error 8;
+                            Some source => checkRows rows source
+                                (core.initial (widenWord allowance));
+                        };
                     };
                 };
             };
