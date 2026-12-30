@@ -259,6 +259,7 @@ int main(int argc, char **argv) {
     static const char byte_error[] =
         "error=\\ (code:U8)->Bytes=cons code nil;";
     static const char byte_seven[] = "seven=cons 7 nil;";
+    static const char byte_flag[] = "Flag = #{No;Yes;};";
     static const char byte_final[] = "error 255";
     if (step(&byte_state, 1, byte_type, &size) != -1)
         return 22;
@@ -269,7 +270,8 @@ int main(int argc, char **argv) {
         definition_tag(&byte_state, 3, byte_cons, "cons") != 0 ||
         definition_tag(&byte_state, 3, byte_error, "error") != 0 ||
         definition_tag(&byte_state, 3, byte_seven, "seven") != 0 ||
-        byte_state.family_count != 0)
+        definition_tag(&byte_state, 3, byte_flag, "Flag") != 0 ||
+        byte_state.family_count != 1)
         return 19;
     if (step(&byte_state, 4, "error 256", &size) != 4 ||
         size != 1 || output[0] != 7 ||
@@ -279,7 +281,7 @@ int main(int argc, char **argv) {
         "\3\1b\1lU8=.b;List=.l;Bytes=List U8;nil=List.Nil U8;"
         "cons=List.Cons U8;"
         "error=\\ (code:U8)->Bytes=cons code nil;"
-        "seven=cons 7 nil;error 255";
+        "seven=cons 7 nil;Flag = #{No;Yes;};error 255";
     if (dependentSourceCheck((const uint8_t *)byte_source,
                              sizeof(byte_source) - 1, 8192, whole,
                              sizeof(whole), &expected_size, scratch,

@@ -40,7 +40,7 @@ static const char byte_source[] =
     "U8=.b;List=.l;Bytes=List U8;nil=List.Nil U8;"
     "cons=List.Cons U8;"
     "error=\\ (code:U8)->Bytes=cons code nil;"
-    "seven=cons 7 nil;error 255";
+    "seven=cons 7 nil;Flag = #{No;Yes;};error 255";
 static const char shadowed_name[] =
     "A = $ { 1 }; \\ (A : $ { 0 }) (x : A) -> A = x";
 static const char final_application_source[] =
@@ -561,11 +561,6 @@ int check_dependent_source(void) {
                        sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 94;
-    if (source_two_tag(3, "b", "l",
-                       "U8=.b;List=.l;Flag=#{No;Yes;};",
-                       answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 2)
-        return 97;
     if (source_two_tag(3, "b", "l",
                        "U8=.b;one=\\ (code:U8)->U8=7;one 8",
                        package, sizeof(package), &length) != 0 ||
