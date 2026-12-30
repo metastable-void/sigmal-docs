@@ -22,6 +22,9 @@
 :: its kind-2 numeral child; its span covers the whole expression.
 :: Kind 16 opens the current definition's name for a direct lambda body
 :: that refers to itself; the checker must validate every recursive call.
+:: shortcut: name resolution also offers that name in the lambda header;
+:: the checker rejects a header use but reports malformed rows instead of
+:: an unbound name. Narrow the resolver scope in the full item parser.
 :: shortcut: grouping or ascribing the entire recursive lambda does not
 :: open this seed's self scope; the complete resolver must follow the
 :: defining-chain grammar.
@@ -680,23 +683,38 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
         True => ^ lookup c.source c.base c.size
             c.binder.first c.binder.end c.names {
             Some _ => itemError 6;
-            None => ^ parseInitializer c.source c.base c.size
-                c.names c.rhs c.part.stopFirst c.allowance c.external
-                (Option.None External) {
+            None => {
+                selfName = binding (&{
+                    end = c.binder.end;
+                    text = at c.source c.base c.binder.first;
+                    first = c.binder.first;
+                }) c.names;
+                ^ parseInitializer c.source c.base c.size
+                    (^ startsLambda c.rhs {
+                        False => c.names;
+                        True => selfName;
+                    }) c.rhs c.part.stopFirst c.allowance c.external
+                    (Option.None External) {
                 Err code => Result.Err Resolved Bytes code;
                 Ok tree => {
                     :: FAILED(2026-12-30): A record base field shadowed the source cursor -> leading trivia reached the checker. Now: trim before constructing the record.
                     window = at c.source c.base c.binder.first;
+                    opened = ^ containsSelf (length tree) c.binder.first tree {
+                        False => tree;
+                        True => append
+                            (record 16 c.binder.first c.binder.end nil) tree;
+                    };
                     Result.Ok Resolved Bytes (&{
                         mode = 0;
                         base = c.binder.first;
                         end = c.size;
                         nameEnd = c.binder.end;
-                        rows = append tree
+                        rows = append opened
                             (record 9 c.binder.first c.part.stopEnd nil);
                         source = window;
                     })
                 };
+                }
             };
         };
     };

@@ -11,7 +11,6 @@ external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
 :: Keep one dependent checker state across separately resolved source windows.
 :: The final window comes from the caller; this fixture pins the first two.
 :: Resolver allowance restarts for each window; dependent checking work does not.
-:: shortcut: the item resolver cannot yet resolve a recursive definition's own name.
 \ (finalSource : Bytes) (allowance : U32) -> Result Bytes Bytes =
     ^ resolver.one Bool.False 0xffff_fff0 (bytes.toList b"Nat=.n;")
         resolver.noBindings external allowance {

@@ -297,6 +297,11 @@ int check_item_step(void) {
              first, sizeof(first) - 1, out, &length) != 4 ||
         length != 1 || out[0] != 253)
         return 46;
+    static const char recursive[] = "f=\\ (x:N)->N= f x;";
+    if (call(1, 1, one_end, &n, NULL, recursive,
+             sizeof(recursive) - 1, out, &length) != 4 ||
+        length != 1 || out[0] != 2)
+        return 47;
     return 0;
 }
 int main(void) { return check_item_step(); }

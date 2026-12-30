@@ -1,0 +1,43 @@
+&{ Bool; List; Result; } = .std.core;
+&{ U8; U32; eqWord8; widenWord; } = .machine;
+bytes = .std.core.bytes;
+resolver = .unitResolveCore;
+checker = .sourceCheckDependentCore;
+Bytes = List U8;
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
+external : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
+
+:: Resolve and check a direct recursive definition in a separate source item.
+:: The resolver opens its own name only for a direct defining lambda; the
+:: dependent checker still validates every recursive call against a child.
+\ (definitionSource : Bytes) (allowance : U32) -> Result Bytes Bytes =
+    ^ resolver.one Bool.False 0xffff_fffd (bytes.toList b"Nat=.n;")
+        resolver.noBindings external allowance {
+    Err code => Result.Err Bytes Bytes code;
+    Ok firstItem => ^ eqWord8 firstItem.mode 0 {
+        False => error 8;
+        True => ^ checker.consume (checker.length firstItem.rows)
+            firstItem.rows firstItem.source firstItem.base firstItem.end
+            (checker.initial (widenWord allowance)) {
+        Err code => error code;
+        Ok types => {
+            names = resolver.binding (&{ first = firstItem.base;
+                end = firstItem.nameEnd; text = bytes.toList b"Nat"; })
+                resolver.noBindings;
+            ^ resolver.one Bool.False firstItem.end definitionSource
+                names external allowance {
+            Err code => Result.Err Bytes Bytes code;
+            Ok second => ^ eqWord8 second.mode 0 {
+                False => error 8;
+                True => ^ checker.consume (checker.length second.rows)
+                    second.rows second.source second.base second.end types {
+                Err code => error code;
+                Ok checked => checker.finish checked;
+                };
+            };
+            }
+        };
+    };
+    };
+    }
