@@ -1,0 +1,6 @@
+Nat = .std.core.Nat;
+A = #{ Left; Right; };
+B = #{ Right; Left; };
+choose = \ (c : B) -> Nat =
+    ^ c { Right => 7; Left => 3; };
+choose A.Left

@@ -10,7 +10,8 @@
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
-:: convert to compact numerals, and List recurses at Nil and Cons.
+:: convert to compact numerals, List recurses at Nil and Cons, and two-case
+:: structural enums reduce by constructor key.
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
@@ -88,6 +89,37 @@ sameBytes = \ (left : Bytes) (right : Bytes) -> Bool = ^ left {
         Cons other tail => ^ eqWord8 byte other {
             False => Bool.False;
             True => sameBytes rest tail;
+        };
+    };
+};
+lessBytes = \ (left : Bytes) (right : Bytes) -> Bool = ^ left {
+    Nil => ^ right { Nil => Bool.False; Cons _ _ => Bool.True; };
+    Cons first rest => ^ right {
+        Nil => Bool.False;
+        Cons second tail => ^ ltWord8 first second {
+            True => Bool.True;
+            False => ^ ltWord8 second first {
+                True => Bool.False;
+                False => lessBytes rest tail;
+            };
+        };
+    };
+};
+EnumKeys = &{ first : Bytes; second : Bytes; };
+orderedEnumKeys = \ (keys : List Bytes) -> Option EnumKeys = ^ keys {
+    Nil => Option.None EnumKeys;
+    Cons first rest => ^ rest {
+        Nil => Option.None EnumKeys;
+        Cons second tail => ^ tail {
+            Cons _ _ => Option.None EnumKeys;
+            Nil => ^ lessBytes second first {
+                True => Option.Some EnumKeys (&{
+                    first = second; second = first;
+                });
+                False => Option.Some EnumKeys (&{
+                    first = first; second = second;
+                });
+            };
         };
     };
 };
@@ -598,6 +630,25 @@ listRecParts = \ (term : Term) -> Option ListRecParts =
         };
     };
 };
+EnumRecParts = &{ family : Nat; first : Term; second : Term; };
+noEnumRec = Option.None EnumRecParts;
+enumRecParts = \ (term : Term) -> Option EnumRecParts =
+    ^ asApp term {
+    None => noEnumRec;
+    Some last => ^ asApp last.left {
+        None => noEnumRec;
+        Some middle => ^ asApp middle.left {
+            None => noEnumRec;
+            Some first => ^ asRec first.left {
+                None => noEnumRec;
+                Some info => Option.Some EnumRecParts (&{
+                    family = info.family;
+                    first = middle.right; second = last.right;
+                });
+            };
+        };
+    };
+};
 ListCase = #{ Empty; Full(fields : &{ head : Term; tail : Term; }); };
 noListCase = Option.None ListCase;
 listKey = \ (families : Families) (ref : ConstructorRef)
@@ -644,6 +695,41 @@ isListFamily = \ (families : Families) (index : Nat) -> Bool =
         ProfileU8 => Bool.False; Structural _ => Bool.False;
     };
 };
+isEnumFamily = \ (families : Families) (index : Nat) -> Bool =
+    ^ familyAt index families {
+    None => Bool.False;
+    Some family => ^ family {
+        Structural info => ^ orderedEnumKeys info.keys {
+            None => Bool.False;
+            Some _ => Bool.True;
+        };
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileList => Bool.False; ProfileU8 => Bool.False;
+    };
+};
+isRecFamily = \ (families : Families) (index : Nat) -> Bool =
+    ^ isListFamily families index {
+    True => Bool.True;
+    False => isEnumFamily families index;
+};
+enumBranch = \ (families : Families) (parts : EnumRecParts)
+    (key : Bytes) -> Option Term = ^ familyAt parts.family families {
+    None => Option.None Term;
+    Some family => ^ family {
+        Structural info => ^ orderedEnumKeys info.keys {
+            None => Option.None Term;
+            Some keys => ^ sameBytes key keys.first {
+                True => Option.Some Term parts.first;
+                False => ^ sameBytes key keys.second {
+                    True => Option.Some Term parts.second;
+                    False => Option.None Term;
+                };
+            };
+        };
+        ProfileNat => Option.None Term; ProfileUnit => Option.None Term;
+        ProfileList => Option.None Term; ProfileU8 => Option.None Term;
+    };
+};
 whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Nat)
@@ -687,9 +773,48 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                     })) function.work;
                     App _ => ^ natRecParts function.value {
                         None => ^ listRecParts function.value {
-                            None => okTerm (Term.App (&{
-                                left = function.value; right = p.right;
-                            })) function.work;
+                            None => ^ enumRecParts function.value {
+                                None => okTerm (Term.App (&{
+                                    left = function.value; right = p.right;
+                                })) function.work;
+                                Some arms => ^ isEnumFamily families
+                                    arms.family {
+                                    False => okTerm (Term.App (&{
+                                        left = function.value;
+                                        right = p.right;
+                                    })) function.work;
+                                    True => ^ whnf rest families defs p.right
+                                        function.work {
+                                        Err code => failTerm code;
+                                        Ok subject => ^ asConstructor
+                                            subject.value {
+                                            None => okTerm (Term.App (&{
+                                                left = function.value;
+                                                right = subject.value;
+                                            })) subject.work;
+                                            Some ref => ^ sameFamilyAt families
+                                                arms.family ref.family
+                                                subject.work {
+                                                Err code => failTerm code;
+                                                Ok same => ^ same.value {
+                                                    False => okTerm
+                                                        (Term.App (&{
+                                                            left = function.value;
+                                                            right = subject.value;
+                                                        })) same.work;
+                                                    True => ^ enumBranch
+                                                        families arms ref.key {
+                                                        None => failTerm 2;
+                                                        Some branch => whnf
+                                                            rest families defs
+                                                            branch same.work;
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
                             Some arms => ^ isListFamily families arms.family {
                                 False => okTerm (Term.App (&{
                                     left = function.value; right = p.right;
@@ -828,11 +953,11 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     Number _ => okBool (sameAtom a b) work;
     Successor => okBool (sameAtom a b) work;
     NatRec _ => okBool (sameAtom a b) work;
-    :: DECISION(2026-12-30): Compare Rec only for List. Why: structural families compare key sets across declaration orders. Rejected: structural Rec before canonical arm ordering (branches could change meaning).
+    :: DECISION(2026-12-30): Compare Rec for List and two-case enums after ordering enum arms by key. Why: equivalent family declarations may exchange constructor order. Rejected: comparing arms in declaration order (that changes their meaning).
     Rec info => ^ b {
-        Rec other => ^ isListFamily families info.family {
+        Rec other => ^ isRecFamily families info.family {
             False => failBool 2;
-            True => ^ isListFamily families other.family {
+            True => ^ isRecFamily families other.family {
                 False => failBool 2;
                 True => ^ sameNat info.level other.level {
                     False => okBool Bool.False work;
@@ -926,8 +1051,8 @@ listCons = \ (family : Nat) (element : Term) (head : Term)
         }); right = head;
     }); right = tail;
 });
-:: shortcut: Rec derives only the versioned List profile; checked constructor
-:: telescopes and canonical arm order are needed for other families.
+:: shortcut: Rec derives List and two-case fieldless structural enums;
+:: checked constructor telescopes are needed for other families.
 listRecType = \ (family : Nat) (level : Nat) -> Term = {
     pi = \ (left : Term) (right : Term) -> Term =
         Term.Pi (&{ left = left; right = right; });
@@ -944,6 +1069,23 @@ listRecType = \ (family : Nat) (level : Nat) -> Term = {
     answer = pi (listAt family (Term.Var 3))
         (app (Term.Var 3) (Term.Var 0));
     pi parameter (pi motive (pi base (pi step answer)))
+};
+enumRecType = \ (family : Nat) (level : Nat)
+    (keys : EnumKeys) -> Term = {
+    pi = \ (left : Term) (right : Term) -> Term =
+        Term.Pi (&{ left = left; right = right; });
+    app = \ (left : Term) (right : Term) -> Term =
+        Term.App (&{ left = left; right = right; });
+    carrier = Term.Atom (Atom.FamilyRef family);
+    constructor = \ (key : Bytes) -> Term =
+        Term.Atom (Atom.ConstructorRef (&{
+            family = family; key = key;
+        }));
+    motive = pi carrier (Term.Sort level);
+    first = app (Term.Var 0) (constructor keys.first);
+    second = app (Term.Var 1) (constructor keys.second);
+    answer = pi carrier (app (Term.Var 3) (Term.Var 0));
+    pi motive (pi first (pi second answer))
 };
 conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
@@ -1097,7 +1239,12 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         ProfileNat => failTerm 2;
                         ProfileUnit => failTerm 2;
                         ProfileU8 => failTerm 2;
-                        Structural _ => failTerm 2;
+                        Structural details => ^ orderedEnumKeys
+                            details.keys {
+                            None => failTerm 2;
+                            Some keys => okTerm (enumRecType info.family
+                                info.level keys) spare;
+                        };
                     };
                 };
                 FamilyRef index => ^ familyAt index families {
@@ -1380,7 +1527,9 @@ checkPackage = \ (fuel : Nat) (families : Families)
     Family = Family; Families = Families; familyAt = familyAt;
     noFamilies = noFamilies; standardFamilies = standardFamilies;
     Progress = Progress; sameNat = sameNat; ltNat = ltNat;
-    sameBytes = sameBytes; checkFamilies = checkFamilies;
+    sameBytes = sameBytes; EnumKeys = EnumKeys;
+    orderedEnumKeys = orderedEnumKeys;
+    checkFamilies = checkFamilies;
     pred = pred; at = at; shift = shift; shiftBy = shiftBy;
     put = put; whnf = whnf;
     conv = conv; infer = infer; checkDefinitions = checkDefinitions;

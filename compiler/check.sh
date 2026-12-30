@@ -1145,7 +1145,11 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
         for family_case in structural-choice structural-choice-twins \
-            structural-choice-level structural-nat-shape \
+            structural-choice-elim structural-choice-elim-closed \
+            structural-choice-elim-conversion \
+            structural-choice-elim-cross \
+            structural-choice-elim-reordered structural-choice-level \
+            structural-nat-shape \
             structural-constructor-conversion structural-mixed-family; do
             "$cli" prove < "book/src/examples/$family_case.sigmal" \
                 > "$work/$family_case.cbor"
@@ -1154,6 +1158,8 @@ case $(uname -s):$(uname -m) in
         done
         "$work/dependent-proof-caller" --stdin-structural \
             < "$work/structural-choice.cbor"
+        "$work/dependent-proof-caller" --stdin-enum-elim \
+            < "$work/structural-choice-elim.cbor"
         "$work/dependent-proof-caller" --stdin-twins \
             < "$work/structural-choice-twins.cbor"
         "$work/dependent-proof-caller" --stdin-level \

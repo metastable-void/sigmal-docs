@@ -1,0 +1,7 @@
+Nat = .std.core.Nat;
+Unit = .std.core.Unit;
+Choice = #{ Left; Right; };
+chooseType = \ (c : Choice) -> $ { 0 } =
+    ^ c { Left => Nat; Right => Unit; };
+value : chooseType Choice.Left = 3;
+value

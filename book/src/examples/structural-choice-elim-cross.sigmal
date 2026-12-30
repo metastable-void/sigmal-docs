@@ -1,0 +1,10 @@
+Nat = .std.core.Nat;
+Unit = .std.core.Unit;
+unit = .std.core.unit;
+A = #{ Left; Right; };
+B = #{ Right; Left; };
+typeAt = \ (c : A) -> $ { 0 } =
+    ^ c { Right => Nat; Left => Unit; };
+n : typeAt B.Right = 3;
+u : typeAt B.Left = unit;
+n

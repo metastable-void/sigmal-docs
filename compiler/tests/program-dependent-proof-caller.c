@@ -96,6 +96,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-list") == 0 ||
                        strcmp(argv[1], "--stdin-list-nil") == 0 ||
                        strcmp(argv[1], "--stdin-list-elim") == 0 ||
+                       strcmp(argv[1], "--stdin-enum-elim") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -143,6 +144,35 @@ int main(int argc, char **argv) {
             changed[0x5f] = 0x81;
             if (replay(changed, length) != 2)
                 return 99;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-enum-elim") == 0) {
+            if (length != 126 || replay(package, length) != 257 ||
+                replay_at(package, length, 0) != 3)
+                return 176;
+            static const uint8_t key[] = {0x64, 'L', 'e', 'f', 't'};
+            size_t arm = length;
+            size_t found = 0;
+            for (size_t i = 0; i + sizeof(key) <= length; ++i)
+                if (memcmp(package + i, key, sizeof(key)) == 0) {
+                    if (++found == 2)
+                        arm = i;
+                }
+            if (found != 2 || arm == length)
+                return 177;
+            package[arm + 1] = 'X';
+            if (replay(package, length) != 2)
+                return 178;
+            package[arm + 1] = 'L';
+            static const size_t lengths[] = {0x55, 0x5e, 0x7a};
+            for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+                uint8_t saved = package[lengths[i]];
+                package[lengths[i]] = 0x81;
+                int result = replay(package, length);
+                package[lengths[i]] = saved;
+                if (result != 2)
+                    return 179;
+            }
             return 0;
         }
         if (strcmp(argv[1], "--stdin-list") == 0) {
