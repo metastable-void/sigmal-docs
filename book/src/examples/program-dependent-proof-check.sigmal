@@ -1136,6 +1136,16 @@ readDefinitions = \ (count : Nat) -> Nat -> Scope -> Nat -> Bytes
             };
         };
 };
+decodeDefinitionLog = \ (fuel : Nat) (families : Families)
+    (count : Nat) (input : Bytes) -> Result Definitions U8 =
+    ^ readDefinitions count fuel
+        (&{ before = noFamilies; families = families; }) 0 input {
+    Err code => Result.Err Definitions U8 code;
+    Ok decoded => ^ decoded.rest {
+        Nil => Result.Ok Definitions U8 decoded.value;
+        Cons _ _ => Result.Err Definitions U8 2;
+    };
+};
 readPackageFamilies = \ (version : Nat) (count : Nat) (input : Bytes)
     -> Result (Parsed Families) U8 =
     readFamilies version count 0 noFamilies input;
@@ -1268,7 +1278,8 @@ readFramedStructuralGoal = \ (fuel : Nat) (input : Bytes)
         };
     };
 };
-\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
+dependentProof = \ (input : Bytes) (allowance : U32)
+    -> Result Bytes Bytes = ^ input {
     Nil => error 2;
     Cons tag rest => ^ eqWord8 tag 17 {
         True => readPackage (.std.low.convert.u32.nat allowance)
@@ -1360,4 +1371,6 @@ readFramedStructuralGoal = \ (fuel : Nat) (input : Bytes)
     };
     };
     };
-}
+};
+&{ dependentProof = dependentProof;
+   decodeDefinitionLog = decodeDefinitionLog; }

@@ -1,0 +1,233 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; U64; bitOr64; eqWord8; ltWord64; lowByte; lowWord;
+   shiftLeft64; shiftRight64; wrapAdd64; wrapSub64; widen; widenWord; } = .machine;
+bytes = .std.core.bytes;
+resolver = .unitResolveCore;
+reader = .dependentProof;
+checker = .sourceCheckDependentCore;
+kernel = .dependentKernel;
+
+:: One dependent source item per call. The frame contains a tag (1 definition,
+:: 0 confirmed-EOF final, 2 failed read), prior count U8, cursor U64, prior
+:: names newest first (start U64, size U8, bytes), definition-log length U64,
+:: log bytes oldest first, and this item's complete source window. Names have
+:: at most 255 bytes. The return for a
+:: definition is next cursor U64, name start U64, name size U8, name bytes,
+:: log-entry length U64 and the new log entry. A final call returns a
+:: portable proof package. The host pins windows, names, count, committed
+:: log, and the confirmed-EOF claim as one unit revision. External keys are
+:: fixed to `n` and `l`; this seed cannot checkpoint new families.
+:: shortcut: each call rechecks the full log before checking the new item,
+:: spending the same allowance. Use indexed checked storage for large units.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+Word = &{ value : U64; rest : Bytes; };
+Parts = &{ head : Bytes; tail : Bytes; };
+Prior = &{ names : resolver.Bindings; starts : List U64; rest : Bytes; };
+natKey : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
+listKey : resolver.External = &{ text = bytes.toList b"l"; size = 1; };
+both = Option.Some resolver.External listKey;
+bad = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (cons code nil);
+read64 = \ (n : Nat) (shift : U64) (value : U64) (input : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = input; });
+    S k => ^ input {
+        Nil => Option.None Word;
+        Cons byte rest => read64 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+    };
+};
+octet = \ (n : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 n shift));
+u64 = \ (n : U64) (tail : Bytes) -> Bytes =
+    cons (octet n 0) (cons (octet n 8) (cons (octet n 16)
+    (cons (octet n 24) (cons (octet n 32) (cons (octet n 40)
+    (cons (octet n 48) (cons (octet n 56) tail)))))));
+append = \ (a : Bytes) (b : Bytes) -> Bytes = ^ a {
+    Nil => b;
+    Cons x rest => cons x (append rest b);
+};
+size = \ (input : Bytes) -> U64 = ^ input {
+    Nil => 0;
+    Cons _ rest => wrapAdd64 1 (size rest);
+};
+split = \ (n : Nat) (input : Bytes) -> Option Parts = ^ n {
+    Zero => Option.Some Parts (&{ head = nil; tail = input; });
+    S k => ^ input {
+        Nil => Option.None Parts;
+        Cons first rest => ^ split k rest {
+            None => Option.None Parts;
+            Some parts => Option.Some Parts (&{
+                head = cons first parts.head; tail = parts.tail;
+            });
+        };
+    };
+};
+cut = \ (n : U64) (input : Bytes) -> Option Parts =
+    ^ ltWord64 (size input) n {
+    True => Option.None Parts;
+    False => split (.std.low.convert.u64.nat n) input;
+};
+names = \ (count : Nat) (cap : U64) (input : Bytes) -> Option Prior =
+    ^ count {
+    Zero => Option.Some Prior (&{ names = resolver.noBindings;
+        starts = List.Nil U64; rest = input; });
+    S k => ^ read64 8 0 0 input {
+        None => Option.None Prior;
+        Some begin => ^ begin.rest {
+            Nil => Option.None Prior;
+            Cons nameSize afterSize => ^ eqWord8 nameSize 0 {
+                True => Option.None Prior;
+                False => ^ ltWord64 begin.value cap {
+                    False => Option.None Prior;
+                    True => ^ ltWord64 (wrapSub64 cap begin.value)
+                        (widenWord (widen nameSize)) {
+                        True => Option.None Prior;
+                        False => ^ cut (widenWord (widen nameSize)) afterSize {
+                            None => Option.None Prior;
+                            Some name => ^ names k begin.value name.tail {
+                                None => Option.None Prior;
+                                Some older => ^ resolver.find older.names
+                                    (widenWord (widen nameSize)) name.head {
+                                    Some _ => Option.None Prior;
+                                    None => Option.Some Prior (&{
+                                        names = resolver.binding (&{
+                                            first = begin.value;
+                                            end = wrapAdd64 begin.value
+                                                (widenWord (widen nameSize));
+                                            text = name.head;
+                                        }) older.names;
+                                        starts = List.Cons U64 begin.value
+                                            older.starts;
+                                        rest = older.rest;
+                                    });
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+familyCount = \ (families : kernel.Families) -> Nat = ^ families {
+    Nil => 0;
+    Cons _ rest => Nat.S (familyCount rest);
+};
+lastDefinition = \ (defs : kernel.Definitions)
+    -> Option kernel.Definition = ^ defs {
+    Nil => Option.None kernel.Definition;
+    Cons item rest => ^ rest {
+        Nil => Option.Some kernel.Definition item;
+        Cons _ _ => lastDefinition rest;
+    };
+};
+checkpoint = \ (cursor : U64) (nameFirst : U64) (nameEnd : U64)
+    (source : Bytes) (checked : checker.Check) (fuel : Nat)
+    -> Result Bytes Bytes =
+    ^ ltWord64 checked.count 256 {
+    False => bad 2;
+    True => ^ kernel.sameNat (familyCount checked.families) 3 {
+    False => bad 2;
+    True => { nameSize = wrapSub64 nameEnd nameFirst;
+        ^ ltWord64 nameSize 256 {
+        False => bad 2;
+        True => ^ cut nameSize source {
+            None => bad 8;
+            Some name => ^ lastDefinition checked.defs {
+                None => bad 8;
+                Some latest => ^ checker.encodeDefinitions fuel
+                    checked.families
+                    (List.Cons kernel.Definition latest
+                        (List.Nil kernel.Definition)) nil {
+                    Err code => bad code;
+                    Ok entry => Result.Ok Bytes Bytes
+                        (u64 cursor (u64 nameFirst (cons (octet nameSize 0)
+                            (append name.head (u64 (size entry) entry)))));
+                };
+            };
+        };
+        }
+    };
+    };
+};
+mapDecode = \ (code : U8) -> U8 = ^ eqWord8 code 3 {
+    True => 3;
+    False => 8;
+};
+run = \ (atEof : Bool) (frame : Bytes) (allowance : U32)
+    -> Result Bytes Bytes = ^ frame {
+    Nil => bad 253;
+    Cons count rest => ^ read64 8 0 0 rest {
+        None => bad 253;
+        Some cursor => ^ names (.std.low.convert.u32.nat (widen count))
+            cursor.value cursor.rest {
+            None => bad 253;
+            Some prior => ^ read64 8 0 0 prior.rest {
+                None => bad 253;
+                Some logSize => ^ cut logSize.value logSize.rest {
+                    None => bad 253;
+                    Some stored => { base = checker.initialList
+                        (widenWord allowance);
+                        ^ reader.decodeDefinitionLog
+                            (.std.low.convert.u32.nat allowance)
+                            base.families
+                            (.std.low.convert.u32.nat (widen count))
+                            stored.head {
+                        Err code => bad (mapDecode code);
+                        Ok defs => ^ checker.encodeDefinitions
+                            (.std.low.convert.u32.nat allowance)
+                            base.families defs nil {
+                        Err code => bad (mapDecode code);
+                        Ok canonical => ^ kernel.sameBytes canonical stored.head {
+                        False => bad 8;
+                        True => ^ checker.resumeList (widenWord allowance)
+                            (widenWord (widen count)) cursor.value
+                            prior.starts defs {
+                        Err code => bad code;
+                        Ok state => ^ resolver.one atEof cursor.value
+                            stored.tail prior.names natKey both allowance {
+                        Err code => Result.Err Bytes Bytes code;
+                        Ok item => ^ checker.consume
+                            (checker.length item.rows) item.rows item.source
+                            item.base item.end state {
+                        Err code => bad code;
+                        Ok checked => ^ eqWord8 item.mode 0 {
+                            True => ^ atEof {
+                                True => bad 1;
+                                False => checkpoint item.end item.base
+                                    item.nameEnd item.source checked
+                                    (.std.low.convert.u32.nat allowance);
+                            };
+                            False => ^ atEof {
+                                False => bad 8;
+                                True => checker.finish checked;
+                            };
+                        };
+                        };
+                        };
+                        };
+                        };
+                        };
+                        }
+                    };
+                };
+            };
+        };
+    };
+};
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
+    Nil => bad 253;
+    Cons tag frame => ^ eqWord8 tag 2 {
+        True => bad 251;
+        False => ^ eqWord8 tag 0 {
+            True => run Bool.True frame allowance;
+            False => ^ eqWord8 tag 1 {
+                True => run Bool.False frame allowance;
+                False => bad 253;
+            };
+        };
+    };
+}

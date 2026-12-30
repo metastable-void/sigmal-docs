@@ -34,10 +34,16 @@ fn dependent_checker_seed_checks_and_lowers_without_llvm() {
     compiler.limits.steps = 100_000_000;
     let checked = compiler
         .check_with(
-            include_bytes!("../../book/src/examples/program-dependent-proof-check.sigmal"),
+            include_bytes!("../../book/src/examples/program-dependent-proof-export.sigmal"),
             None,
             |query, offer| {
                 offer(match query {
+                    Lookup::Text("dependentProof") => b"dependentProof",
+                    Lookup::Read("dependentProof") => {
+                        include_bytes!(
+                            "../../book/src/examples/program-dependent-proof-check.sigmal"
+                        )
+                    }
                     Lookup::Text("dependentKernel") => b"dependentKernel",
                     Lookup::Read("dependentKernel") => {
                         include_bytes!("../../book/src/examples/program-dependent-kernel.sigmal")
@@ -374,6 +380,63 @@ fn item_step_resolves_and_checks_in_sigmal() {
             .program_ir(&checked, target)
             .unwrap();
         assert!(ir.contains("@itemStep("));
+    }
+}
+
+#[test]
+fn dependent_item_step_checks_and_lowers_without_llvm() {
+    let mut compiler = Compiler::new();
+    compiler.limits.nodes = 10_000_000;
+    compiler.limits.steps = 500_000_000;
+    let checked = compiler
+        .check_with(
+            include_bytes!("../../book/src/examples/program-dependent-item-step.sigmal"),
+            None,
+            |query, offer| {
+                offer(match query {
+                    Lookup::Text("unitResolveCore") => b"unitResolveCore",
+                    Lookup::Read("unitResolveCore") => {
+                        include_bytes!("../../book/src/examples/program-unit-resolve-core.sigmal")
+                    }
+                    Lookup::Text("tokenSeed") => b"tokenSeed",
+                    Lookup::Read("tokenSeed") => {
+                        include_bytes!("../../book/src/examples/program-token-seed.sigmal")
+                    }
+                    Lookup::Text("itemParse") => b"itemParse",
+                    Lookup::Read("itemParse") => {
+                        include_bytes!("../../book/src/examples/program-item-parse.sigmal")
+                    }
+                    Lookup::Text("dependentProof") => b"dependentProof",
+                    Lookup::Read("dependentProof") => {
+                        include_bytes!(
+                            "../../book/src/examples/program-dependent-proof-check.sigmal"
+                        )
+                    }
+                    Lookup::Text("sourceCheckDependentCore") => b"sourceCheckDependentCore",
+                    Lookup::Read("sourceCheckDependentCore") => {
+                        include_bytes!(
+                            "../../book/src/examples/program-source-check-dependent-core.sigmal"
+                        )
+                    }
+                    Lookup::Text("sourceCheckCore") => b"sourceCheckCore",
+                    Lookup::Read("sourceCheckCore") => {
+                        include_bytes!("../../book/src/examples/program-source-check-core.sigmal")
+                    }
+                    Lookup::Text("dependentKernel") => b"dependentKernel",
+                    Lookup::Read("dependentKernel") => {
+                        include_bytes!("../../book/src/examples/program-dependent-kernel.sigmal")
+                    }
+                    _ => panic!("{query:?}"),
+                })?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    for target in [Target::X86_64, Target::Wasm32] {
+        let ir = Export::new("dependentItemStep", 1)
+            .program_ir(&checked, target)
+            .unwrap();
+        assert!(ir.contains("@dependentItemStep("));
     }
 }
 

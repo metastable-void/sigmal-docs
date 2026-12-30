@@ -1151,8 +1151,9 @@ case $(uname -s):$(uname -m) in
         "$work/simple-check-caller"
         "$cli" x86_64-object dependentProof program/1 \
             --check-steps 100000000 --check-nodes 5000000 \
+            --unit dependentProof=book/src/examples/program-dependent-proof-check.sigmal \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
-            < book/src/examples/program-dependent-proof-check.sigmal > "$work/dependent-proof.o"
+            < book/src/examples/program-dependent-proof-export.sigmal > "$work/dependent-proof.o"
         test -z "$("$llvm_nm" -u "$work/dependent-proof.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-dependent-proof-caller.c \
@@ -1331,6 +1332,35 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-list-window.o" "$work/dependent-source.o" \
             -o "$work/dependent-window-caller"
         "$work/dependent-window-caller"
+        "$cli" x86_64-ir dependentItemStep program/1 \
+            --check-steps 500000000 --check-nodes 10000000 \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            --unit dependentProof=book/src/examples/program-dependent-proof-check.sigmal \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            < book/src/examples/program-dependent-item-step.sigmal \
+            > "$work/dependent-item-step.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/dependent-item-step.o" "$work/dependent-item-step.ll"
+        test -z "$("$llvm_nm" -u "$work/dependent-item-step.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-dependent-item-step-caller.c \
+            "$work/dependent-item-step.o" "$work/dependent-source.o" \
+            -o "$work/dependent-item-step-caller"
+        "$work/dependent-item-step-caller"
+        "$work/dependent-item-step-caller" emit \
+            > "$work/dependent-item-step.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-item-step.cbor"
+        printf '.p' | "$cli" prove \
+            --portable "p=$work/dependent-item-step.cbor" \
+            > "$work/dependent-item-step-replayed.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-item-step-replayed.cbor"
         "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \

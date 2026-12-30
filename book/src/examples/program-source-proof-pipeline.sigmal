@@ -35,7 +35,7 @@ split = \ (n : Nat) (bytes : Bytes) -> Option Parts = ^ n {
     };
 };
 source = .sourceCheck;
-proof = .dependentProof;
+proof = .dependentProof.dependentProof;
 \ (input : Bytes) (sourceAllowance : U32) (proofAllowance : U32)
     -> Result Bytes Bytes = ^ input {
     Nil => Result.Err Bytes Bytes (cons 2 (cons 2 nil));

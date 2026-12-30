@@ -2353,7 +2353,62 @@ makeInitial = \ (allowance : U64) (listMode : Bool) -> Check = &{
 initial = \ (allowance : U64) -> Check = makeInitial allowance Bool.False;
 initialList = \ (allowance : U64) -> Check =
     makeInitial allowance Bool.True;
+definitionCount = \ (defs : kernel.Definitions) -> Nat = ^ defs {
+    Nil => 0;
+    Cons _ rest => Nat.S (definitionCount rest);
+};
+resumeBounds = \ (remaining : Nat) (slot : U64) (cap : U64)
+    (starts : List U64) -> Option Bounds = ^ remaining {
+    Zero => ^ starts {
+        Nil => Option.Some Bounds (List.Nil Bound);
+        Cons _ _ => Option.None Bounds;
+    };
+    S k => ^ starts {
+        Nil => Option.None Bounds;
+        Cons first rest => ^ ltWord64 first cap {
+            False => Option.None Bounds;
+            True => ^ resumeBounds k (wrapSub64 slot 1) first rest {
+                None => Option.None Bounds;
+                Some older => Option.Some Bounds (List.Cons Bound (&{
+                    first = first; slot = Option.Some U64 slot;
+                    hidden = Bool.False;
+                }) older);
+            };
+        };
+    };
+};
+resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
+    (starts : List U64) (defs : kernel.Definitions)
+    -> Result Check U8 = ^ ltWord64 count 256 {
+    False => Result.Err Check U8 8;
+    True => ^ kernel.sameNat (definitionCount defs)
+        (.std.low.convert.u64.nat count) {
+        False => Result.Err Check U8 8;
+        True => ^ resumeBounds (.std.low.convert.u64.nat count)
+            (wrapSub64 count 1) cursor starts {
+            None => Result.Err Check U8 8;
+            Some bounds => {
+                base = initialList allowance;
+                ^ kernel.checkDefinitions base.families defs base.fuel
+                    noDefs base.work {
+                Err code => ^ eqWord8 code 3 {
+                    True => Result.Err Check U8 3;
+                    False => Result.Err Check U8 8;
+                };
+                Ok checked => Result.Ok Check U8 (&{
+                    stack = base.stack; context = base.context;
+                    bounds = bounds; defs = checked.value; count = count;
+                    fuel = base.fuel; work = checked.work;
+                    families = base.families; keys = base.keys;
+                    withList = base.withList; recursion = base.recursion;
+                });
+                }
+            };
+        };
+    };
+};
 &{ Check = Check; initial = initial; initialList = initialList;
-   consume = consume; finish = finish;
+   consume = consume; finish = finish; resumeList = resumeList;
+   encodeDefinitions = encodeDefinitions;
    length = simple.length; drop = simple.drop;
    sourceLength = simple.sourceLength; encodeTerm = encodeTerm; }
