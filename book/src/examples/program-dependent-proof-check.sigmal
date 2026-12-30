@@ -10,7 +10,7 @@
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
-:: Terms use forms 0 through 6, form 12 for Nat, List, and two-case enum
+:: Terms use forms 0 through 6, form 12 for Nat, List, and fieldless enum
 :: elimination, checked family references, and U64 Nat literals.
 :: Definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
@@ -28,10 +28,10 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-&{ Atom; Term; Definition; Definitions; Family; Families; EnumKeys;
+&{ Atom; Term; Definition; Definitions; Family; Families;
    noFamilies;
    standardFamilies; sameNat; ltNat; pred; at; familyAt;
-   sameBytes; orderedEnumKeys; checkPackage; } =
+   sameBytes; orderedEnumKeyList; checkPackage; } =
     .dependentKernel;
 :: DECISION(2026-12-30): Give caller and provider distinct family slots in one checked table. Why: a package must not redefine the caller's goal. Rejected: matching slots by position (provider-controlled meaning).
 Scope = &{ before : Families; families : Families; };
@@ -644,32 +644,59 @@ listRecTerm = \ (family : Nat) (level : Nat) (parameter : Term)
     app (app (app (app (app (Term.Atom (Atom.Rec (&{
         family = family; level = level;
     }))) parameter) motive) arms.base) arms.step) subject;
-orderEnumArms = \ (keys : EnumKeys) (first : BinaryArm)
-    (second : BinaryArm) -> Option BinaryArms =
-    ^ sameBytes first.key keys.first {
-    True => ^ sameBytes second.key keys.second {
-        True => Option.Some BinaryArms (&{
-            base = first.body; step = second.body;
-        });
-        False => Option.None BinaryArms;
-    };
-    False => ^ sameBytes first.key keys.second {
-        False => Option.None BinaryArms;
-        True => ^ sameBytes second.key keys.first {
-            True => Option.Some BinaryArms (&{
-                base = second.body; step = first.body;
+readArms = \ (readBody : Bytes -> Result (Parsed Term) U8)
+    (count : Nat) (input : Bytes)
+    -> Result (Parsed (List BinaryArm)) U8 = ^ count {
+    Zero => Result.Ok (Parsed (List BinaryArm)) U8 (&{
+        value = List.Nil BinaryArm; rest = input;
+    });
+    S prior => ^ readArm readBody input {
+        Err code => Result.Err (Parsed (List BinaryArm)) U8 code;
+        Ok first => ^ readArms readBody prior first.rest {
+            Err code => Result.Err (Parsed (List BinaryArm)) U8 code;
+            Ok tail => Result.Ok (Parsed (List BinaryArm)) U8 (&{
+                value = List.Cons BinaryArm first.value tail.value;
+                rest = tail.rest;
             });
-            False => Option.None BinaryArms;
         };
     };
 };
+enumKeyCount = \ (keys : List Bytes) -> Nat = ^ keys {
+    Nil => 0;
+    Cons _ rest => Nat.S (enumKeyCount rest);
+};
+findEnumArm = \ (key : Bytes) (arms : List BinaryArm)
+    -> Option Term = ^ arms {
+    Nil => Option.None Term;
+    Cons arm rest => ^ sameBytes key arm.key {
+        True => Option.Some Term arm.body;
+        False => findEnumArm key rest;
+    };
+};
+orderEnumArms = \ (keys : List Bytes) (arms : List BinaryArm)
+    -> Option (List Term) = ^ keys {
+    Nil => Option.Some (List Term) (List.Nil Term);
+    Cons key rest => ^ findEnumArm key arms {
+        None => Option.None (List Term);
+        Some body => ^ orderEnumArms rest arms {
+            None => Option.None (List Term);
+            Some tail => Option.Some (List Term)
+                (List.Cons Term body tail);
+        };
+    };
+};
+applyEnumArms = \ (arms : List Term) -> Term -> Term = ^ arms {
+    Nil => \ (term : Term) -> Term = term;
+    Cons arm rest => \ (term : Term) -> Term =
+        applyEnumArms rest (app term arm);
+};
 enumRecTerm = \ (family : Nat) (level : Nat) (motive : Term)
-    (arms : BinaryArms) (subject : Term) -> Term =
-    app (app (app (app (Term.Atom (Atom.Rec (&{
+    (arms : List Term) (subject : Term) -> Term =
+    app (applyEnumArms arms (app (Term.Atom (Atom.Rec (&{
         family = family; level = level;
-    }))) motive) arms.base) arms.step) subject;
+    }))) motive)) subject;
 readEnumElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
-    (scope : Scope) (slot : Nat) (keys : EnumKeys) (input : Bytes)
+    (scope : Scope) (slot : Nat) (keys : List Bytes) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
     Ok level => ^ readHead 0x80 level.rest {
@@ -680,16 +707,15 @@ readEnumElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
                 Err code => Result.Err (Parsed Term) U8 code;
                 Ok motive => ^ readHead 0x80 motive.rest {
                     Err code => Result.Err (Parsed Term) U8 code;
-                    Ok count => ^ sameNat count.value 2 {
+                    Ok count => ^ sameNat count.value
+                        (enumKeyCount keys) {
                         False => Result.Err (Parsed Term) U8 2;
-                        True => ^ readArm readBody count.rest {
+                        True => ^ readArms readBody count.value
+                            count.rest {
                             Err code => Result.Err (Parsed Term) U8 code;
-                            Ok first => ^ readArm readBody first.rest {
-                                Err code => Result.Err (Parsed Term) U8 code;
-                                Ok second => ^ orderEnumArms keys first.value
-                                    second.value {
+                            Ok written => ^ orderEnumArms keys written.value {
                                     None => Result.Err (Parsed Term) U8 2;
-                                    Some arms => ^ readHead 0x80 second.rest {
+                                    Some arms => ^ readHead 0x80 written.rest {
                                         Err code => Result.Err
                                             (Parsed Term) U8 code;
                                         Ok indices => ^ sameNat
@@ -713,7 +739,6 @@ readEnumElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
                                         };
                                     };
                                 };
-                            };
                         };
                     };
                 };
@@ -791,8 +816,11 @@ readElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
     Ok slot => ^ familyAt slot.value scope.families {
         None => Result.Err (Parsed Term) U8 2;
         Some family => ^ family {
-            Structural info => ^ orderedEnumKeys info.keys {
-                None => Result.Err (Parsed Term) U8 4;
+            Structural info => ^ orderedEnumKeyList info.keys {
+                None => ^ info.keys {
+                    Nil => Result.Err (Parsed Term) U8 4;
+                    Cons _ _ => Result.Err (Parsed Term) U8 2;
+                };
                 Some keys => readEnumElim readBody scope slot.value keys
                     slot.rest;
             };

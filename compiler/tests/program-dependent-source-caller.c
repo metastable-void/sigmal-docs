@@ -68,6 +68,27 @@ static const char enum_match_open_source[] =
 static const char enum_match_recursive_source[] =
     "Nat=.nat;E = #{A;B;};f=\\ (e:E)(n:Nat)->Nat= "
     "^ n {Zero=>0;S k=> ^ e {A=>f e k;B=>0;};};f E.A 2";
+static const char enum_match_one_source[] =
+    "Nat=.nat;E = #{Only;};pick=\\ (e:E)->Nat= "
+    "^ e {Only=>3;};pick E.Only";
+static const char enum_match_three_source[] =
+    "Nat=.nat;E = #{C;A;B;};pick=\\ (e:E)->Nat= "
+    "^ e {B=>2;C=>3;A=>1;};pick E.C";
+static const char enum_match_three_type_source[] =
+    "Nat=.nat;E = #{C;A;B;};T=\\ (e:E) -> $ { 0 } = "
+    "^ e {B=>E;C=>Nat;A=>Nat->Nat;};"
+    "\\ (x:T E.C)->Nat=x";
+static const char enum_match_three_recursive_source[] =
+    "Nat=.nat;E = #{A;B;C;};f=\\ (e:E)(n:Nat)->Nat= "
+    "^ n {Zero=>0;S k=> ^ e {A=>f e k;B=>1;C=>f e k;};};"
+    "f E.C 2";
+static const char enum_match_four_source[] =
+    "Nat=.nat;E = #{D;B;A;C;};T=\\ (e:E) -> $ { 0 } = "
+    "^ e {C=>Nat;A=>Nat->Nat;D=>E->Nat;B=>E;};"
+    "a=\\ (f:T E.A)(n:Nat)->Nat=f n;"
+    "b=\\ (x:T E.B)->E=x;"
+    "c=\\ (x:T E.C)->Nat=x;"
+    "d=\\ (f:T E.D)(e:E)->Nat=f e;d";
 static const char nat_match_base_lambda_source[] =
     "Nat=.nat;f=\\ (n:Nat)->Nat->Nat= "
     "^ n {Zero=>\\ (x:Nat)->Nat=x;"
@@ -774,6 +795,26 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 198;
+    if (source_key("nat", enum_match_one_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 200;
+    if (source_key("nat", enum_match_three_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 201;
+    if (source_key("nat", enum_match_three_type_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 202;
+    if (source_key("nat", enum_match_three_recursive_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 203;
+    if (source_key("nat", enum_match_four_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 209;
     if (source_key("nat", nat_match_base_lambda_source,
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
@@ -793,10 +834,40 @@ int check_dependent_source(void) {
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 196;
-    if (source_key("nat", "Nat=.nat;E = #{Zero;};"
-                   "\\ (e:E)->Nat= ^ e {Zero=>0;}",
+    if (source_key("nat", "Nat=.nat;E = #{A;B;C;};"
+                   "\\ (e:E)->Nat= ^ e {A=>0;B=>1;}",
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
+        return 204;
+    if (source_key("nat", "Nat=.nat;E = #{A;B;};"
+                   "\\ (e:E)->Nat= ^ e {A=>0;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 210;
+    if (source_key("nat", "Nat=.nat;E = #{A;B;C;};"
+                   "\\ (e:E)->Nat= ^ e {A=>0;B=>1;A=>2;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 205;
+    if (source_key("nat", "Nat=.nat;E = #{A;B;C;};"
+                   "\\ (e:E)->Nat= ^ e {A=>0;B=>1;Other=>2;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 206;
+    if (source_key("nat", "Nat=.nat;E = #{A;B;C;};"
+                   "\\ (e:E)->Nat= ^ e {A=>0;B=>1;C=>Nat;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 207;
+    if (source_key("nat", "Nat=.nat;E = #{A;B;C;};"
+                   "\\ (e:E)->Nat= ^ e {A=>0;B=>1;C x=>2;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 208;
+    if (source_key("nat", "Nat=.nat;E = #{Zero;};"
+                   "\\ (e:E)->Nat= ^ e {Zero=>0;}",
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
         return 71;
     if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
                    "^ n { Zero => 0; S => 1; }",
@@ -914,6 +985,26 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "enum-match-recursive") == 0) {
         text = enum_match_recursive_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-match-one") == 0) {
+        text = enum_match_one_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-match-three") == 0) {
+        text = enum_match_three_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-match-three-type") == 0) {
+        text = enum_match_three_type_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-match-three-recursive") == 0) {
+        text = enum_match_three_recursive_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-match-four") == 0) {
+        text = enum_match_four_source;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "nat-match-base-lambda") == 0) {

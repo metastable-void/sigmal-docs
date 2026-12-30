@@ -97,6 +97,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-list-nil") == 0 ||
                        strcmp(argv[1], "--stdin-list-elim") == 0 ||
                        strcmp(argv[1], "--stdin-enum-elim") == 0 ||
+                       strcmp(argv[1], "--stdin-enum-three") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -173,6 +174,33 @@ int main(int argc, char **argv) {
                 if (result != 2)
                     return 179;
             }
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-enum-three") == 0) {
+            if (replay(package, length) != 257)
+                return 211;
+            static const uint8_t first[] = {0x82, 0x82, 0, 0x61, 'A'};
+            static const uint8_t second[] = {0x82, 0x82, 0, 0x61, 'B'};
+            size_t a = length, b = length;
+            for (size_t i = 0; i + sizeof(first) <= length; ++i) {
+                if (memcmp(package + i, first, sizeof(first)) == 0)
+                    a = i;
+                if (memcmp(package + i, second, sizeof(second)) == 0)
+                    b = i;
+            }
+            if (a == 0 || a == length || b == length ||
+                package[a - 1] != 0x83)
+                return 212;
+            package[a - 1] = 0x82;
+            if (replay(package, length) != 2)
+                return 213;
+            package[a - 1] = 0x83;
+            package[b + 4] = 'A';
+            if (replay(package, length) != 2)
+                return 214;
+            package[b + 4] = 'X';
+            if (replay(package, length) != 2)
+                return 215;
             return 0;
         }
         if (strcmp(argv[1], "--stdin-list") == 0) {

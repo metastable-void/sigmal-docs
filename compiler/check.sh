@@ -1149,6 +1149,7 @@ case $(uname -s):$(uname -m) in
             structural-choice-elim-conversion \
             structural-choice-elim-cross \
             structural-choice-elim-reordered structural-choice-level \
+            structural-choice-three-elim \
             structural-nat-shape \
             structural-constructor-conversion structural-mixed-family; do
             "$cli" prove < "book/src/examples/$family_case.sigmal" \
@@ -1284,9 +1285,20 @@ case $(uname -s):$(uname -m) in
             nat-match-inner-lambda enum-left enum-right enum-three \
             enum-alias enum-match-zero enum-match-swapped \
             enum-match-lambda enum-match-open enum-match-recursive \
+            enum-match-one enum-match-three enum-match-three-type \
+            enum-match-three-recursive enum-match-four \
             nat-match-base-lambda; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
+            case "$proof_case" in
+                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four)
+                    "$work/dependent-proof-caller" --stdin \
+                        < "$work/dependent-source-$proof_case.cbor" ;;
+            esac
+            if test "$proof_case" = enum-match-three-type; then
+                "$work/dependent-proof-caller" --stdin-enum-three \
+                    < "$work/dependent-source-$proof_case.cbor"
+            fi
             printf '.p' | "$cli" prove \
                 --portable "p=$work/dependent-source-$proof_case.cbor" \
                 > "$work/dependent-source-$proof_case-replayed.cbor"

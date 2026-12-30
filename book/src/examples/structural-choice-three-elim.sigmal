@@ -1,0 +1,13 @@
+&{ Nat; } = .std.core;
+E = #{ C; A; B; };
+T = \ (e : E) -> $ { 0 } = ^ e {
+    B => E;
+    C => Nat;
+    A => Nat -> Nat;
+};
+identity = \ (x : T E.C) -> Nat = x;
+\ (e : E) -> Nat = ^ e {
+    B => 2;
+    C => 3;
+    A => 1;
+}
