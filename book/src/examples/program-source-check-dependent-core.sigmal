@@ -48,7 +48,7 @@ Match = #{ Subject(info : MatchSubject); Base(info : MatchBase);
 Entry = #{ Value(node : Node); Binder(marker : Marker);
     Matching(state : Match); };
 Stack = List Entry;
-Bound = &{ first : U64; slot : Option U64; };
+Bound = &{ first : U64; slot : Option U64; hidden : Bool; };
 Bounds = List Bound;
 RecState = #{ Ready; Using(first : U64); Sealed; };
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
@@ -348,6 +348,15 @@ replace = \ (s : Check) (stack : Stack) (context : Context)
        fuel = s.fuel; work = work;
        families = s.families; keys = s.keys; withList = s.withList;
        recursion = s.recursion; };
+:: FAILED(2026-12-30): a free answer marker reached inner type checks ->
+::   valid recursive calls failed. Now: bind the answer in the step context.
+:: Its hidden key is inside or at the end of the binder, never a name start.
+withAnswer = \ (s : Check) (site : U64) (ty : Term) (work : Nat) -> Check =
+    replace s s.stack (List.Cons Term ty s.context)
+        (List.Cons Bound (&{
+            first = wrapAdd64 site 1; slot = Option.None U64;
+            hidden = Bool.True;
+        }) s.bounds) work;
 withRecursion = \ (s : Check) (state : RecState) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
     defs = s.defs; count = s.count; fuel = s.fuel; work = s.work;
@@ -495,7 +504,9 @@ find = \ (key : U64) (use : U64) (bounds : Bounds) (depth : U64)
     -> Option Node = ^ bounds {
     Nil => Option.None Node;
     Cons bound rest => ^ eqWord64 key bound.first {
-        True => ^ bound.slot {
+        True => ^ bound.hidden {
+            True => Option.None Node;
+            False => ^ bound.slot {
             None => Option.Some Node (&{
                 term = Term.Var (.std.low.convert.u64.nat depth);
                 claim = Option.None Term; literal = Option.None U64;
@@ -506,6 +517,7 @@ find = \ (key : U64) (use : U64) (bounds : Bounds) (depth : U64)
                 claim = Option.None Term; literal = Option.None U64;
                 first = use; end = use;
             });
+            };
         };
         False => ^ bound.slot {
             None => find key use rest (wrapAdd64 depth 1);
@@ -572,6 +584,10 @@ localBound = \ (b : Bound) -> Bool = ^ b.slot {
 activeBound = \ (b : Bound) -> Bool = ^ b.slot {
     None => Bool.False;
     Some slot => eqWord64 slot 255;
+};
+topActive = \ (bounds : Bounds) -> Bool = ^ bounds {
+    Nil => Bool.False;
+    Cons top _ => activeBound top;
 };
 RecArgs = &{ child : Nat; firstFixed : Nat; fixedCount : Nat; };
 :: An accepted recursive match closes through its defining lambdas only;
@@ -708,16 +724,18 @@ independentResult = \ (s : Check) (info : MatchBase)
 plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
     (tail : Stack) -> Result Check U8 = Result.Ok Check U8
     (withValue s tail (node (app fun.term arg.term) t.first t.end) s.work);
-:: shortcut: Var 254 is an internal answer marker below the source binder
-:: limit; stepBody replaces it before kernel inference.
+:: The answer sits immediately before the matched child in the context.
 markChild = \ (s : Check) (t : Row) (tail : Stack)
     (info : MatchBase) (expected : RecArgs) (work : Nat)
-    -> Result Check U8 = ^ kernel.shiftBy expected.child
-        (Term.Var 254) work {
-    Err code => Result.Err Check U8 (mapKernel code);
-    Ok marker => Result.Ok Check U8 (withRecursion
-        (withValue s tail (node marker.value t.first t.end) marker.work)
-        (RecState.Using info.subject.first));
+    -> Result Check U8 = ^ expected.child {
+    Zero => Result.Err Check U8 8;
+    S answerIndex => ^ work {
+        Zero => Result.Err Check U8 3;
+        S spare => Result.Ok Check U8 (withRecursion
+            (withValue s tail (node (Term.Var answerIndex)
+                t.first t.end) spare)
+            (RecState.Using info.subject.first));
+    };
 };
 markCall = \ (s : Check) (t : Row) (tail : Stack)
     (info : MatchBase) (expected : RecArgs) (work : Nat)
@@ -812,6 +830,7 @@ bindValue = \ (s : Check) (t : Row) (domain : Node)
                         (List.Cons Term domain.term s.context)
                         (List.Cons Bound (&{
                             first = t.first; slot = Option.None U64;
+                            hidden = Bool.False;
                         }) s.bounds) exposed.work);
                     Var _ => Result.Err Check U8 7;
                     Def _ => Result.Err Check U8 7;
@@ -841,8 +860,16 @@ listBinder = \ (s : Check) (t : Row) (first : Marker)
                 rest = List.Cons Entry (Entry.Binder first)
                     (List.Cons Entry (Entry.Matching
                         (Match.Base updated)) bottom);
-                bindValue s t (node (listAt shifted.value)
-                    t.first t.end) rest shifted.work
+                ^ bindValue s t (node (listAt shifted.value)
+                    t.first t.end) rest shifted.work {
+                    Err code => Result.Err Check U8 code;
+                    Ok bound => ^ kernel.shiftBy 2 info.ty bound.work {
+                        Err code => Result.Err Check U8 (mapKernel code);
+                        Ok hypothesis => Result.Ok Check U8
+                            (withAnswer bound t.first hypothesis.value
+                                hypothesis.work);
+                    };
+                }
             };
         };
     };
@@ -860,14 +887,23 @@ firstBinder = \ (s : Check) (t : Row) (domain : Node)
                 Some _ => bindValue s t domain rest s.work;
                 None => ^ info.tailFirst {
                     Some _ => bindValue s t domain rest s.work;
-                    None => bindValue s t domain
+                    None => ^ bindValue s t domain
                         (List.Cons Entry (Entry.Matching (Match.Base (&{
                             subject = info.subject; base = info.base;
                             ty = info.ty; level = info.level;
                             parameter = info.parameter;
                             tailFirst = Option.Some U64 t.first;
                             tailClosed = info.tailClosed;
-                        }))) bottom) s.work;
+                        }))) bottom) s.work {
+                        Err code => Result.Err Check U8 code;
+                        Ok bound => ^ kernel.shift info.ty 0 bound.work {
+                            Err code => Result.Err Check U8
+                                (mapKernel code);
+                            Ok hypothesis => Result.Ok Check U8
+                                (withAnswer bound t.first hypothesis.value
+                                    hypothesis.work);
+                        };
+                    };
                 };
             };
         };
@@ -1032,103 +1068,6 @@ finishStep = \ (s : Check) (info : MatchBase) (step : Term)
         (List.Cons Entry (Entry.Matching (Match.Step (&{
             base = info; step = step;
         }))) bottom) outerContext outerBounds work);
-answerTerm = \ (term : Term) (work : Nat)
-    -> Result (kernel.Progress Term) U8 =
-    Result.Ok (kernel.Progress Term) U8 (&{
-        value = term; work = work;
-    });
-:: FAILED(2026-12-30): kernel.put on the answer marker -> shifted the
-::   hypothesis to Var 255. Now: rename only the marker and keep other indices.
-answer = \ (term : Term) (marker : Nat) (binder : Nat) (work : Nat)
-    -> Result (kernel.Progress Term) U8 = ^ term {
-    Var index => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => ^ kernel.sameNat index marker {
-            True => answerTerm (Term.Var binder) spare;
-            False => answerTerm (Term.Var index) spare;
-        };
-    };
-    Def index => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => answerTerm (Term.Def index) spare;
-    };
-    Sort level => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => answerTerm (Term.Sort level) spare;
-    };
-    Atom value => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => answerTerm (Term.Atom value) spare;
-    };
-    Pi pair => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => ^ answer pair.left marker binder spare {
-            Err code => Result.Err (kernel.Progress Term) U8 code;
-            Ok left => ^ answer pair.right (Nat.S marker)
-                (Nat.S binder) left.work {
-                Err code => Result.Err (kernel.Progress Term) U8 code;
-                Ok right => answerTerm (Term.Pi (&{
-                    left = left.value; right = right.value;
-                })) right.work;
-            };
-        };
-    };
-    Lam pair => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => ^ answer pair.left marker binder spare {
-            Err code => Result.Err (kernel.Progress Term) U8 code;
-            Ok left => ^ answer pair.right (Nat.S marker)
-                (Nat.S binder) left.work {
-                Err code => Result.Err (kernel.Progress Term) U8 code;
-                Ok right => answerTerm (Term.Lam (&{
-                    left = left.value; right = right.value;
-                })) right.work;
-            };
-        };
-    };
-    App pair => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => ^ answer pair.left marker binder spare {
-            Err code => Result.Err (kernel.Progress Term) U8 code;
-            Ok left => ^ answer pair.right marker binder left.work {
-                Err code => Result.Err (kernel.Progress Term) U8 code;
-                Ok right => answerTerm (Term.App (&{
-                    left = left.value; right = right.value;
-                })) right.work;
-            };
-        };
-    };
-    Let binding => ^ work {
-        Zero => Result.Err (kernel.Progress Term) U8 3;
-        S spare => ^ answer binding.ty marker binder spare {
-            Err code => Result.Err (kernel.Progress Term) U8 code;
-            Ok ty => ^ answer binding.value marker binder ty.work {
-                Err code => Result.Err (kernel.Progress Term) U8 code;
-                Ok value => ^ answer binding.body (Nat.S marker)
-                    (Nat.S binder) value.work {
-                    Err code => Result.Err (kernel.Progress Term) U8 code;
-                    Ok body => answerTerm (Term.Let (&{
-                        ty = ty.value; value = value.value;
-                        body = body.value;
-                    })) body.work;
-                };
-            };
-        };
-    };
-};
-stepBody = \ (s : Check) (info : MatchBase) (body : Term)
-    (work : Nat) -> Result (kernel.Progress Term) U8 =
-    ^ kernel.shift body 0 work {
-    Err code => Result.Err (kernel.Progress Term) U8 code;
-    Ok shifted => ^ s.recursion {
-        Ready => Result.Ok (kernel.Progress Term) U8 shifted;
-        Sealed => Result.Ok (kernel.Progress Term) U8 shifted;
-        Using first => ^ eqWord64 first info.subject.first {
-            False => Result.Ok (kernel.Progress Term) U8 shifted;
-            True => answer shifted.value 255 0 shifted.work;
-        };
-    };
-};
 buildMatchStep = \ (s : Check) (body : Node) (marker : Marker)
     (info : MatchBase) (bottom : Stack) (outerContext : Context)
     (outerBounds : Bounds) -> Result Check U8 = ^ info.parameter {
@@ -1138,15 +1077,12 @@ buildMatchStep = \ (s : Check) (body : Node) (marker : Marker)
             False => Result.Err Check U8 8;
             True => ^ kernel.shift info.ty 0 s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
-                Ok domain => ^ stepBody s info body.term domain.work {
-                    Err code => Result.Err Check U8 (mapKernel code);
-                    Ok shifted => finishStep s info (Term.Lam (&{
-                        left = Term.Atom Atom.Nat;
-                        right = Term.Lam (&{
-                            left = domain.value; right = shifted.value;
-                        });
-                    })) bottom outerContext outerBounds shifted.work;
-                };
+                Ok domain => finishStep s info (Term.Lam (&{
+                    left = Term.Atom Atom.Nat;
+                    right = Term.Lam (&{
+                        left = domain.value; right = body.term;
+                    });
+                })) bottom outerContext outerBounds domain.work;
             };
         };
     };
@@ -1159,22 +1095,30 @@ buildMatchStep = \ (s : Check) (body : Node) (marker : Marker)
                 Ok resultOne => ^ kernel.shift resultOne.value 0
                     resultOne.work {
                     Err code => Result.Err Check U8 (mapKernel code);
-                    Ok resultTwo => ^ stepBody s info body.term
-                        resultTwo.work {
-                        Err code => Result.Err Check U8 (mapKernel code);
-                        Ok shifted => finishStep s info (Term.Lam (&{
-                            left = parameter;
+                    Ok resultTwo => finishStep s info (Term.Lam (&{
+                        left = marker.domain.term;
+                        right = Term.Lam (&{
+                            left = listAt element.value;
                             right = Term.Lam (&{
-                                left = listAt element.value;
-                                right = Term.Lam (&{
-                                    left = resultTwo.value;
-                                    right = shifted.value;
-                                });
+                                left = resultTwo.value; right = body.term;
                             });
-                        })) bottom outerContext outerBounds shifted.work;
-                    };
+                        });
+                    })) bottom outerContext outerBounds resultTwo.work;
                 };
             };
+        };
+    };
+};
+stepBinder = \ (s : Check) (body : Node) (marker : Marker)
+    (info : MatchBase) (bottom : Stack) (bounds : Bounds)
+    (context : Context) -> Result Check U8 = ^ bounds {
+    Nil => Result.Err Check U8 8;
+    Cons first outerBounds => ^ eqWord64 first.first marker.first {
+        False => Result.Err Check U8 8;
+        True => ^ context {
+            Nil => Result.Err Check U8 8;
+            Cons _ outerContext => buildMatchStep s body marker info
+                bottom outerContext outerBounds;
         };
     };
 };
@@ -1183,14 +1127,46 @@ matchStep = \ (s : Check) (_ : Row) (body : Node)
     -> Result Check U8 = ^ state {
     Subject _ => Result.Err Check U8 8;
     Step _ => Result.Err Check U8 8;
-    Base info => ^ s.bounds {
-        Nil => Result.Err Check U8 8;
-        Cons first outerBounds => ^ eqWord64 first.first marker.first {
+    Base info => ^ info.parameter {
+        Some _ => ^ info.tailClosed {
             False => Result.Err Check U8 8;
-            True => ^ s.context {
-                Nil => Result.Err Check U8 8;
-                Cons _ outerContext => buildMatchStep s body marker info
-                    bottom outerContext outerBounds;
+            True => ^ info.tailFirst {
+                None => Result.Err Check U8 8;
+                Some site => ^ s.bounds {
+                    Nil => Result.Err Check U8 8;
+                    Cons hidden afterHidden => ^ eqWord64 hidden.first
+                        (wrapAdd64 site 1) {
+                        False => Result.Err Check U8 8;
+                        True => ^ afterHidden {
+                            Nil => Result.Err Check U8 8;
+                            Cons tail remaining => ^ eqWord64
+                                tail.first site {
+                                False => Result.Err Check U8 8;
+                                True => ^ s.context {
+                                    Nil => Result.Err Check U8 8;
+                                    Cons _ contextOne => ^ contextOne {
+                                        Nil => Result.Err Check U8 8;
+                                        Cons _ contextTwo => stepBinder s
+                                            body marker info bottom
+                                            remaining contextTwo;
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        None => ^ s.bounds {
+            Nil => Result.Err Check U8 8;
+            Cons hidden remaining => ^ eqWord64 hidden.first
+                (wrapAdd64 marker.first 1) {
+                False => Result.Err Check U8 8;
+                True => ^ s.context {
+                    Nil => Result.Err Check U8 8;
+                    Cons _ outerContext => stepBinder s body marker info
+                        bottom remaining outerContext;
+                };
             };
         };
     };
@@ -1348,20 +1324,33 @@ closeListTail = \ (s : Check) (body : Node) (tail : Marker)
     (head : Marker) (info : MatchBase) (bottom : Stack)
     -> Result Check U8 = ^ s.bounds {
     Nil => Result.Err Check U8 8;
-    Cons first outerBounds => ^ eqWord64 first.first tail.first {
+    Cons hidden remaining => ^ eqWord64 hidden.first
+        (wrapAdd64 tail.first 1) {
         False => Result.Err Check U8 8;
-        True => ^ s.context {
+        True => ^ remaining {
             Nil => Result.Err Check U8 8;
-            Cons _ outerContext => Result.Ok Check U8 (replace s
-                (List.Cons Entry (Entry.Value body)
-                    (List.Cons Entry (Entry.Binder head)
-                    (List.Cons Entry (Entry.Matching (Match.Base (&{
-                        subject = info.subject; base = info.base;
-                        ty = info.ty; level = info.level;
-                        parameter = info.parameter;
-                        tailFirst = info.tailFirst;
-                        tailClosed = Bool.True;
-                    }))) bottom))) outerContext outerBounds s.work);
+            Cons first _ => ^ eqWord64 first.first tail.first {
+                False => Result.Err Check U8 8;
+                True => ^ s.context {
+                    Nil => Result.Err Check U8 8;
+                    Cons _ afterHidden => ^ afterHidden {
+                        Nil => Result.Err Check U8 8;
+                        Cons _ _ => Result.Ok Check U8 (replace s
+                            (List.Cons Entry (Entry.Value body)
+                                (List.Cons Entry (Entry.Binder head)
+                                (List.Cons Entry (Entry.Matching
+                                    (Match.Base (&{
+                                        subject = info.subject;
+                                        base = info.base;
+                                        ty = info.ty; level = info.level;
+                                        parameter = info.parameter;
+                                        tailFirst = info.tailFirst;
+                                        tailClosed = Bool.True;
+                                    }))) bottom)))
+                            s.context s.bounds s.work);
+                    };
+                };
+            };
         };
     };
 };
@@ -1438,12 +1427,16 @@ openDefinition = \ (s : Check) (t : Row) -> Result Check U8 =
         Nil => ^ s.recursion {
             Using _ => Result.Err Check U8 8;
             Sealed => Result.Err Check U8 8;
-            Ready => ^ laterKey t.first s.bounds {
-                False => Result.Err Check U8 8;
-                True => Result.Ok Check U8 (replace s s.stack s.context
-                    (List.Cons Bound (&{
-                        first = t.first; slot = Option.Some U64 255;
-                    }) s.bounds) s.work);
+            Ready => ^ topActive s.bounds {
+                True => Result.Err Check U8 8;
+                False => ^ laterKey t.first s.bounds {
+                    False => Result.Err Check U8 8;
+                    True => Result.Ok Check U8 (replace s s.stack s.context
+                        (List.Cons Bound (&{
+                            first = t.first; slot = Option.Some U64 255;
+                            hidden = Bool.False;
+                        }) s.bounds) s.work);
+                };
             };
         };
     };
@@ -1482,6 +1475,7 @@ defineValue = \ (s : Check) (t : Row) (value : Node)
                         bounds = List.Cons Bound (&{
                             first = t.first;
                             slot = Option.Some U64 s.count;
+                            hidden = Bool.False;
                         }) earlier;
                         defs = checked.value;
                         count = wrapAdd64 s.count 1;
@@ -1690,7 +1684,33 @@ pendingAllowed = \ (keys : List Bytes) (kind : U8) -> Bool = ^ keys {
         False => eqWord8 kind 18;
     };
 };
-applyRow = \ (t : Row) (source : Bytes) (base : U64)
+waitingHeadClose = \ (stack : Stack) -> Bool = ^ stack {
+    Nil => Bool.False;
+    Cons top rest => ^ top {
+        Binder _ => Bool.False;
+        Matching _ => Bool.False;
+        Value _ => ^ rest {
+            Nil => Bool.False;
+            Cons next remaining => ^ next {
+                Value _ => Bool.False;
+                Matching _ => Bool.False;
+                Binder _ => ^ remaining {
+                    Nil => Bool.False;
+                    Cons frame _ => ^ frame {
+                        Value _ => Bool.False;
+                        Binder _ => Bool.False;
+                        Matching state => ^ state {
+                            Subject _ => Bool.False;
+                            Step _ => Bool.False;
+                            Base info => info.tailClosed;
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+applyCheckedRow = \ (t : Row) (source : Bytes) (base : U64)
     (end : U64) (s : Check) -> Result Check U8 =
     ^ pendingAllowed s.keys t.kind {
     False => Result.Err Check U8 8;
@@ -1709,6 +1729,15 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64)
             };
         };
     };
+    };
+};
+applyRow = \ (t : Row) (source : Bytes) (base : U64)
+    (end : U64) (s : Check) -> Result Check U8 =
+    ^ waitingHeadClose s.stack {
+    False => applyCheckedRow t source base end s;
+    True => ^ eqWord8 t.kind 7 {
+        False => Result.Err Check U8 8;
+        True => applyCheckedRow t source base end s;
     };
 };
 consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)

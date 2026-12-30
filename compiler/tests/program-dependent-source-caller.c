@@ -77,6 +77,9 @@ static const char nat_match_outer_source[] =
     "^ n { Zero => a; S k => a; }";
 static const char nat_recursive_source[] =
     "Nat=.nat;down=\\ (n:Nat)->Nat= ^ n {Zero=>0;S k=>down k;};down 4";
+static const char nat_recursive_subject_source[] =
+    "Nat=.nat;down=\\ (n:Nat)->Nat= ^ n {"
+    "Zero=>0;S k=> ^ down k {Zero=>0;S j=>j;};};down 2";
 static const char nat_recursive_pi_source[] =
     "Nat=.nat; F = \\ (n : Nat) -> $ { 0 } = "
     "^ n { Zero => Nat; S k => F k -> F k; }; F 2";
@@ -85,9 +88,24 @@ static const char nat_recursive_pi_source[] =
 #define CHOOSE_TAIL ";};choose 2 3 2"
 static const char nat_two_fixed_source[] = CHOOSE_HEAD
     "choose a b k" CHOOSE_TAIL;
+static const char nat_two_fixed_inner_source[] = CHOOSE_HEAD
+    "(\\ (x:Nat)->Nat=choose a b k) 0" CHOOSE_TAIL;
+static const char nat_two_fixed_inner_two_source[] = CHOOSE_HEAD
+    "(\\ (x:Nat)(y:Nat)->Nat=choose a b k) 0 1" CHOOSE_TAIL;
 static const char nat_two_fixed_generic_source[] =
     "Nat=.nat;keep=\\ (A:$ { 0 })(x:A)(n:Nat)->A= "
     "^ n {Zero=>x;S k=>keep A x k;};keep Nat 3 2";
+static const char nat_generic_inner_source[] =
+    "Nat=.nat;keep=\\ (A:$ { 0 })(x:A)(n:Nat)->A= "
+    "^ n {Zero=>x;S k=>(\\ (y:A)->A=keep A x k) x;};keep Nat 3 2";
+static const char list_generic_inner_source[] =
+    "Nat=.nat;List=.list;last=\\ (A:$ { 0 })(d:A)(xs:List A)->A= "
+    "^ xs {Nil=>d;Cons h t=>(\\ (y:A)->A=last A d t) h;};"
+    "last Nat 9 (List.Cons Nat 1 (List.Nil Nat))";
+static const char list_generic_inner_two_source[] =
+    "Nat=.nat;List=.list;last=\\ (A:$ { 0 })(d:A)(xs:List A)->A= "
+    "^ xs {Nil=>d;Cons h t=>(\\ (y:A)(z:A)->A=last A d t) h d;};"
+    "last Nat 9 (List.Cons Nat 1 (List.Nil Nat))";
 static const char nat_match_inner_lambda_source[] =
     "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {Zero=>0;"
     "S k=>(\\ (x:Nat)->Nat=x) k;};f 1";
@@ -570,7 +588,25 @@ int check_dependent_source(void) {
         source_key("nat", nat_two_fixed_source,
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length) ||
+        source_key("nat", nat_two_fixed_inner_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_key("nat", nat_two_fixed_inner_two_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_key("nat", nat_recursive_subject_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
         source_key("nat", nat_two_fixed_generic_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_key("nat", nat_generic_inner_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_two("nat", "list", list_generic_inner_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_two("nat", "list", list_generic_inner_two_source,
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length) ||
         source_key("nat", "Nat=.nat;down=\\ (n:Nat)->Nat= "
@@ -578,6 +614,11 @@ int check_dependent_source(void) {
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 8)
         return 56;
+    if (source_key("nat", CHOOSE_HEAD
+                   "(\\ (x:Nat)-> $ { 0 }=choose a b k) 0"
+                   CHOOSE_TAIL, answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 64;
     static const char *const bad_choose[] = {
         CHOOSE_HEAD "choose b a k" CHOOSE_TAIL,
         CHOOSE_HEAD "choose a a k" CHOOSE_TAIL,
@@ -612,7 +653,7 @@ int check_dependent_source(void) {
     if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat= ^ n {"
                    "Zero=>0;S k=> ^ k {Zero=>0;S j=>f n j;};};f 1",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 7)
+        length != 1 || answer[0] != 8)
         return 58;
     if (source_two("nat", "list", "Nat=.nat;List=.list;"
                    "\\ (List : $ { 0 }) -> $ { 0 } = List.Nil",
@@ -816,6 +857,10 @@ int main(int argc, char **argv) {
         text = nat_recursive_source;
         key = "nat";
     }
+    else if (argc == 2 && strcmp(argv[1], "nat-recursive-subject") == 0) {
+        text = nat_recursive_subject_source;
+        key = "nat";
+    }
     else if (argc == 2 && strcmp(argv[1], "nat-recursive-pi") == 0) {
         text = nat_recursive_pi_source;
         key = "nat";
@@ -824,9 +869,29 @@ int main(int argc, char **argv) {
         text = nat_two_fixed_source;
         key = "nat";
     }
+    else if (argc == 2 && strcmp(argv[1], "nat-two-fixed-inner") == 0) {
+        text = nat_two_fixed_inner_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-two-fixed-inner-two") == 0) {
+        text = nat_two_fixed_inner_two_source;
+        key = "nat";
+    }
     else if (argc == 2 && strcmp(argv[1], "nat-two-fixed-generic") == 0) {
         text = nat_two_fixed_generic_source;
         key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-generic-inner") == 0) {
+        text = nat_generic_inner_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-generic-inner") == 0) {
+        text = list_generic_inner_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-generic-inner-two") == 0) {
+        text = list_generic_inner_two_source;
+        two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nat-match-inner-lambda") == 0) {
         text = nat_match_inner_lambda_source;

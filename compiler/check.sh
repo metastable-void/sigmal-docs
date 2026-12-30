@@ -1277,8 +1277,10 @@ case $(uname -s):$(uname -m) in
             nested-arrow shifted-nested-arrow good-three top-sort \
             deep-arrow deep-lambda poly-nat nat-match \
             nat-match-application nat-match-nested nat-match-level \
-            nat-match-outer nat-recursive nat-recursive-pi \
-            nat-two-fixed nat-two-fixed-generic \
+            nat-match-outer nat-recursive nat-recursive-subject \
+            nat-recursive-pi nat-two-fixed nat-two-fixed-inner \
+            nat-two-fixed-inner-two nat-two-fixed-generic \
+            nat-generic-inner \
             nat-match-inner-lambda enum-left enum-right enum-three \
             enum-alias; do
             "$work/dependent-source-emit" "$proof_case" \
@@ -1300,7 +1302,8 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source-enum-left-reference.cbor"
         for proof_case in list-identity list-match list-match-tail \
             list-constructor list-append list-type-append \
-            list-to-nat list-repeat \
+            list-to-nat list-repeat list-generic-inner \
+            list-generic-inner-two \
             list-two-fixed enum-list; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
