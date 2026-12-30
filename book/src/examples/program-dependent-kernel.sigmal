@@ -12,11 +12,13 @@
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
 :: convert to compact numerals, List recurses at Nil and Cons, and
 :: structural enums with closed Nat or Unit fields reduce by constructor key.
+:: Conversion reuses proved-equal pairs of checked definition slots within
+:: one call. It checks slot membership before accepting an equal slot.
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
-:: shortcut: list and field-row lookups, Nat index comparisons, enum key
-:: ordering, generated arm types, and constructor-spine discovery are uncharged;
+:: shortcut: definition, list, and field-row lookups, Nat index comparisons,
+:: enum key ordering, generated arm types, and constructor-spine discovery are uncharged;
 :: account for them in the full resource contract.
 Bytes = List U8;
 bytes = .std.core.bytes;
@@ -1397,120 +1399,196 @@ enumRecType = \ (family : Nat) (level : Nat)
         right = body;
     }));
 };
-conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
-    -> Result (Progress Bool) U8 = ^ fuel {
+:: DECISION(2026-12-30): Cache only proved-equal checked definition pairs within one conversion. Why: checked definitions are closed and retain their meanings while the table is fixed. Rejected: caching arbitrary terms (substitution can change their meaning).
+:: shortcut: pair lookup scans a list and may spend work on cheap misses;
+:: use an indexed store for large tables.
+DefPair = &{ left : Nat; right : Nat; };
+DefPairs = List DefPair;
+ConvProgress = &{ value : Bool; work : Nat; pairs : DefPairs; };
+okConv = \ (value : Bool) (work : Nat) (pairs : DefPairs)
+    -> Result ConvProgress U8 = Result.Ok ConvProgress U8 (&{
+        value = value; work = work; pairs = pairs;
+    });
+failConv = \ (code : U8) -> Result ConvProgress U8 =
+    Result.Err ConvProgress U8 code;
+defPair = \ (left : Term) (right : Term) -> Option DefPair = ^ left {
+    Def i => ^ right {
+        Def j => Option.Some DefPair (&{ left = i; right = j; });
+        Var _ => Option.None DefPair; Sort _ => Option.None DefPair;
+        Pi _ => Option.None DefPair; Lam _ => Option.None DefPair;
+        App _ => Option.None DefPair; Let _ => Option.None DefPair;
+        Atom _ => Option.None DefPair;
+    };
+    Var _ => Option.None DefPair; Sort _ => Option.None DefPair;
+    Pi _ => Option.None DefPair; Lam _ => Option.None DefPair;
+    App _ => Option.None DefPair; Let _ => Option.None DefPair;
+    Atom _ => Option.None DefPair;
+};
+seenDefPair = \ (pair : DefPair) (pairs : DefPairs) (work : Nat)
+    -> Result (Progress Bool) U8 = ^ pairs {
+    Nil => okBool Bool.False work;
+    Cons first rest => ^ work {
+        Zero => failBool 3;
+        S spare => ^ sameNat pair.left first.left {
+            False => seenDefPair pair rest spare;
+            True => ^ sameNat pair.right first.right {
+                True => okBool Bool.True spare;
+                False => seenDefPair pair rest spare;
+            };
+        };
+    };
+};
+convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
+    -> DefPairs -> Result ConvProgress U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
-        -> Result (Progress Bool) U8 = failBool 3;
+        (_ : DefPairs) -> Result ConvProgress U8 = failConv 3;
     S rest => \ (families : Families) (defs : Definitions)
         (left : Term) (right : Term)
-        (work : Nat) -> Result (Progress Bool) U8 = ^ work {
-        Zero => failBool 3;
-        S spare => ^ whnf rest families defs left spare {
-        Err code => failBool code;
+        (work : Nat) (pairs : DefPairs) -> Result ConvProgress U8 = ^ work {
+        Zero => failConv 3;
+        S spare => ^ defPair left right {
+        Some pair => ^ definitionAt pair.left defs {
+            None => failConv 2;
+            Some first => ^ definitionAt pair.right defs {
+                None => failConv 2;
+                Some second => ^ sameNat pair.left pair.right {
+                    True => okConv Bool.True spare pairs;
+                    False => ^ seenDefPair pair pairs spare {
+                        Err code => failConv code;
+                        Ok cached => ^ cached.value {
+                            True => okConv Bool.True cached.work pairs;
+                            False => ^ convInner rest families defs first.body
+                                second.body cached.work pairs {
+                                Err code => failConv code;
+                                Ok compared => ^ compared.value {
+                                    False => Result.Ok ConvProgress U8 compared;
+                                    True => okConv Bool.True compared.work
+                                        (List.Cons DefPair pair compared.pairs);
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        None => ^ whnf rest families defs left spare {
+        Err code => failConv code;
         Ok a => ^ whnf rest families defs right a.work {
-            Err code => failBool code;
+            Err code => failConv code;
             Ok b => ^ a.value {
                 Var i => ^ b.value {
-                    Var j => okBool (sameNat i j) b.work;
-                    Def _ => okBool Bool.False b.work;
-                    Sort _ => okBool Bool.False b.work;
-                    Pi _ => okBool Bool.False b.work;
-                    Lam _ => okBool Bool.False b.work;
-                    App _ => okBool Bool.False b.work;
-                    Let _ => okBool Bool.False b.work;
-                    Atom _ => okBool Bool.False b.work;
+                    Var j => okConv (sameNat i j) b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    App _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
+                    Atom _ => okConv Bool.False b.work pairs;
                 };
                 Def i => ^ b.value {
-                    Def j => okBool (sameNat i j) b.work;
-                    Var _ => okBool Bool.False b.work;
-                    Sort _ => okBool Bool.False b.work;
-                    Pi _ => okBool Bool.False b.work;
-                    Lam _ => okBool Bool.False b.work;
-                    App _ => okBool Bool.False b.work;
-                    Let _ => okBool Bool.False b.work;
-                    Atom _ => okBool Bool.False b.work;
+                    Def j => okConv (sameNat i j) b.work pairs;
+                    Var _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    App _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
+                    Atom _ => okConv Bool.False b.work pairs;
                 };
                 Sort i => ^ b.value {
-                    Sort j => okBool (sameNat i j) b.work;
-                    Var _ => okBool Bool.False b.work;
-                    Def _ => okBool Bool.False b.work;
-                    Pi _ => okBool Bool.False b.work;
-                    Lam _ => okBool Bool.False b.work;
-                    App _ => okBool Bool.False b.work;
-                    Let _ => okBool Bool.False b.work;
-                    Atom _ => okBool Bool.False b.work;
+                    Sort j => okConv (sameNat i j) b.work pairs;
+                    Var _ => okConv Bool.False b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    App _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
+                    Atom _ => okConv Bool.False b.work pairs;
                 };
                 Pi p => ^ b.value {
-                    Pi q => ^ conv rest families defs p.left q.left b.work {
-                        Err code => failBool code;
+                    Pi q => ^ convInner rest families defs p.left q.left b.work pairs {
+                        Err code => failConv code;
                         Ok sameDomain => ^ sameDomain.value {
-                            False => okBool Bool.False sameDomain.work;
-                            True => conv rest families defs p.right q.right sameDomain.work;
+                            False => okConv Bool.False sameDomain.work sameDomain.pairs;
+                            True => convInner rest families defs p.right q.right sameDomain.work sameDomain.pairs;
                         };
                     };
-                    Var _ => okBool Bool.False b.work;
-                    Def _ => okBool Bool.False b.work;
-                    Sort _ => okBool Bool.False b.work;
-                    Lam _ => okBool Bool.False b.work;
-                    App _ => okBool Bool.False b.work;
-                    Let _ => okBool Bool.False b.work;
-                    Atom _ => okBool Bool.False b.work;
+                    Var _ => okConv Bool.False b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    App _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
+                    Atom _ => okConv Bool.False b.work pairs;
                 };
                 Lam p => ^ b.value {
-                    Lam q => ^ conv rest families defs p.left q.left b.work {
-                        Err code => failBool code;
+                    Lam q => ^ convInner rest families defs p.left q.left b.work pairs {
+                        Err code => failConv code;
                         Ok sameDomain => ^ sameDomain.value {
-                            False => okBool Bool.False sameDomain.work;
-                            True => conv rest families defs p.right q.right sameDomain.work;
+                            False => okConv Bool.False sameDomain.work sameDomain.pairs;
+                            True => convInner rest families defs p.right q.right sameDomain.work sameDomain.pairs;
                         };
                     };
-                    Var _ => okBool Bool.False b.work;
-                    Def _ => okBool Bool.False b.work;
-                    Sort _ => okBool Bool.False b.work;
-                    Pi _ => okBool Bool.False b.work;
-                    App _ => okBool Bool.False b.work;
-                    Let _ => okBool Bool.False b.work;
-                    Atom _ => okBool Bool.False b.work;
+                    Var _ => okConv Bool.False b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    App _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
+                    Atom _ => okConv Bool.False b.work pairs;
                 };
                 App p => ^ b.value {
-                    App q => ^ conv rest families defs p.left q.left b.work {
-                        Err code => failBool code;
+                    App q => ^ convInner rest families defs p.left q.left b.work pairs {
+                        Err code => failConv code;
                         Ok sameHead => ^ sameHead.value {
-                            False => okBool Bool.False sameHead.work;
-                            True => conv rest families defs p.right q.right sameHead.work;
+                            False => okConv Bool.False sameHead.work sameHead.pairs;
+                            True => convInner rest families defs p.right q.right sameHead.work sameHead.pairs;
                         };
                     };
-                    Var _ => okBool Bool.False b.work;
-                    Def _ => okBool Bool.False b.work;
-                    Sort _ => okBool Bool.False b.work;
-                    Pi _ => okBool Bool.False b.work;
-                    Lam _ => okBool Bool.False b.work;
-                    Let _ => okBool Bool.False b.work;
+                    Var _ => okConv Bool.False b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
                     Atom _ => ^ predecessor a.value {
-                        None => okBool Bool.False b.work;
+                        None => okConv Bool.False b.work pairs;
                         Some beforeLeft => ^ predecessor b.value {
-                            None => okBool Bool.False b.work;
-                            Some beforeRight => conv rest families defs beforeLeft
-                                beforeRight b.work;
+                            None => okConv Bool.False b.work pairs;
+                            Some beforeRight => convInner rest families defs beforeLeft
+                                beforeRight b.work pairs;
                         };
                     };
                 };
                 Atom x => ^ b.value {
-                    Atom y => sameAtomChecked families x y b.work;
-                    Var _ => okBool Bool.False b.work;
-                    Def _ => okBool Bool.False b.work;
-                    Sort _ => okBool Bool.False b.work;
-                    Pi _ => okBool Bool.False b.work;
-                    Lam _ => okBool Bool.False b.work;
-                    App _ => conv rest families defs b.value a.value b.work;
-                    Let _ => okBool Bool.False b.work;
+                    Atom y => ^ sameAtomChecked families x y b.work {
+                        Err code => failConv code;
+                        Ok compared => okConv compared.value compared.work pairs;
+                    };
+                    Var _ => okConv Bool.False b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    App _ => convInner rest families defs b.value a.value b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs;
                 };
-                Let _ => failBool 2;
+                Let _ => failConv 2;
             };
         };
     };
     };
+    };
 };
+
+conv = \ (fuel : Nat) (families : Families) (defs : Definitions)
+    (left : Term) (right : Term) (work : Nat)
+    -> Result (Progress Bool) U8 =
+    ^ convInner fuel families defs left right work (List.Nil DefPair) {
+        Err code => failBool code;
+        Ok result => okBool result.value result.work;
+    };
 
 infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {

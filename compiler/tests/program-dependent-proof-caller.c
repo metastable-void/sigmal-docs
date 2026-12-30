@@ -8,18 +8,25 @@ extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *, size_t,
                           size_t *, uint64_t *, size_t);
 
 static uint64_t scratch[1048577];
+static uint64_t tower_scratch[4194305];
 
-static int run(const uint8_t *input, size_t input_len, uint32_t allowance) {
+static int run_with_scratch(const uint8_t *input, size_t input_len,
+                            uint32_t allowance, uint64_t *words,
+                            size_t capacity) {
     uint8_t output[8] = {0};
     size_t length = 0;
-    scratch[1048576] = UINT64_C(0x1423b6e50ac9d778);
+    words[capacity] = UINT64_C(0x1423b6e50ac9d778);
     int actual = dependentProof(input, input_len, allowance, output, sizeof(output),
-                                &length, scratch, 1048576);
-    if (length != 1 || scratch[1048576] != UINT64_C(0x1423b6e50ac9d778))
+                                &length, words, capacity);
+    if (length != 1 || words[capacity] != UINT64_C(0x1423b6e50ac9d778))
         return -1;
     if (actual == 0)
         return 256 + output[0];
     return actual == 4 ? output[0] : -1;
+}
+
+static int run(const uint8_t *input, size_t input_len, uint32_t allowance) {
+    return run_with_scratch(input, input_len, allowance, scratch, 1048576);
 }
 
 static int outcome(uint8_t mode, uint32_t allowance) {
@@ -84,6 +91,18 @@ static int replay_at(const uint8_t *package, size_t length,
 
 static int replay(const uint8_t *package, size_t length) {
     return replay_at(package, length, 8192);
+}
+
+static size_t write_def_ref(uint8_t *out, uint8_t slot) {
+    out[0] = 0x82;
+    out[1] = 1;
+    if (slot < 24) {
+        out[2] = slot;
+        return 3;
+    }
+    out[2] = 0x18;
+    out[3] = slot;
+    return 4;
 }
 
 int main(int argc, char **argv) {
@@ -1256,7 +1275,90 @@ int main(int argc, char **argv) {
     };
     memcpy(tower + used, ending, sizeof(ending));
     used += sizeof(ending);
-    if (run(tower, used, 1024) != 3)
+    if (run(tower, used, 1024) != 257 || run(tower, used, 8) != 3)
         return 53;
+    // The first domain comparison caches Def 0 ~ Def 1; the result still
+    // depends on both slots when the codomain compares another pair.
+    for (int side = 0; side < 2; ++side) {
+        uint8_t mismatch[128];
+        size_t size = 24;
+        memcpy(mismatch, package, size);
+        mismatch[size++] = side ? 0x84 : 0x83;
+        static const uint8_t definitions[] = {
+            0x82, 0x82, 2, 1, 0x82, 2, 0,
+            0x82, 0x82, 2, 1, 0x82, 2, 0,
+            0x82, 0x82, 2, 1, 0x83, 3, 0x82, 2, 0, 0x82, 2, 0,
+        };
+        memcpy(mismatch + size, definitions, sizeof(definitions));
+        size += sizeof(definitions);
+        if (side) {
+            static const uint8_t value[] = {
+                0x82, 0x82, 1, 2, 0x83, 4, 0x82, 2, 0, 0x82, 0, 0,
+            };
+            memcpy(mismatch + size, value, sizeof(value));
+            size += sizeof(value);
+        }
+        static const uint8_t claim[] = {
+            0x83, 3, 0x82, 1, 1, 0x82, 1, 2,
+        };
+        memcpy(mismatch + size, claim, sizeof(claim));
+        if (side)
+            mismatch[size + 7] = 1;
+        size += sizeof(claim);
+        static const uint8_t evidence[] = {
+            0x83, 4, 0x82, 1, 0, 0x82, 0, 0,
+        };
+        memcpy(mismatch + size, evidence, sizeof(evidence));
+        if (side) {
+            mismatch[size + 6] = 1;
+            mismatch[size + 7] = 3;
+        }
+        size += sizeof(evidence);
+        if (run(mismatch, size, 8192) != 1)
+            return 223;
+    }
+    for (int bad = 0; bad < 2; ++bad) {
+        uint8_t twins[4096];
+        size_t size = 24;
+        memcpy(twins, package, size);
+        twins[size++] = 0x98;
+        twins[size++] = 128;
+        for (uint8_t i = 0; i < 128; ++i) {
+            twins[size++] = 0x82;
+            twins[size++] = 0x82;
+            twins[size++] = 2;
+            twins[size++] = 1;
+            if (i < 2 && (i == 0 || !bad)) {
+                twins[size++] = 0x82;
+                twins[size++] = 2;
+                twins[size++] = 0;
+            } else if (i == 1) {
+                static const uint8_t different[] = {
+                    0x83, 3, 0x82, 2, 0, 0x82, 2, 0,
+                };
+                memcpy(twins + size, different, sizeof(different));
+                size += sizeof(different);
+            } else {
+                twins[size++] = 0x83;
+                twins[size++] = 3;
+                size += write_def_ref(twins + size, i - 2);
+                size += write_def_ref(twins + size, i - 2);
+            }
+        }
+        size += write_def_ref(twins + size, 127);
+        twins[size++] = 0x83;
+        twins[size++] = 4;
+        size += write_def_ref(twins + size, 124);
+        twins[size++] = 0x82;
+        twins[size++] = 0;
+        twins[size++] = 0;
+        if (run_with_scratch(twins, size, bad ? 65536 : 2048,
+                             tower_scratch, 4194304) !=
+            (bad ? 1 : 257))
+            return 222;
+        if (!bad &&
+            run_with_scratch(twins, size, 1024, tower_scratch, 4194304) != 3)
+            return 224;
+    }
     return 0;
 }

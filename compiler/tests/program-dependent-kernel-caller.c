@@ -50,5 +50,10 @@ int main(void) {
                     scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 8;
+    const uint8_t unbound_pair = 7;
+    if (kernelProbe(&unbound_pair, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 9;
     return 0;
 }

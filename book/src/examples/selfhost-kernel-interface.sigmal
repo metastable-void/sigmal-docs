@@ -229,6 +229,15 @@ checkFields = \ (work : Nat) -> Result Bytes Bytes =
     };
 };
 };
+checkUnboundPair = \ (work : Nat) -> Result Bytes Bytes =
+    ^ conv work standardFamilies definitions (Term.Def 255) (Term.Def 255)
+        work {
+    Err code => ^ eqWord8 code 2 {
+        True => Result.Ok Bytes Bytes (cons 1 nil);
+        False => error code;
+    };
+    Ok _ => error 1;
+};
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
@@ -243,7 +252,10 @@ checkFields = \ (work : Nat) -> Result Bytes Bytes =
                     True => checkAliasList work;
                 False => ^ eqWord8 tag 6 {
                     True => checkFields work;
-                    False => checkPred work;
+                    False => ^ eqWord8 tag 7 {
+                        True => checkUnboundPair work;
+                        False => checkPred work;
+                    };
                 };
                 };
             };
