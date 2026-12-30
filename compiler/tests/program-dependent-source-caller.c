@@ -46,6 +46,11 @@ static const char three_key_source[] =
     "length=\\ (xs:Bytes)->Nat= ^ xs {Nil=>Nat.Zero;"
     "Cons h t=>Nat.S (length t);};"
     "length";
+static const char enum_fields_exe_source[] =
+    "U8=.b;List=.l;Nat=.n;"
+    "Row = #{ Apply; Name (a : Nat) (b : Nat); };"
+    "pick = \\ (r : Row) -> Nat = ^ r { Apply => 0; Name a b => b; };"
+    "\\ (bytes : List U8) -> Nat = pick (Row.Name 3 5)";
 static const char shadowed_name[] =
     "A = $ { 1 }; \\ (A : $ { 0 }) (x : A) -> A = x";
 static const char final_application_source[] =
@@ -111,6 +116,27 @@ static const char enum_fields_source[] =
     "Row.Name 3 5";
 static const char enum_fields_alias_source[] =
     "Nat=.nat;N=Nat;Row = #{ Name (value : N); }; Row.Name 3";
+static const char enum_fields_match_source[] =
+    "Nat=.nat;Row = #{ Apply; Name (first : Nat) (second : Nat); };"
+    "pick = \\ (r : Row) -> Nat = ^ r { Apply => 0; Name a b => b; };"
+    "pick (Row.Name 3 5)";
+static const char enum_fields_match_swapped_source[] =
+    "Nat=.nat;Row = #{ Apply; Name (first : Nat) (second : Nat); };"
+    "pick = \\ (r : Row) -> Nat = ^ r { Name a b => a; Apply => 0; };"
+    "pick (Row.Name 3 5)";
+static const char enum_fields_match_single_source[] =
+    "Nat=.nat;Row = #{ Name (first : Nat) (second : Nat); };"
+    "pick = \\ (r : Row) -> Nat = ^ r { Name a b => a; };"
+    "pick (Row.Name 3 5)";
+static const char enum_fields_match_outer_source[] =
+    "Nat=.nat;Row = #{ Apply; Name (a : Nat) (b : Nat); };"
+    "\\ (A : $ { 0 }) (x : A) (r : Row) -> A = "
+    "^ r { Name a b => x; Apply => x; }";
+static const char enum_fields_match_recursive_source[] =
+    "Nat=.nat;Row = #{ Apply; Name (a : Nat) (b : Nat); };"
+    "f = \\ (r : Row) (n : Nat) -> Nat = ^ n { Zero => 1;"
+    "S k => ^ r { Name a b => f r k; Apply => 0; }; };"
+    "f (Row.Name 3 5) 2";
 static const char enum_under_binder_source[] =
     "F = \\ (T : $ { 0 }) -> $ { 0 } = #{ A; }; "
     "\\ (P : $ { 0 }) (Q : $ { 0 }) (x : F P) -> F Q = x";
@@ -602,6 +628,10 @@ int check_dependent_source(void) {
                      package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 97;
+    if (source_three("b", "l", "n", enum_fields_exe_source,
+                     package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 223;
     if (source_three("b", "l", "b", three_key_source,
                      answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 6 ||
@@ -949,7 +979,7 @@ int check_dependent_source(void) {
     if (source_key("nat", "Nat=.nat;E = #{A;B;C;};"
                    "\\ (e:E)->Nat= ^ e {A=>0;B=>1;C x=>2;}",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 2)
+        length != 1 || answer[0] != 7)
         return 208;
     if (source_key("nat", "Nat=.nat;E = #{Zero;};"
                    "\\ (e:E)->Nat= ^ e {Zero=>0;}",
@@ -994,11 +1024,42 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 211;
-    if (source_key("nat", "Nat=.nat;Row = #{ Name (value : Nat); };"
+    if (source_key("nat", enum_fields_match_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 216;
+    if (source_key("nat", enum_fields_match_swapped_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 217;
+    if (source_key("nat", enum_fields_match_single_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 219;
+    if (source_key("nat", enum_fields_match_outer_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 221;
+    if (source_key("nat", enum_fields_match_recursive_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 222;
+    if (source_key("nat", "Nat=.nat;Row = #{ Name (a : Nat) (b : Nat); };"
                    "pick = \\ (r : Row) -> Nat = ^ r { Name x => x; };"
                    "pick (Row.Name 3)", answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 2)
+        length != 1 || answer[0] != 7)
         return 212;
+    if (source_key("nat", "Nat=.nat;Row = #{ Name (a : Nat); };"
+                   "pick = \\ (r : Row) -> Nat = ^ r { Name x y => x; };"
+                   "pick (Row.Name 3)", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 218;
+    if (source_key("nat", "Nat=.nat;Row = #{ Apply; Name (a : Nat); };"
+                   "pick = \\ (r : Row) -> Nat = ^ r { Apply => 0;"
+                   "Name x => Row.Name x; };pick (Row.Name 3)",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 220;
     if (source("Bad = #{ Some(value : $ { 0 }); }; Bad",
                answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
@@ -1075,6 +1136,10 @@ int main(int argc, char **argv) {
         text = three_key_source;
         three = 1;
     }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-exe") == 0) {
+        text = enum_fields_exe_source;
+        three = 1;
+    }
     else if (argc == 2 && strcmp(argv[1], "enum-left") == 0)
         text = enum_left_source;
     else if (argc == 2 && strcmp(argv[1], "enum-right") == 0)
@@ -1137,6 +1202,26 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "enum-fields-alias") == 0) {
         text = enum_fields_alias_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-match") == 0) {
+        text = enum_fields_match_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-match-swapped") == 0) {
+        text = enum_fields_match_swapped_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-match-single") == 0) {
+        text = enum_fields_match_single_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-match-outer") == 0) {
+        text = enum_fields_match_outer_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-fields-match-recursive") == 0) {
+        text = enum_fields_match_recursive_source;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "nat-match") == 0) {

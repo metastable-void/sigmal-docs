@@ -4,11 +4,11 @@
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
-:: Nat, List, and fieldless structural enum matches lower to their
+:: Nat, List, and structural enum matches lower to their
 :: shared-kernel eliminators. Enum branches follow constructor keys, not arm order.
 :: Structural enums with closed Nat fields add checked families and proof rows.
-:: shortcut: matching a field-bearing enum returns unsupported until its arm
-:: binders and branch types lower through the shared eliminator.
+:: shortcut: structural enum match motives are constant in the subject and
+:: fields. Dependent result types need a motive elaborator.
 :: The caller checks the term and supplies matching family rows.
 :: A recursive definition uses the matched child's eliminator hypothesis.
 :: shortcut: this source checker accepts a direct defining match, unchanged
@@ -50,9 +50,10 @@ Marker = &{ first : U64; domain : Node; };
 MatchSubject = &{ node : Node; list : Bool; };
 EnumArm = &{ key : Bytes; branch : Node; };
 EnumSubject = &{ node : Node; family : Nat; keys : List Bytes;
-    pending : Bytes; };
+    pending : Bytes; remaining : List Term; bound : Nat; };
 EnumBase = &{ subject : Node; family : Nat; keys : List Bytes;
-    pending : Bytes; arms : List EnumArm; ty : Term; level : Nat; };
+    pending : Bytes; remaining : List Term; bound : Nat;
+    arms : List EnumArm; ty : Term; level : Nat; };
 MatchBase = &{ subject : Node; base : Node; ty : Term; level : Nat;
     parameter : Option Term; tailFirst : Option U64;
     tailClosed : Bool; };
@@ -1264,7 +1265,67 @@ firstBinder = \ (s : Check) (t : Row) (domain : Node)
         };
     };
 };
-binder = \ (s : Check) (t : Row) -> Result Check U8 =
+EnumBinderTarget = &{ domain : Term; stack : Stack; };
+noEnumBinder = Result.Ok (Option EnumBinderTarget) U8
+    (Option.None EnumBinderTarget);
+enumBinderTarget = \ (stack : Stack)
+    -> Result (Option EnumBinderTarget) U8 = ^ stack {
+    Nil => noEnumBinder;
+    Cons top rest => ^ top {
+        Value _ => noEnumBinder;
+        Matching state => ^ state {
+            Subject _ => noEnumBinder;
+            Base _ => noEnumBinder;
+            Step _ => noEnumBinder;
+            EnumFirst info => ^ info.remaining {
+                Nil => Result.Err (Option EnumBinderTarget) U8 7;
+                Cons domain remaining => Result.Ok
+                    (Option EnumBinderTarget) U8
+                    (Option.Some EnumBinderTarget (&{
+                        domain = domain;
+                        stack = List.Cons Entry (Entry.Matching
+                            (Match.EnumFirst (&{
+                                node = info.node; family = info.family;
+                                keys = info.keys; pending = info.pending;
+                                remaining = remaining;
+                                bound = Nat.S info.bound;
+                            }))) rest;
+                    }));
+            };
+            EnumSecond info => ^ info.remaining {
+                Nil => Result.Err (Option EnumBinderTarget) U8 7;
+                Cons domain remaining => Result.Ok
+                    (Option EnumBinderTarget) U8
+                    (Option.Some EnumBinderTarget (&{
+                        domain = domain;
+                        stack = List.Cons Entry (Entry.Matching
+                            (Match.EnumSecond (&{
+                                subject = info.subject;
+                                family = info.family; keys = info.keys;
+                                pending = info.pending;
+                                remaining = remaining;
+                                bound = Nat.S info.bound;
+                                arms = info.arms; ty = info.ty;
+                                level = info.level;
+                            }))) rest;
+                    }));
+            };
+        };
+        Binder marker => ^ enumBinderTarget rest {
+            Err code => Result.Err (Option EnumBinderTarget) U8 code;
+            Ok found => ^ found {
+                None => noEnumBinder;
+                Some target => Result.Ok (Option EnumBinderTarget) U8
+                    (Option.Some EnumBinderTarget (&{
+                        domain = target.domain;
+                        stack = List.Cons Entry (Entry.Binder marker)
+                            target.stack;
+                    }));
+            };
+        };
+    };
+};
+binderOld = \ (s : Check) (t : Row) -> Result Check U8 =
     ^ s.stack {
     Nil => Result.Err Check U8 8;
     Cons entry rest => ^ entry {
@@ -1284,6 +1345,15 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
                 Value _ => Result.Err Check U8 8;
             };
         };
+    };
+};
+binder = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ enumBinderTarget s.stack {
+    Err code => Result.Err Check U8 code;
+    Ok found => ^ found {
+        None => binderOld s t;
+        Some target => bindValue s t
+            (node target.domain t.first t.end) target.stack s.work;
     };
 };
 beginMatch = \ (s : Check) (list : Bool) -> Result Check U8 =
@@ -1335,35 +1405,52 @@ findEnumKey = \ (keys : List Bytes) (used : List Bytes)
         };
     };
 };
+findEnumFields = \ (keys : List Bytes) (rows : List (List Term))
+    (key : Bytes) -> Option (List Term) = ^ keys {
+    Nil => Option.None (List Term);
+    Cons first rest => ^ rows {
+        Nil => Option.None (List Term);
+        Cons fields later => ^ kernel.sameBytes first key {
+            True => Option.Some (List Term) fields;
+            False => findEnumFields rest later key;
+        };
+    };
+};
+enumFields = \ (families : kernel.Families) (family : Nat)
+    (key : Bytes) -> Option (List Term) = ^ kernel.familyAt family families {
+    None => Option.None (List Term);
+    Some found => ^ found {
+        Structural info => findEnumFields info.keys info.fields key;
+        ProfileNat => Option.None (List Term);
+        ProfileUnit => Option.None (List Term);
+        ProfileList => Option.None (List Term);
+        ProfileU8 => Option.None (List Term);
+    };
+};
 beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
-    (keys : List Bytes) (key : Bytes) (rest : Stack) (work : Nat)
+    (keys : List Bytes) (key : Bytes) (fields : List Term)
+    (rest : Stack) (work : Nat)
     -> Result Check U8 =
     Result.Ok Check U8 (replace s
         (List.Cons Entry (Entry.Matching (Match.EnumFirst (&{
             node = subject; family = family; keys = keys; pending = key;
+            remaining = fields; bound = 0;
         }))) rest) s.context s.bounds work);
-emptyFieldRows = \ (rows : List (List Term)) -> Bool = ^ rows {
-    Nil => Bool.True;
-    Cons fields rest => ^ fields {
-        Nil => emptyFieldRows rest;
-        Cons _ _ => Bool.False;
-    };
-};
 enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     (subject : Node) (rest : Stack) (family : Nat) (work : Nat)
     -> Result Check U8 = ^ kernel.familyAt family s.families {
     None => Result.Err Check U8 8;
     Some found => ^ found {
-        Structural info => ^ emptyFieldRows info.fields {
-            False => Result.Err Check U8 2;
-            True => ^ kernel.orderedEnumKeyList info.keys {
+        Structural info => ^ kernel.orderedEnumKeyList info.keys {
             None => Result.Err Check U8 2;
             Some keys => ^ findEnumKey keys (List.Nil Bytes)
                 t source base {
                 None => Result.Err Check U8 7;
-                Some key => beginEnumMatch s subject family keys key
-                    rest work;
-            };
+                Some key => ^ findEnumFields info.keys info.fields key {
+                    None => Result.Err Check U8 8;
+                    Some fields => beginEnumMatch s subject family keys key
+                        fields rest work;
+                };
             };
         };
         ProfileNat => Result.Err Check U8 2;
@@ -1444,76 +1531,87 @@ baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
         };
     };
 };
+:: Zero samples a result type in the outer scope; Rec checks every open arm.
+applyEnumZeros = \ (count : Nat) (term : Term) -> Term = ^ count {
+    Zero => term;
+    S prior => applyEnumZeros prior
+        (app term (Term.Atom (Atom.Number 0)));
+};
+EnumCandidate = &{ ty : Term; level : Nat; work : Nat; };
+enumCandidate = \ (s : Check) (branch : Node) (bound : Nat)
+    -> Result EnumCandidate U8 =
+    ^ kernel.infer s.fuel s.families s.defs s.context
+        (applyEnumZeros bound branch.term) s.work {
+    Err code => Result.Err EnumCandidate U8 (mapKernel code);
+    Ok result => ^ kernel.infer s.fuel s.families s.defs
+        s.context result.value result.work {
+        Err code => Result.Err EnumCandidate U8 (mapKernel code);
+        Ok kind => ^ kernel.whnf s.fuel s.families s.defs
+            kind.value kind.work {
+            Err code => Result.Err EnumCandidate U8 (mapKernel code);
+            Ok exposed => ^ exposed.value {
+                Sort level => Result.Ok EnumCandidate U8 (&{
+                    ty = result.value; level = level; work = exposed.work;
+                });
+                Var _ => Result.Err EnumCandidate U8 7;
+                Def _ => Result.Err EnumCandidate U8 7;
+                Pi _ => Result.Err EnumCandidate U8 7;
+                Lam _ => Result.Err EnumCandidate U8 7;
+                App _ => Result.Err EnumCandidate U8 7;
+                Let _ => Result.Err EnumCandidate U8 7;
+                Atom _ => Result.Err EnumCandidate U8 7;
+            };
+        };
+    };
+};
 enumBase = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) (subject : EnumSubject) (branch : Node)
-    (tail : Stack) -> Result Check U8 =
-    ^ findEnumKey subject.keys
+    (tail : Stack) -> Result Check U8 = ^ subject.remaining {
+    Cons _ _ => Result.Err Check U8 7;
+    Nil => ^ findEnumKey subject.keys
         (List.Cons Bytes subject.pending (List.Nil Bytes))
         t source base {
-    None => Result.Err Check U8 7;
-    Some next => ^ claimOf s branch.term branch.claim {
-                        Err code => Result.Err Check U8 (mapKernel code);
-                        Ok inferred => ^ kernel.infer s.fuel s.families
-                            s.defs s.context inferred.value inferred.work {
-                            Err code => Result.Err Check U8 (mapKernel code);
-                            Ok kind => ^ kernel.whnf s.fuel s.families
-                                s.defs kind.value kind.work {
-                                Err code => Result.Err Check U8
-                                    (mapKernel code);
-                                Ok exposed => ^ exposed.value {
-                                    Sort level => Result.Ok Check U8
-                                        (replace s (List.Cons Entry
-                                            (Entry.Matching
-                                                (Match.EnumSecond (&{
-                                                    family = subject.family;
-                                                    keys = subject.keys;
-                                                    pending = next;
-                                                    arms = List.Cons EnumArm
-                                                        (&{ key = subject.pending;
-                                                            branch = branch; })
-                                                        (List.Nil EnumArm);
-                                                    ty = inferred.value;
-                                                    level = level;
-                                                    subject = subject.node;
-                                                }))) tail)
-                                            s.context s.bounds exposed.work);
-                                    Var _ => Result.Err Check U8 7;
-                                    Def _ => Result.Err Check U8 7;
-                                    Pi _ => Result.Err Check U8 7;
-                                    Lam _ => Result.Err Check U8 7;
-                                    App _ => Result.Err Check U8 7;
-                                    Let _ => Result.Err Check U8 7;
-                                    Atom _ => Result.Err Check U8 7;
-                                };
-                            };
-                        };
-                    };
+        None => Result.Err Check U8 7;
+        Some next => ^ enumFields s.families subject.family next {
+            None => Result.Err Check U8 8;
+            Some fields => ^ enumCandidate s branch subject.bound {
+                Err code => Result.Err Check U8 code;
+                Ok candidate => Result.Ok Check U8 (replace s
+                    (List.Cons Entry (Entry.Matching
+                        (Match.EnumSecond (&{
+                            family = subject.family;
+                            keys = subject.keys; pending = next;
+                            remaining = fields; bound = 0;
+                            arms = List.Cons EnumArm (&{
+                                key = subject.pending; branch = branch;
+                            }) (List.Nil EnumArm);
+                            ty = candidate.ty; level = candidate.level;
+                            subject = subject.node;
+                        }))) tail) s.context s.bounds candidate.work);
+            };
+        };
     };
+};
 enumContinue = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) (found : EnumBase) (branch : Node)
-    (tail : Stack) -> Result Check U8 =
-    ^ findEnumKey found.keys
+    (tail : Stack) -> Result Check U8 = ^ found.remaining {
+    Cons _ _ => Result.Err Check U8 7;
+    Nil => ^ findEnumKey found.keys
         (List.Cons Bytes found.pending (enumKeysOfArms found.arms))
         t source base {
-    None => Result.Err Check U8 7;
-    Some next => ^ kernel.infer s.fuel s.families s.defs s.context
-        branch.term s.work {
-        Err code => Result.Err Check U8 (mapKernel code);
-        Ok inferred => ^ kernel.conv s.fuel s.families s.defs
-            inferred.value found.ty inferred.work {
-            Err code => Result.Err Check U8 (mapKernel code);
-            Ok same => ^ same.value {
-                False => Result.Err Check U8 7;
-                True => Result.Ok Check U8 (replace s
-                    (List.Cons Entry (Entry.Matching (Match.EnumSecond (&{
-                        subject = found.subject; family = found.family;
-                        keys = found.keys; pending = next;
-                        arms = List.Cons EnumArm (&{
-                            key = found.pending; branch = branch;
-                        }) found.arms;
-                        ty = found.ty; level = found.level;
-                    }))) tail) s.context s.bounds same.work);
-            };
+        None => Result.Err Check U8 7;
+        Some next => ^ enumFields s.families found.family next {
+            None => Result.Err Check U8 8;
+            Some fields => Result.Ok Check U8 (replace s
+                (List.Cons Entry (Entry.Matching (Match.EnumSecond (&{
+                    subject = found.subject; family = found.family;
+                    keys = found.keys; pending = next;
+                    remaining = fields; bound = 0;
+                    arms = List.Cons EnumArm (&{
+                        key = found.pending; branch = branch;
+                    }) found.arms;
+                    ty = found.ty; level = found.level;
+                }))) tail) s.context s.bounds s.work);
         };
     };
 };
@@ -1722,7 +1820,7 @@ applyEnumArms = \ (arms : List Term) -> Term -> Term = ^ arms {
     Cons arm rest => \ (term : Term) -> Term =
         applyEnumArms rest (app term arm);
 };
-enumFinish = \ (s : Check) (t : Row) (second : Node)
+enumFinishOld = \ (s : Check) (t : Row) (second : Node)
     (found : EnumBase) (rest : Stack) -> Result Check U8 =
     ^ enumOrderedArms found.keys (List.Cons EnumArm (&{
         key = found.pending; branch = second;
@@ -1760,34 +1858,27 @@ enumFinish = \ (s : Check) (t : Row) (second : Node)
                 };
         };
     };
+enumFinish = \ (s : Check) (t : Row) (second : Node)
+    (found : EnumBase) (rest : Stack) -> Result Check U8 =
+    ^ found.remaining {
+    Nil => enumFinishOld s t second found rest;
+    Cons _ _ => Result.Err Check U8 7;
+};
 enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)
     (subject : EnumSubject) (rest : Stack) -> Result Check U8 =
-    ^ claimOf s branch.term branch.claim {
-    Err code => Result.Err Check U8 (mapKernel code);
-    Ok inferred => ^ kernel.infer s.fuel s.families s.defs s.context
-        inferred.value inferred.work {
-        Err code => Result.Err Check U8 (mapKernel code);
-        Ok kind => ^ kernel.whnf s.fuel s.families s.defs
-            kind.value kind.work {
-            Err code => Result.Err Check U8 (mapKernel code);
-            Ok exposed => ^ exposed.value {
-                Sort level => enumFinish
-                    (replace s s.stack s.context s.bounds exposed.work)
-                    t branch (&{
-                    family = subject.family;
-                    keys = subject.keys; pending = subject.pending;
-                    arms = List.Nil EnumArm; ty = inferred.value;
-                    level = level; subject = subject.node;
-                }) rest;
-                Var _ => Result.Err Check U8 7;
-                Def _ => Result.Err Check U8 7;
-                Pi _ => Result.Err Check U8 7;
-                Lam _ => Result.Err Check U8 7;
-                App _ => Result.Err Check U8 7;
-                Let _ => Result.Err Check U8 7;
-                Atom _ => Result.Err Check U8 7;
-            };
-        };
+    ^ subject.remaining {
+    Cons _ _ => Result.Err Check U8 7;
+    Nil => ^ enumCandidate s branch subject.bound {
+        Err code => Result.Err Check U8 code;
+        Ok candidate => enumFinish
+            (replace s s.stack s.context s.bounds candidate.work)
+            t branch (&{
+                family = subject.family; keys = subject.keys;
+                pending = subject.pending;
+                remaining = List.Nil Term; bound = subject.bound;
+                arms = List.Nil EnumArm; ty = candidate.ty;
+                level = candidate.level; subject = subject.node;
+            }) rest;
     };
 };
 matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
@@ -1947,7 +2038,13 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
 };
 closeImplicit = \ (s : Check) (t : Row) (value : Node)
     (found : Marker) (tail : Stack) -> Result Check U8 = ^ value.claim {
-    None => Result.Err Check U8 2;
+    None => ^ kernel.infer s.fuel s.families s.defs s.context
+        value.term s.work {
+        Err code => Result.Err Check U8 (mapKernel code);
+        Ok inferred => closeKnown
+            (replace s s.stack s.context s.bounds inferred.work)
+            t value inferred.value found tail;
+    };
     Some claim => closeKnown s t value claim found tail;
 };
 closeListTail = \ (s : Check) (body : Node) (tail : Marker)

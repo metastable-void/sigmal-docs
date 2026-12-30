@@ -1392,11 +1392,14 @@ case $(uname -s):$(uname -m) in
             enum-match-one enum-match-three enum-match-three-type \
             enum-match-three-recursive enum-match-four \
             enum-fields enum-fields-alias \
+            enum-fields-match enum-fields-match-swapped \
+            enum-fields-match-single enum-fields-match-outer \
+            enum-fields-match-recursive \
             nat-match-base-lambda; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             case "$proof_case" in
-                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four|enum-fields|enum-fields-alias)
+                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four|enum-fields|enum-fields-alias|enum-fields-match|enum-fields-match-swapped|enum-fields-match-single|enum-fields-match-outer|enum-fields-match-recursive)
                     "$work/dependent-proof-caller" --stdin \
                         < "$work/dependent-source-$proof_case.cbor" ;;
             esac
@@ -1457,6 +1460,29 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source-three-key-exe" \
             > "$work/dependent-source-three-key-result"
         printf '\003' | cmp - "$work/dependent-source-three-key-result"
+        "$work/dependent-source-emit" enum-fields-exe \
+            > "$work/dependent-source-enum-fields-exe.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-source-enum-fields-exe.cbor"
+        printf '.p' | "$cli" prove \
+            --portable "p=$work/dependent-source-enum-fields-exe.cbor" \
+            > "$work/dependent-source-enum-fields-exe-replayed.cbor"
+        "$work/dependent-source-text" enum-fields-exe \
+            > "$work/dependent-source-enum-fields-exe.sigmal"
+        "$cli" prove --unit "b=$work/dependent-standard-u8.sigmal" \
+            --unit "l=$work/dependent-standard-list.sigmal" \
+            --unit "n=$work/dependent-standard-nat.sigmal" \
+            < "$work/dependent-source-enum-fields-exe.sigmal" \
+            > "$work/dependent-source-enum-fields-exe-reference.cbor"
+        cmp "$work/dependent-source-enum-fields-exe-replayed.cbor" \
+            "$work/dependent-source-enum-fields-exe-reference.cbor"
+        printf '.p' | "$cli" x86_64-exe run program --startup linux \
+            --portable "p=$work/dependent-source-enum-fields-exe.cbor" \
+            > "$work/dependent-source-enum-fields-exe"
+        chmod +x "$work/dependent-source-enum-fields-exe"
+        timeout 10 "$work/dependent-source-enum-fields-exe" \
+            < /dev/null > "$work/dependent-source-enum-fields-result"
+        printf '\005' | cmp - "$work/dependent-source-enum-fields-result"
         "$cli" prove < book/src/examples/source-structural-choice.sigmal \
             > "$work/source-structural-choice.cbor"
         cmp "$work/source-structural-choice.cbor" \

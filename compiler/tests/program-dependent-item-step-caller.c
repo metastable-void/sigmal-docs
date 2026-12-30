@@ -254,13 +254,18 @@ int main(int argc, char **argv) {
     struct state field_state = {.cursor = UINT64_C(0xfffffffd)};
     static const char field_definition[] =
         "Row = #{ Apply; Name (first : Nat) (second : Nat); };";
-    static const char field_final[] = "Row.Name 3 5";
+    static const char field_pick[] =
+        "pick = \\ (r : Row) -> Nat = ^ r { Apply => 0;"
+        "Name a b => b; };";
+    static const char field_final[] = "pick (Row.Name 3 5)";
     static const char field_source[] =
         "\1\1n\1lNat=.n;"
         "Row = #{ Apply; Name (first : Nat) (second : Nat); };"
-        "Row.Name 3 5";
+        "pick = \\ (r : Row) -> Nat = ^ r { Apply => 0;"
+        "Name a b => b; };pick (Row.Name 3 5)";
     if (definition(&field_state, nat, "Nat") != 0 ||
         definition(&field_state, field_definition, "Row") != 0 ||
+        definition(&field_state, field_pick, "pick") != 0 ||
         field_state.family_count != 1 ||
         step(&field_state, 0, field_final, &size) != 0)
         return 23;
