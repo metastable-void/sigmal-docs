@@ -2378,7 +2378,8 @@ resumeBounds = \ (remaining : Nat) (slot : U64) (cap : U64)
     };
 };
 resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
-    (starts : List U64) (defs : kernel.Definitions)
+    (starts : List U64) (families : kernel.Families)
+    (defs : kernel.Definitions)
     -> Result Check U8 = ^ ltWord64 count 256 {
     False => Result.Err Check U8 8;
     True => ^ kernel.sameNat (definitionCount defs)
@@ -2389,8 +2390,15 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
             None => Result.Err Check U8 8;
             Some bounds => {
                 base = initialList allowance;
-                ^ kernel.checkDefinitions base.families defs base.fuel
-                    noDefs base.work {
+                ^ kernel.checkFamilies families base.work {
+                Err code => ^ eqWord8 code 3 {
+                    True => Result.Err Check U8 3;
+                    False => Result.Err Check U8 8;
+                };
+                Ok valid => ^ valid.value {
+                False => Result.Err Check U8 8;
+                True => ^ kernel.checkDefinitions families defs base.fuel
+                    noDefs valid.work {
                 Err code => ^ eqWord8 code 3 {
                     True => Result.Err Check U8 3;
                     False => Result.Err Check U8 8;
@@ -2399,9 +2407,11 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
                     stack = base.stack; context = base.context;
                     bounds = bounds; defs = checked.value; count = count;
                     fuel = base.fuel; work = checked.work;
-                    families = base.families; keys = base.keys;
+                    families = families; keys = base.keys;
                     withList = base.withList; recursion = base.recursion;
                 });
+                };
+                };
                 }
             };
         };
@@ -2410,5 +2420,6 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
 &{ Check = Check; initial = initial; initialList = initialList;
    consume = consume; finish = finish; resumeList = resumeList;
    encodeDefinitions = encodeDefinitions;
+   encodeFamilies = encodeFamilies; smallNat = smallNat;
    length = simple.length; drop = simple.drop;
    sourceLength = simple.sourceLength; encodeTerm = encodeTerm; }

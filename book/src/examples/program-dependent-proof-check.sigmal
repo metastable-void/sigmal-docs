@@ -1373,4 +1373,5 @@ dependentProof = \ (input : Bytes) (allowance : U32)
     };
 };
 &{ dependentProof = dependentProof;
-   decodeDefinitionLog = decodeDefinitionLog; }
+   decodeDefinitionLog = decodeDefinitionLog;
+   readFamilies = readFamilies; appendFamilies = appendFamilies; }

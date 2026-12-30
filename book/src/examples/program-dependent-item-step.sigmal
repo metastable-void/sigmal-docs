@@ -8,17 +8,21 @@ checker = .sourceCheckDependentCore;
 kernel = .dependentKernel;
 
 :: One dependent source item per call. The frame contains a tag (1 definition,
-:: 0 confirmed-EOF final, 2 failed read), prior count U8, cursor U64, prior
-:: names newest first (start U64, size U8, bytes), definition-log length U64,
-:: log bytes oldest first, and this item's complete source window. Names have
-:: at most 255 bytes. The return for a
-:: definition is next cursor U64, name start U64, name size U8, name bytes,
-:: log-entry length U64 and the new log entry. A final call returns a
-:: portable proof package. The host pins windows, names, count, committed
-:: log, and the confirmed-EOF claim as one unit revision. External keys are
-:: fixed to `n` and `l`; this seed cannot checkpoint new families.
-:: shortcut: each call rechecks the full log before checking the new item,
-:: spending the same allowance. Use indexed checked storage for large units.
+:: 0 confirmed-EOF final, 2 failed read), prior definition count U8, prior
+:: added-family count U8, cursor U64, names newest first (start U64, size U8,
+:: bytes), definition-log length U64 and oldest-first bytes, family-log length
+:: U64 and oldest-first bytes, then this item's complete source window.
+:: Names have at most 255 bytes. A definition returns the next cursor U64,
+:: name start U64, name size U8, name bytes,
+:: definition-entry length U64 and bytes, then added-family count U8,
+:: family-entry length U64 and bytes. A final call returns a portable proof
+:: package. The host pins windows, names, counts, both logs, and confirmed
+:: EOF as one unit revision. Canonical, checked logs alone do not prove that
+:: they correspond to the source windows.
+:: External keys are fixed to `n` and `l`; new families are fieldless enums.
+:: shortcut: each call decodes, re-encodes, and rechecks the full logs before
+:: checking the new item. Encoding is not charged to the work allowance.
+:: Use indexed checked storage for large units.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -116,6 +120,32 @@ familyCount = \ (families : kernel.Families) -> Nat = ^ families {
     Nil => 0;
     Cons _ rest => Nat.S (familyCount rest);
 };
+familySuffix = \ (skip : Nat) (families : kernel.Families)
+    -> Option kernel.Families = ^ skip {
+    Zero => Option.Some kernel.Families families;
+    S prior => ^ families {
+        Nil => Option.None kernel.Families;
+        Cons _ rest => familySuffix prior rest;
+    };
+};
+FamilyChunk = &{ count : U8; bytes : Bytes; };
+familyDelta = \ (prior : kernel.Families) (checked : kernel.Families)
+    -> Result FamilyChunk U8 =
+    ^ familySuffix (familyCount prior) checked {
+    None => Result.Err FamilyChunk U8 8;
+    Some fresh => ^ kernel.ltNat (familyCount checked) 256 {
+        False => Result.Err FamilyChunk U8 2;
+        True => ^ checker.encodeFamilies fresh (familyCount prior) nil {
+            Err code => Result.Err FamilyChunk U8 code;
+            Ok encoded => ^ checker.smallNat (familyCount fresh) 0 {
+                Err code => Result.Err FamilyChunk U8 code;
+                Ok count => Result.Ok FamilyChunk U8 (&{
+                    count = octet count 0; bytes = encoded;
+                });
+            };
+        };
+    };
+};
 lastDefinition = \ (defs : kernel.Definitions)
     -> Option kernel.Definition = ^ defs {
     Nil => Option.None kernel.Definition;
@@ -125,13 +155,14 @@ lastDefinition = \ (defs : kernel.Definitions)
     };
 };
 checkpoint = \ (cursor : U64) (nameFirst : U64) (nameEnd : U64)
-    (source : Bytes) (checked : checker.Check) (fuel : Nat)
+    (source : Bytes) (priorFamilies : kernel.Families)
+    (checked : checker.Check) (fuel : Nat)
     -> Result Bytes Bytes =
     ^ ltWord64 checked.count 256 {
     False => bad 2;
-    True => ^ kernel.sameNat (familyCount checked.families) 3 {
-    False => bad 2;
-    True => { nameSize = wrapSub64 nameEnd nameFirst;
+    True => ^ familyDelta priorFamilies checked.families {
+    Err code => bad code;
+    Ok familyEntry => { nameSize = wrapSub64 nameEnd nameFirst;
         ^ ltWord64 nameSize 256 {
         False => bad 2;
         True => ^ cut nameSize source {
@@ -145,7 +176,10 @@ checkpoint = \ (cursor : U64) (nameFirst : U64) (nameEnd : U64)
                     Err code => bad code;
                     Ok entry => Result.Ok Bytes Bytes
                         (u64 cursor (u64 nameFirst (cons (octet nameSize 0)
-                            (append name.head (u64 (size entry) entry)))));
+                            (append name.head (u64 (size entry)
+                                (append entry (cons familyEntry.count
+                                    (u64 (size familyEntry.bytes)
+                                        familyEntry.bytes))))))));
                 };
             };
         };
@@ -157,61 +191,108 @@ mapDecode = \ (code : U8) -> U8 = ^ eqWord8 code 3 {
     True => 3;
     False => 8;
 };
+checkedWindow = \ (atEof : Bool) (count : U8) (cursor : U64)
+    (prior : Prior) (window : Bytes) (defs : kernel.Definitions)
+    (families : kernel.Families) (allowance : U32)
+    -> Result Bytes Bytes =
+    ^ checker.resumeList (widenWord allowance) (widenWord (widen count))
+        cursor prior.starts families defs {
+    Err code => bad code;
+    Ok state => ^ resolver.one atEof cursor window prior.names natKey both
+        allowance {
+        Err code => Result.Err Bytes Bytes code;
+        Ok item => ^ checker.consume (checker.length item.rows)
+            item.rows item.source item.base item.end state {
+            Err code => bad code;
+            Ok checked => ^ eqWord8 item.mode 0 {
+                True => ^ atEof {
+                    True => bad 1;
+                    False => checkpoint item.end item.base item.nameEnd
+                        item.source state.families checked
+                        (.std.low.convert.u32.nat allowance);
+                };
+                False => ^ atEof {
+                    False => bad 8;
+                    True => checker.finish checked;
+                };
+            };
+        };
+    };
+};
+restore = \ (atEof : Bool) (count : U8) (added : U8)
+    (cursor : U64) (prior : Prior) (definitionLog : Bytes)
+    (familyLog : Bytes) (window : Bytes) (allowance : U32)
+    -> Result Bytes Bytes = {
+    base = checker.initialList (widenWord allowance);
+    ^ kernel.ltNat (Nat.S (Nat.S (Nat.S
+        (.std.low.convert.u32.nat (widen added))))) 256 {
+    False => bad 8;
+    True => ^ reader.readFamilies 1
+        (.std.low.convert.u32.nat (widen added)) 3
+        base.families familyLog {
+        Err code => bad (mapDecode code);
+        Ok parsed => ^ parsed.rest {
+            Cons _ _ => bad 8;
+            Nil => ^ checker.encodeFamilies parsed.value 3 nil {
+                    Err code => bad (mapDecode code);
+                    Ok canonicalFamilies =>
+                        ^ kernel.sameBytes canonicalFamilies familyLog {
+                        False => bad 8;
+                        True => {
+                            families = reader.appendFamilies
+                                base.families parsed.value;
+                            ^ reader.decodeDefinitionLog
+                                (.std.low.convert.u32.nat allowance)
+                                families
+                                (.std.low.convert.u32.nat (widen count))
+                                definitionLog {
+                                Err code => bad (mapDecode code);
+                                Ok defs => ^ checker.encodeDefinitions
+                                    (.std.low.convert.u32.nat allowance)
+                                    families defs nil {
+                                    Err code => bad (mapDecode code);
+                                    Ok canonical =>
+                                        ^ kernel.sameBytes canonical
+                                            definitionLog {
+                                        False => bad 8;
+                                        True => checkedWindow atEof count
+                                            cursor prior window defs families
+                                            allowance;
+                                    };
+                                };
+                            }
+                        };
+                    };
+            };
+        };
+    };
+    }
+};
 run = \ (atEof : Bool) (frame : Bytes) (allowance : U32)
     -> Result Bytes Bytes = ^ frame {
     Nil => bad 253;
-    Cons count rest => ^ read64 8 0 0 rest {
-        None => bad 253;
-        Some cursor => ^ names (.std.low.convert.u32.nat (widen count))
-            cursor.value cursor.rest {
+    Cons count afterCount => ^ afterCount {
+        Nil => bad 253;
+        Cons added rest => ^ read64 8 0 0 rest {
             None => bad 253;
-            Some prior => ^ read64 8 0 0 prior.rest {
+            Some cursor => ^ names (.std.low.convert.u32.nat (widen count))
+                cursor.value cursor.rest {
                 None => bad 253;
-                Some logSize => ^ cut logSize.value logSize.rest {
+                Some prior => ^ read64 8 0 0 prior.rest {
                     None => bad 253;
-                    Some stored => { base = checker.initialList
-                        (widenWord allowance);
-                        ^ reader.decodeDefinitionLog
-                            (.std.low.convert.u32.nat allowance)
-                            base.families
-                            (.std.low.convert.u32.nat (widen count))
-                            stored.head {
-                        Err code => bad (mapDecode code);
-                        Ok defs => ^ checker.encodeDefinitions
-                            (.std.low.convert.u32.nat allowance)
-                            base.families defs nil {
-                        Err code => bad (mapDecode code);
-                        Ok canonical => ^ kernel.sameBytes canonical stored.head {
-                        False => bad 8;
-                        True => ^ checker.resumeList (widenWord allowance)
-                            (widenWord (widen count)) cursor.value
-                            prior.starts defs {
-                        Err code => bad code;
-                        Ok state => ^ resolver.one atEof cursor.value
-                            stored.tail prior.names natKey both allowance {
-                        Err code => Result.Err Bytes Bytes code;
-                        Ok item => ^ checker.consume
-                            (checker.length item.rows) item.rows item.source
-                            item.base item.end state {
-                        Err code => bad code;
-                        Ok checked => ^ eqWord8 item.mode 0 {
-                            True => ^ atEof {
-                                True => bad 1;
-                                False => checkpoint item.end item.base
-                                    item.nameEnd item.source checked
-                                    (.std.low.convert.u32.nat allowance);
-                            };
-                            False => ^ atEof {
-                                False => bad 8;
-                                True => checker.finish checked;
+                    Some logSize => ^ cut logSize.value logSize.rest {
+                        None => bad 253;
+                        Some stored => ^ read64 8 0 0 stored.tail {
+                            None => bad 253;
+                            Some familySize =>
+                                ^ cut familySize.value familySize.rest {
+                                None => bad 253;
+                                Some familyStored => restore atEof count
+                                    added cursor.value prior stored.head
+                                    familyStored.head familyStored.tail
+                                    allowance;
                             };
                         };
-                        };
-                        };
-                        };
-                        };
-                        };
-                        }
                     };
                 };
             };

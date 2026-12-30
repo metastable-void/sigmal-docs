@@ -16,13 +16,18 @@ static const uint8_t prefix[] = "\1\1n\1l";
 static const char nat[] = "Nat=.n;";
 static const char list[] = "List=.l;";
 static const char alias[] = "Row=List Nat;";
+static const char choice[] = "Choice = #{ Left; Right; };";
+static const char pick[] =
+    "pick=\\ (e:Choice)->Nat= ^ e {Left=>0;Right=>1;};";
+static const char other[] = "Other = #{ Open; Right; };";
+static const char both[] = "Both = #{ A; } -> #{ B; };";
 static const char recursive[] =
     "zeroOnList=\\ (xs:Row)->Nat= ^ xs {Nil=>0;Cons h t=>zeroOnList t;};";
-static const char final[] = "zeroOnList (List.Nil Nat)";
+static const char final[] = "pick Choice.Left";
 
 struct state {
-    uint8_t count, names[2048], log[65536];
-    size_t names_size, log_size;
+    uint8_t count, family_count, names[2048], log[65536], families[65536];
+    size_t names_size, log_size, family_size;
     uint64_t cursor;
 };
 
@@ -44,17 +49,22 @@ static int step(const struct state *state, uint8_t tag, const char *source,
                 size_t *answer_size) {
     uint8_t frame[131072];
     size_t source_size = strlen(source);
-    size_t needed = 2 + 8 + state->names_size + 8 + state->log_size + source_size;
+    size_t needed = 3 + 8 + state->names_size + 8 + state->log_size +
+                    8 + state->family_size + source_size;
     if (needed > sizeof(frame))
         return -1;
     size_t at = 0;
     frame[at++] = tag;
     frame[at++] = state->count;
+    frame[at++] = state->family_count;
     put64(frame + at, state->cursor); at += 8;
     memcpy(frame + at, state->names, state->names_size);
     at += state->names_size;
     put64(frame + at, state->log_size); at += 8;
     memcpy(frame + at, state->log, state->log_size); at += state->log_size;
+    put64(frame + at, state->family_size); at += 8;
+    memcpy(frame + at, state->families, state->family_size);
+    at += state->family_size;
     memcpy(frame + at, source, source_size); at += source_size;
     memset(scratch, 0xa5, sizeof(scratch));
     return dependentItemStep(frame, at, 8192, output, sizeof(output),
@@ -64,38 +74,52 @@ static int step(const struct state *state, uint8_t tag, const char *source,
 static int definition(struct state *state, const char *source,
                       const char *expected_name) {
     size_t answer_size = 0;
-    if (step(state, 1, source, &answer_size) != 0 || answer_size < 25)
+    if (step(state, 1, source, &answer_size) != 0 || answer_size < 34)
         return 1;
     uint64_t next = get64(output), first = get64(output + 8);
     size_t name_size = output[16], expected_size = strlen(expected_name);
-    if (next != state->cursor + strlen(source) ||
+    if (state->count == UINT8_MAX ||
+        next != state->cursor + strlen(source) ||
         first != state->cursor || name_size != expected_size ||
-        answer_size < 25 + name_size ||
+        answer_size < 34 + name_size ||
         memcmp(output + 17, expected_name, name_size) != 0)
         return 2;
     size_t entry_size = 9 + name_size;
     if (state->names_size + entry_size > sizeof(state->names))
         return 3;
+    size_t log_at = 17 + name_size;
+    uint64_t log_size = get64(output + log_at);
+    if (log_size > sizeof(state->log) - state->log_size ||
+        answer_size < log_at + 17 + (size_t)log_size)
+        return 4;
+    size_t family_at = log_at + 8 + (size_t)log_size;
+    uint8_t added = output[family_at];
+    uint64_t family_size = get64(output + family_at + 1);
+    if (added > UINT8_MAX - state->family_count ||
+        (added == 0) != (family_size == 0) ||
+        family_size > sizeof(state->families) - state->family_size ||
+        answer_size != family_at + 9 + (size_t)family_size)
+        return 4;
     memmove(state->names + entry_size, state->names, state->names_size);
     put64(state->names, first);
     state->names[8] = (uint8_t)name_size;
     memcpy(state->names + 9, expected_name, name_size);
     state->names_size += entry_size;
-    size_t log_at = 17 + name_size;
-    uint64_t log_size = get64(output + log_at);
-    if (log_size > sizeof(state->log) - state->log_size ||
-        answer_size != log_at + 8 + (size_t)log_size)
-        return 4;
     memcpy(state->log + state->log_size, output + log_at + 8, (size_t)log_size);
     state->log_size += (size_t)log_size;
+    memcpy(state->families + state->family_size,
+           output + family_at + 9, (size_t)family_size);
+    state->family_size += (size_t)family_size;
+    state->family_count += added;
     state->cursor = next;
     ++state->count;
     return 0;
 }
 
 static int whole_proof(size_t *proof_size) {
-    uint8_t source[512];
-    const char *items[] = {nat, list, alias, recursive, final};
+    uint8_t source[1024];
+    const char *items[] = {nat, list, alias, choice, recursive,
+                           pick, other, both, final};
     size_t at = 0;
     memcpy(source, prefix, sizeof(prefix) - 1);
     at += sizeof(prefix) - 1;
@@ -141,6 +165,46 @@ int main(int argc, char **argv) {
     if (definition(&state, list, "List") != 0 ||
         definition(&state, alias, "Row") != 0)
         return 1;
+    size_t duplicate_size = 0;
+    if (step(&state, 1, "Choice = #{ Left; Left; };",
+             &duplicate_size) != 4 ||
+        duplicate_size != 1 || output[0] != 7)
+        return 14;
+    if (definition(&state, choice, "Choice") != 0 ||
+        state.family_count != 1)
+        return 1;
+    struct state invalid_family = state;
+    invalid_family.families[invalid_family.family_size++] = 0xff;
+    size_t invalid_size = 0;
+    if (step(&invalid_family, 1, recursive, &invalid_size) != 4 ||
+        invalid_size != 1 || output[0] != 8)
+        return 12;
+    invalid_family = state;
+    invalid_family.family_count = 2;
+    if (step(&invalid_family, 1, recursive, &invalid_size) != 4 ||
+        invalid_size != 1 || output[0] != 8)
+        return 13;
+    static const uint8_t forged_profile[] = {
+        0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+        0x63, 'N', 'a', 't',
+    };
+    invalid_family = state;
+    memcpy(invalid_family.families, forged_profile,
+           sizeof(forged_profile));
+    invalid_family.family_size = sizeof(forged_profile);
+    if (step(&invalid_family, 1, recursive, &invalid_size) != 4 ||
+        invalid_size != 1 || output[0] != 8)
+        return 15;
+    static const uint8_t field_family[] = {
+        0x83, 0x80, 0x82, 2, 0, 0x81, 0x83, 0x82, 0,
+        0x61, 'A', 0x81, 0x82, 10, 0, 0x82, 10, 3,
+    };
+    invalid_family = state;
+    memcpy(invalid_family.families, field_family, sizeof(field_family));
+    invalid_family.family_size = sizeof(field_family);
+    if (step(&invalid_family, 1, recursive, &invalid_size) != 4 ||
+        invalid_size != 1 || output[0] != 8)
+        return 17;
     struct state before_recursive = state;
     static const char bad_recursive[] =
         "zeroOnList=\\ (xs:Row)->Nat= ^ xs {Nil=>0;Cons h t=>zeroOnList xs;};";
@@ -148,11 +212,22 @@ int main(int argc, char **argv) {
     if (step(&before_recursive, 1, bad_recursive, &size) != 4 ||
         size != 1 || output[0] != 8)
         return 2;
-    if (definition(&state, recursive, "zeroOnList") != 0)
+    if (definition(&state, recursive, "zeroOnList") != 0 ||
+        definition(&state, pick, "pick") != 0 ||
+        definition(&state, other, "Other") != 0 ||
+        state.family_count != 2 ||
+        definition(&state, both, "Both") != 0 ||
+        state.family_count != 4)
         return 3;
-    if (step(&state, 0, "zeroOnList 0", &size) != 4 ||
+    if (step(&state, 0, "pick (List.Nil Nat)", &size) != 4 ||
         size != 1 || output[0] != 7)
         return 4;
+    if (step(&state, 0, "pick Other.Open", &size) != 4 ||
+        size != 1 || output[0] != 7)
+        return 16;
+    if (step(&state, 0, "pick Other.Right", &size) != 4 ||
+        size != 1 || output[0] != 7)
+        return 18;
     struct state altered = state;
     altered.log[altered.log_size++] = 0xff;
     if (step(&altered, 0, final, &size) != 4 ||
