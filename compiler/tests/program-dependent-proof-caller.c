@@ -57,6 +57,21 @@ static int framed_goal(const char *name, const uint8_t *package,
     return run(packet, 2 + goal_len + package_len, 8192);
 }
 
+static int framed_structural_goal(const uint8_t *frame, size_t frame_len,
+                                  const uint8_t *package, size_t package_len) {
+    if (frame_len > 255 || package_len > 65535)
+        return -1;
+    uint8_t packet[65535 + 258];
+    size_t prefix = frame_len < 24 ? 2 : 3;
+    packet[0] = 19;
+    packet[1] = frame_len < 24 ? (uint8_t)(0x40 + frame_len) : 0x58;
+    if (prefix == 3)
+        packet[2] = (uint8_t)frame_len;
+    memcpy(packet + prefix, frame, frame_len);
+    memcpy(packet + prefix + frame_len, package, package_len);
+    return run(packet, prefix + frame_len + package_len, 8192);
+}
+
 static int replay_at(const uint8_t *package, size_t length,
                      uint32_t allowance) {
     if (length > 65535)
@@ -89,17 +104,127 @@ int main(int argc, char **argv) {
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
         }
-        if (strcmp(argv[1], "--stdin-no-nat-unit") == 0)
+        if (strcmp(argv[1], "--stdin-no-nat-unit") == 0) {
+            static const uint8_t nat_goal[] = {
+                0x81, 0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x63, 'N', 'a', 't', 0x82, 10, 0,
+            };
             return replay(package, length) != 257 ||
                            framed_goal("nat", package, length) != 1 ||
-                           framed_goal("unit", package, length) != 1
-                       ? 97
-                       : 0;
+                           framed_goal("unit", package, length) != 1 ||
+                           framed_structural_goal(nat_goal, sizeof(nat_goal),
+                                                  package, length) != 1
+                       ? 97 : 0;
+        }
         if (strcmp(argv[1], "--stdin-structural") == 0) {
             if (length != 68 || replay(package, length) != 257 ||
                 framed_goal("nat", package, length) != 1 ||
                 framed_goal("unit", package, length) != 1)
                 return 98;
+            static const uint8_t structural_goal[] = {
+                0x81, 0x83, 0x80, 0x82, 2, 0, 0x82,
+                0x83, 0x82, 0, 0x65, 'R', 'i', 'g', 'h', 't',
+                0x80, 0x82, 10, 0,
+                0x83, 0x82, 0, 0x64, 'L', 'e', 'f', 't',
+                0x80, 0x82, 10, 0,
+                0x82, 10, 0,
+            };
+            if (framed_structural_goal(structural_goal,
+                                       sizeof(structural_goal), package,
+                                       length) != 257)
+                return 130;
+            uint8_t structural_request[3 + sizeof(structural_goal) + 68];
+            structural_request[0] = 19;
+            structural_request[1] = 0x58;
+            structural_request[2] = (uint8_t)sizeof(structural_goal);
+            memcpy(structural_request + 3, structural_goal,
+                   sizeof(structural_goal));
+            memcpy(structural_request + 3 + sizeof(structural_goal), package,
+                   length);
+            if (run(structural_request, sizeof(structural_request), 0) != 3 ||
+                run(structural_request, sizeof(structural_request),
+                    UINT32_MAX) != 257)
+                return 145;
+            for (size_t prefix = 0; prefix < sizeof(structural_request);
+                 ++prefix)
+                if (run(structural_request, prefix, 8192) == 257)
+                    return 146;
+            static const uint8_t bad_head[] = {19, 0x59, 0, 35};
+            static const uint8_t missing_frame[] = {19, 0x58, 35, 0x81};
+            static const uint8_t oversized_frame[] = {19, 0x59, 1, 0};
+            if (run(bad_head, sizeof(bad_head), 8192) != 2 ||
+                run(missing_frame, sizeof(missing_frame), 8192) != 2 ||
+                run(oversized_frame, sizeof(oversized_frame), 8192) != 4)
+                return 147;
+            static const uint8_t nat_row[] = {
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x63, 'N', 'a', 't',
+            };
+            uint8_t shifted_goal[sizeof(structural_goal) + sizeof(nat_row)];
+            shifted_goal[0] = 0x82;
+            memcpy(shifted_goal + 1, nat_row, sizeof(nat_row));
+            memcpy(shifted_goal + 1 + sizeof(nat_row), structural_goal + 1,
+                   sizeof(structural_goal) - 1);
+            shifted_goal[32] = 1;
+            shifted_goal[44] = 1;
+            shifted_goal[sizeof(shifted_goal) - 1] = 1;
+            if (framed_structural_goal(shifted_goal, sizeof(shifted_goal),
+                                       package, length) != 257)
+                return 133;
+            static const uint8_t definition_suffix[] = {
+                0x81, 0x82, 0x82, 10, 0,
+                0x83, 11, 0, 0x82, 0, 0x64, 'L', 'e', 'f', 't',
+                0x82, 10, 0, 0x82, 1, 0,
+            };
+            uint8_t defined[54 + sizeof(definition_suffix)];
+            memcpy(defined, package, 54);
+            memcpy(defined + 54, definition_suffix,
+                   sizeof(definition_suffix));
+            if (framed_structural_goal(shifted_goal, sizeof(shifted_goal),
+                                       defined, sizeof(defined)) != 257)
+                return 138;
+            uint8_t changed_goal[sizeof(structural_goal)];
+            memcpy(changed_goal, structural_goal, sizeof(changed_goal));
+            changed_goal[33] = 1;
+            if (framed_structural_goal(changed_goal, sizeof(changed_goal),
+                                       defined, sizeof(defined)) != 2)
+                return 139;
+            changed_goal[33] = 0;
+            if (framed_structural_goal(changed_goal, sizeof(changed_goal),
+                                       defined, sizeof(defined)) != 2)
+                return 140;
+            memcpy(changed_goal, structural_goal, sizeof(changed_goal));
+            changed_goal[24] = 'X';
+            if (framed_structural_goal(changed_goal, sizeof(changed_goal),
+                                       package, length) != 1)
+                return 131;
+            memcpy(changed_goal, structural_goal, sizeof(changed_goal));
+            changed_goal[5] = 1;
+            if (framed_structural_goal(changed_goal, sizeof(changed_goal),
+                                       package, length) != 1)
+                return 132;
+            memcpy(changed_goal, structural_goal, sizeof(changed_goal));
+            changed_goal[10] = 0x64;
+            memcpy(changed_goal + 11, "Left", 4);
+            memmove(changed_goal + 15, structural_goal + 16,
+                    sizeof(structural_goal) - 16);
+            if (framed_structural_goal(changed_goal,
+                                       sizeof(changed_goal) - 1, package,
+                                       length) != 2)
+                return 137;
+            static const uint8_t empty_goal[] = {0x80, 0x82, 10, 0};
+            if (framed_structural_goal(empty_goal, sizeof(empty_goal),
+                                       package, length) != 2 ||
+                framed_structural_goal(structural_goal,
+                                       sizeof(structural_goal) - 1, package,
+                                       length) != 2)
+                return 134;
+            uint8_t trailing_goal[sizeof(structural_goal) + 1];
+            memcpy(trailing_goal, structural_goal, sizeof(structural_goal));
+            trailing_goal[sizeof(structural_goal)] = 0;
+            if (framed_structural_goal(trailing_goal, sizeof(trailing_goal),
+                                       package, length) != 2)
+                return 135;
             if (replay_at(package, length, 4) != 3)
                 return 123;
             if (replay_at(package, length, UINT32_MAX) != 257)
@@ -108,6 +233,12 @@ int main(int argc, char **argv) {
                 if (replay(package, prefix) == 257)
                     return 124;
             uint8_t changed[68];
+            memcpy(changed, package, length);
+            changed[57] = 1;
+            if (framed_structural_goal(structural_goal,
+                                       sizeof(structural_goal), changed,
+                                       length) != 2)
+                return 136;
             memcpy(changed, package, length);
             changed[64] = 'X';
             if (replay(changed, length) != 2)
@@ -212,6 +343,28 @@ int main(int argc, char **argv) {
         if (strcmp(argv[1], "--stdin-constructor") == 0) {
             if (length != 135 || replay(package, length) != 257)
                 return 116;
+            static const uint8_t constructor_goal[] = {
+                0x81, 0x83, 0x80, 0x82, 2, 0, 0x82,
+                0x83, 0x82, 0, 0x61, 'L', 0x80, 0x82, 10, 0,
+                0x83, 0x82, 0, 0x61, 'R', 0x80, 0x82, 10, 0,
+                0x83, 3, 0x83, 3, 0x82, 10, 0, 0x82, 2, 0,
+                0x83, 3, 0x83, 5, 0x82, 0, 0,
+                0x83, 11, 0, 0x82, 0, 0x61, 'L',
+                0x83, 5, 0x82, 0, 1,
+                0x83, 11, 0, 0x82, 0, 0x61, 'L',
+            };
+            if (sizeof(constructor_goal) != 61 ||
+                framed_structural_goal(constructor_goal,
+                                       sizeof(constructor_goal), package,
+                                       length) != 257)
+                return 141;
+            uint8_t changed_goal[sizeof(constructor_goal)];
+            memcpy(changed_goal, constructor_goal, sizeof(changed_goal));
+            changed_goal[sizeof(changed_goal) - 1] = 'R';
+            if (framed_structural_goal(changed_goal,
+                                       sizeof(changed_goal), package,
+                                       length) != 1)
+                return 142;
             package[95] = 'R';
             return replay(package, length) == 1 ? 0 : 117;
         }
@@ -575,6 +728,23 @@ int main(int argc, char **argv) {
            unit_suffix, sizeof(unit_suffix));
     if (run(standard_unit, sizeof(standard_unit), 128) != 257)
         return 65;
+    static const uint8_t unit_goal[] = {
+        0x81, 0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+        0x64, 'U', 'n', 'i', 't', 0x82, 10, 0,
+    };
+    static const uint8_t unit_lookalike_goal[] = {
+        0x81, 0x83, 0x80, 0x82, 2, 0, 0x81,
+        0x83, 0x82, 0, 0x64, 'u', 'n', 'i', 't',
+        0x80, 0x82, 10, 0, 0x82, 10, 0,
+    };
+    if (framed_structural_goal(unit_goal, sizeof(unit_goal),
+                               standard_unit + 1,
+                               sizeof(standard_unit) - 1) != 257)
+        return 143;
+    if (framed_structural_goal(unit_lookalike_goal,
+                               sizeof(unit_lookalike_goal), standard_unit + 1,
+                               sizeof(standard_unit) - 1) != 1)
+        return 144;
     uint8_t unit_key[sizeof(standard_unit)];
     memcpy(unit_key, standard_unit, sizeof(unit_key));
     unit_key[sizeof(unit_key) - 1] = 'x';

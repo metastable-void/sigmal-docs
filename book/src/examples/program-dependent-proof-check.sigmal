@@ -8,6 +8,8 @@
 :: also accepts Nat/Unit profile slots.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
+:: Tag 19 frames caller family rows and a closed goal separately from
+:: the provider package; both tables receive distinct checked slots.
 :: Terms use forms 0 through 6, Nat/Unit and checked enum family and
 :: constructor references, and U64 Nat literals; definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
@@ -15,7 +17,7 @@
 :: constructor fields, non-ASCII keys, and eliminators stay unsupported.
 :: shortcut: local values can be rechecked after substitution; use a
 :: checked local context when storage-backed state is available.
-:: Success checks the package's own claim and, for tag 18, the goal.
+:: Success checks the package's own claim and, for tags 18 and 19, the goal.
 :: Codes are 1 ill-typed or mismatched,
 :: 2 malformed or out of scope, 3 allowance spent, 4 unsupported,
 :: and 251 failed input. Checker calls share one remaining-work value.
@@ -29,6 +31,18 @@ cons = List.Cons U8;
    standardFamilies; sameNat; ltNat; pred; at; familyAt;
    sameBytes; checkPackage; } =
     .dependentKernel;
+:: DECISION(2026-12-30): Give caller and provider distinct family slots in one checked table. Why: a package must not redefine the caller's goal. Rejected: matching slots by position (provider-controlled meaning).
+Scope = &{ before : Families; families : Families; };
+slotAfter = \ (before : Families) -> Nat -> Nat = ^ before {
+    Nil => \ (index : Nat) -> Nat = index;
+    Cons _ rest => \ (index : Nat) -> Nat =
+        Nat.S (slotAfter rest index);
+};
+appendFamilies = \ (left : Families) -> Families -> Families = ^ left {
+    Nil => \ (right : Families) -> Families = right;
+    Cons first rest => \ (right : Families) -> Families =
+        List.Cons Family first (appendFamilies rest right);
+};
 pi = \ (domain : Term) (body : Term) -> Term = Term.Pi (&{
     left = domain; right = body;
 });
@@ -405,10 +419,10 @@ readFamilies = \ (version : Nat) (count : Nat) (slot : Nat)
         };
     };
 };
-readFamilyRef = \ (families : Families) (input : Bytes)
+readFamilyRef = \ (scope : Scope) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
-    Ok index => ^ familyAt index.value families {
+    Ok index => ^ familyAt index.value scope.families {
         None => Result.Err (Parsed Term) U8 2;
         Some family => ^ family {
             ProfileNat => Result.Ok (Parsed Term) U8 (&{
@@ -418,16 +432,17 @@ readFamilyRef = \ (families : Families) (input : Bytes)
                 value = Term.Atom Atom.Unit; rest = index.rest;
             });
             Structural _ => Result.Ok (Parsed Term) U8 (&{
-                value = Term.Atom (Atom.StructuralFamily index.value);
+                value = Term.Atom (Atom.StructuralFamily
+                    (slotAfter scope.before index.value));
                 rest = index.rest;
             });
         };
     };
 };
-readProfileConstructor = \ (families : Families) (input : Bytes)
+readProfileConstructor = \ (scope : Scope) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
-    Ok index => ^ familyAt index.value families {
+    Ok index => ^ familyAt index.value scope.families {
         None => Result.Err (Parsed Term) U8 2;
         Some family => ^ readKey index.rest {
             Err code => Result.Err (Parsed Term) U8 code;
@@ -457,7 +472,8 @@ readProfileConstructor = \ (families : Families) (input : Bytes)
                 };
                 Structural _ => Result.Ok (Parsed Term) U8 (&{
                     value = Term.Atom (Atom.StructuralConstructor (&{
-                        family = index.value; key = key.value;
+                        family = slotAfter scope.before index.value;
+                        key = key.value;
                     }));
                     rest = key.rest;
                 });
@@ -513,11 +529,11 @@ readLiteral = \ (input : Bytes) -> Result (Parsed Term) U8 =
         };
     };
 };
-readTerm = \ (fuel : Nat) -> Families -> Nat -> Nat -> Bytes
+readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
     -> Result (Parsed Term) U8 = ^ fuel {
-    Zero => \ (_ : Families) (_ : Nat) (_ : Nat) (_ : Bytes)
+    Zero => \ (_ : Scope) (_ : Nat) (_ : Nat) (_ : Bytes)
         -> Result (Parsed Term) U8 = Result.Err (Parsed Term) U8 3;
-    S prior => \ (families : Families) (locals : Nat)
+    S prior => \ (scope : Scope) (locals : Nat)
         (defs : Nat) (input : Bytes)
         -> Result (Parsed Term) U8 = ^ readHead 0x80 input {
         Err code => Result.Err (Parsed Term) U8 code;
@@ -558,13 +574,13 @@ readTerm = \ (fuel : Nat) -> Families -> Nat -> Nat -> Bytes
                     False => ^ sameNat form.value 6 {
                         True => ^ sameNat outer.value 4 {
                             False => Result.Err (Parsed Term) U8 2;
-                            True => ^ readTerm prior families locals defs
+                            True => ^ readTerm prior scope locals defs
                                 form.rest {
                                 Err code => Result.Err (Parsed Term) U8 code;
-                                Ok ty => ^ readTerm prior families locals defs
+                                Ok ty => ^ readTerm prior scope locals defs
                                     ty.rest {
                                     Err code => Result.Err (Parsed Term) U8 code;
-                                    Ok value => ^ readTerm prior families
+                                    Ok value => ^ readTerm prior scope
                                         (Nat.S locals) defs value.rest {
                                         Err code => Result.Err (Parsed Term) U8 code;
                                         Ok body => Result.Ok (Parsed Term) U8 (&{
@@ -582,12 +598,12 @@ readTerm = \ (fuel : Nat) -> Families -> Nat -> Nat -> Bytes
                         False => ^ sameNat form.value 10 {
                             True => ^ sameNat outer.value 2 {
                                 False => Result.Err (Parsed Term) U8 2;
-                                True => readFamilyRef families form.rest;
+                                True => readFamilyRef scope form.rest;
                             };
                             False => ^ sameNat form.value 11 {
                                 True => ^ sameNat outer.value 3 {
                                     False => Result.Err (Parsed Term) U8 2;
-                                    True => readProfileConstructor families form.rest;
+                                    True => readProfileConstructor scope form.rest;
                                 };
                                 False => ^ sameNat form.value 19 {
                                     True => ^ sameNat outer.value 3 {
@@ -604,14 +620,14 @@ readTerm = \ (fuel : Nat) -> Families -> Nat -> Nat -> Bytes
                     };
                     True => ^ sameNat outer.value 3 {
                         False => Result.Err (Parsed Term) U8 2;
-                        True => ^ readTerm prior families locals defs form.rest {
+                        True => ^ readTerm prior scope locals defs form.rest {
                             Err code => Result.Err (Parsed Term) U8 code;
                             Ok left => {
                                 rightLocals = ^ sameNat form.value 5 {
                                     True => locals;
                                     False => Nat.S locals;
                                 };
-                                ^ readTerm prior families rightLocals defs left.rest {
+                                ^ readTerm prior scope rightLocals defs left.rest {
                                     Err code => Result.Err (Parsed Term) U8 code;
                                     Ok right => {
                                         pair = &{
@@ -640,14 +656,14 @@ readTerm = \ (fuel : Nat) -> Families -> Nat -> Nat -> Bytes
         };
     };
 };
-readDefinitions = \ (count : Nat) -> Nat -> Families -> Nat -> Bytes
+readDefinitions = \ (count : Nat) -> Nat -> Scope -> Nat -> Bytes
     -> Result (Parsed Definitions) U8 = ^ count {
-    Zero => \ (_ : Nat) (_ : Families) (_ : Nat) (input : Bytes)
+    Zero => \ (_ : Nat) (_ : Scope) (_ : Nat) (input : Bytes)
         -> Result (Parsed Definitions) U8 =
         Result.Ok (Parsed Definitions) U8 (&{
             value = noDefinitions; rest = input;
         });
-    S prior => \ (fuel : Nat) (families : Families) (slot : Nat)
+    S prior => \ (fuel : Nat) (scope : Scope) (slot : Nat)
         (input : Bytes)
         -> Result (Parsed Definitions) U8 =
         ^ readHead 0x80 input {
@@ -657,11 +673,11 @@ readDefinitions = \ (count : Nat) -> Nat -> Families -> Nat -> Bytes
                     True => Result.Err (Parsed Definitions) U8 4;
                     False => Result.Err (Parsed Definitions) U8 2;
                 };
-                True => ^ readTerm fuel families 0 slot header.rest {
+                True => ^ readTerm fuel scope 0 slot header.rest {
                     Err code => Result.Err (Parsed Definitions) U8 code;
-                    Ok ty => ^ readTerm fuel families 0 slot ty.rest {
+                    Ok ty => ^ readTerm fuel scope 0 slot ty.rest {
                         Err code => Result.Err (Parsed Definitions) U8 code;
-                        Ok body => ^ readDefinitions prior fuel families
+                        Ok body => ^ readDefinitions prior fuel scope
                             (Nat.S slot) body.rest {
                             Err code => Result.Err (Parsed Definitions) U8 code;
                             Ok tail => Result.Ok (Parsed Definitions) U8 (&{
@@ -680,6 +696,7 @@ readPackageFamilies = \ (version : Nat) (count : Nat) (input : Bytes)
     -> Result (Parsed Families) U8 =
     readFamilies version count 0 input;
 readPackageBody = \ (fuel : Nat) (goal : Option Term)
+    (before : Families)
     (version : Nat) (input : Bytes)
     -> Result Bytes Bytes = ^ readText input {
     Err code => error code;
@@ -697,17 +714,25 @@ readPackageBody = \ (fuel : Nat) (goal : Option Term)
                         Ok table => ^ readHead 0x80 table.rest {
                             Err code => error code;
                             Ok listed => ^ readDefinitions listed.value
-                                fuel table.value 0 listed.rest {
+                                fuel (&{ before = before;
+                                    families = table.value; })
+                                0 listed.rest {
                                 Err code => error code;
-                                Ok definitions => ^ readTerm fuel table.value 0
+                                Ok definitions => ^ readTerm fuel
+                                    (&{ before = before;
+                                        families = table.value; }) 0
                                     listed.value definitions.rest {
                                     Err code => error code;
-                                    Ok claim => ^ readTerm fuel table.value 0
+                                    Ok claim => ^ readTerm fuel
+                                        (&{ before = before;
+                                            families = table.value; }) 0
                                         listed.value claim.rest {
                                         Err code => error code;
                                         Ok evidence => ^ evidence.rest {
                                             Cons _ _ => error 2;
-                                            Nil => answerFor fuel table.value
+                                            Nil => answerFor fuel
+                                                (appendFamilies before
+                                                    table.value)
                                                 definitions.value claim.value
                                                 evidence.value goal;
                                         };
@@ -721,7 +746,8 @@ readPackageBody = \ (fuel : Nat) (goal : Option Term)
         };
     };
 };
-readPackage = \ (fuel : Nat) (goal : Option Term) (input : Bytes)
+readPackage = \ (fuel : Nat) (goal : Option Term)
+    (before : Families) (input : Bytes)
     -> Result Bytes Bytes =
     ^ readHead 0x80 input {
     Err code => error code;
@@ -736,8 +762,8 @@ readPackage = \ (fuel : Nat) (goal : Option Term) (input : Bytes)
                     True => ^ sameNat version.value 0 {
                         True => error 2;
                         False => ^ sameNat header.value 8 {
-                            True => readPackageBody fuel goal version.value
-                                version.rest;
+                            True => readPackageBody fuel goal before
+                                version.value version.rest;
                             False => error 2;
                         };
                     };
@@ -764,12 +790,36 @@ readFramedGoal = \ (fuel : Nat) (input : Bytes)
     Err code => error code;
     Ok length => ^ takeBytes length.value length.rest {
         Err code => error code;
-        Ok framed => ^ readTerm fuel standardFamilies 0 0 framed.value {
+        Ok framed => ^ readTerm fuel (&{ before = noFamilies;
+            families = standardFamilies; }) 0 0 framed.value {
             Err code => error code;
             Ok requested => ^ requested.rest {
                 Cons _ _ => error 2;
                 Nil => readPackage fuel (Option.Some Term requested.value)
-                    framed.rest;
+                    standardFamilies framed.rest;
+            };
+        };
+    };
+};
+readFramedStructuralGoal = \ (fuel : Nat) (input : Bytes)
+    -> Result Bytes Bytes = ^ readHead 0x40 input {
+    Err code => error code;
+    Ok length => ^ takeBytes length.value length.rest {
+        Err code => error code;
+        Ok framed => ^ readHead 0x80 framed.value {
+            Err code => error code;
+            Ok count => ^ readFamilies 2 count.value 0 count.rest {
+                Err code => error code;
+                Ok caller => ^ readTerm fuel (&{ before = noFamilies;
+                    families = caller.value; }) 0 0 caller.rest {
+                    Err code => error code;
+                    Ok requested => ^ requested.rest {
+                        Cons _ _ => error 2;
+                        Nil => readPackage fuel
+                            (Option.Some Term requested.value)
+                            caller.value framed.rest;
+                    };
+                };
             };
         };
     };
@@ -778,11 +828,14 @@ readFramedGoal = \ (fuel : Nat) (input : Bytes)
     Nil => error 2;
     Cons tag rest => ^ eqWord8 tag 17 {
         True => readPackage (.std.low.convert.u32.nat allowance)
-            (Option.None Term) rest;
+            (Option.None Term) noFamilies rest;
         False => ^ eqWord8 tag 18 {
             True => readFramedGoal (.std.low.convert.u32.nat allowance)
                 rest;
-            False => ^ rest {
+            False => ^ eqWord8 tag 19 {
+                True => readFramedStructuralGoal
+                    (.std.low.convert.u32.nat allowance) rest;
+                False => ^ rest {
         Cons _ _ => error 2;
         Nil => ^ eqWord8 tag 2 {
             True => error 251;
@@ -859,6 +912,7 @@ readFramedGoal = \ (fuel : Nat) (input : Bytes)
                 };
             };
         };
+    };
     };
     };
     };
