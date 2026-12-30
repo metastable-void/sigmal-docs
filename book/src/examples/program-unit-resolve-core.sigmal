@@ -24,14 +24,15 @@
 :: index through its end field from an exact `name = .key;` initializer.
 :: Kind 11 is a finite sort after
 :: its kind-2 numeral child; its span covers the whole expression.
-:: Kind 16 opens the current definition's name for a direct lambda body
-:: that refers to itself; the checker must validate every recursive call.
+:: Kind 16 opens the current definition's name for a direct lambda or
+:: structural enum that refers to itself; the checker validates each use.
 :: shortcut: name resolution also offers that name in the lambda header;
 :: the checker rejects a header use but reports malformed rows instead of
 :: an unbound name. Narrow the resolver scope in the full item parser.
-:: shortcut: grouping or ascribing the entire recursive lambda does not
-:: open this seed's self scope; the complete resolver must follow the
-:: defining-chain grammar.
+:: shortcut: grouping or ascribing the entire recursive lambda or enum does
+:: not open this seed's self scope; a direct enum's self name can also remain
+:: visible past the enum until source checking seals its definition. The
+:: complete resolver must follow the defining-chain grammar.
 :: Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
 :: 4 depth, 5 unbound, 6 duplicate, or a scanner fault (248 through 253).
 :: The item boundary reader keeps 254 private for an open delimiter at EOF.
@@ -509,9 +510,18 @@ parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
-startsLambda = \ (rows : Rows) -> Bool = ^ rows {
+opensSelf = \ (rows : Rows) -> Bool = ^ rows {
     Nil => Bool.False;
-    Cons first _ => eqWord8 first.kind 92;
+    Cons first rest => ^ eqWord8 first.kind 92 {
+        True => Bool.True;
+        False => ^ eqWord8 first.kind 35 {
+            False => Bool.False;
+            True => ^ rest {
+                Nil => Bool.False;
+                Cons next _ => eqWord8 next.kind 123;
+            };
+        };
+    };
 };
 containsSelf = \ (fuel : Nat) (owner : U64) (bytes : Bytes) -> Bool =
     ^ fuel {
@@ -561,7 +571,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                         True => ^ lookup source base size first.first first.end names {
                             Some _ => error 6;
                             None => ^ parseInitializer source base size
-                                (^ startsLambda rhs {
+                                (^ opensSelf rhs {
                                     False => names;
                                     True => binding (&{
                                         end = first.end;
@@ -802,7 +812,7 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
                     first = c.binder.first;
                 }) c.names;
                 ^ parseInitializer c.source c.base c.size
-                    (^ startsLambda c.rhs {
+                    (^ opensSelf c.rhs {
                         False => c.names;
                         True => selfName;
                     }) c.rhs c.part.stopFirst c.allowance c.externals {

@@ -2040,6 +2040,7 @@ checkPackage = \ (fuel : Nat) (families : Families)
     sameBytes = sameBytes;
     orderedEnumKeyList = orderedEnumKeyList;
     emptyFieldRows = emptyFieldRows;
+    isSelfField = isSelfField;
     checkFamilies = checkFamilies;
     pred = pred; at = at; shift = shift; shiftBy = shiftBy;
     put = put; whnf = whnf;

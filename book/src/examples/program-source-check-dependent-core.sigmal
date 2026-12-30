@@ -6,9 +6,9 @@
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
 :: Nat, List, and structural enum matches lower to their
 :: shared-kernel eliminators. Enum branches follow constructor keys, not arm order.
-:: Structural enums with closed Nat fields, or U8 fields in byte-list mode,
-:: add checked families and proof rows. The writer can encode direct self
-:: fields in imported family logs; source declarations still reject them.
+:: Structural enums with closed Nat fields, U8 fields in byte-list mode,
+:: or direct self fields add checked families and proof rows. Matches on a
+:: family with direct self fields remain outside this source subset.
 :: shortcut: structural enum match motives are constant in the subject and
 :: fields. Dependent result types need a motive elaborator.
 :: The caller checks the term and supplies matching family rows.
@@ -24,6 +24,9 @@
 :: slots 0 and 1; supply those profiles first until the writer accepts a slot map.
 :: Unsupported syntax or encodings return code 2; at most 255 definitions fit.
 :: Codes 7 and 8 mean ill-typed and malformed rows, respectively.
+:: shortcut: indirect self field types can return code 8 instead of 2.
+:: shortcut: self-field scans do not charge work; include them in the
+:: full resource contract.
 :: shortcut: this fixture retains rows, source, definitions, and proof bytes
 :: in memory; use checked storage before accepting general compile units.
 :: shortcut: consume trusts resolver-produced row spans; direct callers must
@@ -647,6 +650,27 @@ asciiKey = \ (key : Bytes) -> Bool = ^ key {
     };
 };
 PendingParts = &{ keys : List Bytes; fields : List (List Term); };
+selfHead = \ (term : Term) -> Bool = ^ term {
+    :: DECISION(2026-12-31): Def 255 marks a source self reference. Why: checked definitions stop before slot 255; a direct family field becomes the kernel's Var 255 marker, while a recursive call becomes an eliminator hypothesis. Rejected: passing Def 255 into checked family rows (it overlaps function self references).
+    Def index => kernel.sameNat index 255;
+    Var _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
+    Atom _ => Bool.False;
+};
+selfFields = \ (fields : List Term) -> Bool = ^ fields {
+    Nil => Bool.False;
+    Cons field rest => ^ kernel.isSelfField field {
+        True => Bool.True;
+        False => selfFields rest;
+    };
+};
+selfRows = \ (rows : List (List Term)) -> Bool = ^ rows {
+    Nil => Bool.False;
+    Cons fields rest => ^ selfFields fields {
+        True => Bool.True;
+        False => selfRows rest;
+    };
+};
 pendingParts = \ (pending : PendingCtors) (keys : List Bytes)
     (fields : List (List Term)) -> PendingParts = ^ pending {
     Nil => &{ keys = keys; fields = fields; };
@@ -700,15 +724,21 @@ enumKeyUnchecked = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     }
 };
 enumKey = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
-    -> Result Check U8 = ^ s.stack {
-    Nil => enumKeyUnchecked s t source base;
-    Cons first _ => ^ first {
-        Binder _ => ^ s.pending {
-            Nil => Result.Err Check U8 2;
-            Cons _ _ => Result.Err Check U8 8;
+    -> Result Check U8 = ^ s.context {
+    Cons _ _ => ^ s.pending {
+        Nil => Result.Err Check U8 2;
+        Cons _ _ => Result.Err Check U8 8;
+    };
+    Nil => ^ s.stack {
+        Nil => enumKeyUnchecked s t source base;
+        Cons first _ => ^ first {
+            Binder _ => ^ s.pending {
+                Nil => Result.Err Check U8 2;
+                Cons _ _ => Result.Err Check U8 8;
+            };
+            Value _ => enumKeyUnchecked s t source base;
+            Matching _ => enumKeyUnchecked s t source base;
         };
-        Value _ => enumKeyUnchecked s t source base;
-        Matching _ => enumKeyUnchecked s t source base;
     };
 };
 enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
@@ -742,7 +772,11 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
                             fuel = s.fuel; work = checked.work;
                             families = families;
                             pending = List.Nil PendingCtor;
-                            withList = s.withList; recursion = s.recursion;
+                            withList = s.withList;
+                            recursion = ^ selfRows parts.fields {
+                                True => RecState.Sealed;
+                                False => s.recursion;
+                            };
                         });
                     };
                 }
@@ -801,8 +835,18 @@ enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                         Nil => Result.Err Check U8 8;
                         Cons _ outerContext => ^ s.pending {
                             Nil => Result.Err Check U8 8;
-                            Cons current earlier => ^ kernel.whnf s.fuel
-                                s.families s.defs marker.domain.term s.work {
+                            Cons current earlier => ^ selfHead
+                                marker.domain.term {
+                                True => Result.Ok Check U8 (withPending
+                                    (replace s rest outerContext outerBounds
+                                        s.work)
+                                    (List.Cons PendingCtor (&{
+                                        key = current.key;
+                                        fields = List.Cons Term
+                                            (Term.Var 255) current.fields;
+                                    }) earlier));
+                                False => ^ kernel.whnf s.fuel s.families
+                                    s.defs marker.domain.term s.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
                                 Ok exposed => ^ closedFieldSample
@@ -818,6 +862,7 @@ enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                                 current.fields;
                                         }) earlier));
                                 };
+                            };
                             };
                         };
                     };
@@ -975,13 +1020,6 @@ findChild = \ (site : U64) (bounds : Bounds) (depth : Nat)
 varAt = \ (term : Term) (expected : Nat) -> Bool = ^ term {
     Var index => kernel.sameNat index expected;
     Def _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
-    Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
-    Atom _ => Bool.False;
-};
-selfHead = \ (term : Term) -> Bool = ^ term {
-    :: DECISION(2026-12-30): Reserve Def 255 for a source self reference. Why: checked definitions stop before slot 255, and a call must become an eliminator hypothesis before kernel checking. Rejected: adding a recursive term form to the kernel (the existing eliminator suffices).
-    Def index => kernel.sameNat index 255;
-    Var _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
     Atom _ => Bool.False;
 };
@@ -1199,7 +1237,16 @@ functionType = \ (s : Check) (t : Row) -> Result Check U8 =
         };
     };
 };
-bindValue = \ (s : Check) (t : Row) (domain : Node)
+boundState = \ (s : Check) (t : Row) (domain : Node)
+    (rest : Stack) (work : Nat) -> Check = replace s
+    (List.Cons Entry (Entry.Binder (&{
+        first = t.first; domain = domain;
+    })) rest)
+    (List.Cons Term domain.term s.context)
+    (List.Cons Bound (&{
+        first = t.first; slot = Option.None U64; hidden = Bool.False;
+    }) s.bounds) work;
+bindChecked = \ (s : Check) (t : Row) (domain : Node)
     (rest : Stack) (work : Nat) -> Result Check U8 =
     ^ laterKey t.first s.bounds {
         False => Result.Err Check U8 8;
@@ -1210,15 +1257,8 @@ bindValue = \ (s : Check) (t : Row) (domain : Node)
                 inferred.value inferred.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ exposed.value {
-                    Sort _ => Result.Ok Check U8 (replace s
-                        (List.Cons Entry (Entry.Binder (&{
-                            first = t.first; domain = domain;
-                        })) rest)
-                        (List.Cons Term domain.term s.context)
-                        (List.Cons Bound (&{
-                            first = t.first; slot = Option.None U64;
-                            hidden = Bool.False;
-                        }) s.bounds) exposed.work);
+                    Sort _ => Result.Ok Check U8
+                        (boundState s t domain rest exposed.work);
                     Var _ => Result.Err Check U8 7;
                     Def _ => Result.Err Check U8 7;
                     Pi _ => Result.Err Check U8 7;
@@ -1230,6 +1270,19 @@ bindValue = \ (s : Check) (t : Row) (domain : Node)
             };
         };
     };
+bindValue = \ (s : Check) (t : Row) (domain : Node)
+    (rest : Stack) (work : Nat) -> Result Check U8 =
+    ^ s.pending {
+    Nil => bindChecked s t domain rest work;
+    Cons _ _ => ^ selfHead domain.term {
+        False => bindChecked s t domain rest work;
+        True => ^ laterKey t.first s.bounds {
+            False => Result.Err Check U8 8;
+            True => Result.Ok Check U8
+                (boundState s t domain rest work);
+        };
+    };
+};
 listBinder = \ (s : Check) (t : Row) (first : Marker)
     (info : MatchBase) (bottom : Stack) -> Result Check U8 =
     ^ info.parameter {
@@ -1474,7 +1527,9 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 = ^ kernel.familyAt family s.families {
     None => Result.Err Check U8 8;
     Some found => ^ found {
-        Structural info => ^ kernel.orderedEnumKeyList info.keys {
+        Structural info => ^ selfRows info.fields {
+            True => Result.Err Check U8 2;
+            False => ^ kernel.orderedEnumKeyList info.keys {
             None => Result.Err Check U8 2;
             Some keys => ^ findEnumKey keys (List.Nil Bytes)
                 t source base {
@@ -1484,6 +1539,7 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                     Some fields => beginEnumMatch s subject family keys key
                         fields rest work;
                 };
+            };
             };
         };
         ProfileNat => Result.Err Check U8 2;

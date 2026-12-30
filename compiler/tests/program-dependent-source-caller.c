@@ -124,6 +124,13 @@ static const char enum_list_source[] =
 static const char enum_fields_source[] =
     "Nat=.nat;Row = #{ Apply; Name (first : Nat) (second : Nat); };"
     "Row.Name 3 5";
+static const char recursive_enum_source[] =
+    "Tree = #{ End; Node(child : Tree); };"
+    "Tree.Node (Tree.Node Tree.End)";
+static const char recursive_enum_asymmetric_source[] =
+    "Nat=.nat;Other = #{ X; };"
+    "Tree = #{ End; Node(value : Nat) (child : Tree); };"
+    "Tree.Node 7 Tree.End";
 static const char enum_fields_alias_source[] =
     "Nat=.nat;N=Nat;Row = #{ Name (value : N); }; Row.Name 3";
 static const char enum_fields_match_source[] =
@@ -1126,6 +1133,49 @@ int check_dependent_source(void) {
     if (source_key("nat", enum_fields_source, package,
                    sizeof(package), &length) != 0 || !replays(package, length))
         return 214;
+    if (source(recursive_enum_source, package,
+               sizeof(package), &length) != 0 || !replays(package, length))
+        return 240;
+    if (source_key("nat", recursive_enum_asymmetric_source, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 248;
+    if (source("Other = #{ X; }; Tree = #{ End;"
+               "Fork(left : Tree) (right : Tree); };"
+               "Tree.Fork Tree.End (Tree.Fork Tree.End Tree.End)",
+               package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 241;
+    if (source_key("nat", "Nat=.nat;Tree = #{ End;"
+                   "Node(left : Tree) (value : Nat) (right : Tree); };"
+                   "Tree.Node Tree.End 7 Tree.End",
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 242;
+    if (source_three("b", "l", "n", "U8=.b;List=.l;Nat=.n;"
+                     "Tree = #{ Leaf(value : U8);"
+                     "Fork(left : Tree) (right : Tree); };"
+                     "Tree.Fork (Tree.Leaf 7) (Tree.Leaf 9)",
+                     package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 247;
+    if (source("Tree = #{ End; Node(child : Tree); }; Tree.Node 3",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 243;
+    if (source("Tree = #{ End; Node(child : Tree); };"
+               "^ Tree.End { End => Tree.End; Node c => c; }",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 244;
+    if (source("T = \\ (x : #{ End; Node(c : T); })"
+               " -> $ { 0 } = $ { 0 };",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 245;
+    if (source("Tree = #{ End; Node(child : Tree); } -> $ { 0 };",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 246;
     if (source_key("nat", enum_fields_alias_source,
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
@@ -1312,6 +1362,12 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "enum-fields") == 0) {
         text = enum_fields_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum") == 0)
+        text = recursive_enum_source;
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-asymmetric") == 0) {
+        text = recursive_enum_asymmetric_source;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "enum-fields-alias") == 0) {

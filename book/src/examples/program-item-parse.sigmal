@@ -23,8 +23,9 @@
 :: shortcut: an empty match returns unsupported until its row stream can
 :: distinguish an inner empty match close from its enclosing match close.
 :: shortcut: grouped typed pattern binders return unsupported.
-:: shortcut: the dependent source checker accepts closed Nat fields, plus U8
-:: fields in its byte-list profile; extend family formation for other types.
+:: shortcut: the dependent source checker accepts closed Nat fields, U8
+:: fields in its byte-list profile, and direct self fields; other field
+:: types need more formation rules.
 :: shortcut: a constructor field domain cannot contain a nested enum expression;
 :: give nested declarations their own frame storage before accepting them.
 :: Leaf and binder spans cover their tokens. The outermost composite row

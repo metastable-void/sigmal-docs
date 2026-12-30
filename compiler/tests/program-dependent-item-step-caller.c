@@ -275,6 +275,27 @@ int main(int argc, char **argv) {
                              SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 24;
+    struct state tree_state = {.cursor = UINT64_C(0xfffffffd)};
+    static const char tree_definition[] =
+        "Tree = #{ End; Node(child : Tree); };";
+    static const char tree_final[] = "Tree.Node Tree.End";
+    static const char tree_source[] =
+        "\1\1n\1lTree = #{ End; Node(child : Tree); };"
+        "Tree.Node Tree.End";
+    if (definition(&tree_state, tree_definition, "Tree") != 0 ||
+        tree_state.family_count != 1 ||
+        step(&tree_state, 0, tree_final, &size) != 0)
+        return 36;
+    if (dependentSourceCheck((const uint8_t *)tree_source,
+                             sizeof(tree_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 37;
+    if (step(&tree_state, 0,
+             "^ Tree.End { End => Tree.End; Node c => c; }", &size) != 4 ||
+        size != 1 || output[0] != 2)
+        return 38;
     struct state byte_state = {.cursor = UINT64_C(0xfffffffd), .profile = 1};
     static const char byte_type[] = "U8=.b;";
     static const char byte_list[] = "List=.l;";
