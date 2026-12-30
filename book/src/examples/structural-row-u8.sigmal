@@ -1,0 +1,3 @@
+&{ U8; } = .machine;
+Row = #{ Byte(value : U8); };
+Row.Byte 7

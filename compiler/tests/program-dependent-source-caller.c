@@ -51,6 +51,16 @@ static const char enum_fields_exe_source[] =
     "Row = #{ Apply; Name (a : Nat) (b : Nat); };"
     "pick = \\ (r : Row) -> Nat = ^ r { Apply => 0; Name a b => b; };"
     "\\ (bytes : List U8) -> Nat = pick (Row.Name 3 5)";
+static const char enum_byte_field_source[] =
+    "U8=.b;List=.l;Nat=.n;"
+    "Row = #{ Byte (value : U8); };"
+    "pick = \\ (r : Row) -> U8 = ^ r { Byte v => v; };"
+    "pick (Row.Byte 7)";
+static const char enum_mixed_fields_source[] =
+    "U8=.b;List=.l;Nat=.n;"
+    "Row = #{ Pair (tag : U8) (value : Nat); };"
+    "pick = \\ (r : Row) -> Nat = ^ r { Pair tag value => value; };"
+    "pick (Row.Pair 7 3)";
 static const char shadowed_name[] =
     "A = $ { 1 }; \\ (A : $ { 0 }) (x : A) -> A = x";
 static const char final_application_source[] =
@@ -648,6 +658,28 @@ int check_dependent_source(void) {
                      package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 223;
+    if (source_three("b", "l", "n", enum_byte_field_source,
+                     package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 228;
+    if (source_three("b", "l", "n", enum_mixed_fields_source,
+                     package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 230;
+    if (source_three("b", "l", "n",
+                     "U8=.b;List=.l;Nat=.n;"
+                     "Row = #{ Byte (value : U8); }; Row.Byte 256",
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 229;
+    if (source_three("b", "l", "n",
+                     "U8=.b;List=.l;Nat=.n;"
+                     "Row = #{ Byte (value : U8); };"
+                     "pick = \\ (r : Row) -> Nat = ^ r { Byte v => v; };"
+                     "pick (Row.Byte 7)",
+                     answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 231;
     if (source_three("b", "l", "b", three_key_source,
                      answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 6 ||
@@ -1212,6 +1244,14 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "enum-fields-exe") == 0) {
         text = enum_fields_exe_source;
+        three = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-byte-field") == 0) {
+        text = enum_byte_field_source;
+        three = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "enum-mixed-fields") == 0) {
+        text = enum_mixed_fields_source;
         three = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "enum-left") == 0)

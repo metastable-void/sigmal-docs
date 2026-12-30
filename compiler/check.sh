@@ -1170,7 +1170,7 @@ case $(uname -s):$(uname -m) in
             structural-choice-elim-reordered structural-choice-level \
             structural-choice-three-elim \
             structural-row-fields \
-            structural-row-unit \
+            structural-row-unit structural-row-u8 \
             structural-nat-shape \
             structural-constructor-conversion structural-mixed-family; do
             "$cli" prove < "book/src/examples/$family_case.sigmal" \
@@ -1179,6 +1179,10 @@ case $(uname -s):$(uname -m) in
                 < "$work/$family_case.cbor"
             if test "$family_case" = structural-row-fields; then
                 "$work/dependent-proof-caller" --stdin-fields \
+                    < "$work/$family_case.cbor"
+            fi
+            if test "$family_case" = structural-row-u8; then
+                "$work/dependent-proof-caller" --stdin-u8-fields \
                     < "$work/$family_case.cbor"
             fi
         done
@@ -1454,6 +1458,33 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-source-three-key-reference.cbor"
         cmp "$work/dependent-source-three-key-replayed.cbor" \
             "$work/dependent-source-three-key-reference.cbor"
+        for proof_case in enum-byte-field enum-mixed-fields; do
+            "$work/dependent-source-emit" "$proof_case" \
+                > "$work/dependent-source-$proof_case.cbor"
+            "$work/dependent-proof-caller" --stdin \
+                < "$work/dependent-source-$proof_case.cbor"
+            printf '.p' | "$cli" prove --portable \
+                "p=$work/dependent-source-$proof_case.cbor" \
+                > "$work/dependent-source-$proof_case-replayed.cbor"
+            "$work/dependent-source-text" "$proof_case" \
+                > "$work/dependent-source-$proof_case.sigmal"
+            "$cli" prove \
+                --unit "b=$work/dependent-standard-u8.sigmal" \
+                --unit "l=$work/dependent-standard-list.sigmal" \
+                --unit "n=$work/dependent-standard-nat.sigmal" \
+                < "$work/dependent-source-$proof_case.sigmal" \
+                > "$work/dependent-source-$proof_case-reference.cbor"
+            cmp "$work/dependent-source-$proof_case-replayed.cbor" \
+                "$work/dependent-source-$proof_case-reference.cbor"
+            case "$proof_case" in
+                enum-byte-field) expected='7 : .machine.U8' ;;
+                enum-mixed-fields) expected=3 ;;
+            esac
+            printf '%s' "$expected" | "$cli" prove \
+                > "$work/dependent-source-$proof_case-expected.cbor"
+            cmp "$work/dependent-source-$proof_case-replayed.cbor" \
+                "$work/dependent-source-$proof_case-expected.cbor"
+        done
         printf '.p' | "$cli" x86_64-exe run program --startup linux \
             --portable "p=$work/dependent-source-three-key.cbor" \
             > "$work/dependent-source-three-key-exe"

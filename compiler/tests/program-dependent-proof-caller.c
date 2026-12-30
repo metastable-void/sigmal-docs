@@ -119,6 +119,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-enum-elim") == 0 ||
                        strcmp(argv[1], "--stdin-enum-three") == 0 ||
                        strcmp(argv[1], "--stdin-fields") == 0 ||
+                       strcmp(argv[1], "--stdin-u8-fields") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -347,6 +348,39 @@ int main(int argc, char **argv) {
             if (framed_structural_goal(shorter, sizeof(shorter), package,
                                        length) != 1)
                 return 221;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-u8-fields") == 0) {
+            static const uint8_t frame[] = {
+                0x83,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x63, 'N', 'a', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x62, 'U', '8',
+                0x83, 0x80, 0x82, 2, 0, 0x81,
+                0x83, 0x82, 0, 0x64, 'B', 'y', 't', 'e',
+                0x81, 0x82, 10, 1, 0x82, 10, 2,
+                0x82, 10, 2,
+            };
+            if (replay(package, length) != 257 ||
+                framed_structural_goal(frame, sizeof(frame), package,
+                                       length) != 257)
+                return 230;
+            uint8_t changed[sizeof(frame)];
+            memcpy(changed, frame, sizeof(frame));
+            static const uint8_t field[] = {
+                0x64, 'B', 'y', 't', 'e', 0x81, 0x82, 10, 1,
+            };
+            size_t pos = sizeof(frame);
+            for (size_t i = 0; i + sizeof(field) <= sizeof(frame); ++i)
+                if (memcmp(frame + i, field, sizeof(field)) == 0)
+                    pos = i;
+            if (pos == sizeof(frame))
+                return 231;
+            changed[pos + sizeof(field) - 1] = 0;
+            if (framed_structural_goal(changed, sizeof(changed), package,
+                                       length) != 1)
+                return 232;
             return 0;
         }
         if (strcmp(argv[1], "--stdin-list") == 0) {

@@ -5,7 +5,7 @@
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1 or 2 package with structural enums; version 2 also accepts
-:: Nat, Unit, List, and U8 profile slots and closed Nat or Unit fields.
+:: Nat, Unit, List, and U8 profile slots and closed Nat, Unit, or U8 fields.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
@@ -319,8 +319,9 @@ readClosedFieldType = \ (slot : Nat) (seen : Families) (input : Bytes)
                                             rest = index.rest; });
                                     ProfileList => Result.Err (Parsed Term)
                                         U8 4;
-                                    ProfileU8 => Result.Err (Parsed Term)
-                                        U8 4;
+                                    ProfileU8 => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom Atom.U8;
+                                            rest = index.rest; });
                                     Structural _ => Result.Err (Parsed Term)
                                         U8 4;
                                 };

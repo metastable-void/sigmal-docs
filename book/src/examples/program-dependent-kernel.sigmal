@@ -11,7 +11,7 @@
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
 :: convert to compact numerals, List recurses at Nil and Cons, and
-:: structural enums with closed Nat or Unit fields reduce by constructor key.
+:: structural enums with closed Nat, Unit, or U8 fields reduce by constructor key.
 :: Conversion reuses proved-equal pairs of checked definition slots within
 :: one call. It checks slot membership before accepting an equal slot.
 :: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
@@ -217,7 +217,12 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
                 Successor => Bool.False; NatRec _ => Bool.False;
                 Rec _ => Bool.False; FamilyRef _ => Bool.False;
                 ConstructorRef _ => Bool.False; };
-            U8 => Bool.False;
+            U8 => ^ b { U8 => Bool.True; Nat => Bool.False;
+                Unit => Bool.False; UnitValue => Bool.False;
+                Number _ => Bool.False; Byte _ => Bool.False;
+                Successor => Bool.False; NatRec _ => Bool.False;
+                Rec _ => Bool.False; FamilyRef _ => Bool.False;
+                ConstructorRef _ => Bool.False; };
             UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
             Successor => Bool.False; NatRec _ => Bool.False;
             Rec _ => Bool.False; FamilyRef _ => Bool.False;
@@ -235,7 +240,7 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
 };
 validClosedField = \ (field : Term) -> Bool = ^ field {
     Atom atom => ^ atom {
-        Nat => Bool.True; Unit => Bool.True; U8 => Bool.False;
+        Nat => Bool.True; Unit => Bool.True; U8 => Bool.True;
         UnitValue => Bool.False; Number _ => Bool.False; Byte _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
         Rec _ => Bool.False; FamilyRef _ => Bool.False;

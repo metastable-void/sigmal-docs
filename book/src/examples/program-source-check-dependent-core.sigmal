@@ -6,7 +6,8 @@
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
 :: Nat, List, and structural enum matches lower to their
 :: shared-kernel eliminators. Enum branches follow constructor keys, not arm order.
-:: Structural enums with closed Nat fields add checked families and proof rows.
+:: Structural enums with closed Nat fields, or U8 fields in byte-list mode,
+:: add checked families and proof rows.
 :: shortcut: structural enum match motives are constant in the subject and
 :: fields. Dependent result types need a motive elaborator.
 :: The caller checks the term and supplies matching family rows.
@@ -768,6 +769,22 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False;
 };
+closedFieldSample = \ (term : Term) -> Option Term = ^ term {
+    Atom atom => ^ atom {
+        Nat => Option.Some Term (Term.Atom (Atom.Number 0));
+        Unit => Option.Some Term (Term.Atom Atom.UnitValue);
+        U8 => Option.Some Term (Term.Atom (Atom.Byte 0));
+        UnitValue => Option.None Term;
+        Number _ => Option.None Term; Byte _ => Option.None Term;
+        Successor => Option.None Term; NatRec _ => Option.None Term;
+        Rec _ => Option.None Term; FamilyRef _ => Option.None Term;
+        ConstructorRef _ => Option.None Term;
+    };
+    Var _ => Option.None Term; Def _ => Option.None Term;
+    Sort _ => Option.None Term; Pi _ => Option.None Term;
+    Lam _ => Option.None Term; App _ => Option.None Term;
+    Let _ => Option.None Term;
+};
 enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
     Cons top rest => ^ top {
@@ -787,15 +804,16 @@ enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                 s.families s.defs marker.domain.term s.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok exposed => ^ isNatTerm exposed.value {
-                                    False => Result.Err Check U8 2;
-                                    True => Result.Ok Check U8 (withPending
+                                Ok exposed => ^ closedFieldSample
+                                    exposed.value {
+                                    None => Result.Err Check U8 2;
+                                    Some _ => Result.Ok Check U8 (withPending
                                         (replace s rest outerContext outerBounds
                                             exposed.work)
                                         (List.Cons PendingCtor (&{
                                             key = current.key;
                                             fields = List.Cons Term
-                                                (Term.Atom Atom.Nat)
+                                                exposed.value
                                                 current.fields;
                                         }) earlier));
                                 };
@@ -1545,35 +1563,40 @@ baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
         };
     };
 };
-:: Zero samples a result type in the outer scope; Rec checks every open arm.
-applyEnumZeros = \ (count : Nat) (term : Term) -> Term = ^ count {
-    Zero => term;
-    S prior => applyEnumZeros prior
-        (app term (Term.Atom (Atom.Number 0)));
+:: Closed-field witnesses sample a result type; Rec checks every open arm.
+applyEnumSamples = \ (fields : List Term) (term : Term)
+    -> Option Term = ^ fields {
+    Nil => Option.Some Term term;
+    Cons field rest => ^ closedFieldSample field {
+        None => Option.None Term;
+        Some value => applyEnumSamples rest (app term value);
+    };
 };
 EnumCandidate = &{ ty : Term; level : Nat; work : Nat; };
-enumCandidate = \ (s : Check) (branch : Node) (bound : Nat)
-    -> Result EnumCandidate U8 =
-    ^ kernel.infer s.fuel s.families s.defs s.context
-        (applyEnumZeros bound branch.term) s.work {
-    Err code => Result.Err EnumCandidate U8 (mapKernel code);
-    Ok result => ^ kernel.infer s.fuel s.families s.defs
-        s.context result.value result.work {
+enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
+    -> Result EnumCandidate U8 = ^ applyEnumSamples fields branch.term {
+    None => Result.Err EnumCandidate U8 2;
+    Some applied => ^ kernel.infer s.fuel s.families s.defs s.context
+        applied s.work {
         Err code => Result.Err EnumCandidate U8 (mapKernel code);
-        Ok kind => ^ kernel.whnf s.fuel s.families s.defs
-            kind.value kind.work {
+        Ok result => ^ kernel.infer s.fuel s.families s.defs
+            s.context result.value result.work {
             Err code => Result.Err EnumCandidate U8 (mapKernel code);
-            Ok exposed => ^ exposed.value {
-                Sort level => Result.Ok EnumCandidate U8 (&{
-                    ty = result.value; level = level; work = exposed.work;
-                });
-                Var _ => Result.Err EnumCandidate U8 7;
-                Def _ => Result.Err EnumCandidate U8 7;
-                Pi _ => Result.Err EnumCandidate U8 7;
-                Lam _ => Result.Err EnumCandidate U8 7;
-                App _ => Result.Err EnumCandidate U8 7;
-                Let _ => Result.Err EnumCandidate U8 7;
-                Atom _ => Result.Err EnumCandidate U8 7;
+            Ok kind => ^ kernel.whnf s.fuel s.families s.defs
+                kind.value kind.work {
+                Err code => Result.Err EnumCandidate U8 (mapKernel code);
+                Ok exposed => ^ exposed.value {
+                    Sort level => Result.Ok EnumCandidate U8 (&{
+                        ty = result.value; level = level; work = exposed.work;
+                    });
+                    Var _ => Result.Err EnumCandidate U8 7;
+                    Def _ => Result.Err EnumCandidate U8 7;
+                    Pi _ => Result.Err EnumCandidate U8 7;
+                    Lam _ => Result.Err EnumCandidate U8 7;
+                    App _ => Result.Err EnumCandidate U8 7;
+                    Let _ => Result.Err EnumCandidate U8 7;
+                    Atom _ => Result.Err EnumCandidate U8 7;
+                };
             };
         };
     };
@@ -1588,20 +1611,24 @@ enumBase = \ (s : Check) (t : Row) (source : Bytes)
         None => Result.Err Check U8 7;
         Some next => ^ enumFields s.families subject.family next {
             None => Result.Err Check U8 8;
-            Some fields => ^ enumCandidate s branch subject.bound {
-                Err code => Result.Err Check U8 code;
-                Ok candidate => Result.Ok Check U8 (replace s
-                    (List.Cons Entry (Entry.Matching
-                        (Match.EnumSecond (&{
-                            family = subject.family;
-                            keys = subject.keys; pending = next;
-                            remaining = fields; bound = 0;
-                            arms = List.Cons EnumArm (&{
-                                key = subject.pending; branch = branch;
-                            }) (List.Nil EnumArm);
-                            ty = candidate.ty; level = candidate.level;
-                            subject = subject.node;
-                        }))) tail) s.context s.bounds candidate.work);
+            Some fields => ^ enumFields s.families subject.family
+                subject.pending {
+                None => Result.Err Check U8 8;
+                Some firstFields => ^ enumCandidate s branch firstFields {
+                    Err code => Result.Err Check U8 code;
+                    Ok candidate => Result.Ok Check U8 (replace s
+                        (List.Cons Entry (Entry.Matching
+                            (Match.EnumSecond (&{
+                                family = subject.family;
+                                keys = subject.keys; pending = next;
+                                remaining = fields; bound = 0;
+                                arms = List.Cons EnumArm (&{
+                                    key = subject.pending; branch = branch;
+                                }) (List.Nil EnumArm);
+                                ty = candidate.ty; level = candidate.level;
+                                subject = subject.node;
+                            }))) tail) s.context s.bounds candidate.work);
+                };
             };
         };
     };
@@ -1898,17 +1925,20 @@ enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)
     (subject : EnumSubject) (rest : Stack) -> Result Check U8 =
     ^ subject.remaining {
     Cons _ _ => Result.Err Check U8 7;
-    Nil => ^ enumCandidate s branch subject.bound {
-        Err code => Result.Err Check U8 code;
-        Ok candidate => enumFinish
-            (replace s s.stack s.context s.bounds candidate.work)
-            t branch (&{
-                family = subject.family; keys = subject.keys;
-                pending = subject.pending;
-                remaining = List.Nil Term; bound = subject.bound;
-                arms = List.Nil EnumArm; ty = candidate.ty;
-                level = candidate.level; subject = subject.node;
-            }) rest;
+    Nil => ^ enumFields s.families subject.family subject.pending {
+        None => Result.Err Check U8 8;
+        Some fields => ^ enumCandidate s branch fields {
+            Err code => Result.Err Check U8 code;
+            Ok candidate => enumFinish
+                (replace s s.stack s.context s.bounds candidate.work)
+                t branch (&{
+                    family = subject.family; keys = subject.keys;
+                    pending = subject.pending;
+                    remaining = List.Nil Term; bound = subject.bound;
+                    arms = List.Nil EnumArm; ty = candidate.ty;
+                    level = candidate.level; subject = subject.node;
+                }) rest;
+        };
     };
 };
 matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
@@ -2558,28 +2588,53 @@ fieldCount = \ (fields : List Term) -> Nat = ^ fields {
     Nil => 0;
     Cons _ rest => Nat.S (fieldCount rest);
 };
-encodeNatFieldItems = \ (fields : List Term) (tail : Bytes)
+encodeClosedField = \ (families : kernel.Families)
+    (field : Term) (tail : Bytes)
+    -> Result Bytes U8 = ^ field {
+    Atom atom => ^ atom {
+        Nat => Result.Ok Bytes U8 (simple.append simple.termNat tail);
+        Unit => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
+        U8 => ^ u8Slot families 0 {
+            None => Result.Err Bytes U8 4;
+            Some slot => ^ smallNat slot 0 {
+                Err code => Result.Err Bytes U8 code;
+                Ok index => Result.Ok Bytes U8
+                    (cons 0x82 (cons 10 (simple.head 0 index tail)));
+            };
+        };
+        UnitValue => Result.Err Bytes U8 4;
+        Number _ => Result.Err Bytes U8 4; Byte _ => Result.Err Bytes U8 4;
+        Successor => Result.Err Bytes U8 4;
+        NatRec _ => Result.Err Bytes U8 4; Rec _ => Result.Err Bytes U8 4;
+        FamilyRef _ => Result.Err Bytes U8 4;
+        ConstructorRef _ => Result.Err Bytes U8 4;
+    };
+    Var _ => Result.Err Bytes U8 4; Def _ => Result.Err Bytes U8 4;
+    Sort _ => Result.Err Bytes U8 4; Pi _ => Result.Err Bytes U8 4;
+    Lam _ => Result.Err Bytes U8 4; App _ => Result.Err Bytes U8 4;
+    Let _ => Result.Err Bytes U8 4;
+};
+encodeClosedFieldItems = \ (families : kernel.Families)
+    (fields : List Term) (tail : Bytes)
     -> Result Bytes U8 = ^ fields {
     Nil => Result.Ok Bytes U8 tail;
-    Cons first rest => ^ isNatTerm first {
-        False => Result.Err Bytes U8 4;
-        True => ^ encodeNatFieldItems rest tail {
-            Err code => Result.Err Bytes U8 code;
-            Ok after => Result.Ok Bytes U8
-                (simple.append simple.termNat after);
-        };
+    Cons first rest => ^ encodeClosedFieldItems families rest tail {
+        Err code => Result.Err Bytes U8 code;
+        Ok after => encodeClosedField families first after;
     };
 };
-encodeNatFields = \ (fields : List Term) (tail : Bytes)
+encodeClosedFields = \ (families : kernel.Families)
+    (fields : List Term) (tail : Bytes)
     -> Result Bytes U8 = ^ smallNat (fieldCount fields) 0 {
     Err code => Result.Err Bytes U8 code;
-    Ok count => ^ encodeNatFieldItems fields tail {
+    Ok count => ^ encodeClosedFieldItems families fields tail {
         Err code => Result.Err Bytes U8 code;
         Ok after => Result.Ok Bytes U8 (simple.head 0x80 count after);
     };
 };
 encodeCtorKeys = \ (keys : List Bytes)
-    (rows : List (List Term)) (slot : U64) (tail : Bytes)
+    (rows : List (List Term)) (slot : U64)
+    (families : kernel.Families) (tail : Bytes)
     -> Result Bytes U8 = ^ keys {
     Nil => ^ rows {
         Nil => Result.Ok Bytes U8 tail;
@@ -2587,9 +2642,9 @@ encodeCtorKeys = \ (keys : List Bytes)
     };
     Cons key rest => ^ rows {
         Nil => Result.Err Bytes U8 4;
-        Cons fields later => ^ encodeCtorKeys rest later slot tail {
+        Cons fields later => ^ encodeCtorKeys rest later slot families tail {
             Err code => Result.Err Bytes U8 code;
-            Ok after => ^ encodeNatFields fields
+            Ok after => ^ encodeClosedFields families fields
                 (cons 0x82 (cons 10 (simple.head 0 slot after))) {
                 Err code => Result.Err Bytes U8 code;
                 Ok encodedFields => ^ encodeKey key encodedFields {
@@ -2600,7 +2655,8 @@ encodeCtorKeys = \ (keys : List Bytes)
         };
     };
 };
-encodeFamily = \ (family : kernel.Family) (slot : Nat) (tail : Bytes)
+encodeFamily = \ (family : kernel.Family) (slot : Nat)
+    (families : kernel.Families) (tail : Bytes)
     -> Result Bytes U8 = ^ family {
     ProfileNat => Result.Ok Bytes U8 (simple.append
         (.std.core.bytes.toList b"\x82\x67profile\x63Nat") tail);
@@ -2616,7 +2672,8 @@ encodeFamily = \ (family : kernel.Family) (slot : Nat) (tail : Bytes)
             Err code => Result.Err Bytes U8 code;
             Ok level => ^ smallNat (keyCount info.keys) 0 {
                 Err code => Result.Err Bytes U8 code;
-                Ok count => ^ encodeCtorKeys info.keys info.fields index tail {
+                Ok count => ^ encodeCtorKeys info.keys info.fields index
+                    families tail {
                     Err code => Result.Err Bytes U8 code;
                     Ok ctors => Result.Ok Bytes U8
                         (cons 0x83 (cons 0x80 (cons 0x82 (cons 2
@@ -2627,18 +2684,19 @@ encodeFamily = \ (family : kernel.Family) (slot : Nat) (tail : Bytes)
         };
     };
 };
-encodeFamilies = \ (families : kernel.Families) (slot : Nat)
+encodeFamilies = \ (families : kernel.Families)
+    (full : kernel.Families) (slot : Nat)
     (tail : Bytes) -> Result Bytes U8 = ^ families {
     Nil => Result.Ok Bytes U8 tail;
-    Cons first rest => ^ encodeFamilies rest (Nat.S slot) tail {
+    Cons first rest => ^ encodeFamilies rest full (Nat.S slot) tail {
         Err code => Result.Err Bytes U8 code;
-        Ok after => encodeFamily first slot after;
+        Ok after => encodeFamily first slot full after;
     };
 };
 proofHead = \ (s : Check) -> Result Bytes U8 =
     ^ smallNat (familyCount s.families) 0 {
     Err code => Result.Err Bytes U8 code;
-    Ok count => ^ encodeFamilies s.families 0
+    Ok count => ^ encodeFamilies s.families s.families 0
         (simple.head 0x80 s.count nil) {
         Err code => Result.Err Bytes U8 code;
         Ok rows => Result.Ok Bytes U8 (simple.append

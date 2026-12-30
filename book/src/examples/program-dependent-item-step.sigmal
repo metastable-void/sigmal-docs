@@ -23,7 +23,8 @@ kernel = .dependentKernel;
 :: Canonical, checked logs alone do not prove that they correspond to
 :: the source windows.
 :: External keys are fixed to n and l, b and l, or b, l, and n;
-:: new families are structural enums with closed Nat fields.
+:: new families are structural enums with closed Nat fields or, in byte-list
+:: mode, closed U8 fields.
 :: shortcut: each call decodes, re-encodes, and rechecks the full logs before
 :: checking the new item. Encoding is not charged to the work allowance.
 :: Use indexed checked storage for large units.
@@ -140,7 +141,8 @@ familyDelta = \ (prior : kernel.Families) (checked : kernel.Families)
     None => Result.Err FamilyChunk U8 8;
     Some fresh => ^ kernel.ltNat (familyCount checked) 256 {
         False => Result.Err FamilyChunk U8 2;
-        True => ^ checker.encodeFamilies fresh (familyCount prior) nil {
+        True => ^ checker.encodeFamilies fresh checked
+            (familyCount prior) nil {
             Err code => Result.Err FamilyChunk U8 code;
             Ok encoded => ^ checker.smallNat (familyCount fresh) 0 {
                 Err code => Result.Err FamilyChunk U8 code;
@@ -254,7 +256,9 @@ restore = \ (atEof : Bool) (byteMode : Bool)
         Err code => bad (mapDecode code);
         Ok parsed => ^ parsed.rest {
             Cons _ _ => bad 8;
-            Nil => ^ checker.encodeFamilies parsed.value start nil {
+            Nil => ^ checker.encodeFamilies parsed.value
+                (reader.appendFamilies base.families parsed.value)
+                start nil {
                     Err code => bad (mapDecode code);
                     Ok canonicalFamilies =>
                         ^ kernel.sameBytes canonicalFamilies familyLog {

@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
         return 15;
     static const uint8_t field_family[] = {
         0x83, 0x80, 0x82, 2, 0, 0x81, 0x83, 0x82, 0,
-        0x61, 'A', 0x81, 0x82, 10, 1, 0x82, 10, 3,
+        0x61, 'A', 0x81, 0x82, 10, 2, 0x82, 10, 3,
     };
     invalid_family = state;
     memcpy(invalid_family.families, field_family, sizeof(field_family));
@@ -341,5 +341,29 @@ int main(int argc, char **argv) {
                              SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 24;
+    struct state mixed_state = {.cursor = UINT64_C(0xfffffffd), .profile = 2};
+    static const char mixed_row[] =
+        "Row = #{ Pair (tag : U8) (value : Nat); };";
+    static const char mixed_pick[] =
+        "pick = \\ (r : Row) -> Nat = ^ r { Pair tag value => value; };";
+    static const char mixed_final[] = "pick (Row.Pair 7 3)";
+    if (definition_tag(&mixed_state, 5, byte_type, "U8") != 0 ||
+        definition_tag(&mixed_state, 5, byte_list, "List") != 0 ||
+        definition_tag(&mixed_state, 5, all_nat, "Nat") != 0 ||
+        definition_tag(&mixed_state, 5, mixed_row, "Row") != 0 ||
+        definition_tag(&mixed_state, 5, mixed_pick, "pick") != 0 ||
+        step(&mixed_state, 6, mixed_final, &size) != 0)
+        return 26;
+    static const char mixed_source[] =
+        "\5\1b\1l\1nU8=.b;List=.l;Nat=.n;"
+        "Row = #{ Pair (tag : U8) (value : Nat); };"
+        "pick = \\ (r : Row) -> Nat = ^ r { Pair tag value => value; };"
+        "pick (Row.Pair 7 3)";
+    if (dependentSourceCheck((const uint8_t *)mixed_source,
+                             sizeof(mixed_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 27;
     return 0;
 }
