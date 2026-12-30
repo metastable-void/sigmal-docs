@@ -45,6 +45,21 @@ static const char applied_body_source[] =
     "y = id Nat 5; y";
 static const char poly_nat_source[] =
     "Nat = .nat; id = \\ (A : $ { 0 }) (x : A) -> A = x; id Nat";
+static const char nat_match_source[] =
+    "Nat = .nat; \\ (n : Nat) -> Nat = "
+    "^ n { Zero => 0; S k => k; }";
+static const char nat_match_application_source[] =
+    "Nat = .nat; pred = \\ (n : Nat) -> Nat = "
+    "^ n { Zero => 0; S k => k; }; pred 3";
+static const char nat_match_nested_source[] =
+    "Nat = .nat; \\ (n : Nat) -> Nat = "
+    "^ n { Zero => ^ n { Zero => 0; S j => j; }; S k => k; }";
+static const char nat_match_level_source[] =
+    "Nat = .nat; \\ (n : Nat) -> $ { 0 } = "
+    "^ n { Zero => Nat; S k => Nat -> Nat; }";
+static const char nat_match_outer_source[] =
+    "Nat = .nat; \\ (A : $ { 0 }) (a : A) (n : Nat) -> A = "
+    "^ n { Zero => a; S k => a; }";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
@@ -113,6 +128,13 @@ static int replays(const uint8_t *package, size_t length) {
                           &answer_length, proof_scratch, 1048576) == 0 &&
            answer_length == 1 && answer[0] == 1 &&
            proof_scratch[1048576] == UINT64_C(0x1423b6e50ac9d778);
+}
+
+static int has_form12(const uint8_t *package, size_t length) {
+    for (size_t i = 0; i + 1 < length; ++i)
+        if (package[i] == 0x88 && package[i + 1] == 12)
+            return 1;
+    return 0;
 }
 
 int check_dependent_source(void) {
@@ -368,10 +390,40 @@ int check_dependent_source(void) {
     if (source_key("nat", poly_nat_source, package,
                    sizeof(package), &length) != 0 || !replays(package, length))
         return 32;
-    if (source_key("nat", "Nat = .nat; ^ 0 { Zero => 0; S k => k; }",
-                   answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 2)
+    if (source_key("nat", nat_match_source,
+                   package, sizeof(package), &length) != 0 ||
+        !has_form12(package, length) || !replays(package, length))
         return 33;
+    if (source_key("nat", nat_match_application_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 34;
+    if (source_key("nat", nat_match_nested_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 36;
+    if (source_key("nat", nat_match_level_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 37;
+    if (source_key("nat", nat_match_outer_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 38;
+    if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
+                   "^ n { S => 0; Zero k => k; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 35;
+    if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
+                   "^ n { Zero => 0; S k => Nat; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 39;
+    if (source_key("nat", "Nat = .nat; ^ Nat { Zero => 0; S k => k; }",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 40;
     return 0;
 }
 
@@ -416,6 +468,26 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "poly-nat") == 0) {
         text = poly_nat_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-match") == 0) {
+        text = nat_match_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-match-application") == 0) {
+        text = nat_match_application_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-match-nested") == 0) {
+        text = nat_match_nested_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-match-level") == 0) {
+        text = nat_match_level_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-match-outer") == 0) {
+        text = nat_match_outer_source;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)

@@ -1207,7 +1207,9 @@ case $(uname -s):$(uname -m) in
             definition applied-definition aliases levels empty-definition named-codomain \
             nat-definition shadowed-name final-application applied-body \
             nested-arrow shifted-nested-arrow good-three top-sort \
-            deep-arrow deep-lambda poly-nat; do
+            deep-arrow deep-lambda poly-nat nat-match \
+            nat-match-application nat-match-nested nat-match-level \
+            nat-match-outer; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             printf '.p' | "$cli" prove \
