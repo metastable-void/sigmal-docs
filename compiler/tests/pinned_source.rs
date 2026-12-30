@@ -248,6 +248,65 @@ fn pinned_chunks_match_slice_checks_and_saved_interfaces() {
 }
 
 #[test]
+fn pinned_replay_matches_slice_replay() {
+    let package = Compiler::new()
+        .check(b"42")
+        .unwrap()
+        .into_proof_package()
+        .unwrap();
+    for claim in [b".std.core.Nat".as_slice(), b".std.core.Int"] {
+        let expected = Compiler::new().replay(&package, claim);
+        for chunk in [1, 3, 4096] {
+            let mut reader = Pieces {
+                bytes: claim,
+                chunk,
+                fail_at: None,
+            };
+            let got = Compiler::new().replay_pinned(
+                &package,
+                &mut reader,
+                None,
+                select,
+                read_unit,
+                no_import,
+            );
+            match (&expected, got) {
+                (Ok(_), Ok(checked)) => assert_eq!(
+                    checked.into_interface().unwrap(),
+                    Compiler::new()
+                        .replay(&package, claim)
+                        .unwrap()
+                        .into_interface()
+                        .unwrap()
+                ),
+                (Err(want), Err(error)) => {
+                    assert_eq!(error.kind, want.kind);
+                    assert_eq!(error.unit, want.unit);
+                    assert_eq!(error.span, want.span);
+                    assert_eq!(error.message, want.message);
+                }
+                _ => panic!("pinned replay disagrees with slice replay"),
+            }
+        }
+    }
+    let mut limited = Compiler::new();
+    limited.limits.source_bytes = 1;
+    let claim = b"\xff";
+    let expected = limited.replay(&package, claim).unwrap_err();
+    let mut reader = Pieces {
+        bytes: claim,
+        chunk: 1,
+        fail_at: None,
+    };
+    let got = limited
+        .replay_pinned(&package, &mut reader, None, select, read_unit, no_import)
+        .unwrap_err();
+    assert_eq!(got.unit, expected.unit);
+    assert_eq!(got.span, expected.span);
+    assert_eq!(got.message, expected.message);
+}
+
+#[test]
 fn pinned_imports_share_aliases_and_preserve_interfaces() {
     let entry = b"r = &{ @{ .a } = 7; }; _ = .a; r.@{ .b }";
     let imported = b"k = @{}; k";

@@ -706,6 +706,42 @@ impl Compiler {
             -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>,
         imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
     ) -> Result<Checked> {
+        self.check_pinned_with_proof(source, entry_id, resolve, read_unit, imports, None)
+    }
+
+    /// Replay a proof against a claim delivered by pinned source readers.
+    /// The proof package remains a complete byte slice, as in [Self::replay_with].
+    pub fn replay_pinned(
+        &self,
+        package: &[u8],
+        claim: &mut dyn PinnedSource,
+        entry_id: Option<&str>,
+        resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        read_unit: impl FnMut(
+            &str,
+            u64,
+            &mut [u8],
+        )
+            -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>,
+        imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+    ) -> Result<Checked> {
+        self.check_pinned_with_proof(claim, entry_id, resolve, read_unit, imports, Some(package))
+    }
+
+    fn check_pinned_with_proof(
+        &self,
+        source: &mut dyn PinnedSource,
+        entry_id: Option<&str>,
+        resolve: impl FnMut(Lookup<'_>, &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        read_unit: impl FnMut(
+            &str,
+            u64,
+            &mut [u8],
+        )
+            -> core::result::Result<Option<core::num::NonZeroUsize>, ProviderError>,
+        imports: impl FnMut(&[u8; 32], &mut dyn FnMut(&[u8]) -> ProviderResult) -> ProviderResult,
+        proof: Option<&[u8]>,
+    ) -> Result<Checked> {
         self.require_empty_table()?;
         if let Some(id) = entry_id {
             if id.is_empty() || id.len() > MAX_ID_BYTES {
@@ -716,6 +752,13 @@ impl Compiler {
                     "the entry cannot supply unit evidence",
                 ));
             }
+        }
+        if let Some(package) = proof.filter(|bytes| bytes.len() > self.limits.source_bytes) {
+            return Err(Diagnostic {
+                unit: Some("<proof>".into()),
+                span: 0..package.len(),
+                ..Diagnostic::limit("package byte limit exceeded")
+            });
         }
         let source = check::scan_entry(source, self.limits.source_bytes).map_err(|mut error| {
             if let Some(id) = entry_id {
@@ -730,7 +773,7 @@ impl Compiler {
             resolve,
             Some(read_unit),
             imports,
-            None,
+            proof,
         )
     }
 

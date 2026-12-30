@@ -465,6 +465,42 @@ reject_large 'source byte limit exceeded' replay "$tmp/limit" < "$pack"
 reject_large '<proof>:0..1048577: package byte limit exceeded' replay "$claim" < "$tmp/limit"
 reject_large '<proof>:0..1048577: package byte limit exceeded' proof-reference "$claim" < "$tmp/limit"
 
+printf 'x = 7;%1048576sx' '' > "$tmp/large-unit"
+reject_large 'big:0..0: source byte limit exceeded' check --unit "big=$tmp/large-unit" < /dev/null
+printf '.big' | "$cli" prove --source-bytes 1100000 --unit "big=$tmp/large-unit" > "$tmp/large-proof"
+printf '.std.core.Nat' > "$tmp/large-claim"
+"$cli" replay "$tmp/large-claim" --source-bytes 1100000 \
+    --unit "big=$tmp/large-unit" < "$tmp/large-proof"
+printf '.std.core.Nat%65536s' '' > "$tmp/large-type-unit"
+printf '.big%65536s' '' > "$tmp/large-type-claim"
+printf '42' | "$cli" prove > "$tmp/nat-proof"
+"$cli" replay "$tmp/large-type-claim" --unit "big=$tmp/large-type-unit" \
+    < "$tmp/nat-proof"
+printf '%65535s\r\nvalue = missing; value\n' '' > "$tmp/large-bad-unit"
+if printf '.bad' | "$cli" check --unit "bad=$tmp/large-bad-unit" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq "$tmp/large-bad-unit:2:9: unbound name \"missing\"" "$tmp/err"
+if "$cli" eval "$tmp/large-bad-unit" < /dev/null > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq "$tmp/large-bad-unit:2:9: unbound name \"missing\"" "$tmp/err"
+if printf '.big' | "$cli" check --source-bytes 1100000 --resolver-bytes 1 \
+    --unit "big=$tmp/large-unit" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'resolver input byte limit exceeded' "$tmp/err"
+printf '7' | "$cli" check --source-bytes 1100000 --resolver-bytes 1 \
+    --unit "big=$tmp/large-unit"
+if printf '7' | "$cli" check --unit "big=$theorem" --unit "big=$theorem" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'duplicate resolver key' "$tmp/err"
+if printf '7' | "$cli" check --unit "std=$theorem" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'reserved resolver key' "$tmp/err"
+if printf '7' | "$cli" check --evidence "missing=$tmp/large-proof" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'unit evidence requires a claim source' "$tmp/err"
+if printf '7' | "$cli" check --unit "big=$theorem" --portable "big=$tmp/large-proof" \
+    > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
+grep -Fq 'value unit cannot also have producer source' "$tmp/err"
+reject_large 'source byte allowance must be positive' check --source-bytes 0 < /dev/null
+reject_large 'duplicate source byte allowance' check --source-bytes 100 --source-bytes 200 < /dev/null
+
 pred=book/src/examples/predecessor-claim.sigmal
 "$cli" prove < book/src/examples/predecessor-proof.sigmal > "$tmp/pred"
 "$cli" replay "$pred" < "$tmp/pred"
