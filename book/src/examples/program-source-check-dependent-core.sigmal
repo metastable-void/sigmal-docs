@@ -16,6 +16,8 @@
 :: leading parameters, and a result type independent of the matched value.
 :: General recursive headers, trailing parameters, aliases of the child
 :: or fixed argument, and dependent motives remain for the full elaborator.
+:: shortcut: neither arm of a recursive match may mention its parent subject;
+:: the full elaborator must substitute the current constructor there.
 :: shortcut: standalone Successor uses Nat at family slot 0; pass a table
 :: with that profile first until the writer accepts a slot map.
 :: Unsupported syntax or encodings return code 2; at most 255 definitions fit.
@@ -24,9 +26,10 @@
 :: in memory; use checked storage before accepting general compile units.
 :: shortcut: consume trusts resolver-produced row spans; direct callers must
 :: preserve their correspondence with the pinned source revision.
-:: shortcut: encoding and recursor-spine discovery do not spend the shared
-:: work allowance; encoding has a separate depth bound and each Nat
-:: index/level fold stops at 255. Charge both in the full resource contract.
+:: shortcut: encoding, recursor-spine discovery, and parent-capture scans
+:: do not spend the shared work allowance; encoding has a separate depth
+:: bound and each Nat index/level fold stops at 255. Charge these scans
+:: in the full resource contract.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -1686,12 +1689,28 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
         };
     };
 };
+:: DECISION(2026-12-31): Reject parent-subject references in either arm of a recursive match. Why: a recursor step would reuse the original call's subject and compute a wrong answer. Rejected: retaining the reference (wrong result).
+parentCaptured = \ (state : RecState) (info : MatchBase)
+    (step : Term) -> Bool = ^ state {
+    Ready => Bool.False;
+    Sealed => Bool.False;
+    Using site => ^ eqWord64 site info.subject.first {
+        False => Bool.False;
+        True => ^ mentions info.base.term 0 {
+            True => Bool.True;
+            False => mentions step 0;
+        };
+    };
+};
 finishStep = \ (s : Check) (info : MatchBase) (step : Term)
     (bottom : Stack) (outerContext : Context) (outerBounds : Bounds)
-    (work : Nat) -> Result Check U8 = Result.Ok Check U8 (replace s
+    (work : Nat) -> Result Check U8 = ^ parentCaptured s.recursion info step {
+    True => Result.Err Check U8 2;
+    False => Result.Ok Check U8 (replace s
         (List.Cons Entry (Entry.Matching (Match.Step (&{
             base = info; step = step;
         }))) bottom) outerContext outerBounds work);
+};
 buildMatchStep = \ (s : Check) (body : Node) (marker : Marker)
     (info : MatchBase) (bottom : Stack) (outerContext : Context)
     (outerBounds : Bounds) -> Result Check U8 = ^ info.parameter {

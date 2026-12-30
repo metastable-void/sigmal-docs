@@ -1383,7 +1383,7 @@ case $(uname -s):$(uname -m) in
             deep-arrow deep-lambda poly-nat nat-match \
             nat-match-application nat-match-nested nat-match-level \
             nat-match-outer nat-recursive nat-recursive-nested-match \
-            nat-recursive-inner-answer \
+            nat-recursive-inner-answer nat-recursive-current-subject \
             nat-recursive-subject \
             nat-recursive-pi nat-two-fixed nat-two-fixed-inner \
             nat-two-fixed-inner-two nat-two-fixed-generic \
@@ -1513,12 +1513,17 @@ case $(uname -s):$(uname -m) in
         done
         eq_prefix='&{ Nat; } = .std.core; Eq = \ (T : $ { 0 }) (x : T) (y : T) -> $ { 0 } = #{ Refl : Eq T x x; }; answer : Eq Nat (.p) '
         for proof_case in nat-recursive-nested-match \
-            nat-recursive-inner-answer list-recursive-nested-match; do
+            nat-recursive-inner-answer nat-recursive-current-subject \
+            list-recursive-nested-match; do
             expected=2
             wrong=3
             if test "$proof_case" = nat-recursive-inner-answer; then
                 expected=1
                 wrong=0
+            fi
+            if test "$proof_case" = nat-recursive-current-subject; then
+                expected=3
+                wrong=4
             fi
             printf '%s%s = Eq.Refl Nat %s;' \
                 "$eq_prefix" "$expected" "$expected" |
