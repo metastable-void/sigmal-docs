@@ -7,8 +7,8 @@
 :: Two-arm Nat and List matches lower to their shared-kernel eliminators.
 :: The caller checks the term and supplies matching family rows.
 :: A recursive definition uses the matched child's eliminator hypothesis.
-:: shortcut: this source checker accepts a direct defining match, at most one
-:: fixed parameter, and a result type independent of the matched value. General
+:: shortcut: this source checker accepts a direct defining match, unchanged
+:: leading parameters, and a result type independent of the matched value. General
 :: recursive headers, aliases of the child or fixed argument, and dependent
 :: motives remain for the full elaborator.
 :: shortcut: standalone Successor uses Nat at family slot 0; pass a table
@@ -466,32 +466,33 @@ activeBound = \ (b : Bound) -> Bool = ^ b.slot {
     None => Bool.False;
     Some slot => eqWord64 slot 255;
 };
-RecArgs = &{ child : Nat; fixed : Option Nat; };
-afterSubject = \ (rest : Bounds) (child : Nat) (fixed : Nat)
+RecArgs = &{ child : Nat; firstFixed : Nat; fixedCount : Nat; };
+:: An accepted recursive match closes through its defining lambdas only;
+:: rowAllowed rejects a wrapper before the definition can be checked.
+countFixed = \ (rest : Bounds) -> Option Nat = ^ rest {
+    Nil => Option.None Nat;
+    Cons next tail => ^ activeBound next {
+        True => Option.Some Nat 0;
+        False => ^ localBound next {
+            False => Option.None Nat;
+            True => ^ countFixed tail {
+                None => Option.None Nat;
+                Some count => Option.Some Nat (Nat.S count);
+            };
+        };
+    };
+};
+afterSubject = \ (rest : Bounds) (child : Nat) (firstFixed : Nat)
     -> Option RecArgs = ^ rest {
     Nil => Option.None RecArgs;
     Cons subject remaining => ^ localBound subject {
         False => Option.None RecArgs;
-        True => ^ remaining {
-            Nil => Option.None RecArgs;
-            Cons next tail => ^ activeBound next {
-                True => Option.Some RecArgs (&{
-                    child = child; fixed = Option.None Nat;
-                });
-                False => ^ localBound next {
-                    False => Option.None RecArgs;
-                    True => ^ tail {
-                        Nil => Option.None RecArgs;
-                        Cons active _ => ^ activeBound active {
-                            False => Option.None RecArgs;
-                            True => Option.Some RecArgs (&{
-                                child = child;
-                                fixed = Option.Some Nat fixed;
-                            });
-                        };
-                    };
-                };
-            };
+        True => ^ countFixed remaining {
+            None => Option.None RecArgs;
+            Some count => Option.Some RecArgs (&{
+                child = child; firstFixed = firstFixed;
+                fixedCount = count;
+            });
         };
     };
 };
@@ -534,26 +535,21 @@ selfHead = \ (term : Term) -> Bool = ^ term {
     Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
     Atom _ => Bool.False;
 };
-recursiveSpine = \ (function : Term) (argument : Term)
-    (expected : RecArgs) -> Bool = ^ varAt argument expected.child {
-    False => Bool.False;
-    True => ^ expected.fixed {
-        None => selfHead function;
-        Some fixed => ^ asApp function {
-            None => Bool.False;
-            Some applied => ^ selfHead applied.left {
-                False => Bool.False;
-                True => varAt applied.right fixed;
-            };
+fixedSpine = \ (count : Nat) (function : Term) (depth : Nat)
+    -> Bool = ^ count {
+    Zero => selfHead function;
+    S remaining => ^ asApp function {
+        None => Bool.False;
+        Some applied => ^ varAt applied.right depth {
+            False => Bool.False;
+            True => fixedSpine remaining applied.left (Nat.S depth);
         };
     };
 };
-hasSelfHead = \ (term : Term) -> Bool = ^ selfHead term {
-    True => Bool.True;
-    False => ^ asApp term {
-        None => Bool.False;
-        Some applied => selfHead applied.left;
-    };
+recursiveSpine = \ (function : Term) (argument : Term)
+    (expected : RecArgs) -> Bool = ^ varAt argument expected.child {
+    False => Bool.False;
+    True => fixedSpine expected.fixedCount function expected.firstFixed;
 };
 nearestMatch = \ (stack : Stack) -> Option MatchBase = ^ stack {
     Nil => Option.None MatchBase;
@@ -664,10 +660,7 @@ application = \ (s : Check) (t : Row) -> Result Check U8 =
             Cons function tail => ^ function {
                 Binder _ => Result.Err Check U8 8;
                 Matching _ => Result.Err Check U8 8;
-                Value fun => ^ hasSelfHead fun.term {
-                    False => plainCall s t arg fun tail;
-                    True => tryRecursive s t arg fun tail;
-                };
+                Value fun => tryRecursive s t arg fun tail;
             };
         };
     };
