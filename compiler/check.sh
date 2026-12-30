@@ -1448,6 +1448,14 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-source-three-key-reference.cbor"
         cmp "$work/dependent-source-three-key-replayed.cbor" \
             "$work/dependent-source-three-key-reference.cbor"
+        printf '.p' | "$cli" x86_64-exe run program --startup linux \
+            --portable "p=$work/dependent-source-three-key.cbor" \
+            > "$work/dependent-source-three-key-exe"
+        chmod +x "$work/dependent-source-three-key-exe"
+        printf '\007\000\377' | timeout 10 \
+            "$work/dependent-source-three-key-exe" \
+            > "$work/dependent-source-three-key-result"
+        printf '\003' | cmp - "$work/dependent-source-three-key-result"
         "$cli" prove < book/src/examples/source-structural-choice.sigmal \
             > "$work/source-structural-choice.cbor"
         cmp "$work/source-structural-choice.cbor" \
