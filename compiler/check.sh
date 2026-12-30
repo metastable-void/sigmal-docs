@@ -1166,6 +1166,14 @@ case $(uname -s):$(uname -m) in
             > "$work/runtime-nat-pred.cbor"
         "$work/dependent-proof-caller" --stdin-pred \
             < "$work/runtime-nat-pred.cbor"
+        "$cli" prove < book/src/examples/selfhost-list-nil.sigmal \
+            > "$work/selfhost-list-nil.cbor"
+        "$work/dependent-proof-caller" --stdin-list-nil \
+            < "$work/selfhost-list-nil.cbor"
+        "$cli" prove < book/src/examples/selfhost-list-constructor.sigmal \
+            > "$work/selfhost-list-constructor.cbor"
+        "$work/dependent-proof-caller" --stdin-list \
+            < "$work/selfhost-list-constructor.cbor"
         if "$work/dependent-proof-caller" --stdin \
             < book/src/examples/closed-identity.cbor; then
             exit 1

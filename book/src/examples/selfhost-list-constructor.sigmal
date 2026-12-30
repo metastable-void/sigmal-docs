@@ -1,0 +1,4 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+\ (x : U8) (xs : List U8) -> List U8 = List.Cons U8 x xs

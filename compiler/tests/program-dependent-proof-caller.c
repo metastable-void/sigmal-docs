@@ -93,6 +93,8 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-level") == 0 ||
                        strcmp(argv[1], "--stdin-constructor") == 0 ||
                        strcmp(argv[1], "--stdin-pred") == 0 ||
+                       strcmp(argv[1], "--stdin-list") == 0 ||
+                       strcmp(argv[1], "--stdin-list-nil") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -140,6 +142,52 @@ int main(int argc, char **argv) {
             changed[0x5f] = 0x81;
             if (replay(changed, length) != 2)
                 return 99;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-list") == 0) {
+            if (replay(package, length) != 257 ||
+                replay_at(package, length, 0) != 3 ||
+                framed_goal("nat", package, length) != 1)
+                return 161;
+            static const uint8_t key[] = {0x64, 'C', 'o', 'n', 's'};
+            for (size_t i = 0; i + sizeof(key) <= length; ++i) {
+                if (memcmp(package + i, key, sizeof(key)) != 0)
+                    continue;
+                package[i + 1] = 'X';
+                if (replay(package, length) != 2)
+                    return 162;
+                package[i] = 0x63;
+                memcpy(package + i + 1, "Nil", 3);
+                memmove(package + i + 4, package + i + 5,
+                        length - i - 5);
+                return replay(package, length - 1) == 1 ? 0 : 164;
+            }
+            return 163;
+        }
+        if (strcmp(argv[1], "--stdin-list-nil") == 0) {
+            static const uint8_t caller[] = {
+                0x82,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x62, 'U', '8',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x64, 'L', 'i', 's', 't',
+                0x83, 5, 0x82, 10, 1, 0x82, 10, 0,
+            };
+            static const uint8_t wrong[] = {
+                0x82,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x62, 'U', '8',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x64, 'L', 'i', 's', 't',
+                0x83, 5, 0x82, 10, 1,
+                0x83, 5, 0x82, 10, 1, 0x82, 10, 0,
+            };
+            if (replay(package, length) != 257 ||
+                framed_structural_goal(caller, sizeof(caller),
+                                       package, length) != 257 ||
+                framed_structural_goal(wrong, sizeof(wrong),
+                                       package, length) != 1)
+                return 165;
             return 0;
         }
         if (strcmp(argv[1], "--stdin-no-nat-unit") == 0) {

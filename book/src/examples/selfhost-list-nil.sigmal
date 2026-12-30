@@ -1,0 +1,4 @@
+&{ List; } = .std.core;
+&{ U8; } = .machine;
+
+List.Nil U8

@@ -23,8 +23,8 @@ cons = List.Cons U8;
 :: DECISION(2026-12-30): Represent the Nat recursor as an applied atom. Why: ordinary application checks every arm and preserves lazy induction hypotheses. Rejected: a separate case term (it duplicates substitution and application rules).
 Atom = #{ Nat; Unit; UnitValue; Number(value : U64); Successor;
     NatRec(level : Nat);
-    StructuralFamily(index : Nat);
-    StructuralConstructor(ref : &{ family : Nat; key : Bytes; });
+    FamilyRef(index : Nat);
+    ConstructorRef(ref : &{ family : Nat; key : Bytes; });
 };
 Term = #{
     Var(i : Nat);
@@ -40,7 +40,7 @@ Definition = &{ ty : Term; body : Term; };
 Definitions = List Definition;
 Context = List Term;
 :: DECISION(2026-12-30): Resolve structural atoms through checked family rows. Why: package terms cannot authorize undeclared types or constructors. Rejected: storing term signatures inside Atom (nested recursive data).
-Family = #{ ProfileNat; ProfileUnit;
+Family = #{ ProfileNat; ProfileUnit; ProfileList; ProfileU8;
     Structural(info : &{ level : Nat; keys : List Bytes; });
 };
 Families = List Family;
@@ -151,16 +151,36 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
     ProfileNat => ^ right {
         ProfileNat => okBool Bool.True work;
         ProfileUnit => okBool Bool.False work;
+        ProfileList => okBool Bool.False work;
+        ProfileU8 => okBool Bool.False work;
         Structural _ => okBool Bool.False work;
     };
     ProfileUnit => ^ right {
         ProfileNat => okBool Bool.False work;
         ProfileUnit => okBool Bool.True work;
+        ProfileList => okBool Bool.False work;
+        ProfileU8 => okBool Bool.False work;
+        Structural _ => okBool Bool.False work;
+    };
+    ProfileList => ^ right {
+        ProfileNat => okBool Bool.False work;
+        ProfileUnit => okBool Bool.False work;
+        ProfileList => okBool Bool.True work;
+        ProfileU8 => okBool Bool.False work;
+        Structural _ => okBool Bool.False work;
+    };
+    ProfileU8 => ^ right {
+        ProfileNat => okBool Bool.False work;
+        ProfileUnit => okBool Bool.False work;
+        ProfileList => okBool Bool.False work;
+        ProfileU8 => okBool Bool.True work;
         Structural _ => okBool Bool.False work;
     };
     Structural a => ^ right {
         ProfileNat => okBool Bool.False work;
         ProfileUnit => okBool Bool.False work;
+        ProfileList => okBool Bool.False work;
+        ProfileU8 => okBool Bool.False work;
         Structural b => ^ sameNat a.level b.level {
             False => okBool Bool.False work;
             True => ^ keysInWork a.keys b.keys work {
@@ -194,6 +214,8 @@ checkFamilies = \ (families : Families) -> Nat
         ^ family {
         ProfileNat => checkFamilies rest work;
         ProfileUnit => checkFamilies rest work;
+        ProfileList => checkFamilies rest work;
+        ProfileU8 => checkFamilies rest work;
         Structural info => ^ uniqueKeysWork info.keys work {
             Err code => failBool code;
             Ok valid => ^ valid.value {
@@ -413,8 +435,8 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
             UnitValue => Option.None Term;
             Number _ => Option.None Term;
             NatRec _ => Option.None Term;
-            StructuralFamily _ => Option.None Term;
-            StructuralConstructor _ => Option.None Term;
+            FamilyRef _ => Option.None Term;
+            ConstructorRef _ => Option.None Term;
         };
         Var _ => Option.None Term;
         Def _ => Option.None Term;
@@ -435,8 +457,8 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
         UnitValue => Option.None Term;
         Successor => Option.None Term;
         NatRec _ => Option.None Term;
-        StructuralFamily _ => Option.None Term;
-        StructuralConstructor _ => Option.None Term;
+        FamilyRef _ => Option.None Term;
+        ConstructorRef _ => Option.None Term;
     };
     Var _ => Option.None Term;
     Def _ => Option.None Term;
@@ -458,8 +480,8 @@ natRecParts = \ (term : Term) -> Option NatRecParts = ^ term {
                     Nat => noNatRec; Unit => noNatRec;
                     UnitValue => noNatRec; Number _ => noNatRec;
                     Successor => noNatRec;
-                    StructuralFamily _ => noNatRec;
-                    StructuralConstructor _ => noNatRec;
+                    FamilyRef _ => noNatRec;
+                    ConstructorRef _ => noNatRec;
                 };
                 Var _ => noNatRec; Def _ => noNatRec;
                 Sort _ => noNatRec; Pi _ => noNatRec;
@@ -487,8 +509,8 @@ zeroNat = \ (term : Term) -> Bool = ^ term {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Successor => Bool.False;
         NatRec _ => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
     Var _ => Bool.False; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
@@ -578,48 +600,48 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
         Nat => Bool.True; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
     Unit => ^ b {
         Nat => Bool.False; Unit => Bool.True;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
     UnitValue => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.True; Number _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
     Number n => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number m => eqWord64 n m;
         Successor => Bool.False; NatRec _ => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
     Successor => ^ b {
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.True;
         NatRec _ => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
     NatRec level => ^ b {
         NatRec other => sameNat level other;
         Nat => Bool.False; Unit => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False;
         Successor => Bool.False;
-        StructuralFamily _ => Bool.False;
-        StructuralConstructor _ => Bool.False;
+        FamilyRef _ => Bool.False;
+        ConstructorRef _ => Bool.False;
     };
-    StructuralFamily _ => Bool.False;
-    StructuralConstructor _ => Bool.False;
+    FamilyRef _ => Bool.False;
+    ConstructorRef _ => Bool.False;
 };
 sameFamilyAt = \ (families : Families) (left : Nat) (right : Nat)
     (work : Nat) -> Result (Progress Bool) U8 = ^ familyAt left families {
@@ -640,18 +662,18 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
     Number _ => okBool (sameAtom a b) work;
     Successor => okBool (sameAtom a b) work;
     NatRec _ => okBool (sameAtom a b) work;
-    StructuralFamily i => ^ b {
-        StructuralFamily j => sameFamilyAt families i j work;
+    FamilyRef i => ^ b {
+        FamilyRef j => sameFamilyAt families i j work;
         Nat => okBool Bool.False work;
         Unit => okBool Bool.False work;
         UnitValue => okBool Bool.False work;
         Number _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
-        StructuralConstructor _ => okBool Bool.False work;
+        ConstructorRef _ => okBool Bool.False work;
     };
-    StructuralConstructor r => ^ b {
-        StructuralConstructor s => ^ sameBytesWork work r.key s.key {
+    ConstructorRef r => ^ b {
+        ConstructorRef s => ^ sameBytesWork work r.key s.key {
             Err code => failBool code;
             Ok sameKey => ^ sameKey.value {
                 False => okBool Bool.False sameKey.work;
@@ -665,7 +687,7 @@ sameAtomChecked = \ (families : Families) (a : Atom) (b : Atom)
         Number _ => okBool Bool.False work;
         Successor => okBool Bool.False work;
         NatRec _ => okBool Bool.False work;
-        StructuralFamily _ => okBool Bool.False work;
+        FamilyRef _ => okBool Bool.False work;
     };
 };
 natRecType = \ (level : Nat) -> Term = {
@@ -683,6 +705,22 @@ natRecType = \ (level : Nat) -> Term = {
     answer = pi nat (app (Term.Var 3) (Term.Var 0));
     pi motive (pi base (pi step answer))
 };
+listAt = \ (family : Nat) (element : Term) -> Term = Term.App (&{
+    left = Term.Atom (Atom.FamilyRef family); right = element;
+});
+listNilType = \ (family : Nat) -> Term = Term.Pi (&{
+    left = Term.Sort 0; right = listAt family (Term.Var 0);
+});
+listConsType = \ (family : Nat) -> Term = Term.Pi (&{
+    left = Term.Sort 0;
+    right = Term.Pi (&{
+        left = Term.Var 0;
+        right = Term.Pi (&{
+            left = listAt family (Term.Var 1);
+            right = listAt family (Term.Var 2);
+        });
+    });
+});
 conv = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> Result (Progress Bool) U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Term) (_ : Nat)
@@ -827,15 +865,19 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                     right = Term.Atom Atom.Nat;
                 })) spare;
                 NatRec level => okTerm (natRecType level) spare;
-                StructuralFamily index => ^ familyAt index families {
+                FamilyRef index => ^ familyAt index families {
                     None => failTerm 2;
                     Some family => ^ family {
                         Structural info => okTerm (Term.Sort info.level) spare;
                         ProfileNat => failTerm 2;
                         ProfileUnit => failTerm 2;
+                        ProfileList => okTerm (Term.Pi (&{
+                            left = Term.Sort 0; right = Term.Sort 0;
+                        })) spare;
+                        ProfileU8 => okTerm (Term.Sort 0) spare;
                     };
                 };
-                StructuralConstructor ref => ^ familyAt ref.family families {
+                ConstructorRef ref => ^ familyAt ref.family families {
                     None => failTerm 2;
                     Some family => ^ family {
                         Structural info => ^ keyInWork info.keys ref.key
@@ -844,12 +886,22 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                             Ok found => ^ found.value {
                                 False => failTerm 2;
                                 True => okTerm (Term.Atom
-                                    (Atom.StructuralFamily ref.family))
+                                    (Atom.FamilyRef ref.family))
                                     found.work;
                             };
                         };
                         ProfileNat => failTerm 2;
                         ProfileUnit => failTerm 2;
+                        ProfileList => ^ sameBytes ref.key
+                            (bytes.toList b"Nil") {
+                            True => okTerm (listNilType ref.family) spare;
+                            False => ^ sameBytes ref.key
+                                (bytes.toList b"Cons") {
+                                True => okTerm (listConsType ref.family) spare;
+                                False => failTerm 2;
+                            };
+                        };
+                        ProfileU8 => failTerm 2;
                     };
                 };
             };
