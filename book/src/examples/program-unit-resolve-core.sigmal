@@ -20,6 +20,11 @@
 :: or 1 through its end field
 :: from an exact `name = .key;` initializer. Kind 11 is a finite sort after
 :: its kind-2 numeral child; its span covers the whole expression.
+:: Kind 16 opens the current definition's name for a direct lambda body
+:: that refers to itself; the checker must validate every recursive call.
+:: shortcut: grouping or ascribing the entire recursive lambda does not
+:: open this seed's self scope; the complete resolver must follow the
+:: defining-chain grammar.
 :: Err is one byte: 1 syntax, 2 unsupported, 3 allowance,
 :: 4 depth, 5 unbound, 6 duplicate, or a scanner fault (248 through 253).
 :: shortcut: complete source and parser calls retain scratch; use pinned
@@ -423,6 +428,24 @@ parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
+startsLambda = \ (rows : Rows) -> Bool = ^ rows {
+    Nil => Bool.False;
+    Cons first _ => eqWord8 first.kind 92;
+};
+containsSelf = \ (fuel : Nat) (owner : U64) (bytes : Bytes) -> Bool =
+    ^ fuel {
+    Zero => Bool.False;
+    S k => ^ token bytes {
+        None => Bool.False;
+        Some current => ^ eqWord8 current.kind 8 {
+            False => containsSelf k owner current.rest;
+            True => ^ eqWord64 current.end owner {
+                True => Bool.True;
+                False => containsSelf k owner current.rest;
+            };
+        };
+    };
+};
 unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
     (size : U64)
     (bytes : Bytes) (names : Bindings) (out : Chunks) (allowance : U32)
@@ -453,16 +476,35 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                         False => error 1;
                         True => ^ lookup source base size first.first first.end names {
                             Some _ => error 6;
-                            None => ^ parseInitializer source base size names rhs
+                            None => ^ parseInitializer source base size
+                                (^ startsLambda rhs {
+                                    False => names;
+                                    True => binding (&{
+                                        end = first.end;
+                                        text = at source base first.first;
+                                        first = first.first;
+                                    }) names;
+                                }) rhs
                                 part.stopFirst allowance external secondExternal {
                                 Err code => Result.Err Bytes Bytes code;
-                                Ok tree => unit k part.remaining source base size part.tail
-                                    (binding (&{ end = first.end;
-                                        text = at source base first.first;
-                                        first = first.first; }) names)
-                                    (chunk (record 9 first.first
-                                        part.stopEnd nil) (chunk tree out))
-                                    allowance external secondExternal;
+                                Ok tree => {
+                                    prior = ^ containsSelf (length tree)
+                                        first.first tree {
+                                        False => out;
+                                        True => chunk (record 16 first.first
+                                            first.end nil) out;
+                                    };
+                                    unit k part.remaining source base size
+                                        part.tail (binding (&{
+                                            end = first.end;
+                                            text = at source base first.first;
+                                            first = first.first;
+                                        }) names)
+                                        (chunk (record 9 first.first
+                                            part.stopEnd nil)
+                                            (chunk tree prior))
+                                        allowance external secondExternal
+                                };
                             };
                         };
                     };

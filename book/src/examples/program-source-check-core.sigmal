@@ -459,7 +459,7 @@ hasSpan = \ (kind : U8) -> Bool = ^ ltWord8 kind 4 {
         False => ^ eqWord8 kind 9 {
             True => Bool.True;
             False => ^ ltWord8 kind 16 {
-                False => Bool.False;
+                False => eqWord8 kind 16;
                 True => ^ ltWord8 kind 11 {
                     True => eqWord8 kind 11;
                     False => Bool.True;
@@ -516,7 +516,7 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
                                     True => Result.Err Check U8 2;
                                     False => ^ ltWord8 11 t.kind {
                                         False => Result.Err Check U8 8;
-                                        True => ^ ltWord8 t.kind 16 {
+                                        True => ^ ltWord8 t.kind 17 {
                                             True => Result.Err Check U8 2;
                                             False => Result.Err Check U8 8;
                                         };

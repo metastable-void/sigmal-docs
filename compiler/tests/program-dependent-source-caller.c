@@ -60,6 +60,11 @@ static const char nat_match_level_source[] =
 static const char nat_match_outer_source[] =
     "Nat = .nat; \\ (A : $ { 0 }) (a : A) (n : Nat) -> A = "
     "^ n { Zero => a; S k => a; }";
+static const char nat_recursive_source[] =
+    "Nat=.nat;down=\\ (n:Nat)->Nat=^ n {Zero=>0;S k=>down k;};down 4";
+static const char nat_match_inner_lambda_source[] =
+    "Nat=.nat;f=\\ (n:Nat)->Nat=^ n {Zero=>0;"
+    "S k=>(\\ (x:Nat)->Nat=x) k;};f 1";
 static const char list_identity_source[] =
     "Nat = .nat; List = .list; "
     "\\ (xs : List Nat) -> List Nat = xs";
@@ -75,6 +80,20 @@ static const char list_constructor_source[] =
     "Nat = .nat; List = .list; L = List; "
     "\\ (A : $ { 0 }) (x : A) -> List A = "
     "L.Cons A x (L .Nil A)";
+#define APPEND_HEAD "Nat=.nat;List=.list;append=\\ (ys:List Nat) " \
+    "(xs:List Nat)->List Nat=^ xs {Nil=>ys;Cons h t=>"
+#define APPEND_TAIL ";};append (List.Cons Nat 3 (List.Nil Nat)) " \
+    "(List.Cons Nat 1 (List.Cons Nat 2 (List.Nil Nat)))"
+static const char list_append_source[] = APPEND_HEAD
+    "List.Cons Nat h (append ys t)" APPEND_TAIL;
+static const char list_to_nat_source[] =
+    "Nat=.nat;List=.list;zeroOnList=\\ (xs:List Nat)->Nat="
+    "^ xs {Nil=>0;Cons h t=>zeroOnList t;};"
+    "zeroOnList (List.Cons Nat 1 (List.Nil Nat))";
+static const char list_repeat_source[] =
+    "Nat=.nat;List=.list;rep=\\ (n:Nat)->List Nat="
+    "^ n {Zero=>List.Nil Nat;S k=>"
+    "List.Cons Nat 7 (rep k);};rep 2";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
@@ -478,6 +497,55 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 52;
+    if (source_two("nat", "list", list_append_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 54;
+    static const char *const bad_append[] = {
+        APPEND_HEAD "List.Cons Nat h (append ys xs)" APPEND_TAIL,
+        APPEND_HEAD "List.Cons Nat h (append xs t)" APPEND_TAIL,
+        APPEND_HEAD "List.Cons Nat h (append ys)" APPEND_TAIL,
+        APPEND_HEAD "List.Cons Nat h append" APPEND_TAIL,
+        "Nat=.nat;List=.list;append=\\ (ys:List Nat) "
+            "(xs:List Nat)->List Nat=^ xs {"
+            "Nil=>append ys xs;Cons h t=>t;};append",
+        "Nat=.nat;List=.list;id=\\ (x:List Nat)->List Nat=x;"
+            "append=\\ (ys:List Nat)(xs:List Nat)->List Nat="
+            "id (^ xs {Nil=>ys;Cons h t=>"
+            "List.Cons Nat h (append ys t);});append",
+        "Nat=.nat;List=.list;append=\\ (ys:List Nat) "
+            "(xs:List Nat)->$ { 0 }=^ xs {"
+            "Nil=>List Nat;Cons h t=>append ys t;};append",
+    };
+    for (size_t i = 0; i < sizeof(bad_append) / sizeof(bad_append[0]); ++i) {
+        if (source_two("nat", "list", bad_append[i], answer,
+                       sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 55;
+    }
+    if (source_key("nat", nat_recursive_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_key("nat", "Nat=.nat;down=\\ (n:Nat)->Nat="
+                   "^ n {Zero=>0;S k=>down n;};down 4",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 56;
+    if (source_key("nat", nat_match_inner_lambda_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_two("nat", "list", list_to_nat_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length) ||
+        source_two("nat", "list", list_repeat_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 57;
+    if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat=^ n {"
+                   "Zero=>0;S k=>^ k {Zero=>0;S j=>f n j;};};f 1",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 58;
     if (source_two("nat", "list", "Nat=.nat;List=.list;"
                    "\\ (List : $ { 0 }) -> $ { 0 } = List.Nil",
                    answer, sizeof(answer), &length) != 4 ||
@@ -611,6 +679,22 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "list-constructor") == 0) {
         text = list_constructor_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-append") == 0) {
+        text = list_append_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "nat-recursive") == 0)
+        text = nat_recursive_source;
+    else if (argc == 2 && strcmp(argv[1], "nat-match-inner-lambda") == 0)
+        text = nat_match_inner_lambda_source;
+    else if (argc == 2 && strcmp(argv[1], "list-to-nat") == 0) {
+        text = list_to_nat_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-repeat") == 0) {
+        text = list_repeat_source;
         two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)
