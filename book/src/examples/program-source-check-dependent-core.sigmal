@@ -1035,7 +1035,60 @@ definition = \ (s : Check) (t : Row) -> Result Check U8 =
         };
     };
 };
-applyRow = \ (t : Row) (source : Bytes) (base : U64)
+isListFamilyTerm = \ (term : Term) -> Bool = ^ term {
+    Atom atom => ^ atom {
+        FamilyRef family => kernel.sameNat family 2;
+        Nat => Bool.False; Unit => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Successor => Bool.False; NatRec _ => Bool.False;
+        Rec _ => Bool.False; ConstructorRef _ => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False;
+};
+finishProjection = \ (s : Check) (t : Row) (rest : Stack)
+    (key : Bytes) (work : Nat) -> Result Check U8 = {
+    constructor = Term.Atom (Atom.ConstructorRef (&{
+        family = 2; key = key;
+    }));
+    chosen = node constructor t.first t.end;
+    Result.Ok Check U8 (replace s
+        (List.Cons Entry (Entry.Value chosen) rest)
+        s.context s.bounds work)
+};
+projection = \ (s : Check) (t : Row)
+    (source : Bytes) (base : U64) -> Result Check U8 = ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons entry rest => ^ entry {
+        Binder _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 8;
+        Value receiver => ^ kernel.infer s.fuel s.families s.defs
+            s.context receiver.term s.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+                receiver.term inferred.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok exposed => ^ isListFamilyTerm exposed.value {
+                    False => Result.Err Check U8 7;
+                    True => ^ keyIs t source base
+                        (.std.core.bytes.toList b"Nil") {
+                        True => finishProjection s t rest
+                            (.std.core.bytes.toList b"Nil") exposed.work;
+                        False => ^ keyIs t source base
+                            (.std.core.bytes.toList b"Cons") {
+                            True => finishProjection s t rest
+                                (.std.core.bytes.toList b"Cons") exposed.work;
+                            False => Result.Err Check U8 7;
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
     (end : U64) (s : Check) -> Result Check U8 =
     ^ simple.validRow t base end {
     False => Result.Err Check U8 8;
@@ -1106,6 +1159,15 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64)
                 };
             };
         };
+    };
+};
+applyRow = \ (t : Row) (source : Bytes) (base : U64)
+    (end : U64) (s : Check) -> Result Check U8 =
+    ^ eqWord8 t.kind 15 {
+    False => applyOrdinaryRow t source base end s;
+    True => ^ simple.validRow t base end {
+        False => Result.Err Check U8 8;
+        True => projection s t source base;
     };
 };
 consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)

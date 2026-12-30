@@ -1285,7 +1285,8 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
-        for proof_case in list-identity list-match list-match-tail; do
+        for proof_case in list-identity list-match list-match-tail \
+            list-constructor; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \

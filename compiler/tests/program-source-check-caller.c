@@ -177,6 +177,7 @@ int check_source_check(void) {
         !fails("a=b;b=0;a", 5) ||
         !fails("a=0;a=1;a", 6) ||
         !fails("$ { 0 }", 2) ||
+        !fails("Nat.Nil", 2) ||
         !fails("18446744073709551616", 2))
         return 20;
     {

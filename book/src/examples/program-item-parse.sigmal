@@ -11,13 +11,17 @@
 :: Ok is a child-before-parent list of kind/start/end records: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
 :: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
-:: 13 second arm key, 14 match close. Checking constructor keys belongs to
+:: 13 second arm key, 14 match close, 15 projection with the key span.
+:: Checking constructor keys belongs to
 :: the dependent source checker. After kind 13, each kind 6 has no domain
 :: row; a match checker supplies each constructor-field type before kind 7.
+:: shortcut: projection takes a bare text receiver and key; extend it with
+:: the full key and receiver grammar before using this as a general parser.
 :: shortcut: only a nullary first arm and a one- or two-binder second arm
 :: have rows; generalize the arm stream when other families are elaborated.
 :: Leaf and binder spans cover their tokens. The outermost composite row
-:: includes grouping; inner lambda closes retain their written spans.
+:: includes grouping except a projection's key row; inner lambda closes
+:: retain their written spans.
 :: Err is one byte: 1 invalid, 2 unsupported, 3 step allowance spent,
 :: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
 :: Each written lambda parameter counts toward this seed's 63-level tree limit.
@@ -577,6 +581,26 @@ sigilOpensBrace = \ (t : Token) -> Bool = ^ braceSigil t.kind {
         Some next => eqWord8 next.kind 123;
     };
 };
+projectLeaf = \ (s : State) (t : Token) -> Step = ^ s.rows {
+    Nil => Step.Failure 1;
+    Cons receiver _ => ^ eqWord8 receiver.kind 1 {
+        False => Step.Failure 1;
+        True => {
+            projected = &{ kind = 1 : U8; first = receiver.first;
+                end = t.end; depth = 2 : U8; };
+            ^ merge s.current projected
+                (entry (&{ kind = 15; first = t.first; end = t.end; })
+                    s.rows) {
+                Err code => Step.Failure code;
+                Ok joined => Step.Continue (&{
+                    frames = s.frames; arrows = s.arrows;
+                    depth = s.depth; current = Option.Some Tree joined.tree;
+                    previous = t.end; rows = joined.rows;
+                });
+            }
+        };
+    };
+};
 ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
     True => ^ t.rest {
         Cons _ _ => Step.Failure 1;
@@ -707,9 +731,12 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                                 }
                             };
                         };
-                        False => ^ eqWord8 t.kind 0 {
-                            True => Step.Failure 1;
-                            False => Step.Failure 2;
+                        False => ^ eqWord8 t.kind 15 {
+                            True => projectLeaf s t;
+                            False => ^ eqWord8 t.kind 0 {
+                                True => Step.Failure 1;
+                                False => Step.Failure 2;
+                            };
                         };
                     };
                 };
@@ -750,14 +777,79 @@ matchDelimiter = \ (s : State) (t : Token) -> Step =
     };
 };
 Prepared = &{ current : Token; state : State; };
+plain = \ (t : Token) (s : State) -> Result Prepared U8 =
+    Result.Ok Prepared U8 (&{ current = t; state = s; });
+scannerFault = \ (kind : U8) -> Option U8 =
+    ^ ltWord8 247 kind {
+        False => Option.None U8;
+        True => ^ ltWord8 253 kind {
+            True => Option.Some U8 1;
+            False => Option.Some U8 kind;
+        };
+    };
+prepareProjection = \ (t : Token) (s : State)
+    -> Result Prepared U8 = ^ eqWord8 t.kind 15 {
+    True => Result.Err Prepared U8 2;
+    False => ^ eqWord8 t.kind 1 {
+        False => plain t s;
+        True => ^ token t.rest {
+            None => plain t s;
+            Some dot => ^ eqWord8 dot.kind 46 {
+                False => plain t s;
+                True => ^ token dot.rest {
+                    None => Result.Err Prepared U8 1;
+                    Some key => ^ scannerFault key.kind {
+                    Some code => Result.Err Prepared U8 code;
+                    None => ^ eqWord8 key.kind 1 {
+                        False => Result.Err Prepared U8 2;
+                        True => ^ ltWord64 t.first t.end {
+                            False => Result.Err Prepared U8 1;
+                            True => ^ ltWord64 dot.first dot.end {
+                                False => Result.Err Prepared U8 1;
+                                True => ^ ltWord64 key.first key.end {
+                                    False => Result.Err Prepared U8 1;
+                                    True => ^ ltWord64 dot.first t.end {
+                                        True => Result.Err Prepared U8 1;
+                                        False => ^ ltWord64 key.first dot.end {
+                                            True => Result.Err Prepared U8 1;
+                                            False => Result.Ok Prepared U8 (&{
+                                                current = &{ kind = 15;
+                                                    first = key.first;
+                                                    end = key.end;
+                                                    rest = key.rest; };
+                                                state = &{ frames = s.frames;
+                                                    arrows = s.arrows;
+                                                    depth = s.depth;
+                                                    current = s.current;
+                                                    previous = s.previous;
+                                                    rows = entry (&{ kind = 1;
+                                                        first = t.first;
+                                                        end = t.end; })
+                                                        s.rows;
+                                                };
+                                            });
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                    };
+                };
+            };
+        };
+    };
+};
 prepare = \ (t : Token) (s : State) -> Result Prepared U8 =
     ^ eqWord8 t.kind 11 {
-    False => Result.Ok Prepared U8 (&{ current = t; state = s; });
+    False => prepareProjection t s;
     True => ^ eqWord8 s.depth 63 {
     True => Result.Err Prepared U8 4;
     False => ^ token t.rest {
         None => Result.Err Prepared U8 1;
-        Some numeral => ^ eqWord8 numeral.kind 2 {
+        Some numeral => ^ scannerFault numeral.kind {
+        Some code => Result.Err Prepared U8 code;
+        None => ^ eqWord8 numeral.kind 2 {
             False => Result.Err Prepared U8 1;
             True => ^ ltWord64 t.first numeral.first {
                 False => Result.Err Prepared U8 1;
@@ -779,6 +871,7 @@ prepare = \ (t : Token) (s : State) -> Result Prepared U8 =
                     };
                 };
             };
+        };
         };
     };
     };

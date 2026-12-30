@@ -40,6 +40,42 @@ int check_item_parse(void) {
     scratch[262144] = UINT64_C(0x123456789abcdef0);
     token(input, 1, 0, 1);
     token(input + 17, 1, 2, 3);
+    token(input + 34, 46, 3, 4);
+    token(input + 51, 1, 4, 5);
+    token(input + 68, 5, 5, 5);
+    if (run(input, 5, output, &length) != 0 || length != 4 * 17 ||
+        !equal(output, 0, 1, 0, 1) ||
+        !equal(output, 1, 1, 2, 3) ||
+        !equal(output, 2, 15, 4, 5) ||
+        !equal(output, 3, 4, 0, 5))
+        return 130;
+    token(input, 15, 0, 1);
+    token(input + 17, 5, 1, 1);
+    if (run(input, 2, output, &length) != 4 ||
+        length != 1 || output[0] != 2)
+        return 131;
+    token(input, 1, 0, 1);
+    token(input + 17, 46, 1, 1);
+    token(input + 34, 1, 1, 2);
+    token(input + 51, 5, 2, 2);
+    if (run(input, 4, output, &length) != 4 ||
+        length != 1 || output[0] != 1)
+        return 132;
+    token(input + 17, 46, 1, 2);
+    if (run(input, 4, output, &length) != 4 ||
+        length != 1 || output[0] != 1)
+        return 133;
+    token(input + 34, 251, 0, 0);
+    if (run(input, 3, output, &length) != 4 ||
+        length != 1 || output[0] != 251)
+        return 134;
+    token(input, 11, 0, 7);
+    token(input + 17, 251, 0, 0);
+    if (run(input, 2, output, &length) != 4 ||
+        length != 1 || output[0] != 251)
+        return 135;
+    token(input, 1, 0, 1);
+    token(input + 17, 1, 2, 3);
     token(input + 34, 1, 4, 5);
     token(input + 51, 5, 5, 5);
     if (run(input, 4, output, &length) != 0 || length != 85 ||

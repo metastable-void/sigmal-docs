@@ -71,6 +71,10 @@ static const char list_match_tail_source[] =
     "Nat = .nat; List = .list; "
     "\\ (A : $ { 0 }) (xs : List A) -> List A = "
     "^ xs { Nil => xs; Cons h t => t; }";
+static const char list_constructor_source[] =
+    "Nat = .nat; List = .list; L = List; "
+    "\\ (A : $ { 0 }) (x : A) -> List A = "
+    "L.Cons A x (L .Nil A)";
 static const char nested_arrow_source[] =
     "\\ (A : $ { 0 }) (f : A -> A -> A) (x : A) -> A = f x x";
 static const char shifted_nested_arrow_source[] =
@@ -470,6 +474,18 @@ int check_dependent_source(void) {
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 6)
         return 51;
+    if (source_two("nat", "list", list_constructor_source,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 52;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "\\ (List : $ { 0 }) -> $ { 0 } = List.Nil",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7 ||
+        source_two("nat", "list", "Nat=.nat;List=.list;List.Bogus",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 53;
     if (source_key("nat", nat_match_source,
                    package, sizeof(package), &length) != 0 ||
         !has_form12(package, length) || !replays(package, length))
@@ -591,6 +607,10 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "list-match-tail") == 0) {
         text = list_match_tail_source;
+        two = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "list-constructor") == 0) {
+        text = list_constructor_source;
         two = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "nested-arrow") == 0)
