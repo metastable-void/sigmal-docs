@@ -846,9 +846,9 @@ bindValue = \ (s : Check) (t : Row) (domain : Node)
 listBinder = \ (s : Check) (t : Row) (first : Marker)
     (info : MatchBase) (bottom : Stack) -> Result Check U8 =
     ^ info.parameter {
-    None => Result.Err Check U8 8;
+    None => Result.Err Check U8 2;
     Some parameter => ^ info.tailFirst {
-        Some _ => Result.Err Check U8 8;
+        Some _ => Result.Err Check U8 2;
         None => ^ kernel.shift parameter 0 s.work {
             Err code => Result.Err Check U8 (mapKernel code);
             Ok shifted => {
@@ -881,7 +881,7 @@ firstBinder = \ (s : Check) (t : Row) (domain : Node)
         Value _ => bindValue s t domain rest s.work;
         Binder _ => bindValue s t domain rest s.work;
         Matching state => ^ state {
-            Subject _ => bindValue s t domain rest s.work;
+            Subject _ => Result.Err Check U8 2;
             Step _ => bindValue s t domain rest s.work;
             Base info => ^ info.parameter {
                 Some _ => bindValue s t domain rest s.work;
@@ -914,7 +914,7 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
     Nil => Result.Err Check U8 8;
     Cons entry rest => ^ entry {
         Value domain => firstBinder s t domain rest;
-        Matching _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 2;
         Binder first => ^ rest {
             Nil => Result.Err Check U8 8;
             Cons frame bottom => ^ frame {
@@ -923,7 +923,7 @@ binder = \ (s : Check) (t : Row) -> Result Check U8 =
                     Step _ => Result.Err Check U8 8;
                     Base info => listBinder s t first info bottom;
                 };
-                Binder _ => Result.Err Check U8 8;
+                Binder _ => Result.Err Check U8 2;
                 Value _ => Result.Err Check U8 8;
             };
         };
@@ -943,15 +943,15 @@ beginMatch = \ (s : Check) (list : Bool) -> Result Check U8 =
         };
     };
 :: shortcut: match dispatch still recognizes Nat and List by the first key;
-:: source enum matches return code 7 until dispatch uses the subject type.
+:: other valid arm shapes return unsupported until dispatch uses the type.
 matchSubject = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) -> Result Check U8 =
     ^ keyIs t source base (.std.core.bytes.toList b"Zero") {
     True => beginMatch s Bool.False;
     False => ^ s.withList {
-        False => Result.Err Check U8 7;
+        False => Result.Err Check U8 2;
         True => ^ keyIs t source base (.std.core.bytes.toList b"Nil") {
-            False => Result.Err Check U8 7;
+            False => Result.Err Check U8 2;
             True => beginMatch s Bool.True;
         };
     };
@@ -976,7 +976,7 @@ baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
             inferred.value inferred.work {
             Err code => Result.Err Check U8 (mapKernel code);
             Ok exposed => ^ asListParameter exposed.value {
-                None => Result.Err Check U8 7;
+                None => Result.Err Check U8 2;
                 Some parameter => Result.Ok Check U8 (replace s
                     (List.Cons Entry (Entry.Value
                         (node parameter t.first t.end))
@@ -997,22 +997,22 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
     Nil => Result.Err Check U8 8;
     Cons entry rest => ^ entry {
         Binder _ => Result.Err Check U8 8;
-        Matching _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 2;
         Value branch => ^ rest {
             Nil => Result.Err Check U8 8;
             Cons next tail => ^ next {
-                Value _ => Result.Err Check U8 8;
+                Value _ => Result.Err Check U8 2;
                 Binder _ => Result.Err Check U8 8;
                 Matching state => ^ state {
-                    Base _ => Result.Err Check U8 8;
-                    Step _ => Result.Err Check U8 8;
+                    Base _ => Result.Err Check U8 2;
+                    Step _ => Result.Err Check U8 2;
                     Subject subject => {
                         key = ^ subject.list {
                             False => .std.core.bytes.toList b"S";
                             True => .std.core.bytes.toList b"Cons";
                         };
                         ^ keyIs t source base key {
-                            False => Result.Err Check U8 7;
+                            False => Result.Err Check U8 2;
                             True => ^ claimOf s branch.term branch.claim {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
@@ -1129,7 +1129,7 @@ matchStep = \ (s : Check) (_ : Row) (body : Node)
     Step _ => Result.Err Check U8 8;
     Base info => ^ info.parameter {
         Some _ => ^ info.tailClosed {
-            False => Result.Err Check U8 8;
+            False => Result.Err Check U8 2;
             True => ^ info.tailFirst {
                 None => Result.Err Check U8 8;
                 Some site => ^ s.bounds {
@@ -1183,11 +1183,11 @@ afterMatch = \ (s : Check) (subject : Node) (result : Check) -> Check =
 matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
     Cons entry rest => ^ entry {
-        Value _ => Result.Err Check U8 7;
+        Value _ => Result.Err Check U8 2;
         Binder _ => Result.Err Check U8 8;
         Matching state => ^ state {
-            Subject _ => Result.Err Check U8 8;
-            Base _ => Result.Err Check U8 8;
+            Subject _ => Result.Err Check U8 2;
+            Base _ => Result.Err Check U8 2;
             Step found => ^ kernel.shift found.base.ty 0 s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok shifted => {

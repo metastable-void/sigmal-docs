@@ -554,8 +554,61 @@ int check_item_parse(void) {
         return 115;
     token(input + 10 * 17, 1, 26, 27);
     if (run(input, sizeof(list_match) / sizeof(list_match[0]),
-            output, &length) != 4 || length != 1 || output[0] != 2)
+            output, &length) != 4 || length != 1 || output[0] != 1)
         return 116;
+    {
+        const uint8_t kinds[] = {94, 1, 123, 1, 129, 2, 59, 125, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 4 * 17 || !equal(output, 0, 1, 1, 2) ||
+            !equal(output, 1, 12, 3, 4) ||
+            !equal(output, 2, 2, 5, 6) ||
+            !equal(output, 3, 14, 0, 8))
+            return 183;
+    }
+    {
+        const uint8_t kinds[] = {94, 1, 123, 1, 129, 2, 59,
+                                 1, 129, 2, 59, 1, 129, 2, 59, 125, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 8 * 17 || !equal(output, 1, 12, 3, 4) ||
+            !equal(output, 3, 13, 7, 8) ||
+            !equal(output, 5, 13, 11, 12) ||
+            !equal(output, 7, 14, 0, 16))
+            return 184;
+    }
+    for (size_t binders = 63; binders <= 64; ++binders) {
+        size_t count = 0;
+        const uint8_t open[] = {94, 1, 123, 1};
+        for (size_t i = 0; i < sizeof(open); ++i) {
+            token(input + count * 17, open[i], count, count + 1);
+            ++count;
+        }
+        for (size_t i = 0; i < binders; ++i) {
+            token(input + count * 17, 1, count, count + 1);
+            ++count;
+        }
+        const uint8_t close[] = {129, 1, 59, 125, 5};
+        for (size_t i = 0; i < sizeof(close); ++i) {
+            token(input + count * 17, close[i], count,
+                  count + (close[i] != 5));
+            ++count;
+        }
+        if (binders == 63) {
+            if (run(input, count, output, &length) != 0 ||
+                length != 130 * 17 ||
+                !equal(output, 2, 6, 4, 5) ||
+                !equal(output, 64, 6, 66, 67) ||
+                !equal(output, 66, 7, 66, 69) ||
+                !equal(output, 128, 7, 4, 69) ||
+                !equal(output, 129, 14, 0, 71))
+                return 185;
+        } else if (run(input, count, output, &length) != 4 ||
+                   length != 1 || output[0] != 4)
+            return 186;
+    }
     {
         size_t count = 0;
         uint64_t at = 0;

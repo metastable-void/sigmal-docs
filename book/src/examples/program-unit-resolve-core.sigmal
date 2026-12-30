@@ -322,18 +322,27 @@ sameBinder = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
-:: DECISION(2026-12-30): Adjacent binder rows belong to one pattern. Why: lambda domains place rows between their binders. Rejected: global uniqueness (it would ban shadowing).
+:: DECISION(2026-12-30): A contiguous binder run belongs to one pattern. Why: lambda domains place rows between their binders. Rejected: global uniqueness (it would ban shadowing).
 :: shortcut: the parser omits `_` field binders and grouped lambda binders; revisit this check when it admits either form.
-duplicateArmBinders = \ (source : Bytes) (base : U64) (size : U64)
-    (first : Token) -> Bool = ^ eqWord8 first.kind 6 {
-    False => Bool.False;
-    True => ^ token first.rest {
+:: Reuse the row allowance so a duplicate scan cannot outlive resolution.
+duplicateLater = \ (fuel : Nat) (source : Bytes) (base : U64)
+    (size : U64) (first : Token) (bytes : Bytes) -> Bool = ^ fuel {
+    Zero => Bool.False;
+    S k => ^ token bytes {
         None => Bool.False;
-        Some second => ^ eqWord8 second.kind 6 {
+        Some next => ^ eqWord8 next.kind 6 {
             False => Bool.False;
-            True => sameBinder source base size first second;
+            True => ^ sameBinder source base size first next {
+                True => Bool.True;
+                False => duplicateLater k source base size first next.rest;
+            };
         };
     };
+};
+duplicateArmBinders = \ (fuel : Nat) (source : Bytes) (base : U64)
+    (size : U64) (first : Token) -> Bool = ^ eqWord8 first.kind 6 {
+    False => Bool.False;
+    True => duplicateLater fuel source base size first first.rest;
 };
 resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
     (names : Bindings) (bytes : Bytes) -> Result Bytes Bytes = ^ fuel {
@@ -345,7 +354,7 @@ resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
         Nil => Result.Ok Bytes Bytes nil;
         Cons _ _ => ^ token bytes {
             None => error 253;
-            Some t => ^ duplicateArmBinders source base size t {
+            Some t => ^ duplicateArmBinders k source base size t {
                 True => error 6;
                 False => {
                 scope : Bindings = ^ eqWord8 t.kind 6 {

@@ -686,7 +686,7 @@ int check_dependent_source(void) {
     if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
                    "^ n { S => 0; Zero k => k; }",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 7)
+        length != 1 || answer[0] != 2)
         return 35;
     if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
                    "^ n { Zero => 0; S k => Nat; }",
@@ -700,17 +700,54 @@ int check_dependent_source(void) {
     if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
                    "^ n { Zero => 0; S a b => a; }",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 8)
+        length != 1 || answer[0] != 2)
         return 41;
     if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
                    "^ n { Zero => 0; S a b => b; }",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 8)
+        length != 1 || answer[0] != 2)
         return 42;
+    if (source_key("nat", "Nat=.nat;\\ (n:Nat)->Nat= "
+                   "^ n {Zero x=>x;S k=>k;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 65;
+    if (source_key("nat", "Nat=.nat;\\ (n:Nat)->Nat= "
+                   "^ n {Zero=>0;S k=>k;Zero=>0;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 66;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "\\ (xs:List Nat)->Nat= "
+                   "^ xs {Nil=>0;Cons h t u=>h;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 67;
+    if (source_key("nat", "Nat=.nat;E=#{Zero;One;};"
+                   "\\ (e:E)->Nat= ^ e {Zero=>0;One=>1;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 68;
+    if (source_key("nat", "Nat=.nat;E=#{Zero;S;};"
+                   "\\ (e:E)->Nat= ^ e {Zero=>0;S=>1;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 69;
+    if (source_two("nat", "list", "Nat=.nat;List=.list;"
+                   "E=#{Nil;Cons;};\\ (e:E)->Nat= "
+                   "^ e {Nil=>0;Cons=>1;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 70;
+    if (source_key("nat", "Nat=.nat;E=#{Zero;};"
+                   "\\ (e:E)->Nat= ^ e {Zero=>0;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 71;
     if (source_key("nat", "Nat = .nat; \\ (n : Nat) -> Nat = "
                    "^ n { Zero => 0; S => 1; }",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 7)
+        length != 1 || answer[0] != 2)
         return 190;
     if (source(enum_left_source, package, sizeof(package), &length) != 0 ||
         !replays(package, length))

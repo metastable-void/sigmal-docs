@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 extern int unitResolve(const uint8_t *, size_t, uint32_t, uint8_t *, size_t,
                        size_t *, uint64_t *, size_t);
@@ -358,8 +359,19 @@ int check_unit_resolve(void) {
     if (run("n=1;^ n { Nil => 0; Cons x xs => xs; }", 0, 45,
             output, &length) != 0 || !row(output, 8, 8, 33, 27))
         return 117;
+    {
+        static const char three_arms[] =
+            "n=1;^ n {One=>1;Two=>2;Three=>3;}";
+        if (run(three_arms, 0, 45, output, &length) != 0 ||
+            !row(output, length / 17 - 1, 14, 4,
+                 sizeof(three_arms) - 1))
+            return 126;
+    }
     if (!fails("n=1;^ n { Nil => 0; Cons h h => h; }",
                0, 45, 6) ||
+        !fails("n=1;^ n { Node x y x => x; }", 0, 45, 6) ||
+        run("n=1;^ n { Left x => x; Right x => x; }", 0, 45,
+            output, &length) != 0 ||
         run("N=1;\\ (x : N) (x : N) -> N = x", 0, 45,
             output, &length) != 0)
         return 124;
@@ -367,6 +379,20 @@ int check_unit_resolve(void) {
             0, 60, output, &length) != 0 || length != 17 * 17 ||
         !row(output, 16, 14, 4, 59))
         return 102;
+    {
+        static const char nested[] =
+            "n=1;^ n {Cons h t=> ^ t {Cons h u=>h;};}";
+        const char *inner = strstr(nested, "Cons h u");
+        const char *use = strstr(nested, "=>h;");
+        int found = 0;
+        if (run(nested, 0, 60, output, &length) != 0)
+            return 125;
+        for (size_t i = 0; i < length / 17; ++i)
+            found |= row(output, i, 8, (uint64_t)(use - nested + 2),
+                         (uint64_t)(inner - nested + 5));
+        if (!found)
+            return 125;
+    }
     if (run("N=1;\\ (n : N) -> N = ^ n { Zero => 0; S k => k; }",
             0, 60, output, &length) != 0)
         return 103;

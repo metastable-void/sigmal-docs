@@ -1333,6 +1333,28 @@ mod tests {
                     }
                     return;
                 }
+                Form::Match(subject, None, arms) => {
+                    flatten(subject, tokens, out);
+                    for (index, arm) in arms.iter().enumerate() {
+                        out.push((
+                            if index == 0 { 12 } else { 13 },
+                            arm.key.span.start as u64,
+                            arm.key.span.end as u64,
+                        ));
+                        for binder in &arm.binders {
+                            assert!(binder.annotation.is_none());
+                            let name = binder.name.as_ref().expect("bare pattern binder");
+                            out.push((6, name.span.start as u64, name.span.end as u64));
+                        }
+                        flatten(&arm.body, tokens, out);
+                        for binder in arm.binders.iter().rev() {
+                            let name = binder.name.as_ref().unwrap();
+                            out.push((7, name.span.start as u64, arm.body.span.end as u64));
+                        }
+                    }
+                    out.push((14, expr.span.start as u64, expr.span.end as u64));
+                    return;
+                }
                 _ => panic!("unexpected expression: {expr:?}"),
             };
             out.push((kind, span.start as u64, span.end as u64));
@@ -1382,17 +1404,25 @@ mod tests {
             "A -> \\ (x : A) -> B = x",
             "\\ (x : A) -> B = \\ (y : C) -> D = x",
             "\\ (x : \\ (y : A) -> B = y) -> C = x",
+            "^ x { One => 1; }",
+            "^ x { One => 1; Two => 2; Three => 3; }",
+            "^ x { Node a b c => c; }",
+            "^ x { One => 1; Two => ^ y { Red => 2; Blue => 3; }; Three => 4; }",
+            "^ x { Some y => \\ (z : Nat) -> Nat = y; }",
         ] {
             let tokens = lex(source).unwrap();
             let mut session = scanner.session().unwrap();
-            let mut frame = Vec::new();
-            frame.push(1);
-            frame.extend_from_slice(source.as_bytes());
-            let mut input = session.step(&frame).unwrap().unwrap();
+            let mut input = Vec::new();
+            for chunk in source.as_bytes().chunks(16) {
+                let mut frame = Vec::with_capacity(chunk.len() + 1);
+                frame.push(1);
+                frame.extend_from_slice(chunk);
+                input.extend(session.step(&frame).unwrap().unwrap());
+            }
             input.extend(session.step(&[0]).unwrap().unwrap());
             let output = checked
                 .eval_program_with_words(&input, &[(tokens.len() + 1) as u32])
-                .unwrap()
+                .unwrap_or_else(|error| panic!("{source:?}: {error:?}"))
                 .unwrap();
             let (records, remainder) = output.as_chunks::<17>();
             assert!(remainder.is_empty());
@@ -1415,6 +1445,11 @@ mod tests {
             ("(\\ (x : N) -> N", 1),
             ("(\\ (x : N) -> N)", 2),
             ("(\\ (x : N) -> N = \\ (y : N) -> N)", 2),
+            ("^ b { C => 7 }", 1),
+            ("^ b { ; }", 1),
+            ("^ b { => 7; }", 1),
+            ("^ b { C => 7; ; }", 1),
+            ("^ b {}", 2),
         ] {
             let tokens = lex(source).unwrap();
             let mut session = scanner.session().unwrap();
