@@ -1454,11 +1454,11 @@ case $(uname -s):$(uname -m) in
             p=book/src/examples/selfhost-eq-word8-no-u8-role.cbor \
             > "$work/root-eq-word8-no-u8-replayed.cbor"
         "$work/root-source-caller" --check-machine-op
-        grep -q '^fresh = ' book/src/examples/program-token-seed.sigmal
+        grep -q '^move = ' book/src/examples/program-token-seed.sigmal
         {
-            sed '/^fresh = /,$d' book/src/examples/program-token-seed.sigmal \
+            sed '/^move = /,$d' book/src/examples/program-token-seed.sigmal \
                 | sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g'
-            printf '%s\n' '&{ class = class; setFault = setFault; symbolStart = symbolStart; symbolNext = symbolNext; hex = hex; tokenKind = tokenKind; finish = finish; }'
+            printf '%s\n' '&{ class = class; setFault = setFault; symbolStart = symbolStart; symbolNext = symbolNext; hex = hex; tokenKind = tokenKind; finish = finish; fresh = fresh; }'
         } > "$work/token-prefix.sigmal"
         "$work/root-source-caller" --check-token-prefix \
             < "$work/token-prefix.sigmal" \

@@ -9,7 +9,7 @@ extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
 extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *,
                           size_t, size_t *, uint64_t *, size_t);
 
-static uint64_t source_scratch[25165825];
+static uint64_t source_scratch[33554433];
 static uint64_t proof_scratch[8388609];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
 
@@ -23,11 +23,11 @@ static int source_with_allowance(const char *key, const char *text,
     input[1] = (uint8_t)key_size;
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
-    source_scratch[25165824] = guard;
+    source_scratch[33554432] = guard;
     int status = rootSourceCheck(input, key_size + text_size + 2, allowance,
                                  output, capacity, length, source_scratch,
-                                 25165824);
-    return source_scratch[25165824] == guard ? status : -1;
+                                 33554432);
+    return source_scratch[33554432] == guard ? status : -1;
 }
 
 static int source(const char *key, const char *text, uint8_t *output,
@@ -43,7 +43,7 @@ static int replays(const uint8_t *package, size_t length) {
     input[0] = 17;
     memcpy(input + 1, package, length);
     proof_scratch[8388608] = guard;
-    return dependentProof(input, length + 1, 16384, output, sizeof(output),
+    return dependentProof(input, length + 1, 32768, output, sizeof(output),
                           &written, proof_scratch, 8388608) == 0 &&
            proof_scratch[8388608] == guard && written == 1 && output[0] == 1;
 }
@@ -311,7 +311,7 @@ int main(int argc, char **argv) {
             memchr(text, 0, size) != NULL || ferror(stdin))
             return 65;
         text[size] = 0;
-        int status = source_with_allowance("seed", text, 65536, proof,
+        int status = source_with_allowance("seed", text, 131072, proof,
                                            sizeof(proof), &length);
         if (status != 0) {
             fprintf(stderr, "token prefix: status %d, code %u\n", status,
@@ -324,7 +324,7 @@ int main(int argc, char **argv) {
             size_t written = 0;
             input[0] = 17;
             memcpy(input + 1, proof, length);
-            int replay_status = dependentProof(input, length + 1, 16384,
+            int replay_status = dependentProof(input, length + 1, 32768,
                 output, sizeof(output), &written, proof_scratch, 8388608);
             fprintf(stderr, "token prefix: replay status %d, written %zu, code %u\n",
                     replay_status, written, written == 1 ? output[0] : 0);
