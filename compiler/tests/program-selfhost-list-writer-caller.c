@@ -14,8 +14,11 @@ int main(int argc, char **argv) {
     static const uint8_t tree[] = {2};
     static const uint8_t record[] = {3};
     static const uint8_t projection[] = {4};
+    static const uint8_t word32[] = {7};
     static const uint8_t bad_key[] = {5};
     static const uint8_t invalid[] = {6};
+    static const uint8_t forward_field[] = {8};
+    static const uint8_t invalid_bits[] = {9};
     static const uint8_t trailing[] = {1, 7};
     uint8_t output[4096] = {0};
     size_t length = 0;
@@ -35,6 +38,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[1], "projection") == 0) {
         input = projection;
         input_len = sizeof(projection);
+    } else if (strcmp(argv[1], "word32") == 0) {
+        input = word32;
+        input_len = sizeof(word32);
     } else if (strcmp(argv[1], "singleton") != 0) {
         return 1;
     }
@@ -44,6 +50,14 @@ int main(int argc, char **argv) {
         length != 1 || output[0] != 5 ||
         selfhostListWriter(invalid, sizeof(invalid), 8192, output,
                            sizeof(output), &length, scratch, 4194304) != 4 ||
+        length != 1 || output[0] != 2 ||
+        selfhostListWriter(forward_field, sizeof(forward_field), 8192,
+                           output, sizeof(output), &length, scratch,
+                           4194304) != 4 ||
+        length != 1 || output[0] != 2 ||
+        selfhostListWriter(invalid_bits, sizeof(invalid_bits), 8192,
+                           output, sizeof(output), &length, scratch,
+                           4194304) != 4 ||
         length != 1 || output[0] != 2 ||
         selfhostListWriter(trailing, sizeof(trailing), 8192, output,
                            sizeof(output), &length, scratch, 4194304) != 4 ||

@@ -120,6 +120,8 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-list-nil") == 0 ||
                        strcmp(argv[1], "--stdin-list-elim") == 0 ||
                        strcmp(argv[1], "--stdin-u8") == 0 ||
+                       strcmp(argv[1], "--stdin-u32") == 0 ||
+                       strcmp(argv[1], "--stdin-u64") == 0 ||
                        strcmp(argv[1], "--stdin-enum-elim") == 0 ||
                        strcmp(argv[1], "--stdin-enum-three") == 0 ||
                        strcmp(argv[1], "--stdin-fields") == 0 ||
@@ -331,6 +333,48 @@ int main(int argc, char **argv) {
             dependent[36 + sizeof(claim) - 1] = 0xff;
             if (replay(dependent, sizeof(dependent)) != 257)
                 return 186;
+            return 0;
+        }
+        if (strcmp(argv[1], "--stdin-u32") == 0 ||
+            strcmp(argv[1], "--stdin-u64") == 0) {
+            int wide = strcmp(argv[1], "--stdin-u64") == 0;
+            if (length != (wide ? 56u : 52u) ||
+                package[45] != (wide ? 64u : 32u) ||
+                replay(package, length) != 257 ||
+                replay_at(package, length, 0) != 3 ||
+                framed_goal("nat", package, length) != 1)
+                return 239;
+            package[45] = wide ? 32 : 64;
+            if (replay(package, length) != (wide ? 2 : 1))
+                return 245;
+            package[45] = wide ? 64 : 32;
+            uint8_t invalid_width[56];
+            memcpy(invalid_width, package, length);
+            invalid_width[44] = 16;
+            memmove(invalid_width + 45, invalid_width + 46, length - 46);
+            if (replay(invalid_width, length - 1) != 4)
+                return 240;
+            invalid_width[44] = 0x18;
+            if (replay(invalid_width, length - 1) != 2)
+                return 244;
+            package[46] = 1;
+            if (replay(package, length) != 4)
+                return 241;
+            package[46] = 0;
+            package[34] = 'X';
+            if (replay(package, length) != 4)
+                return 242;
+            package[34] = wide ? '6' : '3';
+            if (!wide) {
+                uint8_t overflow[47 + 9];
+                memcpy(overflow, package, 47);
+                static const uint8_t too_large[] = {
+                    0x1b, 0, 0, 0, 1, 0, 0, 0, 0
+                };
+                memcpy(overflow + 47, too_large, sizeof(too_large));
+                if (replay(overflow, sizeof(overflow)) != 2)
+                    return 243;
+            }
             return 0;
         }
         if (strcmp(argv[1], "--stdin-pred") == 0) {

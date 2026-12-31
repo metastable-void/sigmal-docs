@@ -1,6 +1,6 @@
 &{ Bool; List; Nat; Result; } = .std.core;
 &{ U8; U32; eqWord8; } = .machine;
-&{ Term; Atom; RecordForm; Family; Definition; standardFamilies;
+&{ Term; Atom; u8Atom; RecordForm; Family; Definition; standardFamilies;
    boolKeys; boolRows;
    infer; put; conv; checkClaim; checkFamilies; } =
     .dependentKernel;
@@ -49,8 +49,8 @@ checkPred = \ (work : Nat) -> Result Bytes Bytes =
     };
 };
 listFamilies = List.Cons Family Family.ProfileList
-    (List.Cons Family Family.ProfileU8 (List.Nil Family));
-u8 = Term.Atom Atom.U8;
+    (List.Cons Family (Family.ProfileWord 8) (List.Nil Family));
+u8 = Term.Atom (Atom.Word 8);
 list = app (Term.Atom (Atom.FamilyRef 0)) u8;
 empty = app (Term.Atom (Atom.ConstructorRef (&{
     family = 0; key = .std.core.bytes.toList b"Nil";
@@ -153,7 +153,7 @@ checkWrongRecFamily = \ (work : Nat) -> Result Bytes Bytes = {
 };
 checkAliasList = \ (work : Nat) -> Result Bytes Bytes = {
     families = List.Cons Family Family.ProfileList
-        (List.Cons Family Family.ProfileU8
+        (List.Cons Family (Family.ProfileWord 8)
             (List.Cons Family Family.ProfileList (List.Nil Family)));
     aliasNil = app (Term.Atom (Atom.ConstructorRef (&{
         family = 2; key = .std.core.bytes.toList b"Nil";
@@ -238,7 +238,7 @@ checkFields = \ (work : Nat) -> Result Bytes Bytes =
 };
 };
 tree = Term.Atom (Atom.FamilyRef 1);
-treeFamilies = List.Cons Family Family.ProfileU8
+treeFamilies = List.Cons Family (Family.ProfileWord 8)
     (List.Cons Family (Family.Structural (&{
         level = 0;
         keys = List.Cons Bytes (.std.core.bytes.toList b"Fork")
@@ -254,7 +254,7 @@ treeFamilies = List.Cons Family Family.ProfileU8
 leaf = \ (value : U8) -> Term =
     app (Term.Atom (Atom.ConstructorRef (&{
         family = 1; key = .std.core.bytes.toList b"Leaf";
-    }))) (Term.Atom (Atom.Byte value));
+    }))) (Term.Atom (u8Atom value));
 fork = \ (left : Term) (right : Term) -> Term =
     app (app (Term.Atom (Atom.ConstructorRef (&{
         family = 1; key = .std.core.bytes.toList b"Fork";
@@ -284,12 +284,12 @@ checkTree = \ (right : Bool) (work : Nat) -> Result Bytes Bytes =
                     False => error 1;
                     True => {
                         expected = ^ right {
-                            False => Term.Atom (Atom.Byte 7);
-                            True => Term.Atom (Atom.Byte 11);
+                            False => Term.Atom (u8Atom 7);
+                            True => Term.Atom (u8Atom 11);
                         };
                         wrong = ^ right {
-                            False => Term.Atom (Atom.Byte 11);
-                            True => Term.Atom (Atom.Byte 7);
+                            False => Term.Atom (u8Atom 11);
+                            True => Term.Atom (u8Atom 7);
                         };
                         ^ conv typeOk.work treeFamilies definitions
                             (treeFold right) expected typeOk.work {
@@ -595,13 +595,31 @@ checkBool = \ (work : Nat) -> Result Bytes Bytes =
         };
     };
 };
+checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
+    ^ checkFamilies (List.Cons Family (Family.Structural (&{
+        level = 0;
+        keys = List.Cons Bytes (.std.core.bytes.toList b"Bad")
+            (List.Nil Bytes);
+        fields = List.Cons (List Term)
+            (List.Cons Term (Term.Atom (Atom.Word 16))
+                (List.Nil Term))
+            (List.Nil (List Term));
+    })) (List.Nil Family)) work {
+    Err code => error code;
+    Ok valid => ^ valid.value {
+        True => error 1;
+        False => Result.Ok Bytes Bytes (cons 1 nil);
+    };
+};
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
     Cons tag _ => ^ eqWord8 tag 2 {
         True => checkList work;
-        False => ^ eqWord8 tag 11 {
+        False => ^ eqWord8 tag 12 {
+            True => checkInvalidWordField work;
+            False => ^ eqWord8 tag 11 {
             True => checkBool work;
             False => ^ eqWord8 tag 10 {
             True => checkRecord work;
@@ -625,6 +643,7 @@ checkBool = \ (work : Nat) -> Result Bytes Bytes =
                     };
                 };
                 };
+            };
             };
         };
         };

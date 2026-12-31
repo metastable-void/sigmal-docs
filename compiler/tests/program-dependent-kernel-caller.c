@@ -70,5 +70,10 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 21;
+    const uint8_t invalid_word_field = 12;
+    if (kernelProbe(&invalid_word_field, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 22;
     return 0;
 }

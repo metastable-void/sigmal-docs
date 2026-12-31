@@ -43,7 +43,7 @@ coreEntries = record RecordForm.EntryField keyBool
 coreValue = record RecordForm.Literal nil coreRow coreEntries;
 machineRow = record RecordForm.RowField keyU8 (Term.Sort 0) emptyRow;
 machineEntries = record RecordForm.EntryField keyU8
-    (Term.Atom Atom.U8) emptyEntries;
+    (Term.Atom (Atom.Word 8)) emptyEntries;
 machineValue = record RecordForm.Literal nil machineRow machineEntries;
 rootRow = record RecordForm.RowField keyCore coreRow
     (record RecordForm.RowField keyMachine machineRow emptyRow);

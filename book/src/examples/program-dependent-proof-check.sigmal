@@ -5,15 +5,15 @@
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1 or 2 package with structural enums and direct self fields.
-:: Version 2 also accepts Nat, Unit, Bool, List, Result, and U8 profile slots
-:: and closed Nat, Unit, or U8 fields. Result construction checks both payload
+:: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
+:: and closed Nat, Unit, or word fields. Result construction checks both payload
 :: types; Result elimination is outside this seed.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
 :: Terms use forms 0 through 9, form 12 for Nat, List, Bool, and structural enum
-:: elimination, checked family references, U64 Nat literals, and U8 literals.
+:: elimination, checked family references, U64 Nat literals, and unsigned word literals.
 :: Record forms 7 through 9 accept ASCII text keys and finite field levels.
 :: Record rows and literal entries compare by resolved key.
 :: Definitions are transparent.
@@ -37,7 +37,7 @@ cons = List.Cons U8;
 &{ Atom; Term; RecordForm; Definition; Definitions; Family; Families;
    noFamilies; boolKeys;
    standardFamilies; sameNat; ltNat; pred; at; familyAt;
-   sameBytes; orderedEnumKeyList; checkPackage; } =
+   sameBytes; orderedEnumKeyList; validWordBits; checkPackage; } =
     .dependentKernel;
 boolKey = \ (key : Bytes) -> Bool =
     ^ sameBytes key (bytes.toList b"False") {
@@ -334,8 +334,8 @@ readClosedFieldType = \ (slot : Nat) (seen : Families) (input : Bytes)
                                         U8 4;
                                     ProfileResult => Result.Err (Parsed Term)
                                         U8 4;
-                                    ProfileU8 => Result.Ok (Parsed Term)
-                                        U8 (&{ value = Term.Atom Atom.U8;
+                                    ProfileWord width => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom (Atom.Word width);
                                             rest = index.rest; });
                                     Structural _ => Result.Err (Parsed Term)
                                         U8 4;
@@ -495,7 +495,7 @@ readFamily = \ (version : Nat) (slot : Nat) (seen : Families)
                                         (bytes.toList b"U8") {
                                         True => Result.Ok (Parsed Family)
                                             U8 (&{
-                                            value = Family.ProfileU8;
+                                            value = Family.ProfileWord 8;
                                             rest = role.rest;
                                         });
                                         False => ^ sameBytes role.value
@@ -505,8 +505,25 @@ readFamily = \ (version : Nat) (slot : Nat) (seen : Families)
                                                 value = Family.ProfileResult;
                                                 rest = role.rest;
                                             });
-                                            False => Result.Err
-                                                (Parsed Family) U8 4;
+                                            False => ^ sameBytes role.value
+                                                (bytes.toList b"U32") {
+                                                True => Result.Ok
+                                                    (Parsed Family) U8 (&{
+                                                    value = Family.ProfileWord 32;
+                                                    rest = role.rest;
+                                                });
+                                                False => ^ sameBytes role.value
+                                                    (bytes.toList b"U64") {
+                                                    True => Result.Ok
+                                                        (Parsed Family) U8 (&{
+                                                        value =
+                                                            Family.ProfileWord 64;
+                                                        rest = role.rest;
+                                                    });
+                                                    False => Result.Err
+                                                        (Parsed Family) U8 4;
+                                                };
+                                            };
                                         };
                                     };
                                     };
@@ -568,8 +585,8 @@ readFamilyRef = \ (scope : Scope) (input : Bytes)
                     (slotAfter scope.before index.value));
                 rest = index.rest;
             });
-            ProfileU8 => Result.Ok (Parsed Term) U8 (&{
-                value = Term.Atom Atom.U8; rest = index.rest;
+            ProfileWord width => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom (Atom.Word width); rest = index.rest;
             });
             Structural _ => Result.Ok (Parsed Term) U8 (&{
                 value = Term.Atom (Atom.FamilyRef
@@ -664,7 +681,7 @@ readProfileConstructor = \ (scope : Scope) (input : Bytes)
                         False => Result.Err (Parsed Term) U8 2;
                     };
                 };
-                ProfileU8 => Result.Err (Parsed Term) U8 2;
+                ProfileWord _ => Result.Err (Parsed Term) U8 2;
             };
         };
     };
@@ -686,26 +703,37 @@ readBigLiteral = \ (input : Bytes) -> Result (Parsed Term) U8 =
         };
     };
 };
-readU8Literal = \ (input : Bytes)
+readWordWidth = \ (width : Nat) -> Option U8 = ^ sameNat width 8 {
+    True => Option.Some U8 8;
+    False => ^ sameNat width 32 {
+        True => Option.Some U8 32;
+        False => ^ sameNat width 64 {
+            True => Option.Some U8 64;
+            False => Option.None U8;
+        };
+    };
+};
+readWordLiteral = \ (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
     Ok kind => ^ sameNat kind.value 3 {
         False => Result.Err (Parsed Term) U8 4;
         True => ^ readHead 0 kind.rest {
             Err code => Result.Err (Parsed Term) U8 code;
-            Ok width => ^ sameNat width.value 8 {
-                False => Result.Err (Parsed Term) U8 4;
-                True => ^ readHead 0 width.rest {
+            Ok width => ^ readWordWidth width.value {
+                None => Result.Err (Parsed Term) U8 4;
+                Some bits => ^ readHead 0 width.rest {
                     Err code => Result.Err (Parsed Term) U8 code;
                     Ok signed => ^ sameNat signed.value 0 {
                         False => Result.Err (Parsed Term) U8 4;
                         True => ^ readHeadWord 0 signed.rest {
                             Err code => Result.Err (Parsed Term) U8 code;
-                            Ok number => ^ ltWord64 number.value 256 {
+                            Ok number => ^ validWordBits bits number.value {
                                 False => Result.Err (Parsed Term) U8 2;
                                 True => Result.Ok (Parsed Term) U8 (&{
-                                    value = Term.Atom (Atom.Byte
-                                        (lowByte (lowWord number.value)));
+                                    value = Term.Atom (Atom.Bits (&{
+                                        width = bits; value = number.value;
+                                    }));
                                     rest = number.rest;
                                 });
                             };
@@ -721,7 +749,7 @@ readLiteral = \ (input : Bytes)
     ^ readHead 0x80 input {
     Err code => Result.Err (Parsed Term) U8 code;
     Ok carrier => ^ sameNat carrier.value 3 {
-        True => readU8Literal carrier.rest;
+        True => readWordLiteral carrier.rest;
         False => ^ sameNat carrier.value 1 {
             False => Result.Err (Parsed Term) U8 4;
             True => ^ readHead 0 carrier.rest {
@@ -1113,7 +1141,7 @@ readElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
                 boolKeys slot.rest;
             ProfileList => readListElim readBody scope slot.value slot.rest;
             ProfileResult => Result.Err (Parsed Term) U8 4;
-            ProfileU8 => Result.Err (Parsed Term) U8 2;
+            ProfileWord _ => Result.Err (Parsed Term) U8 2;
             ProfileNat => ^ readHead 0 slot.rest {
                 Err code => Result.Err (Parsed Term) U8 code;
                 Ok level => ^ readHead 0x80 level.rest {

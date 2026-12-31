@@ -75,7 +75,7 @@ listFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
 byteListFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
     (List.Cons kernel.Family kernel.Family.ProfileUnit
     (List.Cons kernel.Family kernel.Family.ProfileList
-    (List.Cons kernel.Family kernel.Family.ProfileU8
+    (List.Cons kernel.Family (kernel.Family.ProfileWord 8)
         (List.Nil kernel.Family))));
 :: DECISION(2026-12-31): Keep Nat and Unit before Bool in the tag-7 proof profile. Why: the current writer uses fixed slots for Nat and Unit. Rejected: Bool alone (it mislabels emitted claims and unit values).
 boolFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
@@ -140,24 +140,48 @@ smallNat = \ (value : Nat) (total : U64) -> Result U64 U8 =
         True => smallNat prior (wrapAdd64 total 1);
     };
 };
-u8Slot = \ (families : kernel.Families) (slot : Nat) -> Option Nat =
+wordSlot = \ (width : U8) (families : kernel.Families)
+    (slot : Nat) -> Option Nat =
     ^ families {
     Nil => Option.None Nat;
     Cons first rest => ^ first {
-        ProfileU8 => Option.Some Nat slot;
-        ProfileNat => u8Slot rest (Nat.S slot);
-        ProfileUnit => u8Slot rest (Nat.S slot);
-        ProfileBool => u8Slot rest (Nat.S slot);
-        ProfileList => u8Slot rest (Nat.S slot);
-        ProfileResult => u8Slot rest (Nat.S slot);
-        Structural _ => u8Slot rest (Nat.S slot);
+        ProfileWord found => ^ eqWord8 found width {
+            True => Option.Some Nat slot;
+            False => wordSlot width rest (Nat.S slot);
+        };
+        ProfileNat => wordSlot width rest (Nat.S slot);
+        ProfileUnit => wordSlot width rest (Nat.S slot);
+        ProfileBool => wordSlot width rest (Nat.S slot);
+        ProfileList => wordSlot width rest (Nat.S slot);
+        ProfileResult => wordSlot width rest (Nat.S slot);
+        Structural _ => wordSlot width rest (Nat.S slot);
+    };
+};
+natAtZero = \ (families : kernel.Families) -> Bool =
+    ^ kernel.familyAt 0 families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileNat => Bool.True;
+        ProfileUnit => Bool.False; ProfileBool => Bool.False;
+        ProfileList => Bool.False; ProfileResult => Bool.False;
+        ProfileWord _ => Bool.False; Structural _ => Bool.False;
+    };
+};
+unitAtOne = \ (families : kernel.Families) -> Bool =
+    ^ kernel.familyAt 1 families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileUnit => Bool.True;
+        ProfileNat => Bool.False; ProfileBool => Bool.False;
+        ProfileList => Bool.False; ProfileResult => Bool.False;
+        ProfileWord _ => Bool.False; Structural _ => Bool.False;
     };
 };
 byteMode = \ (families : kernel.Families) -> Bool =
     ^ kernel.familyAt 3 families {
     None => Bool.False;
     Some family => ^ family {
-        ProfileU8 => Bool.True;
+        ProfileWord width => eqWord8 width 8;
         ProfileNat => Bool.False;
         ProfileUnit => Bool.False;
         ProfileBool => Bool.False;
@@ -175,7 +199,7 @@ boolMode = \ (families : kernel.Families) -> Bool =
         ProfileUnit => Bool.False;
         ProfileList => Bool.False;
         ProfileResult => Bool.False;
-        ProfileU8 => Bool.False;
+        ProfileWord _ => Bool.False;
         Structural _ => Bool.False;
     };
 };
@@ -203,8 +227,8 @@ asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
                 True => Option.Some Term applied.right;
             };
             Nat => Option.None Term; Unit => Option.None Term;
-            U8 => Option.None Term;
-            UnitValue => Option.None Term; Number _ => Option.None Term; Byte _ => Option.None Term;
+            Word _ => Option.None Term;
+            UnitValue => Option.None Term; Number _ => Option.None Term; Bits _ => Option.None Term;
             Successor => Option.None Term; NatRec _ => Option.None Term;
             Rec _ => Option.None Term; ConstructorRef _ => Option.None Term;
         };
@@ -223,8 +247,8 @@ asNatRec = \ (term : Term) -> Option Nat = ^ term {
         NatRec level => Option.Some Nat level;
         Rec _ => Option.None Nat;
         Nat => Option.None Nat; Unit => Option.None Nat;
-        U8 => Option.None Nat;
-        UnitValue => Option.None Nat; Number _ => Option.None Nat; Byte _ => Option.None Nat;
+        Word _ => Option.None Nat;
+        UnitValue => Option.None Nat; Number _ => Option.None Nat; Bits _ => Option.None Nat;
         Successor => Option.None Nat;
         FamilyRef _ => Option.None Nat;
         ConstructorRef _ => Option.None Nat;
@@ -262,9 +286,9 @@ asListRec = \ (term : Term) -> Option ListRecInfo = ^ term {
     Atom atom => ^ atom {
         Rec info => Option.Some ListRecInfo info;
         Nat => Option.None ListRecInfo; Unit => Option.None ListRecInfo;
-        U8 => Option.None ListRecInfo;
+        Word _ => Option.None ListRecInfo;
         UnitValue => Option.None ListRecInfo;
-        Number _ => Option.None ListRecInfo; Byte _ => Option.None ListRecInfo;
+        Number _ => Option.None ListRecInfo; Bits _ => Option.None ListRecInfo;
         Successor => Option.None ListRecInfo;
         NatRec _ => Option.None ListRecInfo;
         FamilyRef _ => Option.None ListRecInfo;
@@ -305,7 +329,7 @@ listRecView = \ (families : kernel.Families) (term : Term)
                                 ProfileUnit => noListRec;
                                 ProfileBool => noListRec;
                                 ProfileResult => noListRec;
-                                ProfileU8 => noListRec;
+                                ProfileWord _ => noListRec;
                                 Structural _ => noListRec;
                             };
                         };
@@ -340,9 +364,9 @@ enumRecSpine = \ (term : Term) -> List Term -> Option EnumRecSpine =
             info = info; args = args;
         });
         Nat => Option.None EnumRecSpine; Unit => Option.None EnumRecSpine;
-        U8 => Option.None EnumRecSpine;
+        Word _ => Option.None EnumRecSpine;
         UnitValue => Option.None EnumRecSpine;
-        Number _ => Option.None EnumRecSpine; Byte _ => Option.None EnumRecSpine;
+        Number _ => Option.None EnumRecSpine; Bits _ => Option.None EnumRecSpine;
         Successor => Option.None EnumRecSpine;
         NatRec _ => Option.None EnumRecSpine;
         FamilyRef _ => Option.None EnumRecSpine;
@@ -415,7 +439,7 @@ enumRecView = \ (families : kernel.Families) (term : Term)
             };
             ProfileNat => noEnumRec; ProfileUnit => noEnumRec;
             ProfileList => noEnumRec; ProfileResult => noEnumRec;
-            ProfileU8 => noEnumRec;
+            ProfileWord _ => noEnumRec;
         };
     };
 };
@@ -582,7 +606,9 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
                 };
             };
         };
-        Some rec => ^ smallNat rec.level 0 {
+        Some rec => ^ natAtZero families {
+            False => Result.Err Bytes U8 2;
+            True => ^ smallNat rec.level 0 {
             Err code => Result.Err Bytes U8 code;
             Ok level => ^ encodeTerm prior families rec.subject tail {
                 Err code => Result.Err Bytes U8 code;
@@ -606,6 +632,7 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
                     };
                 };
             };
+            };
         };
     };
     Let binding => ^ encodeTerm prior families binding.body tail {
@@ -619,9 +646,15 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
         };
     };
     Atom value => ^ value {
-        Nat => Result.Ok Bytes U8 (simple.append simple.termNat tail);
-        Unit => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
-        U8 => ^ u8Slot families 0 {
+        Nat => ^ natAtZero families {
+            False => Result.Err Bytes U8 2;
+            True => Result.Ok Bytes U8 (simple.append simple.termNat tail);
+        };
+        Unit => ^ unitAtOne families {
+            False => Result.Err Bytes U8 2;
+            True => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
+        };
+        Word width => ^ wordSlot width families 0 {
             None => Result.Err Bytes U8 2;
             Some slot => ^ smallNat slot 0 {
                 Err code => Result.Err Bytes U8 code;
@@ -629,16 +662,26 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
                     (cons 0x82 (cons 10 (simple.head 0 index tail)));
             };
         };
-        UnitValue => Result.Ok Bytes U8
-            (simple.append simple.termUnitValue tail);
+        UnitValue => ^ unitAtOne families {
+            False => Result.Err Bytes U8 2;
+            True => Result.Ok Bytes U8
+                (simple.append simple.termUnitValue tail);
+        };
         Number number => Result.Ok Bytes U8
             (simple.append (simple.termNumber number) tail);
-        Byte bits => Result.Ok Bytes U8
-            (cons 0x83 (cons 19 (cons 0x83 (cons 3 (cons 8 (cons 0
-                (simple.head 0 (.std.low.convert.u8.u64 bits) tail)))))));
-        Successor => Result.Ok Bytes U8 (cons 0x83
-            (cons 11 (cons 0 (simple.append
-                (.std.core.bytes.toList b"\x82\x00\x61S") tail))));
+        Bits info => ^ kernel.validWordBits info.width info.value {
+            False => Result.Err Bytes U8 2;
+            True => Result.Ok Bytes U8
+                (cons 0x83 (cons 19 (cons 0x83 (cons 3
+                    (simple.head 0 (.std.low.convert.u8.u64 info.width)
+                        (cons 0 (simple.head 0 info.value tail)))))));
+        };
+        Successor => ^ natAtZero families {
+            False => Result.Err Bytes U8 2;
+            True => Result.Ok Bytes U8 (cons 0x83
+                (cons 11 (cons 0 (simple.append
+                    (.std.core.bytes.toList b"\x82\x00\x61S") tail))));
+        };
         NatRec _ => Result.Err Bytes U8 2;
         Rec _ => Result.Err Bytes U8 2;
         FamilyRef index => ^ smallNat index 0 {
@@ -982,8 +1025,8 @@ enumClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.context {
 isNatTerm = \ (term : Term) -> Bool = ^ term {
     Atom atom => ^ atom {
         Nat => Bool.True;
-        Unit => Bool.False; U8 => Bool.False; UnitValue => Bool.False;
-        Number _ => Bool.False; Byte _ => Bool.False; Successor => Bool.False;
+        Unit => Bool.False; Word _ => Bool.False; UnitValue => Bool.False;
+        Number _ => Bool.False; Bits _ => Bool.False; Successor => Bool.False;
         NatRec _ => Bool.False; Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
         ConstructorRef _ => Bool.False;
@@ -997,9 +1040,11 @@ closedFieldSample = \ (term : Term) -> Option Term = ^ term {
     Atom atom => ^ atom {
         Nat => Option.Some Term (Term.Atom (Atom.Number 0));
         Unit => Option.Some Term (Term.Atom Atom.UnitValue);
-        U8 => Option.Some Term (Term.Atom (Atom.Byte 0));
+        Word width => Option.Some Term (Term.Atom (Atom.Bits (&{
+            width = width; value = 0;
+        })));
         UnitValue => Option.None Term;
-        Number _ => Option.None Term; Byte _ => Option.None Term;
+        Number _ => Option.None Term; Bits _ => Option.None Term;
         Successor => Option.None Term; NatRec _ => Option.None Term;
         Rec _ => Option.None Term; FamilyRef _ => Option.None Term;
         ConstructorRef _ => Option.None Term;
@@ -1104,7 +1149,7 @@ number = \ (t : Row) (source : Bytes) (base : U64)
             literal = Option.Some U64 value;
             byte = ^ ltWord64 value 256 {
                 True => Option.Some Term (Term.Atom
-                    (Atom.Byte (lowByte (lowWord value))));
+                    (kernel.u8Atom (lowByte (lowWord value))));
                 False => Option.None Term;
             };
             first = t.first; end = t.end;
@@ -1369,7 +1414,7 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
             value = value; work = work;
         });
         Some alternative => ^ kernel.conv s.fuel s.families s.defs
-            expected (Term.Atom Atom.U8) work {
+            expected (Term.Atom (Atom.Word 8)) work {
             Err code => Result.Err (kernel.Progress Node) U8 code;
             Ok same => ^ same.value {
                 False => Result.Ok (kernel.Progress Node) U8 (&{
@@ -1377,7 +1422,7 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
                 });
                 True => Result.Ok (kernel.Progress Node) U8 (&{
                     value = &{ term = alternative;
-                        claim = Option.Some Term (Term.Atom Atom.U8);
+                        claim = Option.Some Term (Term.Atom (Atom.Word 8));
                         literal = Option.None U64;
                         byte = Option.None Term;
                         first = value.first; end = value.end;
@@ -1388,7 +1433,7 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
         };
     };
     Some number => ^ kernel.conv s.fuel s.families s.defs expected
-        (Term.Atom Atom.U8) work {
+        (Term.Atom (Atom.Word 8)) work {
         Err code => Result.Err (kernel.Progress Node) U8 code;
         Ok same => ^ same.value {
             False => Result.Ok (kernel.Progress Node) U8 (&{
@@ -1398,9 +1443,9 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
                 False => Result.Err (kernel.Progress Node) U8 1;
                 True => Result.Ok (kernel.Progress Node) U8 (&{
                     value = &{
-                        term = Term.Atom (Atom.Byte
+                        term = Term.Atom (kernel.u8Atom
                             (lowByte (lowWord number)));
-                        claim = Option.Some Term (Term.Atom Atom.U8);
+                        claim = Option.Some Term (Term.Atom (Atom.Word 8));
                         literal = Option.None U64;
                         byte = Option.None Term;
                         first = value.first; end = value.end;
@@ -1899,8 +1944,8 @@ asFamilyRef = \ (term : Term) -> Option Nat = ^ term {
     Atom atom => ^ atom {
         FamilyRef family => Option.Some Nat family;
         Nat => Option.None Nat; Unit => Option.None Nat;
-        U8 => Option.None Nat;
-        UnitValue => Option.None Nat; Number _ => Option.None Nat; Byte _ => Option.None Nat;
+        Word _ => Option.None Nat;
+        UnitValue => Option.None Nat; Number _ => Option.None Nat; Bits _ => Option.None Nat;
         Successor => Option.None Nat; NatRec _ => Option.None Nat;
         Rec _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
     };
@@ -1952,7 +1997,7 @@ enumFields = \ (families : kernel.Families) (family : Nat)
         ProfileBool => findEnumFields kernel.boolKeys kernel.boolRows key;
         ProfileList => Option.None (List Term);
         ProfileResult => Option.None (List Term);
-        ProfileU8 => Option.None (List Term);
+        ProfileWord _ => Option.None (List Term);
     };
 };
 beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
@@ -2010,7 +2055,7 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
         ProfileUnit => Result.Err Check U8 2;
         ProfileList => Result.Err Check U8 2;
         ProfileResult => Result.Err Check U8 2;
-        ProfileU8 => Result.Err Check U8 2;
+        ProfileWord _ => Result.Err Check U8 2;
     };
 };
 matchSubject = \ (s : Check) (t : Row) (source : Bytes)
@@ -2481,7 +2526,7 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                 (Term.Lam (&{
                                     left = Term.Atom
                                         (Atom.FamilyRef found.family);
-                                    right = Term.Atom Atom.U8;
+                                    right = Term.Atom (Atom.Word 8);
                                 }))))
                             found.subject.term);
                     };
@@ -2501,7 +2546,7 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                     (mapKernel failed);
                                 Ok inferredByte => ^ kernel.conv s.fuel
                                     s.families s.defs inferredByte.value
-                                    (Term.Atom Atom.U8) inferredByte.work {
+                                    (Term.Atom (Atom.Word 8)) inferredByte.work {
                                     Err failed => Result.Err Check U8
                                         (mapKernel failed);
                                     Ok sameByte => ^ sameByte.value {
@@ -2511,7 +2556,7 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                             (withValue s rest (&{
                                                 term = alternative;
                                                 claim = Option.Some Term
-                                                    (Term.Atom Atom.U8);
+                                                    (Term.Atom (Atom.Word 8));
                                                 literal = Option.None U64;
                                                 byte = Option.None Term;
                                                 first = t.first; end = t.end;
@@ -2771,7 +2816,7 @@ enumCloseAnswers = \ (sites : List U64) (s : Check) (t : Row)
                                 None => Option.None Term;
                                 Some alternative => Option.Some Term
                                     (Term.Lam (&{
-                                        left = Term.Atom Atom.U8;
+                                        left = Term.Atom (Atom.Word 8);
                                         right = alternative;
                                     }));
                             };
@@ -3157,7 +3202,7 @@ projectFamily = \ (s : Check) (t : Row) (source : Bytes)
                 False => Result.Err Check U8 7;
             };
         };
-        ProfileU8 => Result.Err Check U8 7;
+        ProfileWord _ => Result.Err Check U8 7;
     };
 };
 recordKey = \ (t : Row) (source : Bytes) (base : U64)
@@ -3607,7 +3652,7 @@ ascription = \ (s : Check) (t : Row) -> Result Check U8 =
                                                     True => ^ kernel.conv
                                                         s.fuel s.families
                                                         s.defs annotation.term
-                                                        (Term.Atom Atom.U8)
+                                                        (Term.Atom (Atom.Word 8))
                                                         same.work {
                                                         Err code => Result.Err
                                                             Check U8
@@ -3752,7 +3797,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                             False => externalNat s t;
                                             True => Result.Ok Check U8 (push s
                                                 (Entry.Value (&{
-                                                    term = Term.Atom Atom.U8;
+                                                    term = Term.Atom (Atom.Word 8);
                                                     claim = Option.Some Term
                                                         (Term.Sort 0);
                                                     literal = Option.None U64;
@@ -3914,18 +3959,35 @@ encodeClosedField = \ (families : kernel.Families)
     (slot : U64) (field : Term) (tail : Bytes)
     -> Result Bytes U8 = ^ field {
     Atom atom => ^ atom {
-        Nat => Result.Ok Bytes U8 (simple.append simple.termNat tail);
-        Unit => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
-        U8 => ^ u8Slot families 0 {
+        Nat => ^ natAtZero families {
+            False => Result.Err Bytes U8 2;
+            True => ^ ltWord64 0 slot {
+                False => Result.Err Bytes U8 2;
+                True => Result.Ok Bytes U8
+                    (simple.append simple.termNat tail);
+            };
+        };
+        Unit => ^ unitAtOne families {
+            False => Result.Err Bytes U8 2;
+            True => ^ ltWord64 1 slot {
+                False => Result.Err Bytes U8 2;
+                True => Result.Ok Bytes U8
+                    (simple.append simple.termUnit tail);
+            };
+        };
+        Word width => ^ wordSlot width families 0 {
             None => Result.Err Bytes U8 4;
-            Some slot => ^ smallNat slot 0 {
+            Some wordIndex => ^ smallNat wordIndex 0 {
                 Err code => Result.Err Bytes U8 code;
-                Ok index => Result.Ok Bytes U8
-                    (cons 0x82 (cons 10 (simple.head 0 index tail)));
+                Ok index => ^ ltWord64 index slot {
+                    False => Result.Err Bytes U8 2;
+                    True => Result.Ok Bytes U8
+                        (cons 0x82 (cons 10 (simple.head 0 index tail)));
+                };
             };
         };
         UnitValue => Result.Err Bytes U8 4;
-        Number _ => Result.Err Bytes U8 4; Byte _ => Result.Err Bytes U8 4;
+        Number _ => Result.Err Bytes U8 4; Bits _ => Result.Err Bytes U8 4;
         Successor => Result.Err Bytes U8 4;
         NatRec _ => Result.Err Bytes U8 4; Rec _ => Result.Err Bytes U8 4;
         FamilyRef _ => Result.Err Bytes U8 4;
@@ -3995,8 +4057,19 @@ encodeFamily = \ (family : kernel.Family) (slot : Nat)
         (.std.core.bytes.toList b"\x82\x67profile\x64List") tail);
     ProfileResult => Result.Ok Bytes U8 (simple.append
         (.std.core.bytes.toList b"\x82\x67profile\x66Result") tail);
-    ProfileU8 => Result.Ok Bytes U8 (simple.append
-        (.std.core.bytes.toList b"\x82\x67profile\x62U8") tail);
+    ProfileWord width => ^ eqWord8 width 8 {
+        True => Result.Ok Bytes U8 (simple.append
+            (.std.core.bytes.toList b"\x82\x67profile\x62U8") tail);
+        False => ^ eqWord8 width 32 {
+            True => Result.Ok Bytes U8 (simple.append
+                (.std.core.bytes.toList b"\x82\x67profile\x63U32") tail);
+            False => ^ eqWord8 width 64 {
+                True => Result.Ok Bytes U8 (simple.append
+                    (.std.core.bytes.toList b"\x82\x67profile\x63U64") tail);
+                False => Result.Err Bytes U8 2;
+            };
+        };
+    };
     Structural info => ^ smallNat slot 0 {
         Err code => Result.Err Bytes U8 code;
         Ok index => ^ smallNat info.level 0 {

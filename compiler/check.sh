@@ -1205,6 +1205,14 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-u8.cbor"
         "$work/dependent-proof-caller" --stdin-u8 \
             < "$work/dependent-u8.cbor"
+        printf '%s' 'n : .machine.U32 = 4294967295; n' | "$cli" prove \
+            > "$work/dependent-u32.cbor"
+        "$work/dependent-proof-caller" --stdin-u32 \
+            < "$work/dependent-u32.cbor"
+        printf '%s' 'n : .machine.U64 = 18446744073709551615; n' | "$cli" prove \
+            > "$work/dependent-u64.cbor"
+        "$work/dependent-proof-caller" --stdin-u64 \
+            < "$work/dependent-u64.cbor"
         for family_case in structural-unary \
             structural-choice structural-choice-twins \
             structural-choice-elim structural-choice-elim-closed \
@@ -1288,7 +1296,7 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-selfhost-list-writer-caller.c \
             "$work/selfhost-list-writer.o" -o "$work/selfhost-list-writer"
-        for proof_case in singleton rec tree record projection; do
+        for proof_case in singleton rec tree record projection word32; do
             "$work/selfhost-list-writer" "$proof_case" \
                 > "$work/selfhost-list-writer-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \

@@ -8,6 +8,7 @@
 :: record value whose initializer entries are out of declaration order.
 :: Input byte 4 writes an open dependent projection. Byte 5 checks that a
 :: non-ASCII key is not emitted in this proof profile.
+:: Input byte 7 writes the largest U32 value through the width-generic writer.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -45,14 +46,14 @@ families = List.Cons Family Family.ProfileNat
     (List.Cons Family Family.ProfileList (List.Nil Family)));
 treeFamilies = List.Cons Family Family.ProfileNat
     (List.Cons Family Family.ProfileUnit
-    (List.Cons Family Family.ProfileU8
+    (List.Cons Family (Family.ProfileWord 8)
     (List.Cons Family (Family.Structural (&{
         level = 0;
         keys = List.Cons Bytes (.std.core.bytes.toList b"Leaf")
             (List.Cons Bytes (.std.core.bytes.toList b"Node")
                 (List.Nil Bytes));
         fields = List.Cons (List Term)
-            (List.Cons Term (Term.Atom Atom.U8) (List.Nil Term))
+            (List.Cons Term (Term.Atom (Atom.Word 8)) (List.Nil Term))
             (List.Cons (List Term)
                 (List.Cons Term (Term.Var 255) (List.Nil Term))
                 (List.Nil (List Term)));
@@ -60,12 +61,31 @@ treeFamilies = List.Cons Family Family.ProfileNat
 tree = Term.Atom (Atom.FamilyRef 3);
 treeLeaf = app (Term.Atom (Atom.ConstructorRef (&{
     family = 3; key = .std.core.bytes.toList b"Leaf";
-}))) (Term.Atom (Atom.Byte 7));
+}))) (Term.Atom (kernel.u8Atom 7));
 treeNode = app (Term.Atom (Atom.ConstructorRef (&{
     family = 3; key = .std.core.bytes.toList b"Node";
 }))) treeLeaf;
 treePrefix = .std.core.bytes.toList
     b"\x88\x6csigmal-proof\x02\x65first\x80\x84";
+wordPrefix = .std.core.bytes.toList
+    b"\x88\x6csigmal-proof\x02\x65first\x80\x81";
+wordFamilies = List.Cons Family (Family.ProfileWord 32)
+    (List.Nil Family);
+wrongSlots = List.Cons Family (Family.ProfileWord 32)
+    (List.Cons Family Family.ProfileNat (List.Nil Family));
+forwardFamilies = List.Cons Family (Family.Structural (&{
+    level = 0;
+    keys = List.Cons Bytes (.std.core.bytes.toList b"Value")
+        (List.Nil Bytes);
+    fields = List.Cons (List Term)
+        (List.Cons Term (Term.Atom (Atom.Word 32))
+            (List.Nil Term))
+        (List.Nil (List Term));
+})) wordFamilies;
+wordClaim = Term.Atom (Atom.Word 32);
+wordValue = Term.Atom (Atom.Bits (&{
+    width = 32; value = 4294967295;
+}));
 record = \ (form : RecordForm) (key : Bytes) (left : Term)
     (right : Term) -> Term = Term.Record (&{
     form = form; key = key; left = left; right = right;
@@ -132,6 +152,52 @@ emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
         };
     };
 };
+emitWord = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ kernel.checkClaim fuel wordFamilies
+        (List.Nil kernel.Definition) wordClaim wordValue fuel {
+    Err code => error code;
+    Ok checked => ^ checked.value {
+        False => error 1;
+        True => ^ writer.encodeTerm fuel wordFamilies wordValue nil {
+            Err code => error code;
+            Ok evidence => ^ writer.encodeTerm fuel wordFamilies
+                wordClaim evidence {
+                Err code => error code;
+                Ok claim => ^ writer.encodeFamilies wordFamilies
+                    wordFamilies 0 (cons 0x80 claim) {
+                    Err code => error code;
+                    Ok rows => Result.Ok Bytes Bytes
+                        (simple.append wordPrefix rows);
+                };
+            };
+        };
+    };
+};
+rejectWrongSlots = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ writer.encodeTerm fuel wrongSlots nat nil {
+    Err code => ^ eqWord8 code 2 {
+        True => error 2;
+        False => error 1;
+    };
+    Ok _ => error 1;
+};
+rejectForwardField = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ writer.encodeFamilies forwardFamilies forwardFamilies 0 nil {
+    Err code => ^ eqWord8 code 2 {
+        True => error 2;
+        False => error 1;
+    };
+    Ok _ => error 1;
+};
+rejectInvalidBits = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ writer.encodeTerm fuel wordFamilies
+        (Term.Atom (Atom.Bits (&{ width = 8; value = 300; }))) nil {
+    Err code => ^ eqWord8 code 2 {
+        True => error 2;
+        False => error 1;
+    };
+    Ok _ => error 1;
+};
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = {
     fuel = .std.low.convert.u32.nat allowance;
     ^ input {
@@ -146,7 +212,9 @@ emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
         };
         Cons tag rest => ^ rest {
             Cons _ _ => error 2;
-            Nil => ^ eqWord8 tag 5 {
+            Nil => ^ eqWord8 tag 7 {
+                True => emitWord fuel;
+                False => ^ eqWord8 tag 5 {
                 True => ^ writer.encodeTerm fuel families
                     (record RecordForm.Get (cons 255 nil) nat nat) nil {
                     Err code => ^ eqWord8 code 2 {
@@ -161,7 +229,16 @@ emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
                 True => emit fuel recordType recordValue;
                 False => ^ eqWord8 tag 1 {
                 False => ^ eqWord8 tag 2 {
-                    False => error 2;
+                    False => ^ eqWord8 tag 6 {
+                        True => rejectWrongSlots fuel;
+                        False => ^ eqWord8 tag 8 {
+                            True => rejectForwardField fuel;
+                            False => ^ eqWord8 tag 9 {
+                                True => rejectInvalidBits fuel;
+                                False => error 2;
+                            };
+                        };
+                    };
                     True => emitTree fuel;
                 };
                 True => ^ kernel.conv fuel families
@@ -172,6 +249,7 @@ emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
                         False => error 1;
                         True => emit fuel nat listRec;
                     };
+                };
                 };
                 };
                 };
