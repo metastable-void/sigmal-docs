@@ -1,2 +1,4 @@
-&{ Bool; Nat; Result; } = .std.core;
-&{ core = &{ Bool = Bool; Nat = Nat; Result = Result; }; }
+&{ Bool; Nat; List; Result; } = .std.core;
+&{ U8; } = .machine;
+&{ core = &{ Bool = Bool; Nat = Nat; List = List; Result = Result; };
+   machine = &{ U8 = U8; }; }

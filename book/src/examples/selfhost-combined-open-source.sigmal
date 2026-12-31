@@ -1,0 +1,3 @@
+&{ Bool; List; Result; } = .seed.core;
+&{ U8; } = .seed.machine;
+Result.Ok (List U8) Bool (List.Nil U8)

@@ -1,0 +1,6 @@
+&{ Bool; List; } = .seed.core;
+&{ U8; } = .seed.machine;
+\ (xs : List U8) -> Bool = ^ xs {
+    Nil => Bool.True;
+    Cons head tail => Bool.False;
+}

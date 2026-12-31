@@ -17,25 +17,38 @@ record = \ (form : RecordForm) (key : Bytes) (left : Term)
     form = form; key = key; left = left; right = right;
 });
 keyCore = .std.core.bytes.toList b"core";
+keyMachine = .std.core.bytes.toList b"machine";
 keyBool = .std.core.bytes.toList b"Bool";
 keyNat = .std.core.bytes.toList b"Nat";
+keyList = .std.core.bytes.toList b"List";
 keyResult = .std.core.bytes.toList b"Result";
+keyU8 = .std.core.bytes.toList b"U8";
 emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
 emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0) (Term.Sort 0);
+listKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Sort 0; });
 resultKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Pi (&{
     left = Term.Sort 0; right = Term.Sort 0;
 }); });
 coreRow = record RecordForm.RowField keyBool (Term.Sort 0)
     (record RecordForm.RowField keyNat (Term.Sort 0)
-    (record RecordForm.RowField keyResult resultKind emptyRow));
+    (record RecordForm.RowField keyList listKind
+    (record RecordForm.RowField keyResult resultKind emptyRow)));
 coreEntries = record RecordForm.EntryField keyBool
-    (Term.Atom (Atom.FamilyRef 2))
+    (Term.Atom (Atom.FamilyRef 4))
     (record RecordForm.EntryField keyNat (Term.Atom Atom.Nat)
+    (record RecordForm.EntryField keyList
+        (Term.Atom (Atom.FamilyRef 2))
     (record RecordForm.EntryField keyResult
-        (Term.Atom (Atom.FamilyRef 3)) emptyEntries));
+        (Term.Atom (Atom.FamilyRef 5)) emptyEntries)));
 coreValue = record RecordForm.Literal nil coreRow coreEntries;
-rootRow = record RecordForm.RowField keyCore coreRow emptyRow;
-rootEntries = record RecordForm.EntryField keyCore coreValue emptyEntries;
+machineRow = record RecordForm.RowField keyU8 (Term.Sort 0) emptyRow;
+machineEntries = record RecordForm.EntryField keyU8
+    (Term.Atom Atom.U8) emptyEntries;
+machineValue = record RecordForm.Literal nil machineRow machineEntries;
+rootRow = record RecordForm.RowField keyCore coreRow
+    (record RecordForm.RowField keyMachine machineRow emptyRow);
+rootEntries = record RecordForm.EntryField keyCore coreValue
+    (record RecordForm.EntryField keyMachine machineValue emptyEntries);
 rootValue = record RecordForm.Literal nil rootRow rootEntries;
 imports = List.Cons Term rootValue (List.Nil Term);
 error = \ (code : U8) -> Result Bytes Bytes =

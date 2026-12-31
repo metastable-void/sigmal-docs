@@ -1427,6 +1427,28 @@ case $(uname -s):$(uname -m) in
             > "$work/root-result-err-rust.cbor"
         cmp "$work/root-result-err-replayed.cbor" \
             "$work/root-result-err-rust.cbor"
+        "$work/root-source-caller" --emit-combined \
+            > "$work/root-combined.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-combined.cbor" \
+            > "$work/root-combined-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-combined-open-source.sigmal \
+            > "$work/root-combined-rust.cbor"
+        cmp "$work/root-combined-replayed.cbor" \
+            "$work/root-combined-rust.cbor"
+        "$work/root-source-caller" --emit-combined-match \
+            > "$work/root-combined-match.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-combined-match.cbor" \
+            > "$work/root-combined-match-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-combined-match-source.sigmal \
+            > "$work/root-combined-match-rust.cbor"
+        cmp "$work/root-combined-match-replayed.cbor" \
+            "$work/root-combined-match-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

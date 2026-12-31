@@ -80,13 +80,6 @@ boolFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
     (List.Cons kernel.Family kernel.Family.ProfileUnit
     (List.Cons kernel.Family kernel.Family.ProfileBool
         (List.Nil kernel.Family)));
-:: shortcut: these fixed profile slots cannot check the token seed's combined
-:: imports; use checked role lookup when that unit becomes the source target.
-resultFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
-    (List.Cons kernel.Family kernel.Family.ProfileUnit
-    (List.Cons kernel.Family kernel.Family.ProfileBool
-    (List.Cons kernel.Family kernel.Family.ProfileResult
-        (List.Nil kernel.Family))));
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
@@ -3868,8 +3861,13 @@ initialByteList = \ (allowance : U64) -> Check =
     makeInitial allowance byteListFamilies Bool.True;
 initialBool = \ (allowance : U64) -> Check =
     makeInitial allowance boolFamilies Bool.False;
+:: shortcut: this fixed table covers the seed's type roles but not its machine
+:: operations; use checked role lookup for general imported interfaces.
 initialResult = \ (allowance : U64) -> Check =
-    makeInitial allowance resultFamilies Bool.False;
+    makeInitial allowance
+        (appendFamily
+            (appendFamily byteListFamilies kernel.Family.ProfileBool)
+            kernel.Family.ProfileResult) Bool.True;
 definitionCount = \ (defs : kernel.Definitions) -> Nat = ^ defs {
     Nil => 0;
     Cons _ rest => Nat.S (definitionCount rest);

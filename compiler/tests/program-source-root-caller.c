@@ -23,7 +23,7 @@ static int source(const char *key, const char *text, uint8_t *output,
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
     source_scratch[4194304] = guard;
-    int status = rootSourceCheck(input, key_size + text_size + 2, 8192,
+    int status = rootSourceCheck(input, key_size + text_size + 2, 16384,
                                  output, capacity, length, source_scratch,
                                  4194304);
     return source_scratch[4194304] == guard ? status : -1;
@@ -50,13 +50,23 @@ int main(int argc, char **argv) {
         "&{ Nat; Bool; Result; } = .seed.core; Result.Ok Nat Bool 3";
     static const char result_err[] =
         "&{ Nat; Bool; Result; } = .seed.core; Result.Err Nat Bool Bool.True";
+    static const char combined[] =
+        "&{ Bool; List; Result; } = .seed.core; "
+        "&{ U8; } = .seed.machine; "
+        "Result.Ok (List U8) Bool (List.Nil U8)";
+    static const char combined_match[] =
+        "&{ Bool; List; } = .seed.core; &{ U8; } = .seed.machine; "
+        "\\ (xs : List U8) -> Bool = ^ xs { "
+        "Nil => Bool.True; Cons head tail => Bool.False; }";
     static const char root[] = "R = .seed; R";
     uint8_t package[4096], answer[8];
     size_t length = 0, proof_length;
     if (argc > 2 || (argc == 2 && strcmp(argv[1], "--emit") != 0 &&
                      strcmp(argv[1], "--emit-root") != 0 &&
                      strcmp(argv[1], "--emit-result-ok") != 0 &&
-                     strcmp(argv[1], "--emit-result-err") != 0))
+                     strcmp(argv[1], "--emit-result-err") != 0 &&
+                     strcmp(argv[1], "--emit-combined") != 0 &&
+                     strcmp(argv[1], "--emit-combined-match") != 0))
         return 1;
     const char *text = good;
     if (argc == 2 && strcmp(argv[1], "--emit-root") == 0)
@@ -65,6 +75,10 @@ int main(int argc, char **argv) {
         text = result_ok;
     if (argc == 2 && strcmp(argv[1], "--emit-result-err") == 0)
         text = result_err;
+    if (argc == 2 && strcmp(argv[1], "--emit-combined") == 0)
+        text = combined;
+    if (argc == 2 && strcmp(argv[1], "--emit-combined-match") == 0)
+        text = combined_match;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;
@@ -94,6 +108,20 @@ int main(int argc, char **argv) {
                answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 9;
+    if (source("seed",
+               "&{ Bool; List; Result; } = .seed.core; "
+               "&{ U8; } = .seed.machine; "
+               "Result.Ok (List U8) Bool Bool.True",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 10;
+    if (source("seed",
+               "&{ Bool; List; Result; } = .seed.core; "
+               "&{ U8; } = .seed.machine; "
+               "Result.Ok (List U8) Bool (List.Nil Bool)",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 11;
     return argc == 2 &&
                    fwrite(package, 1, proof_length, stdout) != proof_length
                ? 5
