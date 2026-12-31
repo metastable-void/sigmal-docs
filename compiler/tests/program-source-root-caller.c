@@ -9,7 +9,7 @@ extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
 extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *,
                           size_t, size_t *, uint64_t *, size_t);
 
-static uint64_t source_scratch[16777217];
+static uint64_t source_scratch[25165825];
 static uint64_t proof_scratch[4194305];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
 
@@ -23,11 +23,11 @@ static int source_with_allowance(const char *key, const char *text,
     input[1] = (uint8_t)key_size;
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
-    source_scratch[16777216] = guard;
+    source_scratch[25165824] = guard;
     int status = rootSourceCheck(input, key_size + text_size + 2, allowance,
                                  output, capacity, length, source_scratch,
-                                 16777216);
-    return source_scratch[16777216] == guard ? status : -1;
+                                 25165824);
+    return source_scratch[25165824] == guard ? status : -1;
 }
 
 static int source(const char *key, const char *text, uint8_t *output,
