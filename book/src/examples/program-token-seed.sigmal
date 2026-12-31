@@ -318,9 +318,9 @@ advance = \ (s : State) (byte : U8) -> Scan = {
         };
     }
 };
-scan = \ (input : Bytes) (s : State) -> Scan = ^ input {
-    Nil => &{ state = s; out = nil; };
-    Cons byte rest => {
+scan = \ (input : Bytes) -> State -> Scan = ^ input {
+    Nil => \ (s : State) -> Scan = &{ state = s; out = nil; };
+    Cons byte rest => \ (s : State) -> Scan = {
         part = advance s byte;
         ^ eqWord8 part.state.fault 0 {
             True => {
