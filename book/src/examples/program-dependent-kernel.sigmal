@@ -5,8 +5,8 @@
 
 :: Reusable dependent term checking for the first proof profile.
 :: The package reader uses these judgments; source elaboration can reuse them.
-:: `infer`, `conv`, and `checkClaim` require checked families and definitions;
-:: `conv` also requires checked terms. `checkPackage` validates both lists first. A caller that
+:: `infer`, `conv`, `whnf`, and `checkClaim` require checked families and definitions;
+:: `conv` and `whnf` also require checked terms. `checkPackage` validates both lists first. A caller that
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
@@ -22,14 +22,16 @@
 :: Aligned leading keys compare under a shared binder; reordered suffixes
 :: retain the key-based comparison.
 :: Field lookup closes only the selected type over earlier projections.
-:: Byte comparisons have checked types and neutral calls in this seed.
-:: Closed comparisons require the versioned operation reduction contract.
+:: Closed byte comparisons fold to the checked Bool constructor.
+:: shortcut: this fold uses native word comparisons; replay the checked
+:: U8Ops definitions before using this seed as an independent proof checker.
 :: shortcut: record key scans are uncharged; include them in the full
 :: resource contract when accepting large record terms.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
 :: shortcut: definition, list, and field-row lookups, Nat index comparisons,
-:: enum key ordering, generated arm types, and constructor-spine discovery are uncharged;
+:: enum key ordering, generated arm types, constructor-spine discovery, and
+:: Bool profile lookup are uncharged;
 :: account for them in the full resource contract.
 :: The nominal Result profile checks construction; its eliminator is not yet
 :: represented by this seed.
@@ -901,6 +903,90 @@ asApp = \ (term : Term) -> Option TermPair = ^ term {
     Lam _ => Option.None TermPair; Let _ => Option.None TermPair; Record _ => Option.None TermPair;
     Atom _ => Option.None TermPair;
 };
+ByteCall = &{ operation : MachineOp; first : Term; };
+asByteCall = \ (term : Term) -> Option ByteCall = ^ asApp term {
+    None => Option.None ByteCall;
+    Some pair => ^ pair.left {
+        Atom atom => ^ atom {
+            Op operation => Option.Some ByteCall (&{
+                operation = operation; first = pair.right;
+            });
+            Nat => Option.None ByteCall; Unit => Option.None ByteCall;
+            Word _ => Option.None ByteCall;
+            UnitValue => Option.None ByteCall;
+            Number _ => Option.None ByteCall; Bits _ => Option.None ByteCall;
+            Successor => Option.None ByteCall; NatRec _ => Option.None ByteCall;
+            Rec _ => Option.None ByteCall;
+            FamilyRef _ => Option.None ByteCall;
+            ConstructorRef _ => Option.None ByteCall;
+        };
+        Var _ => Option.None ByteCall; Def _ => Option.None ByteCall;
+        Sort _ => Option.None ByteCall; Pi _ => Option.None ByteCall;
+        Lam _ => Option.None ByteCall; App _ => Option.None ByteCall;
+        Let _ => Option.None ByteCall; Record _ => Option.None ByteCall;
+    };
+};
+byteBits = \ (term : Term) -> Option U64 = ^ term {
+    Atom atom => ^ atom {
+        Bits info => ^ eqWord8 info.width 8 {
+            False => Option.None U64;
+            True => ^ ltWord64 info.value 256 {
+                False => Option.None U64;
+                True => Option.Some U64 info.value;
+            };
+        };
+        Nat => Option.None U64; Unit => Option.None U64;
+        Word _ => Option.None U64; UnitValue => Option.None U64;
+        Number _ => Option.None U64; Successor => Option.None U64;
+        NatRec _ => Option.None U64; Rec _ => Option.None U64;
+        Op _ => Option.None U64; FamilyRef _ => Option.None U64;
+        ConstructorRef _ => Option.None U64;
+    };
+    Var _ => Option.None U64; Def _ => Option.None U64;
+    Sort _ => Option.None U64; Pi _ => Option.None U64;
+    Lam _ => Option.None U64; App _ => Option.None U64;
+    Let _ => Option.None U64; Record _ => Option.None U64;
+};
+byteCall = \ (operation : MachineOp) (first : Term) (second : Term)
+    -> Term = Term.App (&{
+    left = Term.App (&{
+        left = Term.Atom (Atom.Op operation); right = first;
+    });
+    right = second;
+});
+boolValueTerm = \ (slot : Nat) (value : Bool) -> Term = Term.Atom
+    (Atom.ConstructorRef (&{
+    family = slot;
+    key = ^ value {
+        False => bytes.toList b"False";
+        True => bytes.toList b"True";
+    };
+}));
+foldByte = \ (normalize : Term -> Nat -> Result (Progress Term) U8)
+    (families : Families) (call : ByteCall) (right : Term) (work : Nat)
+    -> Result (Progress Term) U8 =
+    ^ normalize call.first work {
+    Err code => failTerm code;
+    Ok first => ^ byteBits first.value {
+        None => okTerm (byteCall call.operation first.value right)
+            first.work;
+        Some a => ^ normalize right first.work {
+            Err code => failTerm code;
+            Ok second => ^ byteBits second.value {
+                None => okTerm (byteCall call.operation first.value second.value)
+                    second.work;
+                Some b => ^ boolSlot families 0 {
+                    None => failTerm 2;
+                    Some slot => okTerm (boolValueTerm slot
+                        (^ call.operation {
+                            EqWord8 => eqWord64 a b;
+                            LtWord8 => ltWord64 a b;
+                        })) second.work;
+                };
+            };
+        };
+    };
+};
 RecInfo = &{ family : Nat; level : Nat; };
 asRec = \ (term : Term) -> Option RecInfo = ^ term {
     Atom atom => ^ atom {
@@ -1302,9 +1388,16 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                     App _ => ^ natRecParts function.value {
                         None => ^ listRecParts families function.value {
                             None => ^ enumRecParts families function.value {
-                                None => okTerm (Term.App (&{
-                                    left = function.value; right = p.right;
-                                })) function.work;
+                                :: DECISION(2026-12-31): Fold closed byte comparisons in weak-head reduction. Why: proof terms may retain calls that source checking folded. Rejected: keeping every call neutral (it rejects valid dependent claims).
+                                None => ^ asByteCall function.value {
+                                    None => okTerm (Term.App (&{
+                                        left = function.value;
+                                        right = p.right;
+                                    })) function.work;
+                                    Some call => foldByte
+                                        (whnf rest families defs)
+                                        families call p.right function.work;
+                                };
                                 Some arms => ^ isEnumFamily families
                                     arms.family {
                                     False => okTerm (Term.App (&{

@@ -8,8 +8,10 @@
 :: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
 :: and closed Nat, Unit, or word fields. Result construction checks both payload
 :: types; Result elimination is outside this seed.
-:: Version 3 admits the checked eqWord8 and ltWord8 machine operations. Their calls
-:: stay neutral in this seed; no package name can add a reduction rule.
+:: Version 3 admits the checked eqWord8 and ltWord8 machine operations.
+:: Closed byte calls fold in the shared kernel; calls on unknown bytes stay neutral.
+:: shortcut: compare this fold with the ordinary U8Ops definitions before
+:: treating this seed as an independent proof checker.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from

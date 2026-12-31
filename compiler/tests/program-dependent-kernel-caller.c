@@ -85,5 +85,10 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 24;
+    const uint8_t byte_ops = 15;
+    if (kernelProbe(&byte_ops, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 25;
     return 0;
 }

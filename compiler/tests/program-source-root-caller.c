@@ -256,6 +256,23 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 56;
+        uint8_t proof[4096];
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ ltWord8; } = .seed.machine; "
+                   "\\ (P : Bool -> $ { 0 }) "
+                   "(x : P (ltWord8 1 2)) -> P Bool.True = x",
+                   proof, sizeof(proof), &length) != 0 ||
+            length < 15 || proof[14] != 3 || !replays(proof, length))
+            return 57;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ ltWord8; } = .seed.machine; "
+                   "\\ (P : Bool -> $ { 0 }) "
+                   "(x : P (ltWord8 1 2)) -> P Bool.False = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 58;
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
