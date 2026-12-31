@@ -679,6 +679,15 @@ int check_item_parse(void) {
         !equal(output, 8, 7, 21, 30) ||
         !equal(output, 9, 14, 0, 33))
         return 115;
+    token(input + 8 * 17, 95, 21, 22);
+    token(input + 9 * 17, 95, 23, 24);
+    if (run(input, sizeof(list_match) / sizeof(list_match[0]),
+            output, &length) != 0 || length != 10 * 17 ||
+        !equal(output, 4, 6, 21, 22) ||
+        !equal(output, 5, 6, 23, 24) ||
+        !equal(output, 7, 7, 23, 30) ||
+        !equal(output, 8, 7, 21, 30))
+        return 210;
     token(input + 10 * 17, 1, 26, 27);
     if (run(input, sizeof(list_match) / sizeof(list_match[0]),
             output, &length) != 4 || length != 1 || output[0] != 1)

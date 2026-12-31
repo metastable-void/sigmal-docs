@@ -1471,6 +1471,18 @@ case $(uname -s):$(uname -m) in
             > "$work/token-prefix-rust.cbor"
         cmp "$work/token-prefix-replayed.cbor" \
             "$work/token-prefix-rust.cbor"
+        "$work/root-source-caller" --check-token-prefix \
+            < book/src/examples/selfhost-list-wildcard-root-source.sigmal \
+            > "$work/root-list-wildcard.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-list-wildcard.cbor" \
+            > "$work/root-list-wildcard-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-list-wildcard-root-source.sigmal \
+            > "$work/root-list-wildcard-rust.cbor"
+        cmp "$work/root-list-wildcard-replayed.cbor" \
+            "$work/root-list-wildcard-rust.cbor"
         for record_case in expected function-head match match-enum \
             match-open-local match-opaque-field match-nested match-arm-block \
             match-argument projection-chain state-fold; do

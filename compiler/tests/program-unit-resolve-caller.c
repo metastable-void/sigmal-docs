@@ -513,6 +513,23 @@ int check_unit_resolve(void) {
         run("N=1;\\ (x : N) (x : N) -> N = x", 0, 45,
             output, &length) != 0)
         return 124;
+    {
+        static const char wild[] =
+            "n=1;^ n { Nil => 0; Cons _ _ => n; }";
+        if (run(wild, 0, 45, output, &length) != 0 ||
+            length != 12 * 17 ||
+            !row(output, 6, 6, 25, 26) ||
+            !row(output, 7, 6, 27, 28) ||
+            !row(output, 8, 8, 32, 0) ||
+            !row(output, 9, 7, 27, 33) ||
+            !row(output, 10, 7, 25, 33))
+            return 214;
+    }
+    if (!fails("n=1;^ n { Node x _ x => x; }", 0, 45, 6) ||
+        !fails("n=1;^ n { Node _x _x => 1; }", 0, 45, 6) ||
+        !fails("n=1;^ n { Node _ => _; }", 0, 45, 2) ||
+        !fails("n=1;^ n { _ => 0; }", 0, 45, 2))
+        return 215;
     if (run("n=1;^ n { Zero => 0; S k => ^ k { Zero => 0; S j => j; }; }",
             0, 60, output, &length) != 0 || length != 17 * 17 ||
         !row(output, 16, 14, 4, 59))

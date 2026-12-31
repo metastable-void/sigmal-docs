@@ -5,8 +5,8 @@
 
 :: Parse names, numerals, grouping, application, function types, named
 :: lambda parameters, and matches with one or more arms and up to 63 bare
-:: binders per arm, plus structural enums and explicit records with bare
-:: text keys. Record fields use one consistent separator, ':' or '='.
+:: name or `_` binders per arm, plus structural enums and explicit records
+:: with bare text keys. Record fields use one consistent separator, ':' or '='.
 :: Input is 17-byte token records, including EOF. The resolver can fold
 :: `$ { numeral }` into a synthetic kind-11 token before parsing.
 :: Ok is a list of kind/start/end records, usually child-before-parent;
@@ -668,6 +668,10 @@ recordPhaseStep = \ (s : State) (t : Token) (info : RecordFrame)
         };
     };
 };
+patternBinder = \ (kind : U8) -> Bool = ^ eqWord8 kind 1 {
+    True => Bool.True;
+    False => eqWord8 kind 95;
+};
 matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
     (rest : List Frame) -> Option Step = ^ info.stage {
     Subject => ^ eqWord8 t.kind 123 {
@@ -721,7 +725,7 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
             };
         };
     };
-    Binders => ^ eqWord8 t.kind 1 {
+    Binders => ^ patternBinder t.kind {
         True => ^ eqWord8 info.count 63 {
             True => Option.Some Step (Step.Failure 4);
             False => nextMatch s rest info MatchStage.Binders info.deepest

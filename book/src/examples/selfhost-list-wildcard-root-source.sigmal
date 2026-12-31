@@ -1,0 +1,14 @@
+&{ List; Nat; } = .seed.core;
+&{ U8; } = .seed.machine;
+
+pick = \ (items : List U8) (fallback : Nat) -> Nat = ^ items {
+    Nil => fallback;
+    Cons _ _ => fallback;
+};
+
+length = \ (items : List U8) -> Nat = ^ items {
+    Nil => 0;
+    Cons _ rest => Nat.S (length rest);
+};
+
+&{ pick = pick; length = length; }

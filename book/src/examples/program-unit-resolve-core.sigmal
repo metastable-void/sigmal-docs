@@ -404,8 +404,18 @@ sameBinder = \ (source : Bytes) (base : U64) (size : U64)
     };
 };
 :: DECISION(2026-12-30): A contiguous binder run belongs to one pattern. Why: lambda domains place rows between their binders. Rejected: global uniqueness (it would ban shadowing).
-:: shortcut: the parser omits `_` field binders and grouped lambda binders; revisit this check when it admits either form.
+:: shortcut: revisit this duplicate scan when the parser admits grouped pattern binders.
 :: Reuse the row allowance so a duplicate scan cannot outlive resolution.
+:: DECISION(2027-01-01): Pattern `_` keeps its binder row but resolves to no name. Why: constructor fields still occupy distinct slots. Rejected: dropping the row (later field indices would shift).
+discardSpan = \ (source : Bytes) (base : U64)
+    (first : U64) (end : U64) -> Bool =
+    ^ eqWord64 (wrapSub64 end first) 1 {
+    False => Bool.False;
+    True => ^ at source base first {
+        Nil => Bool.False;
+        Cons byte _ => eqWord8 byte 95;
+    };
+};
 duplicateLater = \ (fuel : Nat) (source : Bytes) (base : U64)
     (size : U64) (first : Token) (bytes : Bytes) -> Bool = ^ fuel {
     Zero => Bool.False;
@@ -423,7 +433,10 @@ duplicateLater = \ (fuel : Nat) (source : Bytes) (base : U64)
 duplicateArmBinders = \ (fuel : Nat) (source : Bytes) (base : U64)
     (size : U64) (first : Token) -> Bool = ^ eqWord8 first.kind 6 {
     False => Bool.False;
-    True => duplicateLater fuel source base size first first.rest;
+    True => ^ discardSpan source base first.first first.end {
+        True => Bool.False;
+        False => duplicateLater fuel source base size first first.rest;
+    };
 };
 scopeMarker = &{ first = 0 : U64; end = 0 : U64;
     text = nil; };
@@ -487,7 +500,10 @@ blockScope = \ (source : Bytes) (base : U64) (size : U64)
                 False => ^ eqWord8 t.kind 6 {
                     True => Result.Ok Bindings U8 (binding (&{
                         first = t.first; end = t.end;
-                        text = at source base t.first;
+                        text = ^ discardSpan source base t.first t.end {
+                            True => nil;
+                            False => at source base t.first;
+                        };
                     }) names);
                     False => ^ eqWord8 t.kind 7 {
                         True => ^ names {
@@ -708,14 +724,6 @@ projectionRows = \ (rows : Rows) (tail : Bytes) (expectKey : Bool)
         False => projectionRows rest tail Bool.True;
     };
 };
-discardKey = \ (source : Bytes) (base : U64) (key : Row) -> Bool =
-    ^ eqWord64 (wrapSub64 key.end key.first) 1 {
-    False => Bool.False;
-    True => ^ at source base key.first {
-        Nil => Bool.False;
-        Cons byte _ => eqWord8 byte 95;
-    };
-};
 spendThree = \ (fuel : Nat) -> Option Nat = ^ fuel {
     Zero => Option.None Nat;
     S one => ^ one {
@@ -744,7 +752,7 @@ selected = \ (keys : Rows) (source : Bytes) (base : U64)
         None => Result.Err Selection U8 3;
         Some afterBase => ^ spendPath path.projections afterBase {
             None => Result.Err Selection U8 3;
-            Some left => ^ discardKey source base key {
+            Some left => ^ discardSpan source base key.first key.end {
                 True => Result.Err Selection U8 2;
                 False => ^ lookup source base size key.first key.end names {
                     Some _ => Result.Err Selection U8 6;
