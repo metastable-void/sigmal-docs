@@ -12,8 +12,8 @@
 :: Import terms may refer only to definitions checked before source rows.
 :: Explicit nonempty records with ASCII text keys lower to the shared
 :: kernel's RowField, Literal, and Get terms. Value fields may refer to
-:: earlier fields. Direct lambda results and nested literal fields pass
-:: simple expected field types to their initializers before inference.
+:: earlier fields. Direct lambda results, fieldless enum match arms, and
+:: nested literals pass simple expected field types before inference.
 :: shortcut: dependent expected fields and other contextual record positions
 :: need a complete expected-type pass; this seed otherwise infers fields.
 :: shortcut: a defining recursive call inside a record field returns
@@ -94,7 +94,7 @@ WordAlt = &{ width : U8; term : Term; };
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
     word : Option WordAlt;
     first : U64; end : U64; };
-Marker = &{ first : U64; domain : Node; };
+Marker = &{ first : U64; domain : Node; local : Bool; };
 MatchSubject = &{ node : Node; list : Bool; };
 EnumArm = &{ key : Bytes; branch : Node; };
 EnumSubject = &{ node : Node; family : Nat; keys : List Bytes;
@@ -1796,7 +1796,7 @@ functionType = \ (s : Check) (t : Row) -> Result Check U8 =
 boundState = \ (s : Check) (t : Row) (domain : Node)
     (rest : Stack) (work : Nat) -> Check = replace s
     (List.Cons Entry (Entry.Binder (&{
-        first = t.first; domain = domain;
+        first = t.first; domain = domain; local = Bool.False;
     })) rest)
     (List.Cons Term domain.term s.context)
     (List.Cons Bound (&{
@@ -3287,6 +3287,7 @@ localOpen = \ (s : Check) (t : Row) -> Result Check U8 =
                     Ok inferred => Result.Ok Check U8 (replace s
                         (List.Cons Entry (Entry.Binder (&{
                             first = t.first; domain = value;
+                            local = Bool.True;
                         })) rest)
                         (List.Cons Term inferred.value s.context)
                         (List.Cons Bound (&{
@@ -3595,17 +3596,27 @@ recordEntries = \ (fields : List RecordField) (tail : Term)
         }));
     };
 };
-recordReturnType = \ (stack : Stack) -> Option Term = ^ stack {
-    Nil => Option.None Term;
+ReturnHint = &{ term : Term; locals : Nat; };
+recordReturnType = \ (stack : Stack) (locals : Nat)
+    -> Option ReturnHint = ^ stack {
+    Nil => Option.None ReturnHint;
     Cons top rest => ^ top {
-        Matching _ => Option.None Term;
-        Binder _ => recordReturnType rest;
+        Matching _ => Option.None ReturnHint;
+        Binder marker => ^ marker.local {
+            True => recordReturnType rest (Nat.S locals);
+            False => Option.None ReturnHint;
+        };
         Value candidate => ^ rest {
-            Nil => Option.None Term;
+            Nil => Option.None ReturnHint;
             Cons next _ => ^ next {
-                Binder _ => Option.Some Term candidate.term;
-                Value _ => Option.None Term;
-                Matching _ => Option.None Term;
+                Binder marker => ^ marker.local {
+                    True => Option.None ReturnHint;
+                    False => Option.Some ReturnHint (&{
+                        term = candidate.term; locals = locals;
+                    });
+                };
+                Value _ => Option.None ReturnHint;
+                Matching _ => Option.None ReturnHint;
             };
         };
     };
@@ -3615,22 +3626,31 @@ noRecordGoal = \ (work : Nat)
     Result.Ok (kernel.Progress (Option Term)) U8 (&{
         value = Option.None Term; work = work;
     });
+:: shortcut: failed hint reductions do not report their remaining work;
+:: charge these attempts when kernel errors carry a residual allowance.
+recordHintFailure = \ (code : U8) (work : Nat)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    ^ eqWord8 code 3 {
+    True => Result.Err (kernel.Progress (Option Term)) U8 3;
+    False => noRecordGoal work;
+};
 :: DECISION(2027-01-01): Check a stack candidate's type before using it as a record goal. Why: an application head can have the same stack shape as a lambda annotation. Rejected: reducing every candidate (a valid machine call can be unsupported during reduction).
 recordReturnGoal = \ (s : Check)
     -> Result (kernel.Progress (Option Term)) U8 =
-    ^ recordReturnType s.stack {
+    ^ recordReturnType s.stack 0 {
     None => noRecordGoal s.work;
-    Some candidate => ^ kernel.infer s.fuel s.families s.defs
-        s.context candidate s.work {
-        Err code => Result.Err (kernel.Progress (Option Term)) U8
-            (mapKernel code);
+    Some candidate => ^ kernel.shiftBy candidate.locals
+        candidate.term s.work {
+        Err code => recordHintFailure code s.work;
+        Ok lifted => ^ kernel.infer s.fuel s.families s.defs
+            s.context lifted.value lifted.work {
+        Err code => recordHintFailure code lifted.work;
         Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
             inferred.value inferred.work {
-            Err code => Result.Err (kernel.Progress (Option Term)) U8
-                (mapKernel code);
+            Err code => recordHintFailure code inferred.work;
             Ok exposed => ^ exposed.value {
                 Sort _ => Result.Ok (kernel.Progress (Option Term)) U8 (&{
-                    value = Option.Some Term candidate;
+                    value = Option.Some Term lifted.value;
                     work = exposed.work;
                 });
                 Var _ => noRecordGoal exposed.work;
@@ -3643,13 +3663,31 @@ recordReturnGoal = \ (s : Check)
                 Record _ => noRecordGoal exposed.work;
             };
         };
+        };
     };
 };
+:: DECISION(2027-01-01): Use one explicit return goal for direct fieldless enum arms. Why: a record field numeral must not depend on arm order. Rejected: looking past arm-local binders or reusing the first arm's inferred type (either can change unrelated literals).
+matchReturnGoal = \ (s : Check) (rest : Stack)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    recordReturnGoal (replace s rest s.context s.bounds s.work);
 recordOpeningGoal = \ (s : Check)
     -> Result (kernel.Progress (Option Term)) U8 = ^ s.localDepth {
     S _ => noRecordGoal s.work;
     Zero => ^ s.records {
-        Nil => recordReturnGoal s;
+        Nil => ^ s.stack {
+            Nil => noRecordGoal s.work;
+            Cons top rest => ^ top {
+                Matching state => ^ state {
+                    EnumFirst _ => matchReturnGoal s rest;
+                    EnumSecond _ => matchReturnGoal s rest;
+                    Subject _ => noRecordGoal s.work;
+                    Base _ => noRecordGoal s.work;
+                    Step _ => noRecordGoal s.work;
+                };
+                Value _ => recordReturnGoal s;
+                Binder _ => recordReturnGoal s;
+            };
+        };
         Cons parent _ => ^ s.stack {
             Nil => Result.Ok (kernel.Progress (Option Term)) U8 (&{
                 value = parent.pending; work = s.work;
@@ -3663,23 +3701,16 @@ recordGoal = \ (s : Check) (expected : Option Term) (key : Bytes)
     ^ expected {
     None => noRecordGoal work;
     Some row => ^ kernel.whnf s.fuel s.families s.defs row work {
-        Err code => Result.Err (kernel.Progress (Option Term)) U8
-            (mapKernel code);
+        Err code => recordHintFailure code work;
         Ok exposed => ^ exposed.value {
             Record field => ^ field.form {
                 RowEnd => noRecordGoal exposed.work;
                 RowField => ^ kernel.recordFieldType s.fuel
                     exposed.value (Term.Sort 0) key exposed.work {
-                    Err code => ^ eqWord8 code 3 {
-                        True => Result.Err (kernel.Progress (Option Term))
-                            U8 3;
-                        False => noRecordGoal exposed.work;
-                    };
+                    Err code => recordHintFailure code exposed.work;
                     Ok found => ^ kernel.whnf s.fuel s.families s.defs
                         found.value found.work {
-                        Err code => Result.Err
-                            (kernel.Progress (Option Term)) U8
-                            (mapKernel code);
+                        Err code => recordHintFailure code found.work;
                         Ok fieldType => {
                             usable = ^ fieldType.value {
                                 Atom _ => Bool.True;

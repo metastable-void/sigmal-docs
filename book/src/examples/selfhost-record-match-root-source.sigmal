@@ -1,0 +1,9 @@
+&{ Bool; } = .seed.core;
+&{ U8; } = .seed.machine;
+
+R = &{ a : U8; };
+choose = \ (b : Bool) -> R = ^ b {
+    True => &{ a = 0; };
+    False => &{ a = 1; };
+};
+choose

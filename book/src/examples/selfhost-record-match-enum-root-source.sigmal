@@ -1,0 +1,8 @@
+&{ U8; } = .seed.machine;
+
+Choice = #{ First; Second; };
+R = &{ a : U8; };
+\ (choice : Choice) -> R = ^ choice {
+    First => &{ a = 0; };
+    Second => &{ a = 1; };
+}

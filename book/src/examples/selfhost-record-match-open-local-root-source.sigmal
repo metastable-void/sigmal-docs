@@ -1,0 +1,10 @@
+&{ Bool; } = .seed.core;
+&{ U8; } = .seed.machine;
+
+\ (T : $ { 0 }) (x : T) (b : Bool) -> &{ p : T; n : U8; } = {
+    y = b;
+    ^ b {
+        True => &{ p = x; n = 0; };
+        False => &{ p = x; n = 1; };
+    }
+}

@@ -588,6 +588,48 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 87;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
+                   "\\ (b : Bool) -> R = { y = ^ b { "
+                   "True => &{ a = 0; }; False => &{ a = 1; }; }; y }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 88;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
+                   "\\ (b : Bool) -> R = ^ b { "
+                   "False => &{ a = 1; }; True => &{ a = 0; }; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 89;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
+                   "mk = \\ (x : U8) -> R = &{ a = x; }; "
+                   "\\ (b : Bool) -> R = ^ b { "
+                   "True => mk 0; False => &{ a = 1; }; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 90;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
+                   "\\ (b : Bool) -> R = ^ b { "
+                   "True => &{ a = 0; }; False => &{ a = 256; }; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 91;
+        if (source("seed",
+                   "&{ Bool; Nat; } = .seed.core; "
+                   "&{ U8; } = .seed.machine; R = &{ a : U8; }; "
+                   "\\ (b : Bool) -> R = ^ b { "
+                   "True => &{ a = 0; }; "
+                   "False => &{ a = Nat.Zero; }; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 92;
         return 0;
     }
     const char *text = good;

@@ -1,0 +1,9 @@
+&{ Bool; } = .seed.core;
+&{ U8; U32; ltWord64; } = .seed.machine;
+
+W = ^ ltWord64 1 2 { True => U8; False => U32; };
+R = &{ p : W; };
+\ (w : W) (b : Bool) -> R = ^ b {
+    True => &{ p = w; };
+    False => &{ p = w; };
+}
