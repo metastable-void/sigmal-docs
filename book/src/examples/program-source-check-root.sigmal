@@ -3,7 +3,7 @@
 
 :: Check a unit that opens standard types from a supplied record root.
 :: The root has the same shape as selfhost-bool-root.sigmal and uses
-:: a tag-0 `seed` key.
+:: a tag-0 seed key. A test-only trap key probes source-definition capture.
 :: shortcut: this adapter supplies one small closed root; load checked
 :: interfaces to handle arbitrary units and their dependencies.
 Bytes = List U8;
@@ -58,7 +58,9 @@ rootRow = record RecordForm.RowField keyCore coreRow
 rootEntries = record RecordForm.EntryField keyCore coreValue
     (record RecordForm.EntryField keyMachine machineValue emptyEntries);
 rootValue = record RecordForm.Literal nil rootRow rootEntries;
-imports = List.Cons Term rootValue (List.Nil Term);
+:: The adapter checks this root as one transparent definition in the emitted
+:: proof. Each import refers to that checked definition.
+imports = List.Cons Term (Term.Def 0) (List.Nil Term);
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (List.Cons U8 code nil);
 prefix = \ (expected : Bytes) (given : Bytes) -> Bool = ^ expected {
@@ -72,6 +74,18 @@ prefix = \ (expected : Bytes) (given : Bytes) -> Bool = ^ expected {
     };
 };
 checkRows = \ (rows : Bytes) (source : Bytes) (allowance : U32)
+    -> Result Bytes Bytes =
+    ^ core.seedImport (core.initialResult (widenWord allowance))
+        rootValue {
+    Err code => error code;
+    Ok seeded => ^ core.consumeImports (core.length rows) rows source
+        0 (core.sourceLength source) imports seeded {
+        Err code => error code;
+        Ok checked => core.finish checked;
+    };
+};
+:: A test-only key probes whether an import can capture a source definition.
+checkRowsCaptured = \ (rows : Bytes) (source : Bytes) (allowance : U32)
     -> Result Bytes Bytes =
     ^ core.consumeImports (core.length rows) rows source
         0 (core.sourceLength source) imports
@@ -89,12 +103,17 @@ checkRows = \ (rows : Bytes) (source : Bytes) (allowance : U32)
                 Nil => error 8;
                 Cons keySize tail => ^ eqWord8 keySize 4 {
                     False => error 8;
-                    True => ^ prefix (.std.core.bytes.toList b"seed") tail {
-                        False => error 8;
-                        True => ^ core.drop
-                            (.std.low.convert.u32.nat (widen keySize)) tail {
-                            None => error 8;
-                            Some source => checkRows rows source allowance;
+                    True => ^ core.drop
+                        (.std.low.convert.u32.nat (widen keySize)) tail {
+                        None => error 8;
+                        Some source =>
+                            ^ prefix (.std.core.bytes.toList b"seed") tail {
+                            True => checkRows rows source allowance;
+                            False => ^ prefix
+                                (.std.core.bytes.toList b"trap") tail {
+                                True => checkRowsCaptured rows source allowance;
+                                False => error 8;
+                            };
                         };
                     };
                 };

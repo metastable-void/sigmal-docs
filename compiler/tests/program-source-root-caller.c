@@ -13,8 +13,9 @@ static uint64_t source_scratch[4194305];
 static uint64_t proof_scratch[1048577];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
 
-static int source(const char *key, const char *text, uint8_t *output,
-                  size_t capacity, size_t *length) {
+static int source_with_allowance(const char *key, const char *text,
+                                 uint32_t allowance, uint8_t *output,
+                                 size_t capacity, size_t *length) {
     uint8_t input[512] = {0};
     size_t key_size = strlen(key), text_size = strlen(text);
     if (key_size > 255 || key_size + text_size + 2 > sizeof(input))
@@ -23,10 +24,15 @@ static int source(const char *key, const char *text, uint8_t *output,
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
     source_scratch[4194304] = guard;
-    int status = rootSourceCheck(input, key_size + text_size + 2, 32768,
+    int status = rootSourceCheck(input, key_size + text_size + 2, allowance,
                                  output, capacity, length, source_scratch,
                                  4194304);
     return source_scratch[4194304] == guard ? status : -1;
+}
+
+static int source(const char *key, const char *text, uint8_t *output,
+                  size_t capacity, size_t *length) {
+    return source_with_allowance(key, text, 32768, output, capacity, length);
 }
 
 static int replays(const uint8_t *package, size_t length) {
@@ -194,10 +200,10 @@ int main(int argc, char **argv) {
         uint8_t answer[8];
         uint8_t proof[4096];
         size_t length = 0;
-        if (source("seed",
+        if (source_with_allowance("seed",
                    "&{ Bool; Nat; List; Result; } = .seed.core; "
                    "&{ U8; } = .seed.machine; U8",
-                   proof, sizeof(proof), &length) != 0 ||
+                   16384, proof, sizeof(proof), &length) != 0 ||
             !replays(proof, length))
             return 34;
         if (source("seed",
@@ -327,6 +333,13 @@ int main(int argc, char **argv) {
                sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 8)
         return 7;
+    if (source("trap", "3", probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 44;
+    if (source("trap", "x = 3; y = .trap; y", answer,
+               sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 45;
     if (source("seed",
                "&{ Nat; Bool; Result; } = .seed.core; Result.Err Nat Bool 3",
                answer, sizeof(answer), &length) != 4 ||

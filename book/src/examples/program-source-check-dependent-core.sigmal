@@ -8,6 +8,7 @@
 :: projection; its selected value enters the following definition row.
 :: `consumeImports` uses terms in resolver-key order. A caller must keep that
 :: list fixed across a unit and restrict family references to initial slots.
+:: Import terms may refer only to definitions checked before source rows.
 :: Explicit nonempty records with ASCII text keys lower to the shared
 :: kernel's RowField, Literal, and Get terms. Value fields infer concrete
 :: types and may refer to earlier fields.
@@ -124,7 +125,7 @@ RecordFrame = &{ stack : Stack; context : Context; bounds : Bounds;
 RecState = #{ Ready; Using(first : U64); Sealed; };
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
     records : List RecordFrame;
-    defs : kernel.Definitions; count : U64;
+    defs : kernel.Definitions; importDefs : kernel.Definitions; count : U64;
     fuel : Nat; work : Nat; families : kernel.Families;
     pending : PendingCtors; withList : Bool; recursion : RecState; };
 Row = simple.Row;
@@ -810,14 +811,15 @@ replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
     &{ stack = stack; context = context; bounds = bounds;
        records = s.records;
-       defs = s.defs; count = s.count;
+       defs = s.defs; importDefs = s.importDefs; count = s.count;
        fuel = s.fuel; work = work;
        families = s.families; pending = s.pending;
        withList = s.withList;
        recursion = s.recursion; };
 withRecords = \ (s : Check) (records : List RecordFrame) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = records; defs = s.defs; count = s.count;
+    records = records; defs = s.defs; importDefs = s.importDefs;
+    count = s.count;
     fuel = s.fuel; work = s.work; families = s.families;
     pending = s.pending; withList = s.withList;
     recursion = s.recursion;
@@ -834,7 +836,8 @@ withAnswer = \ (s : Check) (site : U64) (ty : Term) (work : Nat) -> Check =
 withRecursion = \ (s : Check) (state : RecState) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
     records = s.records;
-    defs = s.defs; count = s.count; fuel = s.fuel; work = s.work;
+    defs = s.defs; importDefs = s.importDefs;
+    count = s.count; fuel = s.fuel; work = s.work;
     families = s.families; pending = s.pending;
     withList = s.withList; recursion = state;
 };
@@ -931,7 +934,8 @@ appendFamily = \ (families : kernel.Families) (item : kernel.Family)
 withPending = \ (s : Check) (pending : PendingCtors) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
     records = s.records;
-    defs = s.defs; count = s.count; fuel = s.fuel; work = s.work;
+    defs = s.defs; importDefs = s.importDefs;
+    count = s.count; fuel = s.fuel; work = s.work;
     families = s.families; pending = pending; withList = s.withList;
     recursion = s.recursion;
 };
@@ -1003,7 +1007,8 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
                             })) s.stack;
                             context = s.context; bounds = s.bounds;
                             records = s.records;
-                            defs = s.defs; count = s.count;
+                            defs = s.defs; importDefs = s.importDefs;
+                            count = s.count;
                             fuel = s.fuel; work = checked.work;
                             families = families;
                             pending = List.Nil PendingCtor;
@@ -3250,6 +3255,7 @@ defineValue = \ (s : Check) (t : Row) (value : Node)
                             hidden = Bool.False;
                         }) earlier;
                         defs = checked.value;
+                        importDefs = s.importDefs;
                         count = wrapAdd64 s.count 1;
                         fuel = s.fuel;
                         work = checked.work;
@@ -3738,9 +3744,9 @@ externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
         word = Option.None WordAlt;
         first = t.first; end = t.first;
     })));
-:: DECISION(2026-12-31): Pass imported values as ordinary core terms. Why: inference without source definitions rejects captured local values, and proof replay checks the result. Rejected: a new type-role frame (it cannot represent imported values).
-:: shortcut: each selected use copies and rechecks its imported term; share
-:: checked import definitions before opening large records.
+:: DECISION(2026-12-31): Pass imported values as ordinary core terms. Why: inference against only prechecked import definitions rejects captured source values, and proof replay checks the result. Rejected: a new type-role frame (it cannot represent imported values).
+:: An adapter may seed a checked definition for an imported root, so each
+:: selected use checks a small Def reference instead of copying that root.
 :: shortcut: family references use the current table; pin and validate the
 :: initial family table before loading general interfaces.
 externalImport = \ (s : Check) (t : Row) (imports : List Term)
@@ -3748,7 +3754,7 @@ externalImport = \ (s : Check) (t : Row) (imports : List Term)
     False => Result.Err Check U8 8;
     True => ^ kernel.at (.std.low.convert.u64.nat t.end) imports {
     None => Result.Err Check U8 8;
-    Some term => ^ kernel.infer s.fuel s.families noDefs
+    Some term => ^ kernel.infer s.fuel s.families s.importDefs
         (List.Nil Term) term s.work {
         Err code => Result.Err Check U8 (mapKernel code);
         Ok inferred => Result.Ok Check U8 (push
@@ -4334,7 +4340,7 @@ makeInitial = \ (allowance : U64) (families : kernel.Families)
     context = List.Nil Term;
     bounds = List.Nil Bound;
     records = List.Nil RecordFrame;
-    defs = noDefs; count = 0;
+    defs = noDefs; importDefs = noDefs; count = 0;
     fuel = .std.low.convert.u64.nat allowance;
     work = .std.low.convert.u64.nat allowance;
     families = families;
@@ -4361,6 +4367,34 @@ initialResult = \ (allowance : U64) -> Check =
                     kernel.Family.ProfileResult)
                 (kernel.Family.ProfileWord 32))
             (kernel.Family.ProfileWord 64)) Bool.True;
+:: shortcut: one seed on a fresh state; resumeList cannot restore its import
+:: prefix. General interface loading needs checked prefixes across windows.
+seedImport = \ (s : Check) (term : Term) -> Result Check U8 =
+    ^ s.defs {
+    Cons _ _ => Result.Err Check U8 8;
+    Nil => ^ eqWord64 s.count 0 {
+        False => Result.Err Check U8 8;
+        True => ^ kernel.infer s.fuel s.families noDefs
+            (List.Nil Term) term s.work {
+            Err code => Result.Err Check U8 (mapKernel code);
+            Ok inferred => ^ kernel.checkDefinitions s.families
+                (List.Cons kernel.Definition (&{
+                    ty = inferred.value; body = term;
+                }) noDefs) s.fuel noDefs inferred.work {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok checked => Result.Ok Check U8 (&{
+                    stack = s.stack; context = s.context;
+                    bounds = s.bounds; records = s.records;
+                    defs = checked.value; importDefs = checked.value;
+                    count = 1;
+                    fuel = s.fuel; work = checked.work;
+                    families = s.families; pending = s.pending;
+                    withList = s.withList; recursion = s.recursion;
+                });
+            };
+        };
+    };
+};
 definitionCount = \ (defs : kernel.Definitions) -> Nat = ^ defs {
     Nil => 0;
     Cons _ rest => Nat.S (definitionCount rest);
@@ -4414,7 +4448,8 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
                 Ok checked => Result.Ok Check U8 (&{
                     stack = base.stack; context = base.context;
                     bounds = bounds; records = base.records;
-                    defs = checked.value; count = count;
+                    defs = checked.value; importDefs = noDefs;
+                    count = count;
                     fuel = base.fuel; work = checked.work;
                     families = families; pending = base.pending;
                     withList = base.withList; recursion = base.recursion;
@@ -4429,6 +4464,7 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
 &{ Check = Check; initial = initial; initialList = initialList;
    consume = consume; consumeImports = consumeImports;
    finish = finish; resumeList = resumeList;
+   seedImport = seedImport;
    encodeDefinitions = encodeDefinitions;
    encodeFamilies = encodeFamilies; smallNat = smallNat;
    length = simple.length; drop = simple.drop;
