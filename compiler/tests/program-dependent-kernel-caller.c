@@ -75,5 +75,10 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 22;
+    const uint8_t wide_row = 13;
+    if (kernelProbe(&wide_row, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 23;
     return 0;
 }

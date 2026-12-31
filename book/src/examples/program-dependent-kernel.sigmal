@@ -17,8 +17,10 @@
 :: one call. It checks slot membership before accepting an equal slot.
 :: Record terms cover finite-level dependent rows, literals, and projections
 :: at ASCII text keys. Code 1 means wrong type, 2 malformed scope,
-:: and 3 work spent. Record conversion compares resolved keys and their
-:: dependent field types under one neutral receiver.
+:: and 3 work spent. Record conversion matches field keys and compares
+:: dependent field types.
+:: Aligned leading keys compare under a shared binder; reordered suffixes
+:: retain the key-based comparison.
 :: shortcut: record key scans are uncharged; include them in the full
 :: resource contract when accepting large record terms.
 :: shortcut: converting reordered rows rewalks each row for every field;
@@ -1890,6 +1892,19 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                 };
             };
         };
+        :: DECISION(2026-12-31): Compare aligned record fields under a shared binder. Why: direct congruence avoids repeated substitution. Rejected: positional comparison for reordered rows (it loses structural conversion).
+        compareAlignedFields = \ (leftType : Term) (rightType : Term)
+            (leftTail : Term) (rightTail : Term)
+            (available : Nat) (seen : DefPairs)
+            -> Result ConvProgress U8 =
+            ^ convInner rest families defs leftType rightType available seen {
+            Err code => failConv code;
+            Ok same => ^ same.value {
+                False => Result.Ok ConvProgress U8 same;
+                True => convInner rest families defs leftTail rightTail
+                    same.work same.pairs;
+            };
+        };
         ^ work {
         Zero => failConv 3;
         S spare => ^ defPair left right {
@@ -2027,8 +2042,11 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                         True => ^ p.form {
                             RowEnd => okConv Bool.True b.work pairs;
                             EntryEnd => okConv Bool.True b.work pairs;
-                            :: DECISION(2026-12-31): Compare record rows by key under one neutral receiver. Why: structural field identity ignores declaration order. Rejected: positional comparison (it rejects equivalent dependent rows).
-                            RowField => ^ rowKeysIncluded a.value b.value {
+                            :: DECISION(2026-12-31): Compare reordered record fields by key under one neutral receiver. Why: structural identity ignores declaration order. Rejected: positional comparison alone (it rejects equivalent dependent rows).
+                            RowField => ^ sameBytes p.key q.key {
+                                True => compareAlignedFields p.left q.left
+                                    p.right q.right b.work pairs;
+                                False => ^ rowKeysIncluded a.value b.value {
                                 False => okConv Bool.False b.work pairs;
                                 True => ^ rowKeysIncluded b.value a.value {
                                     False => okConv Bool.False b.work pairs;
@@ -2042,6 +2060,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                                                 a.value rightRow.work pairs;
                                         };
                                     };
+                                };
                                 };
                             };
                             EntryField => failConv 2;
