@@ -1,0 +1,6 @@
+&{ Bool; } = .seed.core;
+&{ U8; eqWord8; } = .seed.machine;
+
+State = &{ fault : U8; };
+Scan = &{ state : State; };
+\ (part : Scan) -> Bool = eqWord8 part.state.fault 0

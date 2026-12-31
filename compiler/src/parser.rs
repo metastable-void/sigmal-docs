@@ -1239,6 +1239,8 @@ mod tests {
 
     #[test]
     fn limits_deep_spines_and_groups() {
+        assert!(parse(&(String::from("a") + &".b".repeat(62))).is_ok());
+        assert!(parse(&(String::from("a") + &".b".repeat(63))).is_err());
         for source in [
             "r.@{".repeat(MAX_DEPTH) + "k" + &"}".repeat(MAX_DEPTH),
             "f x ".repeat(MAX_DEPTH),
@@ -1284,6 +1286,11 @@ mod tests {
                     flatten(left, tokens, out);
                     flatten(right, tokens, out);
                     (4, &expr.span)
+                }
+                Form::Project(receiver, key) => {
+                    flatten(receiver, tokens, out);
+                    out.push((15, key.span.start as u64, key.span.end as u64));
+                    return;
                 }
                 Form::Pi(None, domain, codomain) => {
                     flatten(domain, tokens, out);
@@ -1375,6 +1382,11 @@ mod tests {
             .unwrap();
         for source in [
             "f x y",
+            "a.b.c",
+            "a .b .c",
+            "f a.b.c 0",
+            "a.b.c x",
+            "^ a.b.c { One => 1; }",
             "f (x y)",
             "(f x) y",
             "((f))",

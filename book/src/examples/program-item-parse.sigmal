@@ -25,8 +25,8 @@
 :: Checking constructor keys belongs to
 :: the dependent source checker. After kind 12 or 13, each kind 6 has no domain
 :: row; a match checker supplies each constructor-field type before kind 7.
-:: shortcut: projection takes a bare text receiver and key; extend it with
-:: the full key and receiver grammar before using this as a general parser.
+:: shortcut: projection takes a bare text receiver and text-key chain;
+:: extend it with computed keys and grouped receivers for general parsing.
 :: shortcut: an empty match returns unsupported until its row stream can
 :: distinguish an inner empty match close from its enclosing match close.
 :: shortcut: grouped typed pattern binders return unsupported.
@@ -48,7 +48,7 @@
 :: 4 depth limit, or a scanner fault from 248 through 253. A failed read is 251.
 :: Each written lambda parameter counts toward this seed's 63-level tree limit.
 :: The U32 allowance counts parser steps. A folded sort and its numeral
-:: record form one step.
+:: record form one step; a whole bare-name projection chain is one step too.
 :: shortcut: records come from the pinned scanner; validate them before
 :: accepting arbitrary record bytes from an untrusted caller.
 Bytes = List U8;
@@ -1097,24 +1097,31 @@ startRecord = \ (s : State) (t : Token) -> Step =
     });
     };
 };
-projectLeaf = \ (s : State) (t : Token) -> Step = ^ s.rows {
-    Nil => Step.Failure 1;
-    Cons receiver _ => ^ eqWord8 receiver.kind 1 {
-        False => Step.Failure 1;
-        True => {
-            projected = &{ kind = 1 : U8; first = receiver.first;
-                end = t.end; depth = 2 : U8; };
-            ^ merge s.current projected
-                (entry (&{ kind = 15; first = t.first; end = t.end; })
-                    s.rows) {
-                Err code => Step.Failure code;
-                Ok joined => Step.Continue (&{
-                    frames = s.frames; arrows = s.arrows;
-                    depth = s.depth; current = Option.Some Tree joined.tree;
-                    previous = t.end; rows = joined.rows;
-                });
-            }
+projectionTree = \ (rows : Entries) (end : U64) (depth : U8)
+    -> Result Tree U8 = ^ rows {
+    Nil => Result.Err Tree U8 1;
+    Cons head rest => ^ eqWord8 head.kind 15 {
+        True => ^ eqWord8 depth 63 {
+            True => Result.Err Tree U8 4;
+            False => projectionTree rest end (wrapAdd8 depth 1);
         };
+        False => ^ eqWord8 head.kind 1 {
+            False => Result.Err Tree U8 1;
+            True => Result.Ok Tree U8 (&{ kind = 1; first = head.first;
+                end = end; depth = depth; });
+        };
+    };
+};
+projectLeaf = \ (s : State) (t : Token) -> Step =
+    ^ projectionTree s.rows t.end 1 {
+    Err code => Step.Failure code;
+    Ok projected => ^ merge s.current projected s.rows {
+        Err code => Step.Failure code;
+        Ok joined => Step.Continue (&{
+            frames = s.frames; arrows = s.arrows;
+            depth = s.depth; current = Option.Some Tree joined.tree;
+            previous = t.end; rows = joined.rows;
+        });
     };
 };
 ascriptionContext = \ (frames : List Frame) -> U8 = ^ frames {
@@ -1430,6 +1437,46 @@ scannerFault = \ (kind : U8) -> Option U8 =
             False => Option.Some U8 kind;
         };
     };
+Chain = &{ last : Token; rows : Entries; };
+:: DECISION(2027-01-01): Fold a text-key chain before merging its receiver into an application. Why: a merged application no longer retains the depth of its right operand. Rejected: treating each dot as a later ordinary token (it would project the application instead of the operand).
+projectionKeys = \ (fuel : Nat) (last : Token) (rows : Entries)
+    -> Result Chain U8 = ^ fuel {
+    Zero => Result.Err Chain U8 4;
+    S left => ^ token last.rest {
+        None => Result.Ok Chain U8 (&{ last = last; rows = rows; });
+        Some dot => ^ eqWord8 dot.kind 46 {
+            False => Result.Ok Chain U8 (&{ last = last; rows = rows; });
+            True => ^ token dot.rest {
+                None => Result.Err Chain U8 1;
+                Some key => ^ scannerFault key.kind {
+                    Some code => Result.Err Chain U8 code;
+                    None => ^ eqWord8 key.kind 1 {
+                        False => ^ eqWord8 key.kind 5 {
+                            True => Result.Err Chain U8 1;
+                            False => Result.Err Chain U8 2;
+                        };
+                        True => ^ ltWord64 dot.first dot.end {
+                            False => Result.Err Chain U8 1;
+                            True => ^ ltWord64 key.first key.end {
+                                False => Result.Err Chain U8 1;
+                                True => ^ ltWord64 dot.first last.end {
+                                    True => Result.Err Chain U8 1;
+                                    False => ^ ltWord64 key.first dot.end {
+                                        True => Result.Err Chain U8 1;
+                                        False => projectionKeys left key
+                                            (entry (&{ kind = 15;
+                                                first = key.first;
+                                                end = key.end; }) rows);
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 prepareProjection = \ (t : Token) (s : State)
     -> Result Prepared U8 = ^ eqWord8 t.kind 15 {
     True => Result.Err Prepared U8 2;
@@ -1439,44 +1486,22 @@ prepareProjection = \ (t : Token) (s : State)
             None => plain t s;
             Some dot => ^ eqWord8 dot.kind 46 {
                 False => plain t s;
-                True => ^ token dot.rest {
-                    None => Result.Err Prepared U8 1;
-                    Some key => ^ scannerFault key.kind {
-                    Some code => Result.Err Prepared U8 code;
-                    None => ^ eqWord8 key.kind 1 {
-                        False => Result.Err Prepared U8 2;
-                        True => ^ ltWord64 t.first t.end {
-                            False => Result.Err Prepared U8 1;
-                            True => ^ ltWord64 dot.first dot.end {
-                                False => Result.Err Prepared U8 1;
-                                True => ^ ltWord64 key.first key.end {
-                                    False => Result.Err Prepared U8 1;
-                                    True => ^ ltWord64 dot.first t.end {
-                                        True => Result.Err Prepared U8 1;
-                                        False => ^ ltWord64 key.first dot.end {
-                                            True => Result.Err Prepared U8 1;
-                                            False => Result.Ok Prepared U8 (&{
-                                                current = &{ kind = 15;
-                                                    first = key.first;
-                                                    end = key.end;
-                                                    rest = key.rest; };
-                                                state = &{ frames = s.frames;
-                                                    arrows = s.arrows;
-                                                    depth = s.depth;
-                                                    current = s.current;
-                                                    previous = s.previous;
-                                                    rows = entry (&{ kind = 1;
-                                                        first = t.first;
-                                                        end = t.end; })
-                                                        s.rows;
-                                                };
-                                            });
-                                        };
-                                    };
-                                };
-                            };
-                        };
-                    };
+                True => ^ ltWord64 t.first t.end {
+                    False => Result.Err Prepared U8 1;
+                    True => ^ projectionKeys 63 t
+                        (entry (&{ kind = 1; first = t.first;
+                            end = t.end; }) s.rows) {
+                        Err code => Result.Err Prepared U8 code;
+                        Ok path => Result.Ok Prepared U8 (&{
+                            current = &{ kind = 15;
+                                first = path.last.first;
+                                end = path.last.end;
+                                rest = path.last.rest; };
+                            state = &{ frames = s.frames;
+                                arrows = s.arrows; depth = s.depth;
+                                current = s.current; previous = s.previous;
+                                rows = path.rows; };
+                        });
                     };
                 };
             };

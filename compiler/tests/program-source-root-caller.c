@@ -639,6 +639,26 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 93;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; } = .seed.machine; "
+                   "State = &{ fault : U8; }; "
+                   "Scan = &{ state : State; }; "
+                   "\\ (part : Scan) -> Bool = "
+                   "eqWord8 part.state.missing 0",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 94;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; } = .seed.machine; "
+                   "State = &{ fault : U8; }; "
+                   "Scan = &{ state : State; }; "
+                   "\\ (part : Scan) -> Bool = "
+                   "eqWord8 part.fault.state 0",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 95;
         return 0;
     }
     const char *text = good;
