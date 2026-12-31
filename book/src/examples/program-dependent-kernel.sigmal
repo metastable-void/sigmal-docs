@@ -1747,7 +1747,51 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
         (_ : DefPairs) -> Result ConvProgress U8 = failConv 3;
     S rest => \ (families : Families) (defs : Definitions)
         (left : Term) (right : Term)
-        (work : Nat) (pairs : DefPairs) -> Result ConvProgress U8 = ^ work {
+        (work : Nat) (pairs : DefPairs) -> Result ConvProgress U8 = {
+        :: DECISION(2026-12-31): Keep row comparison outside nested match arms. Why: the composed bootstrap program stays within 32 source-check frames. Rejected: raising the cap (it increases native stack exposure).
+        compareRowFields = \ (remaining : Nat)
+            -> Term -> Term -> Term -> Nat -> DefPairs
+            -> Result ConvProgress U8 = ^ remaining {
+            Zero => \ (_ : Term) (_ : Term) (_ : Term) (_ : Nat)
+                (_ : DefPairs) -> Result ConvProgress U8 = failConv 3;
+            S prior => \ (leftRow : Term) (rightRow : Term) (row : Term)
+                (available : Nat) (seen : DefPairs)
+                -> Result ConvProgress U8 = ^ available {
+                Zero => failConv 3;
+                S spare => ^ row {
+                    Record field => ^ field.form {
+                        RowEnd => okConv Bool.True spare seen;
+                        RowField => ^ recordFieldType rest leftRow
+                            (Term.Var 0) field.key spare {
+                            Err code => failConv code;
+                            Ok leftType => ^ recordFieldType rest rightRow
+                                (Term.Var 0) field.key leftType.work {
+                                Err code => failConv code;
+                                Ok rightType => ^ convInner rest families defs
+                                    leftType.value rightType.value
+                                    rightType.work seen {
+                                    Err code => failConv code;
+                                    Ok same => ^ same.value {
+                                        False => Result.Ok ConvProgress U8 same;
+                                        True => compareRowFields prior leftRow
+                                            rightRow field.right same.work
+                                            same.pairs;
+                                    };
+                                };
+                            };
+                        };
+                        EntryEnd => failConv 2;
+                        EntryField => failConv 2;
+                        Literal => failConv 2; Get => failConv 2;
+                    };
+                    Var _ => failConv 2; Def _ => failConv 2;
+                    Sort _ => failConv 2; Pi _ => failConv 2;
+                    Lam _ => failConv 2; App _ => failConv 2;
+                    Let _ => failConv 2; Atom _ => failConv 2;
+                };
+            };
+        };
+        ^ work {
         Zero => failConv 3;
         S spare => ^ defPair left right {
         Some pair => ^ definitionAt pair.left defs {
@@ -1894,90 +1938,9 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                                         Ok leftRow => ^ shift b.value 0
                                             leftRow.work {
                                             Err code => failConv code;
-                                            Ok rightRow => {
-                                                compareRows = \ (remaining : Nat)
-                                                    -> Term -> Nat -> DefPairs
-                                                    -> Result ConvProgress U8 =
-                                                    ^ remaining {
-                                                    Zero => \ (_ : Term) (_ : Nat)
-                                                        (_ : DefPairs)
-                                                        -> Result ConvProgress U8 =
-                                                        failConv 3;
-                                                    S prior => \ (row : Term)
-                                                        (work : Nat)
-                                                        (seen : DefPairs)
-                                                        -> Result ConvProgress U8 =
-                                                        ^ work {
-                                                        Zero => failConv 3;
-                                                        S available => ^ row {
-                                                            Record field =>
-                                                                ^ field.form {
-                                                                RowEnd => okConv
-                                                                    Bool.True
-                                                                    available seen;
-                                                                RowField =>
-                                                                    ^ recordFieldType
-                                                                        rest
-                                                                        leftRow.value
-                                                                        (Term.Var 0)
-                                                                        field.key
-                                                                        available {
-                                                                    Err code =>
-                                                                        failConv code;
-                                                                    Ok leftType =>
-                                                                        ^ recordFieldType
-                                                                            rest
-                                                                            rightRow.value
-                                                                            (Term.Var 0)
-                                                                            field.key
-                                                                            leftType.work {
-                                                                        Err code =>
-                                                                            failConv code;
-                                                                        Ok rightType =>
-                                                                            ^ convInner
-                                                                                rest families
-                                                                                defs
-                                                                                leftType.value
-                                                                                rightType.value
-                                                                                rightType.work
-                                                                                seen {
-                                                                            Err code =>
-                                                                                failConv code;
-                                                                            Ok same =>
-                                                                                ^ same.value {
-                                                                                False =>
-                                                                                    Result.Ok
-                                                                                        ConvProgress
-                                                                                        U8 same;
-                                                                                True =>
-                                                                                    compareRows
-                                                                                        prior
-                                                                                        field.right
-                                                                                        same.work
-                                                                                        same.pairs;
-                                                                            };
-                                                                        };
-                                                                    };
-                                                                };
-                                                                EntryEnd => failConv 2;
-                                                                EntryField => failConv 2;
-                                                                Literal => failConv 2;
-                                                                Get => failConv 2;
-                                                            };
-                                                            Var _ => failConv 2;
-                                                            Def _ => failConv 2;
-                                                            Sort _ => failConv 2;
-                                                            Pi _ => failConv 2;
-                                                            Lam _ => failConv 2;
-                                                            App _ => failConv 2;
-                                                            Let _ => failConv 2;
-                                                            Atom _ => failConv 2;
-                                                        };
-                                                    };
-                                                };
-                                                compareRows rest a.value
-                                                    rightRow.work pairs
-                                            };
+                                            Ok rightRow => compareRowFields rest
+                                                leftRow.value rightRow.value
+                                                a.value rightRow.work pairs;
                                         };
                                     };
                                 };
@@ -2078,6 +2041,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
         };
     };
     };
+    }
     };
 };
 

@@ -4,14 +4,17 @@
 :: Encode checked core terms in version 2 proof packages. The empty
 :: input selects an open singleton function; input byte 1 selects a closed
 :: List recursor whose result must convert to one. Input byte 2 writes a
-:: family with a direct recursive field.
+:: family with a direct recursive field. Input byte 3 writes a dependent
+:: record value whose initializer entries are out of declaration order.
+:: Input byte 4 writes an open dependent projection. Byte 5 checks that a
+:: non-ASCII key is not emitted in this proof profile.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
 kernel = .dependentKernel;
 writer = .sourceCheckDependentCore;
 simple = .sourceCheckCore;
-&{ Atom; Term; Family; } = kernel;
+&{ Atom; Term; Family; RecordForm; } = kernel;
 app = \ (f : Term) (x : Term) -> Term =
     Term.App (&{ left = f; right = x; });
 lam = \ (A : Term) (body : Term) -> Term =
@@ -63,6 +66,23 @@ treeNode = app (Term.Atom (Atom.ConstructorRef (&{
 }))) treeLeaf;
 treePrefix = .std.core.bytes.toList
     b"\x88\x6csigmal-proof\x02\x65first\x80\x84";
+record = \ (form : RecordForm) (key : Bytes) (left : Term)
+    (right : Term) -> Term = Term.Record (&{
+    form = form; key = key; left = left; right = right;
+});
+keyA = .std.core.bytes.toList b"A";
+keyItem = .std.core.bytes.toList b"item";
+rowEnd = record RecordForm.RowEnd keyA nat nat;
+entryEnd = record RecordForm.EntryEnd keyA nat nat;
+recordType = record RecordForm.RowField keyA (Term.Sort 0)
+    (record RecordForm.RowField keyItem (Term.Var 0) rowEnd);
+recordValue = record RecordForm.Literal keyA recordType
+    (record RecordForm.EntryField keyItem (Term.Atom (Atom.Number 3))
+    (record RecordForm.EntryField keyA nat entryEnd));
+get = \ (key : Bytes) -> Term =
+    record RecordForm.Get key (Term.Var 0) nat;
+projectionType = pi recordType (get keyA);
+projectionValue = lam recordType (get keyItem);
 header = .std.core.bytes.toList
     b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x82\x67profile\x64List\x80";
 error = \ (code : U8) -> Result Bytes Bytes =
@@ -126,7 +146,20 @@ emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
         };
         Cons tag rest => ^ rest {
             Cons _ _ => error 2;
-            Nil => ^ eqWord8 tag 1 {
+            Nil => ^ eqWord8 tag 5 {
+                True => ^ writer.encodeTerm fuel families
+                    (record RecordForm.Get (cons 255 nil) nat nat) nil {
+                    Err code => ^ eqWord8 code 2 {
+                        True => error 5;
+                        False => error 1;
+                    };
+                    Ok _ => error 1;
+                };
+                False => ^ eqWord8 tag 4 {
+                True => emit fuel projectionType projectionValue;
+                False => ^ eqWord8 tag 3 {
+                True => emit fuel recordType recordValue;
+                False => ^ eqWord8 tag 1 {
                 False => ^ eqWord8 tag 2 {
                     False => error 2;
                     True => emitTree fuel;
@@ -139,6 +172,9 @@ emitTree = \ (fuel : Nat) -> Result Bytes Bytes =
                         False => error 1;
                         True => emit fuel nat listRec;
                     };
+                };
+                };
+                };
                 };
             };
         };

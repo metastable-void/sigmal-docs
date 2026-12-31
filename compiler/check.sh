@@ -1264,7 +1264,7 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-selfhost-list-writer-caller.c \
             "$work/selfhost-list-writer.o" -o "$work/selfhost-list-writer"
-        for proof_case in singleton rec tree; do
+        for proof_case in singleton rec tree record projection; do
             "$work/selfhost-list-writer" "$proof_case" \
                 > "$work/selfhost-list-writer-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \
@@ -1275,6 +1275,10 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-proof-caller" --stdin \
                 < "$work/selfhost-list-writer-$proof_case-replayed.cbor"
         done
+        cmp "$work/selfhost-list-writer-record-replayed.cbor" \
+            "$work/selfhost-record.cbor"
+        cmp "$work/selfhost-list-writer-projection-replayed.cbor" \
+            "$work/selfhost-record-projection.cbor"
         printf '.p 3' | "$cli" prove --portable \
             "p=$work/selfhost-list-writer-singleton.cbor" \
             > "$work/selfhost-list-writer-applied.cbor"

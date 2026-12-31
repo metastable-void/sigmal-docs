@@ -55,7 +55,7 @@ nil = List.Nil U8;
 cons = List.Cons U8;
 simple = .sourceCheckCore;
 kernel = .dependentKernel;
-&{ Atom; Term; } = kernel;
+&{ Atom; Term; RecordForm; } = kernel;
 noDefs = List.Nil kernel.Definition;
 listFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
     (List.Cons kernel.Family kernel.Family.ProfileUnit
@@ -362,11 +362,26 @@ enumRecView = \ (families : kernel.Families) (term : Term)
         };
     };
 };
+asciiKey = \ (key : Bytes) -> Bool = ^ key {
+    Nil => Bool.True;
+    Cons first rest => ^ ltWord8 first 128 {
+        True => asciiKey rest;
+        False => Bool.False;
+    };
+};
 encodeKey = \ (key : Bytes) (tail : Bytes) -> Result Bytes U8 =
-    ^ smallNat (simple.length key) 0 {
-    Err code => Result.Err Bytes U8 code;
-    Ok size => Result.Ok Bytes U8 (cons 0x82 (cons 0
-        (simple.head 0x60 size (simple.append key tail))));
+    ^ asciiKey key {
+    False => Result.Err Bytes U8 2;
+    True => ^ smallNat (simple.length key) 0 {
+        Err code => Result.Err Bytes U8 code;
+        Ok size => Result.Ok Bytes U8 (cons 0x82 (cons 0
+            (simple.head 0x60 size (simple.append key tail))));
+    };
+};
+RecordEncoded = &{ count : Nat; body : Bytes; };
+recordShape = \ (form : RecordForm) -> U8 = ^ form {
+    RowEnd => 0; RowField => 1; EntryEnd => 2;
+    EntryField => 3; Literal => 4; Get => 5;
 };
 encodeTerm = \ (fuel : Nat) (families : kernel.Families)
     -> Term -> Bytes -> Result Bytes U8 =
@@ -583,7 +598,89 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
             };
         };
     };
-    Record _ => Result.Err Bytes U8 2;
+    Record node => {
+        encodeFields = \ (remaining : Nat)
+            -> Bool -> Term -> Bytes -> Result RecordEncoded U8 = ^ remaining {
+            Zero => \ (_ : Bool) (_ : Term) (_ : Bytes)
+                -> Result RecordEncoded U8 =
+                Result.Err RecordEncoded U8 3;
+            S spare => \ (row : Bool) (fields : Term) (suffix : Bytes)
+                -> Result RecordEncoded U8 = ^ fields {
+                Record field => {
+                    shape = recordShape field.form;
+                    fieldShape : U8 = ^ row { True => 1; False => 3; };
+                    endShape : U8 = ^ row { True => 0; False => 2; };
+                    ^ eqWord8 shape endShape {
+                        True => Result.Ok RecordEncoded U8 (&{
+                            count = 0; body = suffix;
+                        });
+                        False => ^ eqWord8 shape fieldShape {
+                            False => Result.Err RecordEncoded U8 2;
+                            True => ^ encodeFields spare row field.right
+                                suffix {
+                                Err code => Result.Err RecordEncoded U8 code;
+                                Ok more => ^ encodeTerm prior families
+                                    field.left more.body {
+                                    Err code => Result.Err RecordEncoded U8
+                                        code;
+                                    Ok value => ^ encodeKey field.key value {
+                                        Err code => Result.Err RecordEncoded
+                                            U8 code;
+                                        Ok keyed => Result.Ok RecordEncoded U8
+                                            (&{ count = Nat.S more.count;
+                                                body = cons 0x82 keyed; });
+                                    };
+                                };
+                            };
+                        };
+                    }
+                };
+                Var _ => Result.Err RecordEncoded U8 2;
+                Def _ => Result.Err RecordEncoded U8 2;
+                Sort _ => Result.Err RecordEncoded U8 2;
+                Pi _ => Result.Err RecordEncoded U8 2;
+                Lam _ => Result.Err RecordEncoded U8 2;
+                App _ => Result.Err RecordEncoded U8 2;
+                Let _ => Result.Err RecordEncoded U8 2;
+                Atom _ => Result.Err RecordEncoded U8 2;
+            };
+        };
+        encodeRow = \ (row : Term) -> Result Bytes U8 =
+            ^ encodeFields prior Bool.True row tail {
+            Err code => Result.Err Bytes U8 code;
+            Ok fields => ^ smallNat fields.count 0 {
+                Err code => Result.Err Bytes U8 code;
+                Ok count => Result.Ok Bytes U8 (cons 0x82 (cons 7
+                    (simple.head 0x80 count fields.body)));
+            };
+        };
+        ^ node.form {
+            RowEnd => encodeRow term;
+            RowField => encodeRow term;
+            EntryEnd => Result.Err Bytes U8 2;
+            EntryField => Result.Err Bytes U8 2;
+            Literal => ^ encodeFields prior Bool.False node.right tail {
+                Err code => Result.Err Bytes U8 code;
+                Ok fields => ^ smallNat fields.count 0 {
+                    Err code => Result.Err Bytes U8 code;
+                    Ok count => ^ encodeTerm prior families node.left
+                        (simple.head 0x80 count fields.body) {
+                        Err code => Result.Err Bytes U8 code;
+                        Ok annotation => Result.Ok Bytes U8
+                            (cons 0x83 (cons 8 annotation));
+                    };
+                };
+            };
+            Get => ^ encodeKey node.key tail {
+                Err code => Result.Err Bytes U8 code;
+                Ok key => ^ encodeTerm prior families node.left key {
+                    Err code => Result.Err Bytes U8 code;
+                    Ok receiver => Result.Ok Bytes U8
+                        (cons 0x83 (cons 9 receiver));
+                };
+            };
+        }
+    };
     };
 };
 encodeDefinitions = \ (fuel : Nat) (families : kernel.Families)
@@ -669,13 +766,6 @@ takeKey = \ (n : Nat) (source : Bytes) -> Option Bytes = ^ n {
             None => Option.None Bytes;
             Some tail => Option.Some Bytes (cons first tail);
         };
-    };
-};
-asciiKey = \ (key : Bytes) -> Bool = ^ key {
-    Nil => Bool.True;
-    Cons first rest => ^ ltWord8 first 128 {
-        True => asciiKey rest;
-        False => Bool.False;
     };
 };
 PendingParts = &{ keys : List Bytes; fields : List (List Term); };

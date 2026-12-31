@@ -364,6 +364,12 @@ rowReverseWrong = record RecordForm.RowField keyY (Term.Sort 0)
     (record RecordForm.RowField keyMap
         (Term.Pi (&{ left = Term.Var 1; right = Term.Var 1; }))
         emptyRow));
+outerRow = record RecordForm.RowField keyA (Term.Sort 0)
+    (record RecordForm.RowField keyItem
+        (record RecordForm.Get keyA (Term.Var 1) (Term.Sort 0))
+        emptyRow);
+ownRow = record RecordForm.RowField keyA (Term.Sort 0)
+    (record RecordForm.RowField keyItem (Term.Var 0) emptyRow);
 get = \ (receiver : Term) (key : Bytes) -> Term =
     record RecordForm.Get key receiver (Term.Sort 0);
 expectRecordFailures = \ (work : Nat) -> Result Bytes Bytes = {
@@ -432,6 +438,21 @@ expectRecordFailures = \ (work : Nat) -> Result Bytes Bytes = {
         };
     }
 };
+checkOpenRows = \ (work : Nat) -> Result Bytes Bytes =
+    ^ conv work standardFamilies definitions outerRow outerRow work {
+    Err code => error code;
+    Ok same => ^ same.value {
+        False => error 1;
+        True => ^ conv same.work standardFamilies definitions
+            outerRow ownRow same.work {
+            Err code => error code;
+            Ok different => ^ different.value {
+                True => error 1;
+                False => expectRecordFailures different.work;
+            };
+        };
+    };
+};
 checkDependentOrder = \ (work : Nat) -> Result Bytes Bytes =
     ^ conv work standardFamilies definitions rowForward rowReverse work {
     Err code => error code;
@@ -442,7 +463,7 @@ checkDependentOrder = \ (work : Nat) -> Result Bytes Bytes =
             Err code => error code;
             Ok wrong => ^ wrong.value {
                 True => error 1;
-                False => expectRecordFailures wrong.work;
+                False => checkOpenRows wrong.work;
             };
         };
     };
