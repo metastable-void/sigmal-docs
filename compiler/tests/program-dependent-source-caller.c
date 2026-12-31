@@ -22,6 +22,14 @@ static const char record_projection_source[] =
 static const char record_shadow_source[] =
     "A = $ { 0 }; R = &{ A : $ { 0 }; item : A; }; "
     "\\ (p : R) -> p.A = p.item";
+static const char record_value_source[] =
+    "Nat = .nat; p = &{ x = 3; y = x; }; p.y";
+static const char record_value_lambda_source[] =
+    "Nat = .nat; \\ (n : Nat) -> &{ x : Nat; y : Nat; } = "
+    "&{ x = n; y = x; }";
+static const char record_value_open_source[] =
+    "\\ (T : $ { 0 }) (a : T) -> "
+    "&{ x : T; y : T; z : T; } = &{ x = a; y = x; z = a; }";
 static const char shifted_source[] =
     "\\ (B : $ { 0 }) -> $ { 1 } = $ { 0 } -> B";
 static const char interior_source[] =
@@ -668,6 +676,32 @@ int check_dependent_source(void) {
                package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 115;
+    if (source_key("nat", record_value_source, package,
+                   sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 121;
+    if (source_key("nat", record_value_lambda_source, package,
+                   sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 122;
+    if (source(record_value_open_source, package,
+               sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 125;
+    if (source_key("nat", "Nat = .nat; p = &{ x = 1; x = 2; }; p",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 6)
+        return 123;
+    if (source_key("nat", "Nat = .nat; p = &{ x = y; y = 2; }; p",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 5)
+        return 124;
+    if (source("\\ (T : $ { 0 }) (a : T) -> "
+               "&{ x : T; y : T; z : T; } = "
+               "&{ x = a; y = x; z = T; }",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 126;
     if (source("R = &{item:A;A:$ {0};};R", answer, sizeof(answer),
                &length) != 4 || length != 1 || answer[0] != 5)
         return 116;
@@ -1602,6 +1636,12 @@ int main(int argc, char **argv) {
         text = record_projection_source;
     else if (argc == 2 && strcmp(argv[1], "record-shadow") == 0)
         text = record_shadow_source;
+    else if (argc == 2 && strcmp(argv[1], "record-value") == 0) {
+        text = record_value_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "record-value-open") == 0)
+        text = record_value_open_source;
     else if (argc == 2 && strcmp(argv[1], "final-application") == 0) {
         text = final_application_source;
         key = "nat";

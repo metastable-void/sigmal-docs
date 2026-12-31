@@ -6,9 +6,11 @@
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
 :: Kind 19 is an opened record field, distinct from kind-15 constructor or
 :: path projection; this checker still reports opened selections as unsupported.
-:: Explicit nonempty record types with ASCII text keys and their projections
-:: lower to the shared kernel's RowField and Get terms. Record values still
-:: return unsupported in this source subset.
+:: Explicit nonempty records with ASCII text keys lower to the shared
+:: kernel's RowField, Literal, and Get terms. Value fields infer concrete
+:: types and may refer to earlier fields.
+:: shortcut: checking a literal against an expected dependent row needs an
+:: expected-type pass; this seed infers independent field types instead.
 :: shortcut: a defining recursive call inside a record field returns
 :: unsupported until record frames carry the enclosing match's answer.
 :: shortcut: a local value stays neutral while its block body is checked;
@@ -95,13 +97,14 @@ Match = #{ Subject(info : MatchSubject); Base(info : MatchBase);
 Entry = #{ Value(node : Node); Binder(marker : Marker);
     Matching(state : Match); };
 Stack = List Entry;
-RecordField = &{ key : Bytes; ty : Term; };
+RecordField = &{ key : Bytes; ty : Term;
+    raw : Option Term; value : Option Term; };
 PendingCtor = &{ key : Bytes; fields : List Term; };
 PendingCtors = List PendingCtor;
 Bound = &{ first : U64; slot : Option U64; hidden : Bool; };
 Bounds = List Bound;
 RecordFrame = &{ stack : Stack; context : Context; bounds : Bounds;
-    fields : List RecordField; first : U64; };
+    fields : List RecordField; first : U64; mode : U8; };
 RecState = #{ Ready; Using(first : U64); Sealed; };
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
     records : List RecordFrame;
@@ -2969,11 +2972,40 @@ recordRows = \ (fields : List RecordField) (tail : Term) -> Term =
         left = field.ty; right = tail;
     }));
 };
+recordCount = \ (fields : List RecordField) -> Nat = ^ fields {
+    Nil => 0;
+    Cons _ rest => Nat.S (recordCount rest);
+};
+closePrior = \ (fields : List RecordField) (term : Term) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ fields {
+    Nil => Result.Ok (kernel.Progress Term) U8 (&{
+        value = term; work = work;
+    });
+    Cons field rest => ^ field.raw {
+        None => Result.Err (kernel.Progress Term) U8 8;
+        Some value => ^ kernel.put term 0 value work {
+            Err code => Result.Err (kernel.Progress Term) U8
+                (mapKernel code);
+            Ok closed => closePrior rest closed.value closed.work;
+        };
+    };
+};
+recordEntries = \ (fields : List RecordField) (tail : Term)
+    -> Result Term U8 = ^ fields {
+    Nil => Result.Ok Term U8 tail;
+    Cons field rest => ^ field.value {
+        None => Result.Err Term U8 8;
+        Some value => recordEntries rest (Term.Record (&{
+            form = RecordForm.EntryField; key = field.key;
+            left = value; right = tail;
+        }));
+    };
+};
 recordOpen = \ (s : Check) (t : Row) -> Result Check U8 =
     Result.Ok Check U8 (replace
         (withRecords s (List.Cons RecordFrame (&{
             stack = s.stack; context = s.context; bounds = s.bounds;
-            fields = List.Nil RecordField; first = t.first;
+            fields = List.Nil RecordField; first = t.first; mode = 0;
         }) s.records))
         (List.Nil Entry) s.context s.bounds s.work);
 recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
@@ -2986,7 +3018,8 @@ recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
             Nil => ^ top {
                 Binder _ => Result.Err Check U8 8;
                 Matching _ => Result.Err Check U8 8;
-                Value fieldType => ^ selfHead fieldType.term {
+                Value fieldType => ^ ltWord8 frame.mode 2 {
+                True => ^ selfHead fieldType.term {
                     True => Result.Err Check U8 2;
                     False => ^ laterKey t.first s.bounds {
                     False => Result.Err Check U8 8;
@@ -3010,9 +3043,12 @@ recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                                 context = frame.context;
                                                 bounds = frame.bounds;
                                                 first = frame.first;
+                                                mode = 1;
                                                 fields = List.Cons RecordField
                                                     (&{ key = key;
-                                                        ty = fieldType.term; })
+                                                        ty = fieldType.term;
+                                                        raw = Option.None Term;
+                                                        value = Option.None Term; })
                                                     frame.fields;
                                             }) outer;
                                             Result.Ok Check U8 (replace
@@ -3042,10 +3078,121 @@ recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                     };
                     };
                 };
+                False => Result.Err Check U8 8;
+                };
             };
         };
     };
 };
+recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
+    -> Result Check U8 = ^ s.records {
+    Nil => Result.Err Check U8 8;
+    Cons frame outer => ^ eqWord8 frame.mode 1 {
+        True => Result.Err Check U8 8;
+        False => ^ s.stack {
+            Nil => Result.Err Check U8 8;
+            Cons top tail => ^ tail {
+                Cons _ _ => Result.Err Check U8 8;
+                Nil => ^ top {
+                    Binder _ => Result.Err Check U8 8;
+                    Matching _ => Result.Err Check U8 8;
+                    Value initializer => ^ selfHead initializer.term {
+                        True => Result.Err Check U8 2;
+                        False => ^ laterKey t.first s.bounds {
+                            False => Result.Err Check U8 8;
+                            True => ^ recordKey t source base {
+                                Err code => Result.Err Check U8 code;
+                                Ok key => ^ recordDuplicate key frame.fields {
+                                    True => Result.Err Check U8 6;
+                                    False => ^ kernel.infer s.fuel
+                                        s.families s.defs s.context
+                                        initializer.term s.work {
+                                        Err code => Result.Err Check U8
+                                            (mapKernel code);
+                                        Ok inferred => ^ closePrior
+                                            frame.fields initializer.term
+                                            inferred.work {
+                                            Err code => Result.Err Check U8
+                                                code;
+                                            Ok value => ^ closePrior
+                                                frame.fields inferred.value
+                                                value.work {
+                                                Err code => Result.Err Check
+                                                    U8 code;
+                                                Ok ty => ^ kernel.shiftBy
+                                                    (recordCount frame.fields)
+                                                    ty.value ty.work {
+                                                    Err code => Result.Err
+                                                        Check U8
+                                                        (mapKernel code);
+                                                    Ok rowTy => {
+                                                        next = List.Cons
+                                                            RecordFrame (&{
+                                                            stack = frame.stack;
+                                                            context =
+                                                                frame.context;
+                                                            bounds =
+                                                                frame.bounds;
+                                                            first =
+                                                                frame.first;
+                                                            mode = 2;
+                                                            fields =
+                                                                List.Cons
+                                                                RecordField
+                                                                (&{
+                                                                    key = key;
+                                                                    ty =
+                                                                        rowTy.value;
+                                                                    raw =
+                                                                        Option.Some
+                                                                            Term
+                                                                            initializer.term;
+                                                                    value =
+                                                                        Option.Some
+                                                                            Term
+                                                                            value.value;
+                                                                })
+                                                                frame.fields;
+                                                        }) outer;
+                                                        Result.Ok Check U8
+                                                            (replace
+                                                            (withRecords s
+                                                                next)
+                                                            (List.Nil Entry)
+                                                            (List.Cons Term
+                                                                inferred.value
+                                                                s.context)
+                                                            (List.Cons Bound
+                                                                (&{
+                                                                    first =
+                                                                        t.first;
+                                                                    slot =
+                                                                        Option.None
+                                                                            U64;
+                                                                    hidden =
+                                                                        Bool.False;
+                                                                }) s.bounds)
+                                                            rowTy.work)
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+finishRecord = \ (s : Check) (t : Row) (frame : RecordFrame)
+    (outer : List RecordFrame) (term : Term) -> Result Check U8 =
+    Result.Ok Check U8 (replace (withRecords s outer)
+        (List.Cons Entry (Entry.Value
+            (node term t.first t.end)) frame.stack)
+        frame.context frame.bounds s.work);
 recordClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.records {
     Nil => Result.Err Check U8 8;
     Cons frame outer => ^ ltWord64 frame.first t.first {
@@ -3061,11 +3208,28 @@ recordClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.records {
                         form = RecordForm.RowEnd; key = nil;
                         left = Term.Sort 0; right = Term.Sort 0;
                     });
-                    term = recordRows frame.fields empty;
-                    Result.Ok Check U8 (replace (withRecords s outer)
-                        (List.Cons Entry (Entry.Value
-                            (node term t.first t.end)) frame.stack)
-                        frame.context frame.bounds s.work)
+                    row = recordRows frame.fields empty;
+                    ^ eqWord8 frame.mode 1 {
+                        True => finishRecord s t frame outer row;
+                        False => ^ eqWord8 frame.mode 2 {
+                            False => Result.Err Check U8 8;
+                            True => {
+                                entryEnd = Term.Record (&{
+                                    form = RecordForm.EntryEnd; key = nil;
+                                    left = Term.Sort 0; right = Term.Sort 0;
+                                });
+                                ^ recordEntries frame.fields entryEnd {
+                                    Err code => Result.Err Check U8 code;
+                                    Ok entries => finishRecord s t frame outer
+                                        (Term.Record (&{
+                                            form = RecordForm.Literal;
+                                            key = nil; left = row;
+                                            right = entries;
+                                        }));
+                                }
+                            };
+                        };
+                    }
                 };
             };
         };
@@ -3150,7 +3314,7 @@ blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                     False => ^ eqWord8 t.kind 25 {
                         True => recordField s t source base;
                         False => ^ eqWord8 t.kind 26 {
-                            True => Result.Err Check U8 2;
+                            True => recordValueField s t source base;
                             False => ^ eqWord8 t.kind 27 {
                                 True => recordClose s t;
                                 False => Result.Err Check U8 8;

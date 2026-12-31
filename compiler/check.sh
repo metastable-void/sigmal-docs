@@ -1322,7 +1322,7 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \
             -o "$work/dependent-source-record-emit"
-        for record_case in projection shadow; do
+        for record_case in projection shadow value value-open; do
             "$work/dependent-source-record-emit" "record-$record_case" \
                 > "$work/dependent-source-record-$record_case.cbor"
             printf '%s' '.p' | "$cli" prove --portable \
