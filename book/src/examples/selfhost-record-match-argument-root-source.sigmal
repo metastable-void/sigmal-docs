@@ -1,0 +1,10 @@
+&{ Bool; Nat; } = .seed.core;
+&{ U8; } = .seed.machine;
+
+S = &{ a : Nat; };
+R = &{ a : U8; };
+f = \ (s : S) -> R = &{ a = 7; };
+\ (b : Bool) -> R = f (^ b {
+    True => &{ a = 0; };
+    False => &{ a = 1; };
+})

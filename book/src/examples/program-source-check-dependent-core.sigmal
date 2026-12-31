@@ -12,8 +12,8 @@
 :: Import terms may refer only to definitions checked before source rows.
 :: Explicit nonempty records with ASCII text keys lower to the shared
 :: kernel's RowField, Literal, and Get terms. Value fields may refer to
-:: earlier fields. Direct lambda results, fieldless enum match arms, and
-:: nested literals pass simple expected field types before inference.
+:: earlier fields. Direct lambda results, nested fieldless enum match arms,
+:: and nested literals pass simple expected field types before inference.
 :: shortcut: dependent expected fields and other contextual record positions
 :: need a complete expected-type pass; this seed otherwise infers fields.
 :: shortcut: a defining recursive call inside a record field returns
@@ -3597,11 +3597,18 @@ recordEntries = \ (fields : List RecordField) (tail : Term)
     };
 };
 ReturnHint = &{ term : Term; locals : Nat; };
+:: DECISION(2027-01-01): Cross fieldless enum arms and completed local binders to find a lambda's written result type. Why: these frames do not settle the result type; the opening-goal guards exclude initializers and record fields, while constructor binders stop the walk. Rejected: inferring a goal from the first arm (it would make later numerals depend on arm order).
 recordReturnType = \ (stack : Stack) (locals : Nat)
     -> Option ReturnHint = ^ stack {
     Nil => Option.None ReturnHint;
     Cons top rest => ^ top {
-        Matching _ => Option.None ReturnHint;
+        Matching state => ^ state {
+            EnumFirst _ => recordReturnType rest locals;
+            EnumSecond _ => recordReturnType rest locals;
+            Subject _ => Option.None ReturnHint;
+            Base _ => Option.None ReturnHint;
+            Step _ => Option.None ReturnHint;
+        };
         Binder marker => ^ marker.local {
             True => recordReturnType rest (Nat.S locals);
             False => Option.None ReturnHint;
@@ -3666,28 +3673,11 @@ recordReturnGoal = \ (s : Check)
         };
     };
 };
-:: DECISION(2027-01-01): Use one explicit return goal for direct fieldless enum arms. Why: a record field numeral must not depend on arm order. Rejected: looking past arm-local binders or reusing the first arm's inferred type (either can change unrelated literals).
-matchReturnGoal = \ (s : Check) (rest : Stack)
-    -> Result (kernel.Progress (Option Term)) U8 =
-    recordReturnGoal (replace s rest s.context s.bounds s.work);
 recordOpeningGoal = \ (s : Check)
     -> Result (kernel.Progress (Option Term)) U8 = ^ s.localDepth {
     S _ => noRecordGoal s.work;
     Zero => ^ s.records {
-        Nil => ^ s.stack {
-            Nil => noRecordGoal s.work;
-            Cons top rest => ^ top {
-                Matching state => ^ state {
-                    EnumFirst _ => matchReturnGoal s rest;
-                    EnumSecond _ => matchReturnGoal s rest;
-                    Subject _ => noRecordGoal s.work;
-                    Base _ => noRecordGoal s.work;
-                    Step _ => noRecordGoal s.work;
-                };
-                Value _ => recordReturnGoal s;
-                Binder _ => recordReturnGoal s;
-            };
-        };
+        Nil => recordReturnGoal s;
         Cons parent _ => ^ s.stack {
             Nil => Result.Ok (kernel.Progress (Option Term)) U8 (&{
                 value = parent.pending; work = s.work;

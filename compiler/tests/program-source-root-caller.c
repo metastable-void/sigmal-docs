@@ -630,6 +630,15 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 92;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
+                   "\\ (b : Bool) -> R = ^ b { "
+                   "True => &{ a = 0; }; "
+                   "False => { t = &{ a = 1; }; &{ a = t.a; } }; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 93;
         return 0;
     }
     const char *text = good;

@@ -1471,7 +1471,8 @@ case $(uname -s):$(uname -m) in
         cmp "$work/token-prefix-replayed.cbor" \
             "$work/token-prefix-rust.cbor"
         for record_case in expected function-head match match-enum \
-            match-open-local match-opaque-field; do
+            match-open-local match-opaque-field match-nested match-arm-block \
+            match-argument; do
             record_source="book/src/examples/selfhost-record-$record_case-root-source.sigmal"
             "$work/root-source-caller" --check-token-prefix \
                 < "$record_source" > "$work/root-record-$record_case.cbor"
