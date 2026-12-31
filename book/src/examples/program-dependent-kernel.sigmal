@@ -22,8 +22,8 @@
 :: Aligned leading keys compare under a shared binder; reordered suffixes
 :: retain the key-based comparison.
 :: Field lookup closes only the selected type over earlier projections.
-:: The first profile operation, EqWord8, has a checked type and neutral calls.
-:: Closed byte equality requires the versioned operation reduction contract.
+:: Byte comparisons have checked types and neutral calls in this seed.
+:: Closed comparisons require the versioned operation reduction contract.
 :: shortcut: record key scans are uncharged; include them in the full
 :: resource contract when accepting large record terms.
 :: shortcut: substitution may duplicate local values; use checked storage
@@ -40,7 +40,7 @@ cons = List.Cons U8;
 :: DECISION(2026-12-30): Represent the Nat recursor as an applied atom. Why: ordinary application checks every arm and preserves lazy induction hypotheses. Rejected: a separate case term (it duplicates substitution and application rules).
 :: DECISION(2026-12-31): Give unsigned word types and values slot-free atoms. Why: form 19 names a carrier and width, not a package family slot. Rejected: separate atoms for every width (they duplicate checking rules).
 :: DECISION(2026-12-31): Keep machine operations in a closed kernel enum. Why: a proof name cannot add a reduction or a new constant. Rejected: an open operation-name registry (it would extend the trusted core).
-MachineOp = #{ EqWord8; };
+MachineOp = #{ EqWord8; LtWord8; };
 Atom = #{ Nat; Unit; Word(width : U8); UnitValue; Number(value : U64);
     Bits(info : &{ width : U8; value : U64; }); Successor;
     NatRec(level : Nat);
@@ -214,6 +214,17 @@ boolSlot = \ (families : Families) (slot : Nat) -> Option Nat =
         ProfileWord _ => boolSlot rest (Nat.S slot);
         Structural _ => boolSlot rest (Nat.S slot);
     };
+};
+byteComparisonType = \ (families : Families) (work : Nat)
+    -> Result (Progress Term) U8 = ^ boolSlot families 0 {
+    None => failTerm 2;
+    Some slot => okTerm (Term.Pi (&{
+        left = Term.Atom (Atom.Word 8);
+        right = Term.Pi (&{
+            left = Term.Atom (Atom.Word 8);
+            right = Term.Atom (Atom.FamilyRef slot);
+        });
+    })) work;
 };
 sameBytesWork = \ (work : Nat) -> Bytes -> Bytes
     -> Result (Progress Bool) U8 = ^ work {
@@ -1520,7 +1531,12 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
     Rec _ => Bool.False;
     Op operation => ^ b {
         Op other => ^ operation {
-            EqWord8 => ^ other { EqWord8 => Bool.True; };
+            EqWord8 => ^ other {
+                EqWord8 => Bool.True; LtWord8 => Bool.False;
+            };
+            LtWord8 => ^ other {
+                EqWord8 => Bool.False; LtWord8 => Bool.True;
+            };
         };
         Nat => Bool.False; Unit => Bool.False; Word _ => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False; Bits _ => Bool.False;
@@ -2305,16 +2321,8 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                     };
                 };
                 Op operation => ^ operation {
-                    EqWord8 => ^ boolSlot families 0 {
-                        None => failTerm 2;
-                        Some slot => okTerm (Term.Pi (&{
-                            left = Term.Atom (Atom.Word 8);
-                            right = Term.Pi (&{
-                                left = Term.Atom (Atom.Word 8);
-                                right = Term.Atom (Atom.FamilyRef slot);
-                            });
-                        })) spare;
-                    };
+                    EqWord8 => byteComparisonType families spare;
+                    LtWord8 => byteComparisonType families spare;
                 };
                 FamilyRef index => ^ familyAt index families {
                     None => failTerm 2;

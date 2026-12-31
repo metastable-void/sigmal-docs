@@ -99,6 +99,10 @@ int main(int argc, char **argv) {
         "&{ Bool; } = .seed.core; "
         "&{ U8; eqWord8; } = .seed.machine; "
         "\\ (byte : U8) -> Bool = eqWord8 byte 92";
+    static const char lt_word8[] =
+        "&{ Bool; } = .seed.core; "
+        "&{ U8; ltWord8; } = .seed.machine; "
+        "\\ (byte : U8) -> Bool = ltWord8 byte 128";
     static const char escape[] =
         "&{ Bool; } = .seed.core; "
         "&{ U8; eqWord8; } = .seed.machine; "
@@ -128,6 +132,7 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-u32-match-reversed") != 0 &&
                      strcmp(argv[1], "--emit-u64-match") != 0 &&
                      strcmp(argv[1], "--emit-eq-word8") != 0 &&
+                     strcmp(argv[1], "--emit-lt-word8") != 0 &&
                      strcmp(argv[1], "--emit-escape") != 0 &&
                      strcmp(argv[1], "--check-machine-op") != 0 &&
                      strcmp(argv[1], "--check-word-cases") != 0 &&
@@ -243,6 +248,14 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 55;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; ltWord8; } = .seed.machine; "
+                   "\\ (P : (U8 -> U8 -> Bool) -> $ { 0 }) "
+                   "(x : P eqWord8) -> P ltWord8 = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 56;
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
@@ -362,6 +375,8 @@ int main(int argc, char **argv) {
         text = word64_match;
     if (argc == 2 && strcmp(argv[1], "--emit-eq-word8") == 0)
         text = eq_word8;
+    if (argc == 2 && strcmp(argv[1], "--emit-lt-word8") == 0)
+        text = lt_word8;
     if (argc == 2 && strcmp(argv[1], "--emit-escape") == 0)
         text = escape;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||

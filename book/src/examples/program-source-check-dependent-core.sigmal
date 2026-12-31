@@ -691,6 +691,8 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
         Op operation => ^ operation {
             EqWord8 => Result.Ok Bytes U8 (simple.append
                 (.std.core.bytes.toList b"\x82\x15\x67eqWord8") tail);
+            LtWord8 => Result.Ok Bytes U8 (simple.append
+                (.std.core.bytes.toList b"\x82\x15\x67ltWord8") tail);
         };
         FamilyRef index => ^ smallNat index 0 {
             Err code => Result.Err Bytes U8 code;

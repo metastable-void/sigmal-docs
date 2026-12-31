@@ -1,5 +1,5 @@
 &{ Bool; Nat; List; Result; } = .std.core;
-&{ U8; U32; U64; eqWord8; } = .machine;
+&{ U8; U32; U64; eqWord8; ltWord8; } = .machine;
 &{ core = &{ Bool = Bool; Nat = Nat; List = List; Result = Result; };
    machine = &{ U8 = U8; U32 = U32; U64 = U64;
-       eqWord8 = eqWord8; }; }
+       eqWord8 = eqWord8; ltWord8 = ltWord8; }; }

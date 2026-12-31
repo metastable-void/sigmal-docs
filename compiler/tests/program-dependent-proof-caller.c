@@ -110,6 +110,8 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-bool") == 0 ||
                        strcmp(argv[1], "--stdin-op") == 0 ||
                        strcmp(argv[1], "--stdin-op-no-u8") == 0 ||
+                       strcmp(argv[1], "--stdin-op-matrix") == 0 ||
+                       strcmp(argv[1], "--stdin-op-mixed") == 0 ||
                        strcmp(argv[1], "--stdin-bool-field") == 0 ||
                        strcmp(argv[1], "--stdin-result") == 0 ||
                        strcmp(argv[1], "--stdin-result-err") == 0 ||
@@ -186,6 +188,33 @@ int main(int argc, char **argv) {
                 return 242;
             package[33] = 'X';
             return replay(package, length) == 4 ? 0 : 243;
+        }
+        if (strcmp(argv[1], "--stdin-op-matrix") == 0 ||
+            strcmp(argv[1], "--stdin-op-mixed") == 0) {
+            static const uint8_t marker[] = "\x82\x15\x67" "ltWord8";
+            size_t sites[3], count = 0;
+            for (size_t i = 0; i + sizeof(marker) - 1 <= length; ++i) {
+                if (memcmp(package + i, marker, sizeof(marker) - 1) != 0)
+                    continue;
+                if (count == 3)
+                    return 244;
+                sites[count++] = i + 3;
+                i += sizeof(marker) - 2;
+            }
+            if (count != 3 || replay(package, length) != 257)
+                return 245;
+            memcpy(package + sites[1], "eqWord8", 7);
+            if (strcmp(argv[1], "--stdin-op-mixed") == 0)
+                return fwrite(package, 1, length, stdout) == length ? 0 : 246;
+            if (replay(package, length) != 1)
+                return 247;
+            memcpy(package + sites[1], "ltWord8", 7);
+            memcpy(package + sites[0], "eqWord8", 7);
+            memcpy(package + sites[2], "eqWord8", 7);
+            if (replay(package, length) != 1)
+                return 248;
+            memcpy(package + sites[1], "eqWord8", 7);
+            return replay(package, length) == 257 ? 0 : 249;
         }
         if (strcmp(argv[1], "--stdin-bool-field") == 0)
             return replay(package, length) == 4 ? 0 : 196;

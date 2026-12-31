@@ -1422,10 +1422,34 @@ case $(uname -s):$(uname -m) in
             > "$work/root-eq-word8-rust.cbor"
         cmp "$work/root-eq-word8-replayed.cbor" \
             "$work/root-eq-word8-rust.cbor"
+        "$work/root-source-caller" --emit-lt-word8 \
+            > "$work/root-lt-word8.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-lt-word8.cbor" \
+            > "$work/root-lt-word8-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-lt-word8-root-source.sigmal \
+            > "$work/root-lt-word8-rust.cbor"
+        cmp "$work/root-lt-word8-replayed.cbor" \
+            "$work/root-lt-word8-rust.cbor"
         "$work/dependent-proof-caller" --stdin-op \
             < "$work/root-eq-word8-rust.cbor"
         "$work/dependent-proof-caller" --stdin-op-no-u8 \
             < book/src/examples/selfhost-eq-word8-no-u8-role.cbor
+        "$cli" prove \
+            < book/src/examples/selfhost-lt-word8-identity.sigmal \
+            > "$work/lt-word8-identity.cbor"
+        "$work/dependent-proof-caller" --stdin-op-matrix \
+            < "$work/lt-word8-identity.cbor"
+        "$work/dependent-proof-caller" --stdin-op-mixed \
+            < "$work/lt-word8-identity.cbor" \
+            > "$work/lt-word8-mixed.cbor"
+        if printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/lt-word8-mixed.cbor" > /dev/null 2>&1; then
+            echo 'mixed byte operations replayed in Rust' >&2
+            exit 1
+        fi
         printf '%s' '.p' | "$cli" prove --portable \
             p=book/src/examples/selfhost-eq-word8-no-u8-role.cbor \
             > "$work/root-eq-word8-no-u8-replayed.cbor"

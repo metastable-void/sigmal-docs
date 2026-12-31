@@ -8,7 +8,7 @@
 :: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
 :: and closed Nat, Unit, or word fields. Result construction checks both payload
 :: types; Result elimination is outside this seed.
-:: Version 3 admits only the checked eqWord8 machine operation. Its calls
+:: Version 3 admits the checked eqWord8 and ltWord8 machine operations. Their calls
 :: stay neutral in this seed; no package name can add a reduction rule.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
@@ -241,15 +241,24 @@ readText = \ (input : Bytes) -> Result (Parsed Bytes) U8 =
 readProfileOp = \ (scope : Scope) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readText input {
     Err code => Result.Err (Parsed Term) U8 code;
-    Ok name => ^ sameBytes name.value (bytes.toList b"eqWord8") {
-        False => Result.Err (Parsed Term) U8 4;
-        True => ^ boolSlot scope.families 0 {
-            None => Result.Err (Parsed Term) U8 4;
-            Some _ => Result.Ok (Parsed Term) U8 (&{
-                value = Term.Atom (Atom.Op MachineOp.EqWord8);
-                rest = name.rest;
-            });
+    Ok name => {
+        operation = ^ sameBytes name.value (bytes.toList b"eqWord8") {
+            True => Option.Some MachineOp MachineOp.EqWord8;
+            False => ^ sameBytes name.value (bytes.toList b"ltWord8") {
+                True => Option.Some MachineOp MachineOp.LtWord8;
+                False => Option.None MachineOp;
+            };
         };
+        ^ operation {
+            None => Result.Err (Parsed Term) U8 4;
+            Some found => ^ boolSlot scope.families 0 {
+                None => Result.Err (Parsed Term) U8 4;
+                Some _ => Result.Ok (Parsed Term) U8 (&{
+                    value = Term.Atom (Atom.Op found);
+                    rest = name.rest;
+                });
+            };
+        }
     };
 };
 ascii = \ (value : Bytes) -> Bool = ^ value {

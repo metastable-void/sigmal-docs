@@ -1,0 +1,4 @@
+&{ Bool; } = .std.core;
+&{ U8; ltWord8; } = .machine;
+\ (P : (U8 -> U8 -> Bool) -> $ { 0 })
+    (x : P ltWord8) -> P ltWord8 = x
