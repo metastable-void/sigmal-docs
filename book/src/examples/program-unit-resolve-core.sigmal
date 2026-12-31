@@ -5,10 +5,10 @@
 
 :: Shared ASCII scanner and resolver for whole units and individual items.
 :: Expressions use the item parser subset.
-:: Input tag 0 carries one byte of external key length, that key, then source.
+:: Input tags 0 and 7 carry one byte of external key length, that key, then source.
 :: Tags 1 and 3 carry two nonempty, distinct length-prefixed keys, then source.
 :: Tag 5 carries three nonempty, distinct length-prefixed keys, then source.
-:: Tag 2 reports a failed source read. A tag-0 length zero has no key.
+:: Tag 2 reports a failed source read. A one-key length zero has no key.
 :: `one` and `oneThree` receive keys in descriptor order. Pass
 :: the same descriptors for every window of a unit and choose the matching
 :: checker profile; every key in a multi-key frame must be nonempty and distinct.
@@ -998,11 +998,15 @@ scanThree = \ (rest : Bytes) (allowance : U32)
         };
     };
 };
+oneKeyTag = \ (tag : U8) -> Bool = ^ eqWord8 tag 0 {
+    True => Bool.True;
+    False => eqWord8 tag 7;
+};
 whole = \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
     Nil => error 253;
     Cons tag rest => ^ eqWord8 tag 2 {
         True => error 251;
-        False => ^ eqWord8 tag 0 {
+        False => ^ oneKeyTag tag {
             False => ^ eqWord8 tag 1 {
                 True => scanTwo rest allowance;
                 False => ^ eqWord8 tag 3 {

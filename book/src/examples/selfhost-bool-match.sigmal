@@ -1,0 +1,3 @@
+Bool = .std.core.Bool;
+Nat = .std.core.Nat;
+\ (b : Bool) -> Nat = ^ b { False => 0; True => 1; }

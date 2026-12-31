@@ -107,6 +107,8 @@ static size_t write_def_ref(uint8_t *out, uint8_t slot) {
 
 int main(int argc, char **argv) {
     if ((argc == 2 && (strcmp(argv[1], "--stdin") == 0 ||
+                       strcmp(argv[1], "--stdin-bool") == 0 ||
+                       strcmp(argv[1], "--stdin-bool-field") == 0 ||
                        strcmp(argv[1], "--stdin-structural") == 0 ||
                        strcmp(argv[1], "--stdin-twins") == 0 ||
                        strcmp(argv[1], "--stdin-level") == 0 ||
@@ -134,6 +136,25 @@ int main(int argc, char **argv) {
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
         }
+        if (strcmp(argv[1], "--stdin-bool") == 0) {
+            if (length != 51 ||
+                memcmp(package + 33, "Bool", 4) != 0 ||
+                memcmp(package + 47, "True", 4) != 0 ||
+                replay(package, length) != 257)
+                return 192;
+            package[47] = 'X';
+            if (replay(package, length) != 2)
+                return 193;
+            package[47] = 'T';
+            memcpy(package + 33, "Unit", 4);
+            if (replay(package, length) != 2)
+                return 194;
+            memcpy(package + 33, "Bool", 4);
+            package[14] = 1;
+            return replay(package, length) == 2 ? 0 : 195;
+        }
+        if (strcmp(argv[1], "--stdin-bool-field") == 0)
+            return replay(package, length) == 4 ? 0 : 196;
         if (strcmp(argv[1], "--stdin-record") == 0) {
             if (length != 105 || package[37] != 0x82 ||
                 package[42] != 0 || package[46] != 2 ||

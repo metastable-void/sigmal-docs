@@ -1160,6 +1160,18 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        "$cli" prove < book/src/examples/selfhost-bool-package.sigmal \
+            > "$work/selfhost-bool.cbor"
+        "$work/dependent-proof-caller" --stdin-bool \
+            < "$work/selfhost-bool.cbor"
+        "$cli" prove < book/src/examples/selfhost-bool-match.sigmal \
+            > "$work/selfhost-bool-match.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-bool-match.cbor"
+        "$cli" prove < book/src/examples/selfhost-bool-field.sigmal \
+            > "$work/selfhost-bool-field.cbor"
+        "$work/dependent-proof-caller" --stdin-bool-field \
+            < "$work/selfhost-bool-field.cbor"
         "$cli" prove < book/src/examples/selfhost-record-package.sigmal \
             > "$work/selfhost-record.cbor"
         "$work/dependent-proof-caller" --stdin-record \
@@ -1334,6 +1346,17 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-record-$record_case-replayed.cbor" \
                 "$work/dependent-source-record-$record_case-rust.cbor"
         done
+        "$work/dependent-source-record-emit" bool-match \
+            > "$work/dependent-source-bool.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-source-bool.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/dependent-source-bool.cbor" \
+            > "$work/dependent-source-bool-replayed.cbor"
+        "$cli" prove < book/src/examples/selfhost-bool-source.sigmal \
+            > "$work/dependent-source-bool-rust.cbor"
+        cmp "$work/dependent-source-bool-replayed.cbor" \
+            "$work/dependent-source-bool-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

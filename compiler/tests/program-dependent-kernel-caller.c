@@ -65,5 +65,10 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 20;
+    const uint8_t nominal_bool = 11;
+    if (kernelProbe(&nominal_bool, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 21;
     return 0;
 }

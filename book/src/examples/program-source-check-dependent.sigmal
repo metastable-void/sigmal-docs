@@ -7,9 +7,12 @@
 :: self fields. It matches constructors with one binder per stored field.
 :: Direct self fields may be inspected; a one-argument defining function may
 :: call itself on one such field when the first arm has no direct self field.
-:: Tag 0 uses one external key. Tag 1 supplies Nat and List keys; tag 3
-:: supplies U8 and List keys. Tag 5 adds a Nat key after U8 and List.
+:: Tag 0 uses one Nat key; tag 7 uses one Bool key. Tag 1 supplies Nat and
+:: List keys; tag 3 supplies U8 and List keys. Tag 5 adds a Nat key after
+:: U8 and List.
 :: The resolver validates the supplied keys first.
+:: shortcut: tag 7 supplies Bool alone; use role descriptors when a source
+:: unit needs Bool together with List, U8, or other external types.
 Bytes = List U8;
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
@@ -65,8 +68,12 @@ checkThree = \ (rows : Bytes) (rest : Bytes) (state : core.Check)
                         Cons keySize tail => ^ core.drop
                             (.std.low.convert.u32.nat (widen keySize)) tail {
                             None => error 8;
-                            Some source => checkRows rows source
-                                (core.initial (widenWord allowance));
+                            Some source => ^ eqWord8 tag 7 {
+                                True => checkRows rows source
+                                    (core.initialBool (widenWord allowance));
+                                False => checkRows rows source
+                                    (core.initial (widenWord allowance));
+                            };
                         };
                     };
                 };

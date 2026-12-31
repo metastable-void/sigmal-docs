@@ -16,6 +16,13 @@ static uint64_t source_scratch[SOURCE_SCRATCH_WORDS + 1];
 static uint64_t proof_scratch[1048577];
 static const char identity_source[] =
     "\\ (A : $ { 0 }) (x : A) -> A = x";
+static const char bool_match_source[] =
+    "Bool = .bool; \\ (b : Bool) -> Bool = "
+    "^ b { False => Bool.True; True => Bool.False; }";
+static const char bool_reduction_source[] =
+    "Bool = .bool; T = \\ (b : Bool) -> $ { 0 } = "
+    "^ b { True => Bool -> Bool; False => Bool; }; "
+    "\\ (x : T Bool.False) -> Bool = x";
 static const char record_projection_source[] =
     "R = &{ A : $ { 0 }; item : A; }; "
     "\\ (p : R) -> p.A = p.item";
@@ -416,12 +423,13 @@ static void fill_deep_lambda(char text[512]) {
     memcpy(text + at, "-> Nat = a", sizeof("-> Nat = a"));
 }
 
-static int source_key(const char *key, const char *text, uint8_t *output,
-                      size_t capacity, size_t *length) {
+static int source_key_tag(uint8_t tag, const char *key, const char *text,
+                          uint8_t *output, size_t capacity, size_t *length) {
     uint8_t input[512] = {0, 0};
     size_t key_size = strlen(key), size = strlen(text);
     if (key_size > 255 || size + key_size > sizeof(input) - 2)
         return -1;
+    input[0] = tag;
     input[1] = (uint8_t)key_size;
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, size);
@@ -433,6 +441,11 @@ static int source_key(const char *key, const char *text, uint8_t *output,
                    UINT64_C(0x1423b6e50ac9d778)
                ? status
                : -1;
+}
+
+static int source_key(const char *key, const char *text, uint8_t *output,
+                      size_t capacity, size_t *length) {
+    return source_key_tag(0, key, text, output, capacity, length);
 }
 
 static int source(const char *text, uint8_t *output, size_t capacity,
@@ -639,6 +652,38 @@ int check_dependent_source(void) {
         return 1;
     if (!replays(package, length))
         return 2;
+    if (source_key_tag(7, "bool", "Bool = .bool;", package,
+                       sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 77;
+    if (source_key_tag(7, "bool", "Bool = .bool; 3", package,
+                       sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 78;
+    if (source_key_tag(7, "bool", bool_match_source,
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 72;
+    if (source_key_tag(7, "bool", "Bool = .bool; \\ (b : Bool) -> Bool = "
+                       "^ b { False => Bool.True; }",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 73;
+    if (source_key_tag(7, "bool", "Bool = .bool; X = #{ False; True; }; "
+                       "\\ (x : X) -> Bool = x",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 74;
+    if (source_key_tag(7, "bool", bool_reduction_source,
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 75;
+    if (source_key_tag(7, "bool", "Bool = .bool; T = \\ (b : Bool) "
+                       "-> $ { 0 } = ^ b { True => Bool -> Bool; "
+                       "False => Bool; }; \\ (x : T Bool.True) -> Bool = x",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 76;
     status = source("R = &{A:$ {0};};R", package, sizeof(package), &length);
     if (status != 0)
         return 108;
@@ -1603,7 +1648,7 @@ int main(int argc, char **argv) {
     size_t length = 0;
     const char *text = identity_source;
     const char *key = "";
-    int two = 0, byte = 0, three = 0;
+    int two = 0, byte = 0, three = 0, bool_mode = 0;
     if (argc == 2 && strcmp(argv[1], "shifted") == 0)
         text = shifted_source;
     else if (argc == 2 && strcmp(argv[1], "interior") == 0)
@@ -1642,6 +1687,11 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "record-value-open") == 0)
         text = record_value_open_source;
+    else if (argc == 2 && strcmp(argv[1], "bool-match") == 0) {
+        text = bool_match_source;
+        key = "bool";
+        bool_mode = 1;
+    }
     else if (argc == 2 && strcmp(argv[1], "final-application") == 0) {
         text = final_application_source;
         key = "nat";
@@ -1965,6 +2015,7 @@ int main(int argc, char **argv) {
     (void)two;
     (void)byte;
     (void)three;
+    (void)bool_mode;
     return fwrite(text, 1, strlen(text), stdout) == strlen(text) ? 0 : 6;
 #else
     if ((three ? source_three("b", "l", "n", text, package,
@@ -1973,7 +2024,7 @@ int main(int argc, char **argv) {
                              sizeof(package), &length)
               : two ? source_two("nat", "list", text, package,
                           sizeof(package), &length)
-             : source_key(key, text, package,
+             : source_key_tag(bool_mode ? 7 : 0, key, text, package,
                           sizeof(package), &length)) != 0)
         return 5;
     return fwrite(package, 1, length, stdout) == length ? 0 : 6;

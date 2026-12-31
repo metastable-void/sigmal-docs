@@ -73,6 +73,11 @@ byteListFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
     (List.Cons kernel.Family kernel.Family.ProfileList
     (List.Cons kernel.Family kernel.Family.ProfileU8
         (List.Nil kernel.Family))));
+:: DECISION(2026-12-31): Keep Nat and Unit before Bool in the tag-7 proof profile. Why: the current writer uses fixed slots for Nat and Unit. Rejected: Bool alone (it mislabels emitted claims and unit values).
+boolFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
+    (List.Cons kernel.Family kernel.Family.ProfileUnit
+    (List.Cons kernel.Family kernel.Family.ProfileBool
+        (List.Nil kernel.Family)));
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
@@ -134,6 +139,7 @@ u8Slot = \ (families : kernel.Families) (slot : Nat) -> Option Nat =
         ProfileU8 => Option.Some Nat slot;
         ProfileNat => u8Slot rest (Nat.S slot);
         ProfileUnit => u8Slot rest (Nat.S slot);
+        ProfileBool => u8Slot rest (Nat.S slot);
         ProfileList => u8Slot rest (Nat.S slot);
         Structural _ => u8Slot rest (Nat.S slot);
     };
@@ -145,7 +151,20 @@ byteMode = \ (families : kernel.Families) -> Bool =
         ProfileU8 => Bool.True;
         ProfileNat => Bool.False;
         ProfileUnit => Bool.False;
+        ProfileBool => Bool.False;
         ProfileList => Bool.False;
+        Structural _ => Bool.False;
+    };
+};
+boolMode = \ (families : kernel.Families) -> Bool =
+    ^ kernel.familyAt 2 families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileBool => Bool.True;
+        ProfileNat => Bool.False;
+        ProfileUnit => Bool.False;
+        ProfileList => Bool.False;
+        ProfileU8 => Bool.False;
         Structural _ => Bool.False;
     };
 };
@@ -273,6 +292,7 @@ listRecView = \ (families : kernel.Families) (term : Term)
                                 });
                                 ProfileNat => noListRec;
                                 ProfileUnit => noListRec;
+                                ProfileBool => noListRec;
                                 ProfileU8 => noListRec;
                                 Structural _ => noListRec;
                             };
@@ -367,6 +387,18 @@ enumRecView = \ (families : kernel.Families) (term : Term)
                             subject = applied.subject;
                         });
                     };
+                };
+            };
+            ProfileBool => ^ spine.args {
+                Nil => noEnumRec;
+                Cons motive rest => ^ enumArmTerms kernel.boolKeys rest {
+                    None => noEnumRec;
+                    Some applied => Option.Some EnumRecView (&{
+                        family = spine.info.family;
+                        level = spine.info.level; keys = kernel.boolKeys;
+                        motive = motive; arms = applied.arms;
+                        subject = applied.subject;
+                    });
                 };
             };
             ProfileNat => noEnumRec; ProfileUnit => noEnumRec;
@@ -1867,6 +1899,7 @@ enumFields = \ (families : kernel.Families) (family : Nat)
         Structural info => findEnumFields info.keys info.fields key;
         ProfileNat => Option.None (List Term);
         ProfileUnit => Option.None (List Term);
+        ProfileBool => findEnumFields kernel.boolKeys kernel.boolRows key;
         ProfileList => Option.None (List Term);
         ProfileU8 => Option.None (List Term);
     };
@@ -1915,6 +1948,12 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                     };
                 };
             };
+        };
+        ProfileBool => ^ findEnumKey kernel.boolKeys (List.Nil Bytes)
+            t source base {
+            None => Result.Err Check U8 7;
+            Some key => beginEnumMatch s subject family kernel.boolKeys key
+                (List.Nil Term) rest work;
         };
         ProfileNat => Result.Err Check U8 2;
         ProfileUnit => Result.Err Check U8 2;
@@ -2935,6 +2974,17 @@ projectFamily = \ (s : Check) (t : Row) (source : Bytes)
         };
         ProfileNat => Result.Err Check U8 7;
         ProfileUnit => Result.Err Check U8 7;
+        ProfileBool => ^ keyIs t source base
+            (.std.core.bytes.toList b"False") {
+            True => finishProjection s t rest family
+                (.std.core.bytes.toList b"False") work;
+            False => ^ keyIs t source base
+                (.std.core.bytes.toList b"True") {
+                True => finishProjection s t rest family
+                    (.std.core.bytes.toList b"True") work;
+                False => Result.Err Check U8 7;
+            };
+        };
         ProfileU8 => Result.Err Check U8 7;
     };
 };
@@ -3299,6 +3349,13 @@ externalNat = \ (s : Check) (t : Row) -> Result Check U8 =
         literal = Option.None U64;
         first = t.first; end = t.first;
     })));
+externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
+    Result.Ok Check U8 (push s (Entry.Value (&{
+        term = Term.Atom (Atom.FamilyRef 2);
+        claim = Option.Some Term (Term.Sort 0);
+        literal = Option.None U64;
+        first = t.first; end = t.first;
+    })));
 blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 =
     ^ eqWord8 t.kind 20 {
@@ -3382,17 +3439,20 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                 })));
                                         };
                                     };
-                                    True => ^ byteMode s.families {
-                                        False => externalNat s t;
-                                        True => Result.Ok Check U8 (push s
-                                            (Entry.Value (&{
-                                                term = Term.Atom Atom.U8;
-                                                claim = Option.Some Term
-                                                    (Term.Sort 0);
-                                                literal = Option.None U64;
-                                                first = t.first;
-                                                end = t.first;
-                                            })));
+                                    True => ^ boolMode s.families {
+                                        True => externalBool s t;
+                                        False => ^ byteMode s.families {
+                                            False => externalNat s t;
+                                            True => Result.Ok Check U8 (push s
+                                                (Entry.Value (&{
+                                                    term = Term.Atom Atom.U8;
+                                                    claim = Option.Some Term
+                                                        (Term.Sort 0);
+                                                    literal = Option.None U64;
+                                                    first = t.first;
+                                                    end = t.first;
+                                                })));
+                                        };
                                     };
                                 };
                                 False => ^ eqWord8 t.kind 11 {
@@ -3612,6 +3672,8 @@ encodeFamily = \ (family : kernel.Family) (slot : Nat)
         (.std.core.bytes.toList b"\x82\x67profile\x63Nat") tail);
     ProfileUnit => Result.Ok Bytes U8 (simple.append
         (.std.core.bytes.toList b"\x82\x67profile\x64Unit") tail);
+    ProfileBool => Result.Ok Bytes U8 (simple.append
+        (.std.core.bytes.toList b"\x82\x67profile\x64Bool") tail);
     ProfileList => Result.Ok Bytes U8 (simple.append
         (.std.core.bytes.toList b"\x82\x67profile\x64List") tail);
     ProfileU8 => Result.Ok Bytes U8 (simple.append
@@ -3733,6 +3795,8 @@ initialList = \ (allowance : U64) -> Check =
     makeInitial allowance listFamilies Bool.True;
 initialByteList = \ (allowance : U64) -> Check =
     makeInitial allowance byteListFamilies Bool.True;
+initialBool = \ (allowance : U64) -> Check =
+    makeInitial allowance boolFamilies Bool.False;
 definitionCount = \ (defs : kernel.Definitions) -> Nat = ^ defs {
     Nil => 0;
     Cons _ rest => Nat.S (definitionCount rest);
@@ -3804,4 +3868,4 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
    encodeFamilies = encodeFamilies; smallNat = smallNat;
    length = simple.length; drop = simple.drop;
    sourceLength = simple.sourceLength; encodeTerm = encodeTerm;
-   initialByteList = initialByteList; }
+   initialByteList = initialByteList; initialBool = initialBool; }

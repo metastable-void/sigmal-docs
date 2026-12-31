@@ -1,6 +1,7 @@
 &{ Bool; List; Nat; Result; } = .std.core;
 &{ U8; U32; eqWord8; } = .machine;
 &{ Term; Atom; RecordForm; Family; Definition; standardFamilies;
+   boolKeys; boolRows;
    infer; put; conv; checkClaim; checkFamilies; } =
     .dependentKernel;
 
@@ -559,13 +560,50 @@ checkRecord = \ (work : Nat) -> Result Bytes Bytes =
         };
     };
 };
+boolFamilies = List.Cons Family Family.ProfileBool
+    (List.Cons Family (Family.Structural (&{
+        level = 0; keys = boolKeys; fields = boolRows;
+    })) (List.Nil Family));
+boolType = Term.Atom (Atom.FamilyRef 0);
+copyBoolType = Term.Atom (Atom.FamilyRef 1);
+boolTrue = Term.Atom (Atom.ConstructorRef (&{
+    family = 0; key = .std.core.bytes.toList b"True";
+}));
+checkBool = \ (work : Nat) -> Result Bytes Bytes =
+    ^ checkFamilies boolFamilies work {
+    Err code => error code;
+    Ok valid => ^ valid.value {
+        False => error 1;
+        True => ^ infer valid.work boolFamilies definitions context
+            boolTrue valid.work {
+            Err code => error code;
+            Ok inferred => ^ conv inferred.work boolFamilies definitions
+                inferred.value boolType inferred.work {
+                Err code => error code;
+                Ok same => ^ same.value {
+                    False => error 1;
+                    True => ^ conv same.work boolFamilies definitions
+                        boolType copyBoolType same.work {
+                        Err code => error code;
+                        Ok distinct => ^ distinct.value {
+                            True => error 1;
+                            False => Result.Ok Bytes Bytes (cons 1 nil);
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
     Cons tag _ => ^ eqWord8 tag 2 {
         True => checkList work;
-        False => ^ eqWord8 tag 10 {
+        False => ^ eqWord8 tag 11 {
+            True => checkBool work;
+            False => ^ eqWord8 tag 10 {
             True => checkRecord work;
         False => ^ eqWord8 tag 3 {
             True => checkAppend work;
@@ -588,6 +626,7 @@ checkRecord = \ (work : Nat) -> Result Bytes Bytes =
                 };
                 };
             };
+        };
         };
         };
     };

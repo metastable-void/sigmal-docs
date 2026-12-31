@@ -1,0 +1,3 @@
+Bool = .std.core.Bool;
+Row = #{ Flag (value : Bool); };
+Row.Flag Bool.True
