@@ -1471,6 +1471,22 @@ case $(uname -s):$(uname -m) in
             > "$work/token-prefix-rust.cbor"
         cmp "$work/token-prefix-replayed.cbor" \
             "$work/token-prefix-rust.cbor"
+        grep -q '^step = ' book/src/examples/program-token-seed.sigmal
+        grep -q '^&{ start = ' book/src/examples/program-token-seed.sigmal
+        {
+            cat book/src/examples/selfhost-token-step-stubs.sigmal
+            sed -n '/^step = /,/^&{ start = /p' \
+                book/src/examples/program-token-seed.sigmal | sed '$d'
+            printf '%s\n' 'step'
+        } > "$work/token-step.sigmal"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/token-step.sigmal" > "$work/token-step.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/token-step.cbor" > "$work/token-step-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/token-step.sigmal" > "$work/token-step-rust.cbor"
+        cmp "$work/token-step-replayed.cbor" "$work/token-step-rust.cbor"
         "$work/root-source-caller" --check-token-prefix \
             < book/src/examples/selfhost-list-wildcard-root-source.sigmal \
             > "$work/root-list-wildcard.cbor"

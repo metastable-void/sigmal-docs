@@ -1,0 +1,19 @@
+:: The native source-checker gate appends `step` from program-token-seed.sigmal.
+:: These typed stand-ins keep the gate focused on that definition.
+&{ Bool; List; Result; } = .seed.core;
+&{ U8; U32; U64; eqWord8; widen; } = .seed.machine;
+Bytes = List U8;
+Answer = Result Bytes Bytes;
+State = &{ offset : U64; first : U64; mode : U8; fault : U8; };
+Frame = &{ state : State; output : Answer; };
+Scan = &{ state : State; out : Bytes; };
+nil = List.Nil U8;
+append = \ (left : Bytes) (right : Bytes) -> Bytes = left;
+within = \ (n : U32) (first : U32) (end : U32) -> Bool = Bool.False;
+event = \ (kind : U8) (first : U64) (end : U64) (tail : Bytes)
+    -> Bytes = tail;
+finish = \ (s : State) -> Bytes = nil;
+scan = \ (input : Bytes) (s : State) -> Scan =
+    &{ state = s; out = nil; };
+failed = \ (s : State) (code : U8) (out : Bytes) -> Frame =
+    &{ state = s; output = Result.Err Bytes Bytes out; };

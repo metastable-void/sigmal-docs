@@ -359,7 +359,8 @@ step = \ (s : State) (input : Bytes) -> Frame =
                                 False => {
                                     last = finish s;
                                     &{ state = &{ offset = s.offset;
-                                        first = s.first; mode = 255; fault = 0; };
+                                        first = s.first;
+                                        mode = 255 : U8; fault = 0 : U8; };
                                         output = Result.Ok Bytes Bytes
                                             (append last
                                                 (event 5 s.offset s.offset nil)); }
