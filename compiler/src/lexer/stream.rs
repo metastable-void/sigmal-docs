@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
 use super::{
-    Kind, MAX_TOKENS, ReadError, Token, comments, name_continue, name_start, number, quoted,
+    Kind, ReadError, Token, comments, name_continue, name_start, number, quoted, reserve_token,
     symbol, whitespace,
 };
 use crate::{Diagnostic, ErrorKind, PinnedSource, syntax::Literal};
@@ -173,18 +173,6 @@ fn diagnostic(error: quoted::Error, span: Range<usize>, comment: bool) -> Diagno
         quoted::Error::NonAsciiByte => Diagnostic::new(span, "non-ASCII character in byte string"),
         quoted::Error::Escape => Diagnostic::new(span, "invalid escape"),
     }
-}
-
-fn reserve_token(tokens: &mut Vec<Token>, span: &Range<usize>) -> Result<(), Diagnostic> {
-    if tokens.len() >= MAX_TOKENS {
-        return Err(Diagnostic::limit("token limit exceeded").at(span));
-    }
-    let reserved = if tokens.len() == MAX_TOKENS / 2 {
-        tokens.try_reserve_exact(MAX_TOKENS + 1 - tokens.len())
-    } else {
-        tokens.try_reserve(1)
-    };
-    reserved.map_err(|_| Diagnostic::limit("cannot allocate tokens").at(span))
 }
 
 fn punctuation(text: &str, span: &Range<usize>) -> Result<Kind, Diagnostic> {
@@ -572,6 +560,37 @@ mod tests {
             output[..count].copy_from_slice(&self.bytes[offset..offset + count]);
             Ok(core::num::NonZeroUsize::new(count))
         }
+    }
+
+    #[test]
+    fn both_lexers_accept_the_token_ceiling_and_reject_one_more() {
+        let input = "x ".repeat(super::super::MAX_TOKENS);
+        let slice = super::super::lex(&input).unwrap();
+        let mut source = Pieces {
+            bytes: input.as_bytes(),
+            chunk: 4096,
+            fail_at: None,
+        };
+        let (streamed, length) = lex(&mut source, input.len(), |_| {}).unwrap();
+        assert_eq!(length, input.len());
+        assert_eq!(slice.len(), super::super::MAX_TOKENS + 1);
+        assert_eq!(streamed.len(), slice.len());
+
+        let mut extra = input;
+        extra.push('x');
+        assert_eq!(
+            super::super::lex(&extra).unwrap_err().message,
+            "token limit exceeded"
+        );
+        let mut source = Pieces {
+            bytes: extra.as_bytes(),
+            chunk: 4096,
+            fail_at: None,
+        };
+        assert_eq!(
+            lex(&mut source, extra.len(), |_| {}).unwrap_err().message,
+            "token limit exceeded"
+        );
     }
 
     #[test]

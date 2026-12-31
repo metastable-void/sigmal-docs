@@ -122,6 +122,19 @@ int check_unit_resolve(void) {
     scratch[524288] = UINT64_C(0x123456789abcdef0);
     if (run("", 0, 10, output, &length) != 0 || length != 0)
         return 1;
+    if (!fails("x : Nat", 0, 100, 1))
+        return 247;
+    if (run_key("nat", "Nat = .nat; x = 0; y = x : Nat; y",
+                0, 100, output, &length) != 0)
+        return 248;
+    int saw_ascription = 0;
+    for (size_t i = 0; i < length / 17; ++i)
+        saw_ascription |= output[i * 17] == 28;
+    if (!saw_ascription)
+        return 249;
+    if (run_key("nat", "Nat = .nat; x = 0; (x : Nat)",
+                0, 100, output, &length) != 0)
+        return 250;
     int record_status = run("R = &{ A : $ {0}; }; R", 0, 100,
                             output, &length);
     if (record_status != 0)

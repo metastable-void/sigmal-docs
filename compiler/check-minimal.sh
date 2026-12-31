@@ -196,7 +196,7 @@ sh compiler/run-guest.sh check < "$image.tokens"
 printf 7 >> "$image.tokens"
 if sh compiler/run-guest.sh check < "$image.tokens" > "$image.bad" 2> "$image.error"; then exit 1; fi
 test ! -s "$image.bad"
-grep -Fq '<input>:33536..33537: token limit exceeded' "$image.error"
+grep -Fq '<input>:33536..33537: cannot allocate tokens' "$image.error"
 # Keep the same count with nearly 1 MiB of spelling. The parser should
 # see the long application even when EOF follows a full token buffer.
 awk 'BEGIN { for (i = 0; i < 32768; i++) printf "abcdefghijklmnopqrstuvwxyzABCD " }' > "$image.tokens"
@@ -213,7 +213,7 @@ if ! sh compiler/run-guest.sh check < "$image.tokens" > "$image.bad" 2> "$image.
     test ! -s "$image.bad"
     grep -Fqx '<input>:524288..524415: cannot allocate block bindings' "$image.error"
 fi
-echo 'Checked 32768 tokens in 16 MiB and rejected the next token.'
+echo 'Checked 32768 tokens in 16 MiB and rejected the next token allocation.'
 
 # Half a million small integers fit on the wire but exceed the 8 MiB heap.
 {

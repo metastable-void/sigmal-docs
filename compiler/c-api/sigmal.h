@@ -675,7 +675,7 @@ typedef sigmal_status (*sigmal_read_source)(void *ctx, sigmal_bytes unit_id,
    The resolver selects IDs; read_source supplies their bytes instead of
    resolver LOOKUP_READ. source_bytes caps the entry and each source import;
    resolver_bytes also charges selected IDs and imports, but not the entry.
-   The 32,768-token and 16 MiB token-spelling limits remain. A false end can
+   The 65,536-token and 16 MiB token-spelling limits remain. A false end can
    make a truncated source appear valid, so the host must pin the revision.
    Use the link API for a LINK_OBJECTS request. */
 typedef struct {

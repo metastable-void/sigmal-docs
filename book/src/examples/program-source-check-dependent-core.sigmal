@@ -2487,7 +2487,40 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                     };
                     ^ kernel.infer s.fuel s.families s.defs s.context
                         rec shifted.work {
-                        Err code => Result.Err Check U8 (mapKernel code);
+                        :: shortcut: a failed primary inference returns no
+                        :: remaining work; charge both attempts once kernel
+                        :: errors carry their residual allowance.
+                        Err code => ^ eqWord8 code 1 {
+                        False => Result.Err Check U8 (mapKernel code);
+                        True => ^ byte {
+                            None => Result.Err Check U8 (mapKernel code);
+                            Some alternative => ^ kernel.infer s.fuel
+                                s.families s.defs s.context alternative
+                                shifted.work {
+                                Err failed => Result.Err Check U8
+                                    (mapKernel failed);
+                                Ok inferredByte => ^ kernel.conv s.fuel
+                                    s.families s.defs inferredByte.value
+                                    (Term.Atom Atom.U8) inferredByte.work {
+                                    Err failed => Result.Err Check U8
+                                        (mapKernel failed);
+                                    Ok sameByte => ^ sameByte.value {
+                                        False => Result.Err Check U8 7;
+                                        True => Result.Ok Check U8
+                                            (afterMatch s found.subject
+                                            (withValue s rest (&{
+                                                term = alternative;
+                                                claim = Option.Some Term
+                                                    (Term.Atom Atom.U8);
+                                                literal = Option.None U64;
+                                                byte = Option.None Term;
+                                                first = t.first; end = t.end;
+                                            }) sameByte.work));
+                                    };
+                                };
+                            };
+                        };
+                        };
                         Ok inferred => ^ kernel.conv s.fuel s.families
                             s.defs inferred.value found.ty inferred.work {
                             Err code => Result.Err Check U8 (mapKernel code);
@@ -3530,6 +3563,99 @@ externalImport = \ (s : Check) (t : Row) (imports : List Term)
     };
     };
 };
+ascription = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons top tail => ^ top {
+        Binder _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 8;
+        Value annotation => ^ tail {
+            Nil => Result.Err Check U8 8;
+            Cons next rest => ^ next {
+                Binder _ => Result.Err Check U8 8;
+                Matching _ => Result.Err Check U8 8;
+                Value value => ^ selfHead annotation.term {
+                    True => Result.Err Check U8 2;
+                    False => ^ selfHead value.term {
+                        True => Result.Err Check U8 2;
+                        False => ^ kernel.infer s.fuel s.families s.defs
+                            s.context annotation.term s.work {
+                            Err code => Result.Err Check U8 (mapKernel code);
+                            Ok annotationType => ^ kernel.whnf s.fuel
+                                s.families s.defs annotationType.value
+                                annotationType.work {
+                                Err code => Result.Err Check U8
+                                    (mapKernel code);
+                                Ok exposed => ^ exposed.value {
+                                    Sort _ => ^ retagAt s annotation.term
+                                        value exposed.work {
+                                        Err code => Result.Err Check U8
+                                            (mapKernel code);
+                                        Ok adjusted => ^ kernel.infer
+                                            s.fuel s.families s.defs s.context
+                                            adjusted.value.term adjusted.work {
+                                            Err code => Result.Err Check U8
+                                                (mapKernel code);
+                                            Ok actual => ^ kernel.conv s.fuel
+                                                s.families s.defs actual.value
+                                                annotation.term actual.work {
+                                                Err code => Result.Err Check U8
+                                                    (mapKernel code);
+                                                Ok same => ^ same.value {
+                                                    False => Result.Err
+                                                        Check U8 7;
+                                                    True => ^ kernel.conv
+                                                        s.fuel s.families
+                                                        s.defs annotation.term
+                                                        (Term.Atom Atom.U8)
+                                                        same.work {
+                                                        Err code => Result.Err
+                                                            Check U8
+                                                            (mapKernel code);
+                                                        Ok isByte =>
+                                                            Result.Ok Check U8
+                                                            (withValue s rest
+                                                            (&{
+                                                                term =
+                                                                    adjusted.value.term;
+                                                                claim =
+                                                                    Option.Some Term
+                                                                        annotation.term;
+                                                                literal =
+                                                                    Option.None U64;
+                                                                byte =
+                                                                    ^ isByte.value {
+                                                                    False =>
+                                                                        Option.None Term;
+                                                                    True =>
+                                                                        Option.Some Term
+                                                                            adjusted.value.term;
+                                                                };
+                                                                first = t.first;
+                                                                end = t.end;
+                                                            }) isByte.work);
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                    Var _ => Result.Err Check U8 7;
+                                    Def _ => Result.Err Check U8 7;
+                                    Pi _ => Result.Err Check U8 7;
+                                    Lam _ => Result.Err Check U8 7;
+                                    App _ => Result.Err Check U8 7;
+                                    Let _ => Result.Err Check U8 7;
+                                    Record _ => Result.Err Check U8 7;
+                                    Atom _ => Result.Err Check U8 7;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 =
     ^ eqWord8 t.kind 20 {
@@ -3548,7 +3674,10 @@ blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                             True => recordValueField s t source base;
                             False => ^ eqWord8 t.kind 27 {
                                 True => recordClose s t;
-                                False => Result.Err Check U8 8;
+                                False => ^ eqWord8 t.kind 28 {
+                                    True => ascription s t;
+                                    False => Result.Err Check U8 8;
+                                };
                             };
                         };
                     };
@@ -3727,7 +3856,9 @@ applyCheckedRow = \ (t : Row) (source : Bytes) (base : U64)
     ^ pendingAllowed s.pending t.kind {
     False => Result.Err Check U8 8;
     True => ^ rowAllowed s.recursion t.kind {
-    False => Result.Err Check U8 7;
+    :: shortcut: a sealed defining match cannot yet carry a following
+    :: ascription; retain its induction context before supporting that form.
+    False => Result.Err Check U8 2;
     True => ^ eqWord8 t.kind 16 {
         True => ^ simple.validRow t base end {
             False => Result.Err Check U8 8;

@@ -675,7 +675,7 @@ fn pinned_buffer_boundary_and_number_dots() {
 
 #[test]
 fn pinned_token_limit_matches_slice_limit() {
-    let source = "1 ".repeat(32_769);
+    let source = "1 ".repeat(65_537);
     let mut compiler = Compiler::new();
     compiler.limits.source_bytes = source.len();
     let expected = compiler.check(source.as_bytes()).unwrap_err();
@@ -688,6 +688,7 @@ fn pinned_token_limit_matches_slice_limit() {
         .check_pinned(&mut reader, None, select, read_unit, no_import)
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Limit);
+    assert_eq!(error.message, "token limit exceeded");
     assert_eq!(
         (error.span, error.message),
         (expected.span, expected.message)

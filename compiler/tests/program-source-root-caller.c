@@ -64,6 +64,8 @@ int main(int argc, char **argv) {
     static const char byte_match_reversed[] =
         "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
         "\\ (b : Bool) -> U8 = ^ b { True => 1; False => 0; }";
+    static const char ascription[] =
+        "&{ U8; } = .seed.machine; &{ value = 0 : U8; }";
     static const char root[] = "R = .seed; R";
     uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
@@ -74,7 +76,8 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-combined") != 0 &&
                      strcmp(argv[1], "--emit-combined-match") != 0 &&
                      strcmp(argv[1], "--emit-byte-match") != 0 &&
-                     strcmp(argv[1], "--emit-byte-match-reversed") != 0))
+                     strcmp(argv[1], "--emit-byte-match-reversed") != 0 &&
+                     strcmp(argv[1], "--emit-ascription") != 0))
         return 1;
     const char *text = good;
     if (argc == 2 && strcmp(argv[1], "--emit-root") == 0)
@@ -91,6 +94,8 @@ int main(int argc, char **argv) {
         text = byte_match;
     if (argc == 2 && strcmp(argv[1], "--emit-byte-match-reversed") == 0)
         text = byte_match_reversed;
+    if (argc == 2 && strcmp(argv[1], "--emit-ascription") == 0)
+        text = ascription;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;
@@ -182,6 +187,61 @@ int main(int argc, char **argv) {
                answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 18;
+    if (source("seed", "&{ U8; } = .seed.machine; 0 : U8",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 19;
+    if (source("seed", "&{ U8; } = .seed.machine; &{ value = 0 : U8; }",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 20;
+    if (source("seed",
+               "&{ U8; } = .seed.machine; "
+               "take = \\ (x : U8) -> U8 = x; take (5 : U8)",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 21;
+    if (source("seed", "&{ U8; } = .seed.machine; 256 : U8",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 22;
+    if (source("seed", "0 : 1", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 23;
+    if (source("seed",
+               "&{ Nat; } = .seed.core; &{ U8; } = .seed.machine; "
+               "take = \\ (x : U8) -> U8 = x; take (5 : Nat)",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 24;
+    if (source("seed",
+               "&{ U8; } = .seed.machine; "
+               "E = #{ A; B; }; "
+               "\\ (e : E) -> U8 = ^ e { A => 1; B => 2 : U8; }",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 25;
+    if (source("seed",
+               "&{ U8; } = .seed.machine; "
+               "E = #{ A; B; }; "
+               "\\ (e : E) -> U8 = ^ e { A => 1 : U8; B => 2; }",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 26;
+    if (source("seed",
+               "&{ Nat; } = .seed.core; &{ U8; } = .seed.machine; "
+               "E = #{ A; B; }; "
+               "\\ (e : E) -> U8 = ^ e { A => 1; B => 2 : Nat; }",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 27;
+    if (source("seed",
+               "&{ Nat; } = .seed.core; "
+               "d = \\ (n : Nat) -> Nat = "
+               "^ n { Zero => 0; S k => Nat.S (d k); } : Nat; d",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 28;
     return argc == 2 &&
                    fwrite(package, 1, proof_length, stdout) != proof_length
                ? 5

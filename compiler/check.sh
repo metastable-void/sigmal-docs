@@ -1463,6 +1463,17 @@ case $(uname -s):$(uname -m) in
             > "$work/root-byte-match-rust.cbor"
         cmp "$work/root-byte-match-replayed.cbor" \
             "$work/root-byte-match-rust.cbor"
+        "$work/root-source-caller" --emit-ascription \
+            > "$work/root-ascription.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-ascription.cbor" \
+            > "$work/root-ascription-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-byte-ascription-source.sigmal \
+            > "$work/root-ascription-rust.cbor"
+        cmp "$work/root-ascription-replayed.cbor" \
+            "$work/root-ascription-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

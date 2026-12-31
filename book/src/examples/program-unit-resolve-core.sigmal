@@ -30,6 +30,8 @@
 :: Kind 24 opens an explicit record's local scope. Kind 25 or 26 binds
 :: its preceding bare text key after the field expression; kind 27 closes
 :: the scope. Earlier fields are visible in later field expressions.
+:: Kind 28 checks an expression against its following type. A bare
+:: top-level `name : type` still requires an initializer.
 :: A whole-unit `&{ name; ... } = .root.field;` selection emits one ordinary
 :: definition per selected name. Its kind-10 root row, kind-15 path rows,
 :: and kind-19 selection row retain the external value's provenance. A checker
@@ -618,6 +620,16 @@ parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
+uninitializedTypedHead = \ (rows : Rows) -> Bool = ^ rows {
+    Nil => Bool.False;
+    Cons first rest => ^ rest {
+        Nil => Bool.False;
+        Cons second _ => ^ isName first.kind {
+            False => Bool.False;
+            True => eqWord8 second.kind 58;
+        };
+    };
+};
 SelectionHead = &{ keys : Rows; initializer : Rows; };
 Selection = &{ names : Bindings; out : Chunks; remaining : Nat; };
 RootPath = &{ root : Row; projections : Rows; };
@@ -889,11 +901,14 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                                 Ok _ => error 1;
                                 Err code => Result.Err Bytes Bytes code;
                             };
-                            True => ^ parseExpression source base size names part.rows
-                                part.stopFirst allowance {
-                                Err code => Result.Err Bytes Bytes code;
-                                Ok tree => Result.Ok Bytes Bytes
-                                    (flatten (chunk tree out) nil);
+                            True => ^ uninitializedTypedHead part.rows {
+                                True => error 1;
+                                False => ^ parseExpression source base size
+                                    names part.rows part.stopFirst allowance {
+                                    Err code => Result.Err Bytes Bytes code;
+                                    Ok tree => Result.Ok Bytes Bytes
+                                        (flatten (chunk tree out) nil);
+                                };
                             };
                         };
                     };
@@ -1202,10 +1217,13 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                 False => itemError 1;
                                                 True => ^ hasEquals part.rows {
                                                     True => itemError 1;
+                                                    False => ^ uninitializedTypedHead
+                                                        part.rows {
+                                                    True => itemError 1;
                                                     False => ^ parseExpression
-                                                    source base size names
-                                                    part.rows part.stopFirst
-                                                    allowance {
+                                                        source base size names
+                                                        part.rows part.stopFirst
+                                                        allowance {
                                                     Err code => Result.Err
                                                         Resolved Bytes code;
                                                     Ok tree => {
@@ -1220,6 +1238,7 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                         rows = tree;
                                                         source = window;
                                                     })
+                                                    };
                                                     };
                                                 };
                                                 };

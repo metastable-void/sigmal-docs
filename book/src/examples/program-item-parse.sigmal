@@ -1,5 +1,5 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U32; U64; bitOr64; eqWord8; lowByte; lowWord; ltWord8; ltWord64;
+&{ U8; U32; U64; bitOr64; eqWord8; eqWord64; lowByte; lowWord; ltWord8; ltWord64;
    shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; widen;
    widenWord; } = .machine;
 
@@ -15,7 +15,8 @@
 :: 13 later arm key, 14 match close, 15 projection with the key span,
 :: 17 enum key and 18 enum close, 20 local binder after its initializer,
 :: 21 local close, 22 block open, 23 block close, 24 record open,
-:: 25 record type field, 26 record value field, and 27 record close.
+:: 25 record type field, 26 record value field, 27 record close, and
+:: 28 expression ascription after its value and type rows.
 :: A constructor field
 :: uses its domain rows, kind 6 binder, and kind 7 close in written and
 :: reverse written order. A block closes its local binders in reverse order.
@@ -29,6 +30,8 @@
 :: shortcut: grouped typed pattern binders return unsupported.
 :: shortcut: blocks accept unannotated bindings followed by one result;
 :: add annotated bindings, statement results, and empty Unit blocks later.
+:: shortcut: group a lambda signature before ascribing it; ungrouped
+:: signature ascriptions need an outer-boundary rule in this seed.
 :: shortcut: the dependent source checker accepts closed Nat fields, U8
 :: fields in its byte-list profile, and direct self fields; other field
 :: types need more formation rules.
@@ -90,7 +93,8 @@ BlockFrame = &{ base : Base; stage : BlockStage;
     binders : List Binder; count : U8; deepest : U8; };
 Frame = #{ Group(base : Base); Lambda(info : LambdaFrame);
     Match(info : MatchFrame); Enum(info : EnumFrame);
-    Record(info : RecordFrame); Block(info : BlockFrame); };
+    Record(info : RecordFrame); Block(info : BlockFrame);
+    Ascription(left : Tree); };
 State = &{ frames : List Frame; arrows : List Tree; depth : U8;
            current : Option Tree;
            previous : U64; rows : Entries; };
@@ -258,6 +262,7 @@ hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
         Enum _ => Bool.True;
         Record _ => Bool.True;
         Block _ => Bool.True;
+        Ascription _ => hasCloser rest;
         Lambda info => ^ info.phase {
             Domain _ => Bool.True;
             Body _ => hasCloser rest;
@@ -284,6 +289,32 @@ closeOuter = \ (outer : List BinderType) (body : Tree) (rows : Entries)
                 (entry (&{ kind = 7; first = data.binder.first;
                     end = body.end; }) rows);
         }
+    };
+};
+closeAscription = \ (left : Tree) (rest : List Frame)
+    (current : Option Tree) (arrows : List Tree) (rows : Entries)
+    (depth : U8) (previous : U64) -> Result State U8 = ^ current {
+    None => Result.Err State U8 1;
+    Some right => ^ finishArrows arrows right rows {
+        Err code => Result.Err State U8 code;
+        Ok done => {
+            deepest = maxDepth left.depth done.tree.depth;
+            ^ eqWord8 deepest 63 {
+                True => Result.Err State U8 4;
+                False => {
+                    tree = &{ kind = 28 : U8;
+                        first = left.first; end = done.tree.end;
+                        depth = wrapAdd8 deepest 1; };
+                    Result.Ok State U8 (&{
+                        frames = rest; arrows = List.Nil Tree;
+                        depth = depth; current = Option.Some Tree tree;
+                        previous = previous;
+                        rows = entry (&{ kind = 28; first = tree.first;
+                            end = tree.end; }) done.rows;
+                    })
+                };
+            }
+        };
     };
 };
 closeBodies = \ (frames : List Frame) (current : Option Tree)
@@ -315,6 +346,12 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
             frames = frames; arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
+        Ascription left => ^ closeAscription left rest current arrows
+            rows depth previous {
+                Err code => Result.Err State U8 code;
+                Ok done => closeBodies rest done.current
+                    done.arrows done.rows done.depth done.previous closing;
+            };
         Lambda info => ^ info.phase {
             Body data => ^ current {
                 None => Result.Err State U8 1;
@@ -823,6 +860,10 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
     Nil => Option.None Step;
     Cons frame rest => ^ frame {
         Group _ => Option.None Step;
+        Ascription _ => ^ eqWord8 t.kind 58 {
+            True => Option.Some Step (Step.Failure 1);
+            False => Option.None Step;
+        };
         Match info => matchPhaseStep s t info rest;
         Enum info => enumPhaseStep s t info rest;
         Record info => recordPhaseStep s t info rest;
@@ -952,6 +993,7 @@ insideEnumField = \ (frames : List Frame) -> Bool = ^ frames {
     Nil => Bool.False;
     Cons frame rest => ^ frame {
         Group _ => insideEnumField rest;
+        Ascription _ => insideEnumField rest;
         Lambda _ => insideEnumField rest;
         Match _ => insideEnumField rest;
         Block _ => insideEnumField rest;
@@ -970,6 +1012,7 @@ inMatchHeader = \ (frames : List Frame) -> Bool = ^ frames {
     Nil => Bool.False;
     Cons frame rest => ^ frame {
         Lambda _ => inMatchHeader rest;
+        Ascription _ => inMatchHeader rest;
         Match info => ^ info.stage {
             Subject => Bool.True;
             KeyOrClose => Bool.False;
@@ -1061,7 +1104,110 @@ projectLeaf = \ (s : State) (t : Token) -> Step = ^ s.rows {
         };
     };
 };
-ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
+ascriptionContext = \ (frames : List Frame) -> U8 = ^ frames {
+    Nil => 0;
+    Cons frame rest => ^ frame {
+        Group _ => 0;
+        Ascription _ => 1;
+        Match info => ^ info.stage {
+            Subject => 2;
+            KeyOrClose => 1;
+            Binders => 1;
+            Body => 0;
+        };
+        Lambda info => ^ info.phase {
+            Domain _ => 1;
+            Signature _ => 2;
+            Body _ => ^ info.base.arrows {
+                Nil => ascriptionContext rest;
+                Cons _ _ => 2;
+            };
+            Open => 1; Name => 1; Colon _ => 1; Arrow _ => 1;
+        };
+        Enum info => ^ info.stage {
+            FieldDomain _ => 1;
+            Open => 1; KeyOrClose => 1; KeyEnd => 1;
+            FieldName => 1; FieldColon _ => 1;
+        };
+        Record info => ^ info.stage {
+            Field _ => ^ eqWord8 info.mode 25 {
+                True => 1; False => 0;
+            };
+            Open => 1; KeyOrClose => 1; Separator _ => 1;
+        };
+        Block info => ^ info.stage {
+            Item => 0;
+            Equal _ => 1;
+            Value _ => 0;
+        };
+    };
+};
+bareBlockHead = \ (s : State) -> Bool = ^ s.current {
+    None => Bool.False;
+    Some left => ^ s.arrows {
+        Cons _ _ => Bool.False;
+        Nil => ^ isBinder left.kind {
+            False => Bool.False;
+            True => ^ s.rows {
+                Nil => Bool.False;
+                Cons latest _ => ^ eqWord8 latest.kind left.kind {
+                    False => Bool.False;
+                    True => ^ eqWord64 latest.first left.first {
+                        False => Bool.False;
+                        True => eqWord64 latest.end left.end;
+                    };
+                };
+            };
+        };
+    };
+};
+ascriptionError = \ (s : State) -> U8 = {
+    code = ascriptionContext s.frames;
+    ^ eqWord8 code 0 {
+        False => code;
+        True => ^ s.frames {
+            Nil => 0;
+            Cons frame _ => ^ frame {
+                Block info => ^ info.stage {
+                    Item => ^ bareBlockHead s {
+                        True => 1; False => 0;
+                    };
+                    Equal _ => 1;
+                    Value _ => 0;
+                };
+                Group _ => 0;
+                Lambda _ => 0;
+                Match _ => 0;
+                Enum _ => 0;
+                Record _ => 0;
+                Ascription _ => 0;
+            };
+        };
+    }
+};
+startAscription = \ (s : State) (t : Token) -> Step = {
+    code = ascriptionError s;
+    ^ eqWord8 code 0 {
+    False => Step.Failure code;
+    True => ^ inMatchHeader s.frames {
+    True => Step.Failure 2;
+    False => ^ s.current {
+        None => Step.Failure 1;
+        Some left => ^ finishArrows s.arrows left s.rows {
+            Err code => Step.Failure code;
+            Ok done => Step.Continue (&{
+                frames = List.Cons Frame
+                    (Frame.Ascription done.tree) s.frames;
+                arrows = List.Nil Tree; depth = s.depth;
+                current = Option.None Tree; previous = t.end;
+                rows = done.rows;
+            });
+        };
+    };
+    };
+    }
+};
+ordinaryCore = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
     True => ^ t.rest {
         Cons _ _ => Step.Failure 1;
         Nil => ^ closeBodies s.frames s.current s.arrows
@@ -1112,6 +1258,7 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                         };
                         Record _ => Step.Failure 1;
                         Block _ => Step.Failure 1;
+                        Ascription _ => Step.Failure 1;
                         Group base => ^ closed.current {
                             None => Step.Failure 1;
                             Some tree => ^ finishArrows
@@ -1215,6 +1362,11 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
             };
         };
     };
+};
+ordinary = \ (s : State) (t : Token) -> Step =
+    ^ eqWord8 t.kind 58 {
+    True => startAscription s t;
+    False => ordinaryCore s t;
 };
 startMatch = \ (s : State) (t : Token) -> Step =
     ^ eqWord8 s.depth 63 {

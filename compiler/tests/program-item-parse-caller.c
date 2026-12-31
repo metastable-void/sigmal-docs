@@ -764,6 +764,100 @@ int check_item_parse(void) {
             length != 134 * 17 || !equal(output, 133, 14, 0, at))
             return 98;
     }
+    {
+        const uint8_t kinds[] = {1, 58, 1, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 3 * 17 || !equal(output, 0, 1, 0, 1) ||
+            !equal(output, 1, 1, 2, 3) || !equal(output, 2, 28, 0, 3))
+            return 187;
+    }
+    {
+        const uint8_t kinds[] = {1, 128, 1, 58, 1, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 5 * 17 || !equal(output, 2, 5, 0, 3) ||
+            !equal(output, 4, 28, 0, 5))
+            return 188;
+    }
+    {
+        const uint8_t kinds[] = {1, 58, 1, 128, 1, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 5 * 17 || !equal(output, 3, 5, 2, 5) ||
+            !equal(output, 4, 28, 0, 5))
+            return 189;
+    }
+    {
+        const uint8_t kinds[] = {38, 123, 1, 61, 2, 58, 1,
+                                 59, 125, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 6 * 17 || !equal(output, 3, 28, 4, 7) ||
+            !equal(output, 4, 26, 2, 3))
+            return 190;
+    }
+    {
+        const uint8_t kinds[] = {1, 1, 58, 1, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 5 * 17 || !equal(output, 2, 4, 0, 2) ||
+            !equal(output, 4, 28, 0, 4))
+            return 194;
+    }
+    {
+        const uint8_t kinds[] = {1, 40, 1, 58, 1, 41, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 5 * 17 || !equal(output, 3, 28, 1, 6) ||
+            !equal(output, 4, 4, 0, 6))
+            return 195;
+    }
+    {
+        const uint8_t grouped[] = {123, 40, 1, 41, 58, 1, 125, 5};
+        for (size_t i = 0; i < sizeof(grouped); ++i)
+            token(input + i * 17, grouped[i], i, i + (grouped[i] != 5));
+        if (run(input, sizeof(grouped), output, &length) != 0)
+            return 196;
+        const uint8_t projected[] = {123, 1, 46, 1, 58, 1, 125, 5};
+        for (size_t i = 0; i < sizeof(projected); ++i)
+            token(input + i * 17, projected[i], i, i + (projected[i] != 5));
+        if (run(input, sizeof(projected), output, &length) != 0)
+            return 197;
+    }
+    {
+        const uint8_t kinds[] = {
+            1, 58, 92, 40, 1, 58, 1, 41, 128, 1, 61, 1, 58, 1, 5,
+        };
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 4 ||
+            length != 1 || output[0] != 1)
+            return 198;
+    }
+    {
+        const uint8_t cases[][8] = {
+            {1, 58, 1, 58, 1, 5},
+            {94, 1, 58, 1, 5},
+            {123, 1, 58, 1, 125, 5},
+        };
+        const size_t counts[] = {6, 5, 6};
+        const uint8_t errors[] = {1, 2, 1};
+        for (size_t c = 0; c < sizeof(counts) / sizeof(counts[0]); ++c) {
+            for (size_t i = 0; i < counts[c]; ++i)
+                token(input + i * 17, cases[c][i], i,
+                      i + (cases[c][i] != 5));
+            if (run(input, counts[c], output, &length) != 4 ||
+                length != 1 || output[0] != errors[c])
+                return 191 + (int)c;
+        }
+    }
     return scratch[262144] == UINT64_C(0x123456789abcdef0) ? 0 : 6;
 }
 

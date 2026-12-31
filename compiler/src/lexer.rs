@@ -141,7 +141,21 @@ fn run_len(s: &str, accepts: impl Fn(char) -> bool) -> usize {
     s.find(|c| !accepts(c)).unwrap_or(s.len())
 }
 
-const MAX_TOKENS: usize = 32_768;
+// DECISION(2026-12-31): Reserve at the old guest threshold before extending the token cap. Why: the 8 MiB guest still accepts 32,768 tokens and fails the next allocation cleanly. Rejected: changing only the cap (it moves the first large reserve and breaks that guest).
+// shortcut: materialized tokens stop at 65,536; use checked storage before accepting unbounded source units.
+const MAX_TOKENS: usize = 65_536;
+
+fn reserve_token(tokens: &mut Vec<Token>, span: &Range<usize>) -> Result<(), crate::Diagnostic> {
+    if tokens.len() >= MAX_TOKENS {
+        return Err(crate::Diagnostic::limit("token limit exceeded").at(span));
+    }
+    let reserved = if matches!(tokens.len(), 16_384 | 32_768) {
+        tokens.try_reserve_exact(tokens.len() + 1)
+    } else {
+        tokens.try_reserve(1)
+    };
+    reserved.map_err(|_| crate::Diagnostic::limit("cannot allocate tokens").at(span))
+}
 
 pub(crate) fn lex(input: &str) -> Result<Vec<Token>, crate::Diagnostic> {
     scan(input, false, |_| {})
@@ -290,20 +304,7 @@ fn scan(
             spelling.push_str(&s[..n]);
             kind(spelling)
         };
-        if out.len() >= MAX_TOKENS {
-            return Err(crate::Diagnostic {
-                span: start..i,
-                ..crate::Diagnostic::limit("token limit exceeded")
-            });
-        }
-        // Leave room for EOF on the last doubling. Reallocating a full
-        // buffer just for that marker costs another 2 MiB in the small guest.
-        if out.len() == MAX_TOKENS / 2 {
-            out.try_reserve_exact(MAX_TOKENS + 1 - out.len())
-        } else {
-            out.try_reserve(1)
-        }
-        .map_err(|_| crate::Diagnostic::limit("cannot allocate tokens"))?;
+        reserve_token(&mut out, &(start..i))?;
         let highlight = match &kind {
             Kind::Literal(_) => Some(HighlightKind::String),
             Kind::Number(_) => Some(HighlightKind::Number),
