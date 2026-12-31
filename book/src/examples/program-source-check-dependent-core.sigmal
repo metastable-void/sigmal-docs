@@ -87,6 +87,8 @@ Context = kernel.Context;
 :: DECISION(2026-12-31): Keep a byte alternative for an unsettled numeral or a match whose arms all have alternatives. Why: the expected type arrives after match arms close. Rejected: rewriting Nat terms after checking (Nat.Zero and a numeral would become indistinguishable).
 :: shortcut: mixed byte and nonliteral match arms still use the first arm's
 :: inferred result type; generalize expected-type checking before self-hosting.
+:: shortcut: a U32 or U64 expected type does not reach bare numerals inside
+:: local blocks or match arms; check their contents against it before self-hosting.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
     byte : Option Term;
     first : U64; end : U64; };
@@ -1406,6 +1408,20 @@ independentResult = \ (s : Check) (subject : Node) (ty : Term)
         work = exposed.work;
     });
 };
+wordWidth = \ (term : Term) -> Option U8 = ^ term {
+    Atom atom => ^ atom {
+        Word width => Option.Some U8 width;
+        Nat => Option.None U8; Unit => Option.None U8;
+        UnitValue => Option.None U8; Number _ => Option.None U8;
+        Bits _ => Option.None U8; Successor => Option.None U8;
+        NatRec _ => Option.None U8; Rec _ => Option.None U8;
+        FamilyRef _ => Option.None U8; ConstructorRef _ => Option.None U8;
+    };
+    Var _ => Option.None U8; Def _ => Option.None U8;
+    Sort _ => Option.None U8; Pi _ => Option.None U8;
+    Lam _ => Option.None U8; App _ => Option.None U8;
+    Let _ => Option.None U8; Record _ => Option.None U8;
+};
 retagAt = \ (s : Check) (expected : Term) (value : Node)
     (work : Nat) -> Result (kernel.Progress Node) U8 =
     ^ value.literal {
@@ -1432,25 +1448,26 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
             };
         };
     };
-    Some number => ^ kernel.conv s.fuel s.families s.defs expected
-        (Term.Atom (Atom.Word 8)) work {
+    Some number => ^ kernel.whnf s.fuel s.families s.defs expected work {
         Err code => Result.Err (kernel.Progress Node) U8 code;
-        Ok same => ^ same.value {
-            False => Result.Ok (kernel.Progress Node) U8 (&{
-                value = value; work = same.work;
+        Ok exposed => ^ wordWidth exposed.value {
+            None => Result.Ok (kernel.Progress Node) U8 (&{
+                value = value; work = exposed.work;
             });
-            True => ^ ltWord64 number 256 {
+            Some width => ^ kernel.validWordBits width number {
                 False => Result.Err (kernel.Progress Node) U8 1;
                 True => Result.Ok (kernel.Progress Node) U8 (&{
                     value = &{
-                        term = Term.Atom (kernel.u8Atom
-                            (lowByte (lowWord number)));
-                        claim = Option.Some Term (Term.Atom (Atom.Word 8));
+                        term = Term.Atom (Atom.Bits (&{
+                            width = width; value = number;
+                        }));
+                        claim = Option.Some Term
+                            (Term.Atom (Atom.Word width));
                         literal = Option.None U64;
                         byte = Option.None Term;
                         first = value.first; end = value.end;
                     };
-                    work = same.work;
+                    work = exposed.work;
                 });
             };
         };
@@ -4194,8 +4211,13 @@ initialBool = \ (allowance : U64) -> Check =
 initialResult = \ (allowance : U64) -> Check =
     makeInitial allowance
         (appendFamily
-            (appendFamily byteListFamilies kernel.Family.ProfileBool)
-            kernel.Family.ProfileResult) Bool.True;
+            (appendFamily
+                (appendFamily
+                    (appendFamily byteListFamilies
+                        kernel.Family.ProfileBool)
+                    kernel.Family.ProfileResult)
+                (kernel.Family.ProfileWord 32))
+            (kernel.Family.ProfileWord 64)) Bool.True;
 definitionCount = \ (defs : kernel.Definitions) -> Nat = ^ defs {
     Nil => 0;
     Cons _ rest => Nat.S (definitionCount rest);

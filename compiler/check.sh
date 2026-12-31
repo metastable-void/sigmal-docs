@@ -1473,6 +1473,7 @@ case $(uname -s):$(uname -m) in
             "$work/root-byte-match-rust.cbor"
         "$work/root-source-caller" --emit-ascription \
             > "$work/root-ascription.cbor"
+        "$work/root-source-caller" --check-word-cases
         printf '%s' '.p' | "$cli" prove --portable \
             "p=$work/root-ascription.cbor" \
             > "$work/root-ascription-replayed.cbor"
@@ -1482,6 +1483,30 @@ case $(uname -s):$(uname -m) in
             > "$work/root-ascription-rust.cbor"
         cmp "$work/root-ascription-replayed.cbor" \
             "$work/root-ascription-rust.cbor"
+        for width in 32 64; do
+            "$work/root-source-caller" "--emit-u$width" \
+                > "$work/root-u$width.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/root-u$width.cbor" \
+                > "$work/root-u$width-replayed.cbor"
+            "$cli" prove \
+                --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+                < "book/src/examples/selfhost-word$width-root-source.sigmal" \
+                > "$work/root-u$width-rust.cbor"
+            cmp "$work/root-u$width-replayed.cbor" \
+                "$work/root-u$width-rust.cbor"
+        done
+        "$work/root-source-caller" --emit-u64-call \
+            > "$work/root-u64-call.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-u64-call.cbor" \
+            > "$work/root-u64-call-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-word64-call-source.sigmal \
+            > "$work/root-u64-call-rust.cbor"
+        cmp "$work/root-u64-call-replayed.cbor" \
+            "$work/root-u64-call-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

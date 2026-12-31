@@ -23,7 +23,7 @@ static int source(const char *key, const char *text, uint8_t *output,
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
     source_scratch[4194304] = guard;
-    int status = rootSourceCheck(input, key_size + text_size + 2, 16384,
+    int status = rootSourceCheck(input, key_size + text_size + 2, 32768,
                                  output, capacity, length, source_scratch,
                                  4194304);
     return source_scratch[4194304] == guard ? status : -1;
@@ -66,6 +66,13 @@ int main(int argc, char **argv) {
         "\\ (b : Bool) -> U8 = ^ b { True => 1; False => 0; }";
     static const char ascription[] =
         "&{ U8; } = .seed.machine; &{ value = 0 : U8; }";
+    static const char word32[] =
+        "&{ U32; } = .seed.machine; n = 4294967295 : U32; n";
+    static const char word64[] =
+        "&{ U64; } = .seed.machine; n = 18446744073709551615 : U64; n";
+    static const char word64_call[] =
+        "&{ U64; } = .seed.machine; "
+        "id = \\ (x : U64) -> U64 = x; id 4294967296";
     static const char root[] = "R = .seed; R";
     uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
@@ -77,8 +84,58 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-combined-match") != 0 &&
                      strcmp(argv[1], "--emit-byte-match") != 0 &&
                      strcmp(argv[1], "--emit-byte-match-reversed") != 0 &&
-                     strcmp(argv[1], "--emit-ascription") != 0))
+                     strcmp(argv[1], "--emit-ascription") != 0 &&
+                     strcmp(argv[1], "--emit-u32") != 0 &&
+                     strcmp(argv[1], "--emit-u64") != 0 &&
+                     strcmp(argv[1], "--emit-u64-call") != 0 &&
+                     strcmp(argv[1], "--check-word-cases") != 0))
         return 1;
+    if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
+        uint8_t answer[8];
+        uint8_t proof[4096];
+        size_t length = 0;
+        if (source("seed",
+                   "&{ Bool; Nat; List; Result; } = .seed.core; "
+                   "&{ U8; } = .seed.machine; U8",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 34;
+        if (source("seed",
+                   "&{ U32; } = .seed.machine; "
+                   "id = \\ (x : U32) -> U32 = x; id 4294967295",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 35;
+        if (source("seed",
+                   "&{ U32; } = .seed.machine; "
+                   "n = 4294967296 : U32; n",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 30;
+        if (source("seed",
+                   "&{ U64; } = .seed.machine; "
+                   "n = 18446744073709551616 : U64; n",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 2)
+            return 31;
+        if (source("seed",
+                   "&{ U32; U64; } = .seed.machine; "
+                   "id = \\ (x : U64) -> U64 = x; id (3 : U32)",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 32;
+        if (source("seed",
+                   "&{ U32; } = .seed.machine; "
+                   "id = \\ (x : U32) -> U32 = x; id 4294967296",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 36;
+        if (source("seed", "&{ U16; } = .seed.machine; U16",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 33;
+        return 0;
+    }
     const char *text = good;
     if (argc == 2 && strcmp(argv[1], "--emit-root") == 0)
         text = root;
@@ -96,10 +153,19 @@ int main(int argc, char **argv) {
         text = byte_match_reversed;
     if (argc == 2 && strcmp(argv[1], "--emit-ascription") == 0)
         text = ascription;
+    if (argc == 2 && strcmp(argv[1], "--emit-u32") == 0)
+        text = word32;
+    if (argc == 2 && strcmp(argv[1], "--emit-u64") == 0)
+        text = word64;
+    if (argc == 2 && strcmp(argv[1], "--emit-u64-call") == 0)
+        text = word64_call;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;
     proof_length = length;
+    /* The --emit mode runs shared negative cases once. */
+    if (argc == 2 && strcmp(argv[1], "--emit") != 0)
+        return fwrite(package, 1, proof_length, stdout) == proof_length ? 0 : 2;
     if (source("bad", good, answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 5)
         return 3;
