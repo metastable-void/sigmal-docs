@@ -1,0 +1,3 @@
+&{ Nat; } = .seed.core;
+keep = \ (_ : Nat) (x : Nat) -> Nat = x;
+keep 7 9

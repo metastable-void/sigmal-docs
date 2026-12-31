@@ -262,6 +262,13 @@ int check_item_parse(void) {
         !equal(output, 6, 7, 0, 26) ||
         !equal(output, 7, 7, 3, 26))
         return 47;
+    token(input + 2 * 17, 95, 3, 4);
+    token(input + 7 * 17, 95, 11, 12);
+    if (run(input, sizeof(multi) / sizeof(multi[0]), output, &length) != 0 ||
+        length != 8 * 17 || !equal(output, 1, 6, 3, 4) ||
+        !equal(output, 3, 6, 11, 12) ||
+        !equal(output, 6, 7, 0, 26) || !equal(output, 7, 7, 3, 26))
+        return 189;
     token(input, 1, UINT64_C(0x100000002), UINT64_C(0x100000003));
     token(input + 17, 5, UINT64_C(0x100000003), UINT64_C(0x100000003));
     if (run(input, 2, output, &length) != 0 || length != 17 ||

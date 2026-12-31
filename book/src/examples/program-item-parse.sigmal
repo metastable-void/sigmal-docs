@@ -3,8 +3,8 @@
    shiftLeft64; shiftRight64; wrapAdd8; wrapAdd64; widen;
    widenWord; } = .machine;
 
-:: Parse names, numerals, grouping, application, function types, named
-:: lambda parameters, and matches with one or more arms and up to 63 bare
+:: Parse names, numerals, grouping, application, function types, named or
+:: anonymous lambda parameters, and matches with one or more arms and up to 63 bare
 :: name or `_` binders per arm, plus structural enums and explicit records
 :: with bare text keys. Record fields use one consistent separator, ':' or '='.
 :: Input is 17-byte token records, including EOF. The resolver can fold
@@ -873,6 +873,10 @@ blockPhaseStep = \ (s : State) (t : Token) (info : BlockFrame)
         };
     };
 };
+lambdaBinder = \ (kind : U8) -> Bool = ^ eqWord8 kind 95 {
+    True => Bool.True;
+    False => isBinder kind;
+};
 phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
     Nil => Option.None Step;
     Cons frame rest => ^ frame {
@@ -891,15 +895,12 @@ phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
                     (withPhase s rest info Phase.Name t.end);
                 False => Option.Some Step (Step.Failure 1);
             };
-            Name => ^ isBinder t.kind {
+            Name => ^ lambdaBinder t.kind {
                 True => Option.Some Step
                     (withPhase s rest info
                         (Phase.Colon (&{ first = t.first; end = t.end; }))
                         t.end);
-                False => ^ eqWord8 t.kind 95 {
-                    True => Option.Some Step (Step.Failure 2);
-                    False => Option.Some Step (Step.Failure 1);
-                };
+                False => Option.Some Step (Step.Failure 1);
             };
             Colon binder => ^ eqWord8 t.kind 58 {
                 True => Option.Some Step

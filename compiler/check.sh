@@ -1471,6 +1471,18 @@ case $(uname -s):$(uname -m) in
             > "$work/token-prefix-rust.cbor"
         cmp "$work/token-prefix-replayed.cbor" \
             "$work/token-prefix-rust.cbor"
+        "$work/root-source-caller" --check-token-prefix \
+            < book/src/examples/selfhost-anonymous-lambda-root-source.sigmal \
+            > "$work/anonymous-lambda.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/anonymous-lambda.cbor" \
+            > "$work/anonymous-lambda-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-anonymous-lambda-root-source.sigmal \
+            > "$work/anonymous-lambda-rust.cbor"
+        cmp "$work/anonymous-lambda-replayed.cbor" \
+            "$work/anonymous-lambda-rust.cbor"
         grep -q '^step = ' book/src/examples/program-token-seed.sigmal
         grep -q '^&{ start = ' book/src/examples/program-token-seed.sigmal
         {

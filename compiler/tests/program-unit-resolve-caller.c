@@ -406,6 +406,14 @@ int check_unit_resolve(void) {
         !row(output, 4, 8, 19, 0) || !row(output, 5, 8, 23, 9) ||
         !row(output, 6, 7, 6, 24) || !row(output, 8, 8, 25, 4))
         return 31;
+    if (run("N=1;f=\\ (_ : N) (x : N) -> N = x;f", 0, 60,
+            output, &length) != 0 ||
+        run("N=1;\\ (_ : N) (_ : N) -> N = 1", 0, 60,
+            output, &length) != 0 ||
+        run("N=1;\\ (_x : N) -> N = _x", 0, 50,
+            output, &length) != 0 ||
+        !fails("N=1;\\ (_ : N) -> N = _", 0, 50, 2))
+        return 189;
     if (run("N=1;x=2;f=\\ (x : N) -> N = x;x", 0, 50,
             output, &length) != 0 || length != 187 ||
         !row(output, 7, 8, 27, 13) ||
