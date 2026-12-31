@@ -1,0 +1,2 @@
+R = &{ A : $ { 0 }; item : A; };
+\ (p : R) -> p.A = p.item

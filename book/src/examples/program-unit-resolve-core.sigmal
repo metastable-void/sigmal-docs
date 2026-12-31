@@ -27,6 +27,9 @@
 :: its kind-2 numeral child; its span covers the whole expression.
 :: Kind 16 opens the current definition's name for a direct lambda or
 :: structural enum that refers to itself; the checker validates each use.
+:: Kind 24 opens an explicit record's local scope. Kind 25 or 26 binds
+:: its preceding bare text key after the field expression; kind 27 closes
+:: the scope. Earlier fields are visible in later field expressions.
 :: A whole-unit `&{ name; ... } = .root.field;` selection emits one ordinary
 :: definition per selected name. Its kind-10 root row, kind-15 path rows,
 :: and kind-19 selection row retain the external value's provenance. A checker
@@ -441,7 +444,14 @@ localDuplicate = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
-rowScope = \ (source : Bytes) (base : U64) (size : U64)
+popRecordScope = \ (names : Bindings) -> Result Bindings U8 = ^ names {
+    Nil => Result.Err Bindings U8 1;
+    Cons top outer => ^ isScopeMarker top {
+        True => Result.Ok Bindings U8 outer;
+        False => popRecordScope outer;
+    };
+};
+blockScope = \ (source : Bytes) (base : U64) (size : U64)
     (t : Token) (names : Bindings) -> Result Bindings U8 =
     ^ eqWord8 t.kind 22 {
     True => Result.Ok Bindings U8 (binding scopeMarker names);
@@ -492,6 +502,33 @@ rowScope = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
+rowScope = \ (source : Bytes) (base : U64) (size : U64)
+    (t : Token) (names : Bindings) -> Result Bindings U8 =
+    ^ eqWord8 t.kind 24 {
+    True => Result.Ok Bindings U8 (binding scopeMarker names);
+    False => ^ eqWord8 t.kind 27 {
+        True => popRecordScope names;
+        False => ^ eqWord8 t.kind 25 {
+            True => ^ localDuplicate source base size t names {
+                True => Result.Err Bindings U8 6;
+                False => Result.Ok Bindings U8 (binding (&{
+                    first = t.first; end = t.end;
+                    text = at source base t.first;
+                }) names);
+            };
+            False => ^ eqWord8 t.kind 26 {
+                True => ^ localDuplicate source base size t names {
+                    True => Result.Err Bindings U8 6;
+                    False => Result.Ok Bindings U8 (binding (&{
+                        first = t.first; end = t.end;
+                        text = at source base t.first;
+                    }) names);
+                };
+                False => blockScope source base size t names;
+            };
+        };
+    };
+    };
 resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
     (names : Bindings) (bytes : Bytes) -> Result Bytes Bytes = ^ fuel {
     Zero => ^ bytes {

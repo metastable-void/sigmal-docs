@@ -16,6 +16,12 @@ static uint64_t source_scratch[SOURCE_SCRATCH_WORDS + 1];
 static uint64_t proof_scratch[1048577];
 static const char identity_source[] =
     "\\ (A : $ { 0 }) (x : A) -> A = x";
+static const char record_projection_source[] =
+    "R = &{ A : $ { 0 }; item : A; }; "
+    "\\ (p : R) -> p.A = p.item";
+static const char record_shadow_source[] =
+    "A = $ { 0 }; R = &{ A : $ { 0 }; item : A; }; "
+    "\\ (p : R) -> p.A = p.item";
 static const char shifted_source[] =
     "\\ (B : $ { 0 }) -> $ { 1 } = $ { 0 } -> B";
 static const char interior_source[] =
@@ -625,6 +631,53 @@ int check_dependent_source(void) {
         return 1;
     if (!replays(package, length))
         return 2;
+    status = source("R = &{A:$ {0};};R", package, sizeof(package), &length);
+    if (status != 0)
+        return 108;
+    if (!replays(package, length))
+        return 109;
+    if (source("R = (&{ A : $ { 0 }; }); R", package,
+               sizeof(package), &length) != 0 || !replays(package, length))
+        return 110;
+    if (source_key("nat", "Nat = .nat; F = \\ (n : Nat) -> $ { 0 } = "
+                   "^ n { Zero => Nat; S k => &{ a : F k; }; }; F 2",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 111;
+    if (source_key("nat", "Nat = .nat; F = \\ (n : Nat) -> $ { 0 } = "
+                   "&{ a : F; }; F", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 119;
+    if (source_key("nat", "Nat = .nat; T = \\ (m : Nat) -> $ { 0 } = Nat; "
+                   "F = \\ (n : Nat) -> $ { 0 } = "
+                   "^ n { Zero => Nat; S k => &{ a : T k; b : T k; }; }; F 2",
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 120;
+    if (source("R = &{ inner : &{ x : $ { 0 }; }; }; R",
+               package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 112;
+    status = source(record_projection_source,
+                    package, sizeof(package), &length);
+    if (status != 0)
+        return 113;
+    if (!replays(package, length))
+        return 114;
+    if (source(record_shadow_source,
+               package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 115;
+    if (source("R = &{item:A;A:$ {0};};R", answer, sizeof(answer),
+               &length) != 4 || length != 1 || answer[0] != 5)
+        return 116;
+    if (source("R = &{A:$ {0};A:$ {0};};R", answer, sizeof(answer),
+               &length) != 4 || length != 1 || answer[0] != 6)
+        return 117;
+    if (source("R = &{A:$ {0};};\\ (p:R)->p.A=p.missing", answer,
+               sizeof(answer), &length) != 4 || length != 1 ||
+        answer[0] != 7)
+        return 118;
     if (source_key("nat", "&{ Zero; S; } = .nat; S Zero",
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
@@ -1545,6 +1598,10 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "shadowed-name") == 0)
         text = shadowed_name;
+    else if (argc == 2 && strcmp(argv[1], "record-projection") == 0)
+        text = record_projection_source;
+    else if (argc == 2 && strcmp(argv[1], "record-shadow") == 0)
+        text = record_shadow_source;
     else if (argc == 2 && strcmp(argv[1], "final-application") == 0) {
         text = final_application_source;
         key = "nat";

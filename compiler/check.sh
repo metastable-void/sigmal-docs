@@ -1091,7 +1091,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/token-outline-caller.wasm" -r check_scan_outline)" = \
             'check_scan_outline() => i32:0'
         "$cli" x86_64-object itemParse program/1 \
-            --check-steps 20000000 --check-nodes 1000000 \
+            --check-steps 100000000 --check-nodes 5000000 \
             < book/src/examples/program-item-parse.sigmal > "$work/item-parse.o"
         test -z "$("$llvm_nm" -u "$work/item-parse.o")"
         "$cc" -std=c11 -Wall -Wextra -Werror \
@@ -1099,7 +1099,7 @@ case $(uname -s):$(uname -m) in
             "$work/item-parse.o" -o "$work/item-parse-caller"
         "$work/item-parse-caller"
         "$cli" wasm32-object itemParse program/1 \
-            --check-steps 20000000 --check-nodes 1000000 \
+            --check-steps 100000000 --check-nodes 5000000 \
             < book/src/examples/program-item-parse.sigmal > "$work/item-parse.wasm.o"
         wasm-validate "$work/item-parse.wasm.o"
         test -z "$("$llvm_nm" -u "$work/item-parse.wasm.o")"
@@ -1114,7 +1114,7 @@ case $(uname -s):$(uname -m) in
         test "$(wasm-interp "$work/item-parse-caller.wasm" -r check_item_parse)" = \
             'check_item_parse() => i32:0'
         "$cli" x86_64-object unitResolve program/1 \
-            --check-steps 30000000 --check-nodes 1000000 \
+            --check-steps 100000000 --check-nodes 5000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1125,7 +1125,7 @@ case $(uname -s):$(uname -m) in
             "$work/unit-resolve.o" -o "$work/unit-resolve-caller"
         "$work/unit-resolve-caller"
         "$cli" wasm32-object unitResolve program/1 \
-            --check-steps 30000000 --check-nodes 1000000 \
+            --check-steps 100000000 --check-nodes 5000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -1318,6 +1318,22 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source.o" "$work/dependent-proof.o" \
             -o "$work/dependent-source-caller"
         "$work/dependent-source-caller"
+        "$cc" -DSIGMAL_PROOF_OUTPUT -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-dependent-source-caller.c \
+            "$work/dependent-source.o" "$work/dependent-proof.o" \
+            -o "$work/dependent-source-record-emit"
+        for record_case in projection shadow; do
+            "$work/dependent-source-record-emit" "record-$record_case" \
+                > "$work/dependent-source-record-$record_case.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/dependent-source-record-$record_case.cbor" \
+                > "$work/dependent-source-record-$record_case-replayed.cbor"
+            "$cli" prove \
+                < "book/src/examples/selfhost-source-record-$record_case.sigmal" \
+                > "$work/dependent-source-record-$record_case-rust.cbor"
+            cmp "$work/dependent-source-record-$record_case-replayed.cbor" \
+                "$work/dependent-source-record-$record_case-rust.cbor"
+        done
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

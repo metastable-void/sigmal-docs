@@ -122,6 +122,15 @@ int check_unit_resolve(void) {
     scratch[524288] = UINT64_C(0x123456789abcdef0);
     if (run("", 0, 10, output, &length) != 0 || length != 0)
         return 1;
+    int record_status = run("R = &{ A : $ {0}; }; R", 0, 100,
+                            output, &length);
+    if (record_status != 0)
+        return record_status == 4 && length == 1 ? 240 + output[0] : 240;
+    if (length != 7 * 17 || !row(output, 0, 24, 4, 5) ||
+        !row(output, 1, 2, 14, 15) || !row(output, 2, 11, 11, 16) ||
+        !row(output, 3, 25, 7, 8) || !row(output, 4, 27, 4, 19) ||
+        !row(output, 5, 9, 0, 20) || !row(output, 6, 8, 21, 0))
+        return 219;
     if (run_key("std", "&{ List; Nat; } = .std.core; Nat", 0, 100,
                 output, &length) != 0 || length != 9 * 17 ||
         !row(output, 0, 10, 19, 0) || !row(output, 1, 15, 23, 27) ||
@@ -162,8 +171,10 @@ int check_unit_resolve(void) {
     if (run_key("std", "Nat=1;&{ Nat; }=.std;Nat", 0, 100,
                 output, &length) != 4 || length != 1 || output[0] != 6)
         return 209;
-    if (run("&{ x = 1; }", 0, 100, output, &length) != 4 ||
-        length != 1 || output[0] != 2)
+    if (run("&{ x = 1; }", 0, 100, output, &length) != 0 ||
+        length != 4 * 17 || !row(output, 0, 24, 0, 1) ||
+        !row(output, 1, 2, 7, 8) || !row(output, 2, 26, 3, 4) ||
+        !row(output, 3, 27, 0, 11))
         return 210;
     if (run_key("std", "&{ a; b; c; } = .std.a.b.c.d.e;", 0, 30,
                 output, &length) != 4 || length != 1 || output[0] != 3)
@@ -281,9 +292,13 @@ int check_unit_resolve(void) {
         if (!fails(nested, 0, 150, 4))
             return 97;
     }
-    if (!fails("$ { x }", 0, 10, 2) ||
-        !fails("({ x = 1; x })", 0, 20, 2))
+    if (!fails("$ { x }", 0, 10, 2))
         return 86;
+    int grouped_status = run("({ x = 1; x })", 0, 20,
+                             output, &length);
+    if (grouped_status != 0 || length != 6 * 17 ||
+        !row(output, 5, 23, 0, 14))
+        return 87;
     if (run("a = 1; a", 0, 20, output, &length) != 0 || length != 51 ||
         !row(output, 0, 2, 4, 5) || !row(output, 1, 9, 0, 6) ||
         !row(output, 2, 8, 7, 0))
@@ -515,7 +530,8 @@ int check_unit_resolve(void) {
     if (run("n=1;^ n { True => 1; False => 0; }",
             0, 40, output, &length) != 0 || length != 8 * 17)
         return 108;
-    if (!fails("N=1;f=\\ (x : N) -> N = { x };f", 0, 40, 2))
+    if (run("N=1;f=\\ (x : N) -> N = { x };f",
+            0, 40, output, &length) != 0)
         return 109;
     if (!fails("a = 1; a = 2; a", 0, 30, 6))
         return 7;
@@ -526,9 +542,10 @@ int check_unit_resolve(void) {
         !fails("f x = 1; x", 0, 20, 2) ||
         !fails("_ = 1;", 0, 20, 2) ||
         !fails("&{ Nat = renamed; } = .std.core; Nat", 0, 30, 2) ||
-        !fails("a = ({ x = 1; x });", 0, 30, 2) ||
         !fails("a = (1; a", 0, 20, 1))
         return 18;
+    if (run("a = ({ x = 1; x });", 0, 30, output, &length) != 0)
+        return 118;
     if (!fails("1e5", 0, 10, 248) || !fails("x = ;", 2, 10, 251))
         return 9;
     if (!fails("a = 1; a", 0, 1, 3) || !fails("a = 1; a", 4, 20, 253))
