@@ -1172,6 +1172,18 @@ case $(uname -s):$(uname -m) in
             > "$work/selfhost-bool-field.cbor"
         "$work/dependent-proof-caller" --stdin-bool-field \
             < "$work/selfhost-bool-field.cbor"
+        "$cli" prove < book/src/examples/selfhost-result-package.sigmal \
+            > "$work/selfhost-result.cbor"
+        "$work/dependent-proof-caller" --stdin-result \
+            < "$work/selfhost-result.cbor"
+        "$cli" prove < book/src/examples/selfhost-result-error-package.sigmal \
+            > "$work/selfhost-result-error.cbor"
+        "$work/dependent-proof-caller" --stdin-result-err \
+            < "$work/selfhost-result-error.cbor"
+        "$cli" prove < book/src/examples/selfhost-result-partial.sigmal \
+            > "$work/selfhost-result-partial.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-result-partial.cbor"
         "$cli" prove < book/src/examples/selfhost-record-package.sigmal \
             > "$work/selfhost-record.cbor"
         "$work/dependent-proof-caller" --stdin-record \
@@ -1393,6 +1405,28 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/selfhost-bool-root-return.sigmal \
             > "$work/root-value-rust.cbor"
         cmp "$work/root-value-replayed.cbor" "$work/root-value-rust.cbor"
+        "$work/root-source-caller" --emit-result-ok \
+            > "$work/root-result-ok.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-result-ok.cbor" \
+            > "$work/root-result-ok-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-result-open-source.sigmal \
+            > "$work/root-result-ok-rust.cbor"
+        cmp "$work/root-result-ok-replayed.cbor" \
+            "$work/root-result-ok-rust.cbor"
+        "$work/root-source-caller" --emit-result-err \
+            > "$work/root-result-err.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-result-err.cbor" \
+            > "$work/root-result-err-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-result-error-source.sigmal \
+            > "$work/root-result-err-rust.cbor"
+        cmp "$work/root-result-err-replayed.cbor" \
+            "$work/root-result-err-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

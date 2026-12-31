@@ -1,0 +1,2 @@
+&{ Nat; Unit; unit; Result; } = .std.core;
+Result.Err Nat Unit unit

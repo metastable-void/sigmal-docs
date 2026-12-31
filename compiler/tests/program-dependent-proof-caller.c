@@ -109,6 +109,8 @@ int main(int argc, char **argv) {
     if ((argc == 2 && (strcmp(argv[1], "--stdin") == 0 ||
                        strcmp(argv[1], "--stdin-bool") == 0 ||
                        strcmp(argv[1], "--stdin-bool-field") == 0 ||
+                       strcmp(argv[1], "--stdin-result") == 0 ||
+                       strcmp(argv[1], "--stdin-result-err") == 0 ||
                        strcmp(argv[1], "--stdin-structural") == 0 ||
                        strcmp(argv[1], "--stdin-twins") == 0 ||
                        strcmp(argv[1], "--stdin-level") == 0 ||
@@ -155,6 +157,54 @@ int main(int argc, char **argv) {
         }
         if (strcmp(argv[1], "--stdin-bool-field") == 0)
             return replay(package, length) == 4 ? 0 : 196;
+        if (strcmp(argv[1], "--stdin-result") == 0) {
+            if (length != 105 || memcmp(package + 33, "Result", 6) != 0 ||
+                memcmp(package + 92, "Ok", 2) != 0 ||
+                replay(package, length) != 257)
+                return 197;
+            static const uint8_t frame[] = {
+                0x83,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                    0x64, 'U', 'n', 'i', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                    0x63, 'N', 'a', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                    0x66, 'R', 'e', 's', 'u', 'l', 't',
+                0x83, 5, 0x83, 5, 0x82, 10, 2, 0x82, 10, 1, 0x82, 10, 0,
+            };
+            if (framed_structural_goal(frame, sizeof(frame), package,
+                                       length) != 257)
+                return 201;
+            uint8_t wrong_frame[sizeof(frame)];
+            memcpy(wrong_frame, frame, sizeof(frame));
+            wrong_frame[sizeof(frame) - 4] = 0;
+            wrong_frame[sizeof(frame) - 1] = 1;
+            if (framed_structural_goal(wrong_frame, sizeof(wrong_frame),
+                                       package, length) != 1)
+                return 202;
+            package[92] = 'N';
+            if (replay(package, length) != 2)
+                return 198;
+            package[92] = 'O';
+            package[33] = 'r';
+            if (replay(package, length) != 4)
+                return 199;
+            package[33] = 'R';
+            package[76] = 2; /* The claim's Ok payload changes to Unit. */
+            return replay(package, length) == 1 ? 0 : 200;
+        }
+        if (strcmp(argv[1], "--stdin-result-err") == 0) {
+            if (length != 111 || memcmp(package + 33, "Result", 6) != 0 ||
+                memcmp(package + 92, "Err", 3) != 0 ||
+                replay(package, length) != 257)
+                return 203;
+            package[92] = 'X';
+            if (replay(package, length) != 2)
+                return 204;
+            package[92] = 'E';
+            package[79] = 1; /* The claim's error type changes from Unit to Nat. */
+            return replay(package, length) == 1 ? 0 : 205;
+        }
         if (strcmp(argv[1], "--stdin-record") == 0) {
             if (length != 105 || package[37] != 0x82 ||
                 package[42] != 0 || package[46] != 2 ||

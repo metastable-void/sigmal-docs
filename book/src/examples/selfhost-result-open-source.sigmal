@@ -1,0 +1,2 @@
+&{ Nat; Bool; Result; } = .seed.core;
+Result.Ok Nat Bool 3

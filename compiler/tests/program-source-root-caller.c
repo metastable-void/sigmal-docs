@@ -46,15 +46,25 @@ int main(int argc, char **argv) {
     static const char good[] =
         "&{ Bool; } = .seed.core; \\ (b : Bool) -> Bool = "
         "^ b { False => Bool.True; True => Bool.False; }";
+    static const char result_ok[] =
+        "&{ Nat; Bool; Result; } = .seed.core; Result.Ok Nat Bool 3";
+    static const char result_err[] =
+        "&{ Nat; Bool; Result; } = .seed.core; Result.Err Nat Bool Bool.True";
     static const char root[] = "R = .seed; R";
     uint8_t package[4096], answer[8];
     size_t length = 0, proof_length;
     if (argc > 2 || (argc == 2 && strcmp(argv[1], "--emit") != 0 &&
-                     strcmp(argv[1], "--emit-root") != 0))
+                     strcmp(argv[1], "--emit-root") != 0 &&
+                     strcmp(argv[1], "--emit-result-ok") != 0 &&
+                     strcmp(argv[1], "--emit-result-err") != 0))
         return 1;
-    const char *text = argc == 2 && strcmp(argv[1], "--emit-root") == 0
-                           ? root
-                           : good;
+    const char *text = good;
+    if (argc == 2 && strcmp(argv[1], "--emit-root") == 0)
+        text = root;
+    if (argc == 2 && strcmp(argv[1], "--emit-result-ok") == 0)
+        text = result_ok;
+    if (argc == 2 && strcmp(argv[1], "--emit-result-err") == 0)
+        text = result_err;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;
@@ -74,6 +84,16 @@ int main(int argc, char **argv) {
                sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 8)
         return 7;
+    if (source("seed",
+               "&{ Nat; Bool; Result; } = .seed.core; Result.Err Nat Bool 3",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 8;
+    if (source("seed",
+               "&{ Nat; Bool; Result; } = .seed.core; Result.Some Nat Bool 3",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 9;
     return argc == 2 &&
                    fwrite(package, 1, proof_length, stdout) != proof_length
                ? 5

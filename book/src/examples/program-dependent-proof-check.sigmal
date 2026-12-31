@@ -5,8 +5,9 @@
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1 or 2 package with structural enums and direct self fields.
-:: Version 2 also accepts Nat, Unit, Bool, List, and U8 profile slots and closed
-:: Nat, Unit, or U8 fields.
+:: Version 2 also accepts Nat, Unit, Bool, List, Result, and U8 profile slots
+:: and closed Nat, Unit, or U8 fields. Result construction checks both payload
+:: types; Result elimination is outside this seed.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
@@ -331,6 +332,8 @@ readClosedFieldType = \ (slot : Nat) (seen : Families) (input : Bytes)
                                         U8 4;
                                     ProfileList => Result.Err (Parsed Term)
                                         U8 4;
+                                    ProfileResult => Result.Err (Parsed Term)
+                                        U8 4;
                                     ProfileU8 => Result.Ok (Parsed Term)
                                         U8 (&{ value = Term.Atom Atom.U8;
                                             rest = index.rest; });
@@ -495,8 +498,16 @@ readFamily = \ (version : Nat) (slot : Nat) (seen : Families)
                                             value = Family.ProfileU8;
                                             rest = role.rest;
                                         });
-                                        False => Result.Err
-                                            (Parsed Family) U8 4;
+                                        False => ^ sameBytes role.value
+                                            (bytes.toList b"Result") {
+                                            True => Result.Ok (Parsed Family)
+                                                U8 (&{
+                                                value = Family.ProfileResult;
+                                                rest = role.rest;
+                                            });
+                                            False => Result.Err
+                                                (Parsed Family) U8 4;
+                                        };
                                     };
                                     };
                                 };
@@ -548,6 +559,11 @@ readFamilyRef = \ (scope : Scope) (input : Bytes)
                 rest = index.rest;
             });
             ProfileList => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom (Atom.FamilyRef
+                    (slotAfter scope.before index.value));
+                rest = index.rest;
+            });
+            ProfileResult => Result.Ok (Parsed Term) U8 (&{
                 value = Term.Atom (Atom.FamilyRef
                     (slotAfter scope.before index.value));
                 rest = index.rest;
@@ -620,6 +636,25 @@ readProfileConstructor = \ (scope : Scope) (input : Bytes)
                     });
                     False => ^ sameBytes key.value
                         (bytes.toList b"Cons") {
+                        True => Result.Ok (Parsed Term) U8 (&{
+                            value = Term.Atom (Atom.ConstructorRef (&{
+                                family = slotAfter scope.before index.value;
+                                key = key.value;
+                            })); rest = key.rest;
+                        });
+                        False => Result.Err (Parsed Term) U8 2;
+                    };
+                };
+                ProfileResult => ^ sameBytes key.value
+                    (bytes.toList b"Ok") {
+                    True => Result.Ok (Parsed Term) U8 (&{
+                        value = Term.Atom (Atom.ConstructorRef (&{
+                            family = slotAfter scope.before index.value;
+                            key = key.value;
+                        })); rest = key.rest;
+                    });
+                    False => ^ sameBytes key.value
+                        (bytes.toList b"Err") {
                         True => Result.Ok (Parsed Term) U8 (&{
                             value = Term.Atom (Atom.ConstructorRef (&{
                                 family = slotAfter scope.before index.value;
@@ -1077,6 +1112,7 @@ readElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
             ProfileBool => readEnumElim readBody scope slot.value
                 boolKeys slot.rest;
             ProfileList => readListElim readBody scope slot.value slot.rest;
+            ProfileResult => Result.Err (Parsed Term) U8 4;
             ProfileU8 => Result.Err (Parsed Term) U8 2;
             ProfileNat => ^ readHead 0 slot.rest {
                 Err code => Result.Err (Parsed Term) U8 code;

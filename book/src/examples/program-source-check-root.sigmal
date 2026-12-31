@@ -1,8 +1,9 @@
 &{ Bool; List; Result; } = .std.core;
 &{ U8; U32; eqWord8; widen; widenWord; } = .machine;
 
-:: Check a unit that opens Bool from a supplied record root. The root has the
-:: same shape as selfhost-bool-root.sigmal and uses a tag-0 `seed` key.
+:: Check a unit that opens standard types from a supplied record root.
+:: The root has the same shape as selfhost-bool-root.sigmal and uses
+:: a tag-0 `seed` key.
 :: shortcut: this adapter supplies one small closed root; load checked
 :: interfaces to handle arbitrary units and their dependencies.
 Bytes = List U8;
@@ -17,13 +18,23 @@ record = \ (form : RecordForm) (key : Bytes) (left : Term)
 });
 keyCore = .std.core.bytes.toList b"core";
 keyBool = .std.core.bytes.toList b"Bool";
+keyNat = .std.core.bytes.toList b"Nat";
+keyResult = .std.core.bytes.toList b"Result";
 emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
 emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0) (Term.Sort 0);
-boolRow = record RecordForm.RowField keyBool (Term.Sort 0) emptyRow;
-boolEntries = record RecordForm.EntryField keyBool
-    (Term.Atom (Atom.FamilyRef 2)) emptyEntries;
-coreValue = record RecordForm.Literal nil boolRow boolEntries;
-rootRow = record RecordForm.RowField keyCore boolRow emptyRow;
+resultKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Pi (&{
+    left = Term.Sort 0; right = Term.Sort 0;
+}); });
+coreRow = record RecordForm.RowField keyBool (Term.Sort 0)
+    (record RecordForm.RowField keyNat (Term.Sort 0)
+    (record RecordForm.RowField keyResult resultKind emptyRow));
+coreEntries = record RecordForm.EntryField keyBool
+    (Term.Atom (Atom.FamilyRef 2))
+    (record RecordForm.EntryField keyNat (Term.Atom Atom.Nat)
+    (record RecordForm.EntryField keyResult
+        (Term.Atom (Atom.FamilyRef 3)) emptyEntries));
+coreValue = record RecordForm.Literal nil coreRow coreEntries;
+rootRow = record RecordForm.RowField keyCore coreRow emptyRow;
 rootEntries = record RecordForm.EntryField keyCore coreValue emptyEntries;
 rootValue = record RecordForm.Literal nil rootRow rootEntries;
 imports = List.Cons Term rootValue (List.Nil Term);
@@ -43,7 +54,7 @@ checkRows = \ (rows : Bytes) (source : Bytes) (allowance : U32)
     -> Result Bytes Bytes =
     ^ core.consumeImports (core.length rows) rows source
         0 (core.sourceLength source) imports
-        (core.initialBool (widenWord allowance)) {
+        (core.initialResult (widenWord allowance)) {
     Err code => error code;
     Ok checked => core.finish checked;
 };

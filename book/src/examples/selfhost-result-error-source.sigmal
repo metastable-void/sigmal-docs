@@ -1,0 +1,2 @@
+&{ Nat; Bool; Result; } = .seed.core;
+Result.Err Nat Bool Bool.True
