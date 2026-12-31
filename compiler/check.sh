@@ -1455,9 +1455,9 @@ case $(uname -s):$(uname -m) in
             > "$work/root-eq-word8-no-u8-replayed.cbor"
         "$work/root-source-caller" --check-machine-op
         {
-            sed -n '1,29p' book/src/examples/program-token-seed.sigmal \
+            sed -n '1,52p' book/src/examples/program-token-seed.sigmal \
                 | sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g'
-            printf '%s\n' octet
+            printf '%s\n' '&{ event = event; append = append; symbol = symbol; }'
         } | "$work/root-source-caller" --check-token-prefix \
             > "$work/token-prefix.cbor"
         printf '%s' '.p' | "$cli" prove --portable \

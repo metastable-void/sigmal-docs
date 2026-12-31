@@ -838,15 +838,18 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
             True => Result.Ok Bytes Bytes (flatten out nil);
             False => error 1;
         };
-        Cons first rest => ^ selectItem first rest part.stop
-            part.stopEnd source base size names out externals part.remaining {
+        Cons first rest => {
+            :: DECISION(2026-12-31): Start each item from its source suffix. Why: rows keep absolute offsets while repeated prefix scans consume scratch. Rejected: raising scratch per unit (growth remains unbounded).
+            here = at source base first.first;
+            ^ selectItem first rest part.stop
+            part.stopEnd here first.first size names out externals part.remaining {
             Err code => error code;
             Ok picked => ^ picked {
-                Some values => unit k values.remaining source base size
+                Some values => unit k values.remaining here first.first size
                     part.tail values.names values.out allowance externals;
                 None => ^ rest {
                     Nil => ^ eqWord8 part.stop 5 {
-                        True => ^ parseExpression source base size names part.rows
+                        True => ^ parseExpression here first.first size names part.rows
                             part.stopFirst allowance {
                             Err code => Result.Err Bytes Bytes code;
                             Ok tree => Result.Ok Bytes Bytes
@@ -859,14 +862,14 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                             False => error 2;
                             True => ^ eqWord8 part.stop 59 {
                                 False => error 1;
-                                True => ^ lookup source base size first.first first.end names {
+                                True => ^ lookup here first.first size first.first first.end names {
                                     Some _ => error 6;
-                                    None => ^ parseInitializer source base size
+                                    None => ^ parseInitializer here first.first size
                                         (^ opensSelf rhs {
                                             False => names;
                                             True => binding (&{
                                                 end = first.end;
-                                                text = at source base first.first;
+                                                text = here;
                                                 first = first.first;
                                             }) names;
                                         }) rhs
@@ -879,10 +882,10 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                                                 True => chunk (record 16 first.first
                                                     first.end nil) out;
                                             };
-                                            unit k part.remaining source base size
+                                            unit k part.remaining here first.first size
                                                 part.tail (binding (&{
                                                     end = first.end;
-                                                    text = at source base first.first;
+                                                    text = here;
                                                     first = first.first;
                                                 }) names)
                                                 (chunk (record 9 first.first
@@ -903,7 +906,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                             };
                             True => ^ uninitializedTypedHead part.rows {
                                 True => error 1;
-                                False => ^ parseExpression source base size
+                                False => ^ parseExpression here first.first size
                                     names part.rows part.stopFirst allowance {
                                     Err code => Result.Err Bytes Bytes code;
                                     Ok tree => Result.Ok Bytes Bytes
@@ -914,6 +917,7 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
                     };
                 };
             };
+        }
         };
     };
     };

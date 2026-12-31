@@ -8,6 +8,7 @@
 :: projection; its selected value enters the following definition row.
 :: `consumeImports` uses terms in resolver-key order. A caller must keep that
 :: list fixed across a unit and restrict family references to initial slots.
+:: Rows must follow the resolver's item order when source windows advance.
 :: Import terms may refer only to definitions checked before source rows.
 :: Explicit nonempty records with ASCII text keys lower to the shared
 :: kernel's RowField, Literal, and Get terms. Value fields infer concrete
@@ -4107,8 +4108,10 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64)
         True => applyCheckedRow t source base end imports s;
     };
 };
-consumeImports = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
-    (base : U64) (end : U64) (imports : List Term) (s : Check)
+:: DECISION(2026-12-31): Rebase after an item's last row, not at each binding row. Why: one record open can emit several bindings from the same source span. Rejected: rebasing at kind 9 immediately (later rows may still refer to that span).
+consumeImportsAt = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
+    (base : U64) (end : U64) (mark : U64)
+    (imports : List Term) (s : Check)
     -> Result Check U8 = ^ fuel {
     Zero => ^ rows {
         Nil => Result.Ok Check U8 s;
@@ -4118,14 +4121,37 @@ consumeImports = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
         Nil => Result.Ok Check U8 s;
         Cons _ _ => ^ simple.row rows {
             None => Result.Err Check U8 8;
-            Some next => ^ applyRow next source base end imports s {
-                Err code => Result.Err Check U8 code;
-                Ok checked => consumeImports k next.rest source base end
-                    imports checked;
+            Some next => {
+                move = ^ ltWord64 base mark {
+                    False => Bool.False;
+                    True => ^ ltWord64 next.first mark {
+                        True => Bool.False;
+                        False => Bool.True;
+                    };
+                };
+                window = ^ move {
+                    False => source;
+                    True => simple.skip
+                        (.std.low.convert.u64.nat (wrapSub64 mark base)) source;
+                };
+                windowBase = ^ move { False => base; True => mark; };
+                nextMark = ^ eqWord8 next.kind 9 {
+                    False => mark;
+                    True => next.end;
+                };
+                ^ applyRow next window windowBase end imports s {
+                    Err code => Result.Err Check U8 code;
+                    Ok checked => consumeImportsAt k next.rest window
+                        windowBase end nextMark imports checked;
+                }
             };
         };
     };
 };
+consumeImports = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
+    (base : U64) (end : U64) (imports : List Term) (s : Check)
+    -> Result Check U8 =
+    consumeImportsAt fuel rows source base end base imports s;
 consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
     (base : U64) (end : U64) (s : Check) -> Result Check U8 =
     consumeImports fuel rows source base end (List.Nil Term) s;
