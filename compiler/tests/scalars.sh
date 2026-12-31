@@ -561,6 +561,35 @@ EOF
     "$work/test-sat8"
 )
 
+check_byte_fold_agreement() (
+    {
+        printf '%s\n' '&{ Bool; } = .std.core;'
+        cat book/src/examples/machine-carriers.sigmal
+    } > "$work/byte-carriers.sigmal"
+    {
+        printf '%s\n' '&{ Bool; Nat; } = .std.core;' \
+            '&{ U8; U16; U32; U64; I8; I16; I32; I64; } = .carriers;'
+        cat book/src/examples/machine-words.sigmal
+    } > "$work/byte-words.sigmal"
+    "$cli" x86_64-object agree 'U8,U8->U8' \
+        --unit "carriers=$work/byte-carriers.sigmal" \
+        --unit "wordModel=$work/byte-words.sigmal" \
+        < book/src/examples/byte-fold-agreement.sigmal > "$work/byte-agreement.o"
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -x c - -x none \
+        "$work/byte-agreement.o" -o "$work/test-byte-agreement" <<'EOF'
+#include <stdint.h>
+extern uint8_t agree(uint8_t, uint8_t);
+int main(void) {
+    for (unsigned a = 0; a < 256; ++a)
+        for (unsigned b = 0; b < 256; ++b)
+            if (agree((uint8_t)a, (uint8_t)b) !=
+                (uint8_t)((a == b ? 1 : 0) | (a < b ? 2 : 0))) return 1;
+    return 0;
+}
+EOF
+    "$work/test-byte-agreement"
+)
+
 check_sat_add() (
     scalar_pair satAdd64 'U64,U64->U64' book/src/examples/saturating-add64.sigmal "$@"
     for triple in '40 2 42' '4294967295 1 4294967296' \

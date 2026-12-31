@@ -90,5 +90,39 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 25;
+    uint8_t request[5] = {16, 0, 0, 0, 0};
+    scratch[4096] = UINT64_C(0x847d31a64b829ce5);
+    for (unsigned op = 0; op < 2; ++op)
+        for (unsigned a = 0; a < 256; ++a)
+            for (unsigned b = 0; b < 256; ++b) {
+                request[1] = (uint8_t)op;
+                request[2] = (uint8_t)a;
+                request[3] = (uint8_t)b;
+                if (kernelProbe(request, 4, 512, output,
+                                sizeof(output), &length, scratch, 4096) != 0 ||
+                    length != 1 ||
+                    output[0] != ((op == 0 ? a == b : a < b) ? 2 : 1))
+                    return 26;
+            }
+    for (size_t bytes = 1; bytes <= 5; ++bytes) {
+        if (bytes == 4) continue;
+        if (kernelProbe(request, bytes, 512, output, sizeof(output), &length,
+                        scratch, 4096) != 4 ||
+            length != 1 || output[0] != 2)
+            return 27;
+    }
+    request[1] = 2;
+    if (kernelProbe(request, 4, 512, output, sizeof(output),
+                    &length, scratch, 4096) != 4 ||
+        length != 1 || output[0] != 2)
+        return 28;
+    request[0] = 17;
+    if (kernelProbe(request, 1, 512, output, sizeof(output),
+                    &length, scratch, 4096) != 4 ||
+        length != 1 || output[0] != 2)
+        return 29;
+    if (scratch[4096] != UINT64_C(0x847d31a64b829ce5) ||
+        scratch[1048576] != UINT64_C(0x847d31a64b829ce5))
+        return 30;
     return 0;
 }

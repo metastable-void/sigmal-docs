@@ -1,0 +1,29 @@
+&{ Bool; } = .std.core;
+&{ U8 = Byte; bitAnd8; eqWord8; } = .machine;
+&{ U8 = ModelByte; } = .carriers;
+&{ U8Ops; } = .wordModel;
+
+:: Rebuild the checked carrier's low-first bits from a machine byte.
+has = \ (x : Byte) (mask : Byte) -> Bool =
+    ^ eqWord8 (bitAnd8 x mask) 0 {
+        True => Bool.False; False => Bool.True;
+    };
+two = \ (x : Byte) (a : Byte) (b : Byte) -> &{ lo : Bool; hi : Bool; } =
+    &{ lo = has x a; hi = has x b; };
+four = \ (x : Byte) (a : Byte) (b : Byte) (c : Byte) (d : Byte)
+    -> &{ lo : &{ lo : Bool; hi : Bool; }; hi : &{ lo : Bool; hi : Bool; }; } =
+    &{ lo = two x a b; hi = two x c d; };
+model = \ (x : Byte) -> ModelByte =
+    ModelByte.Pack (&{
+        lo = four x 1 2 4 8;
+        hi = four x 16 32 64 128;
+    });
+\ (x : Byte) (y : Byte) -> Byte =
+    ^ U8Ops.eq (model x) (model y) {
+        False => ^ U8Ops.lt (model x) (model y) {
+            False => 0; True => 2;
+        };
+        True => ^ U8Ops.lt (model x) (model y) {
+            False => 1; True => 3;
+        };
+    }

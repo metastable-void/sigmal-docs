@@ -681,6 +681,45 @@ byteWithVariable = app (app (Term.Atom (Atom.Op MachineOp.LtWord8))
 byteWithDifferentRight = app (app (Term.Atom
     (Atom.Op MachineOp.LtWord8)) (Term.Var 0))
     (Term.Atom (u8Atom 3));
+byteWithVariableSecond = app (app (Term.Atom
+    (Atom.Op MachineOp.LtWord8)) (Term.Atom (u8Atom 2)))
+    (Term.Var 0);
+checkRightNeutralByte = \ (work : Nat) -> Result Bytes Bytes =
+    ^ infer work boolFamilies definitions (List.Cons Term u8 context)
+        byteWithVariableSecond work {
+    Err code => error code;
+    Ok checked => ^ conv checked.work boolFamilies definitions
+        byteWithVariableSecond boolTrue checked.work {
+        Err code => error code;
+        Ok againstTrue => ^ againstTrue.value {
+            True => error 1;
+            False => ^ conv againstTrue.work boolFamilies definitions
+                byteWithVariableSecond boolFalse againstTrue.work {
+                Err code => error code;
+                Ok againstFalse => ^ againstFalse.value {
+                    True => error 1;
+                    False => ^ conv againstFalse.work boolFamilies definitions
+                        byteWithVariableSecond byteWithVariable
+                        againstFalse.work {
+                        Err code => error code;
+                        Ok swapped => ^ swapped.value {
+                            True => error 1;
+                            False => ^ conv swapped.work boolFamilies definitions
+                                byteWithVariableSecond byteWithVariableSecond
+                                swapped.work {
+                                Err code => error code;
+                                Ok same => ^ same.value {
+                                    False => error 1;
+                                    True => Result.Ok Bytes Bytes (cons 1 nil);
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 checkNeutralByte = \ (work : Nat) -> Result Bytes Bytes =
     ^ infer work boolFamilies definitions (List.Cons Term u8 context)
         byteWithVariable work {
@@ -706,7 +745,7 @@ checkNeutralByte = \ (work : Nat) -> Result Bytes Bytes =
                                 Err code => error code;
                                 Ok different => ^ different.value {
                                     True => error 1;
-                                    False => Result.Ok Bytes Bytes (cons 1 nil);
+                                    False => checkRightNeutralByte different.work;
                                 };
                             };
                         };
@@ -771,6 +810,44 @@ checkByteOps = \ (work : Nat) -> Result Bytes Bytes =
     };
     };
 };
+checkByteFold = \ (operation : MachineOp) (a : U8) (b : U8)
+    (work : Nat) -> Result Bytes Bytes =
+    :: The probe constructs checked closed U8 calls over its fixed Bool table.
+    ^ conv work boolFamilies definitions
+        (byteCall operation a b) boolTrue work {
+    Err code => error code;
+    Ok yes => ^ yes.value {
+        True => Result.Ok Bytes Bytes (cons 2 nil);
+        False => ^ conv yes.work boolFamilies definitions
+            (byteCall operation a b) boolFalse yes.work {
+            Err code => error code;
+            Ok no => ^ no.value {
+                True => Result.Ok Bytes Bytes (cons 1 nil);
+                False => Result.Ok Bytes Bytes (cons 0 nil);
+            };
+        };
+    };
+};
+readByteFold = \ (input : Bytes) (work : Nat) -> Result Bytes Bytes =
+    ^ input {
+    Nil => error 2;
+    Cons operation rest => ^ rest {
+        Nil => error 2;
+        Cons a more => ^ more {
+            Nil => error 2;
+            Cons b end => ^ end {
+                Cons _ _ => error 2;
+                Nil => ^ eqWord8 operation 0 {
+                    True => checkByteFold MachineOp.EqWord8 a b work;
+                    False => ^ eqWord8 operation 1 {
+                        True => checkByteFold MachineOp.LtWord8 a b work;
+                        False => error 2;
+                    };
+                };
+            };
+        };
+    };
+};
 checkBool = \ (work : Nat) -> Result Bytes Bytes =
     ^ checkFamilies boolFamilies work {
     Err code => error code;
@@ -817,7 +894,9 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
-    Cons tag _ => ^ eqWord8 tag 15 {
+    Cons tag rest => ^ eqWord8 tag 16 {
+        True => readByteFold rest work;
+        False => ^ eqWord8 tag 15 {
         True => checkByteOps work;
         False => ^ eqWord8 tag 14 {
         True => checkWideReordered work;
@@ -845,7 +924,10 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
                             True => checkTree Bool.False work;
                             False => ^ eqWord8 tag 9 {
                                 True => checkTree Bool.True work;
-                                False => checkPred work;
+                                False => ^ eqWord8 tag 1 {
+                                    True => checkPred work;
+                                    False => error 2;
+                                };
                             };
                         };
                     };
@@ -853,6 +935,7 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
                 };
             };
             };
+        };
         };
         };
         };

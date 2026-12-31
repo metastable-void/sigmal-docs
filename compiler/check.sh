@@ -2681,6 +2681,7 @@ check_conversions
 check_sample
 check_add_pair
 check_sat_add8
+check_byte_fold_agreement
 check_sat_add_i8
 check_sat_add
 check_scalar_bits
