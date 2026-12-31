@@ -1,0 +1,6 @@
+&{ Bool; } = .seed.core;
+&{ U64; } = .seed.machine;
+\ (b : Bool) -> U64 = ^ b {
+    False => 0;
+    True => 18446744073709551615;
+}

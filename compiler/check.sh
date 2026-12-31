@@ -1518,6 +1518,24 @@ case $(uname -s):$(uname -m) in
             > "$work/root-u32-block-rust.cbor"
         cmp "$work/root-u32-block-replayed.cbor" \
             "$work/root-u32-block-rust.cbor"
+        "$work/root-source-caller" --check-word-matches
+        for width in 32 64; do
+            "$work/root-source-caller" "--emit-u$width-match" \
+                > "$work/root-u$width-match.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/root-u$width-match.cbor" \
+                > "$work/root-u$width-match-replayed.cbor"
+            "$cli" prove \
+                --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+                < "book/src/examples/selfhost-word$width-match-source.sigmal" \
+                > "$work/root-u$width-match-rust.cbor"
+            cmp "$work/root-u$width-match-replayed.cbor" \
+                "$work/root-u$width-match-rust.cbor"
+        done
+        "$work/root-source-caller" --emit-u32-match-reversed \
+            > "$work/root-u32-match-reversed.cbor"
+        cmp "$work/root-u32-match.cbor" \
+            "$work/root-u32-match-reversed.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

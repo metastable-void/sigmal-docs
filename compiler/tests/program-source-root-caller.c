@@ -76,6 +76,18 @@ int main(int argc, char **argv) {
     static const char word32_block[] =
         "&{ U32; } = .seed.machine; "
         "\\ (x : U32) -> U32 = { y = x; 4294967295 }";
+    static const char word32_match[] =
+        "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
+        "\\ (b : Bool) -> U32 = ^ b { "
+        "False => 0; True => 4294967295; }";
+    static const char word32_match_reversed[] =
+        "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
+        "\\ (b : Bool) -> U32 = ^ b { "
+        "True => 4294967295; False => 0; }";
+    static const char word64_match[] =
+        "&{ Bool; } = .seed.core; &{ U64; } = .seed.machine; "
+        "\\ (b : Bool) -> U64 = ^ b { "
+        "False => 0; True => 18446744073709551615; }";
     static const char root[] = "R = .seed; R";
     uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
@@ -92,8 +104,92 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-u64") != 0 &&
                      strcmp(argv[1], "--emit-u64-call") != 0 &&
                      strcmp(argv[1], "--emit-u32-block") != 0 &&
-                     strcmp(argv[1], "--check-word-cases") != 0))
+                     strcmp(argv[1], "--emit-u32-match") != 0 &&
+                     strcmp(argv[1], "--emit-u32-match-reversed") != 0 &&
+                     strcmp(argv[1], "--emit-u64-match") != 0 &&
+                     strcmp(argv[1], "--check-word-cases") != 0 &&
+                     strcmp(argv[1], "--check-word-matches") != 0))
         return 1;
+    if (argc == 2 && strcmp(argv[1], "--check-word-matches") == 0) {
+        uint8_t answer[8];
+        uint8_t proof[4096];
+        size_t length = 0;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
+                   "id = \\ (x : U32) -> U32 = x; "
+                   "id (^ Bool.True { False => 0; True => 7; })",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 43;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
+                   "\\ (b : Bool) -> U32 = "
+                   "{ k = 300; ^ b { False => 0; True => 7; } }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 44;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
+                   "\\ (b : Bool) -> U32 = ^ b { "
+                   "False => 0; True => 1 : U32; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 45;
+        if (source("seed",
+                   "&{ Bool; Nat; } = .seed.core; "
+                   "\\ (b : Bool) -> Nat = ^ b { "
+                   "False => 0; True => 4294967296; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 49;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "E = #{ A; B(rest : E); }; "
+                   "P = #{ Yes; No; }; "
+                   "g = \\ (x : U8) -> P = P.Yes; "
+                   "f = \\ (x : E) -> U8 = ^ x { "
+                   "A => 0 : U8; B rest => ^ g (f rest) { "
+                   "Yes => 1; No => 2; }; }; f",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 51;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
+                   "\\ (b : Bool) -> U32 = ^ b { "
+                   "False => 0; True => 4294967296; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 46;
+        if (source("seed",
+                   "&{ Bool; Nat; } = .seed.core; "
+                   "&{ U32; } = .seed.machine; "
+                   "\\ (b : Bool) -> U32 = ^ b { "
+                   "False => Nat.Zero; True => 1; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 47;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U32; U64; } = .seed.machine; "
+                   "\\ (b : Bool) -> U32 = ^ b { "
+                   "False => 1 : U32; True => 2 : U64; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 48;
+        // FAILED(2026-12-31): A bare first arm fixes a recursive U8 answer at Nat -> this valid match fails. Now: require an explicit U8 annotation in this subset.
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "E = #{ A; B(rest : E); }; "
+                   "P = #{ Yes; No; }; "
+                   "g = \\ (x : U8) -> P = P.Yes; "
+                   "f = \\ (x : E) -> U8 = ^ x { "
+                   "A => 0; B rest => ^ g (f rest) { "
+                   "Yes => 1; No => 2; }; }; f",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 50;
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
         uint8_t answer[8];
         uint8_t proof[4096];
@@ -203,6 +299,12 @@ int main(int argc, char **argv) {
         text = word64_call;
     if (argc == 2 && strcmp(argv[1], "--emit-u32-block") == 0)
         text = word32_block;
+    if (argc == 2 && strcmp(argv[1], "--emit-u32-match") == 0)
+        text = word32_match;
+    if (argc == 2 && strcmp(argv[1], "--emit-u32-match-reversed") == 0)
+        text = word32_match_reversed;
+    if (argc == 2 && strcmp(argv[1], "--emit-u64-match") == 0)
+        text = word64_match;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;

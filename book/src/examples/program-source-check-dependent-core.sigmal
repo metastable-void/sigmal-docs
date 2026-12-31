@@ -1,5 +1,5 @@
 &{ Bool; List; Nat; Option; Result; } = .std.core;
-&{ U8; U64; eqWord8; eqWord64; lowByte; lowWord; ltWord8; ltWord64;
+&{ U8; U64; eqWord8; eqWord64; ltWord8; ltWord64;
    wrapAdd64; wrapSub64; } = .machine;
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
@@ -51,7 +51,7 @@
 :: shortcut: indirect self field types can return code 8 instead of 2.
 :: shortcut: self-field scans do not charge work; include them in the
 :: full resource contract.
-:: shortcut: collecting byte alternatives scans constructor keys without
+:: shortcut: collecting word alternatives scans constructor keys without
 :: charging work; include that scan in the full resource contract.
 :: shortcut: this fixture retains rows, source, definitions, and proof bytes
 :: in memory; use checked storage before accepting general compile units.
@@ -84,13 +84,14 @@ boolFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
         (List.Nil kernel.Family)));
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
-:: DECISION(2026-12-31): Keep a byte alternative for an unsettled numeral or a match whose arms all have alternatives. Why: the expected type arrives after match arms close. Rejected: rewriting Nat terms after checking (Nat.Zero and a numeral would become indistinguishable).
-:: shortcut: mixed byte and nonliteral match arms still use the first arm's
+:: DECISION(2026-12-31): Keep a width-free word alternative for an unsettled numeral or match. Why: the expected type arrives after match arms close. Rejected: rewriting Nat terms after checking (Nat.Zero and a numeral would become indistinguishable).
+:: shortcut: mixed word and nonliteral match arms still use the first arm's
 :: inferred result type; generalize expected-type checking before self-hosting.
-:: shortcut: a U32 or U64 expected type does not reach bare numerals inside
-:: match arms; check those arms against it before self-hosting.
+:: shortcut: a bare numeral in the first arm fixes a recursive answer at Nat;
+:: annotate that arm until the result type reaches answer binders.
+WordAlt = &{ width : U8; term : Term; };
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
-    byte : Option Term;
+    word : Option WordAlt;
     first : U64; end : U64; };
 Marker = &{ first : U64; domain : Node; };
 MatchSubject = &{ node : Node; list : Bool; };
@@ -803,7 +804,7 @@ encodeDefinitions = \ (fuel : Nat) (families : kernel.Families)
 node = \ (term : Term) (first : U64) (end : U64)
     -> Node = &{ term = term;
         claim = Option.None Term; literal = Option.None U64;
-        byte = Option.None Term;
+        word = Option.None WordAlt;
         first = first; end = end; };
 replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
@@ -997,7 +998,7 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
                                 term = Term.Atom (Atom.FamilyRef slot);
                                 claim = Option.Some Term (Term.Sort 0);
                                 literal = Option.None U64;
-                                byte = Option.None Term;
+                                word = Option.None WordAlt;
                                 first = t.first; end = t.end;
                             })) s.stack;
                             context = s.context; bounds = s.bounds;
@@ -1118,13 +1119,13 @@ find = \ (key : U64) (use : U64) (bounds : Bounds) (depth : U64)
             None => Option.Some Node (&{
                 term = Term.Var (.std.low.convert.u64.nat depth);
                 claim = Option.None Term; literal = Option.None U64;
-                byte = Option.None Term;
+                word = Option.None WordAlt;
                 first = use; end = use;
             });
             Some index => Option.Some Node (&{
                 term = Term.Def (.std.low.convert.u64.nat index);
                 claim = Option.None Term; literal = Option.None U64;
-                byte = Option.None Term;
+                word = Option.None WordAlt;
                 first = use; end = use;
             });
             };
@@ -1149,11 +1150,12 @@ number = \ (t : Row) (source : Bytes) (base : U64)
             term = Term.Atom (Atom.Number value);
             claim = Option.Some Term (Term.Atom Atom.Nat);
             literal = Option.Some U64 value;
-            byte = ^ ltWord64 value 256 {
-                True => Option.Some Term (Term.Atom
-                    (kernel.u8Atom (lowByte (lowWord value))));
-                False => Option.None Term;
-            };
+            word = Option.Some WordAlt (&{
+                width = 0;
+                term = Term.Atom (Atom.Bits (&{
+                    width = 0; value = value;
+                }));
+            });
             first = t.first; end = t.end;
         });
     }
@@ -1180,7 +1182,7 @@ sort = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                         claim = Option.Some Term
                                             (Term.Sort (Nat.S index));
                                         literal = Option.None U64;
-                                        byte = Option.None Term;
+                                        word = Option.None WordAlt;
                                         first = t.first; end = t.end;
                                     }) s.work)
                             };
@@ -1425,86 +1427,146 @@ wordWidth = \ (term : Term) -> Option U8 = ^ term {
     Lam _ => Option.None U8; App _ => Option.None U8;
     Let _ => Option.None U8; Record _ => Option.None U8;
 };
-:: A literal marker survives local lets; only that marked final numeral may
-:: change carrier when the enclosing expression receives an expected type.
-retagLiteralTerm = \ (term : Term) (width : U8) (number : U64)
-    -> Option Term = ^ term {
-    Atom atom => ^ atom {
-        Number actual => ^ eqWord64 actual number {
-            False => Option.None Term;
-            True => Option.Some Term (Term.Atom (Atom.Bits (&{
-                width = width; value = number;
-            })));
+joinWordWidth = \ (left : U8) (right : U8) -> Option U8 =
+    ^ eqWord8 left 0 {
+    True => Option.Some U8 right;
+    False => ^ eqWord8 right 0 {
+        True => Option.Some U8 left;
+        False => ^ eqWord8 left right {
+            True => Option.Some U8 left;
+            False => Option.None U8;
         };
-        Nat => Option.None Term; Unit => Option.None Term;
-        Word _ => Option.None Term; UnitValue => Option.None Term;
-        Bits _ => Option.None Term; Successor => Option.None Term;
-        NatRec _ => Option.None Term; Rec _ => Option.None Term;
-        FamilyRef _ => Option.None Term;
-        ConstructorRef _ => Option.None Term;
     };
-    Let binding => ^ retagLiteralTerm binding.body width number {
-        None => Option.None Term;
-        Some body => Option.Some Term (Term.Let (&{
-            ty = binding.ty; value = binding.value; body = body;
-        }));
-    };
-    Var _ => Option.None Term; Def _ => Option.None Term;
-    Sort _ => Option.None Term; Pi _ => Option.None Term;
-    Lam _ => Option.None Term; App _ => Option.None Term;
-    Record _ => Option.None Term;
 };
-retagAt = \ (s : Check) (expected : Term) (value : Node)
-    (work : Nat) -> Result (kernel.Progress Node) U8 =
-    ^ value.literal {
-    None => ^ value.byte {
-        None => Result.Ok (kernel.Progress Node) U8 (&{
-            value = value; work = work;
-        });
-        Some alternative => ^ kernel.conv s.fuel s.families s.defs
-            expected (Term.Atom (Atom.Word 8)) work {
-            Err code => Result.Err (kernel.Progress Node) U8 code;
-            Ok same => ^ same.value {
-                False => Result.Ok (kernel.Progress Node) U8 (&{
-                    value = value; work = same.work;
-                });
-                True => Result.Ok (kernel.Progress Node) U8 (&{
-                    value = &{ term = alternative;
-                        claim = Option.Some Term (Term.Atom (Atom.Word 8));
-                        literal = Option.None U64;
-                        byte = Option.None Term;
-                        first = value.first; end = value.end;
+sameWordTerm = \ (term : Term) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ work {
+    Zero => Result.Err (kernel.Progress Term) U8 3;
+    S spare => Result.Ok (kernel.Progress Term) U8 (&{
+        value = term; work = spare;
+    });
+};
+:: Width zero exists only in an unchecked alternative. The kernel rejects
+:: it if any caller tries to use that term before filling every marker.
+fillWord = \ (term : Term) (width : U8) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ term {
+        Atom atom => ^ work {
+            Zero => Result.Err (kernel.Progress Term) U8 3;
+            S spare => ^ atom {
+                Word found => ^ eqWord8 found 0 {
+                    False => Result.Ok (kernel.Progress Term) U8 (&{
+                        value = term; work = spare;
+                    });
+                    True => Result.Ok (kernel.Progress Term) U8 (&{
+                        value = Term.Atom (Atom.Word width); work = spare;
+                    });
+                };
+                Bits info => ^ eqWord8 info.width 0 {
+                    False => Result.Ok (kernel.Progress Term) U8 (&{
+                        value = term; work = spare;
+                    });
+                    True => ^ kernel.validWordBits width info.value {
+                        False => Result.Err (kernel.Progress Term) U8 1;
+                        True => Result.Ok (kernel.Progress Term) U8 (&{
+                            value = Term.Atom (Atom.Bits (&{
+                                width = width; value = info.value;
+                            }));
+                            work = spare;
+                        });
                     };
-                    work = same.work;
-                });
+                };
+                Nat => sameWordTerm term work;
+                Unit => sameWordTerm term work;
+                UnitValue => sameWordTerm term work;
+                Number _ => sameWordTerm term work;
+                Successor => sameWordTerm term work;
+                NatRec _ => sameWordTerm term work;
+                Rec _ => sameWordTerm term work;
+                FamilyRef _ => sameWordTerm term work;
+                ConstructorRef _ => sameWordTerm term work;
             };
         };
-    };
-    Some number => ^ kernel.whnf s.fuel s.families s.defs expected work {
-        Err code => Result.Err (kernel.Progress Node) U8 code;
-        Ok exposed => ^ wordWidth exposed.value {
-            None => Result.Ok (kernel.Progress Node) U8 (&{
-                value = value; work = exposed.work;
-            });
-            Some width => ^ kernel.validWordBits width number {
-                False => Result.Err (kernel.Progress Node) U8 1;
-                True => ^ retagLiteralTerm value.term width number {
-                    None => Result.Err (kernel.Progress Node) U8 2;
-                    Some term => Result.Ok (kernel.Progress Node) U8 (&{
-                        value = &{
-                            term = term;
-                            claim = Option.Some Term
-                                (Term.Atom (Atom.Word width));
-                            literal = Option.None U64;
-                            byte = Option.None Term;
-                            first = value.first; end = value.end;
-                        };
-                        work = exposed.work;
+        Lam pair => ^ work {
+            Zero => Result.Err (kernel.Progress Term) U8 3;
+            S spare => ^ fillWord pair.left width spare {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok left => ^ fillWord pair.right width left.work {
+                    Err code => Result.Err (kernel.Progress Term) U8 code;
+                    Ok right => Result.Ok (kernel.Progress Term) U8 (&{
+                        value = Term.Lam (&{
+                            left = left.value; right = right.value;
+                        });
+                        work = right.work;
                     });
                 };
             };
         };
+        App pair => ^ work {
+            Zero => Result.Err (kernel.Progress Term) U8 3;
+            S spare => ^ fillWord pair.left width spare {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok left => ^ fillWord pair.right width left.work {
+                    Err code => Result.Err (kernel.Progress Term) U8 code;
+                    Ok right => Result.Ok (kernel.Progress Term) U8 (&{
+                        value = Term.App (&{
+                            left = left.value; right = right.value;
+                        });
+                        work = right.work;
+                    });
+                };
+            };
+        };
+        Let binding => ^ work {
+            Zero => Result.Err (kernel.Progress Term) U8 3;
+            S spare => ^ fillWord binding.body width spare {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok body => Result.Ok (kernel.Progress Term) U8 (&{
+                    value = Term.Let (&{
+                        ty = binding.ty; value = binding.value;
+                        body = body.value;
+                    });
+                    work = body.work;
+                });
+            };
+        };
+        Var _ => sameWordTerm term work;
+        Def _ => sameWordTerm term work;
+        Sort _ => sameWordTerm term work;
+        Pi _ => sameWordTerm term work;
+        Record _ => sameWordTerm term work;
     };
+retagAt = \ (s : Check) (expected : Term) (value : Node)
+    (work : Nat) -> Result (kernel.Progress Node) U8 =
+    ^ value.word {
+        None => Result.Ok (kernel.Progress Node) U8 (&{
+            value = value; work = work;
+        });
+        Some alternative => ^ kernel.whnf s.fuel s.families s.defs
+            expected work {
+            Err code => Result.Err (kernel.Progress Node) U8 code;
+            Ok exposed => ^ wordWidth exposed.value {
+                None => Result.Ok (kernel.Progress Node) U8 (&{
+                    value = value; work = exposed.work;
+                });
+                Some width => ^ joinWordWidth alternative.width width {
+                    None => Result.Err (kernel.Progress Node) U8 1;
+                    Some chosen => ^ fillWord alternative.term chosen
+                        exposed.work {
+                        Err code => Result.Err (kernel.Progress Node) U8 code;
+                        Ok filled => Result.Ok (kernel.Progress Node) U8 (&{
+                            value = &{
+                                term = filled.value;
+                                claim = Option.Some Term
+                                    (Term.Atom (Atom.Word chosen));
+                                literal = Option.None U64;
+                                word = Option.None WordAlt;
+                                first = value.first; end = value.end;
+                            };
+                            work = filled.work;
+                        });
+                    };
+                };
+            };
+        };
 };
 contextualCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
     (tail : Stack) -> Result Check U8 =
@@ -1526,13 +1588,10 @@ contextualCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
         };
     };
 plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
-    (tail : Stack) -> Result Check U8 = ^ arg.literal {
+    (tail : Stack) -> Result Check U8 = ^ arg.word {
     Some _ => contextualCall s t arg fun tail;
-    None => ^ arg.byte {
-        Some _ => contextualCall s t arg fun tail;
-        None => Result.Ok Check U8 (withValue s tail
-            (node (app fun.term arg.term) t.first t.end) s.work);
-    };
+    None => Result.Ok Check U8 (withValue s tail
+        (node (app fun.term arg.term) t.first t.end) s.work);
 };
 markChild = \ (s : Check) (t : Row) (tail : Stack)
     (site : U64) (answerIndex : Nat) (work : Nat)
@@ -2501,23 +2560,31 @@ enumOrderedArms = \ (keys : List Bytes) (arms : List EnumArm)
         };
     };
 };
-findEnumByteArm = \ (key : Bytes) (arms : List EnumArm)
-    -> Option Term = ^ arms {
-    Nil => Option.None Term;
+findEnumWordArm = \ (key : Bytes) (arms : List EnumArm)
+    -> Option WordAlt = ^ arms {
+    Nil => Option.None WordAlt;
     Cons arm rest => ^ kernel.sameBytes key arm.key {
-        True => arm.branch.byte;
-        False => findEnumByteArm key rest;
+        True => arm.branch.word;
+        False => findEnumWordArm key rest;
     };
 };
-enumOrderedByteArms = \ (keys : List Bytes) (arms : List EnumArm)
-    -> Option (List Term) = ^ keys {
-    Nil => Option.Some (List Term) (List.Nil Term);
-    Cons key rest => ^ findEnumByteArm key arms {
-        None => Option.None (List Term);
-        Some term => ^ enumOrderedByteArms rest arms {
-            None => Option.None (List Term);
-            Some tail => Option.Some (List Term)
-                (List.Cons Term term tail);
+WordArms = &{ width : U8; terms : List Term; };
+enumOrderedWordArms = \ (keys : List Bytes) (arms : List EnumArm)
+    -> Option WordArms = ^ keys {
+    Nil => Option.Some WordArms (&{
+        width = 0; terms = List.Nil Term;
+    });
+    Cons key rest => ^ findEnumWordArm key arms {
+        None => Option.None WordArms;
+        Some head => ^ enumOrderedWordArms rest arms {
+            None => Option.None WordArms;
+            Some tail => ^ joinWordWidth head.width tail.width {
+                None => Option.None WordArms;
+                Some width => Option.Some WordArms (&{
+                    width = width;
+                    terms = List.Cons Term head.term tail.terms;
+                });
+            };
         };
     };
 };
@@ -2566,19 +2633,22 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                         (Term.Atom (Atom.Rec (&{
                             family = found.family; level = found.level;
                         }))) motive)) found.subject.term;
-                    byte = ^ enumOrderedByteArms found.keys allArms {
-                        None => Option.None Term;
-                        Some byteArms => Option.Some Term (app
-                            (applyEnumArms byteArms (app
+                    word = ^ enumOrderedWordArms found.keys allArms {
+                        None => Option.None WordAlt;
+                        Some alternatives => Option.Some WordAlt (&{
+                            width = alternatives.width;
+                            term = app
+                            (applyEnumArms alternatives.terms (app
                                 (Term.Atom (Atom.Rec (&{
                                     family = found.family; level = 0;
                                 })))
                                 (Term.Lam (&{
                                     left = Term.Atom
                                         (Atom.FamilyRef found.family);
-                                    right = Term.Atom (Atom.Word 8);
+                                    right = Term.Atom (Atom.Word 0);
                                 }))))
-                            found.subject.term);
+                            found.subject.term;
+                        });
                     };
                     ^ kernel.infer s.fuel s.families s.defs s.context
                         rec shifted.work {
@@ -2587,30 +2657,55 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                         :: errors carry their residual allowance.
                         Err code => ^ eqWord8 code 1 {
                         False => Result.Err Check U8 (mapKernel code);
-                        True => ^ byte {
+                        True => ^ word {
                             None => Result.Err Check U8 (mapKernel code);
-                            Some alternative => ^ kernel.infer s.fuel
-                                s.families s.defs s.context alternative
-                                shifted.work {
-                                Err failed => Result.Err Check U8
-                                    (mapKernel failed);
-                                Ok inferredByte => ^ kernel.conv s.fuel
-                                    s.families s.defs inferredByte.value
-                                    (Term.Atom (Atom.Word 8)) inferredByte.work {
+                            Some alternative => ^ eqWord8
+                                alternative.width 0 {
+                                True => Result.Err Check U8
+                                    (mapKernel code);
+                                False => ^ fillWord alternative.term
+                                    alternative.width shifted.work {
                                     Err failed => Result.Err Check U8
                                         (mapKernel failed);
-                                    Ok sameByte => ^ sameByte.value {
-                                        False => Result.Err Check U8 7;
-                                        True => Result.Ok Check U8
-                                            (afterMatch s found.subject
-                                            (withValue s rest (&{
-                                                term = alternative;
-                                                claim = Option.Some Term
-                                                    (Term.Atom (Atom.Word 8));
-                                                literal = Option.None U64;
-                                                byte = Option.None Term;
-                                                first = t.first; end = t.end;
-                                            }) sameByte.work));
+                                    Ok filled => ^ kernel.infer s.fuel
+                                        s.families s.defs s.context
+                                        filled.value filled.work {
+                                        Err failed => Result.Err Check U8
+                                            (mapKernel failed);
+                                        Ok inferredWord => ^ kernel.conv
+                                            s.fuel s.families s.defs
+                                            inferredWord.value
+                                            (Term.Atom
+                                                (Atom.Word alternative.width))
+                                            inferredWord.work {
+                                            Err failed => Result.Err Check U8
+                                                (mapKernel failed);
+                                            Ok sameWord => ^ sameWord.value {
+                                                False => Result.Err Check U8 7;
+                                                True => Result.Ok Check U8
+                                                    (afterMatch s
+                                                    found.subject
+                                                    (withValue s rest (&{
+                                                        term = filled.value;
+                                                        claim = Option.Some Term
+                                                            (Term.Atom
+                                                                (Atom.Word
+                                                                    alternative.width));
+                                                        literal =
+                                                            Option.None U64;
+                                                        word =
+                                                            Option.Some WordAlt
+                                                                (&{
+                                                                    width =
+                                                                        alternative.width;
+                                                                    term =
+                                                                        filled.value;
+                                                                });
+                                                        first = t.first;
+                                                        end = t.end;
+                                                    }) sameWord.work));
+                                            };
+                                        };
                                     };
                                 };
                             };
@@ -2626,7 +2721,7 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                     (&{ term = rec;
                                         claim = Option.Some Term found.ty;
                                         literal = Option.None U64;
-                                        byte = byte;
+                                        word = word;
                                         first = t.first; end = t.end;
                                     }) same.work));
                             };
@@ -2729,7 +2824,7 @@ matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                         claim = Option.Some Term
                                             found.base.ty;
                                         literal = Option.None U64;
-                                        byte = Option.None Term;
+                                        word = Option.None WordAlt;
                                         first = t.first; end = t.end;
                                     }) same.work));
                             };
@@ -2743,7 +2838,7 @@ matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
 closedLambda = \ (s : Check) (t : Row) (body : Node)
     (annotation : Term) (marker : Marker) (bottom : Stack)
     (outerContext : Context) (outerBounds : Bounds) (work : Nat)
-    (retainByte : Bool)
+    (retainWord : Bool)
     -> Check = replace s
         (List.Cons Entry (Entry.Value (&{
             term = Term.Lam (&{
@@ -2753,13 +2848,17 @@ closedLambda = \ (s : Check) (t : Row) (body : Node)
                 left = marker.domain.term; right = annotation;
             }));
             literal = Option.None U64;
-            byte = ^ retainByte {
-                False => Option.None Term;
-                True => ^ body.byte {
-                    None => Option.None Term;
-                    Some alternative => Option.Some Term (Term.Lam (&{
-                        left = marker.domain.term; right = alternative;
-                    }));
+            word = ^ retainWord {
+                False => Option.None WordAlt;
+                True => ^ body.word {
+                    None => Option.None WordAlt;
+                    Some alternative => Option.Some WordAlt (&{
+                        width = alternative.width;
+                        term = Term.Lam (&{
+                            left = marker.domain.term;
+                            right = alternative.term;
+                        });
+                    });
                 };
             };
             first = t.first; end = t.end;
@@ -2862,13 +2961,15 @@ enumCloseAnswers = \ (sites : List U64) (s : Check) (t : Row)
                             });
                             claim = Option.None Term;
                             literal = Option.None U64;
-                            byte = ^ body.byte {
-                                None => Option.None Term;
-                                Some alternative => Option.Some Term
-                                    (Term.Lam (&{
-                                        left = Term.Atom (Atom.Word 8);
-                                        right = alternative;
-                                    }));
+                            word = ^ body.word {
+                                None => Option.None WordAlt;
+                                Some alternative => Option.Some WordAlt (&{
+                                    width = alternative.width;
+                                    term = Term.Lam (&{
+                                        left = Term.Atom (Atom.Word 0);
+                                        right = alternative.term;
+                                    });
+                                });
                             };
                             first = body.first; end = body.end;
                         }) marker tail;
@@ -3063,17 +3164,20 @@ localClose = \ (s : Check) (t : Row) -> Result Check U8 =
                                             });
                                             claim = Option.None Term;
                                             literal = body.literal;
-                                            byte = ^ body.byte {
-                                                None => Option.None Term;
+                                            word = ^ body.word {
+                                                None => Option.None WordAlt;
                                                 Some alternative =>
-                                                    Option.Some Term
-                                                        (Term.Let (&{
+                                                    Option.Some WordAlt (&{
+                                                        width =
+                                                            alternative.width;
+                                                        term = Term.Let (&{
                                                             ty = ty;
                                                             value =
                                                                 marker.domain.term;
                                                             body =
-                                                                alternative;
-                                                        }));
+                                                                alternative.term;
+                                                        });
+                                                    });
                                             };
                                             first = marker.first; end = t.end;
                                         })) outer)
@@ -3623,7 +3727,7 @@ externalNat = \ (s : Check) (t : Row) -> Result Check U8 =
         term = Term.Atom Atom.Nat;
         claim = Option.Some Term (Term.Sort 0);
         literal = Option.None U64;
-        byte = Option.None Term;
+        word = Option.None WordAlt;
         first = t.first; end = t.first;
     })));
 externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
@@ -3631,7 +3735,7 @@ externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
         term = Term.Atom (Atom.FamilyRef 2);
         claim = Option.Some Term (Term.Sort 0);
         literal = Option.None U64;
-        byte = Option.None Term;
+        word = Option.None WordAlt;
         first = t.first; end = t.first;
     })));
 :: DECISION(2026-12-31): Pass imported values as ordinary core terms. Why: inference without source definitions rejects captured local values, and proof replay checks the result. Rejected: a new type-role frame (it cannot represent imported values).
@@ -3652,7 +3756,7 @@ externalImport = \ (s : Check) (t : Row) (imports : List Term)
             (Entry.Value (&{
                 term = term; claim = Option.None Term;
                 literal = Option.None U64;
-                byte = Option.None Term;
+                word = Option.None WordAlt;
                 first = t.first; end = t.first;
             })));
     };
@@ -3699,15 +3803,14 @@ ascription = \ (s : Check) (t : Row) -> Result Check U8 =
                                                 Ok same => ^ same.value {
                                                     False => Result.Err
                                                         Check U8 7;
-                                                    True => ^ kernel.conv
+                                                    True => ^ kernel.whnf
                                                         s.fuel s.families
                                                         s.defs annotation.term
-                                                        (Term.Atom (Atom.Word 8))
                                                         same.work {
                                                         Err code => Result.Err
                                                             Check U8
                                                             (mapKernel code);
-                                                        Ok isByte =>
+                                                        Ok exposedWord =>
                                                             Result.Ok Check U8
                                                             (withValue s rest
                                                             (&{
@@ -3718,17 +3821,24 @@ ascription = \ (s : Check) (t : Row) -> Result Check U8 =
                                                                         annotation.term;
                                                                 literal =
                                                                     Option.None U64;
-                                                                byte =
-                                                                    ^ isByte.value {
-                                                                    False =>
-                                                                        Option.None Term;
-                                                                    True =>
-                                                                        Option.Some Term
-                                                                            adjusted.value.term;
+                                                                word =
+                                                                    ^ wordWidth
+                                                                        exposedWord.value {
+                                                                    None =>
+                                                                        Option.None WordAlt;
+                                                                    Some width =>
+                                                                        Option.Some WordAlt
+                                                                            (&{
+                                                                                width =
+                                                                                    width;
+                                                                                term =
+                                                                                    adjusted.value.term;
+                                                                            });
                                                                 };
                                                                 first = t.first;
                                                                 end = t.end;
-                                                            }) isByte.work);
+                                                            })
+                                                            exposedWord.work);
                                                     };
                                                 };
                                             };
@@ -3835,7 +3945,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                             right = Term.Sort 0;
                                                         }));
                                                     literal = Option.None U64;
-                                                    byte = Option.None Term;
+                                                    word = Option.None WordAlt;
                                                     first = t.first;
                                                     end = t.first;
                                                 })));
@@ -3851,7 +3961,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                     claim = Option.Some Term
                                                         (Term.Sort 0);
                                                     literal = Option.None U64;
-                                                    byte = Option.None Term;
+                                                    word = Option.None WordAlt;
                                                     first = t.first;
                                                     end = t.first;
                                                 })));
