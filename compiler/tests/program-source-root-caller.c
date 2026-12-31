@@ -10,7 +10,7 @@ extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *,
                           size_t, size_t *, uint64_t *, size_t);
 
 static uint64_t source_scratch[25165825];
-static uint64_t proof_scratch[4194305];
+static uint64_t proof_scratch[8388609];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
 
 static int source_with_allowance(const char *key, const char *text,
@@ -42,10 +42,10 @@ static int replays(const uint8_t *package, size_t length) {
         return 0;
     input[0] = 17;
     memcpy(input + 1, package, length);
-    proof_scratch[4194304] = guard;
+    proof_scratch[8388608] = guard;
     return dependentProof(input, length + 1, 16384, output, sizeof(output),
-                          &written, proof_scratch, 4194304) == 0 &&
-           proof_scratch[4194304] == guard && written == 1 && output[0] == 1;
+                          &written, proof_scratch, 8388608) == 0 &&
+           proof_scratch[8388608] == guard && written == 1 && output[0] == 1;
 }
 
 int main(int argc, char **argv) {
@@ -264,6 +264,22 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 76;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) (c : Bool) -> U8 = ^ b { "
+                   "True => 300; False => ^ c { "
+                   "True => 1; False => byte; }; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 81;
+        if (source("seed",
+                   "&{ Bool; Nat; } = .seed.core; "
+                   "&{ U8; } = .seed.machine; "
+                   "x = (^ Bool.True { "
+                   "True => 0; False => 1 : U8; }) : Nat; x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 82;
         // FAILED(2026-12-31): A direct-self field with a plain word body lacks a word alternative -> this valid match returns type error 7. Now: require a word ascription on its first arm in this seed.
         if (source("seed",
                    "&{ U8; } = .seed.machine; "
@@ -309,7 +325,7 @@ int main(int argc, char **argv) {
             input[0] = 17;
             memcpy(input + 1, proof, length);
             int replay_status = dependentProof(input, length + 1, 16384,
-                output, sizeof(output), &written, proof_scratch, 4194304);
+                output, sizeof(output), &written, proof_scratch, 8388608);
             fprintf(stderr, "token prefix: replay status %d, written %zu, code %u\n",
                     replay_status, written, written == 1 ? output[0] : 0);
             return 67;

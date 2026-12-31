@@ -1455,9 +1455,9 @@ case $(uname -s):$(uname -m) in
             > "$work/root-eq-word8-no-u8-replayed.cbor"
         "$work/root-source-caller" --check-machine-op
         {
-            sed -n '1,130p' book/src/examples/program-token-seed.sigmal \
+            sed -n '1,147p' book/src/examples/program-token-seed.sigmal \
                 | sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g'
-            printf '%s\n' '&{ class = class; setFault = setFault; symbolStart = symbolStart; symbolNext = symbolNext; hex = hex; }'
+            printf '%s\n' '&{ class = class; setFault = setFault; symbolStart = symbolStart; symbolNext = symbolNext; hex = hex; tokenKind = tokenKind; }'
         } > "$work/token-prefix.sigmal"
         "$work/root-source-caller" --check-token-prefix \
             < "$work/token-prefix.sigmal" \
@@ -1470,6 +1470,29 @@ case $(uname -s):$(uname -m) in
             > "$work/token-prefix-rust.cbor"
         cmp "$work/token-prefix-replayed.cbor" \
             "$work/token-prefix-rust.cbor"
+        for word_case in final definition; do
+            case $word_case in
+                final)
+                    word_source='&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; ^ Bool.True { True => 0; False => 1 : U8; }'
+                    ;;
+                definition)
+                    word_source='&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; x = ^ Bool.False { True => 0; False => 1 : U8; }; x'
+                    ;;
+            esac
+            printf '%s\n' "$word_source" > "$work/deferred-bool-$word_case.sigmal"
+            "$work/root-source-caller" --check-token-prefix \
+                < "$work/deferred-bool-$word_case.sigmal" \
+                > "$work/deferred-bool-$word_case.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/deferred-bool-$word_case.cbor" \
+                > "$work/deferred-bool-$word_case-replayed.cbor"
+            "$cli" prove \
+                --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+                < "$work/deferred-bool-$word_case.sigmal" \
+                > "$work/deferred-bool-$word_case-rust.cbor"
+            cmp "$work/deferred-bool-$word_case-replayed.cbor" \
+                "$work/deferred-bool-$word_case-rust.cbor"
+        done
         "$work/root-source-caller" --emit-escape \
             > "$work/root-escape.cbor"
         printf '%s' '.p' | "$cli" prove --portable \

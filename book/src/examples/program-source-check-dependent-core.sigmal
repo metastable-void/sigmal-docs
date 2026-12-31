@@ -2723,6 +2723,49 @@ enumParentCaptured = \ (state : RecState) (info : EnumBase)
         };
     };
 };
+isBoolFamily = \ (families : kernel.Families) (family : Nat) -> Bool =
+    ^ kernel.familyAt family families {
+    None => Bool.False;
+    Some found => ^ found {
+        ProfileBool => Bool.True;
+        Structural _ => Bool.False; ProfileNat => Bool.False;
+        ProfileUnit => Bool.False; ProfileList => Bool.False;
+        ProfileResult => Bool.False; ProfileWord _ => Bool.False;
+    };
+};
+deferredBoolWord = \ (s : Check) (found : EnumBase)
+    (word : Option WordAlt) -> Option WordAlt =
+    ^ isNatTerm found.ty {
+    False => Option.None WordAlt;
+    True => ^ isBoolFamily s.families found.family {
+        False => Option.None WordAlt;
+        True => ^ word {
+            None => Option.None WordAlt;
+            Some alternative => ^ eqWord8 alternative.width 0 {
+                True => Option.None WordAlt;
+                False => Option.Some WordAlt alternative;
+            };
+        };
+    };
+};
+:: DECISION(2027-01-01): Defer a fieldless Bool word match's repeated local inference when its word alternative is concrete. Why: checked definitions and final values still receive a full kernel check before proof output. Rejected: deferring matches with missing or width-free alternatives (they still need local inference to choose a result type).
+deferBoolWord = \ (s : Check) (t : Row) (found : EnumBase)
+    (rest : Stack) (alternative : WordAlt) (work : Nat)
+    -> Result Check U8 = ^ fillWord alternative.term
+        alternative.width work {
+    Err code => Result.Err Check U8 (mapKernel code);
+    Ok filled => Result.Ok Check U8 (afterMatch s found.subject
+        (withValue s rest (&{
+            term = filled.value;
+            claim = Option.Some Term
+                (Term.Atom (Atom.Word alternative.width));
+            literal = Option.None U64;
+            word = Option.Some WordAlt (&{
+                width = alternative.width; term = filled.value;
+            });
+            first = t.first; end = t.end;
+        }) filled.work));
+};
 enumFinishOld = \ (s : Check) (t : Row) (second : Node)
     (found : EnumBase) (rest : Stack) -> Result Check U8 = {
     allArms = List.Cons EnumArm (&{
@@ -2748,7 +2791,8 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                         Some alternatives => Option.Some WordAlt
                             (enumWord found alternatives);
                     };
-                    ^ kernel.infer s.fuel s.families s.defs s.context
+                    ^ deferredBoolWord s found word {
+                    None => ^ kernel.infer s.fuel s.families s.defs s.context
                         rec shifted.work {
                         :: shortcut: a failed primary inference returns no
                         :: remaining work; this retry can spend the allowance
@@ -2831,6 +2875,9 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                     }) same.work));
                             };
                         };
+                    };
+                    Some alternative => deferBoolWord s t found rest
+                        alternative shifted.work;
                     }
                 };
         };
@@ -2968,8 +3015,8 @@ closedLambda = \ (s : Check) (t : Row) (body : Node)
             };
             first = t.first; end = t.end;
         })) bottom) outerContext outerBounds work;
-:: The body claim and binder were checked in their contexts; the definition
-:: or final judgment validates the complete lambda.
+:: The binder was checked in its context; the definition or final judgment
+:: validates the complete lambda, including any deferred body claim.
 closeKnown = \ (s : Check) (t : Row) (body : Node)
     (annotation : Term) (marker : Marker) (bottom : Stack)
     -> Result Check U8 = ^ s.bounds {
