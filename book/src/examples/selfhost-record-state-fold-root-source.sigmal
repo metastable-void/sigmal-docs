@@ -1,0 +1,36 @@
+&{ Bool; List; } = .seed.core;
+&{ U8; eqWord8; } = .seed.machine;
+
+Bytes = List U8;
+State = &{ mode : U8; fault : U8; };
+Scan = &{ state : State; out : Bytes; };
+nil = List.Nil U8;
+cons = List.Cons U8;
+append = \ (left : Bytes) -> Bytes -> Bytes = ^ left {
+    Nil => \ (right : Bytes) -> Bytes = right;
+    Cons head tail => \ (right : Bytes) -> Bytes =
+        cons head (append tail right);
+};
+advance = \ (s : State) (byte : U8) -> Scan = &{
+    state = &{ mode = byte; fault = s.mode; };
+    out = cons s.mode nil;
+};
+scan = \ (input : Bytes) -> State -> Scan = ^ input {
+    Nil => \ (s : State) -> Scan = &{ state = s; out = nil; };
+    Cons byte rest => \ (s : State) -> Scan = {
+        part = advance s byte;
+        ^ eqWord8 part.state.fault 0 {
+            True => {
+                later = scan rest part.state;
+                &{ state = later.state;
+                   out = append part.out later.out; }
+            };
+            False => part;
+        }
+    };
+};
+start = &{ mode = 0 : U8; fault = 0 : U8; };
+\ (input : Bytes) -> Bytes = {
+    done = scan input start;
+    append done.out (cons done.state.mode nil)
+}

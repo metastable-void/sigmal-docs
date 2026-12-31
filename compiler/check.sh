@@ -1472,7 +1472,7 @@ case $(uname -s):$(uname -m) in
             "$work/token-prefix-rust.cbor"
         for record_case in expected function-head match match-enum \
             match-open-local match-opaque-field match-nested match-arm-block \
-            match-argument projection-chain; do
+            match-argument projection-chain state-fold; do
             record_source="book/src/examples/selfhost-record-$record_case-root-source.sigmal"
             "$work/root-source-caller" --check-token-prefix \
                 < "$record_source" > "$work/root-record-$record_case.cbor"
@@ -1590,6 +1590,14 @@ case $(uname -s):$(uname -m) in
         "$work/root-source-caller" --emit-ascription \
             > "$work/root-ascription.cbor"
         "$work/root-source-caller" --check-word-cases
+        printf '%s' '.p' | "$cli" x86_64-object selfhostStateFold program \
+            --portable "p=$work/root-record-state-fold.cbor" \
+            > "$work/selfhost-state-fold.o"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-selfhost-state-fold-caller.c \
+            "$work/selfhost-state-fold.o" \
+            -o "$work/selfhost-state-fold-caller"
+        "$work/selfhost-state-fold-caller"
         printf '%s' '.p' | "$cli" prove --portable \
             "p=$work/root-ascription.cbor" \
             > "$work/root-ascription-replayed.cbor"

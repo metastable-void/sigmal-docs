@@ -659,6 +659,36 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 95;
+        if (source("seed",
+                   "&{ List; Nat; } = .seed.core; "
+                   "&{ U8; } = .seed.machine; Bytes = List U8; "
+                   "count = \\ (xs : Bytes) -> Nat -> Nat = ^ xs { "
+                   "Nil => \\ (s : Nat) -> Nat = s; "
+                   "Cons byte rest => \\ (s : Nat) -> Nat = "
+                   "count rest (Nat.S s); }; count",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 98;
+        if (source("seed",
+                   "&{ List; Nat; } = .seed.core; "
+                   "&{ U8; } = .seed.machine; Bytes = List U8; "
+                   "count = \\ (xs : Bytes) -> Nat -> Nat = ^ xs { "
+                   "Nil => \\ (s : Nat) -> Nat = s; "
+                   "Cons byte rest => \\ (s : Nat) -> Nat = "
+                   "count xs (Nat.S s); }; count",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 8)
+            return 96;
+        if (source("seed",
+                   "&{ List; Nat; } = .seed.core; "
+                   "&{ U8; } = .seed.machine; Bytes = List U8; "
+                   "count = \\ (xs : Bytes) -> Nat -> Nat = ^ xs { "
+                   "Nil => \\ (s : Nat) -> Nat = s; "
+                   "Cons byte rest => \\ (s : Nat) -> Nat = "
+                   "count rest byte; }; count",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 97;
         return 0;
     }
     const char *text = good;
