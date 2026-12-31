@@ -420,6 +420,78 @@ duplicateArmBinders = \ (fuel : Nat) (source : Bytes) (base : U64)
     False => Bool.False;
     True => duplicateLater fuel source base size first first.rest;
 };
+scopeMarker = &{ first = 0 : U64; end = 0 : U64;
+    text = nil; };
+isScopeMarker = \ (name : Binding) -> Bool =
+    ^ eqWord64 name.first 0 {
+    False => Bool.False;
+    True => eqWord64 name.end 0;
+};
+localDuplicate = \ (source : Bytes) (base : U64) (size : U64)
+    (first : Token) (names : Bindings) -> Bool = ^ names {
+    Nil => Bool.False;
+    Cons name rest => ^ isScopeMarker name {
+        True => Bool.False;
+        False => ^ sameBinder source base size first (&{
+            kind = 1; first = name.first; end = name.end;
+            rest = nil;
+        }) {
+            True => Bool.True;
+            False => localDuplicate source base size first rest;
+        };
+    };
+};
+rowScope = \ (source : Bytes) (base : U64) (size : U64)
+    (t : Token) (names : Bindings) -> Result Bindings U8 =
+    ^ eqWord8 t.kind 22 {
+    True => Result.Ok Bindings U8 (binding scopeMarker names);
+    False => ^ eqWord8 t.kind 23 {
+        True => ^ names {
+            Nil => Result.Err Bindings U8 1;
+            Cons top outer => ^ isScopeMarker top {
+                True => Result.Ok Bindings U8 outer;
+                False => Result.Err Bindings U8 1;
+            };
+        };
+        False => ^ eqWord8 t.kind 20 {
+            True => ^ localDuplicate source base size t names {
+                True => Result.Err Bindings U8 6;
+                False => Result.Ok Bindings U8 (binding (&{
+                    first = t.first; end = t.end;
+                    text = at source base t.first;
+                }) names);
+            };
+            False => ^ eqWord8 t.kind 21 {
+                True => ^ names {
+                    Nil => Result.Err Bindings U8 1;
+                    Cons top outer => ^ isScopeMarker top {
+                        True => Result.Err Bindings U8 1;
+                        False => ^ eqWord64 top.first t.first {
+                            True => Result.Ok Bindings U8 outer;
+                            False => Result.Err Bindings U8 1;
+                        };
+                    };
+                };
+                False => ^ eqWord8 t.kind 6 {
+                    True => Result.Ok Bindings U8 (binding (&{
+                        first = t.first; end = t.end;
+                        text = at source base t.first;
+                    }) names);
+                    False => ^ eqWord8 t.kind 7 {
+                        True => ^ names {
+                            Nil => Result.Err Bindings U8 1;
+                            Cons top outer => ^ isScopeMarker top {
+                                True => Result.Err Bindings U8 1;
+                                False => Result.Ok Bindings U8 outer;
+                            };
+                        };
+                        False => Result.Ok Bindings U8 names;
+                    };
+                };
+            };
+        };
+    };
+};
 resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
     (names : Bindings) (bytes : Bytes) -> Result Bytes Bytes = ^ fuel {
     Zero => ^ bytes {
@@ -433,18 +505,9 @@ resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
             Some t => ^ duplicateArmBinders k source base size t {
                 True => error 6;
                 False => {
-                scope : Bindings = ^ eqWord8 t.kind 6 {
-                    True => binding (&{ first = t.first; end = t.end;
-                        text = at source base t.first; }) names;
-                    False => ^ eqWord8 t.kind 7 {
-                        True => ^ names {
-                            Nil => names;
-                            Cons _ outer => outer;
-                        };
-                        False => names;
-                    };
-                };
-                ^ resolveRows k source base size scope t.rest {
+                ^ rowScope source base size t names {
+                Err code => error code;
+                Ok scope => ^ resolveRows k source base size scope t.rest {
                     Err code => Result.Err Bytes Bytes code;
                     Ok tail => ^ isName t.kind {
                         True => ^ lookup source base size t.first t.end names {
@@ -455,6 +518,7 @@ resolveRows = \ (fuel : Nat) (source : Bytes) (base : U64) (size : U64)
                         False => Result.Ok Bytes Bytes
                             (record t.kind t.first t.end tail);
                     };
+                };
                 }
                 };
             };

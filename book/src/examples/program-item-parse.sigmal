@@ -13,8 +13,10 @@
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
 :: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
 :: 13 later arm key, 14 match close, 15 projection with the key span,
-:: 17 enum key and 18 enum close. A constructor field uses its domain rows,
-:: kind 6 binder, and kind 7 close in written and reverse written order.
+:: 17 enum key and 18 enum close, 20 local binder after its initializer,
+:: 21 local close, 22 block open, and 23 block close. A constructor field
+:: uses its domain rows, kind 6 binder, and kind 7 close in written and
+:: reverse written order. A block closes its local binders in reverse order.
 :: Checking constructor keys belongs to
 :: the dependent source checker. After kind 12 or 13, each kind 6 has no domain
 :: row; a match checker supplies each constructor-field type before kind 7.
@@ -23,6 +25,8 @@
 :: shortcut: an empty match returns unsupported until its row stream can
 :: distinguish an inner empty match close from its enclosing match close.
 :: shortcut: grouped typed pattern binders return unsupported.
+:: shortcut: blocks accept unannotated bindings followed by one result;
+:: add annotated bindings, statement results, and empty Unit blocks later.
 :: shortcut: the dependent source checker accepts closed Nat fields, U8
 :: fields in its byte-list profile, and direct self fields; other field
 :: types need more formation rules.
@@ -73,8 +77,12 @@ EnumStage = #{ Open; KeyOrClose; KeyEnd; FieldName;
     FieldColon(binder : Binder); FieldDomain(binder : Binder); };
 EnumFrame = &{ base : Base; stage : EnumStage;
     binders : List Binder; count : U8; deepest : U8; };
+BlockStage = #{ Item; Equal(binder : Binder); Value(binder : Binder); };
+BlockFrame = &{ base : Base; stage : BlockStage;
+    binders : List Binder; count : U8; deepest : U8; };
 Frame = #{ Group(base : Base); Lambda(info : LambdaFrame);
-    Match(info : MatchFrame); Enum(info : EnumFrame); };
+    Match(info : MatchFrame); Enum(info : EnumFrame);
+    Block(info : BlockFrame); };
 State = &{ frames : List Frame; arrows : List Tree; depth : U8;
            current : Option Tree;
            previous : U64; rows : Entries; };
@@ -240,6 +248,7 @@ hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
         Group _ => Bool.True;
         Match _ => Bool.True;
         Enum _ => Bool.True;
+        Block _ => Bool.True;
         Lambda info => ^ info.phase {
             Domain _ => Bool.True;
             Body _ => hasCloser rest;
@@ -286,6 +295,10 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
             current = current; previous = previous; rows = rows;
         });
         Enum _ => Result.Ok State U8 (&{
+            frames = frames; arrows = arrows; depth = depth;
+            current = current; previous = previous; rows = rows;
+        });
+        Block _ => Result.Ok State U8 (&{
             frames = frames; arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
@@ -562,12 +575,137 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
     };
     Body => finishMatchBody s t info rest;
 };
+closeLocalBinders = \ (binders : List Binder) (body : Tree)
+    (rows : Entries) -> Result Merged U8 = ^ binders {
+    Nil => Result.Ok Merged U8 (&{ tree = body; rows = rows; });
+    Cons binder rest => ^ eqWord8 body.depth 63 {
+        True => Result.Err Merged U8 4;
+        False => {
+            closed = &{ kind = 21 : U8; first = binder.first;
+                end = body.end; depth = wrapAdd8 body.depth 1; };
+            closeLocalBinders rest closed
+                (entry (&{ kind = 21; first = binder.first;
+                    end = body.end; }) rows)
+        };
+    };
+};
+blockState = \ (s : State) (rest : List Frame) (info : BlockFrame)
+    (stage : BlockStage) (binders : List Binder) (count : U8)
+    (deepest : U8) (current : Option Tree) (rows : Entries)
+    (end : U64) -> Option Step = Option.Some Step (Step.Continue (&{
+    frames = List.Cons Frame (Frame.Block (&{ base = info.base;
+        stage = stage; binders = binders; count = count;
+        deepest = deepest; })) rest;
+    arrows = List.Nil Tree;
+    depth = wrapAdd8 (wrapAdd8 info.base.depth 1) count;
+    current = current; previous = end; rows = rows;
+}));
+blockPhaseStep = \ (s : State) (t : Token) (info : BlockFrame)
+    (rest : List Frame) -> Option Step = ^ info.stage {
+    Equal binder => ^ eqWord8 t.kind 61 {
+        False => Option.Some Step (Step.Failure 1);
+        True => blockState s rest info (BlockStage.Value binder)
+            info.binders info.count info.deepest (Option.None Tree)
+            s.rows t.end;
+    };
+    Value binder => ^ eqWord8 t.kind 59 {
+        False => ^ eqWord8 t.kind 125 {
+            True => Option.Some Step (Step.Failure 1);
+            False => Option.None Step;
+        };
+        True => ^ s.current {
+            None => Option.Some Step (Step.Failure 1);
+            Some value => ^ finishArrows s.arrows value s.rows {
+                Err code => Option.Some Step (Step.Failure code);
+                Ok done => {
+                    count = wrapAdd8 info.count 1;
+                    depth = wrapAdd8 (wrapAdd8 info.base.depth 1) count;
+                    ^ ltWord8 depth 64 {
+                        False => Option.Some Step (Step.Failure 4);
+                        True => blockState s rest info BlockStage.Item
+                            (List.Cons Binder binder info.binders) count
+                            (maxDepth info.deepest done.tree.depth)
+                            (Option.None Tree)
+                            (entry (&{ kind = 20; first = binder.first;
+                                end = binder.end; }) done.rows) t.end;
+                    }
+                };
+            };
+        };
+    };
+    Item => ^ eqWord8 t.kind 125 {
+        True => ^ s.current {
+            None => Option.Some Step (Step.Failure 2);
+            Some body => ^ finishArrows s.arrows body s.rows {
+                Err code => Option.Some Step (Step.Failure code);
+                Ok done => {
+                    depth = maxDepth info.deepest done.tree.depth;
+                    ^ closeLocalBinders info.binders
+                        (&{ kind = done.tree.kind; first = done.tree.first;
+                            end = done.tree.end; depth = depth; })
+                        done.rows {
+                        Err code => Option.Some Step (Step.Failure code);
+                        Ok closed => ^ eqWord8 closed.tree.depth 63 {
+                            True => Option.Some Step (Step.Failure 4);
+                            False => {
+                                tree = &{ kind = 23 : U8;
+                                    first = info.base.first; end = t.end;
+                                    depth = wrapAdd8 closed.tree.depth 1; };
+                                rows = entry (&{ kind = 23;
+                                    first = info.base.first; end = t.end; })
+                                    closed.rows;
+                                ^ merge info.base.parent tree rows {
+                                    Err code => Option.Some Step
+                                        (Step.Failure code);
+                                    Ok joined => Option.Some Step
+                                        (Step.Continue (&{
+                                            frames = rest;
+                                            arrows = info.base.arrows;
+                                            depth = info.base.depth;
+                                            current = Option.Some Tree
+                                                joined.tree;
+                                            previous = t.end;
+                                            rows = joined.rows;
+                                        }));
+                                }
+                            };
+                        };
+                    }
+                };
+            };
+        };
+        False => ^ eqWord8 t.kind 59 {
+            True => Option.Some Step (Step.Failure 2);
+            False => ^ s.current {
+                Some _ => Option.None Step;
+                None => ^ eqWord8 t.kind 1 {
+                    False => Option.None Step;
+                    True => ^ token t.rest {
+                        None => Option.None Step;
+                        Some next => ^ eqWord8 next.kind 61 {
+                            False => Option.None Step;
+                            True => ^ s.arrows {
+                                Cons _ _ => Option.Some Step (Step.Failure 1);
+                                Nil => blockState s rest info
+                                    (BlockStage.Equal (&{
+                                        first = t.first; end = t.end;
+                                    })) info.binders info.count info.deepest
+                                    (Option.None Tree) s.rows t.end;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 phaseStep = \ (s : State) (t : Token) -> Option Step = ^ s.frames {
     Nil => Option.None Step;
     Cons frame rest => ^ frame {
         Group _ => Option.None Step;
         Match info => matchPhaseStep s t info rest;
         Enum info => enumPhaseStep s t info rest;
+        Block info => blockPhaseStep s t info rest;
         Lambda info => ^ info.phase {
             Open => ^ eqWord8 t.kind 40 {
                 True => Option.Some Step
@@ -695,6 +833,7 @@ insideEnumField = \ (frames : List Frame) -> Bool = ^ frames {
         Group _ => insideEnumField rest;
         Lambda _ => insideEnumField rest;
         Match _ => insideEnumField rest;
+        Block _ => insideEnumField rest;
         Enum info => ^ info.stage {
             FieldDomain _ => Bool.True;
             Open => insideEnumField rest;
@@ -703,6 +842,43 @@ insideEnumField = \ (frames : List Frame) -> Bool = ^ frames {
             FieldName => insideEnumField rest;
             FieldColon _ => insideEnumField rest;
         };
+    };
+};
+inMatchHeader = \ (frames : List Frame) -> Bool = ^ frames {
+    Nil => Bool.False;
+    Cons frame rest => ^ frame {
+        Lambda _ => inMatchHeader rest;
+        Match info => ^ info.stage {
+            Subject => Bool.True;
+            KeyOrClose => Bool.False;
+            Binders => Bool.False;
+            Body => Bool.False;
+        };
+        Group _ => Bool.False;
+        Enum _ => Bool.False;
+        Block _ => Bool.False;
+    };
+};
+startBlock = \ (s : State) (t : Token) -> Step =
+    ^ inMatchHeader s.frames {
+    True => Step.Failure 1;
+    False => ^ insideEnumField s.frames {
+    True => Step.Failure 2;
+    False => ^ eqWord8 s.depth 63 {
+        True => Step.Failure 4;
+        False => Step.Continue (&{
+            frames = List.Cons Frame (Frame.Block (&{
+                base = &{ parent = s.current; arrows = s.arrows;
+                    depth = s.depth; first = t.first; };
+                stage = BlockStage.Item;
+                binders = List.Nil Binder; count = 0; deepest = 0;
+            })) s.frames;
+            arrows = List.Nil Tree; depth = wrapAdd8 s.depth 1;
+            current = Option.None Tree; previous = t.end;
+            rows = entry (&{ kind = 22; first = t.first;
+                end = t.end; }) s.rows;
+        });
+    };
     };
 };
 startEnum = \ (s : State) (t : Token) -> Step =
@@ -792,6 +968,7 @@ ordinary = \ (s : State) (t : Token) -> Step = ^ eqWord8 t.kind 5 {
                             None => Step.Failure 1;
                             Some action => action;
                         };
+                        Block _ => Step.Failure 1;
                         Group base => ^ closed.current {
                             None => Step.Failure 1;
                             Some tree => ^ finishArrows
@@ -924,8 +1101,11 @@ matchDelimiter = \ (s : State) (t : Token) -> Step =
     ^ eqWord8 t.kind 123 {
     False => closeMatchDelimiter s t;
     True => ^ s.current {
-        None => Step.Failure 2;
-        Some _ => closeMatchDelimiter s t;
+        None => startBlock s t;
+        Some _ => ^ inMatchHeader s.frames {
+            True => closeMatchDelimiter s t;
+            False => startBlock s t;
+        };
     };
 };
 Prepared = &{ current : Token; state : State; };

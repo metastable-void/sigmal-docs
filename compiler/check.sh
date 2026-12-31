@@ -1389,7 +1389,7 @@ case $(uname -s):$(uname -m) in
         printf '%s' '.std.core.List' > "$work/dependent-standard-list.sigmal"
         for proof_case in identity shifted interior result-arrow \
             definition applied-definition aliases levels empty-definition named-codomain \
-            nat-definition shadowed-name final-application applied-body \
+            nat-definition local-block shadowed-name final-application applied-body \
             nested-arrow shifted-nested-arrow good-three top-sort \
             deep-arrow deep-lambda poly-nat nat-match \
             nat-match-application nat-match-nested nat-match-level \
@@ -1421,6 +1421,9 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             case "$proof_case" in
+                local-block)
+                    "$work/dependent-proof-caller" --stdin \
+                        < "$work/dependent-source-$proof_case.cbor" ;;
                 enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four|enum-fields|enum-fields-alias|recursive-enum|recursive-enum-asymmetric|recursive-enum-match|recursive-enum-match-two|recursive-enum-match-mixed|recursive-enum-match-outer-type|recursive-enum-fold-left|recursive-enum-fold-right|recursive-enum-fold-successor|recursive-enum-fold-open|recursive-enum-fold-inner-outer|recursive-enum-fold-accumulator|enum-fields-match|enum-fields-match-swapped|enum-fields-match-single|enum-fields-match-outer|enum-fields-match-recursive)
                     "$work/dependent-proof-caller" --stdin \
                         < "$work/dependent-source-$proof_case.cbor" ;;
@@ -1441,6 +1444,9 @@ case $(uname -s):$(uname -m) in
             cmp "$work/dependent-source-$proof_case-replayed.cbor" \
                 "$work/dependent-source-$proof_case-reference.cbor"
         done
+        printf 3 | "$cli" prove > "$work/dependent-source-local-block-expected.cbor"
+        cmp "$work/dependent-source-local-block-replayed.cbor" \
+            "$work/dependent-source-local-block-expected.cbor"
         printf '%s' '.machine.U8' > "$work/dependent-standard-u8.sigmal"
         for proof_case in byte-list byte-append-trailing; do
             "$work/dependent-source-emit" "$proof_case" \

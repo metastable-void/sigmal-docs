@@ -6,6 +6,9 @@
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
 :: Kind 19 is an opened record field, distinct from kind-15 constructor or
 :: path projection; this checker returns unsupported until it checks records.
+:: shortcut: a local value stays neutral while its block body is checked;
+:: add checked local definitions before accepting local type aliases or
+:: constructors selected through a local binding.
 :: Nat, List, and structural enum matches lower to their
 :: shared-kernel eliminators. A recursive Nat or List match can keep one
 :: trailing parameter unchanged. Enum branches follow constructor keys,
@@ -531,7 +534,16 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
             };
         };
     };
-    Let _ => Result.Err Bytes U8 2;
+    Let binding => ^ encodeTerm prior families binding.body tail {
+        Err code => Result.Err Bytes U8 code;
+        Ok body => ^ encodeTerm prior families binding.value body {
+            Err code => Result.Err Bytes U8 code;
+            Ok value => ^ encodeTerm prior families binding.ty value {
+                Err code => Result.Err Bytes U8 code;
+                Ok ty => Result.Ok Bytes U8 (cons 0x84 (cons 6 ty));
+            };
+        };
+    };
     Atom value => ^ value {
         Nat => Result.Ok Bytes U8 (simple.append simple.termNat tail);
         Unit => Result.Ok Bytes U8 (simple.append simple.termUnit tail);
@@ -2582,6 +2594,70 @@ lambda = \ (s : Check) (t : Row) -> Result Check U8 =
         };
     };
 };
+localOpen = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.pending {
+    Cons _ _ => Result.Err Check U8 2;
+    Nil => ^ s.stack {
+        Nil => Result.Err Check U8 8;
+        Cons top rest => ^ top {
+            Binder _ => Result.Err Check U8 8;
+            Matching _ => Result.Err Check U8 8;
+            Value value => ^ laterKey t.first s.bounds {
+                False => Result.Err Check U8 8;
+                True => ^ kernel.infer s.fuel s.families s.defs s.context
+                    value.term s.work {
+                    Err code => Result.Err Check U8 (mapKernel code);
+                    Ok inferred => Result.Ok Check U8 (replace s
+                        (List.Cons Entry (Entry.Binder (&{
+                            first = t.first; domain = value;
+                        })) rest)
+                        (List.Cons Term inferred.value s.context)
+                        (List.Cons Bound (&{
+                            first = t.first; slot = Option.None U64;
+                            hidden = Bool.False;
+                        }) s.bounds) inferred.work);
+                };
+            };
+        };
+    };
+};
+localClose = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons top rest => ^ top {
+        Binder _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 8;
+        Value body => ^ rest {
+            Nil => Result.Err Check U8 8;
+            Cons next outer => ^ next {
+                Value _ => Result.Err Check U8 8;
+                Matching _ => Result.Err Check U8 8;
+                Binder marker => ^ s.bounds {
+                    Nil => Result.Err Check U8 8;
+                    Cons bound outerBounds => ^ eqWord64 bound.first
+                        marker.first {
+                        False => Result.Err Check U8 8;
+                        True => ^ eqWord64 t.first marker.first {
+                            False => Result.Err Check U8 8;
+                            True => ^ s.context {
+                                Nil => Result.Err Check U8 8;
+                                Cons ty outerContext => Result.Ok Check U8
+                                    (replace s
+                                        (List.Cons Entry (Entry.Value
+                                            (node (Term.Let (&{
+                                                ty = ty;
+                                                value = marker.domain.term;
+                                                body = body.term;
+                                            })) marker.first t.end)) outer)
+                                        outerContext outerBounds s.work);
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 openDefinition = \ (s : Check) (t : Row) -> Result Check U8 =
     ^ s.context {
     Cons _ _ => Result.Err Check U8 8;
@@ -2759,6 +2835,20 @@ externalNat = \ (s : Check) (t : Row) -> Result Check U8 =
         literal = Option.None U64;
         first = t.first; end = t.first;
     })));
+blockRow = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ eqWord8 t.kind 20 {
+    True => localOpen s t;
+    False => ^ eqWord8 t.kind 21 {
+        True => localClose s t;
+        False => ^ eqWord8 t.kind 22 {
+            True => Result.Ok Check U8 s;
+            False => ^ eqWord8 t.kind 23 {
+                True => Result.Ok Check U8 s;
+                False => Result.Err Check U8 8;
+            };
+        };
+    };
+};
 applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
     (end : U64) (s : Check) -> Result Check U8 =
     ^ simple.validRow t base end {
@@ -2849,8 +2939,8 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                                 t.kind 19 {
                                                                 True => Result.Err
                                                                     Check U8 2;
-                                                                False => Result.Err
-                                                                    Check U8 8;
+                                                                False => blockRow
+                                                                    s t;
                                                             };
                                                         };
                                                     };

@@ -49,6 +49,34 @@ int check_item_parse(void) {
         !equal(output, 2, 15, 4, 5) ||
         !equal(output, 3, 4, 0, 5))
         return 130;
+    token(input, 123, 0, 1);
+    token(input + 17, 1, 2, 3);
+    token(input + 34, 61, 4, 5);
+    token(input + 51, 2, 6, 7);
+    token(input + 68, 59, 7, 8);
+    token(input + 85, 1, 9, 10);
+    token(input + 102, 125, 11, 12);
+    token(input + 119, 5, 12, 12);
+    if (run(input, 8, output, &length) != 0 || length != 6 * 17 ||
+        !equal(output, 0, 22, 0, 1) ||
+        !equal(output, 1, 2, 6, 7) ||
+        !equal(output, 2, 20, 2, 3) ||
+        !equal(output, 3, 1, 9, 10) ||
+        !equal(output, 4, 21, 2, 10) ||
+        !equal(output, 5, 23, 0, 12))
+        return 136;
+    token(input + 17, 1, 2, 5);
+    token(input + 34, 128, 6, 8);
+    token(input + 51, 1, 9, 10);
+    token(input + 68, 61, 11, 12);
+    token(input + 85, 2, 13, 14);
+    token(input + 102, 59, 14, 15);
+    token(input + 119, 1, 16, 17);
+    token(input + 136, 125, 18, 19);
+    token(input + 153, 5, 19, 19);
+    if (run(input, 10, output, &length) != 4 ||
+        length != 1 || output[0] != 1)
+        return 137;
     token(input, 15, 0, 1);
     token(input + 17, 5, 1, 1);
     if (run(input, 2, output, &length) != 4 ||

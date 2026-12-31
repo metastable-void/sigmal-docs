@@ -113,8 +113,8 @@ fn dependent_checker_package_cases_have_reference_verdicts() {
 #[test]
 fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
     let mut compiler = Compiler::new();
-    compiler.limits.nodes = 1_000_000;
-    compiler.limits.steps = 30_000_000;
+    compiler.limits.nodes = 5_000_000;
+    compiler.limits.steps = 100_000_000;
     let checked = compiler
         .check_with(
             include_bytes!("../../book/src/examples/program-source-check.sigmal"),

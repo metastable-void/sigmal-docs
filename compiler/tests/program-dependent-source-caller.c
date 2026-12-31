@@ -36,6 +36,8 @@ static const char named_codomain_source[] =
     "T = $ { 0 }; F = \\ (A : T) -> $ { 1 } = A -> T; F";
 static const char nat_definition_source[] =
     "Nat = .nat; n = 5; \\ (x : Nat) -> Nat = n";
+static const char local_block_source[] =
+    "Nat=.nat; f=\\ (n:Nat)->Nat={k=Nat.S n;j=Nat.S k;j};f 1";
 static const char byte_source[] =
     "U8=.b;List=.l;Bytes=List U8;nil=List.Nil U8;"
     "cons=List.Cons U8;"
@@ -501,6 +503,13 @@ static int has_form12(const uint8_t *package, size_t length) {
     return 0;
 }
 
+static int has_form6(const uint8_t *package, size_t length) {
+    for (size_t i = 0; i + 1 < length; ++i)
+        if (package[i] == 0x84 && package[i + 1] == 6)
+            return 1;
+    return 0;
+}
+
 int check_dependent_source(void) {
     static const char bad[] =
         "\\ (A : $ { 0 }) (B : $ { 0 }) (x : A) -> B = x";
@@ -620,6 +629,37 @@ int check_dependent_source(void) {
                    answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 2)
         return 128;
+    if (source_key("nat", local_block_source, package,
+                   sizeof(package), &length) != 0 ||
+        !has_form6(package, length) || !replays(package, length))
+        return 100;
+    if (source("{x=1;{x=2;x}}", package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 101;
+    if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat=n;f {x=1;x}",
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 106;
+    if (source("{x=1;x=2;x}", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 6)
+        return 102;
+    if (source("{x=x;x}", answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 5)
+        return 103;
+    if (source_key("nat", "Nat=.nat;{Nat -> x=1;x}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 1)
+        return 107;
+    if (source_key("nat", "Nat=.nat;g=\\ (h:Nat->Nat)->Nat=h 1;"
+                   "^ g \\ (x:Nat)->Nat={x} {Zero=>0;S k=>k;}",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 1)
+        return 104;
+    if (source_key("nat", "Nat=.nat;f=\\ (n:Nat)->Nat="
+                   "{a=1;^ n {Zero=>0;S k=>f k a;}};f 1",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 105;
     if (source(good_three, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 4;
@@ -1497,6 +1537,10 @@ int main(int argc, char **argv) {
         text = named_codomain_source;
     else if (argc == 2 && strcmp(argv[1], "nat-definition") == 0) {
         text = nat_definition_source;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "local-block") == 0) {
+        text = local_block_source;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "shadowed-name") == 0)
