@@ -1454,6 +1454,14 @@ case $(uname -s):$(uname -m) in
             p=book/src/examples/selfhost-eq-word8-no-u8-role.cbor \
             > "$work/root-eq-word8-no-u8-replayed.cbor"
         "$work/root-source-caller" --check-machine-op
+        {
+            sed -n '1,29p' book/src/examples/program-token-seed.sigmal \
+                | sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g'
+            printf '%s\n' octet
+        } | "$work/root-source-caller" --check-token-prefix \
+            > "$work/token-prefix.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/token-prefix.cbor" > /dev/null
         "$work/root-source-caller" --emit-escape \
             > "$work/root-escape.cbor"
         printf '%s' '.p' | "$cli" prove --portable \

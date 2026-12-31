@@ -134,7 +134,10 @@ error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
 mapKernel = \ (code : U8) -> U8 = ^ eqWord8 code 1 {
     True => 7;
-    False => ^ eqWord8 code 2 { True => 8; False => code; };
+    False => ^ eqWord8 code 2 {
+        True => 8;
+        False => ^ eqWord8 code 4 { True => 2; False => code; };
+    };
 };
 smallNat = \ (value : Nat) (total : U64) -> Result U64 U8 =
     ^ value {
@@ -688,11 +691,14 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
         };
         NatRec _ => Result.Err Bytes U8 2;
         Rec _ => Result.Err Bytes U8 2;
-        Op operation => ^ operation {
-            EqWord8 => Result.Ok Bytes U8 (simple.append
-                (.std.core.bytes.toList b"\x82\x15\x67eqWord8") tail);
-            LtWord8 => Result.Ok Bytes U8 (simple.append
-                (.std.core.bytes.toList b"\x82\x15\x67ltWord8") tail);
+        Op operation => {
+            spec = kernel.opSpec operation;
+            ^ smallNat (simple.length spec.name) 0 {
+                Err code => Result.Err Bytes U8 code;
+                Ok size => Result.Ok Bytes U8 (cons 0x82
+                    (cons 21 (simple.head 0x60 size
+                        (simple.append spec.name tail))));
+            }
         };
         FamilyRef index => ^ smallNat index 0 {
             Err code => Result.Err Bytes U8 code;
@@ -4392,8 +4398,8 @@ initialByteList = \ (allowance : U64) -> Check =
     makeInitial allowance byteListFamilies Bool.True;
 initialBool = \ (allowance : U64) -> Check =
     makeInitial allowance boolFamilies Bool.False;
-:: shortcut: this fixed table covers the seed's type roles but not its machine
-:: operations; use checked role lookup for general imported interfaces.
+:: shortcut: this fixed table covers the seed's type roles and closed machine
+:: operation set; use checked role lookup for general imported interfaces.
 initialResult = \ (allowance : U64) -> Check =
     makeInitial allowance
         (appendFamily

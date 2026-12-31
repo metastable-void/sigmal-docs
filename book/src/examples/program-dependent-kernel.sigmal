@@ -42,7 +42,50 @@ cons = List.Cons U8;
 :: DECISION(2026-12-30): Represent the Nat recursor as an applied atom. Why: ordinary application checks every arm and preserves lazy induction hypotheses. Rejected: a separate case term (it duplicates substitution and application rules).
 :: DECISION(2026-12-31): Give unsigned word types and values slot-free atoms. Why: form 19 names a carrier and width, not a package family slot. Rejected: separate atoms for every width (they duplicate checking rules).
 :: DECISION(2026-12-31): Keep machine operations in a closed kernel enum. Why: a proof name cannot add a reduction or a new constant. Rejected: an open operation-name registry (it would extend the trusted core).
-MachineOp = #{ EqWord8; LtWord8; };
+MachineOp = #{ EqWord8; LtWord8; LtWord; LtWord64; BitAnd64;
+    ShiftRight64; WrapAdd64; WrapSub; LowByte; LowWord; Widen;
+    WidenWord; };
+:: Width zero means no second argument or a Bool result.
+OpSpec = &{ id : U8; name : Bytes; input : U8; second : U8; output : U8; };
+opSpec = \ (operation : MachineOp) -> OpSpec = ^ operation {
+    EqWord8 => &{ id = 0; name = bytes.toList b"eqWord8";
+        input = 8; second = 8; output = 0; };
+    LtWord8 => &{ id = 1; name = bytes.toList b"ltWord8";
+        input = 8; second = 8; output = 0; };
+    LtWord => &{ id = 2; name = bytes.toList b"ltWord";
+        input = 32; second = 32; output = 0; };
+    LtWord64 => &{ id = 3; name = bytes.toList b"ltWord64";
+        input = 64; second = 64; output = 0; };
+    BitAnd64 => &{ id = 4; name = bytes.toList b"bitAnd64";
+        input = 64; second = 64; output = 64; };
+    ShiftRight64 => &{ id = 5; name = bytes.toList b"shiftRight64";
+        input = 64; second = 64; output = 64; };
+    WrapAdd64 => &{ id = 6; name = bytes.toList b"wrapAdd64";
+        input = 64; second = 64; output = 64; };
+    WrapSub => &{ id = 7; name = bytes.toList b"wrapSub";
+        input = 32; second = 32; output = 32; };
+    LowByte => &{ id = 8; name = bytes.toList b"lowByte";
+        input = 32; second = 0; output = 8; };
+    LowWord => &{ id = 9; name = bytes.toList b"lowWord";
+        input = 64; second = 0; output = 32; };
+    Widen => &{ id = 10; name = bytes.toList b"widen";
+        input = 8; second = 0; output = 32; };
+    WidenWord => &{ id = 11; name = bytes.toList b"widenWord";
+        input = 32; second = 0; output = 64; };
+};
+machineOps = List.Cons MachineOp MachineOp.EqWord8
+    (List.Cons MachineOp MachineOp.LtWord8
+    (List.Cons MachineOp MachineOp.LtWord
+    (List.Cons MachineOp MachineOp.LtWord64
+    (List.Cons MachineOp MachineOp.BitAnd64
+    (List.Cons MachineOp MachineOp.ShiftRight64
+    (List.Cons MachineOp MachineOp.WrapAdd64
+    (List.Cons MachineOp MachineOp.WrapSub
+    (List.Cons MachineOp MachineOp.LowByte
+    (List.Cons MachineOp MachineOp.LowWord
+    (List.Cons MachineOp MachineOp.Widen
+    (List.Cons MachineOp MachineOp.WidenWord
+        (List.Nil MachineOp))))))))))));
 Atom = #{ Nat; Unit; Word(width : U8); UnitValue; Number(value : U64);
     Bits(info : &{ width : U8; value : U64; }); Successor;
     NatRec(level : Nat);
@@ -83,6 +126,22 @@ Term = #{
     Atom(value : Atom);
     Record(node : &{ form : RecordForm; key : Bytes;
         left : Term; right : Term; });
+};
+opType = \ (operation : MachineOp) (boolType : Term) -> Term = {
+    spec = opSpec operation;
+    result = ^ eqWord8 spec.output 0 {
+        True => boolType;
+        False => Term.Atom (Atom.Word spec.output);
+    };
+    tail = ^ eqWord8 spec.second 0 {
+        True => result;
+        False => Term.Pi (&{
+            left = Term.Atom (Atom.Word spec.second); right = result;
+        });
+    };
+    Term.Pi (&{
+        left = Term.Atom (Atom.Word spec.input); right = tail;
+    })
 };
 Definition = &{ ty : Term; body : Term; };
 Definitions = List Definition;
@@ -216,17 +275,6 @@ boolSlot = \ (families : Families) (slot : Nat) -> Option Nat =
         ProfileWord _ => boolSlot rest (Nat.S slot);
         Structural _ => boolSlot rest (Nat.S slot);
     };
-};
-byteComparisonType = \ (families : Families) (work : Nat)
-    -> Result (Progress Term) U8 = ^ boolSlot families 0 {
-    None => failTerm 2;
-    Some slot => okTerm (Term.Pi (&{
-        left = Term.Atom (Atom.Word 8);
-        right = Term.Pi (&{
-            left = Term.Atom (Atom.Word 8);
-            right = Term.Atom (Atom.FamilyRef slot);
-        });
-    })) work;
 };
 sameBytesWork = \ (work : Nat) -> Bytes -> Bytes
     -> Result (Progress Bool) U8 = ^ work {
@@ -926,11 +974,27 @@ asByteCall = \ (term : Term) -> Option ByteCall = ^ asApp term {
         Let _ => Option.None ByteCall; Record _ => Option.None ByteCall;
     };
 };
-byteBits = \ (term : Term) -> Option U64 = ^ term {
+asMachineOp = \ (term : Term) -> Option MachineOp = ^ term {
     Atom atom => ^ atom {
-        Bits info => ^ eqWord8 info.width 8 {
+        Op operation => Option.Some MachineOp operation;
+        Nat => Option.None MachineOp; Unit => Option.None MachineOp;
+        Word _ => Option.None MachineOp;
+        UnitValue => Option.None MachineOp;
+        Number _ => Option.None MachineOp; Bits _ => Option.None MachineOp;
+        Successor => Option.None MachineOp; NatRec _ => Option.None MachineOp;
+        Rec _ => Option.None MachineOp; FamilyRef _ => Option.None MachineOp;
+        ConstructorRef _ => Option.None MachineOp;
+    };
+    Var _ => Option.None MachineOp; Def _ => Option.None MachineOp;
+    Sort _ => Option.None MachineOp; Pi _ => Option.None MachineOp;
+    Lam _ => Option.None MachineOp; App _ => Option.None MachineOp;
+    Let _ => Option.None MachineOp; Record _ => Option.None MachineOp;
+};
+wordBits = \ (width : U8) (term : Term) -> Option U64 = ^ term {
+    Atom atom => ^ atom {
+        Bits info => ^ eqWord8 info.width width {
             False => Option.None U64;
-            True => ^ ltWord64 info.value 256 {
+            True => ^ validWordBits width info.value {
                 False => Option.None U64;
                 True => Option.Some U64 info.value;
             };
@@ -962,28 +1026,60 @@ boolValueTerm = \ (slot : Nat) (value : Bool) -> Term = Term.Atom
         True => bytes.toList b"True";
     };
 }));
+byteComparison = \ (operation : MachineOp) (a : U64) (b : U64)
+    -> Option Bool = ^ operation {
+    EqWord8 => Option.Some Bool (eqWord64 a b);
+    LtWord8 => Option.Some Bool (ltWord64 a b);
+    LtWord => Option.None Bool; LtWord64 => Option.None Bool;
+    BitAnd64 => Option.None Bool; ShiftRight64 => Option.None Bool;
+    WrapAdd64 => Option.None Bool; WrapSub => Option.None Bool;
+    LowByte => Option.None Bool; LowWord => Option.None Bool;
+    Widen => Option.None Bool; WidenWord => Option.None Bool;
+};
 foldByte = \ (normalize : Term -> Nat -> Result (Progress Term) U8)
     (families : Families) (call : ByteCall) (right : Term) (work : Nat)
     -> Result (Progress Term) U8 =
     ^ normalize call.first work {
     Err code => failTerm code;
-    Ok first => ^ byteBits first.value {
+    Ok first => ^ wordBits (opSpec call.operation).input first.value {
         None => okTerm (byteCall call.operation first.value right)
             first.work;
         Some a => ^ normalize right first.work {
             Err code => failTerm code;
-            Ok second => ^ byteBits second.value {
+            Ok second => ^ wordBits (opSpec call.operation).second
+                second.value {
                 None => okTerm (byteCall call.operation first.value second.value)
                     second.work;
-                Some b => ^ boolSlot families 0 {
-                    None => failTerm 2;
-                    Some slot => okTerm (boolValueTerm slot
-                        (^ call.operation {
-                            EqWord8 => eqWord64 a b;
-                            LtWord8 => ltWord64 a b;
-                        })) second.work;
+                Some b => ^ byteComparison call.operation a b {
+                    :: shortcut: closed non-byte calls need checked reduction rules; extend the versioned profile before accepting them.
+                    None => failTerm 4;
+                    Some value => ^ boolSlot families 0 {
+                        None => failTerm 2;
+                        Some slot => okTerm (boolValueTerm slot value)
+                            second.work;
+                    };
                 };
             };
+        };
+    };
+};
+foldUnaryMachine = \ (normalize : Term -> Nat
+        -> Result (Progress Term) U8)
+    (operation : MachineOp) (argument : Term) (work : Nat)
+    -> Result (Progress Term) U8 =
+    ^ eqWord8 (opSpec operation).second 0 {
+    False => okTerm (Term.App (&{
+        left = Term.Atom (Atom.Op operation); right = argument;
+    })) work;
+    True => ^ normalize argument work {
+        Err code => failTerm code;
+        Ok reduced => ^ wordBits (opSpec operation).input reduced.value {
+            :: shortcut: closed unary calls need checked reduction rules; extend the versioned profile before accepting them.
+            Some _ => failTerm 4;
+            None => okTerm (Term.App (&{
+                left = Term.Atom (Atom.Op operation);
+                right = reduced.value;
+            })) reduced.work;
         };
     };
 };
@@ -1540,9 +1636,14 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                         EntryEnd => failTerm 2; EntryField => failTerm 2;
                         Literal => failTerm 2;
                     };
-                    Atom _ => okTerm (Term.App (&{
-                        left = function.value; right = p.right;
-                    })) function.work;
+                    Atom _ => ^ asMachineOp function.value {
+                        None => okTerm (Term.App (&{
+                            left = function.value; right = p.right;
+                        })) function.work;
+                        Some operation => foldUnaryMachine
+                            (whnf rest families defs) operation
+                            p.right function.work;
+                    };
                 };
             };
         };
@@ -1623,14 +1724,7 @@ sameAtom = \ (a : Atom) (b : Atom) -> Bool = ^ a {
     };
     Rec _ => Bool.False;
     Op operation => ^ b {
-        Op other => ^ operation {
-            EqWord8 => ^ other {
-                EqWord8 => Bool.True; LtWord8 => Bool.False;
-            };
-            LtWord8 => ^ other {
-                EqWord8 => Bool.False; LtWord8 => Bool.True;
-            };
-        };
+        Op other => eqWord8 (opSpec operation).id (opSpec other).id;
         Nat => Bool.False; Unit => Bool.False; Word _ => Bool.False;
         UnitValue => Bool.False; Number _ => Bool.False; Bits _ => Bool.False;
         Successor => Bool.False; NatRec _ => Bool.False; Rec _ => Bool.False;
@@ -2142,9 +2236,15 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Def _ => okConv Bool.False b.work pairs;
                     Sort _ => okConv Bool.False b.work pairs;
                     Pi _ => okConv Bool.False b.work pairs;
-                    App _ => okConv Bool.False b.work pairs;
+                    App _ => ^ asByteCall b.value {
+                        None => okConv Bool.False b.work pairs;
+                        Some _ => failConv 4;
+                    };
                     Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
-                    Atom _ => okConv Bool.False b.work pairs;
+                    Atom _ => ^ asMachineOp b.value {
+                        None => okConv Bool.False b.work pairs;
+                        Some _ => failConv 4;
+                    };
                 };
                 App p => ^ b.value {
                     App q => ^ convInner rest families defs p.left q.left b.work pairs {
@@ -2158,7 +2258,10 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Def _ => okConv Bool.False b.work pairs;
                     Sort _ => okConv Bool.False b.work pairs;
                     Pi _ => okConv Bool.False b.work pairs;
-                    Lam _ => okConv Bool.False b.work pairs;
+                    Lam _ => ^ asByteCall a.value {
+                        None => okConv Bool.False b.work pairs;
+                        Some _ => failConv 4;
+                    };
                     Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => ^ predecessor a.value {
                         None => okConv Bool.False b.work pairs;
@@ -2178,7 +2281,10 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Def _ => okConv Bool.False b.work pairs;
                     Sort _ => okConv Bool.False b.work pairs;
                     Pi _ => okConv Bool.False b.work pairs;
-                    Lam _ => okConv Bool.False b.work pairs;
+                    Lam _ => ^ asMachineOp a.value {
+                        None => okConv Bool.False b.work pairs;
+                        Some _ => failConv 4;
+                    };
                     App _ => convInner rest families defs b.value a.value b.work pairs;
                     Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                 };
@@ -2413,9 +2519,13 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         };
                     };
                 };
-                Op operation => ^ operation {
-                    EqWord8 => byteComparisonType families spare;
-                    LtWord8 => byteComparisonType families spare;
+                Op operation => ^ eqWord8 (opSpec operation).output 0 {
+                    True => ^ boolSlot families 0 {
+                        None => failTerm 2;
+                        Some slot => okTerm (opType operation
+                            (Term.Atom (Atom.FamilyRef slot))) spare;
+                    };
+                    False => okTerm (opType operation (Term.Sort 0)) spare;
                 };
                 FamilyRef index => ^ familyAt index families {
                     None => failTerm 2;
@@ -2864,7 +2974,9 @@ checkPackage = \ (fuel : Nat) (families : Families)
 };
 
 &{
-    Atom = Atom; MachineOp = MachineOp; u8Atom = u8Atom;
+    Atom = Atom; MachineOp = MachineOp; OpSpec = OpSpec;
+    opSpec = opSpec; machineOps = machineOps; opType = opType;
+    u8Atom = u8Atom;
     Term = Term; RecordForm = RecordForm;
     Definition = Definition;
     Definitions = Definitions; Context = Context;

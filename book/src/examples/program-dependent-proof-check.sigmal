@@ -8,8 +8,9 @@
 :: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
 :: and closed Nat, Unit, or word fields. Result construction checks both payload
 :: types; Result elimination is outside this seed.
-:: Version 3 admits the checked eqWord8 and ltWord8 machine operations.
-:: Closed byte calls fold in the shared kernel; calls on unknown bytes stay neutral.
+:: Version 3 admits the twelve checked machine operations used by the token seed.
+:: Closed eqWord8 and ltWord8 calls fold; other closed calls are unsupported.
+:: Calls on unknown words stay neutral.
 :: shortcut: compare this fold with the ordinary U8Ops definitions before
 :: treating this seed as an independent proof checker.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
@@ -38,7 +39,8 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-&{ Atom; MachineOp; Term; RecordForm; Definition; Definitions; Family; Families;
+&{ Atom; MachineOp; opSpec; machineOps; Term; RecordForm;
+   Definition; Definitions; Family; Families;
    noFamilies; boolKeys;
    standardFamilies; sameNat; ltNat; pred; at; familyAt;
    sameBytes; orderedEnumKeyList; validWordBits; checkPackage;
@@ -240,25 +242,32 @@ readText = \ (input : Bytes) -> Result (Parsed Bytes) U8 =
     Err code => Result.Err (Parsed Bytes) U8 code;
     Ok length => takeBytes length.value length.rest;
 };
+findProfileOp = \ (name : Bytes) (remaining : List MachineOp)
+    -> Option MachineOp = ^ remaining {
+    Nil => Option.None MachineOp;
+    Cons first rest => ^ sameBytes name (opSpec first).name {
+        True => Option.Some MachineOp first;
+        False => findProfileOp name rest;
+    };
+};
 readProfileOp = \ (scope : Scope) (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readText input {
     Err code => Result.Err (Parsed Term) U8 code;
     Ok name => {
-        operation = ^ sameBytes name.value (bytes.toList b"eqWord8") {
-            True => Option.Some MachineOp MachineOp.EqWord8;
-            False => ^ sameBytes name.value (bytes.toList b"ltWord8") {
-                True => Option.Some MachineOp MachineOp.LtWord8;
-                False => Option.None MachineOp;
-            };
-        };
-        ^ operation {
+        ^ findProfileOp name.value machineOps {
             None => Result.Err (Parsed Term) U8 4;
-            Some found => ^ boolSlot scope.families 0 {
-                None => Result.Err (Parsed Term) U8 4;
-                Some _ => Result.Ok (Parsed Term) U8 (&{
+            Some found => {
+                parsed = Result.Ok (Parsed Term) U8 (&{
                     value = Term.Atom (Atom.Op found);
                     rest = name.rest;
                 });
+                ^ eqWord8 (opSpec found).output 0 {
+                    False => parsed;
+                    True => ^ boolSlot scope.families 0 {
+                        None => Result.Err (Parsed Term) U8 4;
+                        Some _ => parsed;
+                    };
+                }
             };
         }
     };

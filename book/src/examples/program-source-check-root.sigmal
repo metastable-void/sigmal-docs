@@ -25,8 +25,6 @@ keyResult = .std.core.bytes.toList b"Result";
 keyU8 = .std.core.bytes.toList b"U8";
 keyU32 = .std.core.bytes.toList b"U32";
 keyU64 = .std.core.bytes.toList b"U64";
-keyEqWord8 = .std.core.bytes.toList b"eqWord8";
-keyLtWord8 = .std.core.bytes.toList b"ltWord8";
 emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
 emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0) (Term.Sort 0);
 listKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Sort 0; });
@@ -45,29 +43,32 @@ coreEntries = record RecordForm.EntryField keyBool
     (record RecordForm.EntryField keyResult
         (Term.Atom (Atom.FamilyRef 5)) emptyEntries)));
 coreValue = record RecordForm.Literal nil coreRow coreEntries;
-bytePredicate = Term.Pi (&{
-    left = Term.Atom (Atom.Word 8);
-    right = Term.Pi (&{
-        left = Term.Atom (Atom.Word 8);
-        right = Term.Atom (Atom.FamilyRef 4);
-    });
-});
+opRows = \ (remaining : List kernel.MachineOp) -> Term =
+    ^ remaining {
+    Nil => emptyRow;
+    Cons operation rest => record RecordForm.RowField
+        (kernel.opSpec operation).name
+        (kernel.opType operation (Term.Atom (Atom.FamilyRef 4)))
+        (opRows rest);
+};
+opEntries = \ (remaining : List kernel.MachineOp) -> Term =
+    ^ remaining {
+    Nil => emptyEntries;
+    Cons operation rest => record RecordForm.EntryField
+        (kernel.opSpec operation).name
+        (Term.Atom (Atom.Op operation)) (opEntries rest);
+};
 machineRow = record RecordForm.RowField keyU8 (Term.Sort 0)
     (record RecordForm.RowField keyU32 (Term.Sort 0)
     (record RecordForm.RowField keyU64 (Term.Sort 0)
-    (record RecordForm.RowField keyEqWord8 bytePredicate
-    (record RecordForm.RowField keyLtWord8 bytePredicate emptyRow))));
+        (opRows kernel.machineOps)));
 machineEntries = record RecordForm.EntryField keyU8
     (Term.Atom (Atom.Word 8))
     (record RecordForm.EntryField keyU32
         (Term.Atom (Atom.Word 32))
     (record RecordForm.EntryField keyU64
         (Term.Atom (Atom.Word 64))
-    (record RecordForm.EntryField keyEqWord8
-        (Term.Atom (Atom.Op kernel.MachineOp.EqWord8))
-    (record RecordForm.EntryField keyLtWord8
-        (Term.Atom (Atom.Op kernel.MachineOp.LtWord8))
-        emptyEntries))));
+        (opEntries kernel.machineOps)));
 machineValue = record RecordForm.Literal nil machineRow machineEntries;
 rootRow = record RecordForm.RowField keyCore coreRow
     (record RecordForm.RowField keyMachine machineRow emptyRow);

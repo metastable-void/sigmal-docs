@@ -9,25 +9,25 @@ extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
 extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *,
                           size_t, size_t *, uint64_t *, size_t);
 
-static uint64_t source_scratch[4194305];
-static uint64_t proof_scratch[1048577];
+static uint64_t source_scratch[8388609];
+static uint64_t proof_scratch[4194305];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
 
 static int source_with_allowance(const char *key, const char *text,
                                  uint32_t allowance, uint8_t *output,
                                  size_t capacity, size_t *length) {
-    uint8_t input[512] = {0};
+    uint8_t input[8192] = {0};
     size_t key_size = strlen(key), text_size = strlen(text);
     if (key_size > 255 || key_size + text_size + 2 > sizeof(input))
         return -1;
     input[1] = (uint8_t)key_size;
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
-    source_scratch[4194304] = guard;
+    source_scratch[8388608] = guard;
     int status = rootSourceCheck(input, key_size + text_size + 2, allowance,
                                  output, capacity, length, source_scratch,
-                                 4194304);
-    return source_scratch[4194304] == guard ? status : -1;
+                                 8388608);
+    return source_scratch[8388608] == guard ? status : -1;
 }
 
 static int source(const char *key, const char *text, uint8_t *output,
@@ -36,16 +36,16 @@ static int source(const char *key, const char *text, uint8_t *output,
 }
 
 static int replays(const uint8_t *package, size_t length) {
-    uint8_t input[4097], output[8] = {0};
+    uint8_t input[32769], output[8] = {0};
     size_t written = 0;
     if (length > sizeof(input) - 1)
         return 0;
     input[0] = 17;
     memcpy(input + 1, package, length);
-    proof_scratch[1048576] = guard;
+    proof_scratch[4194304] = guard;
     return dependentProof(input, length + 1, 8192, output, sizeof(output),
-                          &written, proof_scratch, 1048576) == 0 &&
-           proof_scratch[1048576] == guard && written == 1 && output[0] == 1;
+                          &written, proof_scratch, 4194304) == 0 &&
+           proof_scratch[4194304] == guard && written == 1 && output[0] == 1;
 }
 
 int main(int argc, char **argv) {
@@ -135,12 +135,13 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-lt-word8") != 0 &&
                      strcmp(argv[1], "--emit-escape") != 0 &&
                      strcmp(argv[1], "--check-machine-op") != 0 &&
+                     strcmp(argv[1], "--check-token-prefix") != 0 &&
                      strcmp(argv[1], "--check-word-cases") != 0 &&
                      strcmp(argv[1], "--check-word-matches") != 0))
         return 1;
     if (argc == 2 && strcmp(argv[1], "--check-word-matches") == 0) {
         uint8_t answer[8];
-        uint8_t proof[4096];
+        uint8_t proof[8192];
         size_t length = 0;
         if (source("seed",
                    "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
@@ -218,6 +219,35 @@ int main(int argc, char **argv) {
             return 50;
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--check-token-prefix") == 0) {
+        char text[8192];
+        uint8_t proof[32768];
+        size_t size = fread(text, 1, sizeof(text) - 1, stdin);
+        if (size == 0 || size == sizeof(text) - 1 ||
+            memchr(text, 0, size) != NULL || ferror(stdin))
+            return 65;
+        text[size] = 0;
+        int status = source_with_allowance("seed", text, 65536, proof,
+                                           sizeof(proof), &length);
+        if (status != 0) {
+            fprintf(stderr, "token prefix: status %d, code %u\n", status,
+                    length == 1 ? proof[0] : 0);
+            return 66;
+        }
+        if (!replays(proof, length)) {
+            fprintf(stderr, "token prefix: proof length %zu, replay failed\n", length);
+            uint8_t input[32769], output[8] = {0};
+            size_t written = 0;
+            input[0] = 17;
+            memcpy(input + 1, proof, length);
+            int replay_status = dependentProof(input, length + 1, 8192,
+                output, sizeof(output), &written, proof_scratch, 4194304);
+            fprintf(stderr, "token prefix: replay status %d, written %zu, code %u\n",
+                    replay_status, written, written == 1 ? output[0] : 0);
+            return 67;
+        }
+        return fwrite(proof, 1, length, stdout) == length ? 0 : 68;
+    }
     if (argc == 2 && strcmp(argv[1], "--check-machine-op") == 0) {
         if (source("seed",
                    "&{ Bool; } = .seed.core; "
@@ -273,6 +303,101 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 58;
+        static const struct {
+            const char *name, *input, *output;
+            unsigned arity;
+        } operations[] = {
+            {"eqWord8", "U8", "Bool", 2},
+            {"ltWord8", "U8", "Bool", 2},
+            {"ltWord", "U32", "Bool", 2},
+            {"ltWord64", "U64", "Bool", 2},
+            {"bitAnd64", "U64", "U64", 2},
+            {"shiftRight64", "U64", "U64", 2},
+            {"wrapAdd64", "U64", "U64", 2},
+            {"wrapSub", "U32", "U32", 2},
+            {"lowByte", "U32", "U8", 1},
+            {"lowWord", "U64", "U32", 1},
+            {"widen", "U8", "U32", 1},
+            {"widenWord", "U32", "U64", 1},
+        };
+        for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
+            char text[256];
+            char second[24] = "";
+            if (operations[i].arity == 2 &&
+                snprintf(second, sizeof(second), " (y : %s)",
+                         operations[i].input) >= (int)sizeof(second))
+                return 59;
+            const char *call = operations[i].arity == 2 ? " y" : "";
+            int count = snprintf(text, sizeof(text),
+                "&{ Bool; } = .seed.core; "
+                "&{ U8; U32; U64; %s; } = .seed.machine; "
+                "\\ (x : %s) %s -> %s = %s x%s",
+                operations[i].name, operations[i].input, second,
+                operations[i].output, operations[i].name, call);
+            if (count < 0 || (size_t)count >= sizeof(text) ||
+                source("seed", text, proof, sizeof(proof), &length) != 0 ||
+                !replays(proof, length))
+                return 59;
+        }
+        if (source("seed",
+                   "&{ U8; U32; lowByte; } = .seed.machine; "
+                   "\\ (x : U8) -> U8 = lowByte x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 60;
+        if (source("seed",
+                   "&{ U64; wrapAdd64; } = .seed.machine; "
+                   "\\ (P : U64 -> $ { 0 }) (y : U64) "
+                   "(x : P (wrapAdd64 y 1)) "
+                   "-> P (wrapAdd64 y 1) = x",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 61;
+        if (source("seed",
+                   "&{ U64; wrapAdd64; bitAnd64; } = .seed.machine; "
+                   "\\ (P : U64 -> $ { 0 }) (y : U64) "
+                   "(x : P (wrapAdd64 y 1)) "
+                   "-> P (bitAnd64 y 1) = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 62;
+        if (source("seed",
+                   "&{ U64; wrapAdd64; } = .seed.machine; "
+                   "\\ (P : U64 -> $ { 0 }) "
+                   "(x : P (wrapAdd64 1 2)) -> P 3 = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 2)
+            return 63;
+        if (source("seed",
+                   "&{ U8; U32; lowByte; } = .seed.machine; "
+                   "\\ (P : U8 -> $ { 0 }) "
+                   "(x : P (lowByte 3)) -> P 3 = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 2)
+            return 64;
+        if (source("seed",
+                   "&{ U64; wrapAdd64; shiftRight64; } = .seed.machine; "
+                   "\\ (P : (U64 -> U64 -> U64) -> $ { 0 }) "
+                   "(x : P wrapAdd64) -> P shiftRight64 = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 69;
+        if (source("seed",
+                   "&{ U32; wrapSub; } = .seed.machine; "
+                   "\\ (P : (U32 -> U32) -> $ { 0 }) "
+                   "(x : P (wrapSub 2)) "
+                   "-> P (\\ (y : U32) -> U32 = wrapSub 2 y) = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 2)
+            return 70;
+        if (source("seed",
+                   "&{ U32; wrapSub; } = .seed.machine; "
+                   "\\ (P : (U32 -> U32) -> $ { 0 }) "
+                   "(x : P (\\ (y : U32) -> U32 = wrapSub 2 y)) "
+                   "-> P (wrapSub 2) = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 2)
+            return 71;
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
