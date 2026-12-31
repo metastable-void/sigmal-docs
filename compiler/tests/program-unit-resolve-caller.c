@@ -122,6 +122,59 @@ int check_unit_resolve(void) {
     scratch[524288] = UINT64_C(0x123456789abcdef0);
     if (run("", 0, 10, output, &length) != 0 || length != 0)
         return 1;
+    if (run_key("std", "&{ List; Nat; } = .std.core; Nat", 0, 100,
+                output, &length) != 0 || length != 9 * 17 ||
+        !row(output, 0, 10, 19, 0) || !row(output, 1, 15, 23, 27) ||
+        !row(output, 2, 19, 3, 7) || !row(output, 3, 9, 3, 28) ||
+        !row(output, 4, 10, 19, 0) || !row(output, 5, 15, 23, 27) ||
+        !row(output, 6, 19, 9, 12) || !row(output, 7, 9, 9, 28) ||
+        !row(output, 8, 8, 29, 9))
+        return 201;
+    if (run_key("std", "&{ Nat; Nat; } = .std.core; Nat", 0, 100,
+                output, &length) != 4 || length != 1 || output[0] != 6)
+        return 202;
+    if (run_key("std", "&{ Nat; } = .missing.core; Nat", 0, 100,
+                output, &length) != 4 || length != 1 || output[0] != 5)
+        return 203;
+    if (run_key("std", "&{} = .std.core;", 0, 100,
+                output, &length) != 4 || length != 1 || output[0] != 1)
+        return 204;
+    if (run_key("std", "&{ Nat } = .std.core; Nat", 0, 100,
+                output, &length) != 0 || length != 5 * 17 ||
+        !row(output, 0, 10, 12, 0) || !row(output, 1, 15, 16, 20) ||
+        !row(output, 2, 19, 3, 6) || !row(output, 3, 9, 3, 21) ||
+        !row(output, 4, 8, 22, 3))
+        return 205;
+    if (run_key("std", "&{ _; } = .std.core;", 0, 100,
+                output, &length) != 4 || length != 1 || output[0] != 2)
+        return 206;
+    if (run_two("nat", "std", "&{ Nat; }=.std;Nat",
+                output, &length) != 0 || length != 4 * 17 ||
+        !row(output, 0, 10, 11, 1) || !row(output, 1, 19, 3, 6) ||
+        !row(output, 2, 9, 3, 15) || !row(output, 3, 8, 15, 3))
+        return 207;
+    if (run_key("std", "&{ Nat } = .std.core.value; Nat", 0, 100,
+                output, &length) != 0 || length != 6 * 17 ||
+        !row(output, 1, 15, 16, 20) ||
+        !row(output, 2, 15, 21, 26) ||
+        !row(output, 3, 19, 3, 6))
+        return 208;
+    if (run_key("std", "Nat=1;&{ Nat; }=.std;Nat", 0, 100,
+                output, &length) != 4 || length != 1 || output[0] != 6)
+        return 209;
+    if (run("&{ x = 1; }", 0, 100, output, &length) != 4 ||
+        length != 1 || output[0] != 2)
+        return 210;
+    if (run_key("std", "&{ a; b; c; } = .std.a.b.c.d.e;", 0, 30,
+                output, &length) != 4 || length != 1 || output[0] != 3)
+        return 211;
+    if (run_key("std", "&{ a; b; c; d; } = .std.p.p.p.p.p.p;", 0, 130,
+                output, &length) != 0 || length != 36 * 17)
+        return 212;
+    if (run_key("std", "&{ a; b; c; d; } = .std.p.p.p.p.p.p; "
+                 "&{ e; f; g; h; } = .std.p.p.p.p.p.p;", 0, 130,
+                output, &length) != 4 || length != 1 || output[0] != 3)
+        return 213;
     if (run_two("nat", "list", "Nat=.nat;List=.list;Nat",
                 output, &length) != 0 || length != 5 * 17 ||
         !row(output, 0, 10, 5, 0) || !row(output, 2, 10, 15, 1) ||
@@ -472,7 +525,7 @@ int check_unit_resolve(void) {
     if (!fails("x : Nat = 1; x", 0, 20, 2) ||
         !fails("f x = 1; x", 0, 20, 2) ||
         !fails("_ = 1;", 0, 20, 2) ||
-        !fails("&{ Nat; } = .std.core; Nat", 0, 30, 2) ||
+        !fails("&{ Nat = renamed; } = .std.core; Nat", 0, 30, 2) ||
         !fails("a = ({ x = 1; x });", 0, 30, 2) ||
         !fails("a = (1; a", 0, 20, 1))
         return 18;

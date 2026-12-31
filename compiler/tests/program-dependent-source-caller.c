@@ -616,6 +616,10 @@ int check_dependent_source(void) {
         return 1;
     if (!replays(package, length))
         return 2;
+    if (source_key("nat", "&{ Zero; S; } = .nat; S Zero",
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 128;
     if (source(good_three, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 4;

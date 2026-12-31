@@ -12,6 +12,8 @@ bytes = .std.core.bytes;
 :: The caller resolves names, pins source bytes and supplies checked rows.
 :: Row kind 10 denotes the caller's standard Nat type. Call `finish` only after
 :: confirmed EOF on the pinned source; it emits a version 2 proof package.
+:: Kind 19 marks a record field selected by a binding and returns unsupported
+:: until record checking is available; kind 15 still marks an ordinary path.
 :: Code 7 means ill-typed source;
 :: code 8 means malformed checked rows or a short source window.
 :: This elaborator is not a dependent Sigmal checker.
@@ -459,7 +461,7 @@ hasSpan = \ (kind : U8) -> Bool = ^ ltWord8 kind 4 {
         False => ^ eqWord8 kind 9 {
             True => Bool.True;
             False => ^ ltWord8 kind 16 {
-                False => ^ ltWord8 kind 19 {
+                False => ^ ltWord8 kind 20 {
                     True => Bool.True;
                     False => Bool.False;
                 };
@@ -519,7 +521,7 @@ applyRow = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
                                     True => Result.Err Check U8 2;
                                     False => ^ ltWord8 11 t.kind {
                                         False => Result.Err Check U8 8;
-                                        True => ^ ltWord8 t.kind 19 {
+                                        True => ^ ltWord8 t.kind 20 {
                                             True => Result.Err Check U8 2;
                                             False => Result.Err Check U8 8;
                                         };

@@ -176,6 +176,7 @@ int check_source_check(void) {
         !fails("f=\\ (x : Nat) -> Nat = Nat;f", 7) ||
         !fails("a=b;b=0;a", 5) ||
         !fails("a=0;a=1;a", 6) ||
+        !fails("&{ Zero; } = .nat; Zero", 2) ||
         !fails("$ { 0 }", 2) ||
         !fails("Nat.Nil", 2) ||
         !fails("18446744073709551616", 2))

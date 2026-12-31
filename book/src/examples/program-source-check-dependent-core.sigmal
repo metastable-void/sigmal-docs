@@ -4,6 +4,8 @@
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
+:: Kind 19 is an opened record field, distinct from kind-15 constructor or
+:: path projection; this checker returns unsupported until it checks records.
 :: Nat, List, and structural enum matches lower to their
 :: shared-kernel eliminators. A recursive Nat or List match can keep one
 :: trailing parameter unchanged. Enum branches follow constructor keys,
@@ -2843,8 +2845,13 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                             t.kind 18 {
                                                             True => enumClose
                                                                 s t;
-                                                            False => Result.Err
-                                                                Check U8 8;
+                                                            False => ^ eqWord8
+                                                                t.kind 19 {
+                                                                True => Result.Err
+                                                                    Check U8 2;
+                                                                False => Result.Err
+                                                                    Check U8 8;
+                                                            };
                                                         };
                                                     };
                                                 };

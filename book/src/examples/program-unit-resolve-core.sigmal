@@ -14,7 +14,8 @@
 :: checker profile; every key in a multi-key frame must be nonempty and distinct.
 :: The U32 word limits parser steps after scanning, including EOF. A
 :: `$ { numeral }` becomes one synthetic parser step (two token records) and
-:: spends one unit.
+:: spends one unit. Selection also charges each emitted row against that word;
+:: path tokens are charged individually, so the charge can exceed the rows.
 :: Braces keep match-arm semicolons inside the item; the parser checks their
 :: structure. The resolver gives each match-arm binder kind-6/7 scope.
 :: Ok rows are postorder parser rows; kind 8 replaces a bound name and has
@@ -26,6 +27,12 @@
 :: its kind-2 numeral child; its span covers the whole expression.
 :: Kind 16 opens the current definition's name for a direct lambda or
 :: structural enum that refers to itself; the checker validates each use.
+:: A whole-unit `&{ name; ... } = .root.field;` selection emits one ordinary
+:: definition per selected name. Its kind-10 root row, kind-15 path rows,
+:: and kind-19 selection row retain the external value's provenance. A checker
+:: must confirm that the final receiver is a record before accepting kind 19.
+:: This seed accepts bare text
+:: selectors and a root followed by bare text projections.
 :: shortcut: name resolution also offers that name in the lambda header;
 :: the checker rejects a header use but reports malformed rows instead of
 :: an unbound name. Narrow the resolver scope in the full item parser.
@@ -510,6 +517,171 @@ parseInitializer = \ (source : Bytes) (base : U64) (size : U64)
         };
     };
 };
+SelectionHead = &{ keys : Rows; initializer : Rows; };
+Selection = &{ names : Bindings; out : Chunks; remaining : Nat; };
+RootPath = &{ root : Row; projections : Rows; };
+:: shortcut: selection repeats path rows for each key; use checked row storage
+:: before accepting large units with many selectors and long paths.
+closeSelection = \ (acc : Rows) (rest : Rows)
+    -> Result SelectionHead U8 = ^ acc {
+    Nil => Result.Err SelectionHead U8 1;
+    Cons _ _ => ^ rest {
+        Nil => Result.Err SelectionHead U8 1;
+        Cons equals initializer => ^ eqWord8 equals.kind 61 {
+            False => Result.Err SelectionHead U8 1;
+            True => Result.Ok SelectionHead U8 (&{
+                keys = reverse acc empty; initializer = initializer;
+            });
+        };
+    };
+};
+selectionKeys = \ (rows : Rows) (acc : Rows) (afterKey : Bool)
+    -> Result SelectionHead U8 = ^ rows {
+    Nil => Result.Err SelectionHead U8 1;
+    Cons item rest => ^ afterKey {
+        True => ^ eqWord8 item.kind 59 {
+            False => ^ eqWord8 item.kind 125 {
+                True => closeSelection acc rest;
+                False => Result.Err SelectionHead U8 2;
+            };
+            True => selectionKeys rest acc Bool.False;
+        };
+        False => ^ eqWord8 item.kind 125 {
+            True => closeSelection acc rest;
+            False => ^ eqWord8 item.kind 1 {
+                False => Result.Err SelectionHead U8 2;
+                True => selectionKeys rest (row item acc) Bool.True;
+            };
+        };
+    };
+};
+validProjections = \ (rows : Rows) (expectKey : Bool) -> Bool = ^ rows {
+    Nil => ^ expectKey { True => Bool.False; False => Bool.True; };
+    Cons item rest => ^ expectKey {
+        True => ^ eqWord8 item.kind 1 {
+            False => Bool.False;
+            True => validProjections rest Bool.False;
+        };
+        False => ^ eqWord8 item.kind 46 {
+            False => Bool.False;
+            True => validProjections rest Bool.True;
+        };
+    };
+};
+rootPath = \ (rows : Rows) -> Result RootPath U8 = ^ rows {
+    Nil => Result.Err RootPath U8 1;
+    Cons dot rest => ^ eqWord8 dot.kind 46 {
+        False => Result.Err RootPath U8 2;
+        True => ^ rest {
+            Nil => Result.Err RootPath U8 1;
+            Cons root tail => ^ eqWord8 root.kind 1 {
+                False => Result.Err RootPath U8 2;
+                True => ^ validProjections tail Bool.False {
+                    False => Result.Err RootPath U8 2;
+                    True => Result.Ok RootPath U8 (&{
+                        root = root; projections = tail;
+                    });
+                };
+            };
+        };
+    };
+};
+projectionRows = \ (rows : Rows) (tail : Bytes) (expectKey : Bool)
+    -> Bytes = ^ rows {
+    Nil => tail;
+    Cons item rest => ^ expectKey {
+        True => record 15 item.first item.end
+            (projectionRows rest tail Bool.False);
+        False => projectionRows rest tail Bool.True;
+    };
+};
+discardKey = \ (source : Bytes) (base : U64) (key : Row) -> Bool =
+    ^ eqWord64 (wrapSub64 key.end key.first) 1 {
+    False => Bool.False;
+    True => ^ at source base key.first {
+        Nil => Bool.False;
+        Cons byte _ => eqWord8 byte 95;
+    };
+};
+spendThree = \ (fuel : Nat) -> Option Nat = ^ fuel {
+    Zero => Option.None Nat;
+    S one => ^ one {
+        Zero => Option.None Nat;
+        S two => ^ two {
+            Zero => Option.None Nat;
+            S left => Option.Some Nat left;
+        };
+    };
+};
+spendPath = \ (rows : Rows) (fuel : Nat) -> Option Nat = ^ rows {
+    Nil => Option.Some Nat fuel;
+    Cons _ rest => ^ fuel {
+        Zero => Option.None Nat;
+        S left => spendPath rest left;
+    };
+};
+selected = \ (keys : Rows) (source : Bytes) (base : U64)
+    (size : U64) (names : Bindings) (out : Chunks)
+    (path : RootPath) (slot : U64) (end : U64) (fuel : Nat)
+    -> Result Selection U8 = ^ keys {
+    Nil => Result.Ok Selection U8 (&{
+        names = names; out = out; remaining = fuel;
+    });
+    Cons key rest => ^ spendThree fuel {
+        None => Result.Err Selection U8 3;
+        Some afterBase => ^ spendPath path.projections afterBase {
+            None => Result.Err Selection U8 3;
+            Some left => ^ discardKey source base key {
+                True => Result.Err Selection U8 2;
+                False => ^ lookup source base size key.first key.end names {
+                    Some _ => Result.Err Selection U8 6;
+                    None => selected rest source base size
+                        (binding (&{ first = key.first; end = key.end;
+                            text = at source base key.first; }) names)
+                        (chunk (record 10 path.root.first slot
+                            (projectionRows path.projections
+                            (record 19 key.first key.end
+                            (record 9 key.first end nil)) Bool.False)) out)
+                        path slot end left;
+                };
+            };
+        };
+    };
+};
+selectItem = \ (first : Row) (rest : Rows) (stop : U8)
+    (stopEnd : U64) (source : Bytes) (base : U64) (size : U64)
+    (names : Bindings) (out : Chunks) (externals : Externals)
+    (remaining : Nat)
+    -> Result (Option Selection) U8 = ^ eqWord8 first.kind 38 {
+    False => Result.Ok (Option Selection) U8 (Option.None Selection);
+    True => ^ rest {
+        Nil => Result.Ok (Option Selection) U8 (Option.None Selection);
+        Cons open fields => ^ eqWord8 open.kind 123 {
+            False => Result.Ok (Option Selection) U8
+                (Option.None Selection);
+            True => ^ eqWord8 stop 59 {
+                False => Result.Ok (Option Selection) U8
+                    (Option.None Selection);
+                True => ^ selectionKeys fields empty Bool.False {
+                    Err code => Result.Err (Option Selection) U8 code;
+                    Ok head => ^ rootPath head.initializer {
+                        Err code => Result.Err (Option Selection) U8 code;
+                        Ok path => ^ externalIndex source base size
+                            path.root externals 0 {
+                            None => Result.Err (Option Selection) U8 5;
+                            Some slot => ^ selected head.keys source base size
+                                names out path slot stopEnd remaining {
+                                Err code => Result.Err (Option Selection) U8 code;
+                                Ok values => Result.Ok (Option Selection) U8
+                                    (Option.Some Selection values);
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 opensSelf = \ (rows : Rows) -> Bool = ^ rows {
     Nil => Bool.False;
     Cons first rest => ^ eqWord8 first.kind 92 {
@@ -553,68 +725,76 @@ unit = \ (fuel : Nat) (budget : Nat) (source : Bytes) (base : U64)
             True => Result.Ok Bytes Bytes (flatten out nil);
             False => error 1;
         };
-        Cons first rest => ^ rest {
-            Nil => ^ eqWord8 part.stop 5 {
-                True => ^ parseExpression source base size names part.rows
-                    part.stopFirst allowance {
-                    Err code => Result.Err Bytes Bytes code;
-                    Ok tree => Result.Ok Bytes Bytes
-                        (flatten (chunk tree out) nil);
-                };
-                False => error 1;
-            };
-            Cons second rhs => ^ eqWord8 second.kind 61 {
-                True => ^ isName first.kind {
-                    False => error 2;
-                    True => ^ eqWord8 part.stop 59 {
+        Cons first rest => ^ selectItem first rest part.stop
+            part.stopEnd source base size names out externals part.remaining {
+            Err code => error code;
+            Ok picked => ^ picked {
+                Some values => unit k values.remaining source base size
+                    part.tail values.names values.out allowance externals;
+                None => ^ rest {
+                    Nil => ^ eqWord8 part.stop 5 {
+                        True => ^ parseExpression source base size names part.rows
+                            part.stopFirst allowance {
+                            Err code => Result.Err Bytes Bytes code;
+                            Ok tree => Result.Ok Bytes Bytes
+                                (flatten (chunk tree out) nil);
+                        };
                         False => error 1;
-                        True => ^ lookup source base size first.first first.end names {
-                            Some _ => error 6;
-                            None => ^ parseInitializer source base size
-                                (^ opensSelf rhs {
-                                    False => names;
-                                    True => binding (&{
-                                        end = first.end;
-                                        text = at source base first.first;
-                                        first = first.first;
-                                    }) names;
-                                }) rhs
-                                part.stopFirst allowance externals {
-                                Err code => Result.Err Bytes Bytes code;
-                                Ok tree => {
-                                    prior = ^ containsSelf (length tree)
-                                        first.first tree {
-                                        False => out;
-                                        True => chunk (record 16 first.first
-                                            first.end nil) out;
+                    };
+                    Cons second rhs => ^ eqWord8 second.kind 61 {
+                        True => ^ isName first.kind {
+                            False => error 2;
+                            True => ^ eqWord8 part.stop 59 {
+                                False => error 1;
+                                True => ^ lookup source base size first.first first.end names {
+                                    Some _ => error 6;
+                                    None => ^ parseInitializer source base size
+                                        (^ opensSelf rhs {
+                                            False => names;
+                                            True => binding (&{
+                                                end = first.end;
+                                                text = at source base first.first;
+                                                first = first.first;
+                                            }) names;
+                                        }) rhs
+                                        part.stopFirst allowance externals {
+                                        Err code => Result.Err Bytes Bytes code;
+                                        Ok tree => {
+                                            prior = ^ containsSelf (length tree)
+                                                first.first tree {
+                                                False => out;
+                                                True => chunk (record 16 first.first
+                                                    first.end nil) out;
+                                            };
+                                            unit k part.remaining source base size
+                                                part.tail (binding (&{
+                                                    end = first.end;
+                                                    text = at source base first.first;
+                                                    first = first.first;
+                                                }) names)
+                                                (chunk (record 9 first.first
+                                                    part.stopEnd nil)
+                                                    (chunk tree prior))
+                                                allowance externals
+                                        };
                                     };
-                                    unit k part.remaining source base size
-                                        part.tail (binding (&{
-                                            end = first.end;
-                                            text = at source base first.first;
-                                            first = first.first;
-                                        }) names)
-                                        (chunk (record 9 first.first
-                                            part.stopEnd nil)
-                                            (chunk tree prior))
-                                        allowance externals
                                 };
                             };
                         };
-                    };
-                };
-                False => ^ eqWord8 part.stop 5 {
-                    False => ^ .itemParse
-                        (encode part.rows (record 5 part.stopFirst
-                            part.stopFirst nil)) allowance {
-                        Ok _ => error 1;
-                        Err code => Result.Err Bytes Bytes code;
-                    };
-                    True => ^ parseExpression source base size names part.rows
-                        part.stopFirst allowance {
-                        Err code => Result.Err Bytes Bytes code;
-                        Ok tree => Result.Ok Bytes Bytes
-                            (flatten (chunk tree out) nil);
+                        False => ^ eqWord8 part.stop 5 {
+                            False => ^ .itemParse
+                                (encode part.rows (record 5 part.stopFirst
+                                    part.stopFirst nil)) allowance {
+                                Ok _ => error 1;
+                                Err code => Result.Err Bytes Bytes code;
+                            };
+                            True => ^ parseExpression source base size names part.rows
+                                part.stopFirst allowance {
+                                Err code => Result.Err Bytes Bytes code;
+                                Ok tree => Result.Ok Bytes Bytes
+                                    (flatten (chunk tree out) nil);
+                            };
+                        };
                     };
                 };
             };
