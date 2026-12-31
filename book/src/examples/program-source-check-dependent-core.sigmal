@@ -10,7 +10,8 @@
 :: not arm order.
 :: Structural enums with closed Nat fields, U8 fields in byte-list mode,
 :: or direct self fields add checked families and proof rows. Matches on a
-:: direct self field can inspect it but cannot yet call the defining function.
+:: direct self field can inspect it and call the one-argument defining function
+:: on that field. The caller supplies no leading or trailing argument.
 :: shortcut: result-type inference needs a first arm without a self field;
 :: accept self fields in the first arm once its motive can be inferred.
 :: shortcut: a trailing binder in a recursive header must remain unchanged;
@@ -68,10 +69,12 @@ Marker = &{ first : U64; domain : Node; };
 MatchSubject = &{ node : Node; list : Bool; };
 EnumArm = &{ key : Bytes; branch : Node; };
 EnumSubject = &{ node : Node; family : Nat; keys : List Bytes;
-    pending : Bytes; remaining : List Term; bound : Nat; };
+    pending : Bytes; remaining : List Term; bound : Nat;
+    defining : Bool; };
 EnumBase = &{ subject : Node; family : Nat; keys : List Bytes;
     pending : Bytes; remaining : List Term; bound : Nat;
-    arms : List EnumArm; ty : Term; level : Nat; };
+    arms : List EnumArm; ty : Term; level : Nat;
+    selfSites : List U64; defining : Bool; };
 MatchBase = &{ subject : Node; base : Node; ty : Term; level : Nat;
     parameter : Option Term; tailFirst : Option U64;
     tailClosed : Bool; };
@@ -1147,12 +1150,12 @@ mentions = \ (term : Term) (depth : Nat) -> Bool = ^ term {
         };
     };
 };
-independentResult = \ (s : Check) (info : MatchBase)
+independentResult = \ (s : Check) (subject : Node) (ty : Term)
     -> Result (kernel.Progress Bool) U8 =
-    ^ kernel.whnf s.fuel s.families s.defs info.ty s.work {
+    ^ kernel.whnf s.fuel s.families s.defs ty s.work {
     Err code => Result.Err (kernel.Progress Bool) U8 code;
     Ok exposed => Result.Ok (kernel.Progress Bool) U8 (&{
-        value = ^ varIndex info.subject.term {
+        value = ^ varIndex subject.term {
             None => Bool.False;
             Some index => ^ mentions exposed.value index {
                 True => Bool.False;
@@ -1213,36 +1216,36 @@ plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
         };
     };
 };
-:: The answer sits immediately before the matched child in the context.
 markChild = \ (s : Check) (t : Row) (tail : Stack)
-    (info : MatchBase) (expected : RecArgs) (work : Nat)
-    -> Result Check U8 = ^ expected.child {
-    Zero => Result.Err Check U8 8;
-    S answerIndex => ^ work {
+    (site : U64) (answerIndex : Nat) (work : Nat)
+    -> Result Check U8 = ^ work {
         Zero => Result.Err Check U8 3;
         S spare => Result.Ok Check U8 (withRecursion
             (withValue s tail (node (Term.Var answerIndex)
                 t.first t.end) spare)
-            (RecState.Using info.subject.first));
-    };
+            (RecState.Using site));
 };
 markCall = \ (s : Check) (t : Row) (tail : Stack)
-    (info : MatchBase) (expected : RecArgs) (work : Nat)
+    (site : U64) (answerIndex : Nat) (work : Nat)
     -> Result Check U8 = ^ s.recursion {
     Sealed => Result.Err Check U8 7;
-    Ready => markChild s t tail info expected work;
-    Using site => ^ eqWord64 site info.subject.first {
+    Ready => markChild s t tail site answerIndex work;
+    Using active => ^ eqWord64 active site {
         False => Result.Err Check U8 7;
-        True => markChild s t tail info expected work;
+        True => markChild s t tail site answerIndex work;
     };
 };
 checkRecursive = \ (s : Check) (t : Row) (tail : Stack)
     (info : MatchBase) (expected : RecArgs) -> Result Check U8 =
-    ^ independentResult s info {
+    ^ independentResult s info.subject info.ty {
         Err code => Result.Err Check U8 (mapKernel code);
         Ok stable => ^ stable.value {
             False => Result.Err Check U8 7;
-            True => markCall s t tail info expected stable.work;
+            True => ^ expected.child {
+                Zero => Result.Err Check U8 8;
+                S answerIndex => markCall s t tail info.subject.first
+                    answerIndex stable.work;
+            };
         };
     };
 checkTrailing = \ (s : Check) (t : Row) (tail : Stack)
@@ -1257,6 +1260,75 @@ checkTrailing = \ (s : Check) (t : Row) (tail : Stack)
             };
         };
     };
+boundForVar = \ (bounds : Bounds) (index : Nat) -> Option Bound =
+    ^ bounds {
+    Nil => Option.None Bound;
+    Cons first rest => ^ first.slot {
+        Some _ => boundForVar rest index;
+        None => ^ index {
+            Zero => Option.Some Bound first;
+            S prior => boundForVar rest prior;
+        };
+    };
+};
+hiddenAnswerAt = \ (key : U64) (bounds : Bounds) (depth : Nat)
+    -> Option Nat = ^ bounds {
+    Nil => Option.None Nat;
+    Cons first rest => ^ first.slot {
+        Some _ => hiddenAnswerAt key rest depth;
+        None => ^ first.hidden {
+            False => hiddenAnswerAt key rest (Nat.S depth);
+            True => ^ eqWord64 first.first key {
+                True => Option.Some Nat depth;
+                False => hiddenAnswerAt key rest (Nat.S depth);
+            };
+        };
+    };
+};
+enumOwnsSite = \ (sites : List U64) (key : U64) -> Bool =
+    ^ sites {
+        Nil => Bool.False;
+        Cons site rest => ^ eqWord64 site key {
+            True => Bool.True;
+            False => enumOwnsSite rest key;
+        };
+    };
+:: DECISION(2026-12-31): Select an answer only for a child bound by the defining arm. Why: nested matches have their own answers, which can compute a different result. Rejected: searching every hidden answer (an inner match could justify an outer self-call).
+enumAnswerAt = \ (argument : Term) (bounds : Bounds)
+    (sites : List U64)
+    -> Option Nat = ^ varIndex argument {
+    None => Option.None Nat;
+    Some index => ^ boundForVar bounds index {
+        None => Option.None Nat;
+        Some child => ^ child.hidden {
+            True => Option.None Nat;
+            False => ^ enumOwnsSite sites child.first {
+                False => Option.None Nat;
+                True => hiddenAnswerAt (wrapAdd64 child.first 1)
+                    bounds 0;
+            };
+        };
+    };
+};
+enumRecursiveCall = \ (s : Check) (t : Row) (arg : Node)
+    (fun : Node) (tail : Stack) (info : EnumBase)
+    -> Result Check U8 = ^ info.defining {
+    False => plainCall s t arg fun tail;
+    True => ^ selfHead fun.term {
+        False => plainCall s t arg fun tail;
+        True => ^ enumAnswerAt arg.term s.bounds info.selfSites {
+            None => plainCall s t arg fun tail;
+            Some answer => ^ independentResult s info.subject info.ty {
+                Err code => Result.Err Check U8 (mapKernel code);
+                Ok stable => ^ stable.value {
+                    False => Result.Err Check U8 7;
+                    True => markCall s t tail info.subject.first
+                        answer stable.work;
+                };
+            };
+        };
+    };
+};
 tryRecursive = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
     (tail : Stack) -> Result Check U8 =
     ^ outerMatch tail {
@@ -1265,7 +1337,7 @@ tryRecursive = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
         Subject _ => plainCall s t arg fun tail;
         Step _ => plainCall s t arg fun tail;
         EnumFirst _ => plainCall s t arg fun tail;
-        EnumSecond _ => plainCall s t arg fun tail;
+        EnumSecond info => enumRecursiveCall s t arg fun tail info;
         Base info => ^ recursiveAt info s.bounds fun.term arg.term {
             None => plainCall s t arg fun tail;
             Some expected => checkTrailing s t tail info expected;
@@ -1424,7 +1496,20 @@ firstBinder = \ (s : Check) (t : Row) (domain : Node)
         };
     };
 };
-EnumBinderTarget = &{ domain : Term; stack : Stack; };
+EnumAnswerPlan = &{ sites : List U64; ty : Term; depth : Nat; };
+enumAnswerPlan = \ (remaining : List Term) (sites : List U64)
+    (ty : Term) (depth : Nat) -> Option EnumAnswerPlan =
+    ^ remaining {
+        Cons _ _ => Option.None EnumAnswerPlan;
+        Nil => ^ sites {
+            Nil => Option.None EnumAnswerPlan;
+            Cons _ _ => Option.Some EnumAnswerPlan (&{
+                sites = sites; ty = ty; depth = depth;
+            });
+        };
+    };
+EnumBinderTarget = &{ domain : Term; stack : Stack;
+    answers : Option EnumAnswerPlan; };
 enumFieldDomain = \ (family : Nat) (field : Term) -> Term =
     ^ kernel.isSelfField field {
         True => Term.Atom (Atom.FamilyRef family);
@@ -1432,7 +1517,7 @@ enumFieldDomain = \ (family : Nat) (field : Term) -> Term =
     };
 noEnumBinder = Result.Ok (Option EnumBinderTarget) U8
     (Option.None EnumBinderTarget);
-enumBinderTarget = \ (stack : Stack)
+enumBinderTarget = \ (stack : Stack) (site : U64)
     -> Result (Option EnumBinderTarget) U8 = ^ stack {
     Nil => noEnumBinder;
     Cons top rest => ^ top {
@@ -1453,12 +1538,19 @@ enumBinderTarget = \ (stack : Stack)
                                 keys = info.keys; pending = info.pending;
                                 remaining = remaining;
                                 bound = Nat.S info.bound;
+                                defining = info.defining;
                             }))) rest;
+                        answers = Option.None EnumAnswerPlan;
                     }));
             };
             EnumSecond info => ^ info.remaining {
                 Nil => Result.Err (Option EnumBinderTarget) U8 7;
-                Cons domain remaining => Result.Ok
+                Cons domain remaining => {
+                    sites = ^ kernel.isSelfField domain {
+                        True => List.Cons U64 site info.selfSites;
+                        False => info.selfSites;
+                    };
+                    Result.Ok
                     (Option EnumBinderTarget) U8
                     (Option.Some EnumBinderTarget (&{
                         domain = enumFieldDomain info.family domain;
@@ -1471,11 +1563,16 @@ enumBinderTarget = \ (stack : Stack)
                                 bound = Nat.S info.bound;
                                 arms = info.arms; ty = info.ty;
                                 level = info.level;
+                                selfSites = sites;
+                                defining = info.defining;
                             }))) rest;
-                    }));
+                        answers = enumAnswerPlan remaining sites info.ty
+                            (Nat.S info.bound);
+                    }))
+                };
             };
         };
-        Binder marker => ^ enumBinderTarget rest {
+        Binder marker => ^ enumBinderTarget rest site {
             Err code => Result.Err (Option EnumBinderTarget) U8 code;
             Ok found => ^ found {
                 None => noEnumBinder;
@@ -1484,11 +1581,40 @@ enumBinderTarget = \ (stack : Stack)
                         domain = target.domain;
                         stack = List.Cons Entry (Entry.Binder marker)
                             target.stack;
+                        answers = target.answers;
                     }));
             };
         };
     };
 };
+EnumBoundAnswers = &{ state : Check; depth : Nat; };
+:: DECISION(2026-12-31): Bind structural answers before checking an arm body. Why: inference and nested calls need the kernel's field-then-answer context. Rejected: adding answer lambdas after arm checking (their variables are then out of scope).
+enumBindAnswerRows = \ (sites : List U64) (ty : Term)
+    (depth : Nat) (s : Check) -> Result EnumBoundAnswers U8 =
+    ^ sites {
+        Nil => Result.Ok EnumBoundAnswers U8 (&{
+            state = s; depth = depth;
+        });
+        Cons site rest => ^ enumBindAnswerRows rest ty depth s {
+            Err code => Result.Err EnumBoundAnswers U8 code;
+            Ok prior => ^ kernel.shiftBy prior.depth ty
+                prior.state.work {
+                Err code => Result.Err EnumBoundAnswers U8
+                    (mapKernel code);
+                Ok domain => Result.Ok EnumBoundAnswers U8 (&{
+                    state = withAnswer prior.state site domain.value
+                        domain.work;
+                    depth = Nat.S prior.depth;
+                });
+            };
+        };
+    };
+enumBindAnswers = \ (sites : List U64) (ty : Term)
+    (depth : Nat) (s : Check) -> Result Check U8 =
+    ^ enumBindAnswerRows sites ty depth s {
+        Err code => Result.Err Check U8 code;
+        Ok result => Result.Ok Check U8 result.state;
+    };
 binderOld = \ (s : Check) (t : Row) -> Result Check U8 =
     ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -1512,12 +1638,19 @@ binderOld = \ (s : Check) (t : Row) -> Result Check U8 =
     };
 };
 binder = \ (s : Check) (t : Row) -> Result Check U8 =
-    ^ enumBinderTarget s.stack {
+    ^ enumBinderTarget s.stack t.first {
     Err code => Result.Err Check U8 code;
     Ok found => ^ found {
         None => binderOld s t;
-        Some target => bindValue s t
-            (node target.domain t.first t.end) target.stack s.work;
+        Some target => ^ bindValue s t
+            (node target.domain t.first t.end) target.stack s.work {
+            Err code => Result.Err Check U8 code;
+            Ok bound => ^ target.answers {
+                None => Result.Ok Check U8 bound;
+                Some plan => enumBindAnswers plan.sites plan.ty
+                    plan.depth bound;
+            };
+        };
     };
 };
 beginMatch = \ (s : Check) (list : Bool) -> Result Check U8 =
@@ -1599,6 +1732,22 @@ beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
         (List.Cons Entry (Entry.Matching (Match.EnumFirst (&{
             node = subject; family = family; keys = keys; pending = key;
             remaining = fields; bound = 0;
+            defining = ^ varIndex subject.term {
+                None => Bool.False;
+                Some index => ^ kernel.sameNat index 0 {
+                    False => Bool.False;
+                    True => ^ s.bounds {
+                        Nil => Bool.False;
+                        Cons parameter rest => ^ localBound parameter {
+                            False => Bool.False;
+                            True => ^ rest {
+                                Nil => Bool.False;
+                                Cons self _ => activeBound self;
+                            };
+                        };
+                    };
+                };
+            };
         }))) rest) s.context s.bounds work);
 enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     (subject : Node) (rest : Stack) (family : Nat) (work : Nat)
@@ -1612,8 +1761,11 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                 None => Result.Err Check U8 7;
                 Some key => ^ findEnumFields info.keys info.fields key {
                     None => Result.Err Check U8 8;
-                    Some fields => beginEnumMatch s subject family keys key
-                        fields rest work;
+                    Some fields => ^ selfFields fields {
+                        True => Result.Err Check U8 2;
+                        False => beginEnumMatch s subject family keys key
+                            fields rest work;
+                    };
                 };
             };
         };
@@ -1733,80 +1885,6 @@ enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
         };
     };
 };
-enumSelfCount = \ (fields : List Term) -> Nat = ^ fields {
-    Nil => 0;
-    Cons field rest => ^ kernel.isSelfField field {
-        True => Nat.S (enumSelfCount rest);
-        False => enumSelfCount rest;
-    };
-};
-enumAnswerLambdas = \ (count : Nat) (ty : Term) (depth : Nat)
-    (body : Term) (work : Nat)
-    -> Result (kernel.Progress Term) U8 = ^ count {
-    Zero => Result.Ok (kernel.Progress Term) U8
-        (&{ value = body; work = work; });
-    S rest => ^ kernel.shiftBy depth ty work {
-        Err code => Result.Err (kernel.Progress Term) U8
-            (mapKernel code);
-        Ok domain => ^ enumAnswerLambdas rest ty (Nat.S depth) body
-            domain.work {
-            Err code => Result.Err (kernel.Progress Term) U8 code;
-            Ok inner => Result.Ok (kernel.Progress Term) U8 (&{
-                value = Term.Lam (&{
-                    left = domain.value; right = inner.value;
-                });
-                work = inner.work;
-            });
-        };
-    };
-};
-enumArmLambdas = \ (fields : List Term) (ty : Term) (body : Term)
-    (depth : Nat) (answers : Nat) (work : Nat)
-    -> Result (kernel.Progress Term) U8 = ^ fields {
-    Nil => ^ kernel.shiftBy answers body work {
-        Err code => Result.Err (kernel.Progress Term) U8
-            (mapKernel code);
-        Ok shifted => enumAnswerLambdas answers ty depth
-            shifted.value shifted.work;
-    };
-    Cons _ rest => ^ body {
-        Lam pair => ^ enumArmLambdas rest ty pair.right
-            (Nat.S depth) answers work {
-            Err code => Result.Err (kernel.Progress Term) U8 code;
-            Ok inner => Result.Ok (kernel.Progress Term) U8 (&{
-                value = Term.Lam (&{
-                    left = pair.left; right = inner.value;
-                });
-                work = inner.work;
-            });
-        };
-        Var _ => Result.Err (kernel.Progress Term) U8 7;
-        Def _ => Result.Err (kernel.Progress Term) U8 7;
-        Sort _ => Result.Err (kernel.Progress Term) U8 7;
-        Pi _ => Result.Err (kernel.Progress Term) U8 7;
-        App _ => Result.Err (kernel.Progress Term) U8 7;
-        Let _ => Result.Err (kernel.Progress Term) U8 7;
-        Atom _ => Result.Err (kernel.Progress Term) U8 7;
-    };
-};
-:: DECISION(2026-12-31): Add one hidden lambda per direct self field after all visible field lambdas. Why: the kernel's structural recursor binds all fields before their induction answers.
-enumArmAnswers = \ (fields : List Term) (ty : Term)
-    (branch : Node) (work : Nat)
-    -> Result (kernel.Progress Node) U8 = {
-    count = enumSelfCount fields;
-    ^ count {
-        Zero => Result.Ok (kernel.Progress Node) U8 (&{
-            value = branch; work = work;
-        });
-        S _ => ^ enumArmLambdas fields ty branch.term 0 count work {
-            Err code => Result.Err (kernel.Progress Node) U8 code;
-            Ok prepared => Result.Ok (kernel.Progress Node) U8 (&{
-                value = node prepared.value branch.first branch.end;
-                work = prepared.work;
-            });
-        };
-    }
-};
 enumBase = \ (s : Check) (t : Row) (source : Bytes)
     (base : U64) (subject : EnumSubject) (branch : Node)
     (tail : Stack) -> Result Check U8 = ^ subject.remaining {
@@ -1822,10 +1900,7 @@ enumBase = \ (s : Check) (t : Row) (source : Bytes)
                 None => Result.Err Check U8 8;
                 Some firstFields => ^ enumCandidate s branch firstFields {
                     Err code => Result.Err Check U8 code;
-                    Ok candidate => ^ enumArmAnswers firstFields
-                        candidate.ty branch candidate.work {
-                    Err code => Result.Err Check U8 code;
-                    Ok prepared => Result.Ok Check U8 (replace s
+                    Ok candidate => Result.Ok Check U8 (replace s
                         (List.Cons Entry (Entry.Matching
                             (Match.EnumSecond (&{
                                 family = subject.family;
@@ -1833,12 +1908,13 @@ enumBase = \ (s : Check) (t : Row) (source : Bytes)
                                 remaining = fields; bound = 0;
                                 arms = List.Cons EnumArm (&{
                                     key = subject.pending;
-                                    branch = prepared.value;
+                                    branch = branch;
                                 }) (List.Nil EnumArm);
                                 ty = candidate.ty; level = candidate.level;
+                                selfSites = List.Nil U64;
+                                defining = subject.defining;
                                 subject = subject.node;
-                            }))) tail) s.context s.bounds prepared.work);
-                    };
+                            }))) tail) s.context s.bounds candidate.work);
                 };
             };
         };
@@ -1857,20 +1933,18 @@ enumContinue = \ (s : Check) (t : Row) (source : Bytes)
             Some fields => ^ enumFields s.families found.family
                 found.pending {
             None => Result.Err Check U8 8;
-            Some previous => ^ enumArmAnswers previous found.ty branch
-                s.work {
-            Err code => Result.Err Check U8 code;
-            Ok prepared => Result.Ok Check U8 (replace s
+            Some _ => Result.Ok Check U8 (replace s
                 (List.Cons Entry (Entry.Matching (Match.EnumSecond (&{
                     subject = found.subject; family = found.family;
                     keys = found.keys; pending = next;
                     remaining = fields; bound = 0;
                     arms = List.Cons EnumArm (&{
-                        key = found.pending; branch = prepared.value;
+                        key = found.pending; branch = branch;
                     }) found.arms;
                     ty = found.ty; level = found.level;
-                }))) tail) s.context s.bounds prepared.work);
-            };
+                    selfSites = List.Nil U64;
+                    defining = found.defining;
+                }))) tail) s.context s.bounds s.work);
             };
         };
     };
@@ -2099,13 +2173,35 @@ applyEnumArms = \ (arms : List Term) -> Term -> Term = ^ arms {
     Cons arm rest => \ (term : Term) -> Term =
         applyEnumArms rest (app term arm);
 };
+enumArmMentions = \ (arms : List Term) (index : Nat) -> Bool =
+    ^ arms {
+        Nil => Bool.False;
+        Cons arm rest => ^ mentions arm index {
+            True => Bool.True;
+            False => enumArmMentions rest index;
+        };
+    };
+enumParentCaptured = \ (state : RecState) (info : EnumBase)
+    (arms : List Term) -> Bool = ^ state {
+    Ready => Bool.False;
+    Sealed => Bool.False;
+    Using site => ^ eqWord64 site info.subject.first {
+        False => Bool.False;
+        True => ^ varIndex info.subject.term {
+            None => Bool.False;
+            Some index => enumArmMentions arms index;
+        };
+    };
+};
 enumFinishOld = \ (s : Check) (t : Row) (second : Node)
     (found : EnumBase) (rest : Stack) -> Result Check U8 =
     ^ enumOrderedArms found.keys (List.Cons EnumArm (&{
         key = found.pending; branch = second;
     }) found.arms) {
         None => Result.Err Check U8 2;
-        Some arms => ^ kernel.shift found.ty 0 s.work {
+        Some arms => ^ enumParentCaptured s.recursion found arms {
+        True => Result.Err Check U8 2;
+        False => ^ kernel.shift found.ty 0 s.work {
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok shifted => {
                     motive = Term.Lam (&{
@@ -2136,19 +2232,12 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                     }
                 };
         };
+        };
     };
 enumFinish = \ (s : Check) (t : Row) (second : Node)
     (found : EnumBase) (rest : Stack) -> Result Check U8 =
     ^ found.remaining {
-    Nil => ^ enumFields s.families found.family found.pending {
-        None => Result.Err Check U8 8;
-        Some fields => ^ enumArmAnswers fields found.ty second s.work {
-            Err code => Result.Err Check U8 code;
-            Ok prepared => enumFinishOld
-                (replace s s.stack s.context s.bounds prepared.work)
-                t prepared.value found rest;
-        };
-    };
+    Nil => enumFinishOld s t second found rest;
     Cons _ _ => Result.Err Check U8 7;
 };
 enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)
@@ -2166,7 +2255,10 @@ enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)
                     pending = subject.pending;
                     remaining = List.Nil Term; bound = subject.bound;
                     arms = List.Nil EnumArm; ty = candidate.ty;
-                    level = candidate.level; subject = subject.node;
+                    level = candidate.level;
+                    selfSites = List.Nil U64;
+                    defining = subject.defining;
+                    subject = subject.node;
                 }) rest;
         };
     };
@@ -2326,7 +2418,7 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
         };
     };
 };
-closeImplicit = \ (s : Check) (t : Row) (value : Node)
+closeImplicitPlain = \ (s : Check) (t : Row) (value : Node)
     (found : Marker) (tail : Stack) -> Result Check U8 = ^ value.claim {
     None => ^ kernel.infer s.fuel s.families s.defs s.context
         value.term s.work {
@@ -2336,6 +2428,54 @@ closeImplicit = \ (s : Check) (t : Row) (value : Node)
             t value inferred.value found tail;
     };
     Some claim => closeKnown s t value claim found tail;
+};
+enumCloseAnswers = \ (sites : List U64) (s : Check) (t : Row)
+    (body : Node) (marker : Marker) (tail : Stack)
+    -> Result Check U8 = ^ sites {
+    Nil => closeImplicitPlain s t body marker tail;
+    Cons site rest => ^ s.bounds {
+        Nil => Result.Err Check U8 8;
+        Cons hidden outerBounds => ^ hidden.hidden {
+            False => Result.Err Check U8 8;
+            True => ^ eqWord64 hidden.first (wrapAdd64 site 1) {
+                False => Result.Err Check U8 8;
+                True => ^ s.context {
+                    Nil => Result.Err Check U8 8;
+                    Cons domain outerContext => enumCloseAnswers rest
+                        (replace s s.stack outerContext outerBounds s.work)
+                        t (node (Term.Lam (&{
+                            left = domain; right = body.term;
+                        })) body.first body.end) marker tail;
+                };
+            };
+        };
+    };
+};
+enumClosure = \ (stack : Stack) -> Option EnumBase = ^ stack {
+    Nil => Option.None EnumBase;
+    Cons top rest => ^ top {
+        Binder _ => enumClosure rest;
+        Value _ => enumClosure rest;
+        Matching state => ^ state {
+            EnumSecond info => Option.Some EnumBase info;
+            Subject _ => Option.None EnumBase;
+            EnumFirst _ => Option.None EnumBase;
+            Base _ => Option.None EnumBase;
+            Step _ => Option.None EnumBase;
+        };
+    };
+};
+closeImplicit = \ (s : Check) (t : Row) (body : Node)
+    (marker : Marker) (tail : Stack) -> Result Check U8 = ^ s.bounds {
+    Nil => closeImplicitPlain s t body marker tail;
+    Cons first _ => ^ first.hidden {
+        False => closeImplicitPlain s t body marker tail;
+        True => ^ enumClosure tail {
+            None => closeImplicitPlain s t body marker tail;
+            Some info => enumCloseAnswers info.selfSites s t body
+                marker tail;
+        };
+    };
 };
 closeListTail = \ (s : Check) (body : Node) (tail : Marker)
     (head : Marker) (info : MatchBase) (bottom : Stack)

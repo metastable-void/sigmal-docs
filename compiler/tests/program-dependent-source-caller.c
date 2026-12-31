@@ -146,7 +146,7 @@ static const char recursive_enum_match_mixed_source[] =
     "pick = \\ (t : Tree) -> Nat = ^ t {"
     "End => 0; Fork left value right => value; };"
     "pick (Tree.Fork Tree.End 7 Tree.End)";
-static const char recursive_enum_match_bad_call[] =
+static const char recursive_enum_fold_open[] =
     "Nat=.nat;Tree = #{ End; Node(child : Tree); };"
     "size = \\ (t : Tree) -> Nat = ^ t {"
     "End => 0; Node child => Nat.S (size child); }; size";
@@ -154,6 +154,46 @@ static const char recursive_enum_match_outer_type[] =
     "Tree = #{ End; Fork(left : Tree) (right : Tree); };"
     "choose = \\ (A : $ { 0 }) (x : A) (t : Tree) -> A = ^ t {"
     "End => x; Fork left right => x; }; choose";
+static const char recursive_enum_fold_left[] =
+    "Nat=.nat;Tree = #{ Tip(value : Nat);"
+    "Fork(left : Tree) (value : Nat) (right : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t {"
+    "Tip v => v; Fork l v r => f l; };"
+    "f (Tree.Fork (Tree.Tip 1) 7 (Tree.Tip 2))";
+static const char recursive_enum_fold_right[] =
+    "Nat=.nat;Tree = #{ Tip(value : Nat);"
+    "Fork(left : Tree) (value : Nat) (right : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t {"
+    "Tip v => v; Fork l v r => f r; };"
+    "f (Tree.Fork (Tree.Tip 1) 7 (Tree.Tip 2))";
+static const char recursive_enum_fold_successor[] =
+    "Nat = .nat; Tree = #{ Tip(value : Nat); Node(child : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t {"
+    "Tip n => n; Node child => Nat.S (f child); };"
+    "f (Tree.Node (Tree.Tip 1))";
+static const char recursive_enum_fold_parent[] =
+    "Nat = .nat; Tree = #{ Tip(value : Nat); Node(child : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t {"
+    "Tip n => n; Node child => f t; }; f";
+static const char recursive_enum_fold_capture[] =
+    "Nat = .nat; Tree = #{ Tip(value : Nat); Node(child : Tree); };"
+    "weight = \\ (x : Tree) -> Nat = 0;"
+    "f = \\ (t : Tree) -> Nat = ^ t {"
+    "Tip n => weight t; Node child => f child; }; f";
+static const char recursive_enum_fold_first_self[] =
+    "Nat = .nat; Tree = #{ Tip(value : Nat); Node(child : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t {"
+    "Node child => f child; Tip n => n; }; f";
+static const char recursive_enum_fold_inner_child[] =
+    "Nat = .nat; Tree = #{ End; Fork(left : Tree) (right : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t { End => 0;"
+    "Fork l r => ^ l { End => 1; Fork a b => f a; }; };"
+    "f (Tree.Fork (Tree.Fork Tree.End Tree.End) Tree.End)";
+static const char recursive_enum_fold_inner_outer[] =
+    "Nat = .nat; Tree = #{ End; Fork(left : Tree) (right : Tree); };"
+    "f = \\ (t : Tree) -> Nat = ^ t { End => 0;"
+    "Fork l r => ^ l { End => f l; Fork a b => f l; }; };"
+    "f (Tree.Fork (Tree.Fork Tree.End Tree.End) Tree.End)";
 static const char enum_fields_alias_source[] =
     "Nat=.nat;N=Nat;Row = #{ Name (value : N); }; Row.Name 3";
 static const char enum_fields_match_source[] =
@@ -1277,13 +1317,42 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 239;
-    if (source_key("nat", recursive_enum_match_bad_call,
-                   answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 8)
+    if (source_key("nat", recursive_enum_fold_open,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
         return 179;
     if (source(recursive_enum_match_outer_type, package,
                sizeof(package), &length) != 0 || !replays(package, length))
         return 178;
+    if (source_key("nat", recursive_enum_fold_left, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 177;
+    if (source_key("nat", recursive_enum_fold_right, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 176;
+    if (source_key("nat", recursive_enum_fold_successor, package,
+                   sizeof(package), &length) != 0 || !replays(package, length))
+        return 175;
+    if (source_key("nat", recursive_enum_fold_parent,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 174;
+    if (source_key("nat", recursive_enum_fold_capture,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 173;
+    if (source_key("nat", recursive_enum_fold_first_self,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 2)
+        return 172;
+    if (source_key("nat", recursive_enum_fold_inner_child,
+                   answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 171;
+    if (source_key("nat", recursive_enum_fold_inner_outer,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 170;
     if (source("Other = #{ X; }; Tree = #{ End;"
                "Fork(left : Tree) (right : Tree); };"
                "Tree.Fork Tree.End (Tree.Fork Tree.End Tree.End)",
@@ -1525,6 +1594,26 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "recursive-enum-match-outer-type") == 0)
         text = recursive_enum_match_outer_type;
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-left") == 0) {
+        text = recursive_enum_fold_left;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-right") == 0) {
+        text = recursive_enum_fold_right;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-successor") == 0) {
+        text = recursive_enum_fold_successor;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-open") == 0) {
+        text = recursive_enum_fold_open;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-inner-outer") == 0) {
+        text = recursive_enum_fold_inner_outer;
+        key = "nat";
+    }
     else if (argc == 2 && strcmp(argv[1], "enum-fields-alias") == 0) {
         text = enum_fields_alias_source;
         key = "nat";

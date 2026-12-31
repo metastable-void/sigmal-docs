@@ -158,8 +158,8 @@ fn a_sigmal_source_checker_checks_and_lowers_without_llvm() {
 #[test]
 fn dependent_source_checker_reuses_the_checked_kernel() {
     let mut compiler = Compiler::new();
-    compiler.limits.nodes = 5_000_000;
-    compiler.limits.steps = 100_000_000;
+    compiler.limits.nodes = 10_000_000;
+    compiler.limits.steps = 500_000_000;
     let checked = compiler
         .check_with(
             include_bytes!("../../book/src/examples/program-source-check-dependent.sigmal"),

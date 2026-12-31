@@ -5,7 +5,8 @@
 :: This adapter accepts definitions and an optional final expression.
 :: The dependent row checker constructs enums with closed Nat, U8, or direct
 :: self fields. It matches constructors with one binder per stored field.
-:: Direct self fields may be inspected; defining calls on them remain unsupported.
+:: Direct self fields may be inspected; a one-argument defining function may
+:: call itself on one such field when the first arm has no direct self field.
 :: Tag 0 uses one external key. Tag 1 supplies Nat and List keys; tag 3
 :: supplies U8 and List keys. Tag 5 adds a Nat key after U8 and List.
 :: The resolver validates the supplied keys first.

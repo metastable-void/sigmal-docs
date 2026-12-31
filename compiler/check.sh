@@ -1276,7 +1276,7 @@ case $(uname -s):$(uname -m) in
             test "$?" -eq 4
         fi
         "$cli" x86_64-ir dependentSourceCheck program/1 \
-            --check-steps 100000000 --check-nodes 5000000 \
+            --check-steps 500000000 --check-nodes 10000000 \
             --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
@@ -1409,7 +1409,9 @@ case $(uname -s):$(uname -m) in
             enum-fields enum-fields-alias recursive-enum \
             recursive-enum-asymmetric recursive-enum-match \
             recursive-enum-match-two recursive-enum-match-mixed \
-            recursive-enum-match-outer-type \
+            recursive-enum-match-outer-type recursive-enum-fold-left \
+            recursive-enum-fold-right recursive-enum-fold-successor \
+            recursive-enum-fold-open recursive-enum-fold-inner-outer \
             enum-fields-match enum-fields-match-swapped \
             enum-fields-match-single enum-fields-match-outer \
             enum-fields-match-recursive \
@@ -1417,7 +1419,7 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             case "$proof_case" in
-                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four|enum-fields|enum-fields-alias|recursive-enum|recursive-enum-asymmetric|recursive-enum-match|recursive-enum-match-two|recursive-enum-match-mixed|recursive-enum-match-outer-type|enum-fields-match|enum-fields-match-swapped|enum-fields-match-single|enum-fields-match-outer|enum-fields-match-recursive)
+                enum-match-one|enum-match-three|enum-match-three-type|enum-match-three-recursive|enum-match-four|enum-fields|enum-fields-alias|recursive-enum|recursive-enum-asymmetric|recursive-enum-match|recursive-enum-match-two|recursive-enum-match-mixed|recursive-enum-match-outer-type|recursive-enum-fold-left|recursive-enum-fold-right|recursive-enum-fold-successor|recursive-enum-fold-open|recursive-enum-fold-inner-outer|enum-fields-match|enum-fields-match-swapped|enum-fields-match-single|enum-fields-match-outer|enum-fields-match-recursive)
                     "$work/dependent-proof-caller" --stdin \
                         < "$work/dependent-source-$proof_case.cbor" ;;
             esac
