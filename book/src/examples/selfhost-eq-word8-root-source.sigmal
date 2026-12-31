@@ -1,0 +1,3 @@
+&{ Bool; } = .seed.core;
+&{ U8; eqWord8; } = .seed.machine;
+\ (byte : U8) -> Bool = eqWord8 byte 92

@@ -1404,6 +1404,25 @@ case $(uname -s):$(uname -m) in
             < book/src/examples/selfhost-bool-open-source.sigmal \
             > "$work/root-source-rust.cbor"
         cmp "$work/root-source-replayed.cbor" "$work/root-source-rust.cbor"
+        "$work/root-source-caller" --emit-eq-word8 \
+            > "$work/root-eq-word8.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-eq-word8.cbor" \
+            > "$work/root-eq-word8-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-eq-word8-root-source.sigmal \
+            > "$work/root-eq-word8-rust.cbor"
+        cmp "$work/root-eq-word8-replayed.cbor" \
+            "$work/root-eq-word8-rust.cbor"
+        "$work/dependent-proof-caller" --stdin-op \
+            < "$work/root-eq-word8-rust.cbor"
+        "$work/dependent-proof-caller" --stdin-op-no-u8 \
+            < book/src/examples/selfhost-eq-word8-no-u8-role.cbor
+        printf '%s' '.p' | "$cli" prove --portable \
+            p=book/src/examples/selfhost-eq-word8-no-u8-role.cbor \
+            > "$work/root-eq-word8-no-u8-replayed.cbor"
+        "$work/root-source-caller" --check-machine-op
         "$work/root-source-caller" --emit-root \
             > "$work/root-value.cbor"
         printf '%s' '.p' | "$cli" prove --portable \

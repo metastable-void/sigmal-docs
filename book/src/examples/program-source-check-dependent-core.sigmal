@@ -234,7 +234,7 @@ asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
             Word _ => Option.None Term;
             UnitValue => Option.None Term; Number _ => Option.None Term; Bits _ => Option.None Term;
             Successor => Option.None Term; NatRec _ => Option.None Term;
-            Rec _ => Option.None Term; ConstructorRef _ => Option.None Term;
+            Rec _ => Option.None Term; Op _ => Option.None Term; ConstructorRef _ => Option.None Term;
         };
         Var _ => Option.None Term; Def _ => Option.None Term;
         Sort _ => Option.None Term; Pi _ => Option.None Term;
@@ -255,7 +255,7 @@ asNatRec = \ (term : Term) -> Option Nat = ^ term {
         UnitValue => Option.None Nat; Number _ => Option.None Nat; Bits _ => Option.None Nat;
         Successor => Option.None Nat;
         FamilyRef _ => Option.None Nat;
-        ConstructorRef _ => Option.None Nat;
+        Op _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
     };
     Var _ => Option.None Nat; Def _ => Option.None Nat;
     Sort _ => Option.None Nat; Pi _ => Option.None Nat;
@@ -296,7 +296,7 @@ asListRec = \ (term : Term) -> Option ListRecInfo = ^ term {
         Successor => Option.None ListRecInfo;
         NatRec _ => Option.None ListRecInfo;
         FamilyRef _ => Option.None ListRecInfo;
-        ConstructorRef _ => Option.None ListRecInfo;
+        Op _ => Option.None ListRecInfo; ConstructorRef _ => Option.None ListRecInfo;
     };
     Var _ => Option.None ListRecInfo; Def _ => Option.None ListRecInfo;
     Sort _ => Option.None ListRecInfo; Pi _ => Option.None ListRecInfo;
@@ -374,7 +374,7 @@ enumRecSpine = \ (term : Term) -> List Term -> Option EnumRecSpine =
         Successor => Option.None EnumRecSpine;
         NatRec _ => Option.None EnumRecSpine;
         FamilyRef _ => Option.None EnumRecSpine;
-        ConstructorRef _ => Option.None EnumRecSpine;
+        Op _ => Option.None EnumRecSpine; ConstructorRef _ => Option.None EnumRecSpine;
     };
 };
 EnumArmTerms = &{ arms : List Term; subject : Term; };
@@ -688,6 +688,10 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
         };
         NatRec _ => Result.Err Bytes U8 2;
         Rec _ => Result.Err Bytes U8 2;
+        Op operation => ^ operation {
+            EqWord8 => Result.Ok Bytes U8 (simple.append
+                (.std.core.bytes.toList b"\x82\x15\x67eqWord8") tail);
+        };
         FamilyRef index => ^ smallNat index 0 {
             Err code => Result.Err Bytes U8 code;
             Ok value => Result.Ok Bytes U8
@@ -1037,7 +1041,7 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
         Number _ => Bool.False; Bits _ => Bool.False; Successor => Bool.False;
         NatRec _ => Bool.False; Rec _ => Bool.False;
         FamilyRef _ => Bool.False;
-        ConstructorRef _ => Bool.False;
+        Op _ => Bool.False; ConstructorRef _ => Bool.False;
     };
     Var _ => Bool.False; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
@@ -1055,7 +1059,7 @@ closedFieldSample = \ (term : Term) -> Option Term = ^ term {
         Number _ => Option.None Term; Bits _ => Option.None Term;
         Successor => Option.None Term; NatRec _ => Option.None Term;
         Rec _ => Option.None Term; FamilyRef _ => Option.None Term;
-        ConstructorRef _ => Option.None Term;
+        Op _ => Option.None Term; ConstructorRef _ => Option.None Term;
     };
     Var _ => Option.None Term; Def _ => Option.None Term;
     Sort _ => Option.None Term; Pi _ => Option.None Term;
@@ -1425,7 +1429,7 @@ wordWidth = \ (term : Term) -> Option U8 = ^ term {
         UnitValue => Option.None U8; Number _ => Option.None U8;
         Bits _ => Option.None U8; Successor => Option.None U8;
         NatRec _ => Option.None U8; Rec _ => Option.None U8;
-        FamilyRef _ => Option.None U8; ConstructorRef _ => Option.None U8;
+        FamilyRef _ => Option.None U8; Op _ => Option.None U8; ConstructorRef _ => Option.None U8;
     };
     Var _ => Option.None U8; Def _ => Option.None U8;
     Sort _ => Option.None U8; Pi _ => Option.None U8;
@@ -1487,7 +1491,7 @@ fillWord = \ (term : Term) (width : U8) (work : Nat)
                 NatRec _ => sameWordTerm term work;
                 Rec _ => sameWordTerm term work;
                 FamilyRef _ => sameWordTerm term work;
-                ConstructorRef _ => sameWordTerm term work;
+                Op _ => sameWordTerm term work; ConstructorRef _ => sameWordTerm term work;
             };
         };
         Lam pair => ^ work {
@@ -2061,7 +2065,7 @@ asFamilyRef = \ (term : Term) -> Option Nat = ^ term {
         Word _ => Option.None Nat;
         UnitValue => Option.None Nat; Number _ => Option.None Nat; Bits _ => Option.None Nat;
         Successor => Option.None Nat; NatRec _ => Option.None Nat;
-        Rec _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
+        Rec _ => Option.None Nat; Op _ => Option.None Nat; ConstructorRef _ => Option.None Nat;
     };
     Var _ => Option.None Nat; Def _ => Option.None Nat;
     Sort _ => Option.None Nat; Pi _ => Option.None Nat;
@@ -4157,7 +4161,7 @@ encodeClosedField = \ (families : kernel.Families)
         Successor => Result.Err Bytes U8 4;
         NatRec _ => Result.Err Bytes U8 4; Rec _ => Result.Err Bytes U8 4;
         FamilyRef _ => Result.Err Bytes U8 4;
-        ConstructorRef _ => Result.Err Bytes U8 4;
+        Op _ => Result.Err Bytes U8 4; ConstructorRef _ => Result.Err Bytes U8 4;
     };
     Var index => ^ kernel.sameNat index 255 {
         False => Result.Err Bytes U8 4;
@@ -4263,16 +4267,47 @@ encodeFamilies = \ (families : kernel.Families)
         Ok after => encodeFamily first slot full after;
     };
 };
-proofHead = \ (s : Check) -> Result Bytes U8 =
+either = \ (left : Bool) (right : Bool) -> Bool = ^ left {
+    True => Bool.True; False => right;
+};
+termUsesOp = \ (term : Term) -> Bool = ^ term {
+    Var _ => Bool.False; Def _ => Bool.False; Sort _ => Bool.False;
+    Pi pair => either (termUsesOp pair.left) (termUsesOp pair.right);
+    Lam pair => either (termUsesOp pair.left) (termUsesOp pair.right);
+    App pair => either (termUsesOp pair.left) (termUsesOp pair.right);
+    Let binding => either (termUsesOp binding.ty)
+        (either (termUsesOp binding.value) (termUsesOp binding.body));
+    Record node => either (termUsesOp node.left)
+        (termUsesOp node.right);
+    Atom value => ^ value {
+        Op _ => Bool.True;
+        Nat => Bool.False; Unit => Bool.False; Word _ => Bool.False;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Bits _ => Bool.False; Successor => Bool.False;
+        NatRec _ => Bool.False; Rec _ => Bool.False;
+        FamilyRef _ => Bool.False; ConstructorRef _ => Bool.False;
+    };
+};
+definitionsUseOp = \ (defs : kernel.Definitions) -> Bool = ^ defs {
+    Nil => Bool.False;
+    Cons item rest => either (termUsesOp item.ty)
+        (either (termUsesOp item.body) (definitionsUseOp rest));
+};
+proofHead = \ (s : Check) (claim : Term) (value : Term)
+    -> Result Bytes U8 =
     ^ smallNat (familyCount s.families) 0 {
     Err code => Result.Err Bytes U8 code;
     Ok count => ^ encodeFamilies s.families s.families 0
         (simple.head 0x80 s.count nil) {
         Err code => Result.Err Bytes U8 code;
         Ok rows => Result.Ok Bytes U8 (simple.append
-            (.std.core.bytes.toList
-                b"\x88\x6csigmal-proof\x02\x65first\x80")
-            (simple.head 0x80 count rows));
+            (.std.core.bytes.toList b"\x88\x6csigmal-proof")
+            (cons (^ either (definitionsUseOp s.defs)
+                (either (termUsesOp claim) (termUsesOp value)) {
+                True => 3; False => 2;
+            }) (simple.append
+                (.std.core.bytes.toList b"\x65first\x80")
+                (simple.head 0x80 count rows))));
     };
 };
 finishValue = \ (s : Check) (value : Term) (written : Option Term)
@@ -4290,7 +4325,7 @@ finishValue = \ (s : Check) (value : Term) (written : Option Term)
                     Err code => error code;
                     Ok tail => ^ encodeDefinitions s.fuel s.families s.defs tail {
                         Err code => error code;
-                        Ok encoded => ^ proofHead s {
+                        Ok encoded => ^ proofHead s claim.value value {
                             Err code => error code;
                             Ok head => Result.Ok Bytes Bytes
                                 (simple.append head encoded);

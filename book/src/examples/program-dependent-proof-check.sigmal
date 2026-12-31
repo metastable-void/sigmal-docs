@@ -4,10 +4,12 @@
    wrapSub64; } = .machine;
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
-:: version 1 or 2 package with structural enums and direct self fields.
+:: version 1, 2, or 3 package with structural enums and direct self fields.
 :: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
 :: and closed Nat, Unit, or word fields. Result construction checks both payload
 :: types; Result elimination is outside this seed.
+:: Version 3 admits only the checked eqWord8 machine operation. Its calls
+:: stay neutral in this seed; no package name can add a reduction rule.
 :: Tag 18 reads a caller-framed byte string containing a closed goal,
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
@@ -34,10 +36,11 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-&{ Atom; Term; RecordForm; Definition; Definitions; Family; Families;
+&{ Atom; MachineOp; Term; RecordForm; Definition; Definitions; Family; Families;
    noFamilies; boolKeys;
    standardFamilies; sameNat; ltNat; pred; at; familyAt;
-   sameBytes; orderedEnumKeyList; validWordBits; checkPackage; } =
+   sameBytes; orderedEnumKeyList; validWordBits; checkPackage;
+   boolSlot; } =
     .dependentKernel;
 boolKey = \ (key : Bytes) -> Bool =
     ^ sameBytes key (bytes.toList b"False") {
@@ -45,7 +48,7 @@ boolKey = \ (key : Bytes) -> Bool =
     False => sameBytes key (bytes.toList b"True");
 };
 :: DECISION(2026-12-30): Give caller and provider distinct family slots in one checked table. Why: a package must not redefine the caller's goal. Rejected: matching slots by position (provider-controlled meaning).
-Scope = &{ before : Families; families : Families; };
+Scope = &{ before : Families; families : Families; version : Nat; };
 slotAfter = \ (before : Families) -> Nat -> Nat = ^ before {
     Nil => \ (index : Nat) -> Nat = index;
     Cons _ rest => \ (index : Nat) -> Nat =
@@ -234,6 +237,20 @@ readText = \ (input : Bytes) -> Result (Parsed Bytes) U8 =
     ^ readHead 0x60 input {
     Err code => Result.Err (Parsed Bytes) U8 code;
     Ok length => takeBytes length.value length.rest;
+};
+readProfileOp = \ (scope : Scope) (input : Bytes)
+    -> Result (Parsed Term) U8 = ^ readText input {
+    Err code => Result.Err (Parsed Term) U8 code;
+    Ok name => ^ sameBytes name.value (bytes.toList b"eqWord8") {
+        False => Result.Err (Parsed Term) U8 4;
+        True => ^ boolSlot scope.families 0 {
+            None => Result.Err (Parsed Term) U8 4;
+            Some _ => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom (Atom.Op MachineOp.EqWord8);
+                rest = name.rest;
+            });
+        };
+    };
 };
 ascii = \ (value : Bytes) -> Bool = ^ value {
     Nil => Bool.True;
@@ -1298,9 +1315,23 @@ readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
                                         False => Result.Err (Parsed Term) U8 2;
                                         True => readLiteral form.rest;
                                     };
-                                    False => ^ ltNat form.value 21 {
-                                        False => Result.Err (Parsed Term) U8 2;
-                                        True => Result.Err (Parsed Term) U8 4;
+                                    False => ^ sameNat form.value 21 {
+                                        True => ^ sameNat scope.version 3 {
+                                            False => Result.Err
+                                                (Parsed Term) U8 2;
+                                            True => ^ sameNat outer.value 2 {
+                                                False => Result.Err
+                                                    (Parsed Term) U8 2;
+                                                True => readProfileOp scope
+                                                    form.rest;
+                                            };
+                                        };
+                                        False => ^ ltNat form.value 21 {
+                                            False => Result.Err
+                                                (Parsed Term) U8 2;
+                                            True => Result.Err
+                                                (Parsed Term) U8 4;
+                                        };
                                     };
                                     };
                                 };
@@ -1385,7 +1416,8 @@ readDefinitions = \ (count : Nat) -> Nat -> Scope -> Nat -> Bytes
 decodeDefinitionLog = \ (fuel : Nat) (families : Families)
     (count : Nat) (input : Bytes) -> Result Definitions U8 =
     ^ readDefinitions count fuel
-        (&{ before = noFamilies; families = families; }) 0 input {
+        (&{ before = noFamilies; families = families;
+            version = 3; }) 0 input {
     Err code => Result.Err Definitions U8 code;
     Ok decoded => ^ decoded.rest {
         Nil => Result.Ok Definitions U8 decoded.value;
@@ -1415,17 +1447,20 @@ readPackageBody = \ (fuel : Nat) (goal : Option Term)
                             Err code => error code;
                             Ok listed => ^ readDefinitions listed.value
                                 fuel (&{ before = before;
-                                    families = table.value; })
+                                    families = table.value;
+                                    version = version; })
                                 0 listed.rest {
                                 Err code => error code;
                                 Ok definitions => ^ readTerm fuel
                                     (&{ before = before;
-                                        families = table.value; }) 0
+                                        families = table.value;
+                                        version = version; }) 0
                                     listed.value definitions.rest {
                                     Err code => error code;
                                     Ok claim => ^ readTerm fuel
                                         (&{ before = before;
-                                            families = table.value; }) 0
+                                            families = table.value;
+                                            version = version; }) 0
                                         listed.value claim.rest {
                                         Err code => error code;
                                         Ok evidence => ^ evidence.rest {
@@ -1458,7 +1493,7 @@ readPackage = \ (fuel : Nat) (goal : Option Term)
             False => error 2;
             True => ^ readHead 0 marker.rest {
                 Err code => error code;
-                Ok version => ^ ltNat version.value 3 {
+                Ok version => ^ ltNat version.value 4 {
                     True => ^ sameNat version.value 0 {
                         True => error 2;
                         False => ^ sameNat header.value 8 {
@@ -1491,7 +1526,7 @@ readFramedGoal = \ (fuel : Nat) (input : Bytes)
     Ok length => ^ takeBytes length.value length.rest {
         Err code => error code;
         Ok framed => ^ readTerm fuel (&{ before = noFamilies;
-            families = standardFamilies; }) 0 0 framed.value {
+            families = standardFamilies; version = 3; }) 0 0 framed.value {
             Err code => error code;
             Ok requested => ^ requested.rest {
                 Cons _ _ => error 2;
@@ -1511,7 +1546,7 @@ readFramedStructuralGoal = \ (fuel : Nat) (input : Bytes)
             Ok count => ^ readFamilies 2 count.value 0 noFamilies count.rest {
                 Err code => error code;
                 Ok caller => ^ readTerm fuel (&{ before = noFamilies;
-                    families = caller.value; }) 0 0 caller.rest {
+                    families = caller.value; version = 3; }) 0 0 caller.rest {
                     Err code => error code;
                     Ok requested => ^ requested.rest {
                         Cons _ _ => error 2;

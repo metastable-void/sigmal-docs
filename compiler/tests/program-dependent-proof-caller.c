@@ -108,6 +108,8 @@ static size_t write_def_ref(uint8_t *out, uint8_t slot) {
 int main(int argc, char **argv) {
     if ((argc == 2 && (strcmp(argv[1], "--stdin") == 0 ||
                        strcmp(argv[1], "--stdin-bool") == 0 ||
+                       strcmp(argv[1], "--stdin-op") == 0 ||
+                       strcmp(argv[1], "--stdin-op-no-u8") == 0 ||
                        strcmp(argv[1], "--stdin-bool-field") == 0 ||
                        strcmp(argv[1], "--stdin-result") == 0 ||
                        strcmp(argv[1], "--stdin-result-err") == 0 ||
@@ -156,6 +158,34 @@ int main(int argc, char **argv) {
             memcpy(package + 33, "Bool", 4);
             package[14] = 1;
             return replay(package, length) == 2 ? 0 : 195;
+        }
+        if (strcmp(argv[1], "--stdin-op") == 0) {
+            static const uint8_t marker[] = "\x82\x15\x67" "eqWord8";
+            size_t site = 0;
+            while (site + sizeof(marker) - 1 <= length &&
+                   memcmp(package + site, marker, sizeof(marker) - 1) != 0)
+                ++site;
+            if (site + sizeof(marker) - 1 > length ||
+                package[14] != 3 || replay(package, length) != 257)
+                return 238;
+            package[14] = 2;
+            if (replay(package, length) != 2)
+                return 239;
+            package[14] = 3;
+            package[site] = 0x83;
+            if (replay(package, length) != 2)
+                return 240;
+            package[site] = 0x82;
+            package[site + 3] = 'x';
+            return replay(package, length) == 4 ? 0 : 241;
+        }
+        if (strcmp(argv[1], "--stdin-op-no-u8") == 0) {
+            if (length < 37 || package[14] != 3 ||
+                memcmp(package + 33, "Bool", 4) != 0 ||
+                replay(package, length) != 257)
+                return 242;
+            package[33] = 'X';
+            return replay(package, length) == 4 ? 0 : 243;
         }
         if (strcmp(argv[1], "--stdin-bool-field") == 0)
             return replay(package, length) == 4 ? 0 : 196;
@@ -1111,7 +1141,7 @@ int main(int argc, char **argv) {
     package[15] = 8;
     if (run(package, sizeof(package), 64) != 2)
         return 43;
-    package[15] = 3;
+    package[15] = 4;
     if (run(package, sizeof(package), 64) != 4)
         return 44;
     package[15] = 1;

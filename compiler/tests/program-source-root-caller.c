@@ -95,6 +95,10 @@ int main(int argc, char **argv) {
         "\\ (b : Bool) -> U64 = ^ b { "
         "False => 0; True => 18446744073709551615; }";
     static const char root[] = "R = .seed; R";
+    static const char eq_word8[] =
+        "&{ Bool; } = .seed.core; "
+        "&{ U8; eqWord8; } = .seed.machine; "
+        "\\ (byte : U8) -> Bool = eqWord8 byte 92";
     uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
     if (argc > 2 || (argc == 2 && strcmp(argv[1], "--emit") != 0 &&
@@ -113,6 +117,8 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-u32-match") != 0 &&
                      strcmp(argv[1], "--emit-u32-match-reversed") != 0 &&
                      strcmp(argv[1], "--emit-u64-match") != 0 &&
+                     strcmp(argv[1], "--emit-eq-word8") != 0 &&
+                     strcmp(argv[1], "--check-machine-op") != 0 &&
                      strcmp(argv[1], "--check-word-cases") != 0 &&
                      strcmp(argv[1], "--check-word-matches") != 0))
         return 1;
@@ -194,6 +200,30 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 50;
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--check-machine-op") == 0) {
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; } = .seed.machine; "
+                   "\\ (byte : U8) -> Bool = eqWord8 byte 256",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 52;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; } = .seed.machine; "
+                   "\\ (byte : U8) -> Bool = eqWord8 byte Bool.True",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 53;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; } = .seed.machine; "
+                   "\\ (byte : U8) -> U8 = eqWord8 byte 92",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 54;
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
@@ -311,7 +341,10 @@ int main(int argc, char **argv) {
         text = word32_match_reversed;
     if (argc == 2 && strcmp(argv[1], "--emit-u64-match") == 0)
         text = word64_match;
+    if (argc == 2 && strcmp(argv[1], "--emit-eq-word8") == 0)
+        text = eq_word8;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
+        length < 15 || package[14] != 3 ||
         !replays(package, length))
         return 2;
     proof_length = length;
@@ -334,6 +367,7 @@ int main(int argc, char **argv) {
         length != 1 || answer[0] != 8)
         return 7;
     if (source("trap", "3", probe, sizeof(probe), &length) != 0 ||
+        length < 15 || probe[14] != 2 ||
         !replays(probe, length))
         return 44;
     if (source("trap", "x = 3; y = .trap; y", answer,
