@@ -21,10 +21,9 @@
 :: dependent field types.
 :: Aligned leading keys compare under a shared binder; reordered suffixes
 :: retain the key-based comparison.
+:: Field lookup closes only the selected type over earlier projections.
 :: shortcut: record key scans are uncharged; include them in the full
 :: resource contract when accepting large record terms.
-:: shortcut: converting reordered rows rewalks each row for every field;
-:: optimize this when accepting large record packages.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
 :: shortcut: definition, list, and field-row lookups, Nat index comparisons,
@@ -1794,24 +1793,29 @@ seenDefPair = \ (pair : DefPair) (pairs : DefPairs) (work : Nat)
         };
     };
 };
-recordFieldType = \ (fuel : Nat) -> Term -> Term -> Bytes -> Nat
+:: DECISION(2026-12-31): Substitute projections only into the selected field type. Why: substituting each whole row suffix repeats work. Rejected: a new simultaneous-substitution primitive (the existing put preserves binders here).
+closeFieldType = \ (passed : List Term) (depth : Nat) (term : Term)
+    (work : Nat) -> Result (Progress Term) U8 = ^ passed {
+    Nil => okTerm term work;
+    Cons field older => ^ closeFieldType older (Nat.S depth) term work {
+        Err code => failTerm code;
+        Ok closed => put closed.value depth field closed.work;
+    };
+};
+recordFieldTypeFrom = \ (fuel : Nat) (row : Term) (receiver : Term)
+    (key : Bytes) (passed : List Term) (work : Nat)
     -> Result (Progress Term) U8 = ^ fuel {
-    Zero => \ (_ : Term) (_ : Term) (_ : Bytes) (_ : Nat)
-        -> Result (Progress Term) U8 = failTerm 3;
-    S rest => \ (row : Term) (receiver : Term) (key : Bytes)
-        (work : Nat) -> Result (Progress Term) U8 = ^ work {
+    Zero => failTerm 3;
+    S rest => ^ work {
         Zero => failTerm 3;
         S spare => ^ row {
             Record node => ^ node.form {
                 RowEnd => failTerm 1;
                 RowField => ^ sameBytes node.key key {
-                    True => okTerm node.left spare;
-                    False => ^ put node.right 0
-                        (getTerm receiver node.key) spare {
-                        Err code => failTerm code;
-                        Ok tail => recordFieldType rest tail.value receiver
-                            key tail.work;
-                    };
+                    True => closeFieldType passed 0 node.left spare;
+                    False => recordFieldTypeFrom rest node.right receiver key
+                        (List.Cons Term
+                            (getTerm receiver node.key) passed) spare;
                 };
                 EntryEnd => failTerm 2; EntryField => failTerm 2;
                 Literal => failTerm 2; Get => failTerm 2;
@@ -1823,6 +1827,9 @@ recordFieldType = \ (fuel : Nat) -> Term -> Term -> Bytes -> Nat
         };
     };
 };
+recordFieldType = \ (fuel : Nat) (row : Term) (receiver : Term)
+    (key : Bytes) (work : Nat) -> Result (Progress Term) U8 =
+    recordFieldTypeFrom fuel row receiver key (List.Nil Term) work;
 formCode = \ (form : RecordForm) -> U8 = ^ form {
     RowEnd => 0; RowField => 1; EntryEnd => 2;
     EntryField => 3; Literal => 4; Get => 5;

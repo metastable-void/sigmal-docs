@@ -1,5 +1,5 @@
 &{ Bool; List; Nat; Result; } = .std.core;
-&{ U8; U32; eqWord8; wrapAdd8; } = .machine;
+&{ U8; U32; eqWord8; wrapAdd8; wrapSub8; } = .machine;
 &{ Term; Atom; u8Atom; RecordForm; Family; Definition; standardFamilies;
    boolKeys; boolRows;
    infer; put; conv; checkClaim; checkFamilies; } =
@@ -357,6 +357,12 @@ wideRow = \ (remaining : Nat) (key : U8) -> Term = ^ remaining {
     S prior => record RecordForm.RowField (cons key nil) nat
         (wideRow prior (wrapAdd8 key 1));
 };
+wideReverseRow = \ (remaining : Nat) (key : U8) -> Term =
+    ^ remaining {
+    Zero => emptyRow;
+    S prior => record RecordForm.RowField (cons key nil) nat
+        (wideReverseRow prior (wrapSub8 key 1));
+};
 checkWideRow = \ (work : Nat) -> Result Bytes Bytes = {
     row = wideRow 20 0;
     ^ infer work standardFamilies definitions context row work {
@@ -367,6 +373,25 @@ checkWideRow = \ (work : Nat) -> Result Bytes Bytes = {
         Ok same => ^ same.value {
             False => error 1;
             True => Result.Ok Bytes Bytes (cons 1 nil);
+        };
+    };
+    }
+};
+checkWideReordered = \ (work : Nat) -> Result Bytes Bytes = {
+    forward = wideRow 20 0;
+    reverse = wideReverseRow 20 19;
+    ^ infer work standardFamilies definitions context forward work {
+    Err code => error code;
+    Ok formed => ^ infer work standardFamilies definitions context
+        reverse formed.work {
+        Err code => error code;
+        Ok reverseFormed => ^ conv work standardFamilies definitions
+            forward reverse reverseFormed.work {
+            Err code => error code;
+            Ok same => ^ same.value {
+                False => error 1;
+                True => Result.Ok Bytes Bytes (cons 1 nil);
+            };
         };
     };
     }
@@ -389,6 +414,9 @@ rowReverseWrong = record RecordForm.RowField keyY (Term.Sort 0)
 rowPrefixForward = record RecordForm.RowField keyA nat rowForward;
 rowPrefixReverse = record RecordForm.RowField keyA nat rowReverse;
 rowPrefixWrong = record RecordForm.RowField keyA nat rowReverseWrong;
+rowTwoPrior = record RecordForm.RowField keyA (Term.Sort 0)
+    (record RecordForm.RowField keyX (Term.Sort 0)
+    (record RecordForm.RowField keyItem (Term.Var 1) emptyRow));
 outerRow = record RecordForm.RowField keyA (Term.Sort 0)
     (record RecordForm.RowField keyItem
         (record RecordForm.Get keyA (Term.Var 1) (Term.Sort 0))
@@ -547,6 +575,27 @@ checkRecordOrder = \ (work : Nat) -> Result Bytes Bytes =
         };
     };
 };
+checkTwoPrior = \ (work : Nat) -> Result Bytes Bytes =
+    ^ infer work standardFamilies definitions
+        (List.Cons Term rowTwoPrior context)
+        (get (Term.Var 0) keyItem) work {
+    Err code => error code;
+    Ok inferred => ^ conv inferred.work standardFamilies definitions
+        inferred.value (get (Term.Var 0) keyA) inferred.work {
+        Err code => error code;
+        Ok same => ^ same.value {
+            False => error 1;
+            True => ^ conv same.work standardFamilies definitions
+                inferred.value (get (Term.Var 0) keyX) same.work {
+                Err code => error code;
+                Ok wrong => ^ wrong.value {
+                    True => error 1;
+                    False => checkRecordOrder wrong.work;
+                };
+            };
+        };
+    };
+};
 checkRecord = \ (work : Nat) -> Result Bytes Bytes =
     ^ infer work standardFamilies definitions context dependentRow work {
     Err code => error code;
@@ -593,7 +642,7 @@ checkRecord = \ (work : Nat) -> Result Bytes Bytes =
                                                     Ok openOk => ^ openOk.value {
                                                         False => error 1;
                                                         True =>
-                                                            checkRecordOrder
+                                                            checkTwoPrior
                                                                 openOk.work;
                                                     };
                                                 };
@@ -664,7 +713,9 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
-    Cons tag _ => ^ eqWord8 tag 13 {
+    Cons tag _ => ^ eqWord8 tag 14 {
+        True => checkWideReordered work;
+        False => ^ eqWord8 tag 13 {
         True => checkWideRow work;
         False => ^ eqWord8 tag 2 {
         True => checkList work;
@@ -696,6 +747,7 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
                 };
             };
             };
+        };
         };
         };
         };
