@@ -194,6 +194,13 @@ static const char recursive_enum_fold_inner_outer[] =
     "f = \\ (t : Tree) -> Nat = ^ t { End => 0;"
     "Fork l r => ^ l { End => f l; Fork a b => f l; }; };"
     "f (Tree.Fork (Tree.Fork Tree.End Tree.End) Tree.End)";
+static const char recursive_enum_fold_accumulator[] =
+    "Nat = .nat; Tree = #{ Tip(value : Nat); Node(child : Tree); };"
+    "fold = \\ (t : Tree) -> Nat -> Nat = ^ t {"
+    "Tip n => \\ (a : Nat) -> Nat = Nat.S a;"
+    "Node child => \\ (a : Nat) -> Nat ="
+    " (fold child) (Nat.S a); };"
+    "(fold (Tree.Node (Tree.Tip 0))) 0";
 static const char enum_fields_alias_source[] =
     "Nat=.nat;N=Nat;Row = #{ Name (value : N); }; Row.Name 3";
 static const char enum_fields_match_source[] =
@@ -1353,6 +1360,10 @@ int check_dependent_source(void) {
                    package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 170;
+    if (source_key("nat", recursive_enum_fold_accumulator,
+                   package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 169;
     if (source("Other = #{ X; }; Tree = #{ End;"
                "Fork(left : Tree) (right : Tree); };"
                "Tree.Fork Tree.End (Tree.Fork Tree.End Tree.End)",
@@ -1612,6 +1623,10 @@ int main(int argc, char **argv) {
     }
     else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-inner-outer") == 0) {
         text = recursive_enum_fold_inner_outer;
+        key = "nat";
+    }
+    else if (argc == 2 && strcmp(argv[1], "recursive-enum-fold-accumulator") == 0) {
+        text = recursive_enum_fold_accumulator;
         key = "nat";
     }
     else if (argc == 2 && strcmp(argv[1], "enum-fields-alias") == 0) {
