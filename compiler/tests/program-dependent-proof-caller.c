@@ -121,7 +121,8 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-fields") == 0 ||
                        strcmp(argv[1], "--stdin-u8-fields") == 0 ||
                        strcmp(argv[1], "--stdin-tree") == 0 ||
-                       strcmp(argv[1], "--stdin-no-nat-unit") == 0)) ||
+                       strcmp(argv[1], "--stdin-no-nat-unit") == 0 ||
+                       strcmp(argv[1], "--stdin-record") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
         static uint8_t package[65535];
@@ -132,6 +133,30 @@ int main(int argc, char **argv) {
             int good = framed_goal(argv[2], package, length);
             int bad = framed_goal(argv[3], package, length);
             return good != 257 ? 93 : bad != 1 ? 94 : 0;
+        }
+        if (strcmp(argv[1], "--stdin-record") == 0) {
+            if (length != 105 || package[37] != 0x82 ||
+                package[42] != 0 || package[46] != 2 ||
+                memcmp(package + length - 5, "\x83\x13\x81\x00\x03", 5) != 0 ||
+                replay(package, length) != 257 ||
+                framed_goal("nat", package, length) != 1)
+                return 234;
+            package[46] = 0;
+            if (replay(package, length) != 2)
+                return 235;
+            package[46] = 2;
+            package[37] = 0x83;
+            if (replay(package, length) != 2)
+                return 236;
+            package[37] = 0x82;
+            package[42] = 1;
+            if (replay(package, length) != 4)
+                return 237;
+            package[42] = 0;
+            package[length - 5] = 0x82;
+            package[length - 4] = 0;
+            package[length - 3] = 0;
+            return replay(package, length - 2) == 2 ? 0 : 238;
         }
         if (strcmp(argv[1], "--stdin-tree") == 0) {
             if (length != 153 || replay(package, length) != 257 ||

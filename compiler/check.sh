@@ -1160,6 +1160,23 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        "$cli" prove < book/src/examples/selfhost-record-package.sigmal \
+            > "$work/selfhost-record.cbor"
+        "$work/dependent-proof-caller" --stdin-record \
+            < "$work/selfhost-record.cbor"
+        "$cli" prove < book/src/examples/selfhost-record-projection.sigmal \
+            > "$work/selfhost-record-projection.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-record-projection.cbor"
+        "$cli" prove \
+            < book/src/examples/selfhost-record-applied-projection.sigmal \
+            > "$work/selfhost-record-applied-projection.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-record-applied-projection.cbor"
+        "$cli" prove < book/src/examples/selfhost-record-reordered.sigmal \
+            > "$work/selfhost-record-reordered.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/selfhost-record-reordered.cbor"
         printf '%s' 'n : .machine.U8 = 255; n' | "$cli" prove \
             > "$work/dependent-u8.cbor"
         "$work/dependent-proof-caller" --stdin-u8 \

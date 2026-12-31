@@ -6,7 +6,7 @@
 :: Reusable dependent term checking for the first proof profile.
 :: The package reader uses these judgments; source elaboration can reuse them.
 :: `infer`, `conv`, and `checkClaim` require checked families and definitions;
-:: `checkPackage` validates both lists first. A caller that
+:: `conv` also requires checked terms. `checkPackage` validates both lists first. A caller that
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
@@ -15,7 +15,14 @@
 :: by constructor key and supply one answer per direct self field.
 :: Conversion reuses proved-equal pairs of checked definition slots within
 :: one call. It checks slot membership before accepting an equal slot.
-:: Code 1 means wrong type, 2 means malformed scope, and 3 means work spent.
+:: Record terms cover finite-level dependent rows, literals, and projections
+:: at ASCII text keys. Code 1 means wrong type, 2 malformed scope,
+:: and 3 work spent. Record conversion compares resolved keys and their
+:: dependent field types under one neutral receiver.
+:: shortcut: record key scans are uncharged; include them in the full
+:: resource contract when accepting large record terms.
+:: shortcut: converting reordered rows rewalks each row for every field;
+:: optimize this when accepting large record packages.
 :: shortcut: substitution may duplicate local values; use checked storage
 :: when large source units are accepted.
 :: shortcut: definition, list, and field-row lookups, Nat index comparisons,
@@ -34,6 +41,9 @@ Atom = #{ Nat; Unit; U8; UnitValue; Number(value : U64);
     FamilyRef(index : Nat);
     ConstructorRef(ref : &{ family : Nat; key : Bytes; });
 };
+:: DECISION(2026-12-31): Keep record telescopes in tagged direct Term children. Why: the first inductive profile checks direct positive fields and the row tail alone binds a field variable. Rejected: nested List Term fields (the first profile cannot check their positivity).
+RecordForm = #{ RowEnd; RowField; EntryEnd; EntryField;
+    Literal; Get; };
 Term = #{
     Var(i : Nat);
     Def(i : Nat);
@@ -43,6 +53,8 @@ Term = #{
     App(p : &{ left : Term; right : Term; });
     Let(binding : &{ ty : Term; value : Term; body : Term; });
     Atom(value : Atom);
+    Record(node : &{ form : RecordForm; key : Bytes;
+        left : Term; right : Term; });
 };
 Definition = &{ ty : Term; body : Term; };
 Definitions = List Definition;
@@ -232,7 +244,7 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
         Var _ => Bool.False; Def _ => Bool.False;
         Sort _ => Bool.False; Pi _ => Bool.False;
         Lam _ => Bool.False; App _ => Bool.False;
-        Let _ => Bool.False;
+        Let _ => Bool.False; Record _ => Bool.False;
     };
     Var i => ^ right {
         Var j => ^ sameNat i 255 {
@@ -240,13 +252,13 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
         };
         Def _ => Bool.False; Sort _ => Bool.False;
         Pi _ => Bool.False; Lam _ => Bool.False;
-        App _ => Bool.False; Let _ => Bool.False;
+        App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
         Atom _ => Bool.False;
     };
     Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False;
+    Let _ => Bool.False; Record _ => Bool.False;
 };
 validClosedField = \ (field : Term) -> Bool = ^ field {
     Atom atom => ^ atom {
@@ -259,14 +271,14 @@ validClosedField = \ (field : Term) -> Bool = ^ field {
     Var i => sameNat i 255; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False;
+    Let _ => Bool.False; Record _ => Bool.False;
 };
 :: DECISION(2026-12-31): Var 255 marks a direct self field in a closed family row. Why: it is distinct from the source checker's Def 255 self-reference and becomes a family reference before term checking. Rejected: Var 0 (it could refer to a binder).
 isSelfField = \ (field : Term) -> Bool = ^ field {
     Var i => sameNat i 255;
     Def _ => Bool.False; Sort _ => Bool.False;
     Pi _ => Bool.False; Lam _ => Bool.False;
-    App _ => Bool.False; Let _ => Bool.False;
+    App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
     Atom _ => Bool.False;
 };
 validClosedFields = \ (fields : List Term) -> Nat
@@ -532,6 +544,27 @@ shift = \ (term : Term) -> Nat -> Nat
             };
         };
     };
+    Record node => \ (cutoff : Nat) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ shift node.left cutoff spare {
+            Err code => failTerm code;
+            Ok left => {
+                rightCutoff = ^ node.form {
+                    RowField => Nat.S cutoff;
+                    RowEnd => cutoff; EntryEnd => cutoff;
+                    EntryField => cutoff; Literal => cutoff; Get => cutoff;
+                };
+                ^ shift node.right rightCutoff left.work {
+                    Err code => failTerm code;
+                    Ok right => okTerm (Term.Record (&{
+                        form = node.form; key = node.key;
+                        left = left.value; right = right.value;
+                    })) right.work;
+                }
+            };
+        };
+    };
 };
 shiftBy = \ (amount : Nat) -> Term -> Nat
     -> Result (Progress Term) U8 = ^ amount {
@@ -628,6 +661,27 @@ put = \ (term : Term) -> Nat -> Term -> Nat
             };
         };
     };
+    Record node => \ (depth : Nat) (argument : Term) (work : Nat)
+        -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ put node.left depth argument spare {
+            Err code => failTerm code;
+            Ok left => {
+                rightDepth = ^ node.form {
+                    RowField => Nat.S depth;
+                    RowEnd => depth; EntryEnd => depth;
+                    EntryField => depth; Literal => depth; Get => depth;
+                };
+                ^ put node.right rightDepth argument left.work {
+                    Err code => failTerm code;
+                    Ok right => okTerm (Term.Record (&{
+                        form = node.form; key = node.key;
+                        left = left.value; right = right.value;
+                    })) right.work;
+                }
+            };
+        };
+    };
 };
 at = \ (index : Nat) (items : Context) -> Option Term = ^ index {
     Zero => ^ items {
@@ -671,7 +725,7 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
         Pi _ => Option.None Term;
         Lam _ => Option.None Term;
         App _ => Option.None Term;
-        Let _ => Option.None Term;
+        Let _ => Option.None Term; Record _ => Option.None Term;
     };
     Atom a => ^ a {
         Number n => ^ eqWord64 n 0 {
@@ -695,7 +749,7 @@ predecessor = \ (term : Term) -> Option Term = ^ term {
     Sort _ => Option.None Term;
     Pi _ => Option.None Term;
     Lam _ => Option.None Term;
-    Let _ => Option.None Term;
+    Let _ => Option.None Term; Record _ => Option.None Term;
 };
 NatRecParts = &{ base : Term; step : Term; };
 noNatRec = Option.None NatRecParts;
@@ -717,22 +771,22 @@ natRecParts = \ (term : Term) -> Option NatRecParts = ^ term {
                 Var _ => noNatRec; Def _ => noNatRec;
                 Sort _ => noNatRec; Pi _ => noNatRec;
                 Lam _ => noNatRec; App _ => noNatRec;
-                Let _ => noNatRec;
+                Let _ => noNatRec; Record _ => noNatRec;
             };
             Var _ => noNatRec; Def _ => noNatRec;
             Sort _ => noNatRec; Pi _ => noNatRec;
             Lam _ => noNatRec; Atom _ => noNatRec;
-            Let _ => noNatRec;
+            Let _ => noNatRec; Record _ => noNatRec;
         };
         Var _ => noNatRec; Def _ => noNatRec;
         Sort _ => noNatRec; Pi _ => noNatRec;
         Lam _ => noNatRec; Atom _ => noNatRec;
-        Let _ => noNatRec;
+        Let _ => noNatRec; Record _ => noNatRec;
     };
     Var _ => noNatRec; Def _ => noNatRec;
     Sort _ => noNatRec; Pi _ => noNatRec;
     Lam _ => noNatRec; Atom _ => noNatRec;
-    Let _ => noNatRec;
+    Let _ => noNatRec; Record _ => noNatRec;
 };
 zeroNat = \ (term : Term) -> Bool = ^ term {
     Atom a => ^ a {
@@ -748,14 +802,14 @@ zeroNat = \ (term : Term) -> Bool = ^ term {
     Var _ => Bool.False; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False;
+    Let _ => Bool.False; Record _ => Bool.False;
 };
 TermPair = &{ left : Term; right : Term; };
 asApp = \ (term : Term) -> Option TermPair = ^ term {
     App pair => Option.Some TermPair pair;
     Var _ => Option.None TermPair; Def _ => Option.None TermPair;
     Sort _ => Option.None TermPair; Pi _ => Option.None TermPair;
-    Lam _ => Option.None TermPair; Let _ => Option.None TermPair;
+    Lam _ => Option.None TermPair; Let _ => Option.None TermPair; Record _ => Option.None TermPair;
     Atom _ => Option.None TermPair;
 };
 RecInfo = &{ family : Nat; level : Nat; };
@@ -772,7 +826,7 @@ asRec = \ (term : Term) -> Option RecInfo = ^ term {
     Var _ => Option.None RecInfo; Def _ => Option.None RecInfo;
     Sort _ => Option.None RecInfo; Pi _ => Option.None RecInfo;
     Lam _ => Option.None RecInfo; App _ => Option.None RecInfo;
-    Let _ => Option.None RecInfo;
+    Let _ => Option.None RecInfo; Record _ => Option.None RecInfo;
 };
 ConstructorRef = &{ family : Nat; key : Bytes; };
 asConstructor = \ (term : Term) -> Option ConstructorRef = ^ term {
@@ -793,7 +847,7 @@ asConstructor = \ (term : Term) -> Option ConstructorRef = ^ term {
     Pi _ => Option.None ConstructorRef;
     Lam _ => Option.None ConstructorRef;
     App _ => Option.None ConstructorRef;
-    Let _ => Option.None ConstructorRef;
+    Let _ => Option.None ConstructorRef; Record _ => Option.None ConstructorRef;
 };
 isListFamily = \ (families : Families) (index : Nat) -> Bool =
     ^ familyAt index families {
@@ -850,7 +904,7 @@ recSpine = \ (term : Term) -> List Term -> Option RecSpine = ^ term {
     Sort _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
     Pi _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
     Lam _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
-    Let _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
+    Let _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine; Record _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
 };
 sameLength = \ (keys : List Bytes) (arms : List Term) -> Bool = ^ keys {
     Nil => ^ arms { Nil => Bool.True; Cons _ _ => Bool.False; };
@@ -898,6 +952,8 @@ constructorSpine = \ (term : Term) -> List Term
     Lam _ => \ (_ : List Term) -> Option ConstructorSpine =
         Option.None ConstructorSpine;
     Let _ => \ (_ : List Term) -> Option ConstructorSpine =
+        Option.None ConstructorSpine;
+    Record _ => \ (_ : List Term) -> Option ConstructorSpine =
         Option.None ConstructorSpine;
 };
 applyTerms = \ (args : List Term) -> Term -> Term = ^ args {
@@ -1016,6 +1072,52 @@ enumBranch = \ (keys : List Bytes) (arms : List Term) (key : Bytes)
         };
     };
 };
+recordEntryAt = \ (entries : Term) (key : Bytes) -> Option Term =
+    ^ entries {
+    Record node => ^ node.form {
+        EntryEnd => Option.None Term;
+        EntryField => ^ sameBytes node.key key {
+            True => Option.Some Term node.left;
+            False => recordEntryAt node.right key;
+        };
+        RowEnd => Option.None Term; RowField => Option.None Term;
+        Literal => Option.None Term; Get => Option.None Term;
+    };
+    Var _ => Option.None Term; Def _ => Option.None Term;
+    Sort _ => Option.None Term; Pi _ => Option.None Term;
+    Lam _ => Option.None Term; App _ => Option.None Term;
+    Let _ => Option.None Term; Atom _ => Option.None Term;
+};
+rowHasKey = \ (row : Term) (key : Bytes) -> Bool = ^ row {
+    Record node => ^ node.form {
+        RowEnd => Bool.False;
+        RowField => ^ sameBytes node.key key {
+            True => Bool.True;
+            False => rowHasKey node.right key;
+        };
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False; Atom _ => Bool.False;
+};
+rowSyntax = \ (row : Term) -> Bool = ^ row {
+    Record node => ^ node.form {
+        RowEnd => Bool.True;
+        RowField => rowSyntax node.right;
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False; Atom _ => Bool.False;
+};
+getTerm = \ (receiver : Term) (key : Bytes) -> Term =
+    Term.Record (&{ form = RecordForm.Get; key = key;
+        left = receiver; right = Term.Sort 0; });
 whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Term) (_ : Nat)
@@ -1038,6 +1140,38 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                 Err code => failTerm code;
                 Ok reduced => whnf rest families defs reduced.value
                     reduced.work;
+            };
+            Record node => ^ node.form {
+                Get => ^ whnf rest families defs node.left spare {
+                    Err code => failTerm code;
+                    Ok receiver => ^ receiver.value {
+                        Record value => ^ value.form {
+                            Literal => ^ recordEntryAt value.right node.key {
+                                None => failTerm 2;
+                                Some field => whnf rest families defs field
+                                    receiver.work;
+                            };
+                            RowEnd => okTerm (getTerm receiver.value node.key) receiver.work;
+                            RowField => okTerm (getTerm receiver.value node.key) receiver.work;
+                            EntryEnd => okTerm (getTerm receiver.value node.key) receiver.work;
+                            EntryField => okTerm (getTerm receiver.value node.key) receiver.work;
+                            Get => okTerm (getTerm receiver.value node.key) receiver.work;
+                        };
+                        Var _ => okTerm (getTerm receiver.value node.key) receiver.work;
+                        Def _ => failTerm 2;
+                        Sort _ => okTerm (getTerm receiver.value node.key) receiver.work;
+                        Pi _ => okTerm (getTerm receiver.value node.key) receiver.work;
+                        Lam _ => okTerm (getTerm receiver.value node.key) receiver.work;
+                        App _ => okTerm (getTerm receiver.value node.key) receiver.work;
+                        Let _ => failTerm 2;
+                        Atom _ => okTerm (getTerm receiver.value node.key) receiver.work;
+                    };
+                };
+                RowEnd => okTerm term spare;
+                RowField => okTerm term spare;
+                EntryEnd => okTerm term spare;
+                EntryField => okTerm term spare;
+                Literal => okTerm term spare;
             };
             App p => ^ whnf rest families defs p.left spare {
                 Err code => failTerm code;
@@ -1197,6 +1331,14 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                         };
                     };
                     Let _ => failTerm 2;
+                    Record head => ^ head.form {
+                        Get => okTerm (Term.App (&{
+                            left = function.value; right = p.right;
+                        })) function.work;
+                        RowEnd => failTerm 2; RowField => failTerm 2;
+                        EntryEnd => failTerm 2; EntryField => failTerm 2;
+                        Literal => failTerm 2;
+                    };
                     Atom _ => okTerm (Term.App (&{
                         left = function.value; right = p.right;
                     })) function.work;
@@ -1529,12 +1671,12 @@ defPair = \ (left : Term) (right : Term) -> Option DefPair = ^ left {
         Def j => Option.Some DefPair (&{ left = i; right = j; });
         Var _ => Option.None DefPair; Sort _ => Option.None DefPair;
         Pi _ => Option.None DefPair; Lam _ => Option.None DefPair;
-        App _ => Option.None DefPair; Let _ => Option.None DefPair;
+        App _ => Option.None DefPair; Let _ => Option.None DefPair; Record _ => Option.None DefPair;
         Atom _ => Option.None DefPair;
     };
     Var _ => Option.None DefPair; Sort _ => Option.None DefPair;
     Pi _ => Option.None DefPair; Lam _ => Option.None DefPair;
-    App _ => Option.None DefPair; Let _ => Option.None DefPair;
+    App _ => Option.None DefPair; Let _ => Option.None DefPair; Record _ => Option.None DefPair;
     Atom _ => Option.None DefPair;
 };
 seenDefPair = \ (pair : DefPair) (pairs : DefPairs) (work : Nat)
@@ -1550,6 +1692,54 @@ seenDefPair = \ (pair : DefPair) (pairs : DefPairs) (work : Nat)
             };
         };
     };
+};
+recordFieldType = \ (fuel : Nat) -> Term -> Term -> Bytes -> Nat
+    -> Result (Progress Term) U8 = ^ fuel {
+    Zero => \ (_ : Term) (_ : Term) (_ : Bytes) (_ : Nat)
+        -> Result (Progress Term) U8 = failTerm 3;
+    S rest => \ (row : Term) (receiver : Term) (key : Bytes)
+        (work : Nat) -> Result (Progress Term) U8 = ^ work {
+        Zero => failTerm 3;
+        S spare => ^ row {
+            Record node => ^ node.form {
+                RowEnd => failTerm 1;
+                RowField => ^ sameBytes node.key key {
+                    True => okTerm node.left spare;
+                    False => ^ put node.right 0
+                        (getTerm receiver node.key) spare {
+                        Err code => failTerm code;
+                        Ok tail => recordFieldType rest tail.value receiver
+                            key tail.work;
+                    };
+                };
+                EntryEnd => failTerm 2; EntryField => failTerm 2;
+                Literal => failTerm 2; Get => failTerm 2;
+            };
+            Var _ => failTerm 2; Def _ => failTerm 2;
+            Sort _ => failTerm 2; Pi _ => failTerm 2;
+            Lam _ => failTerm 2; App _ => failTerm 2;
+            Let _ => failTerm 2; Atom _ => failTerm 2;
+        };
+    };
+};
+formCode = \ (form : RecordForm) -> U8 = ^ form {
+    RowEnd => 0; RowField => 1; EntryEnd => 2;
+    EntryField => 3; Literal => 4; Get => 5;
+};
+rowKeysIncluded = \ (left : Term) (right : Term) -> Bool = ^ left {
+    Record node => ^ node.form {
+        RowEnd => Bool.True;
+        RowField => ^ rowHasKey right node.key {
+            False => Bool.False;
+            True => rowKeysIncluded node.right right;
+        };
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False; Atom _ => Bool.False;
 };
 convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
     -> DefPairs -> Result ConvProgress U8 = ^ fuel {
@@ -1596,7 +1786,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Pi _ => okConv Bool.False b.work pairs;
                     Lam _ => okConv Bool.False b.work pairs;
                     App _ => okConv Bool.False b.work pairs;
-                    Let _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => okConv Bool.False b.work pairs;
                 };
                 Def i => ^ b.value {
@@ -1606,7 +1796,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Pi _ => okConv Bool.False b.work pairs;
                     Lam _ => okConv Bool.False b.work pairs;
                     App _ => okConv Bool.False b.work pairs;
-                    Let _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => okConv Bool.False b.work pairs;
                 };
                 Sort i => ^ b.value {
@@ -1616,7 +1806,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Pi _ => okConv Bool.False b.work pairs;
                     Lam _ => okConv Bool.False b.work pairs;
                     App _ => okConv Bool.False b.work pairs;
-                    Let _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => okConv Bool.False b.work pairs;
                 };
                 Pi p => ^ b.value {
@@ -1632,7 +1822,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Sort _ => okConv Bool.False b.work pairs;
                     Lam _ => okConv Bool.False b.work pairs;
                     App _ => okConv Bool.False b.work pairs;
-                    Let _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => okConv Bool.False b.work pairs;
                 };
                 Lam p => ^ b.value {
@@ -1648,7 +1838,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Sort _ => okConv Bool.False b.work pairs;
                     Pi _ => okConv Bool.False b.work pairs;
                     App _ => okConv Bool.False b.work pairs;
-                    Let _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => okConv Bool.False b.work pairs;
                 };
                 App p => ^ b.value {
@@ -1664,7 +1854,7 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Sort _ => okConv Bool.False b.work pairs;
                     Pi _ => okConv Bool.False b.work pairs;
                     Lam _ => okConv Bool.False b.work pairs;
-                    Let _ => okConv Bool.False b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
                     Atom _ => ^ predecessor a.value {
                         None => okConv Bool.False b.work pairs;
                         Some beforeLeft => ^ predecessor b.value {
@@ -1685,7 +1875,203 @@ convInner = \ (fuel : Nat) -> Families -> Definitions -> Term -> Term -> Nat
                     Pi _ => okConv Bool.False b.work pairs;
                     Lam _ => okConv Bool.False b.work pairs;
                     App _ => convInner rest families defs b.value a.value b.work pairs;
+                    Let _ => okConv Bool.False b.work pairs; Record _ => okConv Bool.False b.work pairs;
+                };
+                Record p => ^ b.value {
+                    Record q => ^ eqWord8 (formCode p.form)
+                        (formCode q.form) {
+                        False => okConv Bool.False b.work pairs;
+                        True => ^ p.form {
+                            RowEnd => okConv Bool.True b.work pairs;
+                            EntryEnd => okConv Bool.True b.work pairs;
+                            :: DECISION(2026-12-31): Compare record rows by key under one neutral receiver. Why: structural field identity ignores declaration order. Rejected: positional comparison (it rejects equivalent dependent rows).
+                            RowField => ^ rowKeysIncluded a.value b.value {
+                                False => okConv Bool.False b.work pairs;
+                                True => ^ rowKeysIncluded b.value a.value {
+                                    False => okConv Bool.False b.work pairs;
+                                    True => ^ shift a.value 0 b.work {
+                                        Err code => failConv code;
+                                        Ok leftRow => ^ shift b.value 0
+                                            leftRow.work {
+                                            Err code => failConv code;
+                                            Ok rightRow => {
+                                                compareRows = \ (remaining : Nat)
+                                                    -> Term -> Nat -> DefPairs
+                                                    -> Result ConvProgress U8 =
+                                                    ^ remaining {
+                                                    Zero => \ (_ : Term) (_ : Nat)
+                                                        (_ : DefPairs)
+                                                        -> Result ConvProgress U8 =
+                                                        failConv 3;
+                                                    S prior => \ (row : Term)
+                                                        (work : Nat)
+                                                        (seen : DefPairs)
+                                                        -> Result ConvProgress U8 =
+                                                        ^ work {
+                                                        Zero => failConv 3;
+                                                        S available => ^ row {
+                                                            Record field =>
+                                                                ^ field.form {
+                                                                RowEnd => okConv
+                                                                    Bool.True
+                                                                    available seen;
+                                                                RowField =>
+                                                                    ^ recordFieldType
+                                                                        rest
+                                                                        leftRow.value
+                                                                        (Term.Var 0)
+                                                                        field.key
+                                                                        available {
+                                                                    Err code =>
+                                                                        failConv code;
+                                                                    Ok leftType =>
+                                                                        ^ recordFieldType
+                                                                            rest
+                                                                            rightRow.value
+                                                                            (Term.Var 0)
+                                                                            field.key
+                                                                            leftType.work {
+                                                                        Err code =>
+                                                                            failConv code;
+                                                                        Ok rightType =>
+                                                                            ^ convInner
+                                                                                rest families
+                                                                                defs
+                                                                                leftType.value
+                                                                                rightType.value
+                                                                                rightType.work
+                                                                                seen {
+                                                                            Err code =>
+                                                                                failConv code;
+                                                                            Ok same =>
+                                                                                ^ same.value {
+                                                                                False =>
+                                                                                    Result.Ok
+                                                                                        ConvProgress
+                                                                                        U8 same;
+                                                                                True =>
+                                                                                    compareRows
+                                                                                        prior
+                                                                                        field.right
+                                                                                        same.work
+                                                                                        same.pairs;
+                                                                            };
+                                                                        };
+                                                                    };
+                                                                };
+                                                                EntryEnd => failConv 2;
+                                                                EntryField => failConv 2;
+                                                                Literal => failConv 2;
+                                                                Get => failConv 2;
+                                                            };
+                                                            Var _ => failConv 2;
+                                                            Def _ => failConv 2;
+                                                            Sort _ => failConv 2;
+                                                            Pi _ => failConv 2;
+                                                            Lam _ => failConv 2;
+                                                            App _ => failConv 2;
+                                                            Let _ => failConv 2;
+                                                            Atom _ => failConv 2;
+                                                        };
+                                                    };
+                                                };
+                                                compareRows rest a.value
+                                                    rightRow.work pairs
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                            EntryField => failConv 2;
+                            Literal => ^ convInner rest families defs p.left
+                                q.left b.work pairs {
+                                Err code => failConv code;
+                                Ok annotation => ^ annotation.value {
+                                    False => Result.Ok ConvProgress U8
+                                        annotation;
+                                    True => {
+                                        compareEntries = \ (remaining : Nat)
+                                            -> Term -> Nat -> DefPairs
+                                            -> Result ConvProgress U8 =
+                                            ^ remaining {
+                                            Zero => \ (_ : Term) (_ : Nat)
+                                                (_ : DefPairs)
+                                                -> Result ConvProgress U8 =
+                                                failConv 3;
+                                            S prior => \ (entries : Term)
+                                                (work : Nat)
+                                                (seen : DefPairs)
+                                                -> Result ConvProgress U8 =
+                                                ^ work {
+                                                Zero => failConv 3;
+                                                S available => ^ entries {
+                                                    Record entry =>
+                                                        ^ entry.form {
+                                                        EntryEnd => okConv
+                                                            Bool.True available seen;
+                                                        EntryField =>
+                                                            ^ recordEntryAt
+                                                                q.right entry.key {
+                                                            None => okConv
+                                                                Bool.False available
+                                                                seen;
+                                                            Some value =>
+                                                                ^ convInner rest
+                                                                    families defs
+                                                                    entry.left value
+                                                                    available seen {
+                                                                Err code =>
+                                                                    failConv code;
+                                                                Ok same =>
+                                                                    ^ same.value {
+                                                                    False => Result.Ok
+                                                                        ConvProgress U8
+                                                                        same;
+                                                                    True => compareEntries
+                                                                        prior entry.right
+                                                                        same.work same.pairs;
+                                                                };
+                                                            };
+                                                        };
+                                                        RowEnd => failConv 2;
+                                                        RowField => failConv 2;
+                                                        Literal => failConv 2;
+                                                        Get => failConv 2;
+                                                    };
+                                                    Var _ => failConv 2;
+                                                    Def _ => failConv 2;
+                                                    Sort _ => failConv 2;
+                                                    Pi _ => failConv 2;
+                                                    Lam _ => failConv 2;
+                                                    App _ => failConv 2;
+                                                    Let _ => failConv 2;
+                                                    Atom _ => failConv 2;
+                                                };
+                                            };
+                                        };
+                                        compareEntries rest p.right
+                                            annotation.work annotation.pairs
+                                    };
+                                };
+                            };
+                            Get => ^ sameBytesWork b.work p.key q.key {
+                                Err code => failConv code;
+                                Ok key => ^ key.value {
+                                    False => okConv Bool.False key.work pairs;
+                                    True => convInner rest families defs p.left
+                                        q.left key.work pairs;
+                                };
+                            };
+                        };
+                    };
+                    Var _ => okConv Bool.False b.work pairs;
+                    Def _ => okConv Bool.False b.work pairs;
+                    Sort _ => okConv Bool.False b.work pairs;
+                    Pi _ => okConv Bool.False b.work pairs;
+                    Lam _ => okConv Bool.False b.work pairs;
+                    App _ => okConv Bool.False b.work pairs;
                     Let _ => okConv Bool.False b.work pairs;
+                    Atom _ => okConv Bool.False b.work pairs;
                 };
                 Let _ => failConv 2;
             };
@@ -1703,6 +2089,39 @@ conv = \ (fuel : Nat) (families : Families) (defs : Definitions)
         Ok result => okBool result.value result.work;
     };
 
+entryHasKey = \ (entries : Term) (key : Bytes) -> Bool = ^ entries {
+    Record node => ^ node.form {
+        EntryEnd => Bool.False;
+        EntryField => ^ sameBytes node.key key {
+            True => Bool.True;
+            False => entryHasKey node.right key;
+        };
+        RowEnd => Bool.False; RowField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False; Atom _ => Bool.False;
+};
+entriesValid = \ (row : Term) (entries : Term) -> Bool = ^ entries {
+    Record node => ^ node.form {
+        EntryEnd => Bool.True;
+        EntryField => ^ rowHasKey row node.key {
+            False => Bool.False;
+            True => ^ entryHasKey node.right node.key {
+                True => Bool.False;
+                False => entriesValid row node.right;
+            };
+        };
+        RowEnd => Bool.False; RowField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False; Atom _ => Bool.False;
+};
 infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
     -> Result (Progress Term) U8 = ^ fuel {
     Zero => \ (_ : Families) (_ : Definitions) (_ : Context)
@@ -1820,7 +2239,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                                     Pi _ => failTerm 1;
                                     Lam _ => failTerm 1;
                                     App _ => failTerm 1;
-                                    Let _ => failTerm 1;
+                                    Let _ => failTerm 1; Record _ => failTerm 1;
                                     Atom _ => failTerm 1;
                                 };
                             };
@@ -1830,7 +2249,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         Pi _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
-                        Let _ => failTerm 1;
+                        Let _ => failTerm 1; Record _ => failTerm 1;
                         Atom _ => failTerm 1;
                     };
                 };
@@ -1854,7 +2273,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         Pi _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
-                        Let _ => failTerm 1;
+                        Let _ => failTerm 1; Record _ => failTerm 1;
                         Atom _ => failTerm 1;
                     };
                 };
@@ -1884,7 +2303,7 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         Sort _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
-                        Let _ => failTerm 1;
+                        Let _ => failTerm 1; Record _ => failTerm 1;
                         Atom _ => failTerm 1;
                     };
                 };
@@ -1917,8 +2336,152 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         Pi _ => failTerm 1;
                         Lam _ => failTerm 1;
                         App _ => failTerm 1;
-                        Let _ => failTerm 1;
+                        Let _ => failTerm 1; Record _ => failTerm 1;
                         Atom _ => failTerm 1;
+                    };
+                };
+            };
+            Record node => ^ node.form {
+                RowEnd => okTerm (Term.Sort 0) spare;
+                RowField => ^ rowSyntax node.right {
+                    False => failTerm 2;
+                    True => ^ rowHasKey node.right node.key {
+                        True => failTerm 2;
+                        False => ^ infer rest families defs context node.left
+                        spare {
+                        Err code => failTerm code;
+                        Ok fieldType => ^ whnf rest families defs
+                            fieldType.value fieldType.work {
+                            Err code => failTerm code;
+                            Ok fieldSort => ^ fieldSort.value {
+                                Sort i => ^ infer rest families defs
+                                    (List.Cons Term node.left context)
+                                    node.right fieldSort.work {
+                                    Err code => failTerm code;
+                                    Ok tailType => ^ whnf rest families defs
+                                        tailType.value tailType.work {
+                                        Err code => failTerm code;
+                                        Ok tailSort => ^ tailSort.value {
+                                            Sort j => okTerm
+                                                (Term.Sort (maxNat i j))
+                                                tailSort.work;
+                                            Var _ => failTerm 1;
+                                            Def _ => failTerm 1;
+                                            Pi _ => failTerm 1;
+                                            Lam _ => failTerm 1;
+                                            App _ => failTerm 1;
+                                            Let _ => failTerm 1;
+                                            Atom _ => failTerm 1;
+                                            Record _ => failTerm 1;
+                                        };
+                                    };
+                                };
+                                Var _ => failTerm 1;
+                                Def _ => failTerm 1;
+                                Pi _ => failTerm 1;
+                                Lam _ => failTerm 1;
+                                App _ => failTerm 1;
+                                Let _ => failTerm 1;
+                                Atom _ => failTerm 1;
+                                Record _ => failTerm 1;
+                            };
+                        };
+                    };
+                };
+                };
+                EntryEnd => failTerm 2;
+                EntryField => failTerm 2;
+                Literal => {
+                    checkEntries = \ (remaining : Nat) -> Term -> Nat
+                        -> Result (Progress Bool) U8 = ^ remaining {
+                        Zero => \ (_ : Term) (_ : Nat)
+                            -> Result (Progress Bool) U8 = failBool 3;
+                        S prior => \ (row : Term) (work : Nat)
+                            -> Result (Progress Bool) U8 = ^ work {
+                            Zero => failBool 3;
+                            S available => ^ row {
+                                Record field => ^ field.form {
+                                    RowEnd => okBool Bool.True available;
+                                    RowField => ^ recordEntryAt node.right
+                                        field.key {
+                                        None => failBool 1;
+                                        Some value => ^ infer rest families
+                                            defs context value available {
+                                            Err code => failBool code;
+                                            Ok valueType => ^ conv rest
+                                                families defs valueType.value
+                                                field.left valueType.work {
+                                                Err code => failBool code;
+                                                Ok same => ^ same.value {
+                                                    False => failBool 1;
+                                                    True => ^ put field.right 0
+                                                        value same.work {
+                                                        Err code => failBool
+                                                            code;
+                                                        Ok tail => checkEntries
+                                                            prior tail.value
+                                                            tail.work;
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                    EntryEnd => failBool 2;
+                                    EntryField => failBool 2;
+                                    Literal => failBool 2; Get => failBool 2;
+                                };
+                                Var _ => failBool 2; Def _ => failBool 2;
+                                Sort _ => failBool 2; Pi _ => failBool 2;
+                                Lam _ => failBool 2; App _ => failBool 2;
+                                Let _ => failBool 2; Atom _ => failBool 2;
+                            };
+                        };
+                    };
+                    ^ infer rest families defs context node.left
+                    spare {
+                    Err code => failTerm code;
+                    Ok annotationType => ^ whnf rest families defs
+                        annotationType.value annotationType.work {
+                        Err code => failTerm code;
+                        Ok universe => ^ universe.value {
+                            Sort _ => ^ whnf rest families defs node.left
+                                universe.work {
+                                Err code => failTerm code;
+                                Ok row => ^ rowSyntax row.value {
+                                    False => failTerm 1;
+                                    True => ^ entriesValid row.value
+                                        node.right {
+                                        False => failTerm 2;
+                                        True => ^ checkEntries rest row.value
+                                            row.work {
+                                            Err code => failTerm code;
+                                            Ok checked => ^ checked.value {
+                                                False => failTerm 1;
+                                                True => okTerm node.left
+                                                    checked.work;
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                            Var _ => failTerm 1; Def _ => failTerm 1;
+                            Pi _ => failTerm 1; Lam _ => failTerm 1;
+                            App _ => failTerm 1; Let _ => failTerm 1;
+                            Atom _ => failTerm 1; Record _ => failTerm 1;
+                        };
+                    };
+                }
+                };
+                Get => ^ infer rest families defs context node.left spare {
+                    Err code => failTerm code;
+                    Ok receiverType => ^ whnf rest families defs
+                        receiverType.value receiverType.work {
+                        Err code => failTerm code;
+                        Ok row => ^ rowSyntax row.value {
+                            False => failTerm 1;
+                            True => recordFieldType rest row.value node.left
+                                node.key row.work;
+                        };
                     };
                 };
             };
@@ -1965,7 +2528,7 @@ checkDefinitions = \ (families : Families) (pending : Definitions)
                     Pi _ => failDefinitions 1;
                     Lam _ => failDefinitions 1;
                     App _ => failDefinitions 1;
-                    Let _ => failDefinitions 1;
+                    Let _ => failDefinitions 1; Record _ => failDefinitions 1;
                     Atom _ => failDefinitions 1;
                 };
             };
@@ -1999,7 +2562,7 @@ checkClaim = \ (fuel : Nat) (families : Families)
             Pi _ => failBool 1;
             Lam _ => failBool 1;
             App _ => failBool 1;
-            Let _ => failBool 1;
+            Let _ => failBool 1; Record _ => failBool 1;
             Atom _ => failBool 1;
         };
     };
@@ -2032,7 +2595,8 @@ checkPackage = \ (fuel : Nat) (families : Families)
 };
 
 &{
-    Atom = Atom; Term = Term; Definition = Definition;
+    Atom = Atom; Term = Term; RecordForm = RecordForm;
+    Definition = Definition;
     Definitions = Definitions; Context = Context;
     Family = Family; Families = Families; familyAt = familyAt;
     noFamilies = noFamilies; standardFamilies = standardFamilies;

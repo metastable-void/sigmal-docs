@@ -142,14 +142,14 @@ asApp = \ (term : Term) -> Option Pair = ^ term {
     App pair => Option.Some Pair pair;
     Var _ => Option.None Pair; Def _ => Option.None Pair;
     Sort _ => Option.None Pair; Pi _ => Option.None Pair;
-    Lam _ => Option.None Pair; Let _ => Option.None Pair;
+    Lam _ => Option.None Pair; Let _ => Option.None Pair; Record _ => Option.None Pair;
     Atom _ => Option.None Pair;
 };
 piDomain = \ (term : Term) -> Option Term = ^ term {
     Pi pair => Option.Some Term pair.left;
     Var _ => Option.None Term; Def _ => Option.None Term;
     Sort _ => Option.None Term; Lam _ => Option.None Term;
-    App _ => Option.None Term; Let _ => Option.None Term;
+    App _ => Option.None Term; Let _ => Option.None Term; Record _ => Option.None Term;
     Atom _ => Option.None Term;
 };
 asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
@@ -169,7 +169,7 @@ asListParameter = \ (term : Term) -> Option Term = ^ asApp term {
         Var _ => Option.None Term; Def _ => Option.None Term;
         Sort _ => Option.None Term; Pi _ => Option.None Term;
         Lam _ => Option.None Term; App _ => Option.None Term;
-        Let _ => Option.None Term;
+        Let _ => Option.None Term; Record _ => Option.None Term;
     };
 };
 app = \ (left : Term) (right : Term) -> Term =
@@ -190,7 +190,7 @@ asNatRec = \ (term : Term) -> Option Nat = ^ term {
     Var _ => Option.None Nat; Def _ => Option.None Nat;
     Sort _ => Option.None Nat; Pi _ => Option.None Nat;
     Lam _ => Option.None Nat; App _ => Option.None Nat;
-    Let _ => Option.None Nat;
+    Let _ => Option.None Nat; Record _ => Option.None Nat;
 };
 RecView = &{ level : Nat; motive : Term; base : Term;
     step : Term; subject : Term; };
@@ -231,7 +231,7 @@ asListRec = \ (term : Term) -> Option ListRecInfo = ^ term {
     Var _ => Option.None ListRecInfo; Def _ => Option.None ListRecInfo;
     Sort _ => Option.None ListRecInfo; Pi _ => Option.None ListRecInfo;
     Lam _ => Option.None ListRecInfo; App _ => Option.None ListRecInfo;
-    Let _ => Option.None ListRecInfo;
+    Let _ => Option.None ListRecInfo; Record _ => Option.None ListRecInfo;
 };
 ListRecView = &{ family : Nat; level : Nat; parameter : Term;
     motive : Term; base : Term; step : Term; subject : Term; };
@@ -287,6 +287,8 @@ enumRecSpine = \ (term : Term) -> List Term -> Option EnumRecSpine =
     Lam _ => \ (_ : List Term) -> Option EnumRecSpine =
         Option.None EnumRecSpine;
     Let _ => \ (_ : List Term) -> Option EnumRecSpine =
+        Option.None EnumRecSpine;
+    Record _ => \ (_ : List Term) -> Option EnumRecSpine =
         Option.None EnumRecSpine;
     Atom atom => \ (args : List Term) -> Option EnumRecSpine =
         ^ atom {
@@ -581,6 +583,7 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
             };
         };
     };
+    Record _ => Result.Err Bytes U8 2;
     };
 };
 encodeDefinitions = \ (fuel : Nat) (families : kernel.Families)
@@ -680,7 +683,7 @@ selfHead = \ (term : Term) -> Bool = ^ term {
     :: DECISION(2026-12-31): Def 255 marks a source self reference. Why: checked definitions stop before slot 255; a direct family field becomes the kernel's Var 255 marker, while a recursive call becomes an eliminator hypothesis. Rejected: passing Def 255 into checked family rows (it overlaps function self references).
     Def index => kernel.sameNat index 255;
     Var _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
-    Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
     Atom _ => Bool.False;
 };
 selfFields = \ (fields : List Term) -> Bool = ^ fields {
@@ -828,7 +831,7 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
     Var _ => Bool.False; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False;
+    Let _ => Bool.False; Record _ => Bool.False;
 };
 closedFieldSample = \ (term : Term) -> Option Term = ^ term {
     Atom atom => ^ atom {
@@ -844,7 +847,7 @@ closedFieldSample = \ (term : Term) -> Option Term = ^ term {
     Var _ => Option.None Term; Def _ => Option.None Term;
     Sort _ => Option.None Term; Pi _ => Option.None Term;
     Lam _ => Option.None Term; App _ => Option.None Term;
-    Let _ => Option.None Term;
+    Let _ => Option.None Term; Record _ => Option.None Term;
 };
 enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -1060,14 +1063,14 @@ findChild = \ (site : U64) (bounds : Bounds) (depth : Nat)
 varAt = \ (term : Term) (expected : Nat) -> Bool = ^ term {
     Var index => kernel.sameNat index expected;
     Def _ => Bool.False; Sort _ => Bool.False; Pi _ => Bool.False;
-    Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
     Atom _ => Bool.False;
 };
 varIndex = \ (term : Term) -> Option Nat = ^ term {
     Var index => Option.Some Nat index;
     Def _ => Option.None Nat; Sort _ => Option.None Nat;
     Pi _ => Option.None Nat; Lam _ => Option.None Nat;
-    App _ => Option.None Nat; Let _ => Option.None Nat;
+    App _ => Option.None Nat; Let _ => Option.None Nat; Record _ => Option.None Nat;
     Atom _ => Option.None Nat;
 };
 fixedSpine = \ (count : Nat) (function : Term) (depth : Nat)
@@ -1161,6 +1164,17 @@ mentions = \ (term : Term) (depth : Nat) -> Bool = ^ term {
         False => ^ mentions binding.value depth {
             True => Bool.True;
             False => mentions binding.body (Nat.S depth);
+        };
+    };
+    Record node => ^ mentions node.left depth {
+        True => Bool.True;
+        False => ^ node.form {
+            RowField => mentions node.right (Nat.S depth);
+            RowEnd => mentions node.right depth;
+            EntryEnd => mentions node.right depth;
+            EntryField => mentions node.right depth;
+            Literal => mentions node.right depth;
+            Get => mentions node.right depth;
         };
     };
 };
@@ -1423,7 +1437,7 @@ bindChecked = \ (s : Check) (t : Row) (domain : Node)
                     Pi _ => Result.Err Check U8 7;
                     Lam _ => Result.Err Check U8 7;
                     App _ => Result.Err Check U8 7;
-                    Let _ => Result.Err Check U8 7;
+                    Let _ => Result.Err Check U8 7; Record _ => Result.Err Check U8 7;
                     Atom _ => Result.Err Check U8 7;
                 };
             };
@@ -1692,7 +1706,7 @@ asFamilyRef = \ (term : Term) -> Option Nat = ^ term {
     Var _ => Option.None Nat; Def _ => Option.None Nat;
     Sort _ => Option.None Nat; Pi _ => Option.None Nat;
     Lam _ => Option.None Nat; App _ => Option.None Nat;
-    Let _ => Option.None Nat;
+    Let _ => Option.None Nat; Record _ => Option.None Nat;
 };
 enumKeysOfArms = \ (arms : List EnumArm) -> List Bytes = ^ arms {
     Nil => List.Nil Bytes;
@@ -1892,7 +1906,7 @@ enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
                     Pi _ => Result.Err EnumCandidate U8 7;
                     Lam _ => Result.Err EnumCandidate U8 7;
                     App _ => Result.Err EnumCandidate U8 7;
-                    Let _ => Result.Err EnumCandidate U8 7;
+                    Let _ => Result.Err EnumCandidate U8 7; Record _ => Result.Err EnumCandidate U8 7;
                     Atom _ => Result.Err EnumCandidate U8 7;
                 };
             };
@@ -2010,7 +2024,7 @@ matchBase = \ (s : Check) (t : Row) (source : Bytes)
                                             Pi _ => Result.Err Check U8 7;
                                             Lam _ => Result.Err Check U8 7;
                                             App _ => Result.Err Check U8 7;
-                                            Let _ => Result.Err Check U8 7;
+                                            Let _ => Result.Err Check U8 7; Record _ => Result.Err Check U8 7;
                                             Atom _ => Result.Err Check U8 7;
                                         };
                                     };
@@ -2424,7 +2438,7 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
                         Pi _ => Result.Err Check U8 7;
                         Lam _ => Result.Err Check U8 7;
                         App _ => Result.Err Check U8 7;
-                        Let _ => Result.Err Check U8 7;
+                        Let _ => Result.Err Check U8 7; Record _ => Result.Err Check U8 7;
                         Atom _ => Result.Err Check U8 7;
                     };
                 };
@@ -3084,7 +3098,7 @@ encodeClosedField = \ (families : kernel.Families)
     Def _ => Result.Err Bytes U8 4;
     Sort _ => Result.Err Bytes U8 4; Pi _ => Result.Err Bytes U8 4;
     Lam _ => Result.Err Bytes U8 4; App _ => Result.Err Bytes U8 4;
-    Let _ => Result.Err Bytes U8 4;
+    Let _ => Result.Err Bytes U8 4; Record _ => Result.Err Bytes U8 4;
 };
 encodeClosedFieldItems = \ (families : kernel.Families)
     (slot : U64) (fields : List Term) (tail : Bytes)

@@ -1,0 +1,6 @@
+&{ Nat; } = .std.core.prelude;
+constant = \ (X : $ { 0 }) -> $ { 0 } = Nat;
+R : $ { 1 } = &{ A : $ { 0 }; value : constant A; };
+s : &{ value : Nat; A : $ { 0 }; } = &{ value = 3; A = Nat; };
+r : R = s;
+r

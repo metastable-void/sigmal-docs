@@ -60,5 +60,10 @@ int main(void) {
                         &length, scratch, 1048576) != 0 ||
             length != 1 || output[0] != 1)
             return 10 + tree;
+    const uint8_t record = 10;
+    if (kernelProbe(&record, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 20;
     return 0;
 }

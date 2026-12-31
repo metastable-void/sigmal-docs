@@ -11,8 +11,10 @@
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
-:: Terms use forms 0 through 6, form 12 for Nat, List, and structural enum
+:: Terms use forms 0 through 9, form 12 for Nat, List, and structural enum
 :: elimination, checked family references, U64 Nat literals, and U8 literals.
+:: Record forms 7 through 9 accept ASCII text keys and finite field levels.
+:: Record rows and literal entries compare by resolved key.
 :: Definitions are transparent.
 :: Zero and the compact literal 0 coincide; S converts against a
 :: compact numeral by comparing their predecessors. Header parameters,
@@ -31,7 +33,7 @@ Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
 cons = List.Cons U8;
-&{ Atom; Term; Definition; Definitions; Family; Families;
+&{ Atom; Term; RecordForm; Definition; Definitions; Family; Families;
    noFamilies;
    standardFamilies; sameNat; ltNat; pred; at; familyAt;
    sameBytes; orderedEnumKeyList; checkPackage; } =
@@ -686,6 +688,116 @@ readLiteral = \ (input : Bytes)
         };
     };
 };
+Reader = Nat -> Nat -> Bytes -> Result (Parsed Term) U8;
+record = \ (form : RecordForm) (key : Bytes) (left : Term)
+    (right : Term) -> Term = Term.Record (&{
+    form = form; key = key; left = left; right = right;
+});
+emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
+emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0)
+    (Term.Sort 0);
+readRow = \ (count : Nat) -> Nat -> Nat -> Reader -> Bytes
+    -> Result (Parsed Term) U8 = ^ count {
+    Zero => \ (_ : Nat) (_ : Nat) (_ : Reader) (input : Bytes)
+        -> Result (Parsed Term) U8 = Result.Ok (Parsed Term) U8 (&{
+        value = emptyRow; rest = input;
+    });
+    S prior => \ (locals : Nat) (defs : Nat) (reader : Reader)
+        (input : Bytes) -> Result (Parsed Term) U8 =
+        ^ readHead 0x80 input {
+        Err code => Result.Err (Parsed Term) U8 code;
+        Ok pair => ^ sameNat pair.value 2 {
+            False => Result.Err (Parsed Term) U8 2;
+            True => ^ readKey pair.rest {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok key => ^ reader locals defs key.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok ty => ^ readRow prior (Nat.S locals) defs reader
+                        ty.rest {
+                        Err code => Result.Err (Parsed Term) U8 code;
+                        Ok tail => Result.Ok (Parsed Term) U8 (&{
+                            value = record RecordForm.RowField key.value
+                                ty.value tail.value;
+                            rest = tail.rest;
+                        });
+                    };
+                };
+            };
+        };
+    };
+};
+readEntries = \ (count : Nat) -> Nat -> Nat -> Reader -> Bytes
+    -> Result (Parsed Term) U8 = ^ count {
+    Zero => \ (_ : Nat) (_ : Nat) (_ : Reader) (input : Bytes)
+        -> Result (Parsed Term) U8 = Result.Ok (Parsed Term) U8 (&{
+        value = emptyEntries; rest = input;
+    });
+    S prior => \ (locals : Nat) (defs : Nat) (reader : Reader)
+        (input : Bytes) -> Result (Parsed Term) U8 =
+        ^ readHead 0x80 input {
+        Err code => Result.Err (Parsed Term) U8 code;
+        Ok pair => ^ sameNat pair.value 2 {
+            False => Result.Err (Parsed Term) U8 2;
+            True => ^ readKey pair.rest {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok key => ^ reader locals defs key.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok value => ^ readEntries prior locals defs reader
+                        value.rest {
+                        Err code => Result.Err (Parsed Term) U8 code;
+                        Ok tail => Result.Ok (Parsed Term) U8 (&{
+                            value = record RecordForm.EntryField key.value
+                                value.value tail.value;
+                            rest = tail.rest;
+                        });
+                    };
+                };
+            };
+        };
+    };
+};
+readRecord = \ (form : Nat) (outer : Nat) (reader : Reader)
+    (locals : Nat) (defs : Nat) (input : Bytes)
+    -> Result (Parsed Term) U8 = ^ sameNat form 7 {
+    True => ^ sameNat outer 2 {
+        False => Result.Err (Parsed Term) U8 2;
+        True => ^ readHead 0x80 input {
+            Err code => Result.Err (Parsed Term) U8 code;
+            Ok count => readRow count.value locals defs reader count.rest;
+        };
+    };
+    False => ^ sameNat outer 3 {
+        False => Result.Err (Parsed Term) U8 2;
+        True => ^ sameNat form 8 {
+            True => ^ reader locals defs input {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok annotation => ^ readHead 0x80 annotation.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok count => ^ readEntries count.value locals defs reader
+                        count.rest {
+                        Err code => Result.Err (Parsed Term) U8 code;
+                        Ok fields => Result.Ok (Parsed Term) U8 (&{
+                            value = record RecordForm.Literal nil
+                                annotation.value fields.value;
+                            rest = fields.rest;
+                        });
+                    };
+                };
+            };
+            False => ^ reader locals defs input {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok receiver => ^ readKey receiver.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok key => Result.Ok (Parsed Term) U8 (&{
+                        value = record RecordForm.Get key.value
+                            receiver.value (Term.Sort 0);
+                        rest = key.rest;
+                    });
+                };
+            };
+        };
+    };
+};
 BinaryArm = &{ key : Bytes; body : Term; };
 BinaryArms = &{ base : Term; step : Term; };
 readArm = \ (readBody : Bytes -> Result (Parsed Term) U8)
@@ -1067,7 +1179,10 @@ readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
                                 };
                             };
                         };
-                        False => ^ sameNat form.value 10 {
+                        False => ^ ltNat form.value 10 {
+                            True => readRecord form.value outer.value
+                                (readTerm prior scope) locals defs form.rest;
+                            False => ^ sameNat form.value 10 {
                             True => ^ sameNat outer.value 2 {
                                 False => Result.Err (Parsed Term) U8 2;
                                 True => readFamilyRef scope form.rest;
@@ -1095,6 +1210,7 @@ readTerm = \ (fuel : Nat) -> Scope -> Nat -> Nat -> Bytes
                                     };
                                     };
                                 };
+                            };
                             };
                         };
                     };

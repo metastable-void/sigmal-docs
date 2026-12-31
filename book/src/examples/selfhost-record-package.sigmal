@@ -1,0 +1,4 @@
+&{ Nat; } = .std.core.prelude;
+R : $ { 1 } = &{ A : $ { 0 }; item : A; };
+r : R = &{ item = 3; A = Nat; };
+r

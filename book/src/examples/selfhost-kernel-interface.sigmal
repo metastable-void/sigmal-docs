@@ -1,6 +1,6 @@
 &{ Bool; List; Nat; Result; } = .std.core;
 &{ U8; U32; eqWord8; } = .machine;
-&{ Term; Atom; Family; Definition; standardFamilies;
+&{ Term; Atom; RecordForm; Family; Definition; standardFamilies;
    infer; put; conv; checkClaim; checkFamilies; } =
     .dependentKernel;
 
@@ -322,12 +322,230 @@ checkUnboundPair = \ (work : Nat) -> Result Bytes Bytes =
     };
     Ok _ => error 1;
 };
+record = \ (form : RecordForm) (key : Bytes) (left : Term)
+    (right : Term) -> Term = Term.Record (&{
+    form = form; key = key; left = left; right = right;
+});
+keyA = .std.core.bytes.toList b"A";
+keyItem = .std.core.bytes.toList b"item";
+keyX = .std.core.bytes.toList b"X";
+keyY = .std.core.bytes.toList b"Y";
+keyMap = .std.core.bytes.toList b"map";
+emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
+emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0)
+    (Term.Sort 0);
+dependentRow = record RecordForm.RowField keyA (Term.Sort 0)
+    (record RecordForm.RowField keyItem (Term.Var 0) emptyRow);
+entries = record RecordForm.EntryField keyItem (number 3)
+    (record RecordForm.EntryField keyA nat emptyEntries);
+value = record RecordForm.Literal nil dependentRow entries;
+orderedEntries = record RecordForm.EntryField keyA nat
+    (record RecordForm.EntryField keyItem (number 3) emptyEntries);
+orderedValue = record RecordForm.Literal nil dependentRow orderedEntries;
+rowAFirst = record RecordForm.RowField keyA nat
+    (record RecordForm.RowField keyItem nat emptyRow);
+rowItemFirst = record RecordForm.RowField keyItem nat
+    (record RecordForm.RowField keyA nat emptyRow);
+rowWrongType = record RecordForm.RowField keyItem u8
+    (record RecordForm.RowField keyA nat emptyRow);
+rowDifferent = record RecordForm.RowField keyA nat emptyRow;
+rowForward = record RecordForm.RowField keyX (Term.Sort 0)
+    (record RecordForm.RowField keyY (Term.Sort 0)
+    (record RecordForm.RowField keyMap
+        (Term.Pi (&{ left = Term.Var 1; right = Term.Var 1; }))
+        emptyRow));
+rowReverse = record RecordForm.RowField keyY (Term.Sort 0)
+    (record RecordForm.RowField keyX (Term.Sort 0)
+    (record RecordForm.RowField keyMap
+        (Term.Pi (&{ left = Term.Var 0; right = Term.Var 2; }))
+        emptyRow));
+rowReverseWrong = record RecordForm.RowField keyY (Term.Sort 0)
+    (record RecordForm.RowField keyX (Term.Sort 0)
+    (record RecordForm.RowField keyMap
+        (Term.Pi (&{ left = Term.Var 1; right = Term.Var 1; }))
+        emptyRow));
+get = \ (receiver : Term) (key : Bytes) -> Term =
+    record RecordForm.Get key receiver (Term.Sort 0);
+expectRecordFailures = \ (work : Nat) -> Result Bytes Bytes = {
+    duplicate = record RecordForm.RowField keyA nat
+        (record RecordForm.RowField keyA nat emptyRow);
+    missing = record RecordForm.Literal nil dependentRow
+        (record RecordForm.EntryField keyA nat emptyEntries);
+    extra = record RecordForm.Literal nil dependentRow
+        (record RecordForm.EntryField keyA nat
+        (record RecordForm.EntryField keyItem (number 3)
+        (record RecordForm.EntryField
+            (.std.core.bytes.toList b"extra") (number 1)
+            emptyEntries)));
+    wrong = record RecordForm.Literal nil dependentRow
+        (record RecordForm.EntryField keyA nat
+        (record RecordForm.EntryField keyItem (Term.Sort 0)
+            emptyEntries));
+    duplicateEntry = record RecordForm.Literal nil dependentRow
+        (record RecordForm.EntryField keyA nat
+        (record RecordForm.EntryField keyItem (number 3)
+        (record RecordForm.EntryField keyItem (number 2)
+            emptyEntries)));
+    badTail = record RecordForm.RowField keyA (Term.Sort 0)
+        (Term.Var 0);
+    ^ infer work standardFamilies definitions context duplicate work {
+        Ok _ => error 1;
+        Err first => ^ eqWord8 first 2 {
+            False => error first;
+            True => ^ infer work standardFamilies definitions context
+                missing work {
+                Ok _ => error 1;
+                Err second => ^ eqWord8 second 1 {
+                    False => error second;
+                    True => ^ infer work standardFamilies definitions context
+                        extra work {
+                        Ok _ => error 1;
+                        Err third => ^ eqWord8 third 2 {
+                            False => error third;
+                            True => ^ infer work standardFamilies definitions
+                                context wrong work {
+                                Ok _ => error 1;
+                                Err fourth => ^ eqWord8 fourth 1 {
+                                    False => error fourth;
+                                    True => ^ infer work standardFamilies
+                                        definitions context duplicateEntry work {
+                                        Ok _ => error 1;
+                                        Err fifth => ^ eqWord8 fifth 2 {
+                                            False => error fifth;
+                                            True => ^ infer work standardFamilies
+                                                definitions context badTail work {
+                                                Ok _ => error 1;
+                                                Err sixth => ^ eqWord8 sixth 2 {
+                                                    False => error sixth;
+                                                    True => Result.Ok Bytes Bytes
+                                                        (cons 1 nil);
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    }
+};
+checkDependentOrder = \ (work : Nat) -> Result Bytes Bytes =
+    ^ conv work standardFamilies definitions rowForward rowReverse work {
+    Err code => error code;
+    Ok good => ^ good.value {
+        False => error 1;
+        True => ^ conv good.work standardFamilies definitions
+            rowForward rowReverseWrong good.work {
+            Err code => error code;
+            Ok wrong => ^ wrong.value {
+                True => error 1;
+                False => expectRecordFailures wrong.work;
+            };
+        };
+    };
+};
+checkRecordOrder = \ (work : Nat) -> Result Bytes Bytes =
+    ^ conv work standardFamilies definitions rowAFirst rowItemFirst work {
+    Err code => error code;
+    Ok rows => ^ rows.value {
+        False => error 1;
+        True => ^ conv rows.work standardFamilies definitions
+            value orderedValue rows.work {
+            Err code => error code;
+            Ok values => ^ values.value {
+                False => error 1;
+                True => ^ conv values.work standardFamilies definitions
+                    rowAFirst rowWrongType values.work {
+                    Err code => error code;
+                    Ok wrongType => ^ wrongType.value {
+                        True => error 1;
+                        False => ^ conv wrongType.work standardFamilies
+                            definitions rowAFirst rowDifferent wrongType.work {
+                            Err code => error code;
+                            Ok different => ^ different.value {
+                                True => error 1;
+                                False => checkDependentOrder different.work;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+checkRecord = \ (work : Nat) -> Result Bytes Bytes =
+    ^ infer work standardFamilies definitions context dependentRow work {
+    Err code => error code;
+    Ok rowType => ^ conv rowType.work standardFamilies definitions
+        rowType.value (Term.Sort 1) rowType.work {
+        Err code => error code;
+        Ok sortOk => ^ sortOk.value {
+            False => error 1;
+            True => ^ infer sortOk.work standardFamilies definitions context
+                value sortOk.work {
+                Err code => error code;
+                Ok valueType => ^ conv valueType.work standardFamilies
+                    definitions valueType.value dependentRow valueType.work {
+                    Err code => error code;
+                    Ok typeOk => ^ typeOk.value {
+                        False => error 1;
+                        True => ^ infer typeOk.work standardFamilies
+                            definitions context (get value keyItem) typeOk.work {
+                            Err code => error code;
+                            Ok itemType => ^ conv itemType.work standardFamilies
+                                definitions itemType.value nat itemType.work {
+                                Err code => error code;
+                                Ok itemOk => ^ itemOk.value {
+                                    False => error 1;
+                                    True => ^ conv itemOk.work standardFamilies
+                                        definitions (get value keyItem)
+                                        (number 3) itemOk.work {
+                                        Err code => error code;
+                                        Ok reduced => ^ reduced.value {
+                                            False => error 1;
+                                            True => ^ infer reduced.work
+                                                standardFamilies definitions
+                                                (List.Cons Term dependentRow context)
+                                                (get (Term.Var 0) keyItem)
+                                                reduced.work {
+                                                Err code => error code;
+                                                Ok openType => ^ conv
+                                                    openType.work
+                                                    standardFamilies definitions
+                                                    openType.value
+                                                    (get (Term.Var 0) keyA)
+                                                    openType.work {
+                                                    Err code => error code;
+                                                    Ok openOk => ^ openOk.value {
+                                                        False => error 1;
+                                                        True =>
+                                                            checkRecordOrder
+                                                                openOk.work;
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
     Cons tag _ => ^ eqWord8 tag 2 {
         True => checkList work;
+        False => ^ eqWord8 tag 10 {
+            True => checkRecord work;
         False => ^ eqWord8 tag 3 {
             True => checkAppend work;
             False => ^ eqWord8 tag 4 {
@@ -349,6 +567,7 @@ checkUnboundPair = \ (work : Nat) -> Result Bytes Bytes =
                 };
                 };
             };
+        };
         };
     };
     Nil => ^ put (Term.Var 0) 0 (Term.Sort 0) work {
