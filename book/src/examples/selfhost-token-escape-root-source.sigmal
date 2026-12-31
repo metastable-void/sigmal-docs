@@ -1,0 +1,11 @@
+&{ Bool; } = .seed.core;
+&{ U8; eqWord8; } = .seed.machine;
+simpleEscape = \ (byte : U8) -> Bool =
+    ^ eqWord8 byte 92 { True => Bool.True; False =>
+    ^ eqWord8 byte 34 { True => Bool.True; False =>
+    ^ eqWord8 byte 110 { True => Bool.True; False =>
+    ^ eqWord8 byte 114 { True => Bool.True; False =>
+    ^ eqWord8 byte 116 { True => Bool.True; False =>
+        eqWord8 byte 48;
+    }; }; }; }; };
+simpleEscape

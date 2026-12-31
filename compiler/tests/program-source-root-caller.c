@@ -99,6 +99,16 @@ int main(int argc, char **argv) {
         "&{ Bool; } = .seed.core; "
         "&{ U8; eqWord8; } = .seed.machine; "
         "\\ (byte : U8) -> Bool = eqWord8 byte 92";
+    static const char escape[] =
+        "&{ Bool; } = .seed.core; "
+        "&{ U8; eqWord8; } = .seed.machine; "
+        "simpleEscape = \\ (byte : U8) -> Bool = "
+        "^ eqWord8 byte 92 { True => Bool.True; False => "
+        "^ eqWord8 byte 34 { True => Bool.True; False => "
+        "^ eqWord8 byte 110 { True => Bool.True; False => "
+        "^ eqWord8 byte 114 { True => Bool.True; False => "
+        "^ eqWord8 byte 116 { True => Bool.True; False => "
+        "eqWord8 byte 48; }; }; }; }; }; simpleEscape";
     uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
     if (argc > 2 || (argc == 2 && strcmp(argv[1], "--emit") != 0 &&
@@ -118,6 +128,7 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-u32-match-reversed") != 0 &&
                      strcmp(argv[1], "--emit-u64-match") != 0 &&
                      strcmp(argv[1], "--emit-eq-word8") != 0 &&
+                     strcmp(argv[1], "--emit-escape") != 0 &&
                      strcmp(argv[1], "--check-machine-op") != 0 &&
                      strcmp(argv[1], "--check-word-cases") != 0 &&
                      strcmp(argv[1], "--check-word-matches") != 0))
@@ -224,6 +235,14 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 54;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; eqWord8; } = .seed.machine; "
+                   "\\ (byte : U8) -> Bool = ^ eqWord8 byte 92 { "
+                   "True => Bool.True; False => byte; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 55;
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
@@ -343,6 +362,8 @@ int main(int argc, char **argv) {
         text = word64_match;
     if (argc == 2 && strcmp(argv[1], "--emit-eq-word8") == 0)
         text = eq_word8;
+    if (argc == 2 && strcmp(argv[1], "--emit-escape") == 0)
+        text = escape;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         length < 15 || package[14] != 3 ||
         !replays(package, length))

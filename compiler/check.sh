@@ -31,6 +31,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 work=$(cd "$work" && pwd)
 repo=$(pwd)
+sed -n '/^simpleEscape =/,/^quoted =/p' \
+    book/src/examples/program-token-seed.sigmal | sed '$d' \
+    > "$work/token-escape-body"
+sed -n '/^simpleEscape =/,/^simpleEscape$/p' \
+    book/src/examples/selfhost-token-escape-root-source.sigmal | sed '$d' \
+    > "$work/token-escape-fixture-body"
+cmp "$work/token-escape-body" "$work/token-escape-fixture-body"
 fixture=book/src/examples/closed-identity.sigmal
 sed 's/) Unary\.Zero =$/) (Unary.Next Unary.Zero) =/' "$fixture" > "$work/invalid.sigmal"
 grep -Fqx 'proof : Same Unary (identity Unary Unary.Zero) (Unary.Next Unary.Zero) =' "$work/invalid.sigmal"
@@ -1423,6 +1430,17 @@ case $(uname -s):$(uname -m) in
             p=book/src/examples/selfhost-eq-word8-no-u8-role.cbor \
             > "$work/root-eq-word8-no-u8-replayed.cbor"
         "$work/root-source-caller" --check-machine-op
+        "$work/root-source-caller" --emit-escape \
+            > "$work/root-escape.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-escape.cbor" \
+            > "$work/root-escape-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-token-escape-root-source.sigmal \
+            > "$work/root-escape-rust.cbor"
+        cmp "$work/root-escape-replayed.cbor" \
+            "$work/root-escape-rust.cbor"
         "$work/root-source-caller" --emit-root \
             > "$work/root-value.cbor"
         printf '%s' '.p' | "$cli" prove --portable \
