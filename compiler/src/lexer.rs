@@ -381,6 +381,7 @@ mod tests {
                             }
                         }
                         Kind::Number(_) => 2,
+                        Kind::Literal(Literal::Bytes(_)) => 132,
                         Kind::Eof => 5,
                         Kind::Punct(punct) => match punct.as_str() {
                             "->" => 128,
@@ -390,7 +391,7 @@ mod tests {
                             _ if punct.len() == 1 => punct.as_bytes()[0],
                             _ => panic!("unsupported source punctuation: {punct}"),
                         },
-                        Kind::Literal(_) => panic!("fixture contains a quoted literal"),
+                        Kind::Literal(_) => panic!("unsupported literal in ASCII seed fixture"),
                     };
                     (kind, token.span.start as u64, token.span.end as u64)
                 })
@@ -428,6 +429,10 @@ mod tests {
             "\\ . { } ( ) : ;",
             "!~ < > [ ]",
             "a_1 12",
+            "b b1 b_ b:T b.x bb",
+            "b\"\" b\"x\" b\"x\"b\"y\"",
+            "b\"::\" :: b\"x",
+            "+b\"x\" b\"\\xAF\"",
             "=",
             "&",
             "$",
@@ -485,7 +490,6 @@ mod tests {
             ("0x10", 248, 1),
             ("...", 250, 1),
             ("::[x]::", 250, 2),
-            ("b\"x\"", 250, 1),
             ("é", 250, 0),
             (":: café", 250, 6),
         ] {
@@ -586,6 +590,9 @@ mod tests {
             b"ab 12 cd".as_slice(),
             b"".as_slice(),
             b"\t\n\x0b\x0c\r A1z 09 Zz9 ".as_slice(),
+            b"b\"ab\\x00\\xff\"".as_slice(),
+            b"b\"\\n\\r\\t\\0\\\\\\\"\"".as_slice(),
+            b"b\"line\nbreak\" next".as_slice(),
         ] {
             let expected = lex(core::str::from_utf8(source).unwrap())
                 .unwrap()
@@ -594,8 +601,9 @@ mod tests {
                     let kind = match token.kind {
                         Kind::Name(_) => 1,
                         Kind::Number(_) => 2,
+                        Kind::Literal(Literal::Bytes(_)) => 132,
                         Kind::Eof => 5,
-                        _ => panic!("fixture uses only names, numbers and whitespace"),
+                        _ => panic!("unexpected token in ASCII scanner fixture"),
                     };
                     (
                         kind,
@@ -627,6 +635,58 @@ mod tests {
             records(&session.step(&[0]).unwrap().unwrap()),
             [(1, BASE + 3, BASE + 4), (5, BASE + 4, BASE + 4)]
         );
+        let mut session = checked.session().unwrap();
+        assert!(session.step(b"\x01b\"\\x").unwrap().unwrap().is_empty());
+        assert_eq!(
+            records(&session.step(&[2]).unwrap().unwrap_err()),
+            [(251, BASE + 4, BASE + 4)]
+        );
+        assert_eq!(
+            records(&session.step(b"\x0101\"").unwrap().unwrap()),
+            [(132, BASE, BASE + 7)]
+        );
+        assert_eq!(
+            records(&session.step(&[0]).unwrap().unwrap()),
+            [(5, BASE + 7, BASE + 7)]
+        );
+        for (invalid, at) in [
+            (b"b\"\\x0g\"".as_slice(), 5),
+            (b"b\"\\xg0\"".as_slice(), 4),
+            (b"b\"\\u{e9}\"".as_slice(), 3),
+            (b"b\"\\'\"".as_slice(), 3),
+            (b"b\"\x80\"".as_slice(), 2),
+        ] {
+            for split in 0..=invalid.len() {
+                let mut session = checked.session().unwrap();
+                let mut rejected = false;
+                for piece in [&invalid[..split], &invalid[split..]] {
+                    let mut frame = vec![1];
+                    frame.extend_from_slice(piece);
+                    if let Err(bytes) = session.step(&frame).unwrap() {
+                        assert_eq!(records(&bytes), [(250, BASE + at, BASE + at)]);
+                        rejected = true;
+                        break;
+                    }
+                }
+                assert!(rejected);
+            }
+        }
+        for open in [
+            b"b\"open".as_slice(),
+            b"b\"\\".as_slice(),
+            b"b\"\\x".as_slice(),
+            b"b\"\\xf".as_slice(),
+        ] {
+            let mut session = checked.session().unwrap();
+            let mut frame = vec![1];
+            frame.extend_from_slice(open);
+            assert!(session.step(&frame).unwrap().unwrap().is_empty());
+            let end = BASE + open.len() as u64;
+            assert_eq!(
+                records(&session.step(&[0]).unwrap().unwrap_err()),
+                [(250, end, end)]
+            );
+        }
         let invalid = b"a \"";
         for split in 0..=invalid.len() {
             let mut session = checked.session().unwrap();

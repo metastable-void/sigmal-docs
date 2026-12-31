@@ -1,16 +1,20 @@
 &{ Bool; List; Result; } = .std.core;
-&{ U8; U32; U64; bitAnd64; eqWord8; ltWord; ltWord64; lowByte; lowWord;
+&{ U8; U32; U64; bitAnd64; eqWord8; ltWord; ltWord8; ltWord64; lowByte; lowWord;
    shiftRight64; wrapAdd64; wrapSub; widen; widenWord; } = .machine;
 
 :: Input frames: 1 followed by data, 0 for EOF, 2 for read failure.
 :: Output records: kind U8, start U64 little-endian, end U64 little-endian.
-:: Kinds: 1 name, 2 number, 3 symbol name, 5 EOF; ASCII punctuation uses
-:: its byte value, and ->, =>, &@, #@ use 128 through 131.
-:: Failures: 248 joined digit-letter, 249 offset overflow, 250 unsupported byte,
-:: 251 failed read, 253 malformed frame.
+:: Kinds: 1 name, 2 number, 3 symbol name, 5 EOF, 132 byte string;
+:: ASCII punctuation uses its byte value, and ->, =>, &@, #@ use 128-131.
+:: Failures: 248 joined digit-letter, 249 offset overflow, 250 unsupported
+:: source form or malformed quote, 251 failed read, 253 malformed frame.
 :: Only a failed read leaves the state available for retry.
+:: Mode 5 holds a possible b-prefix; 26 is inside a byte string, 27 is after
+:: a backslash, and 28-29 consume two hexadecimal escape digits. Callers
+:: carry mode as an opaque state byte.
 :: This scanner accepts ASCII names, whole decimal digit runs, ASCII symbols,
-:: punctuation, whitespace and line comments. Other source forms fault.
+:: punctuation, whitespace, line comments, and ASCII byte strings with byte
+:: escapes. Other source forms fault.
 :: shortcut: ASCII partial source profile, extend the grammar before self-hosted parsing.
 
 Bytes = List U8;
@@ -119,6 +123,11 @@ symbolNext = \ (mode : U8) (byte : U8) -> U8 =
     ^ eqWord8 mode 15 { True => ^ eqWord8 byte 64 {
         True => 20; False => 3; }; False => 3; };
     }; }; };
+hex = \ (byte : U8) -> Bool =
+    ^ within (widen byte) 48 58 { True => Bool.True; False =>
+    ^ within (widen byte) 65 71 { True => Bool.True; False =>
+        within (widen byte) 97 103;
+    }; };
 tokenKind = \ (mode : U8) -> U8 =
     ^ eqWord8 mode 4 { True => 95; False =>
     ^ eqWord8 mode 10 { True => 61; False =>
@@ -133,7 +142,8 @@ tokenKind = \ (mode : U8) -> U8 =
     ^ eqWord8 mode 20 { True => 131; False =>
     ^ eqWord8 mode 22 { True => 58; False =>
     ^ eqWord8 mode 25 { True => 46; False =>
-    ^ eqWord8 mode 11 { True => 3; False => mode; };
+    ^ eqWord8 mode 11 { True => 3; False =>
+    ^ eqWord8 mode 5 { True => 1; False => mode; }; };
     }; }; }; }; }; }; }; }; }; }; }; }; };
 finish = \ (s : State) -> Bytes = ^ eqWord8 s.mode 0 {
     True => nil;
@@ -144,7 +154,9 @@ finish = \ (s : State) -> Bytes = ^ eqWord8 s.mode 0 {
 };
 fresh = \ (s : State) (byte : U8) (kind : U8) (next : U64) -> Scan = {
     mode = ^ eqWord8 kind 1 {
-        True => ^ eqWord8 byte 95 { True => 4; False => 1; };
+        True => ^ eqWord8 byte 95 { True => 4; False =>
+            ^ eqWord8 byte 98 { True => 5; False => 1; };
+        };
         False => ^ eqWord8 kind 2 { True => 2; False =>
         ^ eqWord8 kind 3 { True => symbolStart byte; False =>
         ^ eqWord8 kind 58 { True => 22; False =>
@@ -164,7 +176,9 @@ fresh = \ (s : State) (byte : U8) (kind : U8) (next : U64) -> Scan = {
 move = \ (s : State) (byte : U8) (kind : U8) (next : U64) -> Scan = {
     name = ^ eqWord8 s.mode 1 {
         True => Bool.True;
-        False => eqWord8 s.mode 4;
+        False => ^ eqWord8 s.mode 4 {
+            True => Bool.True; False => eqWord8 s.mode 5;
+        };
     };
     continues = ^ name {
         True => ^ eqWord8 kind 1 {
@@ -211,7 +225,7 @@ comment = \ (s : State) (byte : U8) (next : U64) -> Scan = {
         };
     }
 };
-ordinary = \ (s : State) (byte : U8) (kind : U8) (next : U64)
+ordinaryToken = \ (s : State) (byte : U8) (kind : U8) (next : U64)
     -> Scan = ^ eqWord8 kind 255 {
     True => &{ state = setFault s 250; out = nil; };
     False => ^ eqWord8 s.mode 2 {
@@ -238,16 +252,69 @@ ordinary = \ (s : State) (byte : U8) (kind : U8) (next : U64)
         };
     };
 };
+ordinary = \ (s : State) (byte : U8) (kind : U8) (next : U64)
+    -> Scan = ^ eqWord8 s.mode 5 {
+    True => ^ eqWord8 byte 34 {
+        True => &{ state = &{ offset = next; first = s.first;
+            mode = 26; fault = 0; }; out = nil; };
+        False => ordinaryToken s byte kind next;
+    };
+    False => ordinaryToken s byte kind next;
+};
+quoteAt = \ (s : State) (next : U64) (mode : U8) -> Scan = &{
+    state = &{ offset = next; first = s.first; mode = mode; fault = 0; };
+    out = nil;
+};
+simpleEscape = \ (byte : U8) -> Bool =
+    ^ eqWord8 byte 92 { True => Bool.True; False =>
+    ^ eqWord8 byte 34 { True => Bool.True; False =>
+    ^ eqWord8 byte 110 { True => Bool.True; False =>
+    ^ eqWord8 byte 114 { True => Bool.True; False =>
+    ^ eqWord8 byte 116 { True => Bool.True; False =>
+        eqWord8 byte 48;
+    }; }; }; }; };
+quoted = \ (s : State) (byte : U8) (next : U64) -> Scan =
+    ^ eqWord8 s.mode 26 {
+    True => ^ eqWord8 byte 34 {
+        True => &{ state = &{ offset = next; first = next;
+            mode = 0; fault = 0; };
+            out = event 132 s.first next nil; };
+        False => ^ eqWord8 byte 92 {
+            True => quoteAt s next 27;
+            False => ^ ltWord8 byte 128 {
+                True => quoteAt s next 26;
+                False => &{ state = setFault s 250; out = nil; };
+            };
+        };
+    };
+    False => ^ eqWord8 s.mode 27 {
+        True => ^ eqWord8 byte 120 {
+            True => quoteAt s next 28;
+            False => ^ simpleEscape byte {
+                True => quoteAt s next 26;
+                False => &{ state = setFault s 250; out = nil; };
+            };
+        };
+        False => ^ hex byte {
+            True => quoteAt s next
+                (^ eqWord8 s.mode 28 { True => 29; False => 26; });
+            False => &{ state = setFault s 250; out = nil; };
+        };
+    };
+};
 advance = \ (s : State) (byte : U8) -> Scan = {
     next = wrapAdd64 s.offset 1;
     ^ ltWord64 next s.offset {
         True => &{ state = setFault s 249; out = nil; };
-        False => ^ within (widen s.mode) 23 25 {
-            True => ^ ltWord (widen byte) 128 {
-                True => comment s byte next;
-                False => &{ state = setFault s 250; out = nil; };
+        False => ^ within (widen s.mode) 26 30 {
+            True => quoted s byte next;
+            False => ^ within (widen s.mode) 23 25 {
+                True => ^ ltWord (widen byte) 128 {
+                    True => comment s byte next;
+                    False => &{ state = setFault s 250; out = nil; };
+                };
+                False => ordinary s byte (class byte) next;
             };
-            False => ordinary s byte (class byte) next;
         };
     }
 };
@@ -287,12 +354,16 @@ step = \ (s : State) (input : Bytes) -> Frame =
                     };
                     False => ^ payload {
                         Nil => ^ eqWord8 tag 0 {
-                            True => {
-                                last = finish s;
-                                &{ state = &{ offset = s.offset; first = s.first;
-                                               mode = 255; fault = 0; };
-                                   output = Result.Ok Bytes Bytes
-                                       (append last (event 5 s.offset s.offset nil)); }
+                            True => ^ within (widen s.mode) 26 30 {
+                                True => failed s 250 nil;
+                                False => {
+                                    last = finish s;
+                                    &{ state = &{ offset = s.offset;
+                                        first = s.first; mode = 255; fault = 0; };
+                                        output = Result.Ok Bytes Bytes
+                                            (append last
+                                                (event 5 s.offset s.offset nil)); }
+                                };
                             };
                             False => ^ eqWord8 tag 2 {
                                 True => &{ state = s;

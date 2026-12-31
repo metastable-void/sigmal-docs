@@ -96,5 +96,23 @@ int main(void) {
                   scratch, 131072) != 0 || length != 17 ||
         !record(output, 1, 256, 257))
         return 14;
+
+    const uint8_t quote_start[] = {1, 'b', '"', '\\', 'x'};
+    const uint8_t quote_end[] = {1, 'f', 'f', '"', ' '};
+    if (tokenSeed(0, quote_start, sizeof quote_start, output, sizeof output,
+                  &length, scratch, 131072) != 0 || length != 0)
+        return 15;
+    if (tokenSeed(1, failed, sizeof failed, output, sizeof output, &length,
+                  scratch, 131072) != 4 || length != 17 ||
+        !record(output, 251, 4, 4))
+        return 16;
+    if (tokenSeed(1, quote_end, sizeof quote_end, output, sizeof output,
+                  &length, scratch, 131072) != 0 || length != 17 ||
+        !record(output, 132, 0, 7))
+        return 17;
+    if (tokenSeed(1, eof, sizeof eof, output, sizeof output, &length,
+                  scratch, 131072) != 0 || length != 17 ||
+        !record(output, 5, 8, 8))
+        return 18;
     return 0;
 }

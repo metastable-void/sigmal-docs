@@ -488,6 +488,7 @@ cargo test "$@" --locked --offline --workspace --features cli
 cargo build "$@" --locked --offline --workspace --features cli
 sh compiler/tests/cli.sh "$cli"
 if "$cli" eval book/src/examples/program-unit-resolve-duplicate-external.sigmal \
+    --check-steps 10000000 --check-nodes 1000000 \
     --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
     --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
     --unit itemParse=book/src/examples/program-item-parse.sigmal \
