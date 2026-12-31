@@ -4,8 +4,10 @@
 
 :: Dependent row elaboration for a complete unit. The resolver supplies
 :: postorder rows and a pinned source window. Typing uses dependentKernel.
-:: Kind 19 is an opened record field, distinct from kind-15 constructor or
-:: path projection; this checker still reports opened selections as unsupported.
+:: Kind 19 opens a record field through the same checked Get term as a path
+:: projection; its selected value enters the following definition row.
+:: `consumeImports` uses terms in resolver-key order. A caller must keep that
+:: list fixed across a unit and restrict family references to initial slots.
 :: Explicit nonempty records with ASCII text keys lower to the shared
 :: kernel's RowField, Literal, and Get terms. Value fields infer concrete
 :: types and may refer to earlier fields.
@@ -3309,6 +3311,15 @@ projectRecord = \ (s : Check) (t : Row) (source : Bytes)
         }
     };
 };
+openedField = \ (s : Check) (t : Row) (source : Bytes)
+    (base : U64) -> Result Check U8 = ^ s.stack {
+    Nil => Result.Err Check U8 8;
+    Cons entry rest => ^ entry {
+        Binder _ => Result.Err Check U8 8;
+        Matching _ => Result.Err Check U8 8;
+        Value receiver => projectRecord s t source base rest receiver s.work;
+    };
+};
 projection = \ (s : Check) (t : Row)
     (source : Bytes) (base : U64) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -3356,6 +3367,29 @@ externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
         literal = Option.None U64;
         first = t.first; end = t.first;
     })));
+:: DECISION(2026-12-31): Pass imported values as ordinary core terms. Why: inference without source definitions rejects captured local values, and proof replay checks the result. Rejected: a new type-role frame (it cannot represent imported values).
+:: shortcut: each selected use copies and rechecks its imported term; share
+:: checked import definitions before opening large records.
+:: shortcut: family references use the current table; pin and validate the
+:: initial family table before loading general interfaces.
+externalImport = \ (s : Check) (t : Row) (imports : List Term)
+    -> Result Check U8 = ^ ltWord64 t.end 256 {
+    False => Result.Err Check U8 8;
+    True => ^ kernel.at (.std.low.convert.u64.nat t.end) imports {
+    None => Result.Err Check U8 8;
+    Some term => ^ kernel.infer s.fuel s.families noDefs
+        (List.Nil Term) term s.work {
+        Err code => Result.Err Check U8 (mapKernel code);
+        Ok inferred => Result.Ok Check U8 (push
+            (replace s s.stack s.context s.bounds inferred.work)
+            (Entry.Value (&{
+                term = term; claim = Option.None Term;
+                literal = Option.None U64;
+                first = t.first; end = t.first;
+            })));
+    };
+    };
+};
 blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 =
     ^ eqWord8 t.kind 20 {
@@ -3384,7 +3418,8 @@ blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     };
 };
 applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
-    (end : U64) (s : Check) -> Result Check U8 =
+    (end : U64) (imports : List Term) (s : Check)
+    -> Result Check U8 =
     ^ simple.validRow t base end {
     False => Result.Err Check U8 8;
     True => ^ eqWord8 t.kind 2 {
@@ -3413,7 +3448,9 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                         False => ^ eqWord8 t.kind 8 {
                             True => reference s t;
                             False => ^ eqWord8 t.kind 10 {
-                                True => ^ eqWord64 t.end 0 {
+                                True => ^ imports {
+                                    Cons _ _ => externalImport s t imports;
+                                    Nil => ^ eqWord64 t.end 0 {
                                     False => ^ s.withList {
                                         False => Result.Err Check U8 8;
                                         True => ^ eqWord64 t.end 1 {
@@ -3455,6 +3492,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                         };
                                     };
                                 };
+                                };
                                 False => ^ eqWord8 t.kind 11 {
                                     True => sort s t;
                                     False => ^ eqWord8 t.kind 9 {
@@ -3474,8 +3512,8 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                                 s t;
                                                             False => ^ eqWord8
                                                                 t.kind 19 {
-                                                                True => Result.Err
-                                                                    Check U8 2;
+                                                                True => openedField
+                                                                    s t source base;
                                                                 False => blockRow
                                                                     s t source
                                                                     base;
@@ -3542,7 +3580,8 @@ waitingHeadClose = \ (stack : Stack) -> Bool = ^ stack {
     };
 };
 applyCheckedRow = \ (t : Row) (source : Bytes) (base : U64)
-    (end : U64) (s : Check) -> Result Check U8 =
+    (end : U64) (imports : List Term) (s : Check)
+    -> Result Check U8 =
     ^ pendingAllowed s.pending t.kind {
     False => Result.Err Check U8 8;
     True => ^ rowAllowed s.recursion t.kind {
@@ -3553,7 +3592,7 @@ applyCheckedRow = \ (t : Row) (source : Bytes) (base : U64)
             True => openDefinition s t;
         };
         False => ^ eqWord8 t.kind 15 {
-            False => applyOrdinaryRow t source base end s;
+            False => applyOrdinaryRow t source base end imports s;
             True => ^ simple.validRow t base end {
                 False => Result.Err Check U8 8;
                 True => projection s t source base;
@@ -3563,16 +3602,17 @@ applyCheckedRow = \ (t : Row) (source : Bytes) (base : U64)
     };
 };
 applyRow = \ (t : Row) (source : Bytes) (base : U64)
-    (end : U64) (s : Check) -> Result Check U8 =
+    (end : U64) (imports : List Term) (s : Check)
+    -> Result Check U8 =
     ^ waitingHeadClose s.stack {
-    False => applyCheckedRow t source base end s;
+    False => applyCheckedRow t source base end imports s;
     True => ^ eqWord8 t.kind 7 {
         False => Result.Err Check U8 8;
-        True => applyCheckedRow t source base end s;
+        True => applyCheckedRow t source base end imports s;
     };
 };
-consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
-    (base : U64) (end : U64) (s : Check)
+consumeImports = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
+    (base : U64) (end : U64) (imports : List Term) (s : Check)
     -> Result Check U8 = ^ fuel {
     Zero => ^ rows {
         Nil => Result.Ok Check U8 s;
@@ -3582,13 +3622,17 @@ consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
         Nil => Result.Ok Check U8 s;
         Cons _ _ => ^ simple.row rows {
             None => Result.Err Check U8 8;
-            Some next => ^ applyRow next source base end s {
+            Some next => ^ applyRow next source base end imports s {
                 Err code => Result.Err Check U8 code;
-                Ok checked => consume k next.rest source base end checked;
+                Ok checked => consumeImports k next.rest source base end
+                    imports checked;
             };
         };
     };
 };
+consume = \ (fuel : Nat) (rows : Bytes) (source : Bytes)
+    (base : U64) (end : U64) (s : Check) -> Result Check U8 =
+    consumeImports fuel rows source base end (List.Nil Term) s;
 fieldCount = \ (fields : List Term) -> Nat = ^ fields {
     Nil => 0;
     Cons _ rest => Nat.S (fieldCount rest);
@@ -3863,7 +3907,8 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
     };
 };
 &{ Check = Check; initial = initial; initialList = initialList;
-   consume = consume; finish = finish; resumeList = resumeList;
+   consume = consume; consumeImports = consumeImports;
+   finish = finish; resumeList = resumeList;
    encodeDefinitions = encodeDefinitions;
    encodeFamilies = encodeFamilies; smallNat = smallNat;
    length = simple.length; drop = simple.drop;

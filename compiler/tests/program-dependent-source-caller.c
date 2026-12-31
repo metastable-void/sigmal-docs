@@ -759,7 +759,7 @@ int check_dependent_source(void) {
         return 118;
     if (source_key("nat", "&{ Zero; S; } = .nat; S Zero",
                    answer, sizeof(answer), &length) != 4 ||
-        length != 1 || answer[0] != 2)
+        length != 1 || answer[0] != 7)
         return 128;
     if (source_key("nat", local_block_source, package,
                    sizeof(package), &length) != 0 ||

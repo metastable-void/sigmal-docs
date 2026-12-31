@@ -1,0 +1,5 @@
+&{ Bool; } = .seed.core;
+\ (b : Bool) -> Bool = ^ b {
+    False => Bool.True;
+    True => Bool.False;
+}

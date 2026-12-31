@@ -1357,6 +1357,42 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-source-bool-rust.cbor"
         cmp "$work/dependent-source-bool-replayed.cbor" \
             "$work/dependent-source-bool-rust.cbor"
+        "$cli" x86_64-ir rootSourceCheck program/1 \
+            --check-steps 500000000 --check-nodes 10000000 \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+            --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+            --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+            --unit itemParse=book/src/examples/program-item-parse.sigmal \
+            < book/src/examples/program-source-check-root.sigmal \
+            > "$work/root-source.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/root-source.o" "$work/root-source.ll"
+        test -z "$("$llvm_nm" -u "$work/root-source.o")"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-source-root-caller.c \
+            "$work/root-source.o" "$work/dependent-proof.o" \
+            -o "$work/root-source-caller"
+        "$work/root-source-caller" --emit > "$work/root-source.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-source.cbor" > "$work/root-source-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-bool-open-source.sigmal \
+            > "$work/root-source-rust.cbor"
+        cmp "$work/root-source-replayed.cbor" "$work/root-source-rust.cbor"
+        "$work/root-source-caller" --emit-root \
+            > "$work/root-value.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-value.cbor" > "$work/root-value-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-bool-root-return.sigmal \
+            > "$work/root-value-rust.cbor"
+        cmp "$work/root-value-replayed.cbor" "$work/root-value-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \

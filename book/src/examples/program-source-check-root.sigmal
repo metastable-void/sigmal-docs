@@ -1,0 +1,72 @@
+&{ Bool; List; Result; } = .std.core;
+&{ U8; U32; eqWord8; widen; widenWord; } = .machine;
+
+:: Check a unit that opens Bool from a supplied record root. The root has the
+:: same shape as selfhost-bool-root.sigmal and uses a tag-0 `seed` key.
+:: shortcut: this adapter supplies one small closed root; load checked
+:: interfaces to handle arbitrary units and their dependencies.
+Bytes = List U8;
+kernel = .dependentKernel;
+core = .sourceCheckDependentCore;
+resolver = .unitResolve;
+&{ Term; Atom; RecordForm; } = kernel;
+nil = List.Nil U8;
+record = \ (form : RecordForm) (key : Bytes) (left : Term)
+    (right : Term) -> Term = Term.Record (&{
+    form = form; key = key; left = left; right = right;
+});
+keyCore = .std.core.bytes.toList b"core";
+keyBool = .std.core.bytes.toList b"Bool";
+emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
+emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0) (Term.Sort 0);
+boolRow = record RecordForm.RowField keyBool (Term.Sort 0) emptyRow;
+boolEntries = record RecordForm.EntryField keyBool
+    (Term.Atom (Atom.FamilyRef 2)) emptyEntries;
+coreValue = record RecordForm.Literal nil boolRow boolEntries;
+rootRow = record RecordForm.RowField keyCore boolRow emptyRow;
+rootEntries = record RecordForm.EntryField keyCore coreValue emptyEntries;
+rootValue = record RecordForm.Literal nil rootRow rootEntries;
+imports = List.Cons Term rootValue (List.Nil Term);
+error = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code nil);
+prefix = \ (expected : Bytes) (given : Bytes) -> Bool = ^ expected {
+    Nil => Bool.True;
+    Cons first rest => ^ given {
+        Nil => Bool.False;
+        Cons next tail => ^ eqWord8 first next {
+            True => prefix rest tail;
+            False => Bool.False;
+        };
+    };
+};
+checkRows = \ (rows : Bytes) (source : Bytes) (allowance : U32)
+    -> Result Bytes Bytes =
+    ^ core.consumeImports (core.length rows) rows source
+        0 (core.sourceLength source) imports
+        (core.initialBool (widenWord allowance)) {
+    Err code => error code;
+    Ok checked => core.finish checked;
+};
+\ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
+    Nil => error 8;
+    Cons tag rest => ^ eqWord8 tag 0 {
+        False => error 8;
+        True => ^ resolver input allowance {
+            Err code => Result.Err Bytes Bytes code;
+            Ok rows => ^ rest {
+                Nil => error 8;
+                Cons keySize tail => ^ eqWord8 keySize 4 {
+                    False => error 8;
+                    True => ^ prefix (.std.core.bytes.toList b"seed") tail {
+                        False => error 8;
+                        True => ^ core.drop
+                            (.std.low.convert.u32.nat (widen keySize)) tail {
+                            None => error 8;
+                            Some source => checkRows rows source allowance;
+                        };
+                    };
+                };
+            };
+        };
+    };
+}

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
+                           size_t, size_t *, uint64_t *, size_t);
+extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *,
+                          size_t, size_t *, uint64_t *, size_t);
+
+static uint64_t source_scratch[4194305];
+static uint64_t proof_scratch[1048577];
+static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
+
+static int source(const char *key, const char *text, uint8_t *output,
+                  size_t capacity, size_t *length) {
+    uint8_t input[512] = {0};
+    size_t key_size = strlen(key), text_size = strlen(text);
+    if (key_size > 255 || key_size + text_size + 2 > sizeof(input))
+        return -1;
+    input[1] = (uint8_t)key_size;
+    memcpy(input + 2, key, key_size);
+    memcpy(input + 2 + key_size, text, text_size);
+    source_scratch[4194304] = guard;
+    int status = rootSourceCheck(input, key_size + text_size + 2, 8192,
+                                 output, capacity, length, source_scratch,
+                                 4194304);
+    return source_scratch[4194304] == guard ? status : -1;
+}
+
+static int replays(const uint8_t *package, size_t length) {
+    uint8_t input[4097], output[8] = {0};
+    size_t written = 0;
+    if (length > sizeof(input) - 1)
+        return 0;
+    input[0] = 17;
+    memcpy(input + 1, package, length);
+    proof_scratch[1048576] = guard;
+    return dependentProof(input, length + 1, 8192, output, sizeof(output),
+                          &written, proof_scratch, 1048576) == 0 &&
+           proof_scratch[1048576] == guard && written == 1 && output[0] == 1;
+}
+
+int main(int argc, char **argv) {
+    static const char good[] =
+        "&{ Bool; } = .seed.core; \\ (b : Bool) -> Bool = "
+        "^ b { False => Bool.True; True => Bool.False; }";
+    static const char root[] = "R = .seed; R";
+    uint8_t package[4096], answer[8];
+    size_t length = 0, proof_length;
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--emit") != 0 &&
+                     strcmp(argv[1], "--emit-root") != 0))
+        return 1;
+    const char *text = argc == 2 && strcmp(argv[1], "--emit-root") == 0
+                           ? root
+                           : good;
+    if (source("seed", text, package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 2;
+    proof_length = length;
+    if (source("bad", good, answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 5)
+        return 3;
+    if (source("seed", "&{ Missing; } = .seed.core;", answer,
+               sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 4;
+    if (source("std", "&{ Bool; } = .std.core; Bool", answer,
+               sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 6;
+    if (source("root", "&{ Bool; } = .root.core; Bool", answer,
+               sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 8)
+        return 7;
+    return argc == 2 &&
+                   fwrite(package, 1, proof_length, stdout) != proof_length
+               ? 5
+               : 0;
+}

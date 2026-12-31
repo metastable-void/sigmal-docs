@@ -1,0 +1,2 @@
+&{ Bool; } = .std.core;
+&{ core = &{ Bool = Bool; }; }
