@@ -616,6 +616,30 @@ int main(int argc, char **argv) {
         if (source("seed",
                    "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
                    "R = &{ a : U8; }; "
+                   "mk = \\ (x : U8) -> R = &{ a = x; }; "
+                   "f = \\ (b : Bool) -> R = ^ b { True => mk 0; "
+                   "False => ^ b { True => mk 1; False => mk 2; }; }; f",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 99;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
+                   "mk = \\ (x : U8) -> R = &{ a = x; }; "
+                   "f = \\ (b : Bool) -> R = ^ b { True => mk 0; "
+                   "False => ^ b { True => mk 1; False => Bool.True; }; }; f",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 100;
+        if (source("seed",
+                   "&{ Bool; Nat; } = .seed.core; "
+                   "^ Bool.True { True => Bool.True; False => Nat.Zero; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 103;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "R = &{ a : U8; }; "
                    "\\ (b : Bool) -> R = ^ b { "
                    "True => &{ a = 0; }; False => &{ a = 256; }; }",
                    answer, sizeof(answer), &length) != 4 ||

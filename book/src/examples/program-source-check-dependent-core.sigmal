@@ -2804,7 +2804,17 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                             (enumWord found alternatives);
                     };
                     ^ deferredBoolWord s found word {
-                    None => ^ kernel.infer s.fuel s.families s.defs s.context
+                    :: DECISION(2027-01-01): Defer non-word match inference to completed-term checking. Why: nested recursors repeat it. Rejected: word-arm deferral (inference failure selects the width retry).
+                    ::   Definitions and final results still pass kernel checking before proof output.
+                    None => ^ hasWordArm allArms {
+                    False => Result.Ok Check U8 (afterMatch s
+                        found.subject (withValue s rest (&{
+                            term = rec; claim = Option.Some Term found.ty;
+                            literal = Option.None U64;
+                            word = Option.None WordAlt;
+                            first = t.first; end = t.end;
+                        }) shifted.work));
+                    True => ^ kernel.infer s.fuel s.families s.defs s.context
                         rec shifted.work {
                         :: shortcut: a failed primary inference returns no
                         :: remaining work; this retry can spend the allowance
@@ -2887,6 +2897,7 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                     }) same.work));
                             };
                         };
+                    };
                     };
                     Some alternative => deferBoolWord s t found rest
                         alternative shifted.work;
