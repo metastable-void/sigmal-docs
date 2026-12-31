@@ -51,6 +51,8 @@
 :: shortcut: indirect self field types can return code 8 instead of 2.
 :: shortcut: self-field scans do not charge work; include them in the
 :: full resource contract.
+:: shortcut: collecting byte alternatives scans constructor keys without
+:: charging work; include that scan in the full resource contract.
 :: shortcut: this fixture retains rows, source, definitions, and proof bytes
 :: in memory; use checked storage before accepting general compile units.
 :: shortcut: consume trusts resolver-produced row spans; direct callers must
@@ -82,7 +84,11 @@ boolFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
         (List.Nil kernel.Family)));
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
+:: DECISION(2026-12-31): Keep a byte alternative for an unsettled numeral or a match whose arms all have alternatives. Why: the expected type arrives after match arms close. Rejected: rewriting Nat terms after checking (Nat.Zero and a numeral would become indistinguishable).
+:: shortcut: mixed byte and nonliteral match arms still use the first arm's
+:: inferred result type; generalize expected-type checking before self-hosting.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
+    byte : Option Term;
     first : U64; end : U64; };
 Marker = &{ first : U64; domain : Node; };
 MatchSubject = &{ node : Node; list : Bool; };
@@ -752,6 +758,7 @@ encodeDefinitions = \ (fuel : Nat) (families : kernel.Families)
 node = \ (term : Term) (first : U64) (end : U64)
     -> Node = &{ term = term;
         claim = Option.None Term; literal = Option.None U64;
+        byte = Option.None Term;
         first = first; end = end; };
 replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
@@ -945,6 +952,7 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
                                 term = Term.Atom (Atom.FamilyRef slot);
                                 claim = Option.Some Term (Term.Sort 0);
                                 literal = Option.None U64;
+                                byte = Option.None Term;
                                 first = t.first; end = t.end;
                             })) s.stack;
                             context = s.context; bounds = s.bounds;
@@ -1063,11 +1071,13 @@ find = \ (key : U64) (use : U64) (bounds : Bounds) (depth : U64)
             None => Option.Some Node (&{
                 term = Term.Var (.std.low.convert.u64.nat depth);
                 claim = Option.None Term; literal = Option.None U64;
+                byte = Option.None Term;
                 first = use; end = use;
             });
             Some index => Option.Some Node (&{
                 term = Term.Def (.std.low.convert.u64.nat index);
                 claim = Option.None Term; literal = Option.None U64;
+                byte = Option.None Term;
                 first = use; end = use;
             });
             };
@@ -1092,6 +1102,11 @@ number = \ (t : Row) (source : Bytes) (base : U64)
             term = Term.Atom (Atom.Number value);
             claim = Option.Some Term (Term.Atom Atom.Nat);
             literal = Option.Some U64 value;
+            byte = ^ ltWord64 value 256 {
+                True => Option.Some Term (Term.Atom
+                    (Atom.Byte (lowByte (lowWord value))));
+                False => Option.None Term;
+            };
             first = t.first; end = t.end;
         });
     }
@@ -1116,6 +1131,7 @@ sort = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                     claim = Option.Some Term
                                         (Term.Sort (Nat.S index));
                                     literal = Option.None U64;
+                                    byte = Option.None Term;
                                     first = t.first; end = t.end;
                                 }) s.work)
                         };
@@ -1348,9 +1364,29 @@ independentResult = \ (s : Check) (subject : Node) (ty : Term)
 retagAt = \ (s : Check) (expected : Term) (value : Node)
     (work : Nat) -> Result (kernel.Progress Node) U8 =
     ^ value.literal {
-    None => Result.Ok (kernel.Progress Node) U8 (&{
-        value = value; work = work;
-    });
+    None => ^ value.byte {
+        None => Result.Ok (kernel.Progress Node) U8 (&{
+            value = value; work = work;
+        });
+        Some alternative => ^ kernel.conv s.fuel s.families s.defs
+            expected (Term.Atom Atom.U8) work {
+            Err code => Result.Err (kernel.Progress Node) U8 code;
+            Ok same => ^ same.value {
+                False => Result.Ok (kernel.Progress Node) U8 (&{
+                    value = value; work = same.work;
+                });
+                True => Result.Ok (kernel.Progress Node) U8 (&{
+                    value = &{ term = alternative;
+                        claim = Option.Some Term (Term.Atom Atom.U8);
+                        literal = Option.None U64;
+                        byte = Option.None Term;
+                        first = value.first; end = value.end;
+                    };
+                    work = same.work;
+                });
+            };
+        };
+    };
     Some number => ^ kernel.conv s.fuel s.families s.defs expected
         (Term.Atom Atom.U8) work {
         Err code => Result.Err (kernel.Progress Node) U8 code;
@@ -1366,6 +1402,7 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
                             (lowByte (lowWord number)));
                         claim = Option.Some Term (Term.Atom Atom.U8);
                         literal = Option.None U64;
+                        byte = Option.None Term;
                         first = value.first; end = value.end;
                     };
                     work = same.work;
@@ -1374,11 +1411,9 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
         };
     };
 };
-plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
-    (tail : Stack) -> Result Check U8 = ^ arg.literal {
-    None => Result.Ok Check U8 (withValue s tail
-        (node (app fun.term arg.term) t.first t.end) s.work);
-    Some _ => ^ kernel.infer s.fuel s.families s.defs s.context
+contextualCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
+    (tail : Stack) -> Result Check U8 =
+    ^ kernel.infer s.fuel s.families s.defs s.context
         fun.term s.work {
         Err code => Result.Err Check U8 (mapKernel code);
         Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
@@ -1394,6 +1429,14 @@ plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
                 };
             };
         };
+    };
+plainCall = \ (s : Check) (t : Row) (arg : Node) (fun : Node)
+    (tail : Stack) -> Result Check U8 = ^ arg.literal {
+    Some _ => contextualCall s t arg fun tail;
+    None => ^ arg.byte {
+        Some _ => contextualCall s t arg fun tail;
+        None => Result.Ok Check U8 (withValue s tail
+            (node (app fun.term arg.term) t.first t.end) s.work);
     };
 };
 markChild = \ (s : Check) (t : Row) (tail : Stack)
@@ -2363,6 +2406,26 @@ enumOrderedArms = \ (keys : List Bytes) (arms : List EnumArm)
         };
     };
 };
+findEnumByteArm = \ (key : Bytes) (arms : List EnumArm)
+    -> Option Term = ^ arms {
+    Nil => Option.None Term;
+    Cons arm rest => ^ kernel.sameBytes key arm.key {
+        True => arm.branch.byte;
+        False => findEnumByteArm key rest;
+    };
+};
+enumOrderedByteArms = \ (keys : List Bytes) (arms : List EnumArm)
+    -> Option (List Term) = ^ keys {
+    Nil => Option.Some (List Term) (List.Nil Term);
+    Cons key rest => ^ findEnumByteArm key arms {
+        None => Option.None (List Term);
+        Some term => ^ enumOrderedByteArms rest arms {
+            None => Option.None (List Term);
+            Some tail => Option.Some (List Term)
+                (List.Cons Term term tail);
+        };
+    };
+};
 applyEnumArms = \ (arms : List Term) -> Term -> Term = ^ arms {
     Nil => \ (term : Term) -> Term = term;
     Cons arm rest => \ (term : Term) -> Term =
@@ -2389,10 +2452,11 @@ enumParentCaptured = \ (state : RecState) (info : EnumBase)
     };
 };
 enumFinishOld = \ (s : Check) (t : Row) (second : Node)
-    (found : EnumBase) (rest : Stack) -> Result Check U8 =
-    ^ enumOrderedArms found.keys (List.Cons EnumArm (&{
+    (found : EnumBase) (rest : Stack) -> Result Check U8 = {
+    allArms = List.Cons EnumArm (&{
         key = found.pending; branch = second;
-    }) found.arms) {
+    }) found.arms;
+    ^ enumOrderedArms found.keys allArms {
         None => Result.Err Check U8 2;
         Some arms => ^ enumParentCaptured s.recursion found arms {
         True => Result.Err Check U8 2;
@@ -2407,6 +2471,20 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                         (Term.Atom (Atom.Rec (&{
                             family = found.family; level = found.level;
                         }))) motive)) found.subject.term;
+                    byte = ^ enumOrderedByteArms found.keys allArms {
+                        None => Option.None Term;
+                        Some byteArms => Option.Some Term (app
+                            (applyEnumArms byteArms (app
+                                (Term.Atom (Atom.Rec (&{
+                                    family = found.family; level = 0;
+                                })))
+                                (Term.Lam (&{
+                                    left = Term.Atom
+                                        (Atom.FamilyRef found.family);
+                                    right = Term.Atom Atom.U8;
+                                }))))
+                            found.subject.term);
+                    };
                     ^ kernel.infer s.fuel s.families s.defs s.context
                         rec shifted.work {
                         Err code => Result.Err Check U8 (mapKernel code);
@@ -2420,6 +2498,7 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                     (&{ term = rec;
                                         claim = Option.Some Term found.ty;
                                         literal = Option.None U64;
+                                        byte = byte;
                                         first = t.first; end = t.end;
                                     }) same.work));
                             };
@@ -2428,7 +2507,8 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                 };
         };
         };
-    };
+    }
+};
 enumFinish = \ (s : Check) (t : Row) (second : Node)
     (found : EnumBase) (rest : Stack) -> Result Check U8 =
     ^ found.remaining {
@@ -2521,6 +2601,7 @@ matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                         claim = Option.Some Term
                                             found.base.ty;
                                         literal = Option.None U64;
+                                        byte = Option.None Term;
                                         first = t.first; end = t.end;
                                     }) same.work));
                             };
@@ -2534,6 +2615,7 @@ matchFinish = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
 closedLambda = \ (s : Check) (t : Row) (body : Node)
     (annotation : Term) (marker : Marker) (bottom : Stack)
     (outerContext : Context) (outerBounds : Bounds) (work : Nat)
+    (retainByte : Bool)
     -> Check = replace s
         (List.Cons Entry (Entry.Value (&{
             term = Term.Lam (&{
@@ -2543,6 +2625,15 @@ closedLambda = \ (s : Check) (t : Row) (body : Node)
                 left = marker.domain.term; right = annotation;
             }));
             literal = Option.None U64;
+            byte = ^ retainByte {
+                False => Option.None Term;
+                True => ^ body.byte {
+                    None => Option.None Term;
+                    Some alternative => Option.Some Term (Term.Lam (&{
+                        left = marker.domain.term; right = alternative;
+                    }));
+                };
+            };
             first = t.first; end = t.end;
         })) bottom) outerContext outerBounds work;
 :: The body claim and binder were checked in their contexts; the definition
@@ -2557,7 +2648,7 @@ closeKnown = \ (s : Check) (t : Row) (body : Node)
             Nil => Result.Err Check U8 8;
             Cons _ outerContext => Result.Ok Check U8
                 (closedLambda s t body annotation marker bottom
-                    outerContext outerBounds s.work);
+                    outerContext outerBounds s.work Bool.True);
         };
     };
 };
@@ -2595,7 +2686,7 @@ closeWith = \ (s : Check) (t : Row) (body : Node)
                                             (closedLambda s t adjusted.value
                                                 annotation marker bottom
                                                 outerContext outerBounds
-                                                same.work);
+                                                same.work Bool.False);
                                     };
                                 };
                             };
@@ -2638,9 +2729,21 @@ enumCloseAnswers = \ (sites : List U64) (s : Check) (t : Row)
                     Nil => Result.Err Check U8 8;
                     Cons domain outerContext => enumCloseAnswers rest
                         (replace s s.stack outerContext outerBounds s.work)
-                        t (node (Term.Lam (&{
-                            left = domain; right = body.term;
-                        })) body.first body.end) marker tail;
+                        t (&{ term = Term.Lam (&{
+                                left = domain; right = body.term;
+                            });
+                            claim = Option.None Term;
+                            literal = Option.None U64;
+                            byte = ^ body.byte {
+                                None => Option.None Term;
+                                Some alternative => Option.Some Term
+                                    (Term.Lam (&{
+                                        left = Term.Atom Atom.U8;
+                                        right = alternative;
+                                    }));
+                            };
+                            first = body.first; end = body.end;
+                        }) marker tail;
                 };
             };
         };
@@ -2824,12 +2927,28 @@ localClose = \ (s : Check) (t : Row) -> Result Check U8 =
                                 Nil => Result.Err Check U8 8;
                                 Cons ty outerContext => Result.Ok Check U8
                                     (replace s
-                                        (List.Cons Entry (Entry.Value
-                                            (node (Term.Let (&{
+                                        (List.Cons Entry (Entry.Value (&{
+                                            term = Term.Let (&{
                                                 ty = ty;
                                                 value = marker.domain.term;
                                                 body = body.term;
-                                            })) marker.first t.end)) outer)
+                                            });
+                                            claim = Option.None Term;
+                                            literal = Option.None U64;
+                                            byte = ^ body.byte {
+                                                None => Option.None Term;
+                                                Some alternative =>
+                                                    Option.Some Term
+                                                        (Term.Let (&{
+                                                            ty = ty;
+                                                            value =
+                                                                marker.domain.term;
+                                                            body =
+                                                                alternative;
+                                                        }));
+                                            };
+                                            first = marker.first; end = t.end;
+                                        })) outer)
                                         outerContext outerBounds s.work);
                             };
                         };
@@ -3376,6 +3495,7 @@ externalNat = \ (s : Check) (t : Row) -> Result Check U8 =
         term = Term.Atom Atom.Nat;
         claim = Option.Some Term (Term.Sort 0);
         literal = Option.None U64;
+        byte = Option.None Term;
         first = t.first; end = t.first;
     })));
 externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
@@ -3383,6 +3503,7 @@ externalBool = \ (s : Check) (t : Row) -> Result Check U8 =
         term = Term.Atom (Atom.FamilyRef 2);
         claim = Option.Some Term (Term.Sort 0);
         literal = Option.None U64;
+        byte = Option.None Term;
         first = t.first; end = t.first;
     })));
 :: DECISION(2026-12-31): Pass imported values as ordinary core terms. Why: inference without source definitions rejects captured local values, and proof replay checks the result. Rejected: a new type-role frame (it cannot represent imported values).
@@ -3403,6 +3524,7 @@ externalImport = \ (s : Check) (t : Row) (imports : List Term)
             (Entry.Value (&{
                 term = term; claim = Option.None Term;
                 literal = Option.None U64;
+                byte = Option.None Term;
                 first = t.first; end = t.first;
             })));
     };
@@ -3489,6 +3611,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                             right = Term.Sort 0;
                                                         }));
                                                     literal = Option.None U64;
+                                                    byte = Option.None Term;
                                                     first = t.first;
                                                     end = t.first;
                                                 })));
@@ -3504,6 +3627,7 @@ applyOrdinaryRow = \ (t : Row) (source : Bytes) (base : U64)
                                                     claim = Option.Some Term
                                                         (Term.Sort 0);
                                                     literal = Option.None U64;
+                                                    byte = Option.None Term;
                                                     first = t.first;
                                                     end = t.first;
                                                 })));

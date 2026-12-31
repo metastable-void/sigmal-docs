@@ -58,15 +58,23 @@ int main(int argc, char **argv) {
         "&{ Bool; List; } = .seed.core; &{ U8; } = .seed.machine; "
         "\\ (xs : List U8) -> Bool = ^ xs { "
         "Nil => Bool.True; Cons head tail => Bool.False; }";
+    static const char byte_match[] =
+        "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+        "\\ (b : Bool) -> U8 = ^ b { False => 0; True => 1; }";
+    static const char byte_match_reversed[] =
+        "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+        "\\ (b : Bool) -> U8 = ^ b { True => 1; False => 0; }";
     static const char root[] = "R = .seed; R";
-    uint8_t package[4096], answer[8];
+    uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
     if (argc > 2 || (argc == 2 && strcmp(argv[1], "--emit") != 0 &&
                      strcmp(argv[1], "--emit-root") != 0 &&
                      strcmp(argv[1], "--emit-result-ok") != 0 &&
                      strcmp(argv[1], "--emit-result-err") != 0 &&
                      strcmp(argv[1], "--emit-combined") != 0 &&
-                     strcmp(argv[1], "--emit-combined-match") != 0))
+                     strcmp(argv[1], "--emit-combined-match") != 0 &&
+                     strcmp(argv[1], "--emit-byte-match") != 0 &&
+                     strcmp(argv[1], "--emit-byte-match-reversed") != 0))
         return 1;
     const char *text = good;
     if (argc == 2 && strcmp(argv[1], "--emit-root") == 0)
@@ -79,6 +87,10 @@ int main(int argc, char **argv) {
         text = combined;
     if (argc == 2 && strcmp(argv[1], "--emit-combined-match") == 0)
         text = combined_match;
+    if (argc == 2 && strcmp(argv[1], "--emit-byte-match") == 0)
+        text = byte_match;
+    if (argc == 2 && strcmp(argv[1], "--emit-byte-match-reversed") == 0)
+        text = byte_match_reversed;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;
@@ -122,6 +134,54 @@ int main(int argc, char **argv) {
                answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 11;
+    if (source("seed",
+               "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+               "\\ (b : Bool) -> U8 = ^ b { False => 0; True => 256; }",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 12;
+    if (source("seed",
+               "&{ Bool; Nat; } = .seed.core; &{ U8; } = .seed.machine; "
+               "\\ (b : Bool) -> U8 = ^ b { False => Nat.Zero; True => 1; }",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 13;
+    if (source("seed",
+               "&{ U8; } = .seed.machine; "
+               "T = #{ Leaf; Node(child : T); }; "
+               "\\ (t : T) -> U8 = ^ t { Leaf => 0; Node child => 1; }",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 14;
+    if (source("seed",
+               "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+               "id8 = \\ (x : U8) -> U8 = x; "
+               "\\ (b : Bool) -> U8 = id8 "
+               "(^ b { False => 0; True => 1; })",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 15;
+    if (source("seed",
+               "&{ Bool; Nat; } = .seed.core; &{ U8; } = .seed.machine; "
+               "E = #{ A; B(n : Nat); }; "
+               "\\ (c : Bool) (e : E) -> U8 = ^ e { "
+               "A => 0; B n => ^ c { False => 1; True => 2; }; }",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 16;
+    if (source("seed",
+               "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+               "\\ (b : Bool) -> U8 = { k = 300; "
+               "^ b { False => 0; True => 1; } }",
+               probe, sizeof(probe), &length) != 0 ||
+        !replays(probe, length))
+        return 17;
+    if (source("seed",
+               "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+               "\\ (b : Bool) -> U8 = { k = 1; k }",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 18;
     return argc == 2 &&
                    fwrite(package, 1, proof_length, stdout) != proof_length
                ? 5
