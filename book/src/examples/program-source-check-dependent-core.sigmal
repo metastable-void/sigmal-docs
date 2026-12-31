@@ -88,7 +88,7 @@ Context = kernel.Context;
 :: shortcut: mixed byte and nonliteral match arms still use the first arm's
 :: inferred result type; generalize expected-type checking before self-hosting.
 :: shortcut: a U32 or U64 expected type does not reach bare numerals inside
-:: local blocks or match arms; check their contents against it before self-hosting.
+:: match arms; check those arms against it before self-hosting.
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
     byte : Option Term;
     first : U64; end : U64; };
@@ -1163,24 +1163,27 @@ sort = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Cons top rest => ^ top {
         Binder _ => Result.Err Check U8 8;
         Matching _ => Result.Err Check U8 8;
-        Value value => ^ value.literal {
+        Value value => ^ value.claim {
             None => Result.Err Check U8 8;
-            Some level => ^ ltWord64 t.first value.first {
-                False => Result.Err Check U8 8;
-                True => ^ ltWord64 value.end t.end {
+            Some _ => ^ value.literal {
+                None => Result.Err Check U8 8;
+                Some level => ^ ltWord64 t.first value.first {
                     False => Result.Err Check U8 8;
-                    True => ^ ltWord64 level 255 {
-                        False => Result.Err Check U8 2;
-                        True => {
-                            index = .std.low.convert.u64.nat level;
-                            Result.Ok Check U8 (withValue s rest
-                                (&{ term = Term.Sort index;
-                                    claim = Option.Some Term
-                                        (Term.Sort (Nat.S index));
-                                    literal = Option.None U64;
-                                    byte = Option.None Term;
-                                    first = t.first; end = t.end;
-                                }) s.work)
+                    True => ^ ltWord64 value.end t.end {
+                        False => Result.Err Check U8 8;
+                        True => ^ ltWord64 level 255 {
+                            False => Result.Err Check U8 2;
+                            True => {
+                                index = .std.low.convert.u64.nat level;
+                                Result.Ok Check U8 (withValue s rest
+                                    (&{ term = Term.Sort index;
+                                        claim = Option.Some Term
+                                            (Term.Sort (Nat.S index));
+                                        literal = Option.None U64;
+                                        byte = Option.None Term;
+                                        first = t.first; end = t.end;
+                                    }) s.work)
+                            };
                         };
                     };
                 };
@@ -1422,6 +1425,35 @@ wordWidth = \ (term : Term) -> Option U8 = ^ term {
     Lam _ => Option.None U8; App _ => Option.None U8;
     Let _ => Option.None U8; Record _ => Option.None U8;
 };
+:: A literal marker survives local lets; only that marked final numeral may
+:: change carrier when the enclosing expression receives an expected type.
+retagLiteralTerm = \ (term : Term) (width : U8) (number : U64)
+    -> Option Term = ^ term {
+    Atom atom => ^ atom {
+        Number actual => ^ eqWord64 actual number {
+            False => Option.None Term;
+            True => Option.Some Term (Term.Atom (Atom.Bits (&{
+                width = width; value = number;
+            })));
+        };
+        Nat => Option.None Term; Unit => Option.None Term;
+        Word _ => Option.None Term; UnitValue => Option.None Term;
+        Bits _ => Option.None Term; Successor => Option.None Term;
+        NatRec _ => Option.None Term; Rec _ => Option.None Term;
+        FamilyRef _ => Option.None Term;
+        ConstructorRef _ => Option.None Term;
+    };
+    Let binding => ^ retagLiteralTerm binding.body width number {
+        None => Option.None Term;
+        Some body => Option.Some Term (Term.Let (&{
+            ty = binding.ty; value = binding.value; body = body;
+        }));
+    };
+    Var _ => Option.None Term; Def _ => Option.None Term;
+    Sort _ => Option.None Term; Pi _ => Option.None Term;
+    Lam _ => Option.None Term; App _ => Option.None Term;
+    Record _ => Option.None Term;
+};
 retagAt = \ (s : Check) (expected : Term) (value : Node)
     (work : Nat) -> Result (kernel.Progress Node) U8 =
     ^ value.literal {
@@ -1456,19 +1488,20 @@ retagAt = \ (s : Check) (expected : Term) (value : Node)
             });
             Some width => ^ kernel.validWordBits width number {
                 False => Result.Err (kernel.Progress Node) U8 1;
-                True => Result.Ok (kernel.Progress Node) U8 (&{
-                    value = &{
-                        term = Term.Atom (Atom.Bits (&{
-                            width = width; value = number;
-                        }));
-                        claim = Option.Some Term
-                            (Term.Atom (Atom.Word width));
-                        literal = Option.None U64;
-                        byte = Option.None Term;
-                        first = value.first; end = value.end;
-                    };
-                    work = exposed.work;
-                });
+                True => ^ retagLiteralTerm value.term width number {
+                    None => Result.Err (kernel.Progress Node) U8 2;
+                    Some term => Result.Ok (kernel.Progress Node) U8 (&{
+                        value = &{
+                            term = term;
+                            claim = Option.Some Term
+                                (Term.Atom (Atom.Word width));
+                            literal = Option.None U64;
+                            byte = Option.None Term;
+                            first = value.first; end = value.end;
+                        };
+                        work = exposed.work;
+                    });
+                };
             };
         };
     };
@@ -3029,7 +3062,7 @@ localClose = \ (s : Check) (t : Row) -> Result Check U8 =
                                                 body = body.term;
                                             });
                                             claim = Option.None Term;
-                                            literal = Option.None U64;
+                                            literal = body.literal;
                                             byte = ^ body.byte {
                                                 None => Option.None Term;
                                                 Some alternative =>

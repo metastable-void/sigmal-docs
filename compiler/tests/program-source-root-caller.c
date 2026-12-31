@@ -73,6 +73,9 @@ int main(int argc, char **argv) {
     static const char word64_call[] =
         "&{ U64; } = .seed.machine; "
         "id = \\ (x : U64) -> U64 = x; id 4294967296";
+    static const char word32_block[] =
+        "&{ U32; } = .seed.machine; "
+        "\\ (x : U32) -> U32 = { y = x; 4294967295 }";
     static const char root[] = "R = .seed; R";
     uint8_t package[4096], probe[4096], answer[8];
     size_t length = 0, proof_length;
@@ -88,6 +91,7 @@ int main(int argc, char **argv) {
                      strcmp(argv[1], "--emit-u32") != 0 &&
                      strcmp(argv[1], "--emit-u64") != 0 &&
                      strcmp(argv[1], "--emit-u64-call") != 0 &&
+                     strcmp(argv[1], "--emit-u32-block") != 0 &&
                      strcmp(argv[1], "--check-word-cases") != 0))
         return 1;
     if (argc == 2 && strcmp(argv[1], "--check-word-cases") == 0) {
@@ -106,6 +110,26 @@ int main(int argc, char **argv) {
                    proof, sizeof(proof), &length) != 0 ||
             !replays(proof, length))
             return 35;
+        if (source("seed",
+                   "&{ U32; } = .seed.machine; "
+                   "id = \\ (x : U32) -> U32 = x; "
+                   "id { y = 3; 4294967295 }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 37;
+        if (source("seed",
+                   "&{ U64; } = .seed.machine; "
+                   "\\ (x : U64) -> U64 = "
+                   "{ a = x; { b = a; 4294967296 } }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 39;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "\\ (x : U8) -> U8 = { y = x; 255 }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 41;
         if (source("seed",
                    "&{ U32; } = .seed.machine; "
                    "n = 4294967296 : U32; n",
@@ -130,6 +154,24 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 36;
+        if (source("seed",
+                   "&{ U32; } = .seed.machine; "
+                   "\\ (x : U32) -> U32 = { y = x; 4294967296 }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 38;
+        if (source("seed",
+                   "&{ Nat; } = .seed.core; &{ U32; } = .seed.machine; "
+                   "\\ (x : U32) -> U32 = { y = x; Nat.Zero }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 40;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "\\ (x : U8) -> U8 = { y = x; 256 }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 42;
         if (source("seed", "&{ U16; } = .seed.machine; U16",
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
@@ -159,6 +201,8 @@ int main(int argc, char **argv) {
         text = word64;
     if (argc == 2 && strcmp(argv[1], "--emit-u64-call") == 0)
         text = word64_call;
+    if (argc == 2 && strcmp(argv[1], "--emit-u32-block") == 0)
+        text = word32_block;
     if (source("seed", text, package, sizeof(package), &length) != 0 ||
         !replays(package, length))
         return 2;

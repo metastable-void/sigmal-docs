@@ -1507,6 +1507,17 @@ case $(uname -s):$(uname -m) in
             > "$work/root-u64-call-rust.cbor"
         cmp "$work/root-u64-call-replayed.cbor" \
             "$work/root-u64-call-rust.cbor"
+        "$work/root-source-caller" --emit-u32-block \
+            > "$work/root-u32-block.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/root-u32-block.cbor" \
+            > "$work/root-u32-block-replayed.cbor"
+        "$cli" prove \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-word32-block-source.sigmal \
+            > "$work/root-u32-block-rust.cbor"
+        cmp "$work/root-u32-block-replayed.cbor" \
+            "$work/root-u32-block-rust.cbor"
         "$cli" x86_64-ir dependentWindow program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
