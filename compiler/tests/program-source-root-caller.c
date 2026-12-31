@@ -736,6 +736,20 @@ int main(int argc, char **argv) {
     /* The --emit mode runs shared negative cases once. */
     if (argc == 2 && strcmp(argv[1], "--emit") != 0)
         return fwrite(package, 1, proof_length, stdout) == proof_length ? 0 : 2;
+    if (source("seed",
+               "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+               "bad = \\ (b : Bool) -> U8 = Bool.True; bad",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 101;
+    // FAILED(2027-01-01): Deferring body validation let an inline lambda's wrong result annotation disappear at application. Now: reject this nested argument.
+    if (source("seed",
+               "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+               "use = \\ (f : Bool -> Bool) -> Bool = f Bool.True; "
+               "use (\\ (b : Bool) -> U8 = Bool.True)",
+               answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 102;
     if (source("bad", good, answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 5)
         return 3;
