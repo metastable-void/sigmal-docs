@@ -11,10 +11,11 @@
 :: Rows must follow the resolver's item order when source windows advance.
 :: Import terms may refer only to definitions checked before source rows.
 :: Explicit nonempty records with ASCII text keys lower to the shared
-:: kernel's RowField, Literal, and Get terms. Value fields infer concrete
-:: types and may refer to earlier fields.
-:: shortcut: checking a literal against an expected dependent row needs an
-:: expected-type pass; this seed infers independent field types instead.
+:: kernel's RowField, Literal, and Get terms. Value fields may refer to
+:: earlier fields. Direct lambda results and nested literal fields pass
+:: simple expected field types to their initializers before inference.
+:: shortcut: dependent expected fields and other contextual record positions
+:: need a complete expected-type pass; this seed otherwise infers fields.
 :: shortcut: a defining recursive call inside a record field returns
 :: unsupported until record frames carry the enclosing match's answer.
 :: shortcut: a local value stays neutral while its block body is checked;
@@ -120,10 +121,12 @@ PendingCtors = List PendingCtor;
 Bound = &{ first : U64; slot : Option U64; hidden : Bool; };
 Bounds = List Bound;
 RecordFrame = &{ stack : Stack; context : Context; bounds : Bounds;
-    fields : List RecordField; first : U64; mode : U8; };
+    fields : List RecordField; first : U64; mode : U8;
+    expected : Option Term; pending : Option Term; };
 RecState = #{ Ready; Using(first : U64); Sealed; };
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
     records : List RecordFrame;
+    localDepth : Nat;
     defs : kernel.Definitions; importDefs : kernel.Definitions; count : U64;
     fuel : Nat; work : Nat; families : kernel.Families;
     pending : PendingCtors; withList : Bool; recursion : RecState; };
@@ -821,7 +824,7 @@ node = \ (term : Term) (first : U64) (end : U64)
 replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
     &{ stack = stack; context = context; bounds = bounds;
-       records = s.records;
+       records = s.records; localDepth = s.localDepth;
        defs = s.defs; importDefs = s.importDefs; count = s.count;
        fuel = s.fuel; work = work;
        families = s.families; pending = s.pending;
@@ -829,8 +832,17 @@ replace = \ (s : Check) (stack : Stack) (context : Context)
        recursion = s.recursion; };
 withRecords = \ (s : Check) (records : List RecordFrame) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = records; defs = s.defs; importDefs = s.importDefs;
+    records = records; localDepth = s.localDepth;
+    defs = s.defs; importDefs = s.importDefs;
     count = s.count;
+    fuel = s.fuel; work = s.work; families = s.families;
+    pending = s.pending; withList = s.withList;
+    recursion = s.recursion;
+};
+withLocalDepth = \ (s : Check) (depth : Nat) -> Check = &{
+    stack = s.stack; context = s.context; bounds = s.bounds;
+    records = s.records; localDepth = depth;
+    defs = s.defs; importDefs = s.importDefs; count = s.count;
     fuel = s.fuel; work = s.work; families = s.families;
     pending = s.pending; withList = s.withList;
     recursion = s.recursion;
@@ -846,7 +858,7 @@ withAnswer = \ (s : Check) (site : U64) (ty : Term) (work : Nat) -> Check =
         }) s.bounds) work;
 withRecursion = \ (s : Check) (state : RecState) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = s.records;
+    records = s.records; localDepth = s.localDepth;
     defs = s.defs; importDefs = s.importDefs;
     count = s.count; fuel = s.fuel; work = s.work;
     families = s.families; pending = s.pending;
@@ -944,7 +956,7 @@ appendFamily = \ (families : kernel.Families) (item : kernel.Family)
 };
 withPending = \ (s : Check) (pending : PendingCtors) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = s.records;
+    records = s.records; localDepth = s.localDepth;
     defs = s.defs; importDefs = s.importDefs;
     count = s.count; fuel = s.fuel; work = s.work;
     families = s.families; pending = pending; withList = s.withList;
@@ -1017,7 +1029,7 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
                                 first = t.first; end = t.end;
                             })) s.stack;
                             context = s.context; bounds = s.bounds;
-                            records = s.records;
+                            records = s.records; localDepth = s.localDepth;
                             defs = s.defs; importDefs = s.importDefs;
                             count = s.count;
                             fuel = s.fuel; work = checked.work;
@@ -3286,6 +3298,14 @@ localOpen = \ (s : Check) (t : Row) -> Result Check U8 =
         };
     };
 };
+localDone = \ (s : Check) (t : Row) -> Result Check U8 =
+    ^ s.localDepth {
+    Zero => Result.Err Check U8 8;
+    S prior => ^ localOpen s t {
+        Err code => Result.Err Check U8 code;
+        Ok next => Result.Ok Check U8 (withLocalDepth next prior);
+    };
+};
 localClose = \ (s : Check) (t : Row) -> Result Check U8 =
     ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -3395,7 +3415,7 @@ defineValue = \ (s : Check) (t : Row) (value : Node)
                     Ok checked => Result.Ok Check U8 (&{
                         stack = List.Nil Entry;
                         context = s.context;
-                        records = s.records;
+                        records = s.records; localDepth = s.localDepth;
                         bounds = List.Cons Bound (&{
                             first = t.first;
                             slot = Option.Some U64 s.count;
@@ -3575,13 +3595,169 @@ recordEntries = \ (fields : List RecordField) (tail : Term)
         }));
     };
 };
+recordReturnType = \ (stack : Stack) -> Option Term = ^ stack {
+    Nil => Option.None Term;
+    Cons top rest => ^ top {
+        Matching _ => Option.None Term;
+        Binder _ => recordReturnType rest;
+        Value candidate => ^ rest {
+            Nil => Option.None Term;
+            Cons next _ => ^ next {
+                Binder _ => Option.Some Term candidate.term;
+                Value _ => Option.None Term;
+                Matching _ => Option.None Term;
+            };
+        };
+    };
+};
+noRecordGoal = \ (work : Nat)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    Result.Ok (kernel.Progress (Option Term)) U8 (&{
+        value = Option.None Term; work = work;
+    });
+:: DECISION(2027-01-01): Check a stack candidate's type before using it as a record goal. Why: an application head can have the same stack shape as a lambda annotation. Rejected: reducing every candidate (a valid machine call can be unsupported during reduction).
+recordReturnGoal = \ (s : Check)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    ^ recordReturnType s.stack {
+    None => noRecordGoal s.work;
+    Some candidate => ^ kernel.infer s.fuel s.families s.defs
+        s.context candidate s.work {
+        Err code => Result.Err (kernel.Progress (Option Term)) U8
+            (mapKernel code);
+        Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+            inferred.value inferred.work {
+            Err code => Result.Err (kernel.Progress (Option Term)) U8
+                (mapKernel code);
+            Ok exposed => ^ exposed.value {
+                Sort _ => Result.Ok (kernel.Progress (Option Term)) U8 (&{
+                    value = Option.Some Term candidate;
+                    work = exposed.work;
+                });
+                Var _ => noRecordGoal exposed.work;
+                Def _ => noRecordGoal exposed.work;
+                Pi _ => noRecordGoal exposed.work;
+                Lam _ => noRecordGoal exposed.work;
+                App _ => noRecordGoal exposed.work;
+                Let _ => noRecordGoal exposed.work;
+                Atom _ => noRecordGoal exposed.work;
+                Record _ => noRecordGoal exposed.work;
+            };
+        };
+    };
+};
+recordOpeningGoal = \ (s : Check)
+    -> Result (kernel.Progress (Option Term)) U8 = ^ s.localDepth {
+    S _ => noRecordGoal s.work;
+    Zero => ^ s.records {
+        Nil => recordReturnGoal s;
+        Cons parent _ => ^ s.stack {
+            Nil => Result.Ok (kernel.Progress (Option Term)) U8 (&{
+                value = parent.pending; work = s.work;
+            });
+            Cons _ _ => noRecordGoal s.work;
+        };
+    };
+};
+recordGoal = \ (s : Check) (expected : Option Term) (key : Bytes)
+    (work : Nat) -> Result (kernel.Progress (Option Term)) U8 =
+    ^ expected {
+    None => noRecordGoal work;
+    Some row => ^ kernel.whnf s.fuel s.families s.defs row work {
+        Err code => Result.Err (kernel.Progress (Option Term)) U8
+            (mapKernel code);
+        Ok exposed => ^ exposed.value {
+            Record field => ^ field.form {
+                RowEnd => noRecordGoal exposed.work;
+                RowField => ^ kernel.recordFieldType s.fuel
+                    exposed.value (Term.Sort 0) key exposed.work {
+                    Err code => ^ eqWord8 code 3 {
+                        True => Result.Err (kernel.Progress (Option Term))
+                            U8 3;
+                        False => noRecordGoal exposed.work;
+                    };
+                    Ok found => ^ kernel.whnf s.fuel s.families s.defs
+                        found.value found.work {
+                        Err code => Result.Err
+                            (kernel.Progress (Option Term)) U8
+                            (mapKernel code);
+                        Ok fieldType => {
+                            usable = ^ fieldType.value {
+                                Atom _ => Bool.True;
+                                Record form => ^ form.form {
+                                    RowEnd => Bool.True;
+                                    RowField => Bool.True;
+                                    EntryEnd => Bool.False;
+                                    EntryField => Bool.False;
+                                    Literal => Bool.False;
+                                    Get => Bool.False;
+                                };
+                                Sort _ => Bool.True;
+                                Var _ => Bool.False;
+                                Def _ => Bool.False;
+                                Pi _ => Bool.False;
+                                Lam _ => Bool.False;
+                                App _ => Bool.False;
+                                Let _ => Bool.False;
+                            };
+                            Result.Ok (kernel.Progress (Option Term)) U8 (&{
+                                value = ^ usable {
+                                    True => Option.Some Term found.value;
+                                    False => Option.None Term;
+                                };
+                                work = fieldType.work;
+                            })
+                        };
+                    };
+                };
+                EntryEnd => noRecordGoal exposed.work;
+                EntryField => noRecordGoal exposed.work;
+                Literal => noRecordGoal exposed.work;
+                Get => noRecordGoal exposed.work;
+            };
+            Var _ => noRecordGoal exposed.work;
+            Def _ => noRecordGoal exposed.work;
+            Sort _ => noRecordGoal exposed.work;
+            Pi _ => noRecordGoal exposed.work;
+            Lam _ => noRecordGoal exposed.work;
+            App _ => noRecordGoal exposed.work;
+            Let _ => noRecordGoal exposed.work;
+            Atom _ => noRecordGoal exposed.work;
+        };
+    };
+};
+:: DECISION(2027-01-01): Pass a simple record field goal before its initializer. Why: a nested word literal must be typed before prior-field bindings close. Rejected: retagging a completed record (references to earlier fields would keep their old types).
+recordValueBegin = \ (s : Check) (t : Row) (source : Bytes)
+    (base : U64) -> Result Check U8 = ^ s.records {
+    Nil => Result.Err Check U8 8;
+    Cons frame outer => ^ s.stack {
+        Cons _ _ => Result.Err Check U8 8;
+        Nil => ^ recordKey t source base {
+            Err code => Result.Err Check U8 code;
+            Ok key => ^ recordGoal s frame.expected key s.work {
+                Err code => Result.Err Check U8 code;
+                Ok found => Result.Ok Check U8 (replace
+                    (withRecords s (List.Cons RecordFrame (&{
+                        stack = frame.stack; context = frame.context;
+                        bounds = frame.bounds; fields = frame.fields;
+                        first = frame.first; mode = frame.mode;
+                        expected = frame.expected; pending = found.value;
+                    }) outer)) s.stack s.context s.bounds found.work);
+            };
+        };
+    };
+};
 recordOpen = \ (s : Check) (t : Row) -> Result Check U8 =
-    Result.Ok Check U8 (replace
+    ^ recordOpeningGoal s {
+    Err code => Result.Err Check U8 code;
+    Ok goal => Result.Ok Check U8 (replace
         (withRecords s (List.Cons RecordFrame (&{
             stack = s.stack; context = s.context; bounds = s.bounds;
             fields = List.Nil RecordField; first = t.first; mode = 0;
+            expected = goal.value;
+            pending = Option.None Term;
         }) s.records))
-        (List.Nil Entry) s.context s.bounds s.work);
+        (List.Nil Entry) s.context s.bounds goal.work);
+    };
 recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 = ^ s.records {
     Nil => Result.Err Check U8 8;
@@ -3618,6 +3794,8 @@ recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                                 bounds = frame.bounds;
                                                 first = frame.first;
                                                 mode = 1;
+                                                expected = frame.expected;
+                                                pending = Option.None Term;
                                                 fields = List.Cons RecordField
                                                     (&{ key = key;
                                                         ty = fieldType.term;
@@ -3658,6 +3836,14 @@ recordField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
         };
     };
 };
+adjustRecordInitializer = \ (s : Check) (frame : RecordFrame)
+    (value : Node) -> Result (kernel.Progress Node) U8 =
+    ^ frame.pending {
+    None => Result.Ok (kernel.Progress Node) U8 (&{
+        value = value; work = s.work;
+    });
+    Some expected => retagAt s expected value s.work;
+};
 recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 = ^ s.records {
     Nil => Result.Err Check U8 8;
@@ -3670,7 +3856,10 @@ recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                 Nil => ^ top {
                     Binder _ => Result.Err Check U8 8;
                     Matching _ => Result.Err Check U8 8;
-                    Value initializer => ^ selfHead initializer.term {
+                    Value initializer => ^ adjustRecordInitializer s frame
+                        initializer {
+                        Err code => Result.Err Check U8 (mapKernel code);
+                        Ok prepared => ^ selfHead prepared.value.term {
                         True => Result.Err Check U8 2;
                         False => ^ laterKey t.first s.bounds {
                             False => Result.Err Check U8 8;
@@ -3680,11 +3869,11 @@ recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                     True => Result.Err Check U8 6;
                                     False => ^ kernel.infer s.fuel
                                         s.families s.defs s.context
-                                        initializer.term s.work {
+                                        prepared.value.term prepared.work {
                                         Err code => Result.Err Check U8
                                             (mapKernel code);
                                         Ok inferred => ^ closePrior
-                                            frame.fields initializer.term
+                                            frame.fields prepared.value.term
                                             inferred.work {
                                             Err code => Result.Err Check U8
                                                 code;
@@ -3710,6 +3899,11 @@ recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                                             first =
                                                                 frame.first;
                                                             mode = 2;
+                                                            expected =
+                                                                frame.expected;
+                                                            pending =
+                                                                Option.None
+                                                                    Term;
                                                             fields =
                                                                 List.Cons
                                                                 RecordField
@@ -3720,7 +3914,7 @@ recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                                                     raw =
                                                                         Option.Some
                                                                             Term
-                                                                            initializer.term;
+                                                                            prepared.value.term;
                                                                     value =
                                                                         Option.Some
                                                                             Term
@@ -3754,6 +3948,7 @@ recordValueField = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                     };
                                 };
                             };
+                        };
                         };
                     };
                 };
@@ -4017,7 +4212,7 @@ ascription = \ (s : Check) (t : Row) -> Result Check U8 =
 blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     -> Result Check U8 =
     ^ eqWord8 t.kind 20 {
-    True => localOpen s t;
+    True => localDone s t;
     False => ^ eqWord8 t.kind 21 {
         True => localClose s t;
         False => ^ eqWord8 t.kind 22 {
@@ -4034,7 +4229,15 @@ blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                 True => recordClose s t;
                                 False => ^ eqWord8 t.kind 28 {
                                     True => ascription s t;
-                                    False => Result.Err Check U8 8;
+                                    False => ^ eqWord8 t.kind 29 {
+                                        True => recordValueBegin s t source base;
+                                        False => ^ eqWord8 t.kind 30 {
+                                            True => Result.Ok Check U8
+                                                (withLocalDepth s
+                                                    (Nat.S s.localDepth));
+                                            False => Result.Err Check U8 8;
+                                        };
+                                    };
                                 };
                             };
                         };
@@ -4526,7 +4729,9 @@ finishReady = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
         Nil => finishStack s;
     };
 };
-finish = \ (s : Check) -> Result Bytes Bytes = ^ s.records {
+finish = \ (s : Check) -> Result Bytes Bytes = ^ s.localDepth {
+    S _ => error 8;
+    Zero => ^ s.records {
     Cons _ _ => error 8;
     Nil => ^ s.pending {
     Cons _ _ => error 8;
@@ -4536,13 +4741,14 @@ finish = \ (s : Check) -> Result Bytes Bytes = ^ s.records {
         Sealed => error 8;
     };
     };
+    };
 };
 makeInitial = \ (allowance : U64) (families : kernel.Families)
     (listMode : Bool) -> Check = &{
     stack = List.Nil Entry;
     context = List.Nil Term;
     bounds = List.Nil Bound;
-    records = List.Nil RecordFrame;
+    records = List.Nil RecordFrame; localDepth = 0;
     defs = noDefs; importDefs = noDefs; count = 0;
     fuel = .std.low.convert.u64.nat allowance;
     work = .std.low.convert.u64.nat allowance;
@@ -4588,6 +4794,7 @@ seedImport = \ (s : Check) (term : Term) -> Result Check U8 =
                 Ok checked => Result.Ok Check U8 (&{
                     stack = s.stack; context = s.context;
                     bounds = s.bounds; records = s.records;
+                    localDepth = s.localDepth;
                     defs = checked.value; importDefs = checked.value;
                     count = 1;
                     fuel = s.fuel; work = checked.work;
@@ -4651,6 +4858,7 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
                 Ok checked => Result.Ok Check U8 (&{
                     stack = base.stack; context = base.context;
                     bounds = bounds; records = base.records;
+                    localDepth = base.localDepth;
                     defs = checked.value; importDefs = noDefs;
                     count = count;
                     fuel = base.fuel; work = checked.work;

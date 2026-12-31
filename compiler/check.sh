@@ -1470,6 +1470,20 @@ case $(uname -s):$(uname -m) in
             > "$work/token-prefix-rust.cbor"
         cmp "$work/token-prefix-replayed.cbor" \
             "$work/token-prefix-rust.cbor"
+        for record_case in expected function-head; do
+            record_source="book/src/examples/selfhost-record-$record_case-root-source.sigmal"
+            "$work/root-source-caller" --check-token-prefix \
+                < "$record_source" > "$work/root-record-$record_case.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/root-record-$record_case.cbor" \
+                > "$work/root-record-$record_case-replayed.cbor"
+            "$cli" prove \
+                --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+                < "$record_source" \
+                > "$work/root-record-$record_case-rust.cbor"
+            cmp "$work/root-record-$record_case-replayed.cbor" \
+                "$work/root-record-$record_case-rust.cbor"
+        done
         for word_case in final definition; do
             case $word_case in
                 final)

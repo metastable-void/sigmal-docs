@@ -1,0 +1,9 @@
+&{ Bool; Nat; } = .seed.core;
+&{ U8; U32; eqWord8; lowByte; } = .seed.machine;
+
+R = &{ a : Nat; };
+pick = \ (b : U8) -> R -> Nat = ^ eqWord8 b 3 {
+    True => \ (r : R) -> Nat = 0;
+    False => \ (r : R) -> Nat = 1;
+};
+\ (x : Nat) -> Nat = { v = x; pick (lowByte 3) (&{ a = 1; }) }

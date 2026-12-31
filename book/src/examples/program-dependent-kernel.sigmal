@@ -2992,7 +2992,7 @@ checkPackage = \ (fuel : Nat) (families : Families)
     validWordWidth = validWordWidth; validWordBits = validWordBits;
     checkFamilies = checkFamilies;
     pred = pred; at = at; shift = shift; shiftBy = shiftBy;
-    put = put; whnf = whnf;
+    put = put; whnf = whnf; recordFieldType = recordFieldType;
     conv = conv; infer = infer; checkDefinitions = checkDefinitions;
     checkClaim = checkClaim; checkPackage = checkPackage;
 }

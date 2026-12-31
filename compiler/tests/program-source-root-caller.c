@@ -566,6 +566,28 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 33;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "State = &{ fault : U8; }; "
+                   "\\ (n : U8) -> State = "
+                   "{ tmp = &{ fault = 0; }; tmp }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 85;
+        if (source("seed",
+                   "&{ Nat; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "State = &{ fault : U8; }; "
+                   "\\ (n : U8) -> State = &{ fault = Nat.Zero; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 86;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "State = &{ fault : U8; }; "
+                   "\\ (n : U8) -> State = &{ fault = 256; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 87;
         return 0;
     }
     const char *text = good;

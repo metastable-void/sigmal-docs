@@ -61,8 +61,9 @@ int check_item_parse(void) {
     token(input + 51, 61, 3, 4);
     token(input + 85, 125, 5, 6);
     token(input + 102, 5, 6, 6);
-    if (run(input, 7, output, &length) != 0 || length != 4 * 17 ||
-        !equal(output, 2, 26, 2, 3))
+    if (run(input, 7, output, &length) != 0 || length != 5 * 17 ||
+        !equal(output, 1, 29, 2, 3) ||
+        !equal(output, 3, 26, 2, 3))
         return 161;
     token(input + 34, 125, 2, 3);
     token(input + 51, 5, 3, 3);
@@ -104,13 +105,14 @@ int check_item_parse(void) {
     token(input + 85, 1, 9, 10);
     token(input + 102, 125, 11, 12);
     token(input + 119, 5, 12, 12);
-    if (run(input, 8, output, &length) != 0 || length != 6 * 17 ||
+    if (run(input, 8, output, &length) != 0 || length != 7 * 17 ||
         !equal(output, 0, 22, 0, 1) ||
-        !equal(output, 1, 2, 6, 7) ||
-        !equal(output, 2, 20, 2, 3) ||
-        !equal(output, 3, 1, 9, 10) ||
-        !equal(output, 4, 21, 2, 10) ||
-        !equal(output, 5, 23, 0, 12))
+        !equal(output, 1, 30, 2, 3) ||
+        !equal(output, 2, 2, 6, 7) ||
+        !equal(output, 3, 20, 2, 3) ||
+        !equal(output, 4, 1, 9, 10) ||
+        !equal(output, 5, 21, 2, 10) ||
+        !equal(output, 6, 23, 0, 12))
         return 136;
     token(input + 17, 1, 2, 5);
     token(input + 34, 128, 6, 8);
@@ -797,8 +799,9 @@ int check_item_parse(void) {
         for (size_t i = 0; i < sizeof(kinds); ++i)
             token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
         if (run(input, sizeof(kinds), output, &length) != 0 ||
-            length != 6 * 17 || !equal(output, 3, 28, 4, 7) ||
-            !equal(output, 4, 26, 2, 3))
+            length != 7 * 17 || !equal(output, 1, 29, 2, 3) ||
+            !equal(output, 4, 28, 4, 7) ||
+            !equal(output, 5, 26, 2, 3))
             return 190;
     }
     {

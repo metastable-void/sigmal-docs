@@ -1,0 +1,9 @@
+&{ List; } = .seed.core;
+&{ U8; U64; } = .seed.machine;
+
+State = &{ offset : U64; fault : U8; copy : U8; };
+Scan = &{ state : State; out : List U8; };
+fresh = \ (offset : U64) -> Scan =
+    &{ state = &{ offset = offset; fault = 0; copy = fault; };
+       out = List.Nil U8; };
+fresh

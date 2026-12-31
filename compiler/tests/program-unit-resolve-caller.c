@@ -185,9 +185,9 @@ int check_unit_resolve(void) {
                 output, &length) != 4 || length != 1 || output[0] != 6)
         return 209;
     if (run("&{ x = 1; }", 0, 100, output, &length) != 0 ||
-        length != 4 * 17 || !row(output, 0, 24, 0, 1) ||
-        !row(output, 1, 2, 7, 8) || !row(output, 2, 26, 3, 4) ||
-        !row(output, 3, 27, 0, 11))
+        length != 5 * 17 || !row(output, 0, 24, 0, 1) ||
+        !row(output, 1, 29, 3, 4) || !row(output, 2, 2, 7, 8) ||
+        !row(output, 3, 26, 3, 4) || !row(output, 4, 27, 0, 11))
         return 210;
     if (run_key("std", "&{ a; b; c; } = .std.a.b.c.d.e;", 0, 30,
                 output, &length) != 4 || length != 1 || output[0] != 3)
@@ -309,8 +309,8 @@ int check_unit_resolve(void) {
         return 86;
     int grouped_status = run("({ x = 1; x })", 0, 20,
                              output, &length);
-    if (grouped_status != 0 || length != 6 * 17 ||
-        !row(output, 5, 23, 0, 14))
+    if (grouped_status != 0 || length != 7 * 17 ||
+        !row(output, 1, 30, 3, 4) || !row(output, 6, 23, 0, 14))
         return 87;
     if (run("a = 1; a", 0, 20, output, &length) != 0 || length != 51 ||
         !row(output, 0, 2, 4, 5) || !row(output, 1, 9, 0, 6) ||

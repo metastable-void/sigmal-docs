@@ -9,14 +9,16 @@
 :: text keys. Record fields use one consistent separator, ':' or '='.
 :: Input is 17-byte token records, including EOF. The resolver can fold
 :: `$ { numeral }` into a synthetic kind-11 token before parsing.
-:: Ok is a child-before-parent list of kind/start/end records: 1 text name,
+:: Ok is a list of kind/start/end records, usually child-before-parent;
+:: initializer markers precede their values: 1 text name,
 :: 2 numeral, 3 symbolic name, 4 application, 5 function type,
 :: 6 binder, 7 binder close, 11 a resolver-folded sort, 12 first arm key,
 :: 13 later arm key, 14 match close, 15 projection with the key span,
 :: 17 enum key and 18 enum close, 20 local binder after its initializer,
 :: 21 local close, 22 block open, 23 block close, 24 record open,
 :: 25 record type field, 26 record value field, 27 record close, and
-:: 28 expression ascription after its value and type rows.
+:: 28 expression ascription after its value and type rows, 29 record value
+:: field before its initializer, and 30 local binding before its initializer.
 :: A constructor field
 :: uses its domain rows, kind 6 binder, and kind 7 close in written and
 :: reverse written order. A block closes its local binders in reverse order.
@@ -639,12 +641,22 @@ recordPhaseStep = \ (s : State) (t : Token) (info : RecordFrame)
                 False => ^ eqWord8 info.mode mode {
                     False => Option.Some Step (Step.Failure 1);
                     True => nextRecord s rest info
-                        (RecordStage.Field binder) s.rows t.end;
+                        (RecordStage.Field binder)
+                        (^ eqWord8 mode 26 {
+                            True => entry (&{ kind = 29; first = binder.first;
+                                end = binder.end; }) s.rows;
+                            False => s.rows;
+                        }) t.end;
                 };
                 True => nextRecord s rest (&{ base = info.base;
                     stage = info.stage; count = info.count;
                     deepest = info.deepest; mode = mode; })
-                    (RecordStage.Field binder) s.rows t.end;
+                    (RecordStage.Field binder)
+                    (^ eqWord8 mode 26 {
+                        True => entry (&{ kind = 29; first = binder.first;
+                            end = binder.end; }) s.rows;
+                        False => s.rows;
+                    }) t.end;
             };
         }
     };
@@ -763,7 +775,8 @@ blockPhaseStep = \ (s : State) (t : Token) (info : BlockFrame)
         False => Option.Some Step (Step.Failure 1);
         True => blockState s rest info (BlockStage.Value binder)
             info.binders info.count info.deepest (Option.None Tree)
-            s.rows t.end;
+            (entry (&{ kind = 30; first = binder.first;
+                end = binder.end; }) s.rows) t.end;
     };
     Value binder => ^ eqWord8 t.kind 59 {
         False => ^ eqWord8 t.kind 125 {
