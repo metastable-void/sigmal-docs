@@ -87,9 +87,7 @@ boolFamilies = List.Cons kernel.Family kernel.Family.ProfileNat
 Context = kernel.Context;
 :: An explicit lambda annotation remains its claim, including in proof bytes.
 :: DECISION(2026-12-31): Keep a width-free word alternative for an unsettled numeral or match. Why: the expected type arrives after match arms close. Rejected: rewriting Nat terms after checking (Nat.Zero and a numeral would become indistinguishable).
-:: shortcut: mixed word and nonliteral match arms still use the first arm's
-:: inferred result type; generalize expected-type checking before self-hosting.
-:: shortcut: a bare numeral in the first arm fixes a recursive answer at Nat;
+:: shortcut: a bare first numeral fixes a direct-self answer at Nat;
 :: annotate that arm until the result type reaches answer binders.
 WordAlt = &{ width : U8; term : Term; };
 Node = &{ term : Term; claim : Option Term; literal : Option U64;
@@ -2606,10 +2604,104 @@ enumOrderedWordArms = \ (keys : List Bytes) (arms : List EnumArm)
         };
     };
 };
+withWordArm = \ (arm : EnumArm) (width : U8) -> EnumArm = &{
+    key = arm.key;
+    branch = &{
+        term = arm.branch.term; claim = arm.branch.claim;
+        literal = arm.branch.literal;
+        word = Option.Some WordAlt (&{
+            width = width; term = arm.branch.term;
+        });
+        first = arm.branch.first; end = arm.branch.end;
+    };
+};
+wordArm = \ (s : Check) (family : Nat) (arm : EnumArm) (work : Nat)
+    -> Result (kernel.Progress EnumArm) U8 = ^ arm.branch.word {
+    Some _ => Result.Ok (kernel.Progress EnumArm) U8 (&{
+        value = arm; work = work;
+    });
+    None => ^ enumFields s.families family arm.key {
+        None => Result.Err (kernel.Progress EnumArm) U8 8;
+        Some fields => ^ selfFields fields {
+            :: DECISION(2026-12-31): Keep a direct self arm width-neutral during word retry. Why: the kernel checks it under the final motive. Rejected: demanding a closed sample (it rejects valid recursive arms).
+            True => Result.Ok (kernel.Progress EnumArm) U8 (&{
+                value = withWordArm arm 0; work = work;
+            });
+            False => ^ enumCandidate
+                (replace s s.stack s.context s.bounds work)
+                arm.branch fields {
+                Err code => Result.Err (kernel.Progress EnumArm) U8 code;
+                Ok candidate => ^ kernel.whnf s.fuel s.families s.defs
+                    candidate.ty candidate.work {
+                    Err code => Result.Err (kernel.Progress EnumArm) U8
+                        (mapKernel code);
+                    Ok exposed => ^ wordWidth exposed.value {
+                        None => Result.Ok (kernel.Progress EnumArm) U8 (&{
+                            value = arm; work = exposed.work;
+                        });
+                        Some width => Result.Ok
+                            (kernel.Progress EnumArm) U8 (&{
+                            value = withWordArm arm width;
+                            work = exposed.work;
+                        });
+                    };
+                };
+            };
+        };
+    };
+};
+hasWordArm = \ (arms : List EnumArm) -> Bool = ^ arms {
+    Nil => Bool.False;
+    Cons first rest => ^ first.branch.word {
+        Some _ => Bool.True;
+        None => hasWordArm rest;
+    };
+};
+wordArms = \ (s : Check) (family : Nat) (arms : List EnumArm)
+    (work : Nat) -> Result (kernel.Progress (List EnumArm)) U8 = ^ arms {
+    Nil => Result.Ok (kernel.Progress (List EnumArm)) U8 (&{
+        value = List.Nil EnumArm; work = work;
+    });
+    Cons first rest => ^ wordArm s family first work {
+        Err code => Result.Err (kernel.Progress (List EnumArm)) U8 code;
+        Ok head => ^ wordArms s family rest head.work {
+            Err code => Result.Err (kernel.Progress (List EnumArm)) U8 code;
+            Ok tail => Result.Ok (kernel.Progress (List EnumArm)) U8 (&{
+                value = List.Cons EnumArm head.value tail.value;
+                work = tail.work;
+            });
+        };
+    };
+};
 applyEnumArms = \ (arms : List Term) -> Term -> Term = ^ arms {
     Nil => \ (term : Term) -> Term = term;
     Cons arm rest => \ (term : Term) -> Term =
         applyEnumArms rest (app term arm);
+};
+enumWord = \ (found : EnumBase) (alternatives : WordArms)
+    -> WordAlt = &{
+    width = alternatives.width;
+    term = app (applyEnumArms alternatives.terms (app
+        (Term.Atom (Atom.Rec (&{
+            family = found.family; level = 0;
+        }))) (Term.Lam (&{
+            left = Term.Atom (Atom.FamilyRef found.family);
+            right = Term.Atom (Atom.Word 0);
+        })))) found.subject.term;
+};
+enumWordRetry = \ (s : Check) (found : EnumBase)
+    (arms : List EnumArm) (work : Nat)
+    -> Result (kernel.Progress (Option WordAlt)) U8 =
+    ^ wordArms s found.family arms work {
+    Err code => Result.Err (kernel.Progress (Option WordAlt)) U8 code;
+    Ok checked => Result.Ok (kernel.Progress (Option WordAlt)) U8 (&{
+        value = ^ enumOrderedWordArms found.keys checked.value {
+            None => Option.None WordAlt;
+            Some alternatives => Option.Some WordAlt
+                (enumWord found alternatives);
+        };
+        work = checked.work;
+    });
 };
 enumArmMentions = \ (arms : List Term) (index : Nat) -> Bool =
     ^ arms {
@@ -2653,36 +2745,29 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                         }))) motive)) found.subject.term;
                     word = ^ enumOrderedWordArms found.keys allArms {
                         None => Option.None WordAlt;
-                        Some alternatives => Option.Some WordAlt (&{
-                            width = alternatives.width;
-                            term = app
-                            (applyEnumArms alternatives.terms (app
-                                (Term.Atom (Atom.Rec (&{
-                                    family = found.family; level = 0;
-                                })))
-                                (Term.Lam (&{
-                                    left = Term.Atom
-                                        (Atom.FamilyRef found.family);
-                                    right = Term.Atom (Atom.Word 0);
-                                }))))
-                            found.subject.term;
-                        });
+                        Some alternatives => Option.Some WordAlt
+                            (enumWord found alternatives);
                     };
                     ^ kernel.infer s.fuel s.families s.defs s.context
                         rec shifted.work {
                         :: shortcut: a failed primary inference returns no
-                        :: remaining work; charge both attempts once kernel
-                        :: errors carry their residual allowance.
+                        :: remaining work; this retry can spend the allowance
+                        :: again per match until kernel errors carry residual work.
                         Err code => ^ eqWord8 code 1 {
                         False => Result.Err Check U8 (mapKernel code);
-                        True => ^ word {
+                        True => ^ hasWordArm allArms {
+                        False => Result.Err Check U8 (mapKernel code);
+                        True => ^ enumWordRetry s found allArms
+                            shifted.work {
+                            Err failed => Result.Err Check U8 failed;
+                            Ok prepared => ^ prepared.value {
                             None => Result.Err Check U8 (mapKernel code);
                             Some alternative => ^ eqWord8
                                 alternative.width 0 {
                                 True => Result.Err Check U8
                                     (mapKernel code);
                                 False => ^ fillWord alternative.term
-                                    alternative.width shifted.work {
+                                    alternative.width prepared.work {
                                     Err failed => Result.Err Check U8
                                         (mapKernel failed);
                                     Ok filled => ^ kernel.infer s.fuel
@@ -2727,6 +2812,8 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                                     };
                                 };
                             };
+                        };
+                        };
                         };
                         };
                         Ok inferred => ^ kernel.conv s.fuel s.families

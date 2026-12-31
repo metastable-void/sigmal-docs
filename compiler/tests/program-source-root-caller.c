@@ -9,7 +9,7 @@ extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
 extern int dependentProof(const uint8_t *, size_t, uint32_t, uint8_t *,
                           size_t, size_t *, uint64_t *, size_t);
 
-static uint64_t source_scratch[12582913];
+static uint64_t source_scratch[16777217];
 static uint64_t proof_scratch[4194305];
 static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
 
@@ -23,11 +23,11 @@ static int source_with_allowance(const char *key, const char *text,
     input[1] = (uint8_t)key_size;
     memcpy(input + 2, key, key_size);
     memcpy(input + 2 + key_size, text, text_size);
-    source_scratch[12582912] = guard;
+    source_scratch[16777216] = guard;
     int status = rootSourceCheck(input, key_size + text_size + 2, allowance,
                                  output, capacity, length, source_scratch,
-                                 12582912);
-    return source_scratch[12582912] == guard ? status : -1;
+                                 16777216);
+    return source_scratch[16777216] == guard ? status : -1;
 }
 
 static int source(const char *key, const char *text, uint8_t *output,
@@ -43,7 +43,7 @@ static int replays(const uint8_t *package, size_t length) {
     input[0] = 17;
     memcpy(input + 1, package, length);
     proof_scratch[4194304] = guard;
-    return dependentProof(input, length + 1, 8192, output, sizeof(output),
+    return dependentProof(input, length + 1, 16384, output, sizeof(output),
                           &written, proof_scratch, 4194304) == 0 &&
            proof_scratch[4194304] == guard && written == 1 && output[0] == 1;
 }
@@ -183,6 +183,51 @@ int main(int argc, char **argv) {
             !replays(proof, length))
             return 51;
         if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) -> U8 = ^ b { "
+                   "False => 0; True => byte; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 72;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) -> U8 = ^ b { "
+                   "True => byte; False => 0; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 73;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; U32; widen; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) -> U32 = ^ b { "
+                   "True => widen byte; False => 300; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 74;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; U32; widen; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) -> U32 = ^ b { "
+                   "False => 300; True => widen byte; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 79;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "E = #{ A; B(x : U8); }; "
+                   "\\ (e : E) -> U8 = ^ e { A => 0; B x => x; }",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 77;
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "E = #{ A; B(rest : E); C; }; "
+                   "f = \\ (e : E) -> U8 = ^ e { "
+                   "A => 0 : U8; B rest => f rest; C => 1; }; f",
+                   proof, sizeof(proof), &length) != 0 ||
+            !replays(proof, length))
+            return 78;
+        if (source("seed",
                    "&{ Bool; } = .seed.core; &{ U32; } = .seed.machine; "
                    "\\ (b : Bool) -> U32 = ^ b { "
                    "False => 0; True => 4294967296; }",
@@ -205,6 +250,29 @@ int main(int argc, char **argv) {
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 48;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) -> U8 = ^ b { "
+                   "True => byte; False => 256; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 75;
+        if (source("seed",
+                   "&{ Bool; Nat; } = .seed.core; &{ U8; } = .seed.machine; "
+                   "\\ (byte : U8) (b : Bool) -> U8 = ^ b { "
+                   "True => byte; False => Nat.Zero; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 76;
+        // FAILED(2026-12-31): A direct-self field with a plain word body lacks a word alternative -> this valid match returns type error 7. Now: require a word ascription on its first arm in this seed.
+        if (source("seed",
+                   "&{ U8; } = .seed.machine; "
+                   "E = #{ A; B(rest : E); }; "
+                   "\\ (byte : U8) (e : E) -> U8 = ^ e { "
+                   "A => 0; B rest => byte; }",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 80;
         // FAILED(2026-12-31): A bare first arm fixes a recursive U8 answer at Nat -> this valid match fails. Now: require an explicit U8 annotation in this subset.
         if (source("seed",
                    "&{ U8; } = .seed.machine; "
@@ -240,7 +308,7 @@ int main(int argc, char **argv) {
             size_t written = 0;
             input[0] = 17;
             memcpy(input + 1, proof, length);
-            int replay_status = dependentProof(input, length + 1, 8192,
+            int replay_status = dependentProof(input, length + 1, 16384,
                 output, sizeof(output), &written, proof_scratch, 4194304);
             fprintf(stderr, "token prefix: replay status %d, written %zu, code %u\n",
                     replay_status, written, written == 1 ? output[0] : 0);
