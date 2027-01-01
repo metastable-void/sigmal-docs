@@ -37,7 +37,9 @@
 :: shortcut: the dependent source checker accepts closed Nat fields, U8
 :: fields in its byte-list profile, nested closed records, and direct self
 :: fields; other field types need more formation rules.
-:: shortcut: a constructor field domain cannot contain a nested enum or record
+:: A constructor field domain may contain a record expression. The checker
+:: decides whether its fields form a closed stored record type.
+:: shortcut: a constructor field domain cannot contain a nested enum
 :: expression; give nested declarations their own frame storage first.
 :: shortcut: record keys are bare text names; quoted, computed, and empty
 :: records remain unsupported in this source subset.
@@ -1083,10 +1085,9 @@ startEnum = \ (s : State) (t : Token) -> Step =
     });
     };
 };
+:: DECISION(2027-01-01): Permit inline record domains in constructor fields. Why: the record closes before its constructor binder and the checker validates its field types. Rejected: requiring a named record alias (it adds an unnecessary source restriction).
 startRecord = \ (s : State) (t : Token) -> Step =
-    ^ insideEnumField s.frames {
-    True => Step.Failure 2;
-    False => ^ eqWord8 s.depth 63 {
+    ^ eqWord8 s.depth 63 {
     True => Step.Failure 4;
     False => Step.Continue (&{
         frames = List.Cons Frame (Frame.Record (&{
@@ -1100,7 +1101,6 @@ startRecord = \ (s : State) (t : Token) -> Step =
         rows = entry (&{ kind = 24; first = t.first;
             end = t.end; }) s.rows;
     });
-    };
 };
 projectionTree = \ (rows : Entries) (end : U64) (depth : U8)
     -> Result Tree U8 = ^ rows {

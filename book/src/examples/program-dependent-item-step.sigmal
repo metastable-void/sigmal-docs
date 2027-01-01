@@ -24,10 +24,8 @@ kernel = .dependentKernel;
 :: the source windows.
 :: External keys are fixed to n and l, b and l, or b, l, and n;
 :: new families are structural enums with closed Nat fields, U8 fields in
-:: byte-list mode, nested closed record fields named by earlier definitions,
-:: or direct self fields.
-:: shortcut: inline record field domains fail in this parser profile;
-:: name the record type before using it as a constructor field.
+:: byte-list mode, nested closed record fields (named or inline), or direct
+:: self fields.
 :: shortcut: each call decodes, re-encodes, and rechecks the full logs before
 :: checking the new item. Encoding is not charged to the work allowance.
 :: Use indexed checked storage for large units.

@@ -639,6 +639,33 @@ int check_item_parse(void) {
     if (run(input, sizeof(enum_fields) / sizeof(enum_fields[0]),
             output, &length) != 4 || length != 1 || output[0] != 2)
         return 189;
+    {
+        const uint8_t kinds[] = {35, 123, 1, 40, 1, 58, 38, 123, 1,
+                                 58, 1, 59, 125, 41, 59, 125, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 0 ||
+            length != 8 * 17 ||
+            !equal(output, 0, 17, 2, 3) ||
+            !equal(output, 1, 24, 6, 7) ||
+            !equal(output, 2, 1, 10, 11) ||
+            !equal(output, 3, 25, 8, 9) ||
+            !equal(output, 4, 27, 6, 13) ||
+            !equal(output, 5, 6, 4, 5) ||
+            !equal(output, 6, 7, 4, 15) ||
+            !equal(output, 7, 18, 0, 16))
+            return 211;
+    }
+    {
+        const uint8_t kinds[] = {35, 123, 1, 40, 1, 58, 38, 123, 1,
+                                 58, 35, 123, 1, 59, 125, 59, 125,
+                                 41, 59, 125, 5};
+        for (size_t i = 0; i < sizeof(kinds); ++i)
+            token(input + i * 17, kinds[i], i, i + (kinds[i] != 5));
+        if (run(input, sizeof(kinds), output, &length) != 4 ||
+            length != 1 || output[0] != 2)
+            return 212;
+    }
     for (unsigned names = 62; names <= 63; ++names) {
         size_t count = 0;
         static const uint8_t prefix[] = {35, 123, 1, 40, 1, 58};

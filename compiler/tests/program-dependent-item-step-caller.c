@@ -432,10 +432,52 @@ int main(int argc, char **argv) {
     if (step(&invalid_record, 1, record_row, &size) != 4 ||
         size != 1 || output[0] != 8)
         return 45;
-    if (step(&record_state, 1,
-             "Row = #{ Wrap (v : &{ a : Nat; }); };", &size) != 4 ||
-        size != 1 || output[0] != 2)
+    struct state inline_state = record_state;
+    static const char inline_row[] =
+        "Inline = #{ Wrap (v : &{ a : Nat; b : Nat; }); };";
+    static const char inline_pick[] =
+        "pickInline = \\ (r : Inline) -> Nat = ^ r { Wrap v => v.b; };";
+    static const char inline_call[] =
+        "pickInline (Inline.Wrap (&{ a = 1; b = 7; }))";
+    static const char inline_source[] =
+        "\1\1n\1lNat=.n;"
+        "Binder = &{ first : Nat; a : Nat; };"
+        "Inner = &{ pad : Nat; b : Binder; };"
+        "Inline = #{ Wrap (v : &{ a : Nat; b : Nat; }); };"
+        "pickInline = \\ (r : Inline) -> Nat = ^ r { Wrap v => v.b; };"
+        "pickInline";
+    if (step(&inline_state, 1,
+             "Bad = #{ Wrap (v : &{ child : Bad; }); };", &size) != 4 ||
+        size != 1 || output[0] != 2 ||
+        step(&inline_state, 1,
+             "Bad = #{ Wrap (f : Nat -> &{ a : Nat; }); };", &size) != 4 ||
+        size != 1 || output[0] != 2 ||
+        step(&inline_state, 1,
+             "Bad = #{ Wrap (a : Nat) (v : &{ b : a; }); };", &size) != 4 ||
+        size != 1 || output[0] != 7 ||
+        step(&inline_state, 1,
+             "Bad = #{ Wrap (v : &{ a : Nat; b : a; }); };", &size) != 4 ||
+        size != 1 || output[0] != 7 ||
+        step(&inline_state, 1,
+             "Bad = #{ Wrap (v : &{ a = 0; }); };", &size) != 4 ||
+        size != 1 || output[0] != 7)
+        return 46;
+    if (definition(&inline_state, inline_row, "Inline") != 0 ||
+        inline_state.family_count != 1 ||
+        definition(&inline_state, inline_pick, "pickInline") != 0)
         return 41;
+    struct state inline_call_state = inline_state;
+    if (step(&inline_call_state, 0, inline_call, &size) != 0 ||
+        step(&inline_state, 0, "pickInline", &size) != 0 ||
+        dependentSourceCheck((const uint8_t *)inline_source,
+                             sizeof(inline_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 41;
+    if (argc == 2 && strcmp(argv[1], "emit-inline") == 0 &&
+        fwrite(output, 1, size, stdout) != size)
+        return 47;
     if (definition(&record_state, record_row, "Row") != 0 ||
         record_state.family_count != 1 ||
         step(&record_state, 1,

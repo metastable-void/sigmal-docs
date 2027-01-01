@@ -1,0 +1,6 @@
+Nat = .n;
+Binder = &{ first : Nat; a : Nat; };
+Inner = &{ pad : Nat; b : Binder; };
+Inline = #{ Wrap (v : &{ a : Nat; b : Nat; }); };
+pickInline = \ (r : Inline) -> Nat = ^ r { Wrap v => v.b; };
+pickInline
