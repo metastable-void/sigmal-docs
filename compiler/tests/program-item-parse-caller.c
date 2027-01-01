@@ -965,6 +965,31 @@ int check_item_parse(void) {
         if (names == 63 && (status != 4 || length != 1 || output[0] != 4))
             return 209;
     }
+    for (size_t names = 61; names <= 62; ++names) {
+        size_t count = 1;
+        token(input, 92, 0, 1);
+        for (size_t binder = 0; binder < 2; ++binder) {
+            const uint8_t kinds[] = {40, 1, 58, 1, 41};
+            for (size_t i = 0; i < sizeof(kinds); ++i, ++count)
+                token(input + count * 17, kinds[i], count, count + 1);
+        }
+        token(input + count * 17, 128, count, count + 1);
+        ++count;
+        token(input + count * 17, 1, count, count + 1);
+        ++count;
+        token(input + count * 17, 61, count, count + 1);
+        ++count;
+        for (size_t i = 0; i < names; ++i, ++count)
+            token(input + count * 17, 1, count, count + 1);
+        token(input + count * 17, 5, count, count);
+        int status = run(input, count + 1, output, &length);
+        if (names == 61 && (status != 0 || length != 128 * 17 ||
+                            !equal(output, 126, 7, 0, 75) ||
+                            !equal(output, 127, 7, 2, 75)))
+            return 213;
+        if (names == 62 && (status != 4 || length != 1 || output[0] != 4))
+            return 214;
+    }
     token(input, 1, 0, 1);
     token(input + 17, 1, 2, 3);
     for (size_t i = 0; i < 61; ++i) {

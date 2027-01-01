@@ -284,10 +284,12 @@ hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
         };
     };
 };
-closeOuter = \ (outer : List BinderType) (body : Tree) (rows : Entries)
-    -> Result Merged U8 = ^ outer {
-    Nil => Result.Ok Merged U8 (&{ tree = body; rows = rows; });
-    Cons data rest => {
+closeOuter = \ (outer : List BinderType)
+    -> Tree -> Entries -> Result Merged U8 = ^ outer {
+    Nil => \ (body : Tree) (rows : Entries) -> Result Merged U8 =
+        Result.Ok Merged U8 (&{ tree = body; rows = rows; });
+    Cons data rest => \ (body : Tree) (rows : Entries)
+        -> Result Merged U8 = {
         depth = ^ ltWord8 data.domain.depth body.depth {
             True => body.depth; False => data.domain.depth;
         };

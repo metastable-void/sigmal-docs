@@ -1512,6 +1512,39 @@ case $(uname -s):$(uname -m) in
             > "$work/parser-merge-rust.cbor"
         cmp "$work/parser-merge-replayed.cbor" \
             "$work/parser-merge-rust.cbor"
+        for boundary in Binder Annotated closeOuter closeAscription; do
+            if ! grep -q "^$boundary = " \
+                book/src/examples/program-item-parse.sigmal; then
+                printf '%s\n' "parser outer boundary $boundary is missing" >&2
+                exit 1
+            fi
+        done
+        sed -e '/^Word =/,$d' \
+            -e 's/= \.std\.core;/= .seed.core;/' \
+            -e 's/= \.machine;/= .seed.machine;/' \
+            book/src/examples/program-item-parse.sigmal \
+            > "$work/parser-outer.sigmal"
+        sed -n '/^Binder = /,/^Annotated = /{
+            /^Annotated = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-outer.sigmal"
+        sed -n '/^closeOuter = /,/^closeAscription = /{
+            /^closeAscription = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-outer.sigmal"
+        printf '%s\n' 'closeOuter' >> "$work/parser-outer.sigmal"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-outer.sigmal" > "$work/parser-outer.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/parser-outer.cbor" \
+            > "$work/parser-outer-replayed.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/parser-outer.sigmal" \
+            > "$work/parser-outer-rust.cbor"
+        cmp "$work/parser-outer-replayed.cbor" \
+            "$work/parser-outer-rust.cbor"
         sed 's/Group(base : Base)/Group(children : List Frame)/' \
             "$stored_source" > "$work/stored-container-list-self.sigmal"
         if "$work/root-source-caller" --check-token-prefix \
