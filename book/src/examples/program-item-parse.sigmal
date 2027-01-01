@@ -37,8 +37,8 @@
 :: shortcut: the dependent source checker accepts closed Nat fields, U8
 :: fields in its byte-list profile, nested closed records, and direct self
 :: fields; other field types need more formation rules.
-:: shortcut: a constructor field domain cannot contain a nested enum expression;
-:: give nested declarations their own frame storage before accepting them.
+:: shortcut: a constructor field domain cannot contain a nested enum or record
+:: expression; give nested declarations their own frame storage first.
 :: shortcut: record keys are bare text names; quoted, computed, and empty
 :: records remain unsupported in this source subset.
 :: Leaf and binder spans cover their tokens. The outermost composite row

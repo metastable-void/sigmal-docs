@@ -1862,6 +1862,20 @@ case $(uname -s):$(uname -m) in
             -o "$work/dependent-source-text"
         printf '%s' '.std.core.Nat' > "$work/dependent-standard-nat.sigmal"
         printf '%s' '.std.core.List' > "$work/dependent-standard-list.sigmal"
+        "$work/dependent-item-step-caller" emit-record \
+            > "$work/dependent-item-step-record.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/dependent-item-step-record.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/dependent-item-step-record.cbor" \
+            > "$work/dependent-item-step-record-replayed.cbor"
+        "$cli" prove \
+            --unit "n=$work/dependent-standard-nat.sigmal" \
+            --unit "l=$work/dependent-standard-list.sigmal" \
+            < book/src/examples/selfhost-item-step-record-source.sigmal \
+            > "$work/dependent-item-step-record-rust.cbor"
+        cmp "$work/dependent-item-step-record-replayed.cbor" \
+            "$work/dependent-item-step-record-rust.cbor"
         for proof_case in identity shifted interior result-arrow \
             definition applied-definition aliases levels empty-definition named-codomain \
             nat-definition local-block shadowed-name final-application applied-body \

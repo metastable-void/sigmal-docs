@@ -395,5 +395,64 @@ int main(int argc, char **argv) {
                              SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 27;
+    struct state record_state = {.cursor = UINT64_C(0xfffffffd)};
+    static const char binder_type[] =
+        "Binder = &{ first : Nat; a : Nat; };";
+    static const char inner_type[] =
+        "Inner = &{ pad : Nat; b : Binder; };";
+    static const char record_row[] = "Row = #{ Wrap (v : Inner); };";
+    static const char record_pick[] =
+        "pick = \\ (r : Row) -> Nat = ^ r { Wrap v => v.b.a; };";
+    static const char record_call[] =
+        "pick (Row.Wrap (&{ pad = 9; b = &{ first = 1; a = 5; }; }))";
+    static const char record_final[] = "pick";
+    static const char record_source[] =
+        "\1\1n\1lNat=.n;"
+        "Binder = &{ first : Nat; a : Nat; };"
+        "Inner = &{ pad : Nat; b : Binder; };"
+        "Row = #{ Wrap (v : Inner); };"
+        "pick = \\ (r : Row) -> Nat = ^ r { Wrap v => v.b.a; };"
+        "pick";
+    if (definition(&record_state, nat, "Nat") != 0 ||
+        definition(&record_state, binder_type, "Binder") != 0 ||
+        definition(&record_state, inner_type, "Inner") != 0 ||
+        record_state.family_count != 0)
+        return 40;
+    static const uint8_t invalid_record_family[] = {
+        0x83, 0x80, 0x82, 0x02, 0x00, 0x81, 0x83, 0x82, 0x00, 0x61, 'A',
+        0x81, 0x82, 0x07, 0x81, 0x82, 0x82, 0x00, 0x61, 'a', 0x83, 0x03,
+        0x82, 0x0a, 0x00, 0x83, 0x03, 0x82, 0x0a, 0x00, 0x82, 0x0a, 0x00,
+        0x82, 0x0a, 0x03,
+    };
+    struct state invalid_record = record_state;
+    memcpy(invalid_record.families, invalid_record_family,
+           sizeof(invalid_record_family));
+    invalid_record.family_size = sizeof(invalid_record_family);
+    invalid_record.family_count = 1;
+    if (step(&invalid_record, 1, record_row, &size) != 4 ||
+        size != 1 || output[0] != 8)
+        return 45;
+    if (step(&record_state, 1,
+             "Row = #{ Wrap (v : &{ a : Nat; }); };", &size) != 4 ||
+        size != 1 || output[0] != 2)
+        return 41;
+    if (definition(&record_state, record_row, "Row") != 0 ||
+        record_state.family_count != 1 ||
+        step(&record_state, 1,
+             "bad = \\ (r : Row) -> Nat = ^ r { Wrap v => v.b.missing; };",
+             &size) != 4 || size != 1 || output[0] != 7 ||
+        definition(&record_state, record_pick, "pick") != 0 ||
+        step(&record_state, 0, record_call, &size) != 0 ||
+        step(&record_state, 0, record_final, &size) != 0)
+        return 42;
+    if (dependentSourceCheck((const uint8_t *)record_source,
+                             sizeof(record_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 43;
+    if (argc == 2 && strcmp(argv[1], "emit-record") == 0 &&
+        fwrite(output, 1, size, stdout) != size)
+        return 44;
     return 0;
 }

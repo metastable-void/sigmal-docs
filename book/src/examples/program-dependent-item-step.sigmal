@@ -24,9 +24,10 @@ kernel = .dependentKernel;
 :: the source windows.
 :: External keys are fixed to n and l, b and l, or b, l, and n;
 :: new families are structural enums with closed Nat fields, U8 fields in
-:: byte-list mode, or direct self fields.
-:: shortcut: record type declarations and inline record field domains still
-:: fail in this source profile; test their family-log round trip before use.
+:: byte-list mode, nested closed record fields named by earlier definitions,
+:: or direct self fields.
+:: shortcut: inline record field domains fail in this parser profile;
+:: name the record type before using it as a constructor field.
 :: shortcut: each call decodes, re-encodes, and rechecks the full logs before
 :: checking the new item. Encoding is not charged to the work allowance.
 :: Use indexed checked storage for large units.
@@ -262,7 +263,8 @@ restore = \ (atEof : Bool) (byteMode : Bool)
             Nil => ^ checker.encodeFamilies parsed.value
                 (reader.appendFamilies base.families parsed.value)
                 start nil {
-                    Err code => bad (mapDecode code);
+                    :: DECISION(2027-01-01): A failed re-encoding means the saved family log is invalid. Why: the encoder's fixed shape budget can return exhaustion for a malformed deep leaf. Rejected: forwarding code 3 (raising the caller allowance cannot repair the log).
+                    Err _ => bad 8;
                     Ok canonicalFamilies =>
                         ^ kernel.sameBytes canonicalFamilies familyLog {
                         False => bad 8;
