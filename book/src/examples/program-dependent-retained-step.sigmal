@@ -1,0 +1,164 @@
+&{ Bool; List; Nat; Option; Result; } = .std.core;
+&{ U8; U32; U64; bitOr64; eqWord8; lowWord; shiftLeft64;
+   widen; widenWord; wrapAdd64; wrapSub64; } = .machine;
+resolver = .unitResolveCore;
+checker = .sourceCheckDependentCore;
+kernel = .dependentKernel;
+rootValue = .sourceRootValue;
+
+:: DECISION(2027-01-02): Carry checked state across item calls. Why: decoding and rechecking prior logs at every item grows too costly for a full source unit. Rejected: trusting host-supplied logs (they do not prove the previous items).
+:: Keep the checked state across complete source items. The host pins the
+:: source revision, supplies consecutive windows, and confirms EOF. The proof
+:: contains checked terms, not a source digest. A failed item returns the
+:: previous state, so the same window can be corrected.
+:: The first frame is tag 3 and a little-endian U32 checking allowance.
+:: Item and confirmed-EOF frames use tags 1 and 0; tag 2 reports a failed
+:: read with code 251. Code 8 includes protocol misuse. The resolver's
+:: allowance restarts per item, while checked work accumulates across items.
+:: shortcut: this fixture uses one fixed root. General interfaces and
+:: storage-backed checked state remain separate work.
+:: shortcut: accepted and rejected native steps retain scratch; exhausted
+:: checking work requires a reset and replay with a larger allowance.
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+seedKey : resolver.External = &{
+    text = .std.core.bytes.toList b"seed"; size = 4;
+};
+rootImport = List.Cons kernel.Term (kernel.Term.Def 0)
+    (List.Nil kernel.Term);
+State = &{ checked : Option checker.Check;
+    names : resolver.Bindings; cursor : U64; allowance : U32;
+    done : Bool; };
+Frame = &{ state : State; output : Result Bytes Bytes; };
+bad = \ (state : State) (code : U8) -> Frame = &{
+    state = state; output = Result.Err Bytes Bytes (cons code nil);
+};
+appendNames = \ (fresh : resolver.Bindings) (older : resolver.Bindings)
+    -> resolver.Bindings = ^ fresh {
+    Nil => older;
+    Cons first rest => resolver.binding first (appendNames rest older);
+};
+nameCount = \ (given : resolver.Bindings) -> Nat = ^ given {
+    Nil => 0;
+    Cons _ rest => Nat.S (nameCount rest);
+};
+Word = &{ value : U64; rest : Bytes; };
+read32 = \ (n : Nat) (shift : U64) (value : U64) (input : Bytes)
+    -> Option Word = ^ n {
+    Zero => Option.Some Word (&{ value = value; rest = input; });
+    S k => ^ input {
+        Nil => Option.None Word;
+        Cons byte rest => read32 k (wrapAdd64 shift 8)
+            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift))
+            rest;
+    };
+};
+begin = \ (state : State) (input : Bytes) -> Frame = ^ state.checked {
+    Some _ => bad state 8;
+    None => ^ read32 4 0 0 input {
+        None => bad state 253;
+        Some read => ^ read.rest {
+            Cons _ _ => bad state 253;
+            Nil => ^ checker.seedImport
+                (checker.initialResult read.value) rootValue {
+                Err code => bad state code;
+                Ok checked => &{
+                    state = &{
+                        checked = Option.Some checker.Check checked;
+                        names = resolver.noBindings; cursor = 0 : U64;
+                        allowance = lowWord read.value; done = Bool.False;
+                    };
+                    output = Result.Ok Bytes Bytes nil;
+                };
+            };
+        };
+    };
+};
+run = \ (atEof : Bool) (state : State) (window : Bytes) -> Frame =
+    ^ state.checked {
+    None => bad state 8;
+    Some prior => ^ resolver.one atEof state.cursor window state.names
+        seedKey (Option.None resolver.External) state.allowance {
+        Err code => &{ state = state;
+            output = Result.Err Bytes Bytes code; };
+        Ok item => {
+            valid = ^ atEof {
+                True => ^ eqWord8 item.mode 1 {
+                    True => Bool.True;
+                    False => eqWord8 item.mode 2;
+                };
+                False => ^ eqWord8 item.mode 0 {
+                    True => Bool.True;
+                    False => eqWord8 item.mode 3;
+                };
+            };
+            ^ valid {
+                False => bad state 8;
+                True => ^ checker.consumeImports (checker.length item.rows)
+                    item.rows item.source item.base item.end rootImport
+                    prior {
+                    Err code => bad state code;
+                    Ok checked => ^ kernel.sameNat
+                        (nameCount item.introduced)
+                        (.std.low.convert.u64.nat
+                            (wrapSub64 checked.count prior.count)) {
+                    False => bad state 8;
+                    True => ^ atEof {
+                        False => &{
+                            state = &{
+                                checked = Option.Some checker.Check checked;
+                                names = appendNames item.introduced
+                                    state.names;
+                                cursor = item.end;
+                                allowance = state.allowance;
+                                done = Bool.False;
+                            };
+                            output = Result.Ok Bytes Bytes nil;
+                        };
+                        True => ^ checker.finish checked {
+                            Err code => &{ state = state;
+                                output = Result.Err Bytes Bytes code; };
+                            Ok proof => &{
+                                state = &{
+                                    checked = Option.Some checker.Check
+                                        checked;
+                                    names = state.names;
+                                    cursor = item.end;
+                                    allowance = state.allowance;
+                                    done = Bool.True;
+                                };
+                                output = Result.Ok Bytes Bytes proof;
+                            };
+                        };
+                    };
+                    };
+                };
+            }
+        };
+    };
+};
+step = \ (state : State) (input : Bytes) -> Frame = ^ state.done {
+    True => bad state 8;
+    False => ^ input {
+        Nil => bad state 253;
+        Cons tag window => ^ eqWord8 tag 3 {
+            True => begin state window;
+            False => ^ eqWord8 tag 2 {
+                True => bad state 251;
+                False => ^ eqWord8 tag 1 {
+                    True => run Bool.False state window;
+                    False => ^ eqWord8 tag 0 {
+                        True => run Bool.True state window;
+                        False => bad state 253;
+                    };
+                };
+            };
+        };
+    };
+};
+&{ start = &{
+    checked = Option.None checker.Check;
+    names = resolver.noBindings; cursor = 0 : U64;
+    allowance = 0 : U32; done = Bool.False;
+}; step = step; }

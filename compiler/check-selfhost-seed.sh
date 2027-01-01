@@ -198,4 +198,41 @@ if ! grep -Fq 'token record mismatch' "$work/mutant.err"; then
     printf '%s\n' 'mutant comparison failed for another reason' >&2
     exit 1
 fi
+"$cli" x86_64-ir retainedItem retained \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --unit sourceRootValue=book/src/examples/program-source-check-root-value.sigmal \
+    --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+    --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+    --unit itemParse=book/src/examples/program-item-parse.sigmal \
+    --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+    --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+    --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+    < book/src/examples/program-dependent-retained-step.sigmal \
+    > "$work/retained.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/retained.o" "$work/retained.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-dependent-retained-step-caller.c \
+    "$work/retained.o" "$work/root.o" -o "$work/retained-caller"
+"$work/retained-caller" || {
+    printf '%s\n' 'retained item regression failed' >&2
+    exit 1
+}
+"$cli" x86_64-ir scanOutline program \
+    --check-steps 10000000 --check-nodes 1000000 \
+    --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+    --unit tokenReplay=book/src/examples/program-token-replay.sigmal \
+    --unit itemOutline=book/src/examples/program-item-outline.sigmal \
+    < book/src/examples/program-token-outline.sigmal > "$work/outline.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/outline.o" "$work/outline.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-token-seed-retained-caller.c \
+    "$work/outline.o" "$work/retained.o" \
+    -o "$work/retained-seed-caller"
+"$work/retained-seed-caller" "$work/seed.cbor" \
+    < "$work/source.sigmal" || {
+    printf '%s\n' 'retained full-seed proof check failed' >&2
+    exit 1
+}
 printf '%s\n' 'full token seed source gate passed'

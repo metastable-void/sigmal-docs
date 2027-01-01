@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: CC0-1.0
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+extern int scanOutline(const uint8_t *, size_t, uint8_t *, size_t, size_t *,
+                       uint64_t *, size_t);
+extern int retainedItem(uint32_t, const uint8_t *, size_t, uint8_t *, size_t,
+                        size_t *, uint64_t *, size_t);
+enum { SOURCE_CAP = 65536, CHUNK = 32, OUTLINE_WORDS = 131072,
+       CHECK_WORDS = 134217728 };
+static uint8_t source[SOURCE_CAP], expected[SOURCE_CAP], answer[SOURCE_CAP],
+    frame[SOURCE_CAP + 1];
+static uint64_t outline_scratch[OUTLINE_WORDS],
+    check_scratch[CHECK_WORDS + 1];
+static const uint64_t guard = UINT64_C(0x1423b6e50ac9d778);
+static uint64_t cursor;
+static size_t items;
+
+static uint64_t read64(const uint8_t *bytes) {
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        value |= (uint64_t)bytes[i] << (i * 8);
+    return value;
+}
+
+static int read_all(FILE *file, uint8_t *bytes, size_t *size) {
+    *size = fread(bytes, 1, SOURCE_CAP, file);
+    return ferror(file) || fgetc(file) != EOF || ferror(file);
+}
+
+static int outline_step(uint8_t state[37], uint8_t tag,
+                        const uint8_t *part, size_t part_size,
+                        size_t source_size, size_t expected_size,
+                        int *saw_final) {
+    uint8_t input[38 + CHUNK], output[4096];
+    memcpy(input, state, 37);
+    input[37] = tag;
+    if (part_size)
+        memcpy(input + 38, part, part_size);
+    size_t length = 0;
+    int status = scanOutline(input, 38 + part_size, output, sizeof output,
+                             &length, outline_scratch, OUTLINE_WORDS);
+    if (status || length < 37 || (length - 37) % 17)
+        return 1;
+    memcpy(state, output, 37);
+    for (size_t at = 37; at < length; at += 17) {
+        uint8_t kind = output[at];
+        uint64_t first = read64(output + at + 1);
+        uint64_t end = read64(output + at + 9);
+        if ((kind != 59 && kind != 5) || first < cursor ||
+            end < first || end > source_size || *saw_final)
+            return 2;
+        size_t window_size = (size_t)(end - cursor);
+        frame[0] = kind == 5 ? 0 : 1;
+        memcpy(frame + 1, source + (size_t)cursor, window_size);
+        size_t reply_size = 0;
+        status = retainedItem(1, frame, window_size + 1, answer,
+                              sizeof answer, &reply_size, check_scratch,
+                              CHECK_WORDS);
+        if (check_scratch[CHECK_WORDS] != guard)
+            return 6;
+        if (status) {
+            fprintf(stderr, "item %zu status %d code %u\n", items,
+                    status, status == 4 && reply_size == 1 ? answer[0] : 0);
+            return 3;
+        }
+        ++items;
+        cursor = end;
+        if (kind == 5) {
+            *saw_final = 1;
+            if (end != source_size || reply_size != expected_size ||
+                memcmp(answer, expected, reply_size))
+                return 4;
+        } else if (reply_size) {
+            return 5;
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2)
+        return 10;
+    FILE *proof = fopen(argv[1], "rb");
+    if (!proof)
+        return 11;
+    size_t source_size = 0, expected_size = 0;
+    int failed = read_all(stdin, source, &source_size) ||
+                 read_all(proof, expected, &expected_size);
+    if (fclose(proof) || failed)
+        return 12;
+    const uint8_t begin[] = {3, 0, 0, 4, 0};
+    size_t reply_size = 0;
+    check_scratch[CHECK_WORDS] = guard;
+    if (retainedItem(0, begin, sizeof begin, answer, sizeof answer,
+                     &reply_size, check_scratch, CHECK_WORDS) || reply_size)
+        return 13;
+    if (check_scratch[CHECK_WORDS] != guard)
+        return 15;
+    uint8_t state[37] = {0};
+    int saw_final = 0;
+    for (size_t at = 0; at < source_size; at += CHUNK) {
+        size_t count = source_size - at < CHUNK ? source_size - at : CHUNK;
+        int result = outline_step(state, 1, source + at, count,
+                                  source_size, expected_size, &saw_final);
+        if (result)
+            return result;
+    }
+    int result = outline_step(state, 0, NULL, 0, source_size,
+                              expected_size, &saw_final);
+    if (result || !saw_final)
+        return result ? result : 14;
+    fprintf(stderr, "retained checked %zu items\n", items);
+    return 0;
+}
