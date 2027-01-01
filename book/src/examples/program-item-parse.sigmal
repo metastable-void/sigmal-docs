@@ -184,9 +184,9 @@ merge = \ (left : Option Tree) (right : Tree) (rows : Entries)
         ^ eqWord8 depth 63 {
             True => Result.Err Merged U8 4;
             False => {
-                tree : Tree = &{ kind = 4; first = prior.first; end = right.end;
+                tree = &{ kind = 4 : U8; first = prior.first; end = right.end;
                     depth = wrapAdd8 depth 1; };
-                node : Entry = &{ kind = 4; first = tree.first; end = tree.end; };
+                node = &{ kind = 4 : U8; first = tree.first; end = tree.end; };
                 Result.Ok Merged U8 (&{ tree = tree;
                     rows = entry node rows; })
             };
@@ -202,17 +202,19 @@ group = \ (tree : Tree) (first : U64) (end : U64)
             (&{ kind = tree.kind; first = first; end = end; }) rest;
     };
 };
-finishArrows = \ (pending : List Tree) (right : Tree) (rows : Entries)
-    -> Result Merged U8 = ^ pending {
-    Nil => Result.Ok Merged U8 (&{ tree = right; rows = rows; });
-    Cons left rest => {
+finishArrows = \ (pending : List Tree)
+    -> Tree -> Entries -> Result Merged U8 = ^ pending {
+    Nil => \ (right : Tree) (rows : Entries) -> Result Merged U8 =
+        Result.Ok Merged U8 (&{ tree = right; rows = rows; });
+    Cons left rest => \ (right : Tree) (rows : Entries)
+        -> Result Merged U8 = {
         depth = ^ ltWord8 left.depth right.depth {
             True => right.depth; False => left.depth;
         };
         ^ eqWord8 depth 63 {
             True => Result.Err Merged U8 4;
             False => {
-                tree : Tree = &{ kind = 5; first = left.first;
+                tree = &{ kind = 5 : U8; first = left.first;
                     end = right.end; depth = wrapAdd8 depth 1; };
                 finishArrows rest tree
                     (entry (&{ kind = 5; first = tree.first;

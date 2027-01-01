@@ -952,6 +952,19 @@ int check_item_parse(void) {
         if (links == 63 && (status != 4 || length != 1 || output[0] != 4))
             return 204;
     }
+    for (size_t names = 62; names <= 63; ++names) {
+        for (size_t i = 0; i < names; ++i)
+            token(input + i * 17, 1, i, i + 1);
+        token(input + names * 17, 128, names, names + 1);
+        token(input + (names + 1) * 17, 1, names + 1, names + 2);
+        token(input + (names + 2) * 17, 5, names + 2, names + 2);
+        int status = run(input, names + 3, output, &length);
+        if (names == 62 && (status != 0 || length != 125 * 17 ||
+                            !equal(output, 124, 5, 0, names + 2)))
+            return 208;
+        if (names == 63 && (status != 4 || length != 1 || output[0] != 4))
+            return 209;
+    }
     token(input, 1, 0, 1);
     token(input + 17, 1, 2, 3);
     for (size_t i = 0; i < 61; ++i) {

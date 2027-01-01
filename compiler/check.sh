@@ -1476,6 +1476,42 @@ case $(uname -s):$(uname -m) in
             > "$work/parser-encode-rust.cbor"
         cmp "$work/parser-encode-replayed.cbor" \
             "$work/parser-encode-rust.cbor"
+        # FAILED(2027-01-01): Checking the full prefix through finishArrows -> exhausted the native checker's 256 MiB scratch grant. Now: check these functions with their required declarations and retain the prefix-through-encode gate.
+        for boundary in Word merge group finishArrows isBinder; do
+            if ! grep -q "^$boundary = " \
+                book/src/examples/program-item-parse.sigmal; then
+                printf '%s\n' "parser merge boundary $boundary is missing" >&2
+                exit 1
+            fi
+        done
+        sed -e '/^Word =/,$d' \
+            -e 's/= \.std\.core;/= .seed.core;/' \
+            -e 's/= \.machine;/= .seed.machine;/' \
+            book/src/examples/program-item-parse.sigmal \
+            > "$work/parser-merge.sigmal"
+        sed -n '/^merge = /,/^group = /{
+            /^group = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-merge.sigmal"
+        sed -n '/^finishArrows = /,/^isBinder = /{
+            /^isBinder = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-merge.sigmal"
+        printf '%s\n' '&{ merge = merge; finishArrows = finishArrows; }' \
+            >> "$work/parser-merge.sigmal"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-merge.sigmal" \
+            > "$work/parser-merge.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/parser-merge.cbor" \
+            > "$work/parser-merge-replayed.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/parser-merge.sigmal" \
+            > "$work/parser-merge-rust.cbor"
+        cmp "$work/parser-merge-replayed.cbor" \
+            "$work/parser-merge-rust.cbor"
         sed 's/Group(base : Base)/Group(children : List Frame)/' \
             "$stored_source" > "$work/stored-container-list-self.sigmal"
         if "$work/root-source-caller" --check-token-prefix \
