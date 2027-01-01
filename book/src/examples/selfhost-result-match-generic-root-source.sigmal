@@ -1,0 +1,6 @@
+&{ Result; } = .seed.core;
+\ (A : $ { 0 }) (E : $ { 0 }) (fallback : A)
+    (item : Result A E) -> A = ^ item {
+    Ok value => value;
+    Err _ => fallback;
+}

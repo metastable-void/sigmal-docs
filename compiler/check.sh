@@ -1447,7 +1447,7 @@ case $(uname -s):$(uname -m) in
             cmp "$work/option-$option_case-replayed.cbor" \
                 "$work/option-$option_case-rust.cbor"
         done
-        for result_case in match match-word match-word-reversed; do
+        for result_case in match match-word match-word-reversed match-generic; do
             result_source="book/src/examples/selfhost-result-$result_case-root-source.sigmal"
             "$work/root-source-caller" --check-token-prefix \
                 < "$result_source" > "$work/result-$result_case-source.cbor"
