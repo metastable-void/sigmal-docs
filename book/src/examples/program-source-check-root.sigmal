@@ -22,6 +22,7 @@ keyBool = .std.core.bytes.toList b"Bool";
 keyNat = .std.core.bytes.toList b"Nat";
 keyList = .std.core.bytes.toList b"List";
 keyResult = .std.core.bytes.toList b"Result";
+keyOption = .std.core.bytes.toList b"Option";
 keyU8 = .std.core.bytes.toList b"U8";
 keyU32 = .std.core.bytes.toList b"U32";
 keyU64 = .std.core.bytes.toList b"U64";
@@ -34,14 +35,17 @@ resultKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Pi (&{
 coreRow = record RecordForm.RowField keyBool (Term.Sort 0)
     (record RecordForm.RowField keyNat (Term.Sort 0)
     (record RecordForm.RowField keyList listKind
-    (record RecordForm.RowField keyResult resultKind emptyRow)));
+    (record RecordForm.RowField keyResult resultKind
+    (record RecordForm.RowField keyOption listKind emptyRow))));
 coreEntries = record RecordForm.EntryField keyBool
     (Term.Atom (Atom.FamilyRef 4))
     (record RecordForm.EntryField keyNat (Term.Atom Atom.Nat)
     (record RecordForm.EntryField keyList
         (Term.Atom (Atom.FamilyRef 2))
     (record RecordForm.EntryField keyResult
-        (Term.Atom (Atom.FamilyRef 5)) emptyEntries)));
+        (Term.Atom (Atom.FamilyRef 5))
+    (record RecordForm.EntryField keyOption
+        (Term.Atom (Atom.FamilyRef 8)) emptyEntries))));
 coreValue = record RecordForm.Literal nil coreRow coreEntries;
 opRows = \ (remaining : List kernel.MachineOp) -> Term =
     ^ remaining {

@@ -5,7 +5,7 @@
 
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1, 2, or 3 package with structural enums and direct self fields.
-:: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
+:: Version 2 also accepts Nat, Unit, Bool, List, Option, Result, and unsigned word profile slots
 :: and closed Nat, Unit, word, or nested closed record fields.
 :: Result construction checks both payload types; Result elimination is
 :: outside this seed.
@@ -18,7 +18,7 @@
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
-:: Terms use forms 0 through 9, form 12 for Nat, List, Bool, and structural enum
+:: Terms use forms 0 through 9, form 12 for Nat, List, Option, Bool, and structural enum
 :: elimination, checked family references, U64 Nat literals, and unsigned word literals.
 :: Record forms 7 through 9 accept ASCII text keys and finite field levels.
 :: Record rows and literal entries compare by resolved key.
@@ -330,6 +330,11 @@ readFamilyRef = \ (scope : Scope) (input : Bytes)
                     (slotAfter scope.before index.value));
                 rest = index.rest;
             });
+            ProfileOption => Result.Ok (Parsed Term) U8 (&{
+                value = Term.Atom (Atom.FamilyRef
+                    (slotAfter scope.before index.value));
+                rest = index.rest;
+            });
             ProfileWord width => Result.Ok (Parsed Term) U8 (&{
                 value = Term.Atom (Atom.Word width); rest = index.rest;
             });
@@ -417,6 +422,25 @@ readProfileConstructor = \ (scope : Scope) (input : Bytes)
                     });
                     False => ^ sameBytes key.value
                         (bytes.toList b"Err") {
+                        True => Result.Ok (Parsed Term) U8 (&{
+                            value = Term.Atom (Atom.ConstructorRef (&{
+                                family = slotAfter scope.before index.value;
+                                key = key.value;
+                            })); rest = key.rest;
+                        });
+                        False => Result.Err (Parsed Term) U8 2;
+                    };
+                };
+                ProfileOption => ^ sameBytes key.value
+                    (bytes.toList b"None") {
+                    True => Result.Ok (Parsed Term) U8 (&{
+                        value = Term.Atom (Atom.ConstructorRef (&{
+                            family = slotAfter scope.before index.value;
+                            key = key.value;
+                        })); rest = key.rest;
+                    });
+                    False => ^ sameBytes key.value
+                        (bytes.toList b"Some") {
                         True => Result.Ok (Parsed Term) U8 (&{
                             value = Term.Atom (Atom.ConstructorRef (&{
                                 family = slotAfter scope.before index.value;
@@ -677,18 +701,18 @@ natRecTerm = \ (level : Nat) (motive : Term)
     (arms : BinaryArms) (subject : Term) -> Term =
     app (app (app (app (Term.Atom (Atom.NatRec level)) motive)
         arms.base) arms.step) subject;
-orderListArms = \ (first : BinaryArm) (second : BinaryArm)
-    -> Option BinaryArms = ^ sameBytes first.key
-        (bytes.toList b"Cons") {
-    True => ^ sameBytes second.key (bytes.toList b"Nil") {
+orderListArms = \ (baseKey : Bytes) (stepKey : Bytes)
+    (first : BinaryArm) (second : BinaryArm)
+    -> Option BinaryArms = ^ sameBytes first.key stepKey {
+    True => ^ sameBytes second.key baseKey {
         True => Option.Some BinaryArms (&{
             base = second.body; step = first.body;
         });
         False => Option.None BinaryArms;
     };
-    False => ^ sameBytes first.key (bytes.toList b"Nil") {
+    False => ^ sameBytes first.key baseKey {
         False => Option.None BinaryArms;
-        True => ^ sameBytes second.key (bytes.toList b"Cons") {
+        True => ^ sameBytes second.key stepKey {
             True => Option.Some BinaryArms (&{
                 base = first.body; step = second.body;
             });
@@ -804,7 +828,8 @@ readEnumElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
     };
 };
 readListElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
-    (scope : Scope) (slot : Nat) (input : Bytes)
+    (scope : Scope) (slot : Nat) (baseKey : Bytes) (stepKey : Bytes)
+    (input : Bytes)
     -> Result (Parsed Term) U8 = ^ readHead 0 input {
     Err code => Result.Err (Parsed Term) U8 code;
     Ok level => ^ readHead 0x80 level.rest {
@@ -824,8 +849,8 @@ readListElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
                                 Ok first => ^ readArm readBody first.rest {
                                     Err code => Result.Err (Parsed Term)
                                         U8 code;
-                                    Ok second => ^ orderListArms first.value
-                                        second.value {
+                                    Ok second => ^ orderListArms baseKey stepKey
+                                        first.value second.value {
                                         None => Result.Err (Parsed Term) U8
                                             2;
                                         Some arms => ^ readHead 0x80
@@ -884,7 +909,10 @@ readElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
             ProfileUnit => Result.Err (Parsed Term) U8 4;
             ProfileBool => readEnumElim readBody scope slot.value
                 boolKeys slot.rest;
-            ProfileList => readListElim readBody scope slot.value slot.rest;
+            ProfileList => readListElim readBody scope slot.value
+                (bytes.toList b"Nil") (bytes.toList b"Cons") slot.rest;
+            ProfileOption => readListElim readBody scope slot.value
+                (bytes.toList b"None") (bytes.toList b"Some") slot.rest;
             ProfileResult => Result.Err (Parsed Term) U8 4;
             ProfileWord _ => Result.Err (Parsed Term) U8 2;
             ProfileNat => ^ readHead 0 slot.rest {
@@ -1179,6 +1207,8 @@ readClosedFieldType = \ (fuel : Nat) (version : Nat) (slot : Nat)
                                         U8 4;
                                     ProfileResult => Result.Err (Parsed Term)
                                         U8 4;
+                                    ProfileOption => Result.Err (Parsed Term)
+                                        U8 4;
                                     ProfileWord width => Result.Ok (Parsed Term)
                                         U8 (&{ value = Term.Atom (Atom.Word width);
                                             rest = index.rest; });
@@ -1357,6 +1387,13 @@ readFamily = \ (fuel : Nat) (version : Nat) (slot : Nat) (seen : Families)
                                                 rest = role.rest;
                                             });
                                             False => ^ sameBytes role.value
+                                                (bytes.toList b"Option") {
+                                                True => Result.Ok
+                                                    (Parsed Family) U8 (&{
+                                                    value = Family.ProfileOption;
+                                                    rest = role.rest;
+                                                });
+                                                False => ^ sameBytes role.value
                                                 (bytes.toList b"U32") {
                                                 True => Result.Ok
                                                     (Parsed Family) U8 (&{
@@ -1373,6 +1410,7 @@ readFamily = \ (fuel : Nat) (version : Nat) (slot : Nat) (seen : Families)
                                                     });
                                                     False => Result.Err
                                                         (Parsed Family) U8 4;
+                                                };
                                                 };
                                             };
                                         };

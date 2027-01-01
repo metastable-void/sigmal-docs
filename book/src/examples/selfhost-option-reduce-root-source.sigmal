@@ -1,0 +1,6 @@
+&{ Nat; Option; } = .seed.core;
+T = ^ Option.Some Nat 1 {
+    None => Nat;
+    Some value => Nat;
+};
+3 : T

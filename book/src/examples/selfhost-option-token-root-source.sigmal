@@ -1,0 +1,19 @@
+&{ List; Nat; Option; } = .seed.core;
+&{ U8; U64; } = .seed.machine;
+Bytes = List U8;
+Word = &{ value : U64; rest : Bytes; };
+Token = &{ kind : U8; first : U64; end : U64; rest : Bytes; };
+read64 = \ (_ : Nat) (_ : U64) (value : U64) (bytes : Bytes)
+    -> Option Word = Option.Some Word (&{ value = value; rest = bytes; });
+token = \ (bytes : Bytes) -> Option Token = ^ bytes {
+    Nil => Option.None Token;
+    Cons kind tail => ^ read64 8 0 0 tail {
+        None => Option.None Token;
+        Some first => ^ read64 8 0 0 first.rest {
+            None => Option.None Token;
+            Some last => Option.Some Token (&{ kind = kind;
+                first = first.value; end = last.value; rest = last.rest; });
+        };
+    };
+};
+token

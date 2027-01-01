@@ -10,8 +10,9 @@
 :: supplies a local context must also check each domain in its prior context.
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
-:: convert to compact numerals, List recurses at Nil and Cons, and Bool selects
-:: its False or True arm. Structural enums with closed Nat, Unit, word,
+:: convert to compact numerals, List recurses at Nil and Cons, Option selects
+:: None or Some, and Bool selects its False or True arm. Structural enums with
+:: closed Nat, Unit, word,
 :: nested closed record, or direct self fields reduce by constructor key
 :: and supply one answer per self field.
 :: Conversion reuses proved-equal pairs of checked definition slots within
@@ -161,7 +162,9 @@ Definitions = List Definition;
 Context = List Term;
 :: DECISION(2026-12-30): Resolve structural atoms through checked family rows. Why: package terms cannot authorize undeclared types or constructors. Rejected: storing term signatures inside Atom (nested recursive data).
 :: DECISION(2026-12-31): Give standard Result a separate profile with typed Ok and Err payloads. Why: a structural lookalike must not inherit its nominal identity. Rejected: accepting the shape alone (it would erase the standard brand).
+:: DECISION(2027-01-01): Check standard Option through its own nominal proof profile. Why: the parser's None and Some matches need replayable constructor and eliminator rules. Rejected: encoding Option as Result (it has different type arity and constructor keys).
 Family = #{ ProfileNat; ProfileUnit; ProfileBool; ProfileList; ProfileResult;
+    ProfileOption;
     ProfileWord(width : U8);
     Structural(info : &{ level : Nat; keys : List Bytes;
         fields : List (List Term); });
@@ -174,6 +177,8 @@ boolKeys = List.Cons Bytes (bytes.toList b"False")
     (List.Cons Bytes (bytes.toList b"True") (List.Nil Bytes));
 boolRows = List.Cons (List Term) (List.Nil Term)
     (List.Cons (List Term) (List.Nil Term) (List.Nil (List Term)));
+optionKeys = List.Cons Bytes (bytes.toList b"None")
+    (List.Cons Bytes (bytes.toList b"Some") (List.Nil Bytes));
 Progress = \ (A : $ { 0 }) -> $ { 0 } =
     &{ value : A; work : Nat; };
 okTerm = \ (value : Term) (work : Nat)
@@ -285,6 +290,7 @@ boolSlot = \ (families : Families) (slot : Nat) -> Option Nat =
         ProfileUnit => boolSlot rest (Nat.S slot);
         ProfileList => boolSlot rest (Nat.S slot);
         ProfileResult => boolSlot rest (Nat.S slot);
+        ProfileOption => boolSlot rest (Nat.S slot);
         ProfileWord _ => boolSlot rest (Nat.S slot);
         Structural _ => boolSlot rest (Nat.S slot);
     };
@@ -568,6 +574,7 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.False work;
         ProfileList => okBool Bool.False work;
         ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.False work;
         ProfileWord _ => okBool Bool.False work;
         Structural _ => okBool Bool.False work;
     };
@@ -577,6 +584,7 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.False work;
         ProfileList => okBool Bool.False work;
         ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.False work;
         ProfileWord _ => okBool Bool.False work;
         Structural _ => okBool Bool.False work;
     };
@@ -586,6 +594,7 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.True work;
         ProfileList => okBool Bool.False work;
         ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.False work;
         ProfileWord _ => okBool Bool.False work;
         Structural _ => okBool Bool.False work;
     };
@@ -595,6 +604,7 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.False work;
         ProfileList => okBool Bool.True work;
         ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.False work;
         ProfileWord _ => okBool Bool.False work;
         Structural _ => okBool Bool.False work;
     };
@@ -604,6 +614,17 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.False work;
         ProfileList => okBool Bool.False work;
         ProfileResult => okBool Bool.True work;
+        ProfileOption => okBool Bool.False work;
+        ProfileWord _ => okBool Bool.False work;
+        Structural _ => okBool Bool.False work;
+    };
+    ProfileOption => ^ right {
+        ProfileNat => okBool Bool.False work;
+        ProfileUnit => okBool Bool.False work;
+        ProfileBool => okBool Bool.False work;
+        ProfileList => okBool Bool.False work;
+        ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.True work;
         ProfileWord _ => okBool Bool.False work;
         Structural _ => okBool Bool.False work;
     };
@@ -613,6 +634,7 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.False work;
         ProfileList => okBool Bool.False work;
         ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.False work;
         ProfileWord other => okBool (eqWord8 width other) work;
         Structural _ => okBool Bool.False work;
     };
@@ -622,6 +644,7 @@ sameFamilyWork = \ (left : Family) (right : Family) (work : Nat)
         ProfileBool => okBool Bool.False work;
         ProfileList => okBool Bool.False work;
         ProfileResult => okBool Bool.False work;
+        ProfileOption => okBool Bool.False work;
         ProfileWord _ => okBool Bool.False work;
         Structural b => ^ sameNat a.level b.level {
             False => okBool Bool.False work;
@@ -666,6 +689,7 @@ checkFamilies = \ (families : Families) -> Nat
         ProfileBool => checkFamilies rest work;
         ProfileList => checkFamilies rest work;
         ProfileResult => checkFamilies rest work;
+        ProfileOption => checkFamilies rest work;
         ProfileWord width => ^ validWordWidth width {
             True => checkFamilies rest work;
             False => okBool Bool.False work;
@@ -1227,8 +1251,25 @@ isListFamily = \ (families : Families) (index : Nat) -> Bool =
         ProfileNat => Bool.False; ProfileUnit => Bool.False;
         ProfileBool => Bool.False;
         ProfileResult => Bool.False;
+        ProfileOption => Bool.False;
         ProfileWord _ => Bool.False; Structural _ => Bool.False;
     };
+};
+isOptionFamily = \ (families : Families) (index : Nat) -> Bool =
+    ^ familyAt index families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileOption => Bool.True;
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileBool => Bool.False; ProfileList => Bool.False;
+        ProfileResult => Bool.False; ProfileWord _ => Bool.False;
+        Structural _ => Bool.False;
+    };
+};
+isParameterizedRecFamily = \ (families : Families) (index : Nat)
+    -> Bool = ^ isListFamily families index {
+    True => Bool.True;
+    False => isOptionFamily families index;
 };
 ListRecParts = &{ family : Nat; base : Term; step : Term; };
 noListRec = Option.None ListRecParts;
@@ -1244,7 +1285,8 @@ listRecParts = \ (families : Families) (term : Term)
                 None => noListRec;
                 Some first => ^ asRec first.left {
                     None => noListRec;
-                    Some info => ^ isListFamily families info.family {
+                    Some info => ^ isParameterizedRecFamily families
+                        info.family {
                         False => noListRec;
                         True => Option.Some ListRecParts (&{
                             family = info.family;
@@ -1329,6 +1371,32 @@ constructorSpine = \ (term : Term) -> List Term
     Record _ => \ (_ : List Term) -> Option ConstructorSpine =
         Option.None ConstructorSpine;
 };
+OptionCase = #{ Empty; Full(payload : Term); };
+optionCase = \ (families : Families) (term : Term)
+    -> Option OptionCase = ^ constructorSpine term (List.Nil Term) {
+    None => Option.None OptionCase;
+    Some found => ^ isOptionFamily families found.ref.family {
+        False => Option.None OptionCase;
+        True => ^ found.args {
+            Nil => Option.None OptionCase;
+            Cons _ rest => ^ rest {
+                Nil => ^ sameBytes found.ref.key (bytes.toList b"None") {
+                    True => Option.Some OptionCase OptionCase.Empty;
+                    False => Option.None OptionCase;
+                };
+                Cons payload tail => ^ tail {
+                    Cons _ _ => Option.None OptionCase;
+                    Nil => ^ sameBytes found.ref.key
+                        (bytes.toList b"Some") {
+                        True => Option.Some OptionCase
+                            (OptionCase.Full payload);
+                        False => Option.None OptionCase;
+                    };
+                };
+            };
+        };
+    };
+};
 applyTerms = \ (args : List Term) -> Term -> Term = ^ args {
     Nil => \ (term : Term) -> Term = term;
     Cons arg rest => \ (term : Term) -> Term =
@@ -1387,6 +1455,7 @@ enumRecParts = \ (families : Families) (term : Term)
             };
             ProfileNat => noEnumRec; ProfileUnit => noEnumRec;
             ProfileList => noEnumRec; ProfileResult => noEnumRec;
+            ProfileOption => noEnumRec;
             ProfileWord _ => noEnumRec;
         };
     };
@@ -1401,6 +1470,7 @@ listKey = \ (families : Families) (ref : ConstructorRef)
         ProfileNat => Bool.False; ProfileUnit => Bool.False;
         ProfileBool => Bool.False;
         ProfileResult => Bool.False;
+        ProfileOption => Bool.False;
         ProfileWord _ => Bool.False; Structural _ => Bool.False;
     };
 };
@@ -1441,11 +1511,12 @@ isEnumFamily = \ (families : Families) (index : Nat) -> Bool =
         ProfileBool => Bool.True;
         ProfileNat => Bool.False; ProfileUnit => Bool.False;
         ProfileList => Bool.False; ProfileResult => Bool.False;
+        ProfileOption => Bool.False;
         ProfileWord _ => Bool.False;
     };
 };
 isRecFamily = \ (families : Families) (index : Nat) -> Bool =
-    ^ isListFamily families index {
+    ^ isParameterizedRecFamily families index {
     True => Bool.True;
     False => isEnumFamily families index;
 };
@@ -1661,9 +1732,26 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                                 };
                             };
                             Some arms => ^ isListFamily families arms.family {
-                                False => okTerm (Term.App (&{
-                                    left = function.value; right = p.right;
-                                })) function.work;
+                                False => ^ whnf rest families defs p.right
+                                    function.work {
+                                    Err code => failTerm code;
+                                    Ok subject => ^ optionCase families
+                                        subject.value {
+                                        None => okTerm (Term.App (&{
+                                            left = function.value;
+                                            right = subject.value;
+                                        })) subject.work;
+                                        Some branch => ^ branch {
+                                            Empty => whnf rest families defs
+                                                arms.base subject.work;
+                                            Full payload => whnf rest
+                                                families defs (Term.App (&{
+                                                    left = arms.step;
+                                                    right = payload;
+                                                })) subject.work;
+                                        };
+                                    };
+                                };
                                 True => ^ whnf rest families defs p.right
                                     function.work {
                                     Err code => failTerm code;
@@ -1929,6 +2017,13 @@ listConsType = \ (family : Nat) -> Term = Term.Pi (&{
         });
     });
 });
+optionSomeType = \ (family : Nat) -> Term = Term.Pi (&{
+    left = Term.Sort 0;
+    right = Term.Pi (&{
+        left = Term.Var 0;
+        right = listAt family (Term.Var 1);
+    });
+});
 resultAt = \ (family : Nat) (ok : Term) (err : Term) -> Term =
     Term.App (&{ left = Term.App (&{
         left = Term.Atom (Atom.FamilyRef family); right = ok;
@@ -1977,7 +2072,7 @@ constructorType = \ (family : Nat) (fields : List Term) -> Term =
         right = constructorType family rest;
     });
 };
-:: shortcut: Rec derives List and closed-field structural enums with direct self fields;
+:: shortcut: Rec derives List, Option, and closed-field structural enums with direct self fields;
 :: dependent fields and nested recursive children need fuller telescopes.
 listRecType = \ (family : Nat) (level : Nat) -> Term = {
     pi = \ (left : Term) (right : Term) -> Term =
@@ -1993,6 +2088,29 @@ listRecType = \ (family : Nat) (level : Nat) -> Term = {
                 (app (Term.Var 4) (listCons family (Term.Var 5)
                     (Term.Var 2) (Term.Var 1)))));
     answer = pi (listAt family (Term.Var 3))
+        (app (Term.Var 3) (Term.Var 0));
+    pi parameter (pi motive (pi base (pi step answer)))
+};
+optionRecType = \ (family : Nat) (level : Nat) -> Term = {
+    pi = \ (left : Term) (right : Term) -> Term =
+        Term.Pi (&{ left = left; right = right; });
+    app = \ (left : Term) (right : Term) -> Term =
+        Term.App (&{ left = left; right = right; });
+    parameter = Term.Sort 0;
+    carrier = \ (element : Term) -> Term = listAt family element;
+    none = \ (element : Term) -> Term = app
+        (Term.Atom (Atom.ConstructorRef (&{
+            family = family; key = bytes.toList b"None";
+        }))) element;
+    some = \ (element : Term) (payload : Term) -> Term =
+        app (app (Term.Atom (Atom.ConstructorRef (&{
+            family = family; key = bytes.toList b"Some";
+        }))) element) payload;
+    motive = pi (carrier (Term.Var 0)) (Term.Sort level);
+    base = app (Term.Var 0) (none (Term.Var 1));
+    step = pi (Term.Var 2)
+        (app (Term.Var 2) (some (Term.Var 3) (Term.Var 0)));
+    answer = pi (carrier (Term.Var 3))
         (app (Term.Var 3) (Term.Var 0));
     pi parameter (pi motive (pi base (pi step answer)))
 };
@@ -2597,6 +2715,8 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                     Some family => ^ family {
                         ProfileList => okTerm (listRecType info.family
                             info.level) spare;
+                        ProfileOption => okTerm (optionRecType info.family
+                            info.level) spare;
                         ProfileBool => ^ enumRecType info.family
                             info.level boolKeys boolRows boolKeys {
                             None => failTerm 2;
@@ -2633,6 +2753,9 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         ProfileUnit => failTerm 2;
                         ProfileBool => okTerm (Term.Sort 0) spare;
                         ProfileList => okTerm (Term.Pi (&{
+                            left = Term.Sort 0; right = Term.Sort 0;
+                        })) spare;
+                        ProfileOption => okTerm (Term.Pi (&{
                             left = Term.Sort 0; right = Term.Sort 0;
                         })) spare;
                         ProfileResult => okTerm (Term.Pi (&{
@@ -2685,6 +2808,16 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                             False => ^ sameBytes ref.key
                                 (bytes.toList b"Err") {
                                 True => okTerm (resultErrType ref.family)
+                                    spare;
+                                False => failTerm 2;
+                            };
+                        };
+                        ProfileOption => ^ sameBytes ref.key
+                            (bytes.toList b"None") {
+                            True => okTerm (listNilType ref.family) spare;
+                            False => ^ sameBytes ref.key
+                                (bytes.toList b"Some") {
+                                True => okTerm (optionSomeType ref.family)
                                     spare;
                                 False => failTerm 2;
                             };
@@ -3081,7 +3214,7 @@ checkPackage = \ (fuel : Nat) (families : Families)
     Family = Family; Families = Families; familyAt = familyAt;
     boolSlot = boolSlot;
     noFamilies = noFamilies; standardFamilies = standardFamilies;
-    boolKeys = boolKeys; boolRows = boolRows;
+    boolKeys = boolKeys; boolRows = boolRows; optionKeys = optionKeys;
     Progress = Progress; sameNat = sameNat; ltNat = ltNat;
     sameBytes = sameBytes;
     orderedEnumKeyList = orderedEnumKeyList;

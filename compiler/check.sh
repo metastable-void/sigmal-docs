@@ -1424,6 +1424,42 @@ case $(uname -s):$(uname -m) in
             "$work/root-source.o" "$work/dependent-proof.o" \
             -o "$work/root-source-caller"
         "$work/root-source-caller" --emit > "$work/root-source.cbor"
+        for option_case in token word reduce; do
+            option_source="book/src/examples/selfhost-option-$option_case-root-source.sigmal"
+            "$work/root-source-caller" --check-token-prefix \
+                < "$option_source" > "$work/option-$option_case-source.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/option-$option_case-source.cbor" \
+                > "$work/option-$option_case-replayed.cbor"
+            "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+                < "$option_source" > "$work/option-$option_case-rust.cbor"
+            cmp "$work/option-$option_case-replayed.cbor" \
+                "$work/option-$option_case-rust.cbor"
+        done
+        sed 's/first = first.value/first = first.rest/' \
+            book/src/examples/selfhost-option-token-root-source.sigmal \
+            > "$work/option-token-wrong.sigmal"
+        if "$work/root-source-caller" --check-token-prefix \
+            < "$work/option-token-wrong.sigmal" > /dev/null \
+            2> "$work/option-token-wrong.err"; then
+            printf '%s\n' 'wrong Option payload was accepted' >&2
+            exit 1
+        fi
+        if ! grep -Fq 'code 7' "$work/option-token-wrong.err"; then
+            cat "$work/option-token-wrong.err" >&2
+            exit 1
+        fi
+        if printf '%s' \
+            '&{ List; Nat; Option; } = .seed.core; \ (o : Option Nat) -> Nat = ^ o { Nil => 0; Cons x xs => x; }' |
+            "$work/root-source-caller" --check-token-prefix \
+                > /dev/null 2> "$work/option-list-wrong.err"; then
+            printf '%s\n' 'List arms were accepted for Option' >&2
+            exit 1
+        fi
+        if ! grep -Fq 'code 7' "$work/option-list-wrong.err"; then
+            cat "$work/option-list-wrong.err" >&2
+            exit 1
+        fi
         "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
             -DSIGMAL_SOURCE_SCRATCH_WORDS=33554432 \
             compiler/tests/program-full-token-seed-source-caller.c \

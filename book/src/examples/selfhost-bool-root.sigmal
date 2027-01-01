@@ -1,9 +1,10 @@
-&{ Bool; Nat; List; Result; } = .std.core;
+&{ Bool; Nat; List; Result; Option; } = .std.core;
 &{ U8; U32; U64; bitOr64; eqWord64; shiftLeft64; wrapAdd8;
    eqWord8; ltWord8; ltWord; ltWord64;
    bitAnd64; shiftRight64; wrapAdd64; wrapSub; lowByte;
    lowWord; widen; widenWord; } = .machine;
-&{ core = &{ Bool = Bool; Nat = Nat; List = List; Result = Result; };
+&{ core = &{ Bool = Bool; Nat = Nat; List = List; Result = Result;
+        Option = Option; };
    machine = &{ U8 = U8; U32 = U32; U64 = U64;
        bitOr64 = bitOr64; eqWord64 = eqWord64;
        shiftLeft64 = shiftLeft64; wrapAdd8 = wrapAdd8;
