@@ -64,6 +64,49 @@ printf '%s' '.p' | "$cli" prove --portable \
 "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
     < "$work/parser-bodies.sigmal" > "$work/parser-bodies-rust.cbor"
 cmp "$work/parser-bodies-replayed.cbor" "$work/parser-bodies-rust.cbor"
+# FAILED(2027-01-02): checking the contiguous parser through badMatchToken with 1 GiB -> native scratch exhausted. Now: check closeBinders from its actual declaration with its required types.
+for boundary in BinderType closeBinders finishMatchBody; do
+    if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
+        printf '%s\n' "parser binder boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+sed -e '/^BinderType =/,$d' \
+    -e 's/= \.std\.core;/= .seed.core;/' \
+    -e 's/= \.machine;/= .seed.machine;/' \
+    book/src/examples/program-item-parse.sigmal \
+    > "$work/parser-binders.sigmal"
+sed -n '/^closeBinders = /,/^finishMatchBody = /{
+    /^finishMatchBody = /d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-binders.sigmal"
+printf '%s\n' '&{ closeBinders = closeBinders; }' \
+    >> "$work/parser-binders.sigmal"
+"$work/source-caller" < "$work/parser-binders.sigmal" \
+    > "$work/parser-binders.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-binders.cbor" > "$work/parser-binders-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-binders.sigmal" > "$work/parser-binders-rust.cbor"
+cmp "$work/parser-binders-replayed.cbor" "$work/parser-binders-rust.cbor"
+sed 's/kind = 7; first = binder.first;/kind = Bool.True; first = binder.first;/' \
+    "$work/parser-binders.sigmal" > "$work/parser-binders-wrong.sigmal"
+if cmp -s "$work/parser-binders.sigmal" "$work/parser-binders-wrong.sigmal"; then
+    printf '%s\n' 'parser binder mutation missed its target' >&2
+    exit 1
+fi
+if "$work/source-caller" < "$work/parser-binders-wrong.sigmal" \
+    > /dev/null 2> "$work/parser-binders-wrong.err"; then
+    printf '%s\n' 'wrong parser binder row was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'source check: status 4, code 7' \
+    "$work/parser-binders-wrong.err"; then
+    cat "$work/parser-binders-wrong.err" >&2
+    printf '%s\n' 'wrong parser binder row failed for another reason' >&2
+    exit 1
+fi
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"

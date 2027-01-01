@@ -26,7 +26,7 @@ Run `sh compiler/check-minimal-c-api.sh` on x86-64 Linux with QEMU to link and b
 
 For the C pure-program evaluator, run `sh compiler/tests/check-eval-program.sh`. It builds the C library, compiles a small C caller and runs it without LLVM.
 
-After changing the Sigmal-written source checker, retained item checker, token seed, expression parser seed, proof replay, or program emitter, run `sh compiler/check-selfhost-seed.sh` on x86-64 Linux with `llc-20`, a C compiler, and several GiB of free memory. The source-checking caller alone reserves 1 GiB of scratch. The gate checks the whole token seed and the parser's `closeBodies` with typed dependency stubs, replays their proofs, compares the native scanner with the Rust-built scanner, and checks the seed item by item against the whole-unit proof.
+After changing the Sigmal-written source checker, retained item checker, token seed, expression parser seed, proof replay, or program emitter, run `sh compiler/check-selfhost-seed.sh` on x86-64 Linux with `llc-20`, a C compiler, and several GiB of free memory. The source-checking caller alone reserves 1 GiB of scratch. The gate checks the whole token seed, `closeBodies` with typed dependency stubs, and `closeBinders` with its actual type declarations. It replays their proofs, compares the native scanner with the Rust-built scanner, and checks the seed item by item against the whole-unit proof.
 
 For changes to the language server, run `cargo test --offline -p sigmal-lsp`. The server keeps editor documents in memory and uses LSP over standard input and output.
 

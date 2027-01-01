@@ -449,11 +449,12 @@ badMatchToken = \ (kind : U8) -> Step = ^ eqWord8 kind 2 {
         };
     };
 };
-closeBinders = \ (binders : List Binder) (end : U64)
-    (rows : Entries) -> Entries = ^ binders {
-    Nil => rows;
-    Cons binder rest => closeBinders rest end
-        (entry (&{ kind = 7; first = binder.first; end = end; }) rows);
+closeBinders = \ (binders : List Binder)
+    -> U64 -> Entries -> Entries = ^ binders {
+    Nil => \ (end : U64) (rows : Entries) -> Entries = rows;
+    Cons binder rest => \ (end : U64) (rows : Entries) -> Entries =
+        closeBinders rest end
+            (entry (&{ kind = 7; first = binder.first; end = end; }) rows);
 };
 finishMatchBody = \ (s : State) (t : Token) (info : MatchFrame)
     (rest : List Frame) -> Option Step =
