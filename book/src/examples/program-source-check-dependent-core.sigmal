@@ -2533,7 +2533,68 @@ baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
         };
     };
 };
-:: Closed-field witnesses sample a result type; Rec checks every open arm.
+:: Closed-field witnesses or independent arm claims propose a result type;
+:: Rec checks every arm before proof output.
+claimAfterFields = \ (fields : List Term) (claim : Term)
+    -> Option Term = ^ fields {
+    Nil => Option.Some Term claim;
+    Cons _ rest => ^ claim {
+        Pi pair => claimAfterFields rest pair.right;
+        Var _ => Option.None Term; Def _ => Option.None Term;
+        Sort _ => Option.None Term; Lam _ => Option.None Term;
+        App _ => Option.None Term; Let _ => Option.None Term;
+        Record _ => Option.None Term; Atom _ => Option.None Term;
+    };
+};
+optionalTerm = \ (value : Option Term) (work : Nat)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    Result.Ok (kernel.Progress (Option Term)) U8 (&{
+        value = value; work = work;
+    });
+dropIndependentFields = \ (fields : List Term) (ty : Term)
+    (work : Nat) -> Result (kernel.Progress (Option Term)) U8 =
+    ^ fields {
+    Nil => optionalTerm (Option.Some Term ty) work;
+    Cons _ rest => ^ mentions ty 0 {
+        True => optionalTerm (Option.None Term) work;
+        :: The absent binder leaves the placeholder unused; put lowers the others.
+        False => ^ kernel.put ty 0 (Term.Atom Atom.UnitValue) work {
+            Err code => Result.Err (kernel.Progress (Option Term)) U8
+                (mapKernel code);
+            Ok lowered => dropIndependentFields rest lowered.value
+                lowered.work;
+        };
+    };
+};
+:: DECISION(2027-01-01): Use an independent arm claim to infer the first motive. Why: an open field type has no closed sample. Rejected: inventing a field value (it can be ill typed).
+:: shortcut: reduction only exposes the result head; normalize under binders
+:: when a valid independent result still needs a field sample.
+independentArmType = \ (s : Check) (branch : Node)
+    (fields : List Term)
+    -> Result (kernel.Progress (Option Term)) U8 = ^ fields {
+    Nil => optionalTerm (Option.None Term) s.work;
+    Cons _ _ => ^ branch.claim {
+        None => optionalTerm (Option.None Term) s.work;
+        Some claim => ^ claimAfterFields fields claim {
+            None => optionalTerm (Option.None Term) s.work;
+            Some ty => ^ dropIndependentFields fields ty s.work {
+                Err code => Result.Err (kernel.Progress (Option Term)) U8 code;
+                Ok raw => ^ raw.value {
+                    Some _ => Result.Ok (kernel.Progress (Option Term)) U8
+                        raw;
+                    None => ^ kernel.whnf s.fuel s.families s.defs ty
+                        raw.work {
+                        Err code => Result.Err
+                            (kernel.Progress (Option Term)) U8
+                            (mapKernel code);
+                        Ok exposed => dropIndependentFields fields
+                            exposed.value exposed.work;
+                    };
+                };
+            };
+        };
+    };
+};
 applyEnumSamples = \ (s : Check) (fields : List Term) (term : Term)
     (work : Nat) -> Result (kernel.Progress Term) U8 = ^ fields {
     Nil => unchangedField term work;
@@ -2548,21 +2609,16 @@ applyEnumSamples = \ (s : Check) (fields : List Term) (term : Term)
     };
 };
 EnumCandidate = &{ ty : Term; level : Nat; work : Nat; };
-enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
-    -> Result EnumCandidate U8 = ^ applyEnumSamples s fields branch.term s.work {
-    Err code => Result.Err EnumCandidate U8 code;
-    Ok applied => ^ kernel.infer s.fuel s.families s.defs s.context
-        applied.value applied.work {
-        Err code => Result.Err EnumCandidate U8 (mapKernel code);
-        Ok result => ^ kernel.infer s.fuel s.families s.defs
-            s.context result.value result.work {
+enumCandidateType = \ (s : Check) (ty : Term) (work : Nat)
+    -> Result EnumCandidate U8 = ^ kernel.infer s.fuel s.families s.defs
+        s.context ty work {
             Err code => Result.Err EnumCandidate U8 (mapKernel code);
             Ok kind => ^ kernel.whnf s.fuel s.families s.defs
                 kind.value kind.work {
                 Err code => Result.Err EnumCandidate U8 (mapKernel code);
                 Ok exposed => ^ exposed.value {
                     Sort level => Result.Ok EnumCandidate U8 (&{
-                        ty = result.value; level = level; work = exposed.work;
+                        ty = ty; level = level; work = exposed.work;
                     });
                     Var _ => Result.Err EnumCandidate U8 7;
                     Def _ => Result.Err EnumCandidate U8 7;
@@ -2573,7 +2629,24 @@ enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
                     Atom _ => Result.Err EnumCandidate U8 7;
                 };
             };
-        };
+};
+enumSampleCandidate = \ (s : Check) (branch : Node)
+    (fields : List Term) (work : Nat)
+    -> Result EnumCandidate U8 = ^ applyEnumSamples s fields
+        branch.term work {
+    Err code => Result.Err EnumCandidate U8 code;
+    Ok applied => ^ kernel.infer s.fuel s.families s.defs s.context
+        applied.value applied.work {
+        Err code => Result.Err EnumCandidate U8 (mapKernel code);
+        Ok result => enumCandidateType s result.value result.work;
+    };
+};
+enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
+    -> Result EnumCandidate U8 = ^ independentArmType s branch fields {
+    Err code => Result.Err EnumCandidate U8 code;
+    Ok candidate => ^ candidate.value {
+        None => enumSampleCandidate s branch fields candidate.work;
+        Some ty => enumCandidateType s ty candidate.work;
     };
 };
 enumBase = \ (s : Check) (t : Row) (source : Bytes)
@@ -2900,17 +2973,6 @@ withWordArm = \ (arm : EnumArm) (width : U8) -> EnumArm = &{
             width = width; term = arm.branch.term;
         });
         first = arm.branch.first; end = arm.branch.end;
-    };
-};
-claimAfterFields = \ (fields : List Term) (claim : Term)
-    -> Option Term = ^ fields {
-    Nil => Option.Some Term claim;
-    Cons _ rest => ^ claim {
-        Pi pair => claimAfterFields rest pair.right;
-        Var _ => Option.None Term; Def _ => Option.None Term;
-        Sort _ => Option.None Term; Lam _ => Option.None Term;
-        App _ => Option.None Term; Let _ => Option.None Term;
-        Record _ => Option.None Term; Atom _ => Option.None Term;
     };
 };
 sampledArmType = \ (s : Check) (arm : EnumArm) (fields : List Term)

@@ -1,0 +1,5 @@
+&{ Bool; Option; } = .seed.core;
+\ (item : Option Bool) -> Bool = ^ item {
+    Some flag => flag;
+    None => Bool.False;
+}

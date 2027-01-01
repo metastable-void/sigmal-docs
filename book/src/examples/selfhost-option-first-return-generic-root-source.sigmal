@@ -1,0 +1,5 @@
+&{ Option; } = .seed.core;
+\ (A : $ { 0 }) (fallback : A) (item : Option A) -> A = ^ item {
+    Some value => value;
+    None => fallback;
+}
