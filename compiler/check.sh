@@ -1487,6 +1487,11 @@ case $(uname -s):$(uname -m) in
             "$work/root-lt-word8-rust.cbor"
         "$work/dependent-proof-caller" --stdin-op \
             < "$work/root-eq-word8-rust.cbor"
+        "$cli" prove \
+            < book/src/examples/selfhost-eq-word64-open.sigmal \
+            > "$work/eq-word64-open.cbor"
+        "$work/dependent-proof-caller" --stdin-op-width \
+            < "$work/eq-word64-open.cbor"
         "$work/dependent-proof-caller" --stdin-op-no-u8 \
             < book/src/examples/selfhost-eq-word8-no-u8-role.cbor
         "$cli" prove \

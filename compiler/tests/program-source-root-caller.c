@@ -403,6 +403,10 @@ int main(int argc, char **argv) {
             {"lowWord", "U64", "U32", 1},
             {"widen", "U8", "U32", 1},
             {"widenWord", "U32", "U64", 1},
+            {"bitOr64", "U64", "U64", 2},
+            {"eqWord64", "U64", "Bool", 2},
+            {"shiftLeft64", "U64", "U64", 2},
+            {"wrapAdd8", "U8", "U8", 2},
         };
         for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
             char text[256];
@@ -426,6 +430,28 @@ int main(int argc, char **argv) {
         if (source("seed",
                    "&{ U8; U32; lowByte; } = .seed.machine; "
                    "\\ (x : U8) -> U8 = lowByte x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 60;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U8; U64; eqWord64; } = .seed.machine; "
+                   "\\ (x : U8) -> Bool = eqWord64 x 1",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 7)
+            return 60;
+        if (source("seed",
+                   "&{ Bool; } = .seed.core; "
+                   "&{ U64; eqWord64; } = .seed.machine; "
+                   "\\ (P : Bool -> $ { 0 }) "
+                   "(x : P (eqWord64 1 2)) -> P Bool.False = x",
+                   answer, sizeof(answer), &length) != 4 ||
+            length != 1 || answer[0] != 2)
+            return 60;
+        if (source("seed",
+                   "&{ U64; bitOr64; shiftLeft64; } = .seed.machine; "
+                   "\\ (P : (U64 -> U64 -> U64) -> $ { 0 }) "
+                   "(x : P bitOr64) -> P shiftLeft64 = x",
                    answer, sizeof(answer), &length) != 4 ||
             length != 1 || answer[0] != 7)
             return 60;

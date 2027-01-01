@@ -1,0 +1,3 @@
+&{ Bool; } = .std.core;
+&{ U64; eqWord64; } = .machine;
+\ (x : U64) (y : U64) -> Bool = eqWord64 x y

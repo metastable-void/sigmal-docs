@@ -115,6 +115,7 @@ int main(int argc, char **argv) {
     if ((argc == 2 && (strcmp(argv[1], "--stdin") == 0 ||
                        strcmp(argv[1], "--stdin-bool") == 0 ||
                        strcmp(argv[1], "--stdin-op") == 0 ||
+                       strcmp(argv[1], "--stdin-op-width") == 0 ||
                        strcmp(argv[1], "--stdin-op-no-u8") == 0 ||
                        strcmp(argv[1], "--stdin-op-matrix") == 0 ||
                        strcmp(argv[1], "--stdin-op-mixed") == 0 ||
@@ -192,6 +193,18 @@ int main(int argc, char **argv) {
             package[site] = 0x82;
             package[site + 3] = 'x';
             return replay(package, length) == 4 ? 0 : 241;
+        }
+        if (strcmp(argv[1], "--stdin-op-width") == 0) {
+            static const uint8_t marker[] = "\x82\x15\x68" "eqWord64";
+            size_t site = 0;
+            while (site + sizeof(marker) - 1 <= length &&
+                   memcmp(package + site, marker, sizeof(marker) - 1) != 0)
+                ++site;
+            if (site + sizeof(marker) - 1 > length ||
+                replay(package, length) != 257)
+                return 250;
+            memcpy(package + site + 3, "wrapAdd8", 8);
+            return replay(package, length) == 1 ? 0 : 251;
         }
         if (strcmp(argv[1], "--stdin-op-no-u8") == 0) {
             if (length < 37 || package[14] != 3 ||

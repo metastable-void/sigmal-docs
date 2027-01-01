@@ -9,7 +9,7 @@
 :: and closed Nat, Unit, word, or nested closed record fields.
 :: Result construction checks both payload types; Result elimination is
 :: outside this seed.
-:: Version 3 admits the twelve checked machine operations used by the token seed.
+:: Version 3 admits sixteen checked machine operations used by the token and parser seeds.
 :: Closed eqWord8 and ltWord8 calls fold; other closed calls are unsupported.
 :: Calls on unknown words stay neutral.
 :: shortcut: compare this fold with the ordinary U8Ops definitions before

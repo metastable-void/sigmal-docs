@@ -45,7 +45,7 @@ cons = List.Cons U8;
 :: DECISION(2026-12-31): Keep machine operations in a closed kernel enum. Why: a proof name cannot add a reduction or a new constant. Rejected: an open operation-name registry (it would extend the trusted core).
 MachineOp = #{ EqWord8; LtWord8; LtWord; LtWord64; BitAnd64;
     ShiftRight64; WrapAdd64; WrapSub; LowByte; LowWord; Widen;
-    WidenWord; };
+    WidenWord; BitOr64; EqWord64; ShiftLeft64; WrapAdd8; };
 :: Width zero means no second argument or a Bool result.
 OpSpec = &{ id : U8; name : Bytes; input : U8; second : U8; output : U8; };
 opSpec = \ (operation : MachineOp) -> OpSpec = ^ operation {
@@ -73,8 +73,20 @@ opSpec = \ (operation : MachineOp) -> OpSpec = ^ operation {
         input = 8; second = 0; output = 32; };
     WidenWord => &{ id = 11; name = bytes.toList b"widenWord";
         input = 32; second = 0; output = 64; };
+    BitOr64 => &{ id = 12; name = bytes.toList b"bitOr64";
+        input = 64; second = 64; output = 64; };
+    EqWord64 => &{ id = 13; name = bytes.toList b"eqWord64";
+        input = 64; second = 64; output = 0; };
+    ShiftLeft64 => &{ id = 14; name = bytes.toList b"shiftLeft64";
+        input = 64; second = 64; output = 64; };
+    WrapAdd8 => &{ id = 15; name = bytes.toList b"wrapAdd8";
+        input = 8; second = 8; output = 8; };
 };
-machineOps = List.Cons MachineOp MachineOp.EqWord8
+machineOps = List.Cons MachineOp MachineOp.BitOr64
+    (List.Cons MachineOp MachineOp.EqWord64
+    (List.Cons MachineOp MachineOp.ShiftLeft64
+    (List.Cons MachineOp MachineOp.WrapAdd8
+    (List.Cons MachineOp MachineOp.EqWord8
     (List.Cons MachineOp MachineOp.LtWord8
     (List.Cons MachineOp MachineOp.LtWord
     (List.Cons MachineOp MachineOp.LtWord64
@@ -86,7 +98,7 @@ machineOps = List.Cons MachineOp MachineOp.EqWord8
     (List.Cons MachineOp MachineOp.LowWord
     (List.Cons MachineOp MachineOp.Widen
     (List.Cons MachineOp MachineOp.WidenWord
-        (List.Nil MachineOp))))))))))));
+        (List.Nil MachineOp))))))))))))))));
 Atom = #{ Nat; Unit; Word(width : U8); UnitValue; Number(value : U64);
     Bits(info : &{ width : U8; value : U64; }); Successor;
     NatRec(level : Nat);
@@ -1119,6 +1131,8 @@ byteComparison = \ (operation : MachineOp) (a : U64) (b : U64)
     WrapAdd64 => Option.None Bool; WrapSub => Option.None Bool;
     LowByte => Option.None Bool; LowWord => Option.None Bool;
     Widen => Option.None Bool; WidenWord => Option.None Bool;
+    BitOr64 => Option.None Bool; EqWord64 => Option.None Bool;
+    ShiftLeft64 => Option.None Bool; WrapAdd8 => Option.None Bool;
 };
 foldByte = \ (normalize : Term -> Nat -> Result (Progress Term) U8)
     (families : Families) (call : ByteCall) (right : Term) (work : Nat)
