@@ -42,22 +42,24 @@ step = lam nat (lam listNat (lam nat
 listRec = app (app (app (app (app
     (Term.Atom (Atom.Rec (&{ family = 2; level = 0; }))) nat)
     motive) (Term.Atom (Atom.Number 0))) step) one;
-:: shortcut: Nat and Unit use the writer's fixed first slots; generalize them for arbitrary imported family orders.
-resultFamilies = List.Cons Family Family.ProfileNat
-    (List.Cons Family Family.ProfileUnit
-    (List.Cons Family Family.ProfileResult (List.Nil Family)));
+resultFamilies = List.Cons Family Family.ProfileResult
+    (List.Cons Family Family.ProfileNat
+    (List.Cons Family Family.ProfileUnit (List.Nil Family)));
 unitType = Term.Atom Atom.Unit;
-resultType = app (app (Term.Atom (Atom.FamilyRef 2)) nat) unitType;
+resultType = app (app (Term.Atom (Atom.FamilyRef 0)) nat) unitType;
 resultClaim = pi resultType nat;
 resultMotive = lam resultType nat;
 resultOkArm = lam nat (Term.Var 0);
 resultErrArm = lam unitType (Term.Atom (Atom.Number 0));
 resultFold = app (app (app (app (app (app
-    (Term.Atom (Atom.Rec (&{ family = 2; level = 0; }))) nat)
+    (Term.Atom (Atom.Rec (&{ family = 0; level = 0; }))) nat)
     unitType) resultMotive) resultOkArm) resultErrArm) (Term.Var 0);
 resultEvidence = lam resultType resultFold;
+shiftedNatRec = app (app (app (app (Term.Atom (Atom.NatRec 0)) nat)
+    (Term.Atom (Atom.Number 0))) (Term.Atom (Atom.Number 0)))
+    (Term.Atom (Atom.Number 0));
 resultHeader = .std.core.bytes.toList
-    b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x82\x67profile\x66Result\x80";
+    b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x66Result\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x80";
 families = List.Cons Family Family.ProfileNat
     (List.Cons Family Family.ProfileUnit
     (List.Cons Family Family.ProfileList (List.Nil Family)));
@@ -88,17 +90,29 @@ wordPrefix = .std.core.bytes.toList
     b"\x88\x6csigmal-proof\x02\x65first\x80\x81";
 wordFamilies = List.Cons Family (Family.ProfileWord 32)
     (List.Nil Family);
-wrongSlots = List.Cons Family (Family.ProfileWord 32)
-    (List.Cons Family Family.ProfileNat (List.Nil Family));
-forwardFamilies = List.Cons Family (Family.Structural (&{
+missingNat = List.Cons Family (Family.ProfileWord 32)
+    (List.Cons Family Family.ProfileUnit (List.Nil Family));
+forwardFamilies = List.Cons Family Family.ProfileList
+    (List.Cons Family (Family.Structural (&{
     level = 0;
     keys = List.Cons Bytes (.std.core.bytes.toList b"Value")
         (List.Nil Bytes);
     fields = List.Cons (List Term)
-        (List.Cons Term (Term.Atom (Atom.Word 32))
+        (List.Cons Term (app (Term.Atom (Atom.FamilyRef 0))
+            (Term.Atom (Atom.Word 32)))
             (List.Nil Term))
         (List.Nil (List Term));
-})) wordFamilies;
+})) wordFamilies);
+forwardRefFamilies = List.Cons Family Family.ProfileList
+    (List.Cons Family (Family.Structural (&{
+        level = 0;
+        keys = List.Cons Bytes (.std.core.bytes.toList b"Value")
+            (List.Nil Bytes);
+        fields = List.Cons (List Term)
+            (List.Cons Term (app (Term.Atom (Atom.FamilyRef 0))
+                (Term.Atom (Atom.FamilyRef 2))) (List.Nil Term))
+            (List.Nil (List Term));
+    })) (List.Cons Family Family.ProfileUnit (List.Nil Family)));
 wordClaim = Term.Atom (Atom.Word 32);
 wordValue = Term.Atom (Atom.Bits (&{
     width = 32; value = 4294967295;
@@ -207,10 +221,10 @@ emitResult = \ (fuel : Nat) -> Result Bytes Bytes =
         };
     };
 };
-rejectWrongSlots = \ (fuel : Nat) -> Result Bytes Bytes =
-    ^ writer.encodeTerm fuel wrongSlots nat nil {
+rejectMissingNat = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ writer.encodeTerm fuel missingNat nat nil {
     Err code => ^ eqWord8 code 2 {
-        True => error 2;
+        True => error 6;
         False => error 1;
     };
     Ok _ => error 1;
@@ -218,7 +232,15 @@ rejectWrongSlots = \ (fuel : Nat) -> Result Bytes Bytes =
 rejectForwardField = \ (fuel : Nat) -> Result Bytes Bytes =
     ^ writer.encodeFamilies forwardFamilies forwardFamilies 0 nil {
     Err code => ^ eqWord8 code 2 {
-        True => error 2;
+        True => error 8;
+        False => error 1;
+    };
+    Ok _ => error 1;
+};
+rejectForwardRef = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ writer.encodeFamilies forwardRefFamilies forwardRefFamilies 0 nil {
+    Err code => ^ eqWord8 code 2 {
+        True => error 12;
         False => error 1;
     };
     Ok _ => error 1;
@@ -227,10 +249,36 @@ rejectInvalidBits = \ (fuel : Nat) -> Result Bytes Bytes =
     ^ writer.encodeTerm fuel wordFamilies
         (Term.Atom (Atom.Bits (&{ width = 8; value = 300; }))) nil {
     Err code => ^ eqWord8 code 2 {
-        True => error 2;
+        True => error 9;
         False => error 1;
     };
     Ok _ => error 1;
+};
+checkShiftedProfiles = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ writer.encodeTerm fuel resultFamilies (Term.Atom Atom.UnitValue) nil {
+    Err code => error code;
+    Ok value => ^ kernel.sameBytes value
+        (.std.core.bytes.toList b"\x83\x0b\x02\x82\x00\x64unit") {
+        False => error 1;
+        True => ^ writer.encodeTerm fuel resultFamilies
+            (Term.Atom Atom.Successor) nil {
+            Err code => error code;
+            Ok successor => ^ kernel.sameBytes successor
+                (.std.core.bytes.toList b"\x83\x0b\x01\x82\x00\x61S") {
+                False => error 1;
+                True => ^ writer.encodeTerm fuel resultFamilies
+                    shiftedNatRec nil {
+                    Err code => error code;
+                    Ok recursor => ^ kernel.sameBytes recursor
+                        (.std.core.bytes.toList
+                            b"\x88\x0c\x01\x00\x80\x82\x0a\x01\x82\x82\x82\x00\x64Zero\x83\x13\x81\x00\x00\x82\x82\x00\x61S\x83\x13\x81\x00\x00\x80\x83\x13\x81\x00\x00") {
+                        False => error 1;
+                        True => Result.Ok Bytes Bytes (cons 1 nil);
+                    };
+                };
+            };
+        };
+    };
 };
 \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = {
     fuel = .std.low.convert.u32.nat allowance;
@@ -264,14 +312,20 @@ rejectInvalidBits = \ (fuel : Nat) -> Result Bytes Bytes =
                 False => ^ eqWord8 tag 1 {
                 False => ^ eqWord8 tag 2 {
                     False => ^ eqWord8 tag 6 {
-                        True => rejectWrongSlots fuel;
+                        True => rejectMissingNat fuel;
                         False => ^ eqWord8 tag 8 {
                             True => rejectForwardField fuel;
                             False => ^ eqWord8 tag 9 {
                                 True => rejectInvalidBits fuel;
                                 False => ^ eqWord8 tag 10 {
                                     True => emitResult fuel;
-                                    False => error 2;
+                                    False => ^ eqWord8 tag 11 {
+                                        True => checkShiftedProfiles fuel;
+                                        False => ^ eqWord8 tag 12 {
+                                            True => rejectForwardRef fuel;
+                                            False => error 2;
+                                        };
+                                    };
                                 };
                             };
                         };

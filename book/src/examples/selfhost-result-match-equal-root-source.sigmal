@@ -1,0 +1,5 @@
+&{ Nat; Result; } = .seed.core;
+\ (item : Result Nat Nat) -> Nat = ^ item {
+    Ok value => value;
+    Err _ => 0;
+}

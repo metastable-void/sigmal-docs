@@ -17,9 +17,11 @@ int main(int argc, char **argv) {
     static const uint8_t word32[] = {7};
     static const uint8_t result[] = {10};
     static const uint8_t bad_key[] = {5};
-    static const uint8_t invalid[] = {6};
+    static const uint8_t missing_nat[] = {6};
     static const uint8_t forward_field[] = {8};
     static const uint8_t invalid_bits[] = {9};
+    static const uint8_t shifted_profiles[] = {11};
+    static const uint8_t forward_ref[] = {12};
     static const uint8_t trailing[] = {1, 7};
     uint8_t output[4096] = {0};
     size_t length = 0;
@@ -52,17 +54,24 @@ int main(int argc, char **argv) {
     if (selfhostListWriter(bad_key, sizeof(bad_key), 8192, output,
                            sizeof(output), &length, scratch, 4194304) != 4 ||
         length != 1 || output[0] != 5 ||
-        selfhostListWriter(invalid, sizeof(invalid), 8192, output,
+        selfhostListWriter(missing_nat, sizeof(missing_nat), 8192, output,
                            sizeof(output), &length, scratch, 4194304) != 4 ||
-        length != 1 || output[0] != 2 ||
+        length != 1 || output[0] != 6 ||
         selfhostListWriter(forward_field, sizeof(forward_field), 8192,
                            output, sizeof(output), &length, scratch,
                            4194304) != 4 ||
-        length != 1 || output[0] != 2 ||
+        length != 1 || output[0] != 8 ||
         selfhostListWriter(invalid_bits, sizeof(invalid_bits), 8192,
                            output, sizeof(output), &length, scratch,
                            4194304) != 4 ||
-        length != 1 || output[0] != 2 ||
+        length != 1 || output[0] != 9 ||
+        selfhostListWriter(shifted_profiles, sizeof(shifted_profiles), 8192,
+                           output, sizeof(output), &length, scratch,
+                           4194304) != 0 ||
+        length != 1 || output[0] != 1 ||
+        selfhostListWriter(forward_ref, sizeof(forward_ref), 8192, output,
+                           sizeof(output), &length, scratch, 4194304) != 4 ||
+        length != 1 || output[0] != 12 ||
         selfhostListWriter(trailing, sizeof(trailing), 8192, output,
                            sizeof(output), &length, scratch, 4194304) != 4 ||
         length != 1 || output[0] != 2)
