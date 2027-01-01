@@ -17,8 +17,8 @@ rootValue = .sourceRootValue;
 :: allowance restarts per item, while checked work accumulates across items.
 :: shortcut: this fixture uses one fixed root. General interfaces and
 :: storage-backed checked state remain separate work.
-:: shortcut: accepted and rejected native steps retain scratch; exhausted
-:: checking work requires a reset and replay with a larger allowance.
+:: shortcut: state-changing steps retain native scratch; exhausted checking
+:: work requires a reset and replay with a larger allowance.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;

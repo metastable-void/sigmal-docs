@@ -21,6 +21,12 @@ int check_free_retained(void) {
     for (size_t i = 0; i < (size_t)scratch[5]; ++i)
         moved[i] = scratch[i];
     const uint64_t committed = moved[5];
+    const uint64_t state = moved[6];
+    if (freeRetained(1, first, 0, output, sizeof output, &length,
+                     moved, 4096) != 0 || length != 2 ||
+        output[0] != 1 || output[1] != 10 ||
+        moved[5] != committed || moved[6] != state)
+        return 6;
     output[0] = 0xa5;
     length = 99;
     if (freeRetained(1, first, 1, output, 0, &length, moved, 4096) != 3 ||
@@ -34,9 +40,16 @@ int check_free_retained(void) {
                      moved, 4096) != 0 ||
         length != 3 || output[0] != 0 || output[1] != 7 || output[2] != 9)
         return 4;
+    const uint64_t completed_heap = moved[5], completed_state = moved[6];
     if (freeRetained(1, first, 1, output, sizeof output, &length,
-                     moved, 4096) != 4 || length != 0)
+                     moved, 4096) != 4 || length != 0 ||
+        moved[5] != completed_heap || moved[6] != completed_state)
         return 5;
+    if (freeRetained(1, first, 0, output, sizeof output, &length,
+                     moved, 4096) != 0 || length != 3 ||
+        output[0] != 0 || output[1] != 7 || output[2] != 9 ||
+        moved[5] != completed_heap || moved[6] != completed_state)
+        return 7;
     return 0;
 }
 

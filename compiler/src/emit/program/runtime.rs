@@ -1203,7 +1203,8 @@ output_write_more:
         plain_status
     };
     if retained {
-        ir.push_str("output_success:\n  %retained_heap = load i64, ptr %heap_slot, align 1\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %retained_heap, ptr %committed_heap_slot, align 1\n");
+        // DECISION(2027-01-02): Reuse the committed heap for an unchanged returned state. Why: memo overlays keep old cells immutable, and the reply is already copied.
+        ir.push_str("output_success:\n  %retained_heap = load i64, ptr %heap_slot, align 1\n  %same_state = icmp eq i64 %retained_state, %retained_state_input\n  %reuse_heap = and i1 %resume_flag, %same_state\n  %old_heap = load i64, ptr %committed_heap_slot, align 1\n  %next_heap = select i1 %reuse_heap, i64 %old_heap, i64 %retained_heap\n  store i64 %retained_state, ptr %state_slot, align 1\n  store i64 %next_heap, ptr %committed_heap_slot, align 1\n");
     }
     let label = if retained { "" } else { "output_success:\n" };
     if size == "i32" {

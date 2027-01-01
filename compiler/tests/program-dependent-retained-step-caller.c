@@ -42,17 +42,26 @@ int main(void) {
         return 2;
     if (feed(1, 1, first, sizeof output, &size) != 0 || size != 0)
         return 3;
+    uint64_t committed = scratch[5], old_state = scratch[6];
     if (feed(1, 1, "\n&{ U8; U8; } = .seed.machine;",
              sizeof output, &size) != 4 || size != 1 || output[0] != 6)
         return 4;
+    if (scratch[5] != committed || scratch[6] != old_state)
+        return 15;
     if (feed(1, 1, "\n&{ U8; Missing; } = .seed.machine;",
              sizeof output, &size) != 4 || size != 1 || output[0] != 7)
         return 10;
+    if (scratch[5] != committed || scratch[6] != old_state)
+        return 16;
     if (feed(1, 1, second, sizeof output, &size) != 0 || size != 0)
         return 5;
+    committed = scratch[5];
+    old_state = scratch[6];
     if (feed(1, 0, "Missing", sizeof output, &size) != 4 || size != 1 ||
         output[0] != 5)
         return 14;
+    if (scratch[5] != committed || scratch[6] != old_state)
+        return 17;
     uint64_t heap = scratch[5], state = scratch[6];
     if (feed(1, 0, last, 1, &size) != 3 || size <= 1 ||
         scratch[5] != heap || scratch[6] != state)

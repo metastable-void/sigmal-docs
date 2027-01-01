@@ -204,6 +204,8 @@ enum { SIGMAL_INT_PROGRAM_IR = 22, SIGMAL_INT_PROGRAM_OBJECT = 23 };
    not borrowed memory or OS grants. A failed resume can change transient
    header words 0 through 4 and 7; it preserves words 5 and 6 and the data
    cells from 8 up to the committed boundary. The next call resets word 7.
+   A resumed call returning the exact saved state keeps scratch[5] unchanged
+   after copying its output. Rebuilding an equal state can still append cells.
    Committed data cells are append-only and are not reclaimed during a run;
    long sessions can exhaust scratch. */
 enum { SIGMAL_RETAINED_PROGRAM_IR = 20, SIGMAL_RETAINED_PROGRAM_OBJECT = 21 };

@@ -77,9 +77,10 @@ int check_retained(void) {
                        shared_scratch, 8192) != 0 ||
         length != 1 || output[0] != 40)
         return 11;
+    const uint64_t shared_committed = shared_scratch[5];
     if (retainedShared(1, forty, 40, output, sizeof output, &length,
                        shared_scratch, 8192) != 0 ||
-        length != 1 || output[0] != 40)
+        length != 1 || output[0] != 40 || shared_scratch[5] != shared_committed)
         return 12;
     static uint64_t closure_scratch[16384];
     static uint64_t closure_snapshot[16384];
