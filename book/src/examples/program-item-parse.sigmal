@@ -330,33 +330,41 @@ closeAscription = \ (left : Tree) (rest : List Frame)
         };
     };
 };
-closeBodies = \ (frames : List Frame) (current : Option Tree)
-    (arrows : List Tree) (rows : Entries) (depth : U8) (previous : U64)
-    (closing : Bool)
+closeBodies = \ (frames : List Frame)
+    -> Option Tree -> List Tree -> Entries -> U8 -> U64 -> Bool
     -> Result State U8 = ^ frames {
-    Nil => Result.Ok State U8 (&{
-        frames = frames; arrows = arrows; depth = depth;
+    Nil => \ (current : Option Tree) (arrows : List Tree)
+        (rows : Entries) (depth : U8) (previous : U64) (closing : Bool)
+        -> Result State U8 = Result.Ok State U8 (&{
+        frames = List.Nil Frame; arrows = arrows; depth = depth;
         current = current; previous = previous; rows = rows;
     });
-    Cons frame rest => ^ frame {
+    Cons frame rest => \ (current : Option Tree) (arrows : List Tree)
+        (rows : Entries) (depth : U8) (previous : U64) (closing : Bool)
+        -> Result State U8 = ^ frame {
         Group _ => Result.Ok State U8 (&{
-            frames = frames; arrows = arrows; depth = depth;
+            frames = List.Cons Frame frame rest;
+            arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
         Match _ => Result.Ok State U8 (&{
-            frames = frames; arrows = arrows; depth = depth;
+            frames = List.Cons Frame frame rest;
+            arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
         Enum _ => Result.Ok State U8 (&{
-            frames = frames; arrows = arrows; depth = depth;
+            frames = List.Cons Frame frame rest;
+            arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
         Record _ => Result.Ok State U8 (&{
-            frames = frames; arrows = arrows; depth = depth;
+            frames = List.Cons Frame frame rest;
+            arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
         Block _ => Result.Ok State U8 (&{
-            frames = frames; arrows = arrows; depth = depth;
+            frames = List.Cons Frame frame rest;
+            arrows = arrows; depth = depth;
             current = current; previous = previous; rows = rows;
         });
         Ascription left => ^ closeAscription left rest current arrows
@@ -381,7 +389,7 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
                         ^ eqWord8 deepest 63 {
                             True => Result.Err State U8 4;
                             False => {
-                                tree : Tree = &{ kind = 7;
+                                tree = &{ kind = 7 : U8;
                                     first = info.base.first; end = done.tree.end;
                                     depth = wrapAdd8 deepest 1; };
                                 rows = entry (&{ kind = 7;
@@ -420,7 +428,8 @@ closeBodies = \ (frames : List Frame) (current : Option Tree)
             Name => Result.Err State U8 1;
             Colon _ => Result.Err State U8 1;
             Domain _ => Result.Ok State U8 (&{
-                frames = frames; arrows = arrows; depth = depth;
+                frames = List.Cons Frame frame rest;
+                arrows = arrows; depth = depth;
                 current = current; previous = previous; rows = rows;
             });
             Arrow _ => Result.Err State U8 1;

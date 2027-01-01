@@ -35,6 +35,34 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
+# DECISION(2027-01-01): Check closeBodies with typed dependency stubs. Why: the Sigmal frontend does not yet check the full parser. Rejected: copying closeBodies into a fixture (it could drift).
+for boundary in Step closeBodies badMatchToken; do
+    if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
+        printf '%s\n' "parser body boundary $boundary is missing" >&2
+        exit 1
+    fi
+done
+sed -e '/^Step =/,$d' -e '/^::/d' \
+    -e 's/= \.std\.core;/= .seed.core;/' \
+    -e 's/= \.machine;/= .seed.machine;/' \
+    book/src/examples/program-item-parse.sigmal \
+    > "$work/parser-bodies.sigmal"
+cat book/src/examples/selfhost-parser-close-bodies-stubs.sigmal \
+    >> "$work/parser-bodies.sigmal"
+sed -n '/^closeBodies = /,/^badMatchToken = /{
+    /^badMatchToken = /d
+    /^::/d
+    p
+}' book/src/examples/program-item-parse.sigmal \
+    >> "$work/parser-bodies.sigmal"
+printf '%s\n' 'closeBodies' >> "$work/parser-bodies.sigmal"
+"$work/source-caller" < "$work/parser-bodies.sigmal" \
+    > "$work/parser-bodies.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/parser-bodies.cbor" > "$work/parser-bodies-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/parser-bodies.sigmal" > "$work/parser-bodies-rust.cbor"
+cmp "$work/parser-bodies-replayed.cbor" "$work/parser-bodies-rust.cbor"
 "$work/source-caller" \
     < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
     > "$work/closed-record.cbor"

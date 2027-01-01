@@ -1,0 +1,13 @@
+finishArrows = \ (_ : List Tree) (right : Tree) (rows : Entries)
+    -> Result Merged U8 = Result.Ok Merged U8 (&{ tree = right; rows = rows; });
+merge = \ (_ : Option Tree) (right : Tree) (rows : Entries)
+    -> Result Merged U8 = Result.Ok Merged U8 (&{ tree = right; rows = rows; });
+closeOuter = \ (_ : List BinderType) (right : Tree) (rows : Entries)
+    -> Result Merged U8 = Result.Ok Merged U8 (&{ tree = right; rows = rows; });
+closeAscription = \ (_ : Tree) (rest : List Frame) (current : Option Tree)
+    (arrows : List Tree) (rows : Entries) (depth : U8) (previous : U64)
+    -> Result State U8 = Result.Ok State U8 (&{
+        frames = rest; arrows = arrows; depth = depth;
+        current = current; previous = previous; rows = rows;
+    });
+hasCloser = \ (_ : List Frame) -> Bool = Bool.False;

@@ -269,6 +269,15 @@ int check_item_parse(void) {
         !equal(output, 3, 6, 11, 12) ||
         !equal(output, 6, 7, 0, 26) || !equal(output, 7, 7, 3, 26))
         return 189;
+    static const uint8_t nested_call[] = {
+        1, 40, 92, 40, 1, 58, 1, 41, 128, 1, 61, 1, 41, 1, 5,
+    };
+    for (size_t i = 0; i < sizeof(nested_call); ++i)
+        token(input + i * 17, nested_call[i], i, i + (i < 14));
+    if (run(input, sizeof(nested_call), output, &length) != 0 ||
+        length != 9 * 17 || !equal(output, 5, 7, 1, 13) ||
+        !equal(output, 6, 4, 0, 13) || !equal(output, 8, 4, 0, 14))
+        return 215;
     token(input, 1, UINT64_C(0x100000002), UINT64_C(0x100000003));
     token(input + 17, 5, UINT64_C(0x100000003), UINT64_C(0x100000003));
     if (run(input, 2, output, &length) != 0 || length != 17 ||
