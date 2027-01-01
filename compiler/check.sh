@@ -1597,6 +1597,32 @@ case $(uname -s):$(uname -m) in
             > "$work/parser-closer-group-first-rust.cbor"
         cmp "$work/parser-closer-group-first-rust.cbor" \
             "$work/parser-closer-rust.cbor"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-closer-group-first.sigmal" \
+            > "$work/parser-closer-group-first.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/parser-closer-group-first.cbor" \
+            > "$work/parser-closer-group-first-replayed.cbor"
+        cmp "$work/parser-closer-group-first-replayed.cbor" \
+            "$work/parser-closer-rust.cbor"
+        sed 's/Group _ => Bool.True;/Group base => base.parent;/' \
+            "$work/parser-closer-group-first.sigmal" \
+            > "$work/parser-closer-wrong.sigmal"
+        if cmp -s "$work/parser-closer-group-first.sigmal" \
+            "$work/parser-closer-wrong.sigmal"; then
+            printf '%s\n' 'parser closer wrong-type case did not change source' >&2
+            exit 1
+        fi
+        if "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-closer-wrong.sigmal" > /dev/null \
+            2> "$work/parser-closer-wrong.err"; then
+            printf '%s\n' 'parser closer wrong type was accepted' >&2
+            exit 1
+        else
+            test "$?" -eq 66
+            grep -Fq 'token prefix: status 4, code 7' \
+                "$work/parser-closer-wrong.err"
+        fi
         sed 's/Group(base : Base)/Group(children : List Frame)/' \
             "$stored_source" > "$work/stored-container-list-self.sigmal"
         if "$work/root-source-caller" --check-token-prefix \

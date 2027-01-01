@@ -264,7 +264,7 @@ nextMatch = \ (s : State) (rest : List Frame) (info : MatchFrame)
     }) rows end);
 maxDepth = \ (a : U8) (b : U8) -> U8 =
     ^ ltWord8 a b { True => b; False => a; };
-:: DECISION(2027-01-01): Start the Frame match with Ascription. Why: the source checker can sample Tree to infer the result. Rejected: Group first (its Base payload needs nested container sampling).
+:: DECISION(2027-01-01): Start the Frame match with Ascription. Why: it checked before closed container sampling was added. Rejected: Group first at that point (its Base payload had no supported sample).
 hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
     Nil => Bool.False;
     Cons frame rest => ^ frame {

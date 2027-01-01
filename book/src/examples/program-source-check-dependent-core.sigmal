@@ -1104,7 +1104,42 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False; Record _ => Bool.False;
 };
-samplePrimitiveField = \ (term : Term) -> Option Term = ^ term {
+emptyContainer = \ (family : Nat) (key : Bytes) (element : Term)
+    -> Term = app (Term.Atom (Atom.ConstructorRef (&{
+        family = family; key = key;
+    }))) element;
+:: DECISION(2027-01-01): Sample only variable-free container elements. Why: a record entry leaves each field binder behind. Rejected: using an open Nil or None directly (it can select the wrong variable).
+:: shortcut: dependent container samples need checked record-row substitution.
+:: shortcut: sample traversals and family lookups do not spend work; charge
+:: them before accepting arbitrary-depth field samples.
+closedSampleElement = \ (term : Term) -> Bool = ^ term {
+    Atom atom => ^ atom {
+        Nat => Bool.True; Unit => Bool.True; Word _ => Bool.True;
+        FamilyRef _ => Bool.True;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Bits _ => Bool.False; Successor => Bool.False;
+        NatRec _ => Bool.False; Rec _ => Bool.False;
+        Op _ => Bool.False; ConstructorRef _ => Bool.False;
+    };
+    App pair => ^ closedSampleElement pair.left {
+        False => Bool.False;
+        True => closedSampleElement pair.right;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; Let _ => Bool.False;
+    Record node => ^ node.form {
+        RowEnd => Bool.True;
+        RowField => ^ closedSampleElement node.left {
+            False => Bool.False;
+            True => closedSampleElement node.right;
+        };
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+};
+samplePrimitiveField = \ (families : kernel.Families) (term : Term)
+    -> Option Term = ^ term {
     Atom atom => ^ atom {
         Nat => Option.Some Term (Term.Atom (Atom.Number 0));
         Unit => Option.Some Term (Term.Atom Atom.UnitValue);
@@ -1119,18 +1154,51 @@ samplePrimitiveField = \ (term : Term) -> Option Term = ^ term {
     };
     Var _ => Option.None Term; Def _ => Option.None Term;
     Sort _ => Option.None Term; Pi _ => Option.None Term;
-    Lam _ => Option.None Term; App _ => Option.None Term;
+    Lam _ => Option.None Term;
+    App applied => ^ closedSampleElement applied.right {
+        False => Option.None Term;
+        True => ^ applied.left {
+            Atom atom => ^ atom {
+                FamilyRef family => ^ kernel.familyAt family families {
+                    None => Option.None Term;
+                    Some role => ^ role {
+                        ProfileList => Option.Some Term (emptyContainer family
+                            (.std.core.bytes.toList b"Nil") applied.right);
+                        ProfileOption => Option.Some Term (emptyContainer family
+                            (.std.core.bytes.toList b"None") applied.right);
+                        ProfileNat => Option.None Term;
+                        ProfileUnit => Option.None Term;
+                        ProfileBool => Option.None Term;
+                        ProfileResult => Option.None Term;
+                        ProfileWord _ => Option.None Term;
+                        Structural _ => Option.None Term;
+                    };
+                };
+                Nat => Option.None Term; Unit => Option.None Term;
+                Word _ => Option.None Term; UnitValue => Option.None Term;
+                Number _ => Option.None Term; Bits _ => Option.None Term;
+                Successor => Option.None Term; NatRec _ => Option.None Term;
+                Rec _ => Option.None Term; Op _ => Option.None Term;
+                ConstructorRef _ => Option.None Term;
+            };
+            Var _ => Option.None Term; Def _ => Option.None Term;
+            Sort _ => Option.None Term; Pi _ => Option.None Term;
+            Lam _ => Option.None Term; App _ => Option.None Term;
+            Let _ => Option.None Term; Record _ => Option.None Term;
+        };
+    };
     Let _ => Option.None Term; Record _ => Option.None Term;
 };
-sampleRecordEntries = \ (row : Term) -> Option Term = ^ row {
+sampleRecordEntries = \ (families : kernel.Families) (row : Term)
+    -> Option Term = ^ row {
     Record node => ^ node.form {
         RowEnd => Option.Some Term (Term.Record (&{
             form = RecordForm.EntryEnd; key = nil;
             left = Term.Sort 0; right = Term.Sort 0;
         }));
         RowField => {
-            sample = ^ samplePrimitiveField node.left {
-                None => ^ sampleRecordEntries node.left {
+            sample = ^ samplePrimitiveField families node.left {
+                None => ^ sampleRecordEntries families node.left {
                     None => Option.None Term;
                     Some entries => Option.Some Term (Term.Record (&{
                         form = RecordForm.Literal; key = nil;
@@ -1141,7 +1209,7 @@ sampleRecordEntries = \ (row : Term) -> Option Term = ^ row {
             };
             ^ sample {
                 None => Option.None Term;
-                Some field => ^ sampleRecordEntries node.right {
+                Some field => ^ sampleRecordEntries families node.right {
                     None => Option.None Term;
                     Some rest => Option.Some Term (Term.Record (&{
                         form = RecordForm.EntryField; key = node.key;
@@ -1158,8 +1226,9 @@ sampleRecordEntries = \ (row : Term) -> Option Term = ^ row {
     Lam _ => Option.None Term; App _ => Option.None Term;
     Let _ => Option.None Term; Atom _ => Option.None Term;
 };
-closedFieldSample = \ (term : Term) -> Option Term = ^ term {
-    Record _ => ^ sampleRecordEntries term {
+closedFieldSample = \ (families : kernel.Families) (term : Term)
+    -> Option Term = ^ term {
+    Record _ => ^ sampleRecordEntries families term {
         None => Option.None Term;
         Some entries => Option.Some Term (Term.Record (&{
             form = RecordForm.Literal; key = nil;
@@ -1168,9 +1237,9 @@ closedFieldSample = \ (term : Term) -> Option Term = ^ term {
     };
     Var _ => Option.None Term; Def _ => Option.None Term;
     Sort _ => Option.None Term; Pi _ => Option.None Term;
-    Lam _ => Option.None Term; App _ => Option.None Term;
+    Lam _ => Option.None Term; App _ => samplePrimitiveField families term;
     Let _ => Option.None Term;
-    Atom _ => samplePrimitiveField term;
+    Atom _ => samplePrimitiveField families term;
 };
 unchangedField = \ (term : Term) (work : Nat)
     -> Result (kernel.Progress Term) U8 =
@@ -2465,17 +2534,18 @@ baseReady = \ (s : Check) (t : Row) (subject : MatchSubject)
     };
 };
 :: Closed-field witnesses sample a result type; Rec checks every open arm.
-applyEnumSamples = \ (fields : List Term) (term : Term)
+applyEnumSamples = \ (families : kernel.Families) (fields : List Term)
+    (term : Term)
     -> Option Term = ^ fields {
     Nil => Option.Some Term term;
-    Cons field rest => ^ closedFieldSample field {
+    Cons field rest => ^ closedFieldSample families field {
         None => Option.None Term;
-        Some value => applyEnumSamples rest (app term value);
+        Some value => applyEnumSamples families rest (app term value);
     };
 };
 EnumCandidate = &{ ty : Term; level : Nat; work : Nat; };
 enumCandidate = \ (s : Check) (branch : Node) (fields : List Term)
-    -> Result EnumCandidate U8 = ^ applyEnumSamples fields branch.term {
+    -> Result EnumCandidate U8 = ^ applyEnumSamples s.families fields branch.term {
     None => Result.Err EnumCandidate U8 2;
     Some applied => ^ kernel.infer s.fuel s.families s.defs s.context
         applied s.work {
