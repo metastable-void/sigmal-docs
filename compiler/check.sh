@@ -1453,6 +1453,29 @@ case $(uname -s):$(uname -m) in
             < "$stored_source" > "$work/stored-container-rust.cbor"
         cmp "$work/stored-container-replayed.cbor" \
             "$work/stored-container-rust.cbor"
+        if ! grep -q '^error = ' \
+            book/src/examples/program-item-parse.sigmal; then
+            printf '%s\n' 'parser encode-prefix boundary is missing' >&2
+            exit 1
+        fi
+        sed -e '/^error =/,$d' \
+            -e 's/= \.std\.core;/= .seed.core;/' \
+            -e 's/= \.machine;/= .seed.machine;/' \
+            book/src/examples/program-item-parse.sigmal \
+            > "$work/parser-encode-prefix.sigmal"
+        printf '%s\n' '&{ read64 = read64; token = token; encode = encode; }' \
+            >> "$work/parser-encode-prefix.sigmal"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-encode-prefix.sigmal" \
+            > "$work/parser-encode-prefix.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/parser-encode-prefix.cbor" \
+            > "$work/parser-encode-replayed.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/parser-encode-prefix.sigmal" \
+            > "$work/parser-encode-rust.cbor"
+        cmp "$work/parser-encode-replayed.cbor" \
+            "$work/parser-encode-rust.cbor"
         sed 's/Group(base : Base)/Group(children : List Frame)/' \
             "$stored_source" > "$work/stored-container-list-self.sigmal"
         if "$work/root-source-caller" --check-token-prefix \

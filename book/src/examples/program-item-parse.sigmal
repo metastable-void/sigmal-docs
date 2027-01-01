@@ -34,9 +34,10 @@
 :: add annotated bindings, statement results, and empty Unit blocks later.
 :: shortcut: group a lambda signature before ascribing it; ungrouped
 :: signature ascriptions need an outer-boundary rule in this seed.
-:: shortcut: the dependent source checker accepts closed Nat fields, U8
-:: fields in its byte-list profile, nested closed records, and direct self
-:: fields; other field types need more formation rules.
+:: shortcut: the dependent source checker accepts direct self fields and
+:: closed fields built from Nat, Unit, unsigned words, Bool, earlier
+:: level-zero families, List, Option, and records. Other fields need more
+:: formation rules.
 :: A constructor field domain may contain a record expression. The checker
 :: decides whether its fields form a closed stored record type.
 :: shortcut: a constructor field domain cannot contain a nested enum
@@ -105,14 +106,17 @@ State = &{ frames : List Frame; arrows : List Tree; depth : U8;
 Step = #{ Continue(next : State); Complete(bytes : Bytes);
           Failure(code : U8); };
 
-read64 = \ (n : Nat) (shift : U64) (value : U64) (bytes : Bytes)
-    -> Option Word = ^ n {
-    Zero => Option.Some Word (&{ value = value; rest = bytes; });
-    S k => ^ bytes {
-        Nil => Option.None Word;
-        Cons byte rest => read64 k (wrapAdd64 shift 8)
-            (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
-    };
+:: The Nat match returns the accumulator function, so recursion can change
+:: the accumulator values without changing the decreasing argument.
+read64 = \ (n : Nat) -> U64 -> U64 -> Bytes -> Option Word = ^ n {
+    Zero => \ (shift : U64) (value : U64) (bytes : Bytes)
+        -> Option Word = Option.Some Word (&{ value = value; rest = bytes; });
+    S k => \ (shift : U64) (value : U64) (bytes : Bytes)
+        -> Option Word = ^ bytes {
+            Nil => Option.None Word;
+            Cons byte rest => read64 k (wrapAdd64 shift 8)
+                (bitOr64 value (shiftLeft64 (widenWord (widen byte)) shift)) rest;
+        };
 };
 token = \ (bytes : Bytes) -> Option Token = ^ bytes {
     Nil => Option.None Token;
@@ -133,10 +137,10 @@ u64 = \ (n : U64) (tail : Bytes) -> Bytes =
     (cons (octet n 48) (cons (octet n 56) tail)))))));
 record = \ (kind : U8) (first : U64) (end : U64) (tail : Bytes)
     -> Bytes = cons kind (u64 first (u64 end tail));
-encode = \ (rows : Entries) (tail : Bytes) -> Bytes = ^ rows {
-    Nil => tail;
-    Cons row rest => encode rest
-        (record row.kind row.first row.end tail);
+encode = \ (rows : Entries) -> Bytes -> Bytes = ^ rows {
+    Nil => \ (tail : Bytes) -> Bytes = tail;
+    Cons row rest => \ (tail : Bytes) -> Bytes =
+        encode rest (record row.kind row.first row.end tail);
 };
 error = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
