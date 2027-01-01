@@ -9,6 +9,7 @@
 :: Input byte 4 writes an open dependent projection. Byte 5 checks that a
 :: non-ASCII key is not emitted in this proof profile.
 :: Input byte 7 writes the largest U32 value through the width-generic writer.
+:: Input byte 10 writes an open nominal Result match.
 Bytes = List U8;
 nil = List.Nil U8;
 cons = List.Cons U8;
@@ -41,6 +42,22 @@ step = lam nat (lam listNat (lam nat
 listRec = app (app (app (app (app
     (Term.Atom (Atom.Rec (&{ family = 2; level = 0; }))) nat)
     motive) (Term.Atom (Atom.Number 0))) step) one;
+:: shortcut: Nat and Unit use the writer's fixed first slots; generalize them for arbitrary imported family orders.
+resultFamilies = List.Cons Family Family.ProfileNat
+    (List.Cons Family Family.ProfileUnit
+    (List.Cons Family Family.ProfileResult (List.Nil Family)));
+unitType = Term.Atom Atom.Unit;
+resultType = app (app (Term.Atom (Atom.FamilyRef 2)) nat) unitType;
+resultClaim = pi resultType nat;
+resultMotive = lam resultType nat;
+resultOkArm = lam nat (Term.Var 0);
+resultErrArm = lam unitType (Term.Atom (Atom.Number 0));
+resultFold = app (app (app (app (app (app
+    (Term.Atom (Atom.Rec (&{ family = 2; level = 0; }))) nat)
+    unitType) resultMotive) resultOkArm) resultErrArm) (Term.Var 0);
+resultEvidence = lam resultType resultFold;
+resultHeader = .std.core.bytes.toList
+    b"\x88\x6csigmal-proof\x02\x65first\x80\x83\x82\x67profile\x63Nat\x82\x67profile\x64Unit\x82\x67profile\x66Result\x80";
 families = List.Cons Family Family.ProfileNat
     (List.Cons Family Family.ProfileUnit
     (List.Cons Family Family.ProfileList (List.Nil Family)));
@@ -173,6 +190,23 @@ emitWord = \ (fuel : Nat) -> Result Bytes Bytes =
         };
     };
 };
+emitResult = \ (fuel : Nat) -> Result Bytes Bytes =
+    ^ kernel.checkClaim fuel resultFamilies (List.Nil kernel.Definition)
+        resultClaim resultEvidence fuel {
+    Err code => error code;
+    Ok checked => ^ checked.value {
+        False => error 1;
+        True => ^ writer.encodeTerm fuel resultFamilies resultEvidence nil {
+            Err code => error code;
+            Ok evidence => ^ writer.encodeTerm fuel resultFamilies
+                resultClaim evidence {
+                Err code => error code;
+                Ok claim => Result.Ok Bytes Bytes
+                    (simple.append resultHeader claim);
+            };
+        };
+    };
+};
 rejectWrongSlots = \ (fuel : Nat) -> Result Bytes Bytes =
     ^ writer.encodeTerm fuel wrongSlots nat nil {
     Err code => ^ eqWord8 code 2 {
@@ -235,7 +269,10 @@ rejectInvalidBits = \ (fuel : Nat) -> Result Bytes Bytes =
                             True => rejectForwardField fuel;
                             False => ^ eqWord8 tag 9 {
                                 True => rejectInvalidBits fuel;
-                                False => error 2;
+                                False => ^ eqWord8 tag 10 {
+                                    True => emitResult fuel;
+                                    False => error 2;
+                                };
                             };
                         };
                     };

@@ -15,6 +15,7 @@ int main(int argc, char **argv) {
     static const uint8_t record[] = {3};
     static const uint8_t projection[] = {4};
     static const uint8_t word32[] = {7};
+    static const uint8_t result[] = {10};
     static const uint8_t bad_key[] = {5};
     static const uint8_t invalid[] = {6};
     static const uint8_t forward_field[] = {8};
@@ -41,6 +42,9 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[1], "word32") == 0) {
         input = word32;
         input_len = sizeof(word32);
+    } else if (strcmp(argv[1], "result") == 0) {
+        input = result;
+        input_len = sizeof(result);
     } else if (strcmp(argv[1], "singleton") != 0) {
         return 1;
     }

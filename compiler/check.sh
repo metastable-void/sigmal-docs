@@ -1332,7 +1332,7 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-selfhost-list-writer-caller.c \
             "$work/selfhost-list-writer.o" -o "$work/selfhost-list-writer"
-        for proof_case in singleton rec tree record projection word32; do
+        for proof_case in singleton rec tree record projection word32 result; do
             "$work/selfhost-list-writer" "$proof_case" \
                 > "$work/selfhost-list-writer-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \
@@ -1343,6 +1343,8 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-proof-caller" --stdin \
                 < "$work/selfhost-list-writer-$proof_case-replayed.cbor"
         done
+        cmp "$work/selfhost-list-writer-result-replayed.cbor" \
+            "$work/selfhost-result-elim.cbor"
         cmp "$work/selfhost-list-writer-record-replayed.cbor" \
             "$work/selfhost-record.cbor"
         cmp "$work/selfhost-list-writer-projection-replayed.cbor" \

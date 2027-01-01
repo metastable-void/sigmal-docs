@@ -441,8 +441,11 @@ enumArmTerms = \ (keys : List Bytes) (args : List Term)
     };
 };
 EnumRecView = &{ family : Nat; level : Nat; keys : List Bytes;
+    parameters : List Term; parameterHead : U8;
     motive : Term; arms : List Term; subject : Term; };
 noEnumRec = Option.None EnumRecView;
+resultKeys = List.Cons Bytes (.std.core.bytes.toList b"Ok")
+    (List.Cons Bytes (.std.core.bytes.toList b"Err") (List.Nil Bytes));
 enumRecView = \ (families : kernel.Families) (term : Term)
     -> Option EnumRecView = ^ enumRecSpine term (List.Nil Term) {
     None => noEnumRec;
@@ -458,6 +461,8 @@ enumRecView = \ (families : kernel.Families) (term : Term)
                         Some applied => Option.Some EnumRecView (&{
                             family = spine.info.family;
                             level = spine.info.level; keys = keys;
+                            parameters = List.Nil Term;
+                            parameterHead = 0x80;
                             motive = motive; arms = applied.arms;
                             subject = applied.subject;
                         });
@@ -471,13 +476,37 @@ enumRecView = \ (families : kernel.Families) (term : Term)
                     Some applied => Option.Some EnumRecView (&{
                         family = spine.info.family;
                         level = spine.info.level; keys = kernel.boolKeys;
+                        parameters = List.Nil Term;
+                        parameterHead = 0x80;
                         motive = motive; arms = applied.arms;
                         subject = applied.subject;
                     });
                 };
             };
             ProfileNat => noEnumRec; ProfileUnit => noEnumRec;
-            ProfileList => noEnumRec; ProfileResult => noEnumRec;
+            ProfileList => noEnumRec;
+            ProfileResult => ^ spine.args {
+                Nil => noEnumRec;
+                Cons okType afterOkType => ^ afterOkType {
+                    Nil => noEnumRec;
+                    Cons errType afterErrType => ^ afterErrType {
+                        Nil => noEnumRec;
+                        Cons motive rest => ^ enumArmTerms resultKeys rest {
+                            None => noEnumRec;
+                            Some applied => Option.Some EnumRecView (&{
+                                family = spine.info.family;
+                                level = spine.info.level;
+                                keys = resultKeys;
+                                parameters = List.Cons Term okType
+                                    (List.Cons Term errType (List.Nil Term));
+                                parameterHead = 0x82;
+                                motive = motive; arms = applied.arms;
+                                subject = applied.subject;
+                            });
+                        };
+                    };
+                };
+            };
             ProfileOption => noEnumRec;
             ProfileWord _ => noEnumRec;
         };
@@ -588,6 +617,17 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
                                         };
                                     };
                                 };
+                                encodeParameters = \ (parameters : List Term)
+                                    (suffix : Bytes) -> Result Bytes U8 =
+                                    ^ parameters {
+                                    Nil => Result.Ok Bytes U8 suffix;
+                                    Cons first rest => ^ encodeParameters
+                                        rest suffix {
+                                        Err code => Result.Err Bytes U8 code;
+                                        Ok encoded => encodeTerm prior families
+                                            first encoded;
+                                    };
+                                };
                                 ^ smallNat (enumKeyLength rec.keys) 0 {
                                     Err code => Result.Err Bytes U8 code;
                                     Ok count => ^ encodeArms rec.keys rec.arms
@@ -598,11 +638,17 @@ encodeTerm = \ (fuel : Nat) (families : kernel.Families)
                                             (simple.head 0x80 count arms) {
                                             Err code => Result.Err Bytes U8
                                                 code;
-                                            Ok motive => Result.Ok Bytes U8
-                                                (cons 0x88 (cons 12
+                                            Ok motive => ^ encodeParameters
+                                                rec.parameters motive {
+                                                Err code => Result.Err Bytes
+                                                    U8 code;
+                                                Ok params => Result.Ok Bytes
+                                                    U8 (cons 0x88 (cons 12
                                                     (simple.head 0 family
                                                     (simple.head 0 level
-                                                    (cons 0x80 motive)))));
+                                                    (cons rec.parameterHead
+                                                        params)))));
+                                            };
                                         };
                                     };
                                 }
