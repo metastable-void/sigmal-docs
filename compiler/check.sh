@@ -1545,6 +1545,58 @@ case $(uname -s):$(uname -m) in
             > "$work/parser-outer-rust.cbor"
         cmp "$work/parser-outer-replayed.cbor" \
             "$work/parser-outer-rust.cbor"
+        for boundary in Step hasCloser closeOuter; do
+            if ! grep -q "^$boundary = " \
+                book/src/examples/program-item-parse.sigmal; then
+                printf '%s\n' "parser closer boundary $boundary is missing" >&2
+                exit 1
+            fi
+        done
+        sed -e '/^Step =/,$d' \
+            -e 's/= \.std\.core;/= .seed.core;/' \
+            -e 's/= \.machine;/= .seed.machine;/' \
+            book/src/examples/program-item-parse.sigmal \
+            > "$work/parser-closer.sigmal"
+        sed -n '/^hasCloser = /,/^closeOuter = /{
+            /^closeOuter = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-closer.sigmal"
+        printf '%s\n' 'hasCloser' >> "$work/parser-closer.sigmal"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-closer.sigmal" > "$work/parser-closer.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/parser-closer.cbor" \
+            > "$work/parser-closer-replayed.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/parser-closer.sigmal" \
+            > "$work/parser-closer-rust.cbor"
+        cmp "$work/parser-closer-replayed.cbor" \
+            "$work/parser-closer-rust.cbor"
+        awk '
+            /^        Ascription _ => hasCloser rest;$/ {
+                arm = $0
+                next
+            }
+            /^        Block _ => Bool.True;$/ {
+                print
+                if (arm != "") { print arm; arm = "" }
+                next
+            }
+            { print }
+            END { if (arm != "") exit 1 }
+        ' "$work/parser-closer.sigmal" \
+            > "$work/parser-closer-group-first.sigmal"
+        if cmp -s "$work/parser-closer.sigmal" \
+            "$work/parser-closer-group-first.sigmal"; then
+            printf '%s\n' 'parser closer arm reorder did not change source' >&2
+            exit 1
+        fi
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/parser-closer-group-first.sigmal" \
+            > "$work/parser-closer-group-first-rust.cbor"
+        cmp "$work/parser-closer-group-first-rust.cbor" \
+            "$work/parser-closer-rust.cbor"
         sed 's/Group(base : Base)/Group(children : List Frame)/' \
             "$stored_source" > "$work/stored-container-list-self.sigmal"
         if "$work/root-source-caller" --check-token-prefix \

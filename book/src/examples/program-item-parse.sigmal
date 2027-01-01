@@ -264,15 +264,16 @@ nextMatch = \ (s : State) (rest : List Frame) (info : MatchFrame)
     }) rows end);
 maxDepth = \ (a : U8) (b : U8) -> U8 =
     ^ ltWord8 a b { True => b; False => a; };
+:: DECISION(2027-01-01): Start the Frame match with Ascription. Why: the source checker can sample Tree to infer the result. Rejected: Group first (its Base payload needs nested container sampling).
 hasCloser = \ (frames : List Frame) -> Bool = ^ frames {
     Nil => Bool.False;
     Cons frame rest => ^ frame {
+        Ascription _ => hasCloser rest;
         Group _ => Bool.True;
         Match _ => Bool.True;
         Enum _ => Bool.True;
         Record _ => Bool.True;
         Block _ => Bool.True;
-        Ascription _ => hasCloser rest;
         Lambda info => ^ info.phase {
             Domain _ => Bool.True;
             Body _ => hasCloser rest;
