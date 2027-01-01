@@ -1429,7 +1429,7 @@ case $(uname -s):$(uname -m) in
             "$work/root-source.o" "$work/dependent-proof.o" \
             -o "$work/root-source-caller"
         "$work/root-source-caller" --emit > "$work/root-source.cbor"
-        for option_case in token word reduce; do
+        for option_case in token word word-retry word-retry-reversed reduce; do
             option_source="book/src/examples/selfhost-option-$option_case-root-source.sigmal"
             "$work/root-source-caller" --check-token-prefix \
                 < "$option_source" > "$work/option-$option_case-source.cbor"
@@ -1441,6 +1441,19 @@ case $(uname -s):$(uname -m) in
             cmp "$work/option-$option_case-replayed.cbor" \
                 "$work/option-$option_case-rust.cbor"
         done
+        sed 's/None => 0;/None => 256;/' \
+            book/src/examples/selfhost-option-word-retry-root-source.sigmal \
+            > "$work/option-word-overflow.sigmal"
+        if "$work/root-source-caller" --check-token-prefix \
+            < "$work/option-word-overflow.sigmal" > /dev/null \
+            2> "$work/option-word-overflow.err"; then
+            printf '%s\n' 'Option word overflow was accepted' >&2
+            exit 1
+        else
+            test "$?" -eq 66
+            grep -Fq 'token prefix: status 4, code 7' \
+                "$work/option-word-overflow.err"
+        fi
         stored_source=book/src/examples/selfhost-stored-container-root-source.sigmal
         "$work/root-source-caller" --check-token-prefix \
             < "$stored_source" > "$work/stored-container-source.cbor"
