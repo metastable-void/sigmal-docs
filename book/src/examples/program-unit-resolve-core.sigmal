@@ -1226,17 +1226,16 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                             itemError code;
                                                         Ok picked => ^ picked {
                                                             Some values =>
+                                                                :: FAILED(2027-01-02): Rebasing a selection after its `base` field made `source` use that new field as its skip origin. Now: pass the complete window with its original base.
                                                                 Result.Ok
                                                                 Resolved Bytes
                                                                 (&{ mode = 3;
-                                                                    base = binder.first;
+                                                                    base = base;
                                                                     end = size;
                                                                     nameEnd = binder.first;
                                                                     rows = flatten
                                                                         values.out nil;
-                                                                    source = at
-                                                                        source base
-                                                                        binder.first;
+                                                                    source = source;
                                                                     introduced =
                                                                         values.introduced;
                                                                 });

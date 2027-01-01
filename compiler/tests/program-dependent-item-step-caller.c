@@ -617,6 +617,28 @@ int main(int argc, char **argv) {
                         SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 64;
+    static const char machine_select[] =
+        "\n&{ U8; U64; } = .seed.machine;";
+    static const char machine_full[] =
+        "\n&{ U8; U64; } = .seed.machine;U64";
+    static const char *const machine_names[] = {"U64", "U8"};
+    struct state leading_space = {
+        .profile = 3, .cursor = UINT64_C(0xfffffffd)
+    };
+    if (seed_definition(&leading_space, machine_select,
+                        machine_names, 2) != 0 ||
+        step(&leading_space, 8, "U64", &size) != 0)
+        return 67;
+    uint8_t machine_input[sizeof(machine_full) + 6];
+    machine_input[0] = 0;
+    machine_input[1] = 4;
+    memcpy(machine_input + 2, "seed", 4);
+    memcpy(machine_input + 6, machine_full, sizeof(machine_full) - 1);
+    if (rootSourceCheck(machine_input, sizeof(machine_full) + 5, 8192,
+                        whole, sizeof(whole), &expected_size, scratch,
+                        SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 68;
     static const char long_suffix[] = "=.seed.core;";
     char long_name[256 + sizeof(long_suffix)];
     memset(long_name, 'a', 256);
