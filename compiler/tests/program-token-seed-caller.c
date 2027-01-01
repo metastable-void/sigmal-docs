@@ -114,5 +114,21 @@ int main(void) {
                   scratch, 131072) != 0 || length != 17 ||
         !record(output, 5, 8, 8))
         return 18;
+    const uint8_t prefix[] = {1, '0', 'x'};
+    const uint8_t digits[] = {1, '2', 'a', ' '};
+    if (tokenSeed(0, prefix, sizeof prefix, output, sizeof output, &length,
+                  scratch, 131072) != 0 || length != 0)
+        return 19;
+    if (tokenSeed(1, digits, sizeof digits, output, sizeof output, &length,
+                  scratch, 131072) != 0 || length != 17 ||
+        !record(output, 2, 0, 4))
+        return 20;
+    if (tokenSeed(0, prefix, sizeof prefix, output, sizeof output, &length,
+                  scratch, 131072) != 0 || length != 0)
+        return 21;
+    if (tokenSeed(1, eof, sizeof eof, output, sizeof output, &length,
+                  scratch, 131072) != 4 || length != 17 ||
+        !record(output, 248, 2, 2))
+        return 22;
     return 0;
 }

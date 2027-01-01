@@ -2,6 +2,49 @@
 use sigmal::{Compiler, Export, Lookup, Target};
 
 #[test]
+fn sigmal_source_checker_reads_prefixed_whole_numerals() {
+    let mut compiler = Compiler::new();
+    compiler
+        .add_unit(
+            "sourceCheckCore",
+            include_bytes!("../../book/src/examples/program-source-check-core.sigmal"),
+        )
+        .unwrap();
+    let checked = compiler
+        .check(include_bytes!(
+            "../../book/src/examples/selfhost-radix-number.sigmal"
+        ))
+        .unwrap();
+    for (source, value) in [
+        (b"0x2a".as_slice(), 42u64),
+        (b"0b101010".as_slice(), 42),
+        (b"0o52".as_slice(), 42),
+        (b"042".as_slice(), 42),
+    ] {
+        assert_eq!(
+            checked.eval_program(source).unwrap(),
+            Ok(value.to_le_bytes().to_vec())
+        );
+    }
+    for source in [
+        b"0xffffffffffffffff".as_slice(),
+        b"18446744073709551615".as_slice(),
+    ] {
+        assert_eq!(
+            checked.eval_program(source).unwrap(),
+            Ok(u64::MAX.to_le_bytes().to_vec())
+        );
+    }
+    assert_eq!(checked.eval_program(b"0x").unwrap(), Err(vec![8]));
+    assert_eq!(
+        checked.eval_program(b"0x10000000000000000").unwrap(),
+        Err(vec![2])
+    );
+    assert_eq!(checked.eval_program(b"0b2").unwrap(), Err(vec![8]));
+    assert_eq!(checked.eval_program(b"0o8").unwrap(), Err(vec![8]));
+}
+
+#[test]
 fn dependent_conversion_has_a_reference_verdict_for_self_hosting() {
     assert!(
         Compiler::new()

@@ -1467,7 +1467,7 @@ number = \ (t : Row) (source : Bytes) (base : U64)
     -> Result Node U8 = {
     count = .std.low.convert.u64.nat (wrapSub64 t.end t.first);
     offset = .std.low.convert.u64.nat (wrapSub64 t.first base);
-    ^ simple.digits count (simple.skip offset source) 0 {
+    ^ simple.numberDigits count (simple.skip offset source) {
         Err code => Result.Err Node U8 code;
         Ok value => Result.Ok Node U8 (&{
             term = Term.Atom (Atom.Number value);

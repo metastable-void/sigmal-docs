@@ -430,6 +430,8 @@ mod tests {
             "\\ . { } ( ) : ;",
             "!~ < > [ ]",
             "a_1 12",
+            "0 012 0b1010 0o777 0x10 0xCAFE",
+            "0; (0b0) 0x1:T 0o7",
             "b b1 b_ b:T b.x bb",
             "b\"\" b\"x\" b\"x\"b\"y\"",
             "b\"::\" :: b\"x",
@@ -488,7 +490,14 @@ mod tests {
         for (source, code, at) in [
             ("1.5", 250, 1),
             ("1_000", 248, 1),
-            ("0x10", 248, 1),
+            ("0xG", 248, 2),
+            ("0b2", 248, 2),
+            ("0o8", 248, 2),
+            ("0x1g", 248, 3),
+            ("0x;", 248, 2),
+            ("0\"", 250, 1),
+            ("0x1\"", 250, 3),
+            ("0é", 250, 1),
             ("...", 250, 1),
             ("::[x]::", 250, 2),
             ("é", 250, 0),
@@ -510,6 +519,16 @@ mod tests {
             }
             assert!(rejected, "{source:?}");
             assert_eq!(records(&output), [(code, at, at)], "{source:?}");
+        }
+        for source in ["0b", "0o", "0x"] {
+            let mut session = checked.session().unwrap();
+            let mut frame = vec![1];
+            frame.extend_from_slice(source.as_bytes());
+            assert!(session.step(&frame).unwrap().unwrap().is_empty());
+            assert_eq!(
+                records(&session.step(&[0]).unwrap().unwrap_err()),
+                [(248, source.len() as u64, source.len() as u64)]
+            );
         }
         let snapshots = include_str!("../tests/token-source-hashes.h");
         for (source, prefix) in [

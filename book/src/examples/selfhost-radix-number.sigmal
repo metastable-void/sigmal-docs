@@ -1,0 +1,18 @@
+&{ List; Result; } = .std.core;
+&{ U8; U64; lowByte; lowWord; shiftRight64; } = .machine;
+simple = .sourceCheckCore;
+Bytes = List U8;
+nil = List.Nil U8;
+cons = List.Cons U8;
+octet = \ (value : U64) (shift : U64) -> U8 =
+    lowByte (lowWord (shiftRight64 value shift));
+u64 = \ (value : U64) -> Bytes =
+    cons (octet value 0) (cons (octet value 8)
+    (cons (octet value 16) (cons (octet value 24)
+    (cons (octet value 32) (cons (octet value 40)
+    (cons (octet value 48) (cons (octet value 56) nil)))))));
+\ (input : Bytes) -> Result Bytes Bytes =
+    ^ simple.numberDigits (simple.length input) input {
+        Err code => Result.Err Bytes Bytes (cons code nil);
+        Ok value => Result.Ok Bytes Bytes (u64 value);
+    }

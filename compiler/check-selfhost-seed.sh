@@ -36,6 +36,27 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
+"$work/source-caller" \
+    < book/src/examples/selfhost-prefixed-numerals-root-source.sigmal \
+    > "$work/prefixed-numerals.cbor"
+printf '%s' '.p' | "$cli" prove --portable \
+    "p=$work/prefixed-numerals.cbor" > "$work/prefixed-replayed.cbor"
+"$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < book/src/examples/selfhost-prefixed-numerals-root-source.sigmal \
+    > "$work/prefixed-rust.cbor"
+cmp "$work/prefixed-replayed.cbor" "$work/prefixed-rust.cbor"
+sed 's/0x2a/0x10000000000000000/' \
+    book/src/examples/selfhost-prefixed-numerals-root-source.sigmal \
+    > "$work/prefixed-too-wide.sigmal"
+if "$work/source-caller" < "$work/prefixed-too-wide.sigmal" \
+    > /dev/null 2> "$work/prefixed-too-wide.err"; then
+    printf '%s\n' 'out-of-range prefixed U8 literal was accepted' >&2
+    exit 1
+fi
+if ! grep -Fq 'status 4, code 2' "$work/prefixed-too-wide.err"; then
+    cat "$work/prefixed-too-wide.err" >&2
+    exit 1
+fi
 # DECISION(2027-01-01): Check closeBodies with typed dependency stubs. Why: the Sigmal frontend does not yet check the full parser. Rejected: copying closeBodies into a fixture (it could drift).
 for boundary in Step closeBodies badMatchToken; do
     if ! grep -q "^$boundary = " book/src/examples/program-item-parse.sigmal; then
@@ -262,7 +283,7 @@ fi
     exit 1
 }
 "$cli" x86_64-ir scanOutline program \
-    --check-steps 10000000 --check-nodes 1000000 \
+    --check-steps 500000000 --check-nodes 10000000 \
     --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
     --unit tokenReplay=book/src/examples/program-token-replay.sigmal \
     --unit itemOutline=book/src/examples/program-item-outline.sigmal \

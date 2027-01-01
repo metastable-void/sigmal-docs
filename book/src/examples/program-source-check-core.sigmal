@@ -74,7 +74,7 @@ head = \ (major : U8) (n : U64) (tail : Bytes) -> Bytes =
         False => ^ ltWord64 n 65536 {
             True => cons (wrapAdd8 major 25)
                 (cons (octet n 8) (cons (octet n 0) tail));
-            False => ^ ltWord64 n 0x1_0000_0000 {
+            False => ^ ltWord64 n 0x100000000 {
                 True => cons (wrapAdd8 major 26)
                     (cons (octet n 24) (cons (octet n 16)
                     (cons (octet n 8) (cons (octet n 0) tail))));
@@ -206,6 +206,65 @@ digits = \ (n : Nat) (source : Bytes) (value : U64)
         };
     };
 };
+radixDigit = \ (byte : U8) -> U8 =
+    ^ ltWord8 byte 48 { True => 255; False =>
+    ^ ltWord8 byte 58 { True => wrapSub8 byte 48; False =>
+    ^ ltWord8 byte 65 { True => 255; False =>
+    ^ ltWord8 byte 71 { True => wrapAdd8 (wrapSub8 byte 65) 10; False =>
+    ^ ltWord8 byte 97 { True => 255; False =>
+    ^ ltWord8 byte 103 { True => wrapAdd8 (wrapSub8 byte 97) 10;
+        False => 255;
+    }; }; }; }; }; };
+radixDigits = \ (n : Nat) (source : Bytes) (value : U64)
+    (base : U8) -> Result U64 U8 = ^ n {
+    Zero => Result.Ok U64 U8 value;
+    S k => ^ source {
+        Nil => Result.Err U64 U8 8;
+        Cons byte rest => {
+            digit = radixDigit byte;
+            ^ ltWord8 digit base {
+                False => Result.Err U64 U8 8;
+                True => ^ u64.checked.mul value (widenWord (widen base)) {
+                    Err _ => Result.Err U64 U8 2;
+                    Ok scaled => ^ u64.checked.add scaled
+                        (widenWord (widen digit)) {
+                        Err _ => Result.Err U64 U8 2;
+                        Ok next => radixDigits k rest next base;
+                    };
+                };
+            }
+        };
+    };
+};
+numberDigits = \ (n : Nat) (source : Bytes) -> Result U64 U8 = ^ n {
+    Zero => Result.Err U64 U8 8;
+    S afterFirst => ^ source {
+        Nil => Result.Err U64 U8 8;
+        Cons first rest => ^ eqWord8 first 48 {
+            False => digits n source 0;
+            True => ^ afterFirst {
+                Zero => digits n source 0;
+                S afterPrefix => ^ rest {
+                    Nil => Result.Err U64 U8 8;
+                    Cons prefix body => {
+                        base : U8 = ^ eqWord8 prefix 98 { True => 2; False =>
+                            ^ eqWord8 prefix 111 { True => 8; False =>
+                            ^ eqWord8 prefix 120 { True => 16;
+                                False => 0; }; };
+                        };
+                        ^ eqWord8 base 0 {
+                            True => digits n source 0;
+                            False => ^ afterPrefix {
+                                Zero => Result.Err U64 U8 8;
+                                S _ => radixDigits afterPrefix body 0 base;
+                            };
+                        }
+                    };
+                };
+            };
+        };
+    };
+};
 number = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
     -> Result Typed U8 = ^ ltWord64 t.first base {
     True => Result.Err Typed U8 8;
@@ -215,9 +274,9 @@ number = \ (t : Row) (source : Bytes) (base : U64) (end : U64)
         True => Result.Err Typed U8 8;
         False => ^ eqWord64 t.first t.end {
             True => Result.Err Typed U8 8;
-            False => ^ digits
+            False => ^ numberDigits
                 (.std.low.convert.u64.nat (wrapSub64 t.end t.first))
-                (skip (.std.low.convert.u64.nat (wrapSub64 t.first base)) source) 0 {
+                (skip (.std.low.convert.u64.nat (wrapSub64 t.first base)) source) {
                 Err code => Result.Err Typed U8 code;
                 Ok value => Result.Ok Typed U8 (&{
                     ty = Ty.Base; code = termNumber value;
@@ -601,6 +660,7 @@ initial : Check = &{ stack = List.Nil Judgment;
    makeFun = makeFun; encodeType = encodeType;
    Row = Row; row = row; validRow = validRow;
    append = append; skip = skip; digits = digits;
+   numberDigits = numberDigits;
    head = head; node2 = node2;
    termNat = termNat; termUnit = termUnit;
    termUnitValue = termUnitValue; termVar = termVar;
