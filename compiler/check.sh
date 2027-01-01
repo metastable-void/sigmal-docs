@@ -1610,6 +1610,48 @@ case $(uname -s):$(uname -m) in
             > "$work/parser-outer-rust.cbor"
         cmp "$work/parser-outer-replayed.cbor" \
             "$work/parser-outer-rust.cbor"
+        for boundary in Step finishArrows isBinder maxDepth hasCloser closeAscription closeBodies; do
+            if ! grep -q "^$boundary = " \
+                book/src/examples/program-item-parse.sigmal; then
+                printf '%s\n' "parser ascription boundary $boundary is missing" >&2
+                exit 1
+            fi
+        done
+        # DECISION(2027-01-01): Strip parser prose from this source slice. Why: the native caller's 8 KiB frame must hold the code under test.
+        sed -e '/^Step =/,$d' -e '/^::/d' \
+            -e 's/= \.std\.core;/= .seed.core;/' \
+            -e 's/= \.machine;/= .seed.machine;/' \
+            book/src/examples/program-item-parse.sigmal \
+            > "$work/parser-ascription.sigmal"
+        sed -n '/^finishArrows = /,/^isBinder = /{
+            /^isBinder = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-ascription.sigmal"
+        sed -n '/^maxDepth = /,/^hasCloser = /{
+            /^hasCloser = /d
+            /^::/d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-ascription.sigmal"
+        sed -n '/^closeAscription = /,/^closeBodies = /{
+            /^closeBodies = /d
+            p
+        }' book/src/examples/program-item-parse.sigmal \
+            >> "$work/parser-ascription.sigmal"
+        printf '%s\n' 'closeAscription' \
+            >> "$work/parser-ascription.sigmal"
+        "$work/root-source-caller" --check-token-prefix \
+            < "$work/parser-ascription.sigmal" \
+            > "$work/parser-ascription.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/parser-ascription.cbor" \
+            > "$work/parser-ascription-replayed.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/parser-ascription.sigmal" \
+            > "$work/parser-ascription-rust.cbor"
+        cmp "$work/parser-ascription-replayed.cbor" \
+            "$work/parser-ascription-rust.cbor"
         for boundary in Step hasCloser closeOuter; do
             if ! grep -q "^$boundary = " \
                 book/src/examples/program-item-parse.sigmal; then
