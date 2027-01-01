@@ -35,8 +35,8 @@
 :: shortcut: group a lambda signature before ascribing it; ungrouped
 :: signature ascriptions need an outer-boundary rule in this seed.
 :: shortcut: the dependent source checker accepts closed Nat fields, U8
-:: fields in its byte-list profile, and direct self fields; other field
-:: types need more formation rules.
+:: fields in its byte-list profile, flat primitive records, and direct self
+:: fields; other field types need more formation rules.
 :: shortcut: a constructor field domain cannot contain a nested enum expression;
 :: give nested declarations their own frame storage before accepting them.
 :: shortcut: record keys are bare text names; quoted, computed, and empty

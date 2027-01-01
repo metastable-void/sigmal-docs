@@ -1167,6 +1167,21 @@ case $(uname -s):$(uname -m) in
             compiler/tests/program-dependent-proof-caller.c \
             "$work/dependent-proof.o" -o "$work/dependent-proof-caller"
         "$work/dependent-proof-caller"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
+            > "$work/closed-record-enum.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/closed-record-enum.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-closed-record-enum-first-arm.sigmal \
+            > "$work/closed-record-enum-first-arm.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/closed-record-enum-first-arm.cbor"
+        "$cli" prove \
+            < book/src/examples/selfhost-closed-record-enum-conversion.sigmal \
+            > "$work/closed-record-enum-conversion.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/closed-record-enum-conversion.cbor"
         "$cli" prove < book/src/examples/selfhost-bool-package.sigmal \
             > "$work/selfhost-bool.cbor"
         "$work/dependent-proof-caller" --stdin-bool \

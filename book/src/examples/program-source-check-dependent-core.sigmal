@@ -26,7 +26,8 @@
 :: trailing parameter unchanged. Enum branches follow constructor keys,
 :: not arm order.
 :: Structural enums with closed Nat fields, U8 fields in byte-list mode,
-:: or direct self fields add checked families and proof rows. Matches on a
+:: flat closed records of primitive fields, or direct self fields add checked
+:: families and proof rows. Matches on a
 :: direct self field can inspect it and call the one-argument defining function
 :: on that field. The caller supplies no leading or trailing argument.
 :: shortcut: result-type inference needs a first arm without a self field;
@@ -1073,7 +1074,7 @@ isNatTerm = \ (term : Term) -> Bool = ^ term {
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False; Record _ => Bool.False;
 };
-closedFieldSample = \ (term : Term) -> Option Term = ^ term {
+samplePrimitiveField = \ (term : Term) -> Option Term = ^ term {
     Atom atom => ^ atom {
         Nat => Option.Some Term (Term.Atom (Atom.Number 0));
         Unit => Option.Some Term (Term.Atom Atom.UnitValue);
@@ -1090,6 +1091,75 @@ closedFieldSample = \ (term : Term) -> Option Term = ^ term {
     Sort _ => Option.None Term; Pi _ => Option.None Term;
     Lam _ => Option.None Term; App _ => Option.None Term;
     Let _ => Option.None Term; Record _ => Option.None Term;
+};
+sampleRecordEntries = \ (row : Term) -> Option Term = ^ row {
+    Record node => ^ node.form {
+        RowEnd => Option.Some Term (Term.Record (&{
+            form = RecordForm.EntryEnd; key = nil;
+            left = Term.Sort 0; right = Term.Sort 0;
+        }));
+        RowField => ^ samplePrimitiveField node.left {
+            None => Option.None Term;
+            Some field => ^ sampleRecordEntries node.right {
+                None => Option.None Term;
+                Some rest => Option.Some Term (Term.Record (&{
+                    form = RecordForm.EntryField; key = node.key;
+                    left = field; right = rest;
+                }));
+            };
+        };
+        EntryEnd => Option.None Term; EntryField => Option.None Term;
+        Literal => Option.None Term; Get => Option.None Term;
+    };
+    Var _ => Option.None Term; Def _ => Option.None Term;
+    Sort _ => Option.None Term; Pi _ => Option.None Term;
+    Lam _ => Option.None Term; App _ => Option.None Term;
+    Let _ => Option.None Term; Atom _ => Option.None Term;
+};
+closedFieldSample = \ (term : Term) -> Option Term = ^ term {
+    Record _ => ^ sampleRecordEntries term {
+        None => Option.None Term;
+        Some entries => Option.Some Term (Term.Record (&{
+            form = RecordForm.Literal; key = nil;
+            left = term; right = entries;
+        }));
+    };
+    Var _ => Option.None Term; Def _ => Option.None Term;
+    Sort _ => Option.None Term; Pi _ => Option.None Term;
+    Lam _ => Option.None Term; App _ => Option.None Term;
+    Let _ => Option.None Term;
+    Atom _ => samplePrimitiveField term;
+};
+unchangedField = \ (term : Term) (work : Nat)
+    -> Result (kernel.Progress Term) U8 =
+    Result.Ok (kernel.Progress Term) U8 (&{
+        value = term; work = work;
+    });
+normalizeClosedField = \ (fuel : Nat) (families : kernel.Families)
+    (defs : kernel.Definitions) (term : Term) (work : Nat)
+    -> Result (kernel.Progress Term) U8 = ^ term {
+    Record node => ^ node.form {
+        RowField => ^ kernel.whnf fuel families defs node.left work {
+            Err code => Result.Err (kernel.Progress Term) U8 code;
+            Ok field => ^ normalizeClosedField fuel families defs
+                node.right field.work {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok tail => unchangedField (Term.Record (&{
+                    form = RecordForm.RowField; key = node.key;
+                    left = field.value; right = tail.value;
+                })) tail.work;
+            };
+        };
+        RowEnd => unchangedField term work;
+        EntryEnd => unchangedField term work;
+        EntryField => unchangedField term work;
+        Literal => unchangedField term work;
+        Get => unchangedField term work;
+    };
+    Var _ => unchangedField term work; Def _ => unchangedField term work;
+    Sort _ => unchangedField term work; Pi _ => unchangedField term work;
+    Lam _ => unchangedField term work; App _ => unchangedField term work;
+    Let _ => unchangedField term work; Atom _ => unchangedField term work;
 };
 enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
     Nil => Result.Err Check U8 8;
@@ -1120,18 +1190,24 @@ enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                     s.defs marker.domain.term s.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok exposed => ^ closedFieldSample
-                                    exposed.value {
+                                Ok exposed => ^ normalizeClosedField s.fuel
+                                    s.families s.defs exposed.value
+                                    exposed.work {
+                                Err code => Result.Err Check U8
+                                    (mapKernel code);
+                                Ok normalized => ^ closedFieldSample
+                                    normalized.value {
                                     None => Result.Err Check U8 2;
                                     Some _ => Result.Ok Check U8 (withPending
                                         (replace s rest outerContext outerBounds
-                                            exposed.work)
+                                            normalized.work)
                                         (List.Cons PendingCtor (&{
                                             key = current.key;
                                             fields = List.Cons Term
-                                                exposed.value
+                                                normalized.value
                                                 current.fields;
                                         }) earlier));
+                                };
                                 };
                             };
                             };
@@ -4534,6 +4610,18 @@ fieldCount = \ (fields : List Term) -> Nat = ^ fields {
     Nil => 0;
     Cons _ rest => Nat.S (fieldCount rest);
 };
+:: encodeTerm consumes one step before encodeFields visits each row and RowEnd.
+closedRecordFuel = \ (term : Term) -> Nat = ^ term {
+    Record node => ^ node.form {
+        RowField => Nat.S (closedRecordFuel node.right);
+        RowEnd => 2;
+        EntryEnd => 1; EntryField => 1;
+        Literal => 1; Get => 1;
+    };
+    Var _ => 1; Def _ => 1; Sort _ => 1;
+    Pi _ => 1; Lam _ => 1; App _ => 1;
+    Let _ => 1; Atom _ => 1;
+};
 encodeClosedField = \ (families : kernel.Families)
     (slot : U64) (field : Term) (tail : Bytes)
     -> Result Bytes U8 = ^ field {
@@ -4580,7 +4668,8 @@ encodeClosedField = \ (families : kernel.Families)
     Def _ => Result.Err Bytes U8 4;
     Sort _ => Result.Err Bytes U8 4; Pi _ => Result.Err Bytes U8 4;
     Lam _ => Result.Err Bytes U8 4; App _ => Result.Err Bytes U8 4;
-    Let _ => Result.Err Bytes U8 4; Record _ => Result.Err Bytes U8 4;
+    Let _ => Result.Err Bytes U8 4;
+    Record _ => encodeTerm (closedRecordFuel field) families field tail;
 };
 encodeClosedFieldItems = \ (families : kernel.Families)
     (slot : U64) (fields : List Term) (tail : Bytes)

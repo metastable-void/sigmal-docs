@@ -1,0 +1,9 @@
+&{ U64; } = .seed.machine;
+Binder = &{ first : U64; end : U64; };
+Stage = #{ Open; Colon(binder : Binder); };
+endOf = \ (stage : Stage) -> U64 = ^ stage {
+    Open => 0 : U64;
+    Colon binder => binder.end;
+};
+\ (first : U64) (end : U64) -> U64 =
+    endOf (Stage.Colon (&{ first = first; end = end; }))

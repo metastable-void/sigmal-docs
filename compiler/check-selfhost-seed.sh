@@ -35,6 +35,37 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
+"$work/source-caller" \
+    < book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
+    > "$work/closed-record.cbor"
+"$cli" replay book/src/examples/selfhost-closed-record-enum-claim.sigmal \
+    --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/closed-record.cbor"
+"$work/source-caller" \
+    < book/src/examples/selfhost-closed-record-enum-first-arm.sigmal \
+    > "$work/closed-record-first-arm.cbor"
+"$cli" replay book/src/examples/selfhost-closed-record-enum-claim.sigmal \
+    --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/closed-record-first-arm.cbor"
+printf '%s' '.p' | "$cli" x86_64-ir closedEnum 'U64,U64->U64' \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --portable "p=$work/closed-record.cbor" > "$work/closed-record.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/closed-record.o" "$work/closed-record.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-closed-record-enum-caller.c \
+    "$work/closed-record.o" -o "$work/closed-record-caller"
+"$work/closed-record-caller"
+sed 's/end = end;/end = Stage.Open;/' \
+    book/src/examples/selfhost-closed-record-enum-root-source.sigmal \
+    > "$work/bad-closed-record.sigmal"
+if "$work/source-caller" < "$work/bad-closed-record.sigmal" \
+    > /dev/null 2> "$work/bad-closed-record.err"; then
+    printf '%s\n' 'wrong closed record payload was accepted' >&2
+    exit 1
+fi
 sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g' \
     book/src/examples/program-token-seed.sigmal > "$work/source.sigmal"
 "$work/source-caller" < "$work/source.sigmal" > "$work/seed.cbor"

@@ -11,8 +11,9 @@
 :: A `Var` index counts innermost binders first; `put term 0 value` substitutes
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
 :: convert to compact numerals, List recurses at Nil and Cons, and Bool selects
-:: its False or True arm. Structural enums with closed Nat, Unit, word, or direct
-:: self fields reduce by constructor key and supply one answer per self field.
+:: its False or True arm. Structural enums with closed Nat, Unit, word,
+:: flat primitive record, or direct self fields reduce by constructor key
+:: and supply one answer per self field.
 :: Conversion reuses proved-equal pairs of checked definition slots within
 :: one call. It checks slot membership before accepting an equal slot.
 :: Record terms cover finite-level dependent rows, literals, and projections
@@ -321,6 +322,34 @@ keysInWork = \ (left : List Bytes) -> List Bytes -> Nat
         };
     };
 };
+ClosedRowPart = &{ field : Term; rest : Term; };
+takeClosedRow = \ (key : Bytes) (row : Term) -> Option ClosedRowPart = ^ row {
+    Record node => ^ node.form {
+        RowField => ^ sameBytes key node.key {
+            True => Option.Some ClosedRowPart (&{
+                field = node.left; rest = node.right;
+            });
+            False => ^ takeClosedRow key node.right {
+                None => Option.None ClosedRowPart;
+                Some found => Option.Some ClosedRowPart (&{
+                    field = found.field;
+                    rest = Term.Record (&{ form = RecordForm.RowField;
+                        key = node.key; left = node.left;
+                        right = found.rest; });
+                });
+            };
+        };
+        RowEnd => Option.None ClosedRowPart;
+        EntryEnd => Option.None ClosedRowPart;
+        EntryField => Option.None ClosedRowPart;
+        Literal => Option.None ClosedRowPart;
+        Get => Option.None ClosedRowPart;
+    };
+    Var _ => Option.None ClosedRowPart; Def _ => Option.None ClosedRowPart;
+    Sort _ => Option.None ClosedRowPart; Pi _ => Option.None ClosedRowPart;
+    Lam _ => Option.None ClosedRowPart; App _ => Option.None ClosedRowPart;
+    Let _ => Option.None ClosedRowPart; Atom _ => Option.None ClosedRowPart;
+};
 sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
     Atom a => ^ right {
         Atom b => ^ a {
@@ -364,9 +393,31 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
     Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False; Record _ => Bool.False;
+    Let _ => Bool.False;
+    Record row => ^ row.form {
+        RowEnd => ^ right {
+            Record other => ^ other.form {
+                RowEnd => Bool.True; RowField => Bool.False;
+                EntryEnd => Bool.False; EntryField => Bool.False;
+                Literal => Bool.False; Get => Bool.False;
+            };
+            Var _ => Bool.False; Def _ => Bool.False;
+            Sort _ => Bool.False; Pi _ => Bool.False;
+            Lam _ => Bool.False; App _ => Bool.False;
+            Let _ => Bool.False; Atom _ => Bool.False;
+        };
+        RowField => ^ takeClosedRow row.key right {
+            None => Bool.False;
+            Some found => ^ sameClosedField row.left found.field {
+                False => Bool.False;
+                True => sameClosedField row.right found.rest;
+            };
+        };
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
 };
-validClosedField = \ (field : Term) -> Bool = ^ field {
+validPrimitiveField = \ (field : Term) -> Bool = ^ field {
     Atom atom => ^ atom {
         Nat => Bool.True; Unit => Bool.True; Word width => validWordWidth width;
         UnitValue => Bool.False; Number _ => Bool.False; Bits _ => Bool.False;
@@ -374,10 +425,38 @@ validClosedField = \ (field : Term) -> Bool = ^ field {
         Rec _ => Bool.False; FamilyRef _ => Bool.False;
         Op _ => Bool.False; ConstructorRef _ => Bool.False;
     };
-    Var i => sameNat i 255; Def _ => Bool.False;
+    Var _ => Bool.False; Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False; Record _ => Bool.False;
+};
+:: shortcut: a stored record field is closed and flat; nested or dependent
+:: record fields need the general family formation check.
+validClosedRecordRow = \ (row : Term) -> Bool = ^ row {
+    Record node => ^ node.form {
+        RowEnd => Bool.True;
+        RowField => ^ takeClosedRow node.key node.right {
+            Some _ => Bool.False;
+            None => ^ validPrimitiveField node.left {
+                False => Bool.False;
+                True => validClosedRecordRow node.right;
+            };
+        };
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False;
+    Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False; Atom _ => Bool.False;
+};
+validClosedField = \ (field : Term) -> Bool = ^ field {
+    Var i => sameNat i 255;
+    Record _ => validClosedRecordRow field;
+    Atom _ => validPrimitiveField field;
+    Def _ => Bool.False; Sort _ => Bool.False;
+    Pi _ => Bool.False; Lam _ => Bool.False; App _ => Bool.False;
+    Let _ => Bool.False;
 };
 :: DECISION(2026-12-31): Var 255 marks a direct self field in a closed family row. Why: it is distinct from the source checker's Def 255 self-reference and becomes a family reference before term checking. Rejected: Var 0 (it could refer to a binder).
 isSelfField = \ (field : Term) -> Bool = ^ field {
