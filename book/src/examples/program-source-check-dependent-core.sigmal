@@ -954,6 +954,12 @@ appendFamily = \ (families : kernel.Families) (item : kernel.Family)
     Cons first rest => List.Cons kernel.Family first
         (appendFamily rest item);
 };
+appendFamilies = \ (first : kernel.Families) (last : kernel.Families)
+    -> kernel.Families = ^ first {
+    Nil => last;
+    Cons family rest => List.Cons kernel.Family family
+        (appendFamilies rest last);
+};
 withPending = \ (s : Check) (pending : PendingCtors) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
     records = s.records; localDepth = s.localDepth;
@@ -4808,8 +4814,8 @@ initialResult = \ (allowance : U64) -> Check =
                     kernel.Family.ProfileResult)
                 (kernel.Family.ProfileWord 32))
             (kernel.Family.ProfileWord 64)) Bool.True;
-:: shortcut: one seed on a fresh state; resumeList cannot restore its import
-:: prefix. General interface loading needs checked prefixes across windows.
+:: shortcut: seedImport checks one root on a fresh state. General interface
+:: loading needs checked prefixes across windows.
 seedImport = \ (s : Check) (term : Term) -> Result Check U8 =
     ^ s.defs {
     Cons _ _ => Result.Err Check U8 8;
@@ -4861,19 +4867,52 @@ resumeBounds = \ (remaining : Nat) (slot : U64) (cap : U64)
         };
     };
 };
-resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
+idleBase = \ (base : Check) -> Bool = ^ base.stack {
+    Cons _ _ => Bool.False;
+    Nil => ^ base.context {
+        Cons _ _ => Bool.False;
+        Nil => ^ base.bounds {
+            Cons _ _ => Bool.False;
+            Nil => ^ base.records {
+                Cons _ _ => Bool.False;
+                Nil => ^ base.localDepth {
+                    S _ => Bool.False;
+                    Zero => ^ base.pending {
+                        Cons _ _ => Bool.False;
+                        Nil => ^ base.recursion {
+                            Ready => Bool.True;
+                            Using _ => Bool.False;
+                            Sealed => Bool.False;
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+structuralRows = \ (added : kernel.Families) -> Bool = ^ added {
+    Nil => Bool.True;
+    Cons first rest => ^ first {
+        Structural _ => structuralRows rest;
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileBool => Bool.False; ProfileList => Bool.False;
+        ProfileResult => Bool.False; ProfileWord _ => Bool.False;
+    };
+};
+resumeWithFamilies = \ (base : Check) (count : U64) (cursor : U64)
     (starts : List U64) (families : kernel.Families)
     (defs : kernel.Definitions)
-    -> Result Check U8 = ^ ltWord64 count 256 {
+    -> Result Check U8 = ^ ltWord64 base.count 256 {
+    False => Result.Err Check U8 8;
+    True => ^ ltWord64 count (wrapSub64 256 base.count) {
     False => Result.Err Check U8 8;
     True => ^ kernel.sameNat (definitionCount defs)
         (.std.low.convert.u64.nat count) {
         False => Result.Err Check U8 8;
         True => ^ resumeBounds (.std.low.convert.u64.nat count)
-            (wrapSub64 count 1) cursor starts {
+            (wrapSub64 (wrapAdd64 base.count count) 1) cursor starts {
             None => Result.Err Check U8 8;
             Some bounds => {
-                base = initialList allowance;
                 ^ kernel.checkFamilies families base.work {
                 Err code => ^ eqWord8 code 3 {
                     True => Result.Err Check U8 3;
@@ -4882,7 +4921,7 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
                 Ok valid => ^ valid.value {
                 False => Result.Err Check U8 8;
                 True => ^ kernel.checkDefinitions families defs base.fuel
-                    noDefs valid.work {
+                    base.defs valid.work {
                 Err code => ^ eqWord8 code 3 {
                     True => Result.Err Check U8 3;
                     False => Result.Err Check U8 8;
@@ -4891,8 +4930,8 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
                     stack = base.stack; context = base.context;
                     bounds = bounds; records = base.records;
                     localDepth = base.localDepth;
-                    defs = checked.value; importDefs = noDefs;
-                    count = count;
+                    defs = checked.value; importDefs = base.importDefs;
+                    count = wrapAdd64 base.count count;
                     fuel = base.fuel; work = checked.work;
                     families = families; pending = base.pending;
                     withList = base.withList; recursion = base.recursion;
@@ -4901,6 +4940,23 @@ resumeList = \ (allowance : U64) (count : U64) (cursor : U64)
                 };
                 }
             };
+        };
+    };
+    };
+};
+:: DECISION(2027-01-01): Resume logged source definitions after the checked base's slots. Why: imported roots keep their slots across item calls. Rejected: rebuilding an empty base (it loses imported definitions).
+:: The log excludes base definitions; new family rows append to the base profile.
+resumeList = \ (base : Check) (count : U64) (cursor : U64)
+    (starts : List U64) (added : kernel.Families)
+    (defs : kernel.Definitions) -> Result Check U8 = ^ idleBase base {
+    False => Result.Err Check U8 8;
+    True => ^ kernel.sameNat (definitionCount base.defs)
+        (.std.low.convert.u64.nat base.count) {
+        False => Result.Err Check U8 8;
+        True => ^ structuralRows added {
+            False => Result.Err Check U8 8;
+            True => resumeWithFamilies base count cursor starts
+                (appendFamilies base.families added) defs;
         };
     };
 };

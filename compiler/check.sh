@@ -1780,6 +1780,25 @@ case $(uname -s):$(uname -m) in
             > "$work/dependent-item-step-replayed.cbor"
         "$work/dependent-proof-caller" --stdin \
             < "$work/dependent-item-step-replayed.cbor"
+        "$cli" x86_64-ir seededResume program/1 \
+            --check-steps 500000000 --check-nodes 10000000 \
+            --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+            --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+            --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+            --unit dependentProof=book/src/examples/program-dependent-proof-check.sigmal \
+            < book/src/examples/selfhost-seeded-resume.sigmal \
+            > "$work/seeded-resume.ll"
+        "$("${LLVM_CONFIG:-llvm-config-20}" --bindir)/llc" -O0 \
+            -relocation-model=pic -filetype=obj \
+            -o "$work/seeded-resume.o" "$work/seeded-resume.ll"
+        "$cc" -std=c11 -Wall -Wextra -Werror \
+            compiler/tests/program-seeded-resume-caller.c \
+            "$work/seeded-resume.o" -o "$work/seeded-resume-caller"
+        "$work/seeded-resume-caller" > "$work/seeded-resume.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/seeded-resume.cbor"
+        printf '.p' | "$cli" prove --portable \
+            "p=$work/seeded-resume.cbor" > "$work/seeded-resume-replayed.cbor"
         "$cc" -std=c11 -Wall -Wextra -Werror -DSIGMAL_PROOF_OUTPUT \
             compiler/tests/program-dependent-source-caller.c \
             "$work/dependent-source.o" "$work/dependent-proof.o" \

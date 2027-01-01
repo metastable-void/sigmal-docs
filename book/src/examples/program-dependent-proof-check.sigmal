@@ -1433,11 +1433,12 @@ readDefinitions = \ (count : Nat) -> Nat -> Scope -> Nat -> Bytes
             };
         };
 };
-decodeDefinitionLog = \ (fuel : Nat) (families : Families)
+:: Decode a source log after an already checked import prefix.
+decodeDefinitionLog = \ (fuel : Nat) (families : Families) (offset : Nat)
     (count : Nat) (input : Bytes) -> Result Definitions U8 =
     ^ readDefinitions count fuel
         (&{ before = noFamilies; families = families;
-            version = 3; }) 0 input {
+            version = 3; }) offset input {
     Err code => Result.Err Definitions U8 code;
     Ok decoded => ^ decoded.rest {
         Nil => Result.Ok Definitions U8 decoded.value;

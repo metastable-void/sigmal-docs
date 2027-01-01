@@ -1,0 +1,81 @@
+&{ List; Result; } = .std.core;
+&{ U8; U32; U64; eqWord8; eqWord64; widenWord; } = .machine;
+checker = .sourceCheckDependentCore;
+kernel = .dependentKernel;
+reader = .dependentProof;
+Bytes = List U8;
+bad = \ (code : U8) -> Result Bytes Bytes =
+    Result.Err Bytes Bytes (List.Cons U8 code (List.Nil U8));
+starts = List.Cons U64 0 (List.Nil U64);
+good = List.Cons kernel.Definition (&{
+    ty = kernel.Term.Sort 0; body = kernel.Term.Def 0;
+}) (List.Nil kernel.Definition);
+future = List.Cons kernel.Definition (&{
+    ty = kernel.Term.Sort 0; body = kernel.Term.Def 1;
+}) (List.Nil kernel.Definition);
+\ (_ : Bytes) (allowance : U32) -> Result Bytes Bytes =
+    ^ checker.seedImport (checker.initialList (widenWord allowance))
+        (kernel.Term.Atom kernel.Atom.Nat) {
+    Err code => bad code;
+    Ok seeded => ^ checker.resumeList seeded 0 10 (List.Nil U64)
+        (List.Cons kernel.Family (kernel.Family.ProfileWord 8)
+            (List.Nil kernel.Family))
+        (List.Nil kernel.Definition) {
+        Ok _ => bad 95;
+        Err profileCode => ^ eqWord8 profileCode 8 {
+            False => bad 94;
+            True => ^ checker.resumeList seeded 1 10 starts
+                (List.Nil kernel.Family) future {
+                Ok _ => bad 99;
+                Err code => ^ eqWord8 code 8 {
+                    False => bad 98;
+                    True => ^ checker.encodeDefinitions
+                        (.std.low.convert.u32.nat allowance)
+                        seeded.families good (List.Nil U8) {
+                        Err fault => bad fault;
+                        Ok log => ^ reader.decodeDefinitionLog
+                            (.std.low.convert.u32.nat allowance)
+                            seeded.families 0 1 log {
+                            Ok _ => bad 96;
+                            Err _ => ^ reader.decodeDefinitionLog
+                                (.std.low.convert.u32.nat allowance)
+                                seeded.families 1 1 log {
+                                Err fault => bad fault;
+                                Ok decoded => ^ checker.resumeList seeded
+                                    1 10 starts (List.Nil kernel.Family)
+                                    decoded {
+                                    Err fault => bad fault;
+                                    Ok resumed => ^ resumed.bounds {
+                                        Nil => bad 93;
+                                        Cons bound _ => ^ bound.slot {
+                                            None => bad 92;
+                                            Some slot => ^ eqWord64 slot 1 {
+                                                False => bad 91;
+                                                True => ^ checker.resumeList
+                                                    resumed 0 10 (List.Nil U64)
+                                                    (List.Nil kernel.Family)
+                                                    (List.Nil kernel.Definition) {
+                                                    Ok _ => bad 90;
+                                                    Err idleCode =>
+                                                        ^ eqWord8 idleCode 8 {
+                                                        False => bad 89;
+                                                        True => ^ eqWord64
+                                                            resumed.count 2 {
+                                                            False => bad 97;
+                                                            True => checker.finish
+                                                                resumed;
+                                                        };
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+}

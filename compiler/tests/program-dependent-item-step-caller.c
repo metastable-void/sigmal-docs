@@ -150,13 +150,13 @@ int main(int argc, char **argv) {
         return 1;
     if (state.log_size != 7)
         return 9;
-    static const uint8_t with_let[] = {
-        0x82, 0x82, 2, 0, 0x84, 6, 0x82, 2, 0,
-        0x82, 10, 0, 0x82, 0, 0,
+    // The Nat atom tag 10 uses a nonminimal CBOR integer head.
+    static const uint8_t nonminimal_nat[] = {
+        0x82, 0x82, 2, 0, 0x82, 0x18, 10, 0,
     };
     struct state noncanonical = state;
-    memcpy(noncanonical.log, with_let, sizeof(with_let));
-    noncanonical.log_size = sizeof(with_let);
+    memcpy(noncanonical.log, nonminimal_nat, sizeof(nonminimal_nat));
+    noncanonical.log_size = sizeof(nonminimal_nat);
     size_t noncanonical_size = 0;
     if (step(&noncanonical, 1, list, &noncanonical_size) != 4 ||
         noncanonical_size != 1 || output[0] != 8)

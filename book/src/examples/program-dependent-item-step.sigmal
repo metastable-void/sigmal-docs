@@ -200,12 +200,13 @@ mapDecode = \ (code : U8) -> U8 = ^ eqWord8 code 3 {
 };
 checkedWindow = \ (atEof : Bool) (byteMode : Bool)
     (allMode : Bool)
+    (base : checker.Check)
     (count : U8) (cursor : U64)
     (prior : Prior) (window : Bytes) (defs : kernel.Definitions)
-    (families : kernel.Families) (allowance : U32)
+    (added : kernel.Families) (allowance : U32)
     -> Result Bytes Bytes =
-    ^ checker.resumeList (widenWord allowance) (widenWord (widen count))
-        cursor prior.starts families defs {
+    ^ checker.resumeList base (widenWord (widen count))
+        cursor prior.starts added defs {
     Err code => bad code;
     Ok state => {
         resolved = ^ allMode {
@@ -269,6 +270,7 @@ restore = \ (atEof : Bool) (byteMode : Bool)
                             ^ reader.decodeDefinitionLog
                                 (.std.low.convert.u32.nat allowance)
                                 families
+                                (.std.low.convert.u64.nat base.count)
                                 (.std.low.convert.u32.nat (widen count))
                                 definitionLog {
                                 Err code => bad (mapDecode code);
@@ -281,8 +283,9 @@ restore = \ (atEof : Bool) (byteMode : Bool)
                                             definitionLog {
                                         False => bad 8;
                                         True => checkedWindow atEof byteMode
-                                            allMode count
-                                            cursor prior window defs families
+                                            allMode base count
+                                            cursor prior window defs
+                                            parsed.value
                                             allowance;
                                     };
                                 };
