@@ -10,75 +10,9 @@ Bytes = List U8;
 kernel = .dependentKernel;
 core = .sourceCheckDependentCore;
 resolver = .unitResolve;
-&{ Term; Atom; RecordForm; } = kernel;
+&{ Term; } = kernel;
 nil = List.Nil U8;
-record = \ (form : RecordForm) (key : Bytes) (left : Term)
-    (right : Term) -> Term = Term.Record (&{
-    form = form; key = key; left = left; right = right;
-});
-keyCore = .std.core.bytes.toList b"core";
-keyMachine = .std.core.bytes.toList b"machine";
-keyBool = .std.core.bytes.toList b"Bool";
-keyNat = .std.core.bytes.toList b"Nat";
-keyList = .std.core.bytes.toList b"List";
-keyResult = .std.core.bytes.toList b"Result";
-keyOption = .std.core.bytes.toList b"Option";
-keyU8 = .std.core.bytes.toList b"U8";
-keyU32 = .std.core.bytes.toList b"U32";
-keyU64 = .std.core.bytes.toList b"U64";
-emptyRow = record RecordForm.RowEnd nil (Term.Sort 0) (Term.Sort 0);
-emptyEntries = record RecordForm.EntryEnd nil (Term.Sort 0) (Term.Sort 0);
-listKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Sort 0; });
-resultKind = Term.Pi (&{ left = Term.Sort 0; right = Term.Pi (&{
-    left = Term.Sort 0; right = Term.Sort 0;
-}); });
-coreRow = record RecordForm.RowField keyBool (Term.Sort 0)
-    (record RecordForm.RowField keyNat (Term.Sort 0)
-    (record RecordForm.RowField keyList listKind
-    (record RecordForm.RowField keyResult resultKind
-    (record RecordForm.RowField keyOption listKind emptyRow))));
-coreEntries = record RecordForm.EntryField keyBool
-    (Term.Atom (Atom.FamilyRef 4))
-    (record RecordForm.EntryField keyNat (Term.Atom Atom.Nat)
-    (record RecordForm.EntryField keyList
-        (Term.Atom (Atom.FamilyRef 2))
-    (record RecordForm.EntryField keyResult
-        (Term.Atom (Atom.FamilyRef 5))
-    (record RecordForm.EntryField keyOption
-        (Term.Atom (Atom.FamilyRef 8)) emptyEntries))));
-coreValue = record RecordForm.Literal nil coreRow coreEntries;
-opRows = \ (remaining : List kernel.MachineOp) -> Term =
-    ^ remaining {
-    Nil => emptyRow;
-    Cons operation rest => record RecordForm.RowField
-        (kernel.opSpec operation).name
-        (kernel.opType operation (Term.Atom (Atom.FamilyRef 4)))
-        (opRows rest);
-};
-opEntries = \ (remaining : List kernel.MachineOp) -> Term =
-    ^ remaining {
-    Nil => emptyEntries;
-    Cons operation rest => record RecordForm.EntryField
-        (kernel.opSpec operation).name
-        (Term.Atom (Atom.Op operation)) (opEntries rest);
-};
-machineRow = record RecordForm.RowField keyU8 (Term.Sort 0)
-    (record RecordForm.RowField keyU32 (Term.Sort 0)
-    (record RecordForm.RowField keyU64 (Term.Sort 0)
-        (opRows kernel.machineOps)));
-machineEntries = record RecordForm.EntryField keyU8
-    (Term.Atom (Atom.Word 8))
-    (record RecordForm.EntryField keyU32
-        (Term.Atom (Atom.Word 32))
-    (record RecordForm.EntryField keyU64
-        (Term.Atom (Atom.Word 64))
-        (opEntries kernel.machineOps)));
-machineValue = record RecordForm.Literal nil machineRow machineEntries;
-rootRow = record RecordForm.RowField keyCore coreRow
-    (record RecordForm.RowField keyMachine machineRow emptyRow);
-rootEntries = record RecordForm.EntryField keyCore coreValue
-    (record RecordForm.EntryField keyMachine machineValue emptyEntries);
-rootValue = record RecordForm.Literal nil rootRow rootEntries;
+rootValue = .sourceRootValue;
 :: The adapter checks this root as one transparent definition in the emitted
 :: proof. Each import refers to that checked definition.
 imports = List.Cons Term (Term.Def 0) (List.Nil Term);

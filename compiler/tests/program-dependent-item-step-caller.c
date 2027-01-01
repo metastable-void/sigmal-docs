@@ -8,6 +8,8 @@ extern int dependentItemStep(const uint8_t *, size_t, uint32_t, uint8_t *,
                              size_t, size_t *, uint64_t *, size_t);
 extern int dependentSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
                                 size_t, size_t *, uint64_t *, size_t);
+extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
+                           size_t, size_t *, uint64_t *, size_t);
 
 #define SCRATCH_WORDS 8388608
 static uint64_t scratch[SCRATCH_WORDS];
@@ -48,7 +50,7 @@ static uint64_t get64(const uint8_t *from) {
 
 static int step(const struct state *state, uint8_t tag, const char *source,
                 size_t *answer_size) {
-    uint8_t mode = tag <= 1 ? 0 : tag <= 4 ? 1 : 2;
+    uint8_t mode = tag <= 1 ? 0 : tag <= 4 ? 1 : tag <= 6 ? 2 : 3;
     if (tag != 2 && mode != state->profile)
         return -1;
     uint8_t frame[131072];
@@ -125,6 +127,61 @@ static int definition(struct state *state, const char *source,
     return definition_tag(state, 1, source, expected_name);
 }
 
+static int seed_definition(struct state *state, const char *source,
+                           const char *const *expected, size_t count) {
+    size_t answer_size = 0, at = 9;
+    uint64_t prior_cursor = state->cursor;
+    if (step(state, 7, source, &answer_size) != 0 || answer_size < at ||
+        output[8] != count || count > (size_t)UINT8_MAX - state->count ||
+        get64(output) != state->cursor + strlen(source))
+        return 1;
+    for (size_t i = 0; i < count; ++i) {
+        if (at + 9 > answer_size)
+            return 2;
+        uint64_t first = get64(output + at);
+        size_t length = output[at + 8];
+        at += 9;
+        if (at + length > answer_size || first < prior_cursor ||
+            first - prior_cursor > strlen(source) ||
+            length > strlen(source) - (size_t)(first - prior_cursor) ||
+            strlen(expected[i]) != length ||
+            memcmp(output + at, expected[i], length) != 0 ||
+            memcmp(output + at, source + (first - prior_cursor), length) != 0)
+            return 3;
+        at += length;
+    }
+    size_t names_size = at - 9;
+    if (state->names_size + names_size > sizeof(state->names) ||
+        at + 8 > answer_size)
+        return 4;
+    uint64_t definitions = get64(output + at);
+    at += 8;
+    if (definitions > sizeof(state->log) - state->log_size ||
+        definitions > answer_size - at)
+        return 5;
+    size_t family_at = at + (size_t)definitions;
+    if (family_at + 9 > answer_size)
+        return 6;
+    uint8_t added = output[family_at];
+    uint64_t families = get64(output + family_at + 1);
+    if (added > UINT8_MAX - state->family_count ||
+        families > sizeof(state->families) - state->family_size ||
+        families != answer_size - family_at - 9)
+        return 7;
+    memmove(state->names + names_size, state->names, state->names_size);
+    memcpy(state->names, output + 9, names_size);
+    state->names_size += names_size;
+    memcpy(state->log + state->log_size, output + at, (size_t)definitions);
+    state->log_size += (size_t)definitions;
+    memcpy(state->families + state->family_size, output + family_at + 9,
+           (size_t)families);
+    state->family_size += (size_t)families;
+    state->family_count += added;
+    state->count += (uint8_t)count;
+    state->cursor = get64(output);
+    return 0;
+}
+
 static int whole_proof(size_t *proof_size) {
     uint8_t source[1024];
     const char *items[] = {nat, list, alias, choice, recursive,
@@ -146,6 +203,10 @@ static int whole_proof(size_t *proof_size) {
 
 int main(int argc, char **argv) {
     struct state state = {.cursor = UINT64_C(0xfffffffd)};
+    size_t selection_error_size = 0;
+    if (step(&state, 1, "&{ Nat; }=.n;", &selection_error_size) != 4 ||
+        selection_error_size != 1 || output[0] != 2)
+        return 59;
     if (definition(&state, nat, "Nat") != 0)
         return 1;
     if (state.log_size != 7)
@@ -470,20 +531,24 @@ int main(int argc, char **argv) {
         "pickInline";
     if (step(&inline_state, 1,
              "Bad = #{ Wrap (v : &{ child : Bad; }); };", &size) != 4 ||
-        size != 1 || output[0] != 2 ||
-        step(&inline_state, 1,
+        size != 1 || output[0] != 2)
+        return 71;
+    if (step(&inline_state, 1,
              "Bad = #{ Wrap (f : Nat -> &{ a : Nat; }); };", &size) != 4 ||
-        size != 1 || output[0] != 2 ||
-        step(&inline_state, 1,
+        size != 1 || output[0] != 7)
+        return 72;
+    if (step(&inline_state, 1,
              "Bad = #{ Wrap (a : Nat) (v : &{ b : a; }); };", &size) != 4 ||
-        size != 1 || output[0] != 7 ||
-        step(&inline_state, 1,
+        size != 1 || output[0] != 7)
+        return 73;
+    if (step(&inline_state, 1,
              "Bad = #{ Wrap (v : &{ a : Nat; b : a; }); };", &size) != 4 ||
-        size != 1 || output[0] != 7 ||
-        step(&inline_state, 1,
+        size != 1 || output[0] != 7)
+        return 74;
+    if (step(&inline_state, 1,
              "Bad = #{ Wrap (v : &{ a = 0; }); };", &size) != 4 ||
         size != 1 || output[0] != 7)
-        return 46;
+        return 75;
     if (definition(&inline_state, inline_row, "Inline") != 0 ||
         inline_state.family_count != 1 ||
         definition(&inline_state, inline_pick, "pickInline") != 0)
@@ -518,5 +583,47 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "emit-record") == 0 &&
         fwrite(output, 1, size, stdout) != size)
         return 44;
+    static const char seed_select[] =
+        "&{ Bool; List; Result; } = .seed.core;";
+    static const char seed_value[] = "v = Bool.True;";
+    static const char seed_full[] =
+        "&{ Bool; List; Result; } = .seed.core;v = Bool.True;v";
+    static const char *const selected_names[] = {"Result", "List", "Bool"};
+    static const char *const value_name[] = {"v"};
+    struct state seed_state = {
+        .profile = 3, .cursor = UINT64_C(0xfffffffd)
+    };
+    if (seed_definition(&seed_state, seed_select, selected_names, 3) != 0)
+        return 60;
+    if (step(&seed_state, 7, "&{ U8; U8; } = .seed.machine;", &size) != 4 ||
+        size != 1 || output[0] != 6 ||
+        step(&seed_state, 8, "&{ U8; } = .seed.machine;", &size) != 4 ||
+        size != 1 || output[0] != 1)
+        return 65;
+    if (step(&seed_state, 7, "&{ Bool; } = .seed.core;", &size) != 4 ||
+        size != 1 || output[0] != 6)
+        return 61;
+    if (seed_definition(&seed_state, seed_value, value_name, 1) != 0)
+        return 62;
+    if (step(&seed_state, 8, "v", &size) != 0)
+        return 63;
+    uint8_t root_input[sizeof(seed_full) + 6];
+    root_input[0] = 0;
+    root_input[1] = 4;
+    memcpy(root_input + 2, "seed", 4);
+    memcpy(root_input + 6, seed_full, sizeof(seed_full) - 1);
+    if (rootSourceCheck(root_input, 6 + sizeof(seed_full) - 1, 8192,
+                        whole, sizeof(whole), &expected_size, scratch,
+                        SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 64;
+    static const char long_suffix[] = "=.seed.core;";
+    char long_name[256 + sizeof(long_suffix)];
+    memset(long_name, 'a', 256);
+    memcpy(long_name + 256, long_suffix, sizeof(long_suffix));
+    struct state seed_empty = {.profile = 3};
+    if (step(&seed_empty, 7, long_name, &size) != 4 ||
+        size != 1 || output[0] != 2)
+        return 66;
     return 0;
 }

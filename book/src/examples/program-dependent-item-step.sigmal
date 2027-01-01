@@ -6,10 +6,14 @@ resolver = .unitResolveCore;
 reader = .dependentProof;
 checker = .sourceCheckDependentCore;
 kernel = .dependentKernel;
+rootValue = .sourceRootValue;
+rootImport = List.Cons kernel.Term (kernel.Term.Def 0)
+    (List.Nil kernel.Term);
 
 :: One dependent source item per call. The frame contains a tag (1 definition,
 :: 0 confirmed-EOF final, 2 failed read, 3 U8 definition, 4 U8 EOF,
-:: 5 U8/List/Nat definition, 6 U8/List/Nat EOF),
+:: 5 U8/List/Nat definition, 6 U8/List/Nat EOF,
+:: 7 imported-root definition, 8 imported-root EOF),
 :: prior definition count U8, prior
 :: added-family count U8, cursor U64, names newest first (start U64, size U8,
 :: bytes), definition-log length U64 and oldest-first bytes, family-log length
@@ -20,6 +24,11 @@ kernel = .dependentKernel;
 :: family-entry length U64 and bytes. A final call returns a portable proof
 :: package. The host pins the exact key list and profile mode with windows,
 :: names, counts, both logs, and confirmed EOF as one unit revision.
+:: Tags 7 and 8 use the fixed key `seed`, one checked root definition, and
+:: the Nat/Unit/List/U8/Bool/Result/U32/U64/Option profile. A definition reply is
+:: cursor U64, introduced-name count U8, newest-first name entries, new
+:: definition-log length U64 and bytes, then the family delta as above.
+:: This also carries every name and definition from one selection item.
 :: Canonical, checked logs alone do not prove that they correspond to
 :: the source windows.
 :: External keys are fixed to n and l, b and l, or b, l, and n;
@@ -38,6 +47,7 @@ Prior = &{ names : resolver.Bindings; starts : List U64; rest : Bytes; };
 natKey : resolver.External = &{ text = bytes.toList b"n"; size = 1; };
 byteKey : resolver.External = &{ text = bytes.toList b"b"; size = 1; };
 listKey : resolver.External = &{ text = bytes.toList b"l"; size = 1; };
+seedKey : resolver.External = &{ text = bytes.toList b"seed"; size = 4; };
 both = Option.Some resolver.External listKey;
 bad = \ (code : U8) -> Result Bytes Bytes =
     Result.Err Bytes Bytes (cons code nil);
@@ -162,6 +172,64 @@ lastDefinition = \ (defs : kernel.Definitions)
         Cons _ _ => lastDefinition rest;
     };
 };
+skipDefinitions = \ (n : Nat) (defs : kernel.Definitions)
+    -> Option kernel.Definitions = ^ n {
+    Zero => Option.Some kernel.Definitions defs;
+    S k => ^ defs {
+        Nil => Option.None kernel.Definitions;
+        Cons _ rest => skipDefinitions k rest;
+    };
+};
+nameCount = \ (given : resolver.Bindings) -> Nat = ^ given {
+    Nil => 0;
+    Cons _ rest => Nat.S (nameCount rest);
+};
+nameEntries = \ (given : resolver.Bindings) -> Result Bytes U8 = ^ given {
+    Nil => Result.Ok Bytes U8 nil;
+    Cons name rest => ^ ltWord64 (wrapSub64 name.end name.first) 256 {
+        False => Result.Err Bytes U8 2;
+        True => ^ cut (wrapSub64 name.end name.first) name.text {
+            None => Result.Err Bytes U8 8;
+            Some key => ^ nameEntries rest {
+                Err code => Result.Err Bytes U8 code;
+                Ok tail => Result.Ok Bytes U8
+                    (u64 name.first (cons
+                        (octet (wrapSub64 name.end name.first) 0)
+                        (append key.head tail)));
+            };
+        };
+    };
+};
+selectionCheckpoint = \ (cursor : U64) (introduced : resolver.Bindings)
+    (prior : checker.Check) (checked : checker.Check) (fuel : Nat)
+    -> Result Bytes Bytes = ^ kernel.sameNat (nameCount introduced)
+    (.std.low.convert.u64.nat (wrapSub64 checked.count prior.count)) {
+    False => bad 8;
+    True => ^ checker.smallNat (nameCount introduced) 0 {
+        Err code => bad code;
+        Ok count => ^ nameEntries introduced {
+            Err code => bad code;
+            Ok names => ^ skipDefinitions
+                (.std.low.convert.u64.nat prior.count) checked.defs {
+                None => bad 8;
+                Some fresh => ^ checker.encodeDefinitions fuel
+                    checked.families fresh nil {
+                    Err code => bad code;
+                    Ok definitions => ^ familyDelta prior.families
+                        checked.families {
+                        Err code => bad code;
+                        Ok families => Result.Ok Bytes Bytes
+                            (u64 cursor (cons (octet count 0)
+                                (append names (u64 (size definitions)
+                                (append definitions (cons families.count
+                                    (u64 (size families.bytes)
+                                        families.bytes)))))));
+                    };
+                };
+            };
+        };
+    };
+};
 checkpoint = \ (cursor : U64) (nameFirst : U64) (nameEnd : U64)
     (source : Bytes) (priorFamilies : kernel.Families)
     (checked : checker.Check) (fuel : Nat)
@@ -200,7 +268,7 @@ mapDecode = \ (code : U8) -> U8 = ^ eqWord8 code 3 {
     False => 8;
 };
 checkedWindow = \ (atEof : Bool) (byteMode : Bool)
-    (allMode : Bool)
+    (allMode : Bool) (seedMode : Bool)
     (base : checker.Check)
     (count : U8) (cursor : U64)
     (prior : Prior) (window : Bytes) (defs : kernel.Definitions)
@@ -210,47 +278,87 @@ checkedWindow = \ (atEof : Bool) (byteMode : Bool)
         cursor prior.starts added defs {
     Err code => bad code;
     Ok state => {
-        resolved = ^ allMode {
-            True => resolver.oneThree atEof cursor window prior.names
-                byteKey listKey natKey allowance;
-            False => resolver.one atEof cursor window prior.names
-                (^ byteMode { True => byteKey; False => natKey; }) both
-                allowance;
+        resolved = ^ seedMode {
+            True => resolver.one atEof cursor window prior.names
+                seedKey (Option.None resolver.External) allowance;
+            False => ^ allMode {
+                True => resolver.oneThree atEof cursor window prior.names
+                    byteKey listKey natKey allowance;
+                False => resolver.one atEof cursor window prior.names
+                    (^ byteMode { True => byteKey; False => natKey; }) both
+                    allowance;
+            };
         };
         ^ resolved {
             Err code => Result.Err Bytes Bytes code;
-            Ok item => ^ checker.consume (checker.length item.rows)
-                item.rows item.source item.base item.end state {
+            Ok item => ^ eqWord8 item.mode 3 {
+            True => ^ seedMode {
+                False => bad 2;
+                True => ^ atEof { True => bad 1; False =>
+                    ^ checker.consumeImports (checker.length item.rows)
+                        item.rows item.source item.base item.end rootImport
+                        state {
+                        Err code => bad code;
+                        Ok checked => selectionCheckpoint item.end
+                            item.introduced state checked
+                            (.std.low.convert.u32.nat allowance);
+                    };
+                };
+            };
+            False => {
+            consumed = ^ seedMode {
+                True => checker.consumeImports (checker.length item.rows)
+                    item.rows item.source item.base item.end rootImport state;
+                False => checker.consume (checker.length item.rows)
+                    item.rows item.source item.base item.end state;
+            };
+            ^ consumed {
                 Err code => bad code;
                 Ok checked => ^ eqWord8 item.mode 0 {
                     True => ^ atEof {
                         True => bad 1;
-                        False => checkpoint item.end item.base item.nameEnd
-                            item.source state.families checked
-                            (.std.low.convert.u32.nat allowance);
+                        False => ^ seedMode {
+                            True => selectionCheckpoint item.end
+                                item.introduced state checked
+                                (.std.low.convert.u32.nat allowance);
+                            False => checkpoint item.end item.base
+                                item.nameEnd item.source state.families
+                                checked (.std.low.convert.u32.nat allowance);
+                        };
                     };
                     False => ^ atEof {
                         False => bad 8;
                         True => checker.finish checked;
                     };
                 };
+            }
+            };
             };
         }
     };
 };
+baseFor = \ (byteMode : Bool) (seedMode : Bool) (allowance : U32)
+    -> Result checker.Check U8 = ^ seedMode {
+    True => checker.seedImport
+        (checker.initialResult (widenWord allowance)) rootValue;
+    False => Result.Ok checker.Check U8 (^ byteMode {
+        True => checker.initialByteList (widenWord allowance);
+        False => checker.initialList (widenWord allowance);
+    });
+};
 restore = \ (atEof : Bool) (byteMode : Bool)
-    (allMode : Bool)
+    (allMode : Bool) (seedMode : Bool)
     (count : U8) (added : U8)
     (cursor : U64) (prior : Prior) (definitionLog : Bytes)
     (familyLog : Bytes) (window : Bytes) (allowance : U32)
-    -> Result Bytes Bytes = {
-    base = ^ byteMode {
-        True => checker.initialByteList (widenWord allowance);
-        False => checker.initialList (widenWord allowance);
-    };
-    start = ^ byteMode { True => 4; False => 3; };
+    -> Result Bytes Bytes = ^ baseFor byteMode seedMode allowance {
+    Err code => bad code;
+    Ok base => {
+    start = familyCount base.families;
     ^ kernel.ltNat (.std.low.convert.u32.nat (widen added))
-        (^ byteMode { True => 252; False => 253; }) {
+        (^ seedMode { True => 247; False => ^ byteMode {
+            True => 252; False => 253;
+        }; }) {
     False => bad 8;
     True => ^ reader.readFamilies (.std.low.convert.u32.nat allowance) 1
         (.std.low.convert.u32.nat (widen added)) start
@@ -285,7 +393,7 @@ restore = \ (atEof : Bool) (byteMode : Bool)
                                             definitionLog {
                                         False => bad 8;
                                         True => checkedWindow atEof byteMode
-                                            allMode base count
+                                            allMode seedMode base count
                                             cursor prior window defs
                                             parsed.value
                                             allowance;
@@ -298,8 +406,10 @@ restore = \ (atEof : Bool) (byteMode : Bool)
         };
     };
     }
+    };
 };
 run = \ (atEof : Bool) (byteMode : Bool) (allMode : Bool)
+    (seedMode : Bool)
     (frame : Bytes) (allowance : U32)
     -> Result Bytes Bytes = ^ frame {
     Nil => bad 253;
@@ -320,7 +430,7 @@ run = \ (atEof : Bool) (byteMode : Bool) (allMode : Bool)
                                 ^ cut familySize.value familySize.rest {
                                 None => bad 253;
                                 Some familyStored => restore atEof byteMode
-                                    allMode count
+                                    allMode seedMode count
                                     added cursor.value prior stored.head
                                     familyStored.head familyStored.tail
                                     allowance;
@@ -337,21 +447,34 @@ run = \ (atEof : Bool) (byteMode : Bool) (allMode : Bool)
     Cons tag frame => ^ eqWord8 tag 2 {
         True => bad 251;
         False => ^ eqWord8 tag 0 {
-            True => run Bool.True Bool.False Bool.False frame allowance;
+            True => run Bool.True Bool.False Bool.False Bool.False
+                frame allowance;
             False => ^ eqWord8 tag 1 {
-                True => run Bool.False Bool.False Bool.False frame allowance;
+                True => run Bool.False Bool.False Bool.False Bool.False
+                    frame allowance;
                 False => ^ eqWord8 tag 3 {
-                    True => run Bool.False Bool.True Bool.False frame allowance;
+                    True => run Bool.False Bool.True Bool.False Bool.False
+                        frame allowance;
                     False => ^ eqWord8 tag 4 {
-                        True => run Bool.True Bool.True Bool.False
+                        True => run Bool.True Bool.True Bool.False Bool.False
                             frame allowance;
                         False => ^ eqWord8 tag 5 {
-                            True => run Bool.False Bool.True Bool.True
+                            True => run Bool.False Bool.True Bool.True Bool.False
                                 frame allowance;
                             False => ^ eqWord8 tag 6 {
                                 True => run Bool.True Bool.True Bool.True
+                                    Bool.False
                                     frame allowance;
-                                False => bad 253;
+                                False => ^ eqWord8 tag 7 {
+                                    True => run Bool.False Bool.True
+                                        Bool.False Bool.True frame allowance;
+                                    False => ^ eqWord8 tag 8 {
+                                        True => run Bool.True Bool.True
+                                            Bool.False Bool.True frame
+                                            allowance;
+                                        False => bad 253;
+                                    };
+                                };
                             };
                         };
                     };

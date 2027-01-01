@@ -21,6 +21,7 @@ llc=${LLC:-llc-20}
 cc=${CC:-cc}
 "$cli" x86_64-ir rootSourceCheck program/1 \
     --check-steps 500000000 --check-nodes 10000000 \
+    --unit sourceRootValue=book/src/examples/program-source-check-root-value.sigmal \
     --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
     --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
     --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \

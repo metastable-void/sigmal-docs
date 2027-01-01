@@ -394,6 +394,12 @@ fn dependent_item_step_checks_and_lowers_without_llvm() {
             None,
             |query, offer| {
                 offer(match query {
+                    Lookup::Text("sourceRootValue") => b"sourceRootValue",
+                    Lookup::Read("sourceRootValue") => {
+                        include_bytes!(
+                            "../../book/src/examples/program-source-check-root-value.sigmal"
+                        )
+                    }
                     Lookup::Text("unitResolveCore") => b"unitResolveCore",
                     Lookup::Read("unitResolveCore") => {
                         include_bytes!("../../book/src/examples/program-unit-resolve-core.sigmal")

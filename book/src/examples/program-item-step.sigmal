@@ -155,7 +155,9 @@ checked = \ (tag : U8) (count : U64) (cursor : U64)
         Ok prior => ^ resolver.one (eqWord8 tag 0) cursor source
             prior.names external (Option.None resolver.External) allowance {
             Err code => Result.Err Bytes Bytes code;
-            Ok item => {
+            Ok item => ^ eqWord8 item.mode 3 {
+            True => bad 2;
+            False => {
                 frame = cons item.mode
                     (u64 count (u64 prior.latest
                     (u64 item.base (u64 item.end
@@ -175,6 +177,7 @@ checked = \ (tag : U8) (count : U64) (cursor : U64)
                         }
                     };
                 }
+            };
             };
         };
     };

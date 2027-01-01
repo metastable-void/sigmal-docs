@@ -1417,6 +1417,7 @@ case $(uname -s):$(uname -m) in
             "$work/dependent-source-bool-rust.cbor"
         "$cli" x86_64-ir rootSourceCheck program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
+            --unit sourceRootValue=book/src/examples/program-source-check-root-value.sigmal \
             --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
             --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
             --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
@@ -2152,6 +2153,7 @@ case $(uname -s):$(uname -m) in
         "$work/dependent-window-caller"
         "$cli" x86_64-ir dependentItemStep program/1 \
             --check-steps 500000000 --check-nodes 10000000 \
+            --unit sourceRootValue=book/src/examples/program-source-check-root-value.sigmal \
             --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
             --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
             --unit itemParse=book/src/examples/program-item-parse.sigmal \
@@ -2168,6 +2170,7 @@ case $(uname -s):$(uname -m) in
         "$cc" -std=c11 -Wall -Wextra -Werror \
             compiler/tests/program-dependent-item-step-caller.c \
             "$work/dependent-item-step.o" "$work/dependent-source.o" \
+            "$work/root-source.o" \
             -o "$work/dependent-item-step-caller"
         "$work/dependent-item-step-caller"
         "$work/dependent-item-step-caller" emit \

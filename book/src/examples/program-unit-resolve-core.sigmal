@@ -647,7 +647,8 @@ uninitializedTypedHead = \ (rows : Rows) -> Bool = ^ rows {
     };
 };
 SelectionHead = &{ keys : Rows; initializer : Rows; };
-Selection = &{ names : Bindings; out : Chunks; remaining : Nat; };
+Selection = &{ names : Bindings; introduced : Bindings;
+               out : Chunks; remaining : Nat; };
 RootPath = &{ root : Row; projections : Rows; };
 :: shortcut: selection repeats path rows for each key; use checked row storage
 :: before accepting large units with many selectors and long paths.
@@ -742,11 +743,13 @@ spendPath = \ (rows : Rows) (fuel : Nat) -> Option Nat = ^ rows {
     };
 };
 selected = \ (keys : Rows) (source : Bytes) (base : U64)
-    (size : U64) (names : Bindings) (out : Chunks)
+    (size : U64) (names : Bindings) (introduced : Bindings)
+    (out : Chunks)
     (path : RootPath) (slot : U64) (end : U64) (fuel : Nat)
     -> Result Selection U8 = ^ keys {
     Nil => Result.Ok Selection U8 (&{
-        names = names; out = out; remaining = fuel;
+        names = names; introduced = introduced;
+        out = out; remaining = fuel;
     });
     Cons key rest => ^ spendThree fuel {
         None => Result.Err Selection U8 3;
@@ -756,14 +759,17 @@ selected = \ (keys : Rows) (source : Bytes) (base : U64)
                 True => Result.Err Selection U8 2;
                 False => ^ lookup source base size key.first key.end names {
                     Some _ => Result.Err Selection U8 6;
-                    None => selected rest source base size
-                        (binding (&{ first = key.first; end = key.end;
-                            text = at source base key.first; }) names)
+                    None => {
+                        next = &{ first = key.first; end = key.end;
+                            text = at source base key.first; };
+                        selected rest source base size
+                        (binding next names) (binding next introduced)
                         (chunk (record 10 path.root.first slot
                             (projectionRows path.projections
                             (record 19 key.first key.end
                             (record 9 key.first end nil)) Bool.False)) out)
-                        path slot end left;
+                        path slot end left
+                    };
                 };
             };
         };
@@ -791,7 +797,8 @@ selectItem = \ (first : Row) (rest : Rows) (stop : U8)
                             path.root externals 0 {
                             None => Result.Err (Option Selection) U8 5;
                             Some slot => ^ selected head.keys source base size
-                                names out path slot stopEnd remaining {
+                                names noBindings out path slot stopEnd
+                                remaining {
                                 Err code => Result.Err (Option Selection) U8 code;
                                 Ok values => Result.Ok (Option Selection) U8
                                     (Option.Some Selection values);
@@ -1058,7 +1065,7 @@ whole = \ (input : Bytes) (allowance : U32) -> Result Bytes Bytes = ^ input {
     };
 };
 Resolved = &{ mode : U8; base : U64; end : U64; nameEnd : U64;
-              rows : Bytes; source : Bytes; };
+              rows : Bytes; source : Bytes; introduced : Bindings; };
 itemError = \ (code : U8) -> Result Resolved Bytes =
     Result.Err Resolved Bytes (cons code nil);
 onlyEof = \ (bytes : Bytes) (end : U64) -> Bool = ^ token bytes {
@@ -1145,6 +1152,10 @@ resolveNamed = \ (c : NamedCase) -> Result Resolved Bytes =
                         rows = append opened
                             (record 9 c.binder.first c.part.stopEnd nil);
                         source = window;
+                        introduced = binding (&{
+                            first = c.binder.first; end = c.binder.end;
+                            text = at c.source c.base c.binder.first;
+                        }) noBindings;
                     })
                 };
                 }
@@ -1190,7 +1201,9 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                 (&{ mode = 2; base = size;
                                                     end = size; rows = nil;
                                                     nameEnd = size;
-                                                    source = nil; });
+                                                    source = nil;
+                                                    introduced = noBindings;
+                                                });
                                         };
                                     };
                                     Cons binder rest =>
@@ -1203,22 +1216,47 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                 True => ^ onlyEof
                                                     part.tail size {
                                                     False => itemError 253;
-                                                    True => ^ rest {
-                                                        Nil => itemError 1;
-                                                        Cons equals rhs =>
-                                                            resolveNamed (&{
-                                                                source = source;
-                                                                base = base;
-                                                                size = size;
-                                                                names = names;
-                                                                binder = binder;
-                                                                part = part;
-                                                                equals = equals;
-                                                                rhs = rhs;
-                                                                allowance = allowance;
-                                                                externals =
-                                                                    externals;
-                                                            });
+                                                    True => ^ selectItem binder
+                                                        rest part.stop
+                                                        part.stopEnd source
+                                                        base size names
+                                                        noChunks externals
+                                                        part.remaining {
+                                                        Err code =>
+                                                            itemError code;
+                                                        Ok picked => ^ picked {
+                                                            Some values =>
+                                                                Result.Ok
+                                                                Resolved Bytes
+                                                                (&{ mode = 3;
+                                                                    base = binder.first;
+                                                                    end = size;
+                                                                    nameEnd = binder.first;
+                                                                    rows = flatten
+                                                                        values.out nil;
+                                                                    source = at
+                                                                        source base
+                                                                        binder.first;
+                                                                    introduced =
+                                                                        values.introduced;
+                                                                });
+                                                            None => ^ rest {
+                                                                Nil => itemError 1;
+                                                                Cons equals rhs =>
+                                                                    resolveNamed (&{
+                                                                        source = source;
+                                                                        base = base;
+                                                                        size = size;
+                                                                        names = names;
+                                                                        binder = binder;
+                                                                        part = part;
+                                                                        equals = equals;
+                                                                        rhs = rhs;
+                                                                        allowance = allowance;
+                                                                        externals = externals;
+                                                                    });
+                                                            };
+                                                        };
                                                     };
                                                 };
                                             };
@@ -1249,6 +1287,7 @@ oneUnchecked = \ (atEof : Bool) (base : U64) (source : Bytes)
                                                         nameEnd = binder.first;
                                                         rows = tree;
                                                         source = window;
+                                                        introduced = noBindings;
                                                     })
                                                     };
                                                     };

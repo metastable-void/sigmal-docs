@@ -109,6 +109,11 @@ int check_item_step(void) {
         !parse_bound(out, length, one_end, &n) ||
         n.key != 0 || n.slot != 0 || n.name_size != 1 || n.name[0] != 'N')
         return 1;
+    if (call(1, 0, 0, NULL, NULL, "&{ N; }=.n;", 11,
+             out, &length) != 4 || length != 1 || out[0] != 2 ||
+        call(1, 1, one_end, &n, NULL, "&{ N; }=.n;", 11,
+             out, &length) != 4 || length != 1 || out[0] != 6)
+        return 54;
     if (call(1, 1, one_end, &n, NULL, second, sizeof(second) - 1,
              out, &length) != 0 ||
         !parse_bound(out, length, two_end, &f) ||
