@@ -8,8 +8,7 @@
 :: Version 2 also accepts Nat, Unit, Bool, List, Option, Result, and unsigned word profile slots
 :: and closed fields built from Nat, Unit, words, Bool, earlier structural
 :: families, List, Option, and records.
-:: Result construction checks both payload types; Result elimination is
-:: outside this seed.
+:: Result construction and its two-arm elimination check both payload types.
 :: Version 3 admits sixteen checked machine operations used by the token and parser seeds.
 :: Closed eqWord8 and ltWord8 calls fold; other closed calls are unsupported.
 :: Calls on unknown words stay neutral.
@@ -19,7 +18,7 @@
 :: then checks the following package against its claim and that goal.
 :: Tag 19 frames caller family rows and a closed goal separately from
 :: the provider package; both tables receive distinct checked slots.
-:: Terms use forms 0 through 9, form 12 for Nat, List, Option, Bool, and structural enum
+:: Terms use forms 0 through 9, form 12 for Nat, List, Option, Result, Bool, and structural enum
 :: elimination, checked family references, U64 Nat literals, and unsigned word literals.
 :: Record forms 7 through 9 accept ASCII text keys and finite field levels.
 :: Record rows and literal entries compare by resolved key.
@@ -892,6 +891,84 @@ readListElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
         };
     };
 };
+resultRecTerm = \ (family : Nat) (level : Nat) (okType : Term)
+    (errType : Term) (motive : Term) (arms : BinaryArms)
+    (subject : Term) -> Term =
+    app (app (app (app (app (app (Term.Atom (Atom.Rec (&{
+        family = family; level = level;
+    }))) okType) errType) motive) arms.base) arms.step) subject;
+readResultElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
+    (scope : Scope) (slot : Nat) (input : Bytes)
+    -> Result (Parsed Term) U8 = ^ readHead 0 input {
+    Err code => Result.Err (Parsed Term) U8 code;
+    Ok level => ^ readHead 0x80 level.rest {
+        Err code => Result.Err (Parsed Term) U8 code;
+        Ok params => ^ sameNat params.value 2 {
+            False => Result.Err (Parsed Term) U8 2;
+            True => ^ readBody params.rest {
+                Err code => Result.Err (Parsed Term) U8 code;
+                Ok okType => ^ readBody okType.rest {
+                    Err code => Result.Err (Parsed Term) U8 code;
+                    Ok errType => ^ readBody errType.rest {
+                        Err code => Result.Err (Parsed Term) U8 code;
+                        Ok motive => ^ readHead 0x80 motive.rest {
+                            Err code => Result.Err (Parsed Term) U8 code;
+                            Ok count => ^ sameNat count.value 2 {
+                                False => Result.Err (Parsed Term) U8 2;
+                                True => ^ readArm readBody count.rest {
+                                    Err code => Result.Err (Parsed Term)
+                                        U8 code;
+                                    Ok first => ^ readArm readBody first.rest {
+                                        Err code => Result.Err (Parsed Term)
+                                            U8 code;
+                                        Ok second => ^ orderListArms
+                                            (bytes.toList b"Ok")
+                                            (bytes.toList b"Err")
+                                            first.value second.value {
+                                            None => Result.Err (Parsed Term)
+                                                U8 2;
+                                            Some arms => ^ readHead 0x80
+                                                second.rest {
+                                                Err code => Result.Err
+                                                    (Parsed Term) U8 code;
+                                                Ok indices => ^ sameNat
+                                                    indices.value 0 {
+                                                    False => Result.Err
+                                                        (Parsed Term) U8 2;
+                                                    True => ^ readBody
+                                                        indices.rest {
+                                                        Err code => Result.Err
+                                                            (Parsed Term)
+                                                            U8 code;
+                                                        Ok subject => Result.Ok
+                                                            (Parsed Term) U8
+                                                            (&{
+                                                            value = resultRecTerm
+                                                                (slotAfter
+                                                                    scope.before
+                                                                    slot)
+                                                                level.value
+                                                                okType.value
+                                                                errType.value
+                                                                motive.value
+                                                                arms
+                                                                subject.value;
+                                                            rest = subject.rest;
+                                                        });
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
 readElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
     (scope : Scope) (input : Bytes) -> Result (Parsed Term) U8 =
     ^ readHead 0 input {
@@ -914,7 +991,8 @@ readElim = \ (readBody : Bytes -> Result (Parsed Term) U8)
                 (bytes.toList b"Nil") (bytes.toList b"Cons") slot.rest;
             ProfileOption => readListElim readBody scope slot.value
                 (bytes.toList b"None") (bytes.toList b"Some") slot.rest;
-            ProfileResult => Result.Err (Parsed Term) U8 4;
+            ProfileResult => readResultElim readBody scope slot.value
+                slot.rest;
             ProfileWord _ => Result.Err (Parsed Term) U8 2;
             ProfileNat => ^ readHead 0 slot.rest {
                 Err code => Result.Err (Parsed Term) U8 code;

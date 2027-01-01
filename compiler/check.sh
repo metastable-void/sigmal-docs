@@ -1212,6 +1212,10 @@ case $(uname -s):$(uname -m) in
             > "$work/selfhost-result-error.cbor"
         "$work/dependent-proof-caller" --stdin-result-err \
             < "$work/selfhost-result-error.cbor"
+        "$cli" prove < book/src/examples/selfhost-result-elim.sigmal \
+            > "$work/selfhost-result-elim.cbor"
+        "$work/dependent-proof-caller" --stdin-result-elim \
+            < "$work/selfhost-result-elim.cbor"
         "$cli" prove < book/src/examples/selfhost-result-partial.sigmal \
             > "$work/selfhost-result-partial.cbor"
         "$work/dependent-proof-caller" --stdin \

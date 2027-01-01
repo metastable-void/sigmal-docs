@@ -122,6 +122,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-bool-field") == 0 ||
                        strcmp(argv[1], "--stdin-result") == 0 ||
                        strcmp(argv[1], "--stdin-result-err") == 0 ||
+                       strcmp(argv[1], "--stdin-result-elim") == 0 ||
                        strcmp(argv[1], "--stdin-structural") == 0 ||
                        strcmp(argv[1], "--stdin-twins") == 0 ||
                        strcmp(argv[1], "--stdin-level") == 0 ||
@@ -301,6 +302,32 @@ int main(int argc, char **argv) {
             package[92] = 'E';
             package[79] = 1; /* The claim's error type changes from Unit to Nat. */
             return replay(package, length) == 1 ? 0 : 205;
+        }
+        if (strcmp(argv[1], "--stdin-result-elim") == 0) {
+            if (length != 165 || package[0x64] != 0x88 ||
+                package[0x65] != 12 || package[0x68] != 0x82 ||
+                replay(package, length) != 257)
+                return 206;
+            static const uint8_t frame[] = {
+                0x83,
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                    0x64, 'U', 'n', 'i', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                    0x63, 'N', 'a', 't',
+                0x82, 0x67, 'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                    0x66, 'R', 'e', 's', 'u', 'l', 't',
+                0x83, 3, 0x83, 5, 0x83, 5, 0x82, 10, 2,
+                    0x82, 10, 1, 0x82, 10, 0, 0x82, 10, 1,
+            };
+            if (framed_structural_goal(frame, sizeof(frame), package,
+                                       length) != 257)
+                return 208;
+            package[0x97] = 'X'; /* Unknown arm keys cannot be replayed. */
+            if (replay(package, length) != 2)
+                return 209;
+            package[0x97] = 'O';
+            package[0x68] = 0x81; /* Result needs both A and E. */
+            return replay(package, length) == 2 ? 0 : 207;
         }
         if (strcmp(argv[1], "--stdin-record") == 0) {
             if (length != 105 || package[37] != 0x82 ||

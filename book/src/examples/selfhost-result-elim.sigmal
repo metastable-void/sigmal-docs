@@ -1,0 +1,5 @@
+&{ Nat; Unit; Result; } = .std.core;
+\ (r : Result Nat Unit) -> Nat = ^ r {
+    Ok x => x;
+    Err _ => 0;
+}
