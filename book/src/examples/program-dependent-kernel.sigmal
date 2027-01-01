@@ -12,7 +12,7 @@
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
 :: convert to compact numerals, List recurses at Nil and Cons, and Bool selects
 :: its False or True arm. Structural enums with closed Nat, Unit, word,
-:: flat primitive record, or direct self fields reduce by constructor key
+:: nested closed record, or direct self fields reduce by constructor key
 :: and supply one answer per self field.
 :: Conversion reuses proved-equal pairs of checked definition slots within
 :: one call. It checks slot membership before accepting an equal slot.
@@ -430,16 +430,21 @@ validPrimitiveField = \ (field : Term) -> Bool = ^ field {
     Lam _ => Bool.False; App _ => Bool.False;
     Let _ => Bool.False; Record _ => Bool.False;
 };
-:: shortcut: a stored record field is closed and flat; nested or dependent
-:: record fields need the general family formation check.
+:: shortcut: stored record fields are closed; dependent fields and nested
+:: self references need the general family formation check.
+:: shortcut: nested row walks and comparison do not charge each node; thread
+:: work through them before checking large families under a small allowance.
 validClosedRecordRow = \ (row : Term) -> Bool = ^ row {
     Record node => ^ node.form {
         RowEnd => Bool.True;
         RowField => ^ takeClosedRow node.key node.right {
             Some _ => Bool.False;
             None => ^ validPrimitiveField node.left {
-                False => Bool.False;
                 True => validClosedRecordRow node.right;
+                False => ^ validClosedRecordRow node.left {
+                    True => validClosedRecordRow node.right;
+                    False => Bool.False;
+                };
             };
         };
         EntryEnd => Bool.False; EntryField => Bool.False;

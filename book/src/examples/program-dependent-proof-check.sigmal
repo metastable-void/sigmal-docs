@@ -6,7 +6,7 @@
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1, 2, or 3 package with structural enums and direct self fields.
 :: Version 2 also accepts Nat, Unit, Bool, List, Result, and unsigned word profile slots
-:: and closed Nat, Unit, word, or flat primitive record fields.
+:: and closed Nat, Unit, word, or nested closed record fields.
 :: Result construction checks both payload types; Result elimination is
 :: outside this seed.
 :: Version 3 admits the twelve checked machine operations used by the token seed.

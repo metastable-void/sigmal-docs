@@ -9,7 +9,10 @@ extern int rootSourceCheck(const uint8_t *, size_t, uint32_t, uint8_t *,
 
 static uint8_t input[65536];
 static uint8_t proof[1048576];
-static uint64_t scratch[134217729];
+#ifndef SIGMAL_SOURCE_SCRATCH_WORDS
+#define SIGMAL_SOURCE_SCRATCH_WORDS 134217728
+#endif
+static uint64_t scratch[SIGMAL_SOURCE_SCRATCH_WORDS + 1];
 
 int main(void) {
     size_t size = fread(input + 6, 1, sizeof(input) - 6, stdin);
@@ -19,14 +22,16 @@ int main(void) {
     input[0] = 0;
     input[1] = 4;
     memcpy(input + 2, "seed", 4);
-    scratch[134217728] = UINT64_C(0x1423b6e50ac9d778);
+    scratch[SIGMAL_SOURCE_SCRATCH_WORDS] = UINT64_C(0x1423b6e50ac9d778);
     size_t length = 0;
     int status = rootSourceCheck(input, size + 6, 262144, proof,
-                                 sizeof(proof), &length, scratch, 134217728);
-    if (scratch[134217728] != UINT64_C(0x1423b6e50ac9d778))
+                                 sizeof(proof), &length, scratch,
+                                 SIGMAL_SOURCE_SCRATCH_WORDS);
+    if (scratch[SIGMAL_SOURCE_SCRATCH_WORDS] !=
+        UINT64_C(0x1423b6e50ac9d778))
         return 2;
     if (status != 0) {
-        fprintf(stderr, "full seed: status %d, code %u\n", status,
+        fprintf(stderr, "source check: status %d, code %u\n", status,
                 length == 1 ? proof[0] : 0);
         return 3;
     }

@@ -874,14 +874,13 @@ checkBool = \ (work : Nat) -> Result Bytes Bytes =
         };
     };
 };
-checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
+checkRejectedField = \ (field : Term) (work : Nat) -> Result Bytes Bytes =
     ^ checkFamilies (List.Cons Family (Family.Structural (&{
         level = 0;
         keys = List.Cons Bytes (.std.core.bytes.toList b"Bad")
             (List.Nil Bytes);
         fields = List.Cons (List Term)
-            (List.Cons Term (Term.Atom (Atom.Word 16))
-                (List.Nil Term))
+            (List.Cons Term field (List.Nil Term))
             (List.Nil (List Term));
     })) (List.Nil Family)) work {
     Err code => error code;
@@ -890,11 +889,20 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
         False => Result.Ok Bytes Bytes (cons 1 nil);
     };
 };
+checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
+    checkRejectedField (Term.Atom (Atom.Word 16)) work;
+checkNestedSelfField = \ (work : Nat) -> Result Bytes Bytes =
+    checkRejectedField
+        (record RecordForm.RowField keyA
+            (record RecordForm.RowField keyX (Term.Var 255) emptyRow)
+            emptyRow) work;
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
-    Cons tag rest => ^ eqWord8 tag 16 {
+    Cons tag rest => ^ eqWord8 tag 18 {
+        True => checkNestedSelfField work;
+        False => ^ eqWord8 tag 16 {
         True => readByteFold rest work;
         False => ^ eqWord8 tag 15 {
         True => checkByteOps work;
@@ -943,6 +951,7 @@ checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
         };
         };
     };
+        };
     Nil => ^ put (Term.Var 0) 0 (Term.Sort 0) work {
         Err code => error code;
         Ok substituted => ^ infer substituted.work standardFamilies

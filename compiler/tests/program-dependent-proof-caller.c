@@ -79,14 +79,20 @@ static int framed_structural_goal(const uint8_t *frame, size_t frame_len,
     return run(packet, prefix + frame_len + package_len, 8192);
 }
 
-static int replay_at(const uint8_t *package, size_t length,
-                     uint32_t allowance) {
+static int replay_at_with_scratch(const uint8_t *package, size_t length,
+                                  uint32_t allowance, uint64_t *words,
+                                  size_t capacity) {
     if (length > 65535)
         return -1;
     uint8_t packet[65536];
     packet[0] = 17;
     memcpy(packet + 1, package, length);
-    return run(packet, length + 1, allowance);
+    return run_with_scratch(packet, length + 1, allowance, words, capacity);
+}
+
+static int replay_at(const uint8_t *package, size_t length,
+                     uint32_t allowance) {
+    return replay_at_with_scratch(package, length, allowance, scratch, 1048576);
 }
 
 static int replay(const uint8_t *package, size_t length) {
@@ -132,6 +138,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-u8-fields") == 0 ||
                        strcmp(argv[1], "--stdin-tree") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0 ||
+                       strcmp(argv[1], "--stdin-nested-record") == 0 ||
                        strcmp(argv[1], "--stdin-record") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -160,6 +167,11 @@ int main(int argc, char **argv) {
             memcpy(package + 33, "Bool", 4);
             package[14] = 1;
             return replay(package, length) == 2 ? 0 : 195;
+        }
+        if (strcmp(argv[1], "--stdin-nested-record") == 0) {
+            int result = replay_at_with_scratch(package, length, 8192,
+                                                tower_scratch, 4194304);
+            return result == 257 ? 0 : result > 0 && result < 256 ? result : 90;
         }
         if (strcmp(argv[1], "--stdin-op") == 0) {
             static const uint8_t marker[] = "\x82\x15\x67" "eqWord8";

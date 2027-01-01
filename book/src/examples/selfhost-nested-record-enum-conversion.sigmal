@@ -1,0 +1,8 @@
+&{ U64; } = .machine;
+First = #{ Wrap(value : &{
+    first : U64; nested : &{ a : U64; b : U64; };
+}); };
+Second = #{ Wrap(value : &{
+    nested : &{ b : U64; a : U64; }; first : U64;
+}); };
+\ (x : First) -> Second = x

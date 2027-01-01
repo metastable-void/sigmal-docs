@@ -90,6 +90,11 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 25;
+    const uint8_t nested_self_field = 18;
+    if (kernelProbe(&nested_self_field, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 31;
     uint8_t request[5] = {16, 0, 0, 0, 0};
     scratch[4096] = UINT64_C(0x847d31a64b829ce5);
     for (unsigned op = 0; op < 2; ++op)

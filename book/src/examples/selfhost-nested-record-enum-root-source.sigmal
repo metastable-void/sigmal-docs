@@ -1,0 +1,15 @@
+&{ U8; U64; } = .seed.machine;
+Binder = &{ first : U64; end : U64; };
+Tree = &{ kind : U8; first : U64; end : U64; depth : U8; };
+BinderType = &{ binder : Binder; domain : Tree; };
+Phase = #{ Arrow(data : BinderType); Open; };
+endOf = \ (phase : Phase) -> U64 = ^ phase {
+    Arrow data => data.domain.end;
+    Open => 0 : U64;
+};
+\ (first : U64) (end : U64) -> U64 =
+    endOf (Phase.Arrow (&{
+        binder = &{ first = end; end = first; };
+        domain = &{ kind = 1 : U8; first = first;
+            end = end; depth = 1 : U8; };
+    }))

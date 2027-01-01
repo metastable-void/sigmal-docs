@@ -1182,6 +1182,11 @@ case $(uname -s):$(uname -m) in
             > "$work/closed-record-enum-conversion.cbor"
         "$work/dependent-proof-caller" --stdin \
             < "$work/closed-record-enum-conversion.cbor"
+        "$cli" prove \
+            < book/src/examples/selfhost-nested-record-enum-conversion.sigmal \
+            > "$work/nested-record-enum-conversion.cbor"
+        "$work/dependent-proof-caller" --stdin \
+            < "$work/nested-record-enum-conversion.cbor"
         "$cli" prove < book/src/examples/selfhost-bool-package.sigmal \
             > "$work/selfhost-bool.cbor"
         "$work/dependent-proof-caller" --stdin-bool \
@@ -1419,6 +1424,38 @@ case $(uname -s):$(uname -m) in
             "$work/root-source.o" "$work/dependent-proof.o" \
             -o "$work/root-source-caller"
         "$work/root-source-caller" --emit > "$work/root-source.cbor"
+        "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+            -DSIGMAL_SOURCE_SCRATCH_WORDS=33554432 \
+            compiler/tests/program-full-token-seed-source-caller.c \
+            "$work/root-source.o" -o "$work/nested-record-source-caller"
+        "$work/nested-record-source-caller" \
+            < book/src/examples/selfhost-nested-record-enum-root-source.sigmal \
+            > "$work/nested-record.cbor"
+        "$work/dependent-proof-caller" --stdin-nested-record \
+            < "$work/nested-record.cbor"
+        "$cli" replay book/src/examples/selfhost-closed-record-enum-claim.sigmal \
+            --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$work/nested-record.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/nested-record.cbor" > "$work/nested-record-reproved.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < book/src/examples/selfhost-nested-record-enum-root-source.sigmal \
+            > "$work/nested-record-rust.cbor"
+        cmp "$work/nested-record-reproved.cbor" \
+            "$work/nested-record-rust.cbor"
+        sed 's/data.domain.end/data.domain.depth/' \
+            book/src/examples/selfhost-nested-record-enum-root-source.sigmal \
+            > "$work/nested-record-wrong.sigmal"
+        if "$work/nested-record-source-caller" \
+            < "$work/nested-record-wrong.sigmal" \
+            > /dev/null 2> "$work/nested-record-wrong.err"; then
+            printf '%s\n' 'wrong nested record projection was accepted' >&2
+            exit 1
+        fi
+        if ! grep -Fq 'code 7' "$work/nested-record-wrong.err"; then
+            cat "$work/nested-record-wrong.err" >&2
+            exit 1
+        fi
         printf '%s' '.p' | "$cli" prove --portable \
             "p=$work/root-source.cbor" > "$work/root-source-replayed.cbor"
         "$cli" prove \
