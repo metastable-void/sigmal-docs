@@ -891,11 +891,16 @@ checkRejectedField = \ (field : Term) (work : Nat) -> Result Bytes Bytes =
 };
 checkInvalidWordField = \ (work : Nat) -> Result Bytes Bytes =
     checkRejectedField (Term.Atom (Atom.Word 16)) work;
+checkBadRowTail = \ (work : Nat) -> Result Bytes Bytes =
+    checkRejectedField (record RecordForm.RowField keyA nat nat) work;
 checkNestedSelfField = \ (work : Nat) -> Result Bytes Bytes =
-    checkRejectedField
+    ^ checkRejectedField
         (record RecordForm.RowField keyA
             (record RecordForm.RowField keyX (Term.Var 255) emptyRow)
-            emptyRow) work;
+            emptyRow) work {
+        Err code => Result.Err Bytes Bytes code;
+        Ok _ => checkBadRowTail work;
+    };
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;

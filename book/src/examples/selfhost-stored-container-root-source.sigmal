@@ -1,0 +1,11 @@
+&{ Bool; List; Option; } = .seed.core;
+&{ U8; } = .seed.machine;
+Tree = &{ value : U8; };
+Base = &{ parent : Option Tree; arrows : List Tree;
+    backup : Option (List Tree); flag : Bool; };
+Frame = #{ Empty; Group(base : Base); Direct(nodes : List Tree); };
+\ (f : Frame) -> U8 = ^ f {
+    Empty => 0 : U8;
+    Group base => 0 : U8;
+    Direct nodes => 0 : U8;
+}

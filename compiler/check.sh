@@ -1199,6 +1199,11 @@ case $(uname -s):$(uname -m) in
             > "$work/selfhost-bool-field.cbor"
         "$work/dependent-proof-caller" --stdin-bool-field \
             < "$work/selfhost-bool-field.cbor"
+        "$cli" prove \
+            < book/src/examples/selfhost-stored-container-prefix.sigmal \
+            > "$work/stored-container-prefix.cbor"
+        "$work/dependent-proof-caller" --stdin-prefix-u8 \
+            < "$work/stored-container-prefix.cbor"
         "$cli" prove < book/src/examples/selfhost-result-package.sigmal \
             > "$work/selfhost-result.cbor"
         "$work/dependent-proof-caller" --stdin-result \
@@ -1436,6 +1441,30 @@ case $(uname -s):$(uname -m) in
             cmp "$work/option-$option_case-replayed.cbor" \
                 "$work/option-$option_case-rust.cbor"
         done
+        stored_source=book/src/examples/selfhost-stored-container-root-source.sigmal
+        "$work/root-source-caller" --check-token-prefix \
+            < "$stored_source" > "$work/stored-container-source.cbor"
+        "$work/dependent-proof-caller" --stdin-nested-record \
+            < "$work/stored-container-source.cbor"
+        printf '%s' '.p' | "$cli" prove --portable \
+            "p=$work/stored-container-source.cbor" \
+            > "$work/stored-container-replayed.cbor"
+        "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+            < "$stored_source" > "$work/stored-container-rust.cbor"
+        cmp "$work/stored-container-replayed.cbor" \
+            "$work/stored-container-rust.cbor"
+        sed 's/Group(base : Base)/Group(children : List Frame)/' \
+            "$stored_source" > "$work/stored-container-list-self.sigmal"
+        if "$work/root-source-caller" --check-token-prefix \
+            < "$work/stored-container-list-self.sigmal" > /dev/null \
+            2> "$work/stored-container-list-self.err"; then
+            printf '%s\n' 'nested self field was accepted' >&2
+            exit 1
+        fi
+        if ! grep -Fq 'code 8' "$work/stored-container-list-self.err"; then
+            cat "$work/stored-container-list-self.err" >&2
+            exit 1
+        fi
         sed 's/first = first.value/first = first.rest/' \
             book/src/examples/selfhost-option-token-root-source.sigmal \
             > "$work/option-token-wrong.sigmal"

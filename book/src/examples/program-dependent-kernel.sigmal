@@ -12,8 +12,8 @@
 :: that binder and removes it. `Nat.Zero` converts to literal zero, successors
 :: convert to compact numerals, List recurses at Nil and Cons, Option selects
 :: None or Some, and Bool selects its False or True arm. Structural enums with
-:: closed Nat, Unit, word,
-:: nested closed record, or direct self fields reduce by constructor key
+:: direct self fields or closed fields built from Nat, Unit, words, Bool,
+:: earlier structural families, List, Option, and records reduce by constructor key
 :: and supply one answer per self field.
 :: Conversion reuses proved-equal pairs of checked definition slots within
 :: one call. It checks slot membership before accepting an equal slot.
@@ -391,7 +391,15 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
                 Op _ => Bool.False; ConstructorRef _ => Bool.False; };
             UnitValue => Bool.False; Number _ => Bool.False; Bits _ => Bool.False;
             Successor => Bool.False; NatRec _ => Bool.False;
-            Rec _ => Bool.False; FamilyRef _ => Bool.False;
+            Rec _ => Bool.False;
+            FamilyRef j => ^ b {
+                FamilyRef k => sameNat j k;
+                Nat => Bool.False; Unit => Bool.False; Word _ => Bool.False;
+                UnitValue => Bool.False; Number _ => Bool.False;
+                Bits _ => Bool.False; Successor => Bool.False;
+                NatRec _ => Bool.False; Rec _ => Bool.False;
+                Op _ => Bool.False; ConstructorRef _ => Bool.False;
+            };
             Op _ => Bool.False; ConstructorRef _ => Bool.False;
         };
         Var _ => Bool.False; Def _ => Bool.False;
@@ -410,7 +418,17 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
     };
     Def _ => Bool.False;
     Sort _ => Bool.False; Pi _ => Bool.False;
-    Lam _ => Bool.False; App _ => Bool.False;
+    Lam _ => Bool.False;
+    App pair => ^ right {
+        App other => ^ sameClosedField pair.left other.left {
+            False => Bool.False;
+            True => sameClosedField pair.right other.right;
+        };
+        Var _ => Bool.False; Def _ => Bool.False;
+        Sort _ => Bool.False; Pi _ => Bool.False;
+        Lam _ => Bool.False; Let _ => Bool.False;
+        Record _ => Bool.False; Atom _ => Bool.False;
+    };
     Let _ => Bool.False;
     Record row => ^ row.form {
         RowEnd => ^ right {
@@ -435,51 +453,92 @@ sameClosedField = \ (left : Term) (right : Term) -> Bool = ^ left {
         Literal => Bool.False; Get => Bool.False;
     };
 };
-validPrimitiveField = \ (field : Term) -> Bool = ^ field {
-    Atom atom => ^ atom {
-        Nat => Bool.True; Unit => Bool.True; Word width => validWordWidth width;
-        UnitValue => Bool.False; Number _ => Bool.False; Bits _ => Bool.False;
-        Successor => Bool.False; NatRec _ => Bool.False;
-        Rec _ => Bool.False; FamilyRef _ => Bool.False;
-        Op _ => Bool.False; ConstructorRef _ => Bool.False;
-    };
-    Var _ => Bool.False; Def _ => Bool.False;
-    Sort _ => Bool.False; Pi _ => Bool.False;
-    Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False; Record _ => Bool.False;
-};
-:: shortcut: stored record fields are closed; dependent fields and nested
-:: self references need the general family formation check.
-:: shortcut: nested row walks and comparison do not charge each node; thread
+:: shortcut: stored fields are closed; dependent fields and nested self
+:: references need the general family formation check.
+:: shortcut: nested field walks and comparison do not charge each node; thread
 :: work through them before checking large families under a small allowance.
-validClosedRecordRow = \ (row : Term) -> Bool = ^ row {
+closedRowSyntax = \ (row : Term) -> Bool = ^ row {
     Record node => ^ node.form {
         RowEnd => Bool.True;
-        RowField => ^ takeClosedRow node.key node.right {
-            Some _ => Bool.False;
-            None => ^ validPrimitiveField node.left {
-                True => validClosedRecordRow node.right;
-                False => ^ validClosedRecordRow node.left {
-                    True => validClosedRecordRow node.right;
+        RowField => closedRowSyntax node.right;
+        EntryEnd => Bool.False; EntryField => Bool.False;
+        Literal => Bool.False; Get => Bool.False;
+    };
+    Var _ => Bool.False; Def _ => Bool.False;
+    Sort _ => Bool.False; Pi _ => Bool.False; Lam _ => Bool.False;
+    App _ => Bool.False; Let _ => Bool.False; Atom _ => Bool.False;
+};
+validClosedField = \ (field : Term) (families : Families)
+    (slot : Nat) (allowSelf : Bool) -> Bool = ^ field {
+    Var i => ^ allowSelf {
+        True => sameNat i 255;
+        False => Bool.False;
+    };
+    Record node => ^ node.form {
+        RowEnd => Bool.True;
+        RowField => ^ closedRowSyntax node.right {
+            False => Bool.False;
+            True => ^ takeClosedRow node.key node.right {
+                Some _ => Bool.False;
+                None => ^ validClosedField node.left families slot Bool.False {
                     False => Bool.False;
+                    True => validClosedField node.right families slot Bool.False;
                 };
             };
         };
         EntryEnd => Bool.False; EntryField => Bool.False;
         Literal => Bool.False; Get => Bool.False;
     };
-    Var _ => Bool.False; Def _ => Bool.False;
-    Sort _ => Bool.False; Pi _ => Bool.False;
-    Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False; Atom _ => Bool.False;
-};
-validClosedField = \ (field : Term) -> Bool = ^ field {
-    Var i => sameNat i 255;
-    Record _ => validClosedRecordRow field;
-    Atom _ => validPrimitiveField field;
+    Atom atom => ^ atom {
+        FamilyRef index => ^ ltNat index slot {
+            False => Bool.False;
+            True => ^ familyAt index families {
+                None => Bool.False;
+                Some family => ^ family {
+                    ProfileBool => Bool.True;
+                    Structural info => sameNat info.level 0;
+                    ProfileNat => Bool.False; ProfileUnit => Bool.False;
+                    ProfileList => Bool.False; ProfileResult => Bool.False;
+                    ProfileOption => Bool.False; ProfileWord _ => Bool.False;
+                };
+            };
+        };
+        Nat => Bool.True; Unit => Bool.True;
+        Word width => validWordWidth width;
+        UnitValue => Bool.False; Number _ => Bool.False;
+        Bits _ => Bool.False; Successor => Bool.False;
+        NatRec _ => Bool.False; Rec _ => Bool.False;
+        Op _ => Bool.False; ConstructorRef _ => Bool.False;
+    };
+    App pair => ^ pair.left {
+        Atom atom => ^ atom {
+            FamilyRef index => ^ ltNat index slot {
+                False => Bool.False;
+                True => ^ familyAt index families {
+                    None => Bool.False;
+                    Some family => ^ family {
+                        ProfileList => validClosedField pair.right families
+                            slot Bool.False;
+                        ProfileOption => validClosedField pair.right families
+                            slot Bool.False;
+                        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+                        ProfileBool => Bool.False; ProfileResult => Bool.False;
+                        ProfileWord _ => Bool.False; Structural _ => Bool.False;
+                    };
+                };
+            };
+            Nat => Bool.False; Unit => Bool.False; Word _ => Bool.False;
+            UnitValue => Bool.False; Number _ => Bool.False; Bits _ => Bool.False;
+            Successor => Bool.False; NatRec _ => Bool.False;
+            Rec _ => Bool.False; Op _ => Bool.False;
+            ConstructorRef _ => Bool.False;
+        };
+        Var _ => Bool.False; Def _ => Bool.False;
+        Sort _ => Bool.False; Pi _ => Bool.False; Lam _ => Bool.False;
+        App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
+    };
     Def _ => Bool.False; Sort _ => Bool.False;
-    Pi _ => Bool.False; Lam _ => Bool.False; App _ => Bool.False;
-    Let _ => Bool.False;
+    Pi _ => Bool.False; Lam _ => Bool.False; Let _ => Bool.False;
 };
 :: DECISION(2026-12-31): Var 255 marks a direct self field in a closed family row. Why: it is distinct from the source checker's Def 255 self-reference and becomes a family reference before term checking. Rejected: Var 0 (it could refer to a binder).
 isSelfField = \ (field : Term) -> Bool = ^ field {
@@ -489,32 +548,34 @@ isSelfField = \ (field : Term) -> Bool = ^ field {
     App _ => Bool.False; Let _ => Bool.False; Record _ => Bool.False;
     Atom _ => Bool.False;
 };
-validClosedFields = \ (fields : List Term) -> Nat
+validClosedFields = \ (fields : List Term) (families : Families)
+    (slot : Nat) -> Nat
     -> Result (Progress Bool) U8 = ^ fields {
     Nil => \ (work : Nat) -> Result (Progress Bool) U8 =
         okBool Bool.True work;
     Cons field rest => \ (work : Nat) -> Result (Progress Bool) U8 =
         ^ work {
             Zero => failBool 3;
-            S spare => ^ validClosedField field {
+            S spare => ^ validClosedField field families slot Bool.True {
                 False => okBool Bool.False spare;
-                True => validClosedFields rest spare;
+                True => validClosedFields rest families slot spare;
             };
         };
 };
 validFieldRows = \ (keys : List Bytes) (rows : List (List Term))
-    (work : Nat) -> Result (Progress Bool) U8 = ^ keys {
+    (families : Families) (slot : Nat) (work : Nat)
+    -> Result (Progress Bool) U8 = ^ keys {
     Nil => ^ rows {
         Nil => okBool Bool.True work;
         Cons _ _ => okBool Bool.False work;
     };
     Cons _ rest => ^ rows {
         Nil => okBool Bool.False work;
-        Cons fields tail => ^ validClosedFields fields work {
+        Cons fields tail => ^ validClosedFields fields families slot work {
             Err code => failBool code;
             Ok checked => ^ checked.value {
                 False => okBool Bool.False checked.work;
-                True => validFieldRows rest tail checked.work;
+                True => validFieldRows rest tail families slot checked.work;
             };
         };
     };
@@ -678,20 +739,20 @@ uniqueKeysWork = \ (keys : List Bytes) -> Nat
         };
     };
 };
-checkFamilies = \ (families : Families) -> Nat
-    -> Result (Progress Bool) U8 = ^ families {
+checkFamiliesFrom = \ (families : Families) (remaining : Families)
+    (slot : Nat) -> Nat -> Result (Progress Bool) U8 = ^ remaining {
     Nil => \ (work : Nat) -> Result (Progress Bool) U8 =
         okBool Bool.True work;
     Cons family rest => \ (work : Nat) -> Result (Progress Bool) U8 =
         ^ family {
-        ProfileNat => checkFamilies rest work;
-        ProfileUnit => checkFamilies rest work;
-        ProfileBool => checkFamilies rest work;
-        ProfileList => checkFamilies rest work;
-        ProfileResult => checkFamilies rest work;
-        ProfileOption => checkFamilies rest work;
+        ProfileNat => checkFamiliesFrom families rest (Nat.S slot) work;
+        ProfileUnit => checkFamiliesFrom families rest (Nat.S slot) work;
+        ProfileBool => checkFamiliesFrom families rest (Nat.S slot) work;
+        ProfileList => checkFamiliesFrom families rest (Nat.S slot) work;
+        ProfileResult => checkFamiliesFrom families rest (Nat.S slot) work;
+        ProfileOption => checkFamiliesFrom families rest (Nat.S slot) work;
         ProfileWord width => ^ validWordWidth width {
-            True => checkFamilies rest work;
+            True => checkFamiliesFrom families rest (Nat.S slot) work;
             False => okBool Bool.False work;
         };
         Structural info => ^ uniqueKeysWork info.keys work {
@@ -699,17 +760,21 @@ checkFamilies = \ (families : Families) -> Nat
             Ok valid => ^ valid.value {
                 False => okBool Bool.False valid.work;
                 True => ^ validFieldRows info.keys info.fields
-                    valid.work {
+                    families slot valid.work {
                     Err code => failBool code;
                     Ok fields => ^ fields.value {
                         False => okBool Bool.False fields.work;
-                        True => checkFamilies rest fields.work;
+                        True => checkFamiliesFrom families rest (Nat.S slot)
+                            fields.work;
                     };
                 };
             };
         };
     };
 };
+checkFamilies = \ (families : Families) (work : Nat)
+    -> Result (Progress Bool) U8 =
+    checkFamiliesFrom families families 0 work;
 sameFamilyAt = \ (families : Families) (left : Nat) (right : Nat)
     (work : Nat) -> Result (Progress Bool) U8 = ^ familyAt left families {
     None => failBool 2;

@@ -1,0 +1,7 @@
+&{ Bool; List; Option; } = .std.core;
+&{ U8; } = .machine;
+Tree = &{ value : U8; };
+Base = &{ parent : Option Tree; arrows : List Tree;
+    backup : Option (List Tree); flag : Bool; };
+Frame = #{ Empty; Group(base : Base); Direct(nodes : List Tree); };
+Frame

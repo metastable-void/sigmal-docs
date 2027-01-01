@@ -6,7 +6,8 @@
 :: First dependent proof-checking seed. Tag 17 reads an import-free
 :: version 1, 2, or 3 package with structural enums and direct self fields.
 :: Version 2 also accepts Nat, Unit, Bool, List, Option, Result, and unsigned word profile slots
-:: and closed Nat, Unit, word, or nested closed record fields.
+:: and closed fields built from Nat, Unit, words, Bool, earlier structural
+:: families, List, Option, and records.
 :: Result construction checks both payload types; Result elimination is
 :: outside this seed.
 :: Version 3 admits sixteen checked machine operations used by the token and parser seeds.
@@ -1175,15 +1176,13 @@ readClosedFieldType = \ (fuel : Nat) (version : Nat) (slot : Nat)
     -> Result (Parsed Term) U8 = ^ readHead 0x80 input {
     Err code => Result.Err (Parsed Term) U8 code;
     Ok pair => ^ sameNat pair.value 2 {
-        False => Result.Err (Parsed Term) U8 4;
+        False => readTerm fuel (&{ before = noFamilies;
+            families = seen; version = version; }) 0 0 input;
         True => ^ readHead 0 pair.rest {
             Err code => Result.Err (Parsed Term) U8 code;
             Ok form => ^ sameNat form.value 10 {
-                False => ^ sameNat form.value 7 {
-                    False => Result.Err (Parsed Term) U8 4;
-                    True => readTerm fuel (&{ before = noFamilies;
-                        families = seen; version = version; }) 0 0 input;
-                };
+                False => readTerm fuel (&{ before = noFamilies;
+                    families = seen; version = version; }) 0 0 input;
                 True => ^ readHead 0 form.rest {
                     Err code => Result.Err (Parsed Term) U8 code;
                     Ok index => ^ sameNat index.value slot {
@@ -1201,19 +1200,29 @@ readClosedFieldType = \ (fuel : Nat) (version : Nat) (slot : Nat)
                                     ProfileUnit => Result.Ok (Parsed Term)
                                         U8 (&{ value = Term.Atom Atom.Unit;
                                             rest = index.rest; });
-                                    ProfileBool => Result.Err (Parsed Term)
-                                        U8 4;
-                                    ProfileList => Result.Err (Parsed Term)
-                                        U8 4;
-                                    ProfileResult => Result.Err (Parsed Term)
-                                        U8 4;
-                                    ProfileOption => Result.Err (Parsed Term)
-                                        U8 4;
+                                    ProfileBool => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom
+                                            (Atom.FamilyRef index.value);
+                                            rest = index.rest; });
+                                    ProfileList => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom
+                                            (Atom.FamilyRef index.value);
+                                            rest = index.rest; });
+                                    ProfileResult => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom
+                                            (Atom.FamilyRef index.value);
+                                            rest = index.rest; });
+                                    ProfileOption => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom
+                                            (Atom.FamilyRef index.value);
+                                            rest = index.rest; });
                                     ProfileWord width => Result.Ok (Parsed Term)
                                         U8 (&{ value = Term.Atom (Atom.Word width);
                                             rest = index.rest; });
-                                    Structural _ => Result.Err (Parsed Term)
-                                        U8 4;
+                                    Structural _ => Result.Ok (Parsed Term)
+                                        U8 (&{ value = Term.Atom
+                                            (Atom.FamilyRef index.value);
+                                            rest = index.rest; });
                                 };
                             };
                         };
@@ -1499,6 +1508,55 @@ readPackageFamilies = \ (fuel : Nat) (version : Nat) (count : Nat)
     (input : Bytes)
     -> Result (Parsed Families) U8 =
     readFamilies fuel version count 0 noFamilies input;
+shiftClosedField = \ (before : Families) (field : Term) -> Term = ^ field {
+    Atom atom => ^ atom {
+        FamilyRef index => Term.Atom (Atom.FamilyRef
+            (slotAfter before index));
+        Nat => field; Unit => field; Word _ => field;
+        UnitValue => field; Number _ => field; Bits _ => field;
+        Successor => field; NatRec _ => field; Rec _ => field;
+        Op _ => field; ConstructorRef _ => field;
+    };
+    App pair => Term.App (&{
+        left = shiftClosedField before pair.left;
+        right = shiftClosedField before pair.right;
+    });
+    Record node => ^ node.form {
+        RowField => Term.Record (&{ form = RecordForm.RowField;
+            key = node.key; left = shiftClosedField before node.left;
+            right = shiftClosedField before node.right; });
+        RowEnd => field; EntryEnd => field; EntryField => field;
+        Literal => field; Get => field;
+    };
+    Var _ => field; Def _ => field; Sort _ => field;
+    Pi _ => field; Lam _ => field; Let _ => field;
+};
+shiftClosedFields = \ (before : Families) (fields : List Term)
+    -> List Term = ^ fields {
+    Nil => List.Nil Term;
+    Cons field rest => List.Cons Term (shiftClosedField before field)
+        (shiftClosedFields before rest);
+};
+shiftClosedRows = \ (before : Families) (rows : List (List Term))
+    -> List (List Term) = ^ rows {
+    Nil => List.Nil (List Term);
+    Cons fields rest => List.Cons (List Term)
+        (shiftClosedFields before fields) (shiftClosedRows before rest);
+};
+shiftPackageFamilies = \ (before : Families) (families : Families)
+    -> Families = ^ families {
+    Nil => noFamilies;
+    Cons family rest => List.Cons Family (^ family {
+        Structural info => Family.Structural (&{
+            level = info.level; keys = info.keys;
+            fields = shiftClosedRows before info.fields;
+        });
+        ProfileNat => family; ProfileUnit => family;
+        ProfileBool => family; ProfileList => family;
+        ProfileResult => family; ProfileOption => family;
+        ProfileWord _ => family;
+    }) (shiftPackageFamilies before rest);
+};
 readPackageBody = \ (fuel : Nat) (goal : Option Term)
     (before : Families)
     (version : Nat) (input : Bytes)
@@ -1539,7 +1597,8 @@ readPackageBody = \ (fuel : Nat) (goal : Option Term)
                                             Cons _ _ => error 2;
                                             Nil => answerFor fuel
                                                 (appendFamilies before
-                                                    table.value)
+                                                    (shiftPackageFamilies
+                                                        before table.value))
                                                 definitions.value claim.value
                                                 evidence.value goal;
                                         };

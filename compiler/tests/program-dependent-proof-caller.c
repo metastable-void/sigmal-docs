@@ -140,6 +140,7 @@ int main(int argc, char **argv) {
                        strcmp(argv[1], "--stdin-tree") == 0 ||
                        strcmp(argv[1], "--stdin-no-nat-unit") == 0 ||
                        strcmp(argv[1], "--stdin-nested-record") == 0 ||
+                       strcmp(argv[1], "--stdin-prefix-u8") == 0 ||
                        strcmp(argv[1], "--stdin-record") == 0)) ||
         (argc == 4 && strcmp(argv[1], "--stdin-goals") == 0)) {
         /* shortcut: fixture packages fit in 65535 bytes; stream larger tests. */
@@ -173,6 +174,16 @@ int main(int argc, char **argv) {
             int result = replay_at_with_scratch(package, length, 8192,
                                                 tower_scratch, 4194304);
             return result == 257 ? 0 : result > 0 && result < 256 ? result : 90;
+        }
+        if (strcmp(argv[1], "--stdin-prefix-u8") == 0) {
+            static const uint8_t frame[] = {
+                0x81, 0x82, 0x67,
+                'p', 'r', 'o', 'f', 'i', 'l', 'e',
+                0x62, 'U', '8', 0x82, 2, 0,
+            };
+            int result = framed_structural_goal(frame, sizeof(frame), package,
+                                                length);
+            return result == 257 ? 0 : result > 0 && result < 256 ? result : 196;
         }
         if (strcmp(argv[1], "--stdin-op") == 0) {
             static const uint8_t marker[] = "\x82\x15\x67" "eqWord8";
@@ -242,7 +253,7 @@ int main(int argc, char **argv) {
             return replay(package, length) == 257 ? 0 : 249;
         }
         if (strcmp(argv[1], "--stdin-bool-field") == 0)
-            return replay(package, length) == 4 ? 0 : 196;
+            return replay(package, length) == 257 ? 0 : 196;
         if (strcmp(argv[1], "--stdin-result") == 0) {
             if (length != 105 || memcmp(package + 33, "Result", 6) != 0 ||
                 memcmp(package + 92, "Ok", 2) != 0 ||

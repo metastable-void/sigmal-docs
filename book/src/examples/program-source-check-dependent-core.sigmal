@@ -28,8 +28,8 @@
 :: shared-kernel eliminators. A recursive Nat or List match can keep one
 :: trailing parameter unchanged. Enum branches follow constructor keys,
 :: not arm order.
-:: Structural enums with closed Nat fields, U8 fields in byte-list mode,
-:: nested closed records of primitive fields, or direct self fields add checked
+:: Structural enums with closed Nat, U8, Bool, earlier structural, List or
+:: Option fields, nested closed records, or direct self fields add checked
 :: families and proof rows. Matches on a
 :: direct self field can inspect it and call the one-argument defining function
 :: on that field. The caller supplies no leading or trailing argument.
@@ -1208,7 +1208,17 @@ normalizeClosedField = \ (fuel : Nat) (families : kernel.Families)
             Sort _ => unchangedField exposed.value exposed.work;
             Pi _ => unchangedField exposed.value exposed.work;
             Lam _ => unchangedField exposed.value exposed.work;
-            App _ => unchangedField exposed.value exposed.work;
+            App pair => ^ normalizeClosedField prior families defs
+                pair.left exposed.work {
+                Err code => Result.Err (kernel.Progress Term) U8 code;
+                Ok function => ^ normalizeClosedField prior families defs
+                    pair.right function.work {
+                    Err code => Result.Err (kernel.Progress Term) U8 code;
+                    Ok argument => unchangedField (Term.App (&{
+                        left = function.value; right = argument.value;
+                    })) argument.work;
+                };
+            };
             Let _ => unchangedField exposed.value exposed.work;
             Atom _ => unchangedField exposed.value exposed.work;
         };
@@ -1244,10 +1254,8 @@ enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                     s.work {
                                 Err code => Result.Err Check U8
                                     (mapKernel code);
-                                Ok normalized => ^ closedFieldSample
-                                    normalized.value {
-                                    None => Result.Err Check U8 2;
-                                    Some _ => Result.Ok Check U8 (withPending
+                                Ok normalized => Result.Ok Check U8
+                                    (withPending
                                         (replace s rest outerContext outerBounds
                                             normalized.work)
                                         (List.Cons PendingCtor (&{
@@ -1256,7 +1264,6 @@ enumFieldClose = \ (s : Check) (t : Row) -> Result Check U8 = ^ s.stack {
                                                 normalized.value
                                                 current.fields;
                                         }) earlier));
-                                };
                             };
                             };
                         };
@@ -4845,7 +4852,14 @@ closedRecordFuel = \ (term : Term) -> Nat = ^ term {
         Literal => 1; Get => 1;
     };
     Var _ => 1; Def _ => 1; Sort _ => 1;
-    Pi _ => 1; Lam _ => 1; App _ => 1;
+    Pi _ => 1; Lam _ => 1;
+    App pair => {
+        left = closedRecordFuel pair.left;
+        right = closedRecordFuel pair.right;
+        Nat.S (^ kernel.ltNat left right {
+            True => right; False => left;
+        })
+    };
     Let _ => 1; Atom _ => 1;
 };
 encodeClosedField = \ (families : kernel.Families)
@@ -4883,7 +4897,14 @@ encodeClosedField = \ (families : kernel.Families)
         Number _ => Result.Err Bytes U8 4; Bits _ => Result.Err Bytes U8 4;
         Successor => Result.Err Bytes U8 4;
         NatRec _ => Result.Err Bytes U8 4; Rec _ => Result.Err Bytes U8 4;
-        FamilyRef _ => Result.Err Bytes U8 4;
+        FamilyRef index => ^ smallNat index 0 {
+            Err code => Result.Err Bytes U8 code;
+            Ok value => ^ ltWord64 value slot {
+                False => Result.Err Bytes U8 2;
+                True => Result.Ok Bytes U8
+                    (cons 0x82 (cons 10 (simple.head 0 value tail)));
+            };
+        };
         Op _ => Result.Err Bytes U8 4; ConstructorRef _ => Result.Err Bytes U8 4;
     };
     Var index => ^ kernel.sameNat index 255 {
@@ -4893,7 +4914,8 @@ encodeClosedField = \ (families : kernel.Families)
     };
     Def _ => Result.Err Bytes U8 4;
     Sort _ => Result.Err Bytes U8 4; Pi _ => Result.Err Bytes U8 4;
-    Lam _ => Result.Err Bytes U8 4; App _ => Result.Err Bytes U8 4;
+    Lam _ => Result.Err Bytes U8 4;
+    App _ => encodeTerm (closedRecordFuel field) families field tail;
     Let _ => Result.Err Bytes U8 4;
     Record _ => encodeTerm (closedRecordFuel field) families field tail;
 };
