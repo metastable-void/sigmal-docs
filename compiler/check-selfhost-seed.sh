@@ -88,4 +88,38 @@ printf '%s' '.p' | "$cli" x86_64-ir tokenSeed retained \
     -o "$work/replay-caller"
 "$work/replay-caller" book/src/examples/program-token-seed.sigmal \
     book/src/examples/program-token-replay.sigmal
+"$cli" x86_64-ir rustTokenReplay program \
+    --check-steps 10000000 --check-nodes 1000000 \
+    --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+    < book/src/examples/program-token-replay.sigmal > "$work/source-replay.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/source-replay.o" "$work/source-replay.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-token-replay-compare.c \
+    "$work/replay.o" "$work/source-replay.o" -o "$work/replay-compare"
+"$work/replay-compare"
+sed 's/event 132 /event 133 /' \
+    book/src/examples/program-token-seed.sigmal > "$work/mutant.sigmal"
+if cmp -s book/src/examples/program-token-seed.sigmal "$work/mutant.sigmal"; then
+    printf '%s\n' 'mutant token seed did not change' >&2
+    exit 1
+fi
+"$cli" x86_64-ir rustTokenReplay program \
+    --check-steps 10000000 --check-nodes 1000000 \
+    --unit "tokenSeed=$work/mutant.sigmal" \
+    < book/src/examples/program-token-replay.sigmal > "$work/mutant.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/mutant.o" "$work/mutant.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-token-replay-compare.c \
+    "$work/replay.o" "$work/mutant.o" -o "$work/mutant-compare"
+if "$work/mutant-compare" > /dev/null 2> "$work/mutant.err"; then
+    printf '%s\n' 'mutant token seed matched the proof-backed scanner' >&2
+    exit 1
+fi
+if ! grep -Fq 'token record mismatch' "$work/mutant.err"; then
+    cat "$work/mutant.err" >&2
+    printf '%s\n' 'mutant comparison failed for another reason' >&2
+    exit 1
+fi
 printf '%s\n' 'full token seed source gate passed'
