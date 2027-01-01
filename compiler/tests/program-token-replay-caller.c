@@ -9,7 +9,16 @@ extern int tokenReplay(const uint8_t *input, size_t input_len, uint8_t *output,
                        size_t output_cap, size_t *output_len, uint64_t *scratch,
                        size_t scratch_words);
 
-enum { CHUNK = 13, SCRATCH_WORDS = 32768, SOURCE_BYTES = 1048576 };
+#ifndef TOKEN_REPLAY_SOURCE_BYTES
+#define TOKEN_REPLAY_SOURCE_BYTES 1048576
+#endif
+#ifndef TOKEN_REPLAY_SCRATCH_WORDS
+#define TOKEN_REPLAY_SCRATCH_WORDS 32768
+#endif
+enum { CHUNK = 13, SCRATCH_WORDS = TOKEN_REPLAY_SCRATCH_WORDS,
+       SOURCE_BYTES = TOKEN_REPLAY_SOURCE_BYTES };
+_Static_assert(SOURCE_BYTES >= 4 && SOURCE_BYTES % 6 == 4,
+               "source size must end after the final token");
 static uint64_t scratch[SCRATCH_WORDS + 1];
 
 static uint64_t little_u64(const uint8_t *bytes) {
@@ -242,10 +251,14 @@ int main(int argc, char **argv) {
     memcpy(input, output, 18);
     input[18] = 1;
     memset(input + 19, '(', CHUNK);
-    if (tokenReplay(input, 19 + CHUNK, output, sizeof output, &length,
-                    scratch, SCRATCH_WORDS) != 0 || length != 18 + 14 * 17 ||
-        !record(output + 18, 1, 0, 1))
+    int status = tokenReplay(input, 19 + CHUNK, output, sizeof output, &length,
+                             scratch, SCRATCH_WORDS);
+    if (status != 0 || length != 18 + 14 * 17 ||
+        !record(output + 18, 1, 0, 1)) {
+        fprintf(stderr, "punctuation: status %d, length %zu\n", status,
+                length);
         return 20;
+    }
     for (size_t i = 0; i < CHUNK; ++i)
         if (!record(output + 35 + i * 17, '(', 1 + i, 2 + i))
             return 21;

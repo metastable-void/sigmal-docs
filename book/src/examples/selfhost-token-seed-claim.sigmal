@@ -1,0 +1,7 @@
+&{ List; Result; } = .seed.core;
+&{ U8; U64; } = .seed.machine;
+Bytes = List U8;
+Answer = Result Bytes Bytes;
+State = &{ offset : U64; first : U64; mode : U8; fault : U8; };
+Frame = &{ state : State; output : Answer; };
+&{ start : State; step : State -> Bytes -> Frame; }

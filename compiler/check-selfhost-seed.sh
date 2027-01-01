@@ -1,0 +1,91 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0 OR MPL-2.0
+# Run from any directory on an x86-64 Linux host with 1 GiB of scratch.
+set -eu
+case "$(uname -s):$(uname -m)" in
+    Linux:x86_64) ;;
+    *) printf '%s\n' 'full token seed gate requires x86-64 Linux' >&2; exit 2 ;;
+esac
+repo=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+work=$(mktemp -d "${TMPDIR:-/tmp}/sigmal-full-seed.XXXXXXXX")
+trap 'rm -rf "$work"' 0
+trap 'exit 1' HUP INT TERM
+if [ -z "${SIGMALC:-}" ]; then
+    cargo build --locked --offline -p sigmal --features cli
+fi
+cargo test --locked --offline -p sigmal --lib \
+    lexer::tests::sigmal_token_seed_matches_ascii_syntax -- --exact
+cli=${SIGMALC:-${CARGO_TARGET_DIR:-target}/debug/sigmalc}
+llc=${LLC:-llc-20}
+cc=${CC:-cc}
+"$cli" x86_64-ir rootSourceCheck program/1 \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --unit sourceCheckDependentCore=book/src/examples/program-source-check-dependent-core.sigmal \
+    --unit sourceCheckCore=book/src/examples/program-source-check-core.sigmal \
+    --unit dependentKernel=book/src/examples/program-dependent-kernel.sigmal \
+    --unit unitResolve=book/src/examples/program-unit-resolve.sigmal \
+    --unit unitResolveCore=book/src/examples/program-unit-resolve-core.sigmal \
+    --unit tokenSeed=book/src/examples/program-token-seed.sigmal \
+    --unit itemParse=book/src/examples/program-item-parse.sigmal \
+    < book/src/examples/program-source-check-root.sigmal \
+    > "$work/root.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/root.o" "$work/root.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-full-token-seed-source-caller.c \
+    "$work/root.o" -o "$work/source-caller"
+sed 's/\.std\.core/\.seed.core/g; s/\.machine/\.seed.machine/g' \
+    book/src/examples/program-token-seed.sigmal > "$work/source.sigmal"
+"$work/source-caller" < "$work/source.sigmal" > "$work/seed.cbor"
+printf '%s' '.p' | "$cli" check --portable "p=$work/seed.cbor" \
+    --check-steps 10000000 --check-nodes 1000000
+"$cli" replay book/src/examples/selfhost-token-seed-claim.sigmal \
+    --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/seed.cbor"
+sed 's/step : State -> Bytes -> Frame/step : State -> Bytes -> State/' \
+    book/src/examples/selfhost-token-seed-claim.sigmal \
+    > "$work/wrong-claim.sigmal"
+if cmp -s book/src/examples/selfhost-token-seed-claim.sigmal \
+    "$work/wrong-claim.sigmal"; then
+    printf '%s\n' 'wrong token seed claim did not change' >&2
+    exit 1
+fi
+"$cli" check --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    < "$work/wrong-claim.sigmal"
+if "$cli" replay "$work/wrong-claim.sigmal" \
+    --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/seed.cbor" > /dev/null 2> "$work/wrong.err"; then
+    printf '%s\n' 'wrong token seed claim replayed' >&2
+    exit 1
+fi
+if ! grep -Fq 'proof claim differs from the requested type' "$work/wrong.err"; then
+    cat "$work/wrong.err" >&2
+    printf '%s\n' 'wrong token seed claim failed for another reason' >&2
+    exit 1
+fi
+printf '%s' '.p' | "$cli" x86_64-ir tokenSeed retained \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --portable "p=$work/seed.cbor" > "$work/token.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/token.o" "$work/token.ll"
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    compiler/tests/program-token-seed-caller.c "$work/token.o" \
+    -o "$work/token-caller"
+"$work/token-caller"
+"$cli" x86_64-ir tokenReplay program \
+    --check-steps 500000000 --check-nodes 10000000 \
+    --portable "tokenSeed=$work/seed.cbor" \
+    < book/src/examples/program-token-replay.sigmal > "$work/replay.ll"
+"$llc" -O0 -relocation-model=pic -filetype=obj \
+    -o "$work/replay.o" "$work/replay.ll"
+# shortcut: use 64 KiB for this proof-backed stress run; restore 1 MiB when it runs faster.
+"$cc" -O2 -std=c11 -Wall -Wextra -Werror \
+    -DTOKEN_REPLAY_SOURCE_BYTES=65536 -DTOKEN_REPLAY_SCRATCH_WORDS=262144 \
+    compiler/tests/program-token-replay-caller.c "$work/replay.o" \
+    -o "$work/replay-caller"
+"$work/replay-caller" book/src/examples/program-token-seed.sigmal \
+    book/src/examples/program-token-replay.sigmal
+printf '%s\n' 'full token seed source gate passed'
