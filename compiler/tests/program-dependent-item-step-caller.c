@@ -343,6 +343,28 @@ int main(int argc, char **argv) {
                              SCRATCH_WORDS) != 0 ||
         size != expected_size || memcmp(output, whole, size) != 0)
         return 20;
+    struct state local_state = byte_state;
+    static const char local_row[] = "R = &{ x : U8; };";
+    static const char local_function[] =
+        "f = \\ (r : R) -> U8 = r.x;";
+    static const char local_final[] = "{ y = f (&{ x = 7; }); y }";
+    static const char local_source[] =
+        "\3\1b\1lU8=.b;List=.l;Bytes=List U8;nil=List.Nil U8;"
+        "cons=List.Cons U8;"
+        "error=\\ (code:U8)->Bytes=cons code nil;"
+        "seven=cons 7 nil;Flag = #{No;Yes;};"
+        "R = &{ x : U8; };f = \\ (r : R) -> U8 = r.x;"
+        "{ y = f (&{ x = 7; }); y }";
+    if (definition_tag(&local_state, 3, local_row, "R") != 0 ||
+        definition_tag(&local_state, 3, local_function, "f") != 0 ||
+        step(&local_state, 4, local_final, &size) != 0)
+        return 48;
+    if (dependentSourceCheck((const uint8_t *)local_source,
+                             sizeof(local_source) - 1, 8192, whole,
+                             sizeof(whole), &expected_size, scratch,
+                             SCRATCH_WORDS) != 0 ||
+        size != expected_size || memcmp(output, whole, size) != 0)
+        return 49;
     struct state all_state = {.cursor = UINT64_C(0xfffffffd), .profile = 2};
     static const char all_nat[] = "Nat=.n;";
     static const char all_length[] =

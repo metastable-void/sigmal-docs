@@ -40,6 +40,9 @@ static const char record_value_open_source[] =
 static const char record_call_goal_source[] =
     "U8 = .b; List = .l; R = &{ x : U8; }; "
     "f = \\ (r : R) -> U8 = r.x; f (&{ x = 7; })";
+static const char record_local_goal_source[] =
+    "U8 = .b; List = .l; R = &{ x : U8; }; "
+    "f = \\ (r : R) -> U8 = r.x; { y = f (&{ x = 7; }); y }";
 static const char shifted_source[] =
     "\\ (B : $ { 0 }) -> $ { 1 } = $ { 0 } -> B";
 static const char interior_source[] =
@@ -771,12 +774,78 @@ int check_dependent_source(void) {
                        answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
         return 255;
+    if (source_two_tag(3, "b", "l", record_local_goal_source,
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 255;
     if (source_two_tag(3, "b", "l",
                        "U8 = .b; List = .l; R = &{ x : U8; }; "
                        "f = \\ (r : R) -> U8 = r.x; "
-                       "{ y = f (&{ x = 7; }); y }",
+                       "{ a = { y = f (&{ x = 7; }); y }; a }",
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "f = \\ (r : R) -> U8 = r.x; E = #{ A; B; }; "
+                       "{ g = \\ (e : E) -> R = ^ e { A => &{ x = 7; }; "
+                       "B => &{ x = 8; }; }; f (g E.A) }",
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "f = \\ (r : R) -> U8 = r.x; "
+                       "{ g = \\ (n : U8) -> R = { k = n; "
+                       "&{ x = 7; } }; f (g 1) }",
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "Outer = &{ p : R; }; "
+                       "f = \\ (r : Outer) -> U8 = r.p.x; "
+                       "{ y = f (&{ p = &{ x = 7; }; }); y }",
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "f = \\ (r : R) -> U8 = r.x; "
+                       "f { a = &{ x = 7; }; a }",
                        answer, sizeof(answer), &length) != 4 ||
         length != 1 || answer[0] != 7)
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "Outer = &{ p : R; }; "
+                       "f = \\ (r : Outer) -> U8 = r.p.x; "
+                       "f (&{ p = { a = &{ x = 7; }; a }; })",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "\\ (n : U8) -> R = { k = n; "
+                       "a = &{ x = 7; }; a }",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; R = &{ x : U8; }; "
+                       "E = #{ A; B; }; "
+                       "\\ (e : E) -> R = { a = ^ e { "
+                       "A => &{ x = 7; }; B => &{ x = 8; }; }; a }",
+                       answer, sizeof(answer), &length) != 4 ||
+        length != 1 || answer[0] != 7)
+        return 255;
+    if (source_two_tag(3, "b", "l",
+                       "U8 = .b; List = .l; "
+                       "{ h = \\ (A : $ { 0 }) (a : A) -> "
+                       "&{ x : A; n : U8; } = { k = a; "
+                       "&{ x = k; n = 7; } }; h }",
+                       package, sizeof(package), &length) != 0 ||
+        !replays(package, length))
         return 255;
     if (source_key("nat", "Nat = .nat; p = &{ x = 1; x = 2; }; p",
                    answer, sizeof(answer), &length) != 4 ||
@@ -1737,6 +1806,10 @@ int main(int argc, char **argv) {
         text = record_value_open_source;
     else if (argc == 2 && strcmp(argv[1], "record-call-goal") == 0) {
         text = record_call_goal_source;
+        byte = 1;
+    }
+    else if (argc == 2 && strcmp(argv[1], "record-local-goal") == 0) {
+        text = record_local_goal_source;
         byte = 1;
     }
     else if (argc == 2 && strcmp(argv[1], "bool-match") == 0) {

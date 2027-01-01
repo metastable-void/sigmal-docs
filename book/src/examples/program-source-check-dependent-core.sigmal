@@ -17,8 +17,8 @@
 :: types before inference.
 :: shortcut: dependent expected fields and other contextual record positions
 :: need a complete expected-type pass; this seed otherwise infers fields.
-:: shortcut: local initializers have no saved expression-stack boundary;
-:: record arguments inside them still infer their own field types.
+:: Local initializer spans bound record goals to calls written inside them;
+:: an enclosing function or record does not lend its goal to a local binding.
 :: shortcut: a defining recursive call inside a record field returns
 :: unsupported until record frames carry the enclosing match's answer.
 :: shortcut: a local value stays neutral while its block body is checked;
@@ -130,7 +130,7 @@ RecordFrame = &{ stack : Stack; context : Context; bounds : Bounds;
 RecState = #{ Ready; Using(first : U64); Sealed; };
 Check = &{ stack : Stack; context : Context; bounds : Bounds;
     records : List RecordFrame;
-    localDepth : Nat;
+    localStarts : List U64;
     defs : kernel.Definitions; importDefs : kernel.Definitions; count : U64;
     fuel : Nat; work : Nat; families : kernel.Families;
     pending : PendingCtors; withList : Bool; recursion : RecState; };
@@ -828,7 +828,7 @@ node = \ (term : Term) (first : U64) (end : U64)
 replace = \ (s : Check) (stack : Stack) (context : Context)
     (bounds : Bounds) (work : Nat) -> Check =
     &{ stack = stack; context = context; bounds = bounds;
-       records = s.records; localDepth = s.localDepth;
+       records = s.records; localStarts = s.localStarts;
        defs = s.defs; importDefs = s.importDefs; count = s.count;
        fuel = s.fuel; work = work;
        families = s.families; pending = s.pending;
@@ -836,16 +836,16 @@ replace = \ (s : Check) (stack : Stack) (context : Context)
        recursion = s.recursion; };
 withRecords = \ (s : Check) (records : List RecordFrame) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = records; localDepth = s.localDepth;
+    records = records; localStarts = s.localStarts;
     defs = s.defs; importDefs = s.importDefs;
     count = s.count;
     fuel = s.fuel; work = s.work; families = s.families;
     pending = s.pending; withList = s.withList;
     recursion = s.recursion;
 };
-withLocalDepth = \ (s : Check) (depth : Nat) -> Check = &{
+withLocalStarts = \ (s : Check) (starts : List U64) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = s.records; localDepth = depth;
+    records = s.records; localStarts = starts;
     defs = s.defs; importDefs = s.importDefs; count = s.count;
     fuel = s.fuel; work = s.work; families = s.families;
     pending = s.pending; withList = s.withList;
@@ -862,7 +862,7 @@ withAnswer = \ (s : Check) (site : U64) (ty : Term) (work : Nat) -> Check =
         }) s.bounds) work;
 withRecursion = \ (s : Check) (state : RecState) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = s.records; localDepth = s.localDepth;
+    records = s.records; localStarts = s.localStarts;
     defs = s.defs; importDefs = s.importDefs;
     count = s.count; fuel = s.fuel; work = s.work;
     families = s.families; pending = s.pending;
@@ -966,7 +966,7 @@ appendFamilies = \ (first : kernel.Families) (last : kernel.Families)
 };
 withPending = \ (s : Check) (pending : PendingCtors) -> Check = &{
     stack = s.stack; context = s.context; bounds = s.bounds;
-    records = s.records; localDepth = s.localDepth;
+    records = s.records; localStarts = s.localStarts;
     defs = s.defs; importDefs = s.importDefs;
     count = s.count; fuel = s.fuel; work = s.work;
     families = s.families; pending = pending; withList = s.withList;
@@ -1039,7 +1039,7 @@ enumCloseTop = \ (s : Check) (t : Row) -> Result Check U8 =
                                 first = t.first; end = t.end;
                             })) s.stack;
                             context = s.context; bounds = s.bounds;
-                            records = s.records; localDepth = s.localDepth;
+                            records = s.records; localStarts = s.localStarts;
                             defs = s.defs; importDefs = s.importDefs;
                             count = s.count;
                             fuel = s.fuel; work = checked.work;
@@ -3414,11 +3414,14 @@ localOpen = \ (s : Check) (t : Row) -> Result Check U8 =
     };
 };
 localDone = \ (s : Check) (t : Row) -> Result Check U8 =
-    ^ s.localDepth {
-    Zero => Result.Err Check U8 8;
-    S prior => ^ localOpen s t {
-        Err code => Result.Err Check U8 code;
-        Ok next => Result.Ok Check U8 (withLocalDepth next prior);
+    ^ s.localStarts {
+    Nil => Result.Err Check U8 8;
+    Cons start prior => ^ eqWord64 start t.first {
+        False => Result.Err Check U8 8;
+        True => ^ localOpen s t {
+            Err code => Result.Err Check U8 code;
+            Ok next => Result.Ok Check U8 (withLocalStarts next prior);
+        };
     };
 };
 localClose = \ (s : Check) (t : Row) -> Result Check U8 =
@@ -3530,7 +3533,7 @@ defineValue = \ (s : Check) (t : Row) (value : Node)
                     Ok checked => Result.Ok Check U8 (&{
                         stack = List.Nil Entry;
                         context = s.context;
-                        records = s.records; localDepth = s.localDepth;
+                        records = s.records; localStarts = s.localStarts;
                         bounds = List.Cons Bound (&{
                             first = t.first;
                             slot = Option.Some U64 s.count;
@@ -3710,8 +3713,8 @@ recordEntries = \ (fields : List RecordField) (tail : Term)
         }));
     };
 };
-ReturnHint = &{ term : Term; locals : Nat; };
-:: DECISION(2027-01-01): Cross fieldless enum arms and completed local binders to find a lambda's written result type. Why: these frames do not settle the result type; the opening-goal guards exclude initializers and record fields, while constructor binders stop the walk. Rejected: inferring a goal from the first arm (it would make later numerals depend on arm order).
+ReturnHint = &{ term : Term; locals : Nat; first : U64; };
+:: DECISION(2027-01-01): Cross fieldless enum arms and completed local binders to find a lambda's written result type. Why: these frames do not settle the result type; the source span guards initializer crossings, while constructor binders stop the walk. Rejected: inferring a goal from the first arm (it would make later numerals depend on arm order).
 recordReturnType = \ (stack : Stack) (locals : Nat)
     -> Option ReturnHint = ^ stack {
     Nil => Option.None ReturnHint;
@@ -3734,6 +3737,7 @@ recordReturnType = \ (stack : Stack) (locals : Nat)
                     True => Option.None ReturnHint;
                     False => Option.Some ReturnHint (&{
                         term = candidate.term; locals = locals;
+                        first = candidate.first;
                     });
                 };
                 Value _ => Option.None ReturnHint;
@@ -3756,9 +3760,9 @@ recordHintFailure = \ (code : U8) (work : Nat)
     False => noRecordGoal work;
 };
 :: DECISION(2027-01-01): Check a stack candidate's type before using it as a record goal. Why: an application head can have the same stack shape as a lambda annotation. Rejected: reducing every candidate (a valid machine call can be unsupported during reduction).
-recordReturnGoal = \ (s : Check)
+recordReturnGoal = \ (s : Check) (hint : Option ReturnHint)
     -> Result (kernel.Progress (Option Term)) U8 =
-    ^ recordReturnType s.stack 0 {
+    ^ hint {
     None => noRecordGoal s.work;
     Some candidate => ^ kernel.shiftBy candidate.locals
         candidate.term s.work {
@@ -3785,6 +3789,15 @@ recordReturnGoal = \ (s : Check)
             };
         };
         };
+    };
+};
+localReturnGoal = \ (s : Check) (start : U64)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    ^ recordReturnType s.stack 0 {
+    None => noRecordGoal s.work;
+    Some candidate => ^ ltWord64 start candidate.first {
+        False => noRecordGoal s.work;
+        True => recordReturnGoal s (Option.Some ReturnHint candidate);
     };
 };
 :: DECISION(2027-01-01): Use the nearest application head's domain as a record goal. Why: literal fields need their argument type before inference. Rejected: using a parent record goal with a nonempty expression stack (it belongs to the enclosing field).
@@ -3825,16 +3838,35 @@ recordHeadGoal = \ (s : Check) (candidate : Node) (rest : Stack)
         };
     };
 };
+:: DECISION(2027-01-01): A local initializer may use only goals opened inside its own source span. Why: an outer function or record can remain on the expression stack. Rejected: dropping all local goals (it rejects typed record arguments in local calls).
 recordOpeningGoal = \ (s : Check)
-    -> Result (kernel.Progress (Option Term)) U8 = ^ s.localDepth {
-    S _ => noRecordGoal s.work;
-    Zero => ^ s.records {
+    -> Result (kernel.Progress (Option Term)) U8 = ^ s.localStarts {
+    Cons start _ => ^ s.stack {
+        Nil => ^ s.records {
+            Nil => noRecordGoal s.work;
+            Cons parent _ => ^ ltWord64 start parent.first {
+                False => noRecordGoal s.work;
+                True => Result.Ok (kernel.Progress (Option Term)) U8 (&{
+                    value = parent.pending; work = s.work;
+                });
+            };
+        };
+        Cons top rest => ^ top {
+            Value candidate => ^ ltWord64 start candidate.first {
+                False => noRecordGoal s.work;
+                True => recordHeadGoal s candidate rest;
+            };
+            Binder _ => localReturnGoal s start;
+            Matching _ => localReturnGoal s start;
+        };
+    };
+    Nil => ^ s.records {
         Nil => ^ s.stack {
             Nil => noRecordGoal s.work;
             Cons top rest => ^ top {
                 Value candidate => recordHeadGoal s candidate rest;
-                Binder _ => recordReturnGoal s;
-                Matching _ => recordReturnGoal s;
+                Binder _ => recordReturnGoal s (recordReturnType s.stack 0);
+                Matching _ => recordReturnGoal s (recordReturnType s.stack 0);
             };
         };
         Cons parent _ => ^ s.stack {
@@ -4417,8 +4449,9 @@ blockRow = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                                         True => recordValueBegin s t source base;
                                         False => ^ eqWord8 t.kind 30 {
                                             True => Result.Ok Check U8
-                                                (withLocalDepth s
-                                                    (Nat.S s.localDepth));
+                                                (withLocalStarts s
+                                                    (List.Cons U64 t.first
+                                                        s.localStarts));
                                             False => Result.Err Check U8 8;
                                         };
                                     };
@@ -4932,9 +4965,9 @@ finishReady = \ (s : Check) -> Result Bytes Bytes = ^ s.context {
         Nil => finishStack s;
     };
 };
-finish = \ (s : Check) -> Result Bytes Bytes = ^ s.localDepth {
-    S _ => error 8;
-    Zero => ^ s.records {
+finish = \ (s : Check) -> Result Bytes Bytes = ^ s.localStarts {
+    Cons _ _ => error 8;
+    Nil => ^ s.records {
     Cons _ _ => error 8;
     Nil => ^ s.pending {
     Cons _ _ => error 8;
@@ -4951,7 +4984,7 @@ makeInitial = \ (allowance : U64) (families : kernel.Families)
     stack = List.Nil Entry;
     context = List.Nil Term;
     bounds = List.Nil Bound;
-    records = List.Nil RecordFrame; localDepth = 0;
+    records = List.Nil RecordFrame; localStarts = List.Nil U64;
     defs = noDefs; importDefs = noDefs; count = 0;
     fuel = .std.low.convert.u64.nat allowance;
     work = .std.low.convert.u64.nat allowance;
@@ -4997,7 +5030,7 @@ seedImport = \ (s : Check) (term : Term) -> Result Check U8 =
                 Ok checked => Result.Ok Check U8 (&{
                     stack = s.stack; context = s.context;
                     bounds = s.bounds; records = s.records;
-                    localDepth = s.localDepth;
+                    localStarts = s.localStarts;
                     defs = checked.value; importDefs = checked.value;
                     count = 1;
                     fuel = s.fuel; work = checked.work;
@@ -5040,9 +5073,9 @@ idleBase = \ (base : Check) -> Bool = ^ base.stack {
             Cons _ _ => Bool.False;
             Nil => ^ base.records {
                 Cons _ _ => Bool.False;
-                Nil => ^ base.localDepth {
-                    S _ => Bool.False;
-                    Zero => ^ base.pending {
+                Nil => ^ base.localStarts {
+                    Cons _ _ => Bool.False;
+                    Nil => ^ base.pending {
                         Cons _ _ => Bool.False;
                         Nil => ^ base.recursion {
                             Ready => Bool.True;
@@ -5094,7 +5127,7 @@ resumeWithFamilies = \ (base : Check) (count : U64) (cursor : U64)
                 Ok checked => Result.Ok Check U8 (&{
                     stack = base.stack; context = base.context;
                     bounds = bounds; records = base.records;
-                    localDepth = base.localDepth;
+                    localStarts = base.localStarts;
                     defs = checked.value; importDefs = base.importDefs;
                     count = wrapAdd64 base.count count;
                     fuel = base.fuel; work = checked.work;
