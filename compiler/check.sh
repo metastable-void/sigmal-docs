@@ -1447,6 +1447,26 @@ case $(uname -s):$(uname -m) in
             cmp "$work/option-$option_case-replayed.cbor" \
                 "$work/option-$option_case-rust.cbor"
         done
+        for result_case in match match-word match-word-reversed; do
+            result_source="book/src/examples/selfhost-result-$result_case-root-source.sigmal"
+            "$work/root-source-caller" --check-token-prefix \
+                < "$result_source" > "$work/result-$result_case-source.cbor"
+            printf '%s' '.p' | "$cli" prove --portable \
+                "p=$work/result-$result_case-source.cbor" \
+                > "$work/result-$result_case-replayed.cbor"
+            "$cli" prove --unit seed=book/src/examples/selfhost-bool-root.sigmal \
+                < "$result_source" > "$work/result-$result_case-rust.cbor"
+            cmp "$work/result-$result_case-replayed.cbor" \
+                "$work/result-$result_case-rust.cbor"
+        done
+        if "$work/root-source-caller" --check-token-prefix \
+            < book/src/examples/selfhost-result-match-wrong-root-source.sigmal \
+            > /dev/null 2> "$work/result-match-wrong.err"; then
+            exit 1
+        else
+            test "$?" -eq 66
+            grep -q 'code 7' "$work/result-match-wrong.err"
+        fi
         sed 's/None => 0;/None => 256;/' \
             book/src/examples/selfhost-option-word-retry-root-source.sigmal \
             > "$work/option-word-overflow.sigmal"

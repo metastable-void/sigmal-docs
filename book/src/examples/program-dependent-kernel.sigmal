@@ -35,8 +35,8 @@
 :: enum key ordering, generated arm types, constructor-spine discovery, and
 :: Bool profile lookup are uncharged;
 :: account for them in the full resource contract.
-:: The nominal Result profile now has a core recursor; proof replay and source
-:: matching add its wire and syntax separately.
+:: The nominal Result profile uses the same checked recursor across the
+:: kernel, proof reader, proof writer, and source matcher.
 Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;

@@ -1,0 +1,6 @@
+&{ Nat; Result; } = .seed.core;
+&{ U8; } = .seed.machine;
+\ (item : Result Nat U8) -> U8 = ^ item {
+    Err error => error;
+    Ok _ => 0;
+}

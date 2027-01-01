@@ -103,11 +103,11 @@ MatchSubject = &{ node : Node; list : Bool; };
 EnumArm = &{ key : Bytes; branch : Node; };
 EnumSubject = &{ node : Node; family : Nat; keys : List Bytes;
     pending : Bytes; remaining : List Term; bound : Nat;
-    parameter : Option Term; defining : Bool; };
+    parameters : List Term; defining : Bool; };
 EnumBase = &{ subject : Node; family : Nat; keys : List Bytes;
     pending : Bytes; remaining : List Term; bound : Nat;
     arms : List EnumArm; ty : Term; level : Nat;
-    selfSites : List U64; parameter : Option Term;
+    selfSites : List U64; parameters : List Term;
     defining : Bool; };
 MatchBase = &{ subject : Node; base : Node; ty : Term; level : Nat;
     parameter : Option Term; tailFirst : Option U64;
@@ -2201,7 +2201,7 @@ enumBinderTarget = \ (stack : Stack) (site : U64)
                                 keys = info.keys; pending = info.pending;
                                 remaining = remaining;
                                 bound = Nat.S info.bound;
-                                parameter = info.parameter;
+                                parameters = info.parameters;
                                 defining = info.defining;
                             }))) rest;
                         answers = Option.None EnumAnswerPlan;
@@ -2228,7 +2228,7 @@ enumBinderTarget = \ (stack : Stack) (site : U64)
                                 arms = info.arms; ty = info.ty;
                                 level = info.level;
                                 selfSites = sites;
-                                parameter = info.parameter;
+                                parameters = info.parameters;
                                 defining = info.defining;
                             }))) rest;
                         answers = enumAnswerPlan remaining sites info.ty
@@ -2379,7 +2379,7 @@ findEnumFields = \ (keys : List Bytes) (rows : List (List Term))
     };
 };
 enumFields = \ (families : kernel.Families) (family : Nat)
-    (parameter : Option Term) (key : Bytes)
+    (parameters : List Term) (key : Bytes)
     -> Option (List Term) = ^ kernel.familyAt family families {
     None => Option.None (List Term);
     Some found => ^ found {
@@ -2388,17 +2388,39 @@ enumFields = \ (families : kernel.Families) (family : Nat)
         ProfileUnit => Option.None (List Term);
         ProfileBool => findEnumFields kernel.boolKeys kernel.boolRows key;
         ProfileList => Option.None (List Term);
-        ProfileResult => Option.None (List Term);
-        ProfileOption => ^ parameter {
-            None => Option.None (List Term);
-            Some element => ^ kernel.sameBytes key
-                (.std.core.bytes.toList b"None") {
-                True => Option.Some (List Term) (List.Nil Term);
-                False => ^ kernel.sameBytes key
-                    (.std.core.bytes.toList b"Some") {
-                    True => Option.Some (List Term)
-                        (List.Cons Term element (List.Nil Term));
-                    False => Option.None (List Term);
+        ProfileResult => ^ parameters {
+            Cons okType rest => ^ rest {
+                Cons errType tail => ^ tail {
+                    Cons _ _ => Option.None (List Term);
+                    Nil => ^ kernel.sameBytes key
+                        (.std.core.bytes.toList b"Ok") {
+                        True => Option.Some (List Term)
+                            (List.Cons Term okType (List.Nil Term));
+                        False => ^ kernel.sameBytes key
+                            (.std.core.bytes.toList b"Err") {
+                            True => Option.Some (List Term)
+                                (List.Cons Term errType (List.Nil Term));
+                            False => Option.None (List Term);
+                        };
+                    };
+                };
+                Nil => Option.None (List Term);
+            };
+            Nil => Option.None (List Term);
+        };
+        ProfileOption => ^ parameters {
+            Nil => Option.None (List Term);
+            Cons element rest => ^ rest {
+                Cons _ _ => Option.None (List Term);
+                Nil => ^ kernel.sameBytes key
+                    (.std.core.bytes.toList b"None") {
+                    True => Option.Some (List Term) (List.Nil Term);
+                    False => ^ kernel.sameBytes key
+                        (.std.core.bytes.toList b"Some") {
+                        True => Option.Some (List Term)
+                            (List.Cons Term element (List.Nil Term));
+                        False => Option.None (List Term);
+                    };
                 };
             };
         };
@@ -2406,7 +2428,7 @@ enumFields = \ (families : kernel.Families) (family : Nat)
     };
 };
 beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
-    (parameter : Option Term) (keys : List Bytes) (key : Bytes)
+    (parameters : List Term) (keys : List Bytes) (key : Bytes)
     (fields : List Term)
     (rest : Stack) (work : Nat)
     -> Result Check U8 =
@@ -2414,7 +2436,7 @@ beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
         (List.Cons Entry (Entry.Matching (Match.EnumFirst (&{
             node = subject; family = family; keys = keys; pending = key;
             remaining = fields; bound = 0;
-            parameter = parameter;
+            parameters = parameters;
             defining = ^ varIndex subject.term {
                 None => Bool.False;
                 Some index => ^ kernel.sameNat index 0 {
@@ -2434,7 +2456,7 @@ beginEnumMatch = \ (s : Check) (subject : Node) (family : Nat)
         }))) rest) s.context s.bounds work);
 enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
     (subject : Node) (rest : Stack) (family : Nat)
-    (parameter : Option Term) (work : Nat)
+    (parameters : List Term) (work : Nat)
     -> Result Check U8 = ^ kernel.familyAt family s.families {
     None => Result.Err Check U8 8;
     Some found => ^ found {
@@ -2447,7 +2469,7 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
                     None => Result.Err Check U8 8;
                     Some fields => ^ selfFields fields {
                         True => Result.Err Check U8 2;
-                        False => beginEnumMatch s subject family parameter
+                        False => beginEnumMatch s subject family parameters
                             keys key fields rest work;
                     };
                 };
@@ -2456,17 +2478,17 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
         ProfileBool => ^ findEnumKey kernel.boolKeys (List.Nil Bytes)
             t source base {
             None => Result.Err Check U8 7;
-            Some key => beginEnumMatch s subject family parameter
+            Some key => beginEnumMatch s subject family parameters
                 kernel.boolKeys key (List.Nil Term) rest work;
         };
-        ProfileOption => ^ parameter {
-            None => Result.Err Check U8 2;
-            Some _ => ^ findEnumKey kernel.optionKeys (List.Nil Bytes)
+        ProfileOption => ^ parameters {
+            Nil => Result.Err Check U8 2;
+            Cons _ _ => ^ findEnumKey kernel.optionKeys (List.Nil Bytes)
                 t source base {
                 None => Result.Err Check U8 7;
-                Some key => ^ enumFields s.families family parameter key {
+                Some key => ^ enumFields s.families family parameters key {
                     None => Result.Err Check U8 8;
-                    Some fields => beginEnumMatch s subject family parameter
+                    Some fields => beginEnumMatch s subject family parameters
                         kernel.optionKeys key fields rest work;
                 };
             };
@@ -2474,7 +2496,15 @@ enumSubject = \ (s : Check) (t : Row) (source : Bytes) (base : U64)
         ProfileNat => Result.Err Check U8 2;
         ProfileUnit => Result.Err Check U8 2;
         ProfileList => Result.Err Check U8 2;
-        ProfileResult => Result.Err Check U8 2;
+        ProfileResult => ^ findEnumKey resultKeys (List.Nil Bytes)
+            t source base {
+            None => Result.Err Check U8 7;
+            Some key => ^ enumFields s.families family parameters key {
+                None => Result.Err Check U8 2;
+                Some fields => beginEnumMatch s subject family parameters
+                    resultKeys key fields rest work;
+            };
+        };
         ProfileWord _ => Result.Err Check U8 2;
     };
 };
@@ -2504,7 +2534,7 @@ matchSubject = \ (s : Check) (t : Row) (source : Bytes)
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok exposed => ^ asFamilyRef exposed.value {
                     Some family => enumSubject s t source base subject rest
-                        family (Option.None Term) exposed.work;
+                        family (List.Nil Term) exposed.work;
                     None => {
                         checked = replace s s.stack s.context s.bounds
                             exposed.work;
@@ -2515,7 +2545,8 @@ matchSubject = \ (s : Check) (t : Row) (source : Bytes)
                                 Some role => ^ role {
                                     ProfileOption => enumSubject checked t
                                         source base subject rest family
-                                        (Option.Some Term applied.right)
+                                        (List.Cons Term applied.right
+                                            (List.Nil Term))
                                         exposed.work;
                                     ProfileNat => simpleMatchSubject checked
                                         t source base;
@@ -2533,7 +2564,42 @@ matchSubject = \ (s : Check) (t : Row) (source : Bytes)
                                         t source base;
                                 };
                             };
-                            None => simpleMatchSubject checked t source base;
+                            None => ^ asApp applied.left {
+                                None => simpleMatchSubject checked t
+                                    source base;
+                                Some inner => ^ asFamilyRef inner.left {
+                                    None => simpleMatchSubject checked t
+                                        source base;
+                                    Some family => ^ kernel.familyAt family
+                                        s.families {
+                                        None => Result.Err Check U8 8;
+                                        Some role => ^ role {
+                                            ProfileResult => enumSubject
+                                                checked t source base subject
+                                                rest family (List.Cons Term
+                                                    inner.right
+                                                    (List.Cons Term
+                                                        applied.right
+                                                        (List.Nil Term)))
+                                                exposed.work;
+                                            ProfileNat => simpleMatchSubject
+                                                checked t source base;
+                                            ProfileUnit => simpleMatchSubject
+                                                checked t source base;
+                                            ProfileBool => simpleMatchSubject
+                                                checked t source base;
+                                            ProfileList => simpleMatchSubject
+                                                checked t source base;
+                                            ProfileOption => simpleMatchSubject
+                                                checked t source base;
+                                            ProfileWord _ => simpleMatchSubject
+                                                checked t source base;
+                                            Structural _ => simpleMatchSubject
+                                                checked t source base;
+                                        };
+                                    };
+                                };
+                            };
                         };
                         None => simpleMatchSubject checked t source base;
                         }
@@ -2704,10 +2770,10 @@ enumBase = \ (s : Check) (t : Row) (source : Bytes)
         t source base {
         None => Result.Err Check U8 7;
         Some next => ^ enumFields s.families subject.family
-            subject.parameter next {
+            subject.parameters next {
             None => Result.Err Check U8 8;
             Some fields => ^ enumFields s.families subject.family
-                subject.parameter subject.pending {
+                subject.parameters subject.pending {
                 None => Result.Err Check U8 8;
                 Some firstFields => ^ enumCandidate s branch firstFields {
                     Err code => Result.Err Check U8 code;
@@ -2716,7 +2782,7 @@ enumBase = \ (s : Check) (t : Row) (source : Bytes)
                             (Match.EnumSecond (&{
                                 family = subject.family;
                                 keys = subject.keys; pending = next;
-                                parameter = subject.parameter;
+                                parameters = subject.parameters;
                                 remaining = fields; bound = 0;
                                 arms = List.Cons EnumArm (&{
                                     key = subject.pending;
@@ -2741,16 +2807,16 @@ enumContinue = \ (s : Check) (t : Row) (source : Bytes)
         t source base {
         None => Result.Err Check U8 7;
         Some next => ^ enumFields s.families found.family
-            found.parameter next {
+            found.parameters next {
             None => Result.Err Check U8 8;
             Some fields => ^ enumFields s.families found.family
-                found.parameter found.pending {
+                found.parameters found.pending {
             None => Result.Err Check U8 8;
             Some _ => Result.Ok Check U8 (replace s
                 (List.Cons Entry (Entry.Matching (Match.EnumSecond (&{
                     subject = found.subject; family = found.family;
                     keys = found.keys; pending = next;
-                    parameter = found.parameter;
+                    parameters = found.parameters;
                     remaining = fields; bound = 0;
                     arms = List.Cons EnumArm (&{
                         key = found.pending; branch = branch;
@@ -3037,13 +3103,13 @@ armResultType = \ (s : Check) (arm : EnumArm) (fields : List Term)
         Some ty => unchangedField ty work;
     };
 };
-wordArm = \ (s : Check) (family : Nat) (parameter : Option Term)
+wordArm = \ (s : Check) (family : Nat) (parameters : List Term)
     (arm : EnumArm) (work : Nat)
     -> Result (kernel.Progress EnumArm) U8 = ^ arm.branch.word {
     Some _ => Result.Ok (kernel.Progress EnumArm) U8 (&{
         value = arm; work = work;
     });
-    None => ^ enumFields s.families family parameter arm.key {
+    None => ^ enumFields s.families family parameters arm.key {
         None => Result.Err (kernel.Progress EnumArm) U8 8;
         Some fields => ^ selfFields fields {
             :: DECISION(2026-12-31): Keep a direct self arm width-neutral during word retry. Why: the kernel checks it under the final motive. Rejected: demanding a closed sample (it rejects valid recursive arms).
@@ -3079,15 +3145,15 @@ hasWordArm = \ (arms : List EnumArm) -> Bool = ^ arms {
         None => hasWordArm rest;
     };
 };
-wordArms = \ (s : Check) (family : Nat) (parameter : Option Term)
+wordArms = \ (s : Check) (family : Nat) (parameters : List Term)
     (arms : List EnumArm)
     (work : Nat) -> Result (kernel.Progress (List EnumArm)) U8 = ^ arms {
     Nil => Result.Ok (kernel.Progress (List EnumArm)) U8 (&{
         value = List.Nil EnumArm; work = work;
     });
-    Cons first rest => ^ wordArm s family parameter first work {
+    Cons first rest => ^ wordArm s family parameters first work {
         Err code => Result.Err (kernel.Progress (List EnumArm)) U8 code;
-        Ok head => ^ wordArms s family parameter rest head.work {
+        Ok head => ^ wordArms s family parameters rest head.work {
             Err code => Result.Err (kernel.Progress (List EnumArm)) U8 code;
             Ok tail => Result.Ok (kernel.Progress (List EnumArm)) U8 (&{
                 value = List.Cons EnumArm head.value tail.value;
@@ -3101,34 +3167,28 @@ applyEnumArms = \ (arms : List Term) -> Term -> Term = ^ arms {
     Cons arm rest => \ (term : Term) -> Term =
         applyEnumArms rest (app term arm);
 };
-enumDomain = \ (family : Nat) (parameter : Option Term) -> Term =
-    ^ parameter {
-    None => Term.Atom (Atom.FamilyRef family);
-    Some element => app (Term.Atom (Atom.FamilyRef family)) element;
-};
+enumDomain = \ (family : Nat) (parameters : List Term) -> Term =
+    applyEnumArms parameters (Term.Atom (Atom.FamilyRef family));
 enumRecHead = \ (family : Nat) (level : Nat)
-    (parameter : Option Term) -> Term = {
+    (parameters : List Term) -> Term = {
     head = Term.Atom (Atom.Rec (&{
         family = family; level = level;
     }));
-    ^ parameter {
-        None => head;
-        Some element => app head element;
-    }
+    applyEnumArms parameters head
 };
 enumWord = \ (found : EnumBase) (alternatives : WordArms)
     -> WordAlt = &{
     width = alternatives.width;
     term = app (applyEnumArms alternatives.terms (app
-        (enumRecHead found.family 0 found.parameter) (Term.Lam (&{
-            left = enumDomain found.family found.parameter;
+        (enumRecHead found.family 0 found.parameters) (Term.Lam (&{
+            left = enumDomain found.family found.parameters;
             right = Term.Atom (Atom.Word 0);
         })))) found.subject.term;
 };
 enumWordRetry = \ (s : Check) (found : EnumBase)
     (arms : List EnumArm) (work : Nat)
     -> Result (kernel.Progress (Option WordAlt)) U8 =
-    ^ wordArms s found.family found.parameter arms work {
+    ^ wordArms s found.family found.parameters arms work {
     Err code => Result.Err (kernel.Progress (Option WordAlt)) U8 code;
     Ok checked => Result.Ok (kernel.Progress (Option WordAlt)) U8 (&{
         value = ^ enumOrderedWordArms found.keys checked.value {
@@ -3216,12 +3276,12 @@ enumFinishOld = \ (s : Check) (t : Row) (second : Node)
                 Err code => Result.Err Check U8 (mapKernel code);
                 Ok shifted => {
                     motive = Term.Lam (&{
-                        left = enumDomain found.family found.parameter;
+                        left = enumDomain found.family found.parameters;
                         right = shifted.value;
                     });
                     rec = app (applyEnumArms arms (app
                         (enumRecHead found.family found.level
-                            found.parameter) motive)) found.subject.term;
+                            found.parameters) motive)) found.subject.term;
                     word = ^ enumOrderedWordArms found.keys allArms {
                         None => Option.None WordAlt;
                         Some alternatives => Option.Some WordAlt
@@ -3341,7 +3401,7 @@ enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)
     (subject : EnumSubject) (rest : Stack) -> Result Check U8 =
     ^ subject.remaining {
     Cons _ _ => Result.Err Check U8 7;
-    Nil => ^ enumFields s.families subject.family subject.parameter
+    Nil => ^ enumFields s.families subject.family subject.parameters
         subject.pending {
         None => Result.Err Check U8 8;
         Some fields => ^ enumCandidate s branch fields {
@@ -3351,7 +3411,7 @@ enumSingleFinish = \ (s : Check) (t : Row) (branch : Node)
                 t branch (&{
                     family = subject.family; keys = subject.keys;
                     pending = subject.pending;
-                    parameter = subject.parameter;
+                    parameters = subject.parameters;
                     remaining = List.Nil Term; bound = subject.bound;
                     arms = List.Nil EnumArm; ty = candidate.ty;
                     level = candidate.level;
