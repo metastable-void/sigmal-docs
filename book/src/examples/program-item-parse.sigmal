@@ -498,7 +498,7 @@ enumPhaseStep = \ (s : State) (t : Token) (info : EnumFrame)
             True => ^ eqWord8 info.deepest 63 {
                 True => Option.Some Step (Step.Failure 4);
                 False => {
-                    tree : Tree = &{ kind = 18; first = info.base.first;
+                    tree = &{ kind = 18 : U8; first = info.base.first;
                         end = t.end;
                         depth = wrapAdd8 info.deepest 1; };
                     rows = entry (&{ kind = 18; first = tree.first;
@@ -590,7 +590,7 @@ closeRecord = \ (s : State) (t : Token) (info : RecordFrame)
     False => ^ eqWord8 info.deepest 63 {
         True => Option.Some Step (Step.Failure 4);
         False => {
-            tree : Tree = &{ kind = 27; first = info.base.first;
+            tree = &{ kind = 27 : U8; first = info.base.first;
                 end = t.end; depth = wrapAdd8 info.deepest 1; };
             ^ merge info.base.parent tree
                 (entry (&{ kind = 27; first = tree.first;
@@ -709,7 +709,9 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
     };
     KeyOrClose => ^ eqWord8 t.kind 1 {
         True => {
-            keyKind : U8 = ^ info.hadArm { False => 12; True => 13; };
+            keyKind = ^ info.hadArm {
+                False => 12 : U8; True => 13 : U8;
+            };
             nextMatch s rest info MatchStage.Binders info.deepest
                 (List.Nil Binder) 0 info.hadArm
                 (entry (&{ kind = keyKind; first = t.first;
@@ -722,7 +724,7 @@ matchPhaseStep = \ (s : State) (t : Token) (info : MatchFrame)
                 True => ^ eqWord8 info.deepest 63 {
                     True => Option.Some Step (Step.Failure 4);
                     False => {
-                        tree : Tree = &{ kind = 14;
+                        tree = &{ kind = 14 : U8;
                             first = info.base.first;
                             end = t.end;
                             depth = wrapAdd8 info.deepest 1; };
@@ -1585,7 +1587,7 @@ advance = \ (fuel : Nat) (bytes : Bytes) (s : State)
                     False => ^ prepare t s {
                         Err code => error code;
                         Ok ready => {
-                            action : Step = ^ phaseStep
+                            action = ^ phaseStep
                                 ready.state ready.current {
                                 None => ^ eqWord8 ready.current.kind 94 {
                                     True => startMatch ready.state
