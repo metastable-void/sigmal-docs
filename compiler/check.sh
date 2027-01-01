@@ -1951,7 +1951,7 @@ case $(uname -s):$(uname -m) in
         cmp "$work/dependent-source-local-block-replayed.cbor" \
             "$work/dependent-source-local-block-expected.cbor"
         printf '%s' '.machine.U8' > "$work/dependent-standard-u8.sigmal"
-        for proof_case in byte-list byte-append-trailing; do
+        for proof_case in byte-list byte-append-trailing record-call-goal; do
             "$work/dependent-source-emit" "$proof_case" \
                 > "$work/dependent-source-$proof_case.cbor"
             "$work/dependent-proof-caller" --stdin \

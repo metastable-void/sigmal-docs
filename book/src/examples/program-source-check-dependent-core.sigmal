@@ -13,9 +13,12 @@
 :: Explicit nonempty records with ASCII text keys lower to the shared
 :: kernel's RowField, Literal, and Get terms. Value fields may refer to
 :: earlier fields. Direct lambda results, nested fieldless enum match arms,
-:: and nested literals pass simple expected field types before inference.
+:: direct record arguments, and nested literals pass simple expected field
+:: types before inference.
 :: shortcut: dependent expected fields and other contextual record positions
 :: need a complete expected-type pass; this seed otherwise infers fields.
+:: shortcut: local initializers have no saved expression-stack boundary;
+:: record arguments inside them still infer their own field types.
 :: shortcut: a defining recursive call inside a record field returns
 :: unsupported until record frames carry the enclosing match's answer.
 :: shortcut: a local value stays neutral while its block body is checked;
@@ -3784,16 +3787,65 @@ recordReturnGoal = \ (s : Check)
         };
     };
 };
+:: DECISION(2027-01-01): Use the nearest application head's domain as a record goal. Why: literal fields need their argument type before inference. Rejected: using a parent record goal with a nonempty expression stack (it belongs to the enclosing field).
+recordHeadGoal = \ (s : Check) (candidate : Node) (rest : Stack)
+    -> Result (kernel.Progress (Option Term)) U8 =
+    ^ kernel.infer s.fuel s.families s.defs s.context
+        candidate.term s.work {
+    Err code => recordHintFailure code s.work;
+    Ok inferred => ^ kernel.whnf s.fuel s.families s.defs
+        inferred.value inferred.work {
+        Err code => recordHintFailure code inferred.work;
+        Ok exposed => ^ exposed.value {
+            Pi domain => Result.Ok (kernel.Progress (Option Term)) U8 (&{
+                value = Option.Some Term domain.left; work = exposed.work;
+            });
+            Sort _ => ^ rest {
+                Nil => noRecordGoal exposed.work;
+                Cons next _ => ^ next {
+                    Binder marker => ^ marker.local {
+                        True => noRecordGoal exposed.work;
+                        False => Result.Ok
+                            (kernel.Progress (Option Term)) U8 (&{
+                                value = Option.Some Term candidate.term;
+                                work = exposed.work;
+                            });
+                    };
+                    Value _ => noRecordGoal exposed.work;
+                    Matching _ => noRecordGoal exposed.work;
+                };
+            };
+            Var _ => noRecordGoal exposed.work;
+            Def _ => noRecordGoal exposed.work;
+            Lam _ => noRecordGoal exposed.work;
+            App _ => noRecordGoal exposed.work;
+            Let _ => noRecordGoal exposed.work;
+            Atom _ => noRecordGoal exposed.work;
+            Record _ => noRecordGoal exposed.work;
+        };
+    };
+};
 recordOpeningGoal = \ (s : Check)
     -> Result (kernel.Progress (Option Term)) U8 = ^ s.localDepth {
     S _ => noRecordGoal s.work;
     Zero => ^ s.records {
-        Nil => recordReturnGoal s;
+        Nil => ^ s.stack {
+            Nil => noRecordGoal s.work;
+            Cons top rest => ^ top {
+                Value candidate => recordHeadGoal s candidate rest;
+                Binder _ => recordReturnGoal s;
+                Matching _ => recordReturnGoal s;
+            };
+        };
         Cons parent _ => ^ s.stack {
             Nil => Result.Ok (kernel.Progress (Option Term)) U8 (&{
                 value = parent.pending; work = s.work;
             });
-            Cons _ _ => noRecordGoal s.work;
+            Cons top rest => ^ top {
+                Value candidate => recordHeadGoal s candidate rest;
+                Binder _ => noRecordGoal s.work;
+                Matching _ => noRecordGoal s.work;
+            };
         };
     };
 };
