@@ -2902,6 +2902,33 @@ withWordArm = \ (arm : EnumArm) (width : U8) -> EnumArm = &{
         first = arm.branch.first; end = arm.branch.end;
     };
 };
+claimAfterFields = \ (fields : List Term) (claim : Term)
+    -> Option Term = ^ fields {
+    Nil => Option.Some Term claim;
+    Cons _ rest => ^ claim {
+        Pi pair => claimAfterFields rest pair.right;
+        Var _ => Option.None Term; Def _ => Option.None Term;
+        Sort _ => Option.None Term; Lam _ => Option.None Term;
+        App _ => Option.None Term; Let _ => Option.None Term;
+        Record _ => Option.None Term; Atom _ => Option.None Term;
+    };
+};
+sampledArmType = \ (s : Check) (arm : EnumArm) (fields : List Term)
+    (work : Nat) -> Result (kernel.Progress Term) U8 =
+    ^ enumCandidate (replace s s.stack s.context s.bounds work)
+        arm.branch fields {
+    Err code => Result.Err (kernel.Progress Term) U8 code;
+    Ok candidate => unchangedField candidate.ty candidate.work;
+};
+armResultType = \ (s : Check) (arm : EnumArm) (fields : List Term)
+    (work : Nat) -> Result (kernel.Progress Term) U8 =
+    ^ arm.branch.claim {
+    None => sampledArmType s arm fields work;
+    Some claim => ^ claimAfterFields fields claim {
+        None => sampledArmType s arm fields work;
+        Some ty => unchangedField ty work;
+    };
+};
 wordArm = \ (s : Check) (family : Nat) (parameter : Option Term)
     (arm : EnumArm) (work : Nat)
     -> Result (kernel.Progress EnumArm) U8 = ^ arm.branch.word {
@@ -2915,12 +2942,11 @@ wordArm = \ (s : Check) (family : Nat) (parameter : Option Term)
             True => Result.Ok (kernel.Progress EnumArm) U8 (&{
                 value = withWordArm arm 0; work = work;
             });
-            False => ^ enumCandidate
-                (replace s s.stack s.context s.bounds work)
-                arm.branch fields {
+            :: DECISION(2027-01-01): Use an arm claim only to select a retry width. Why: the filled recursor is inferred before proof output. Rejected: trusting the claim as the result type (an arm can violate it).
+            False => ^ armResultType s arm fields work {
                 Err code => Result.Err (kernel.Progress EnumArm) U8 code;
-                Ok candidate => ^ kernel.whnf s.fuel s.families s.defs
-                    candidate.ty candidate.work {
+                Ok result => ^ kernel.whnf s.fuel s.families s.defs
+                    result.value result.work {
                     Err code => Result.Err (kernel.Progress EnumArm) U8
                         (mapKernel code);
                     Ok exposed => ^ wordWidth exposed.value {

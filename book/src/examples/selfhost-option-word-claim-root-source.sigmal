@@ -1,0 +1,6 @@
+&{ Bool; Option; } = .seed.core;
+&{ U8; } = .seed.machine;
+\ (byte : U8) (item : Option Bool) -> U8 = ^ item {
+    None => 0;
+    Some flag => byte;
+}

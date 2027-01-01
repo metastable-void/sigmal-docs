@@ -1429,7 +1429,7 @@ case $(uname -s):$(uname -m) in
             "$work/root-source.o" "$work/dependent-proof.o" \
             -o "$work/root-source-caller"
         "$work/root-source-caller" --emit > "$work/root-source.cbor"
-        for option_case in token word word-retry word-retry-reversed reduce; do
+        for option_case in token word word-retry word-retry-reversed word-claim word-claim-generic reduce; do
             option_source="book/src/examples/selfhost-option-$option_case-root-source.sigmal"
             "$work/root-source-caller" --check-token-prefix \
                 < "$option_source" > "$work/option-$option_case-source.cbor"
@@ -1453,6 +1453,19 @@ case $(uname -s):$(uname -m) in
             test "$?" -eq 66
             grep -Fq 'token prefix: status 4, code 7' \
                 "$work/option-word-overflow.err"
+        fi
+        sed 's/Some flag => byte;/Some flag => flag;/' \
+            book/src/examples/selfhost-option-word-claim-root-source.sigmal \
+            > "$work/option-word-wrong-claim.sigmal"
+        if "$work/root-source-caller" --check-token-prefix \
+            < "$work/option-word-wrong-claim.sigmal" > /dev/null \
+            2> "$work/option-word-wrong-claim.err"; then
+            printf '%s\n' 'Option word wrong claim was accepted' >&2
+            exit 1
+        else
+            test "$?" -eq 66
+            grep -Fq 'token prefix: status 4, code 7' \
+                "$work/option-word-wrong-claim.err"
         fi
         stored_source=book/src/examples/selfhost-stored-container-root-source.sigmal
         "$work/root-source-caller" --check-token-prefix \
