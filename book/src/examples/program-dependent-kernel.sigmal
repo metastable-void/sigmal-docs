@@ -35,8 +35,8 @@
 :: enum key ordering, generated arm types, constructor-spine discovery, and
 :: Bool profile lookup are uncharged;
 :: account for them in the full resource contract.
-:: The nominal Result profile checks construction; its eliminator is not yet
-:: represented by this seed.
+:: The nominal Result profile now has a core recursor; proof replay and source
+:: matching add its wire and syntax separately.
 Bytes = List U8;
 bytes = .std.core.bytes;
 nil = List.Nil U8;
@@ -1331,6 +1331,17 @@ isOptionFamily = \ (families : Families) (index : Nat) -> Bool =
         Structural _ => Bool.False;
     };
 };
+isResultFamily = \ (families : Families) (index : Nat) -> Bool =
+    ^ familyAt index families {
+    None => Bool.False;
+    Some family => ^ family {
+        ProfileResult => Bool.True;
+        ProfileNat => Bool.False; ProfileUnit => Bool.False;
+        ProfileBool => Bool.False; ProfileList => Bool.False;
+        ProfileOption => Bool.False; ProfileWord _ => Bool.False;
+        Structural _ => Bool.False;
+    };
+};
 isParameterizedRecFamily = \ (families : Families) (index : Nat)
     -> Bool = ^ isListFamily families index {
     True => Bool.True;
@@ -1384,6 +1395,36 @@ recSpine = \ (term : Term) -> List Term -> Option RecSpine = ^ term {
     Pi _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
     Lam _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
     Let _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine; Record _ => \ (_ : List Term) -> Option RecSpine = Option.None RecSpine;
+};
+ResultRecParts = &{ okArm : Term; errArm : Term; };
+noResultRec = Option.None ResultRecParts;
+resultRecParts = \ (families : Families) (term : Term)
+    -> Option ResultRecParts = ^ recSpine term (List.Nil Term) {
+    None => noResultRec;
+    Some spine => ^ isResultFamily families spine.family {
+        False => noResultRec;
+        True => ^ spine.args {
+            Nil => noResultRec;
+            Cons _ afterOkType => ^ afterOkType {
+                Nil => noResultRec;
+                Cons _ afterErrType => ^ afterErrType {
+                    Nil => noResultRec;
+                    Cons _ afterMotive => ^ afterMotive {
+                        Nil => noResultRec;
+                        Cons okArm afterOkArm => ^ afterOkArm {
+                            Nil => noResultRec;
+                            Cons errArm rest => ^ rest {
+                                Nil => Option.Some ResultRecParts (&{
+                                    okArm = okArm; errArm = errArm;
+                                });
+                                Cons _ _ => noResultRec;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
 };
 sameLength = \ (keys : List Bytes) (arms : List Term) -> Bool = ^ keys {
     Nil => ^ arms { Nil => Bool.True; Cons _ _ => Bool.False; };
@@ -1456,6 +1497,39 @@ optionCase = \ (families : Families) (term : Term)
                         True => Option.Some OptionCase
                             (OptionCase.Full payload);
                         False => Option.None OptionCase;
+                    };
+                };
+            };
+        };
+    };
+};
+ResultCase = &{ ok : Bool; payload : Term; };
+resultCase = \ (families : Families) (term : Term)
+    -> Option ResultCase = ^ constructorSpine term (List.Nil Term) {
+    None => Option.None ResultCase;
+    Some found => ^ isResultFamily families found.ref.family {
+        False => Option.None ResultCase;
+        True => ^ found.args {
+            Nil => Option.None ResultCase;
+            Cons _ afterOkType => ^ afterOkType {
+                Nil => Option.None ResultCase;
+                Cons _ afterErrType => ^ afterErrType {
+                    Nil => Option.None ResultCase;
+                    Cons payload rest => ^ rest {
+                        Cons _ _ => Option.None ResultCase;
+                        Nil => ^ sameBytes found.ref.key
+                            (bytes.toList b"Ok") {
+                            True => Option.Some ResultCase (&{
+                                ok = Bool.True; payload = payload;
+                            });
+                            False => ^ sameBytes found.ref.key
+                                (bytes.toList b"Err") {
+                                True => Option.Some ResultCase (&{
+                                    ok = Bool.False; payload = payload;
+                                });
+                                False => Option.None ResultCase;
+                            };
+                        };
                     };
                 };
             };
@@ -1583,7 +1657,10 @@ isEnumFamily = \ (families : Families) (index : Nat) -> Bool =
 isRecFamily = \ (families : Families) (index : Nat) -> Bool =
     ^ isParameterizedRecFamily families index {
     True => Bool.True;
-    False => isEnumFamily families index;
+    False => ^ isResultFamily families index {
+        True => Bool.True;
+        False => isEnumFamily families index;
+    };
 };
 enumBranch = \ (keys : List Bytes) (arms : List Term) (key : Bytes)
     -> Option Term = ^ keys {
@@ -1717,6 +1794,7 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                     })) function.work;
                     App _ => ^ natRecParts function.value {
                         None => ^ listRecParts families function.value {
+                            None => ^ resultRecParts families function.value {
                             None => ^ enumRecParts families function.value {
                                 :: DECISION(2026-12-31): Fold closed byte comparisons in weak-head reduction. Why: proof terms may retain calls that source checking folded. Rejected: keeping every call neutral (it rejects valid dependent claims).
                                 None => ^ asByteCall function.value {
@@ -1795,6 +1873,30 @@ whnf = \ (fuel : Nat) -> Families -> Definitions -> Term -> Nat
                                         };
                                     };
                                 };
+                            };
+                            Some resultArms => ^ whnf rest families defs
+                                p.right function.work {
+                                Err code => failTerm code;
+                                Ok subject => ^ resultCase families
+                                    subject.value {
+                                    None => okTerm (Term.App (&{
+                                        left = function.value;
+                                        right = subject.value;
+                                    })) subject.work;
+                                    Some branch => ^ branch.ok {
+                                        True => whnf rest families defs
+                                            (Term.App (&{
+                                                left = resultArms.okArm;
+                                                right = branch.payload;
+                                            })) subject.work;
+                                        False => whnf rest families defs
+                                            (Term.App (&{
+                                                left = resultArms.errArm;
+                                                right = branch.payload;
+                                            })) subject.work;
+                                    };
+                                };
+                            };
                             };
                             Some arms => ^ isListFamily families arms.family {
                                 False => ^ whnf rest families defs p.right
@@ -2137,7 +2239,7 @@ constructorType = \ (family : Nat) (fields : List Term) -> Term =
         right = constructorType family rest;
     });
 };
-:: shortcut: Rec derives List, Option, and closed-field structural enums with direct self fields;
+:: shortcut: Rec derives List, Option, Result, and closed-field structural enums with direct self fields;
 :: dependent fields and nested recursive children need fuller telescopes.
 listRecType = \ (family : Nat) (level : Nat) -> Term = {
     pi = \ (left : Term) (right : Term) -> Term =
@@ -2178,6 +2280,33 @@ optionRecType = \ (family : Nat) (level : Nat) -> Term = {
     answer = pi (carrier (Term.Var 3))
         (app (Term.Var 3) (Term.Var 0));
     pi parameter (pi motive (pi base (pi step answer)))
+};
+resultCtor = \ (family : Nat) (key : Bytes) (ok : Term)
+    (err : Term) (payload : Term) -> Term = {
+    app = \ (left : Term) (right : Term) -> Term =
+        Term.App (&{ left = left; right = right; });
+    app (app (app (Term.Atom (Atom.ConstructorRef (&{
+            family = family; key = key;
+        }))) ok) err) payload
+};
+:: DECISION(2027-01-01): Give nominal Result a two-parameter dependent Rec. Why: its two payload types need distinct checked branches. Rejected: treating it as a structural sum (it loses the standard nominal identity).
+resultRecType = \ (family : Nat) (level : Nat) -> Term = {
+    pi = \ (left : Term) (right : Term) -> Term =
+        Term.Pi (&{ left = left; right = right; });
+    app = \ (left : Term) (right : Term) -> Term =
+        Term.App (&{ left = left; right = right; });
+    motive = pi (resultAt family (Term.Var 1) (Term.Var 0))
+        (Term.Sort level);
+    okArm = pi (Term.Var 2) (app (Term.Var 1)
+        (resultCtor family (bytes.toList b"Ok")
+            (Term.Var 3) (Term.Var 2) (Term.Var 0)));
+    errArm = pi (Term.Var 2) (app (Term.Var 2)
+        (resultCtor family (bytes.toList b"Err")
+            (Term.Var 4) (Term.Var 3) (Term.Var 0)));
+    answer = pi (resultAt family (Term.Var 4) (Term.Var 3))
+        (app (Term.Var 3) (Term.Var 0));
+    pi (Term.Sort 0) (pi (Term.Sort 0)
+        (pi motive (pi okArm (pi errArm answer))))
 };
 addNat = \ (left : Nat) (right : Nat) -> Nat = ^ left {
     Zero => right;
@@ -2789,7 +2918,8 @@ infer = \ (fuel : Nat) -> Families -> Definitions -> Context -> Term -> Nat
                         };
                         ProfileNat => failTerm 2;
                         ProfileUnit => failTerm 2;
-                        ProfileResult => failTerm 2;
+                        ProfileResult => okTerm (resultRecType info.family
+                            info.level) spare;
                         ProfileWord _ => failTerm 2;
                         Structural details => ^ orderedEnumKeyList
                             details.keys {

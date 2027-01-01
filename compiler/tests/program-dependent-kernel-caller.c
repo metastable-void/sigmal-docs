@@ -95,6 +95,16 @@ int main(void) {
                     &length, scratch, 1048576) != 0 ||
         length != 1 || output[0] != 1)
         return 31;
+    const uint8_t result_rec = 19;
+    if (kernelProbe(&result_rec, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 32;
+    const uint8_t result_dependent = 20;
+    if (kernelProbe(&result_dependent, 1, 8192, output, sizeof(output),
+                    &length, scratch, 1048576) != 0 ||
+        length != 1 || output[0] != 1)
+        return 33;
     uint8_t request[5] = {16, 0, 0, 0, 0};
     scratch[4096] = UINT64_C(0x847d31a64b829ce5);
     for (unsigned op = 0; op < 2; ++op)

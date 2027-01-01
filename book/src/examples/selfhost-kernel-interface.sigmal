@@ -901,11 +901,173 @@ checkNestedSelfField = \ (work : Nat) -> Result Bytes Bytes =
         Err code => Result.Err Bytes Bytes code;
         Ok _ => checkBadRowTail work;
     };
+resultFamilies = List.Cons Family Family.ProfileResult
+    (List.Cons Family Family.ProfileBool (List.Nil Family));
+resultBool = Term.Atom (Atom.FamilyRef 1);
+resultCarrier = app (app (Term.Atom (Atom.FamilyRef 0)) nat)
+    resultBool;
+resultValue = \ (key : Bytes) (payload : Term) -> Term =
+    app (app (app (Term.Atom (Atom.ConstructorRef (&{
+        family = 0; key = key;
+    }))) nat) resultBool) payload;
+resultOk = resultValue (.std.core.bytes.toList b"Ok") (number 3);
+resultTrue = Term.Atom (Atom.ConstructorRef (&{
+    family = 1; key = .std.core.bytes.toList b"True";
+}));
+resultErr = resultValue (.std.core.bytes.toList b"Err") resultTrue;
+resultMotive = lam resultCarrier nat;
+resultOkArm = lam nat (Term.Var 0);
+resultErrArm = lam resultBool (number 7);
+resultApply = \ (level : Nat) (motive : Term) (okArm : Term)
+    (errArm : Term) (subject : Term) -> Term =
+    app (app (app (app (app (app
+        (Term.Atom (Atom.Rec (&{ family = 0; level = level; })))
+        nat) resultBool) motive) okArm) errArm) subject;
+resultFold = \ (okArm : Term) (errArm : Term) (subject : Term)
+    -> Term = resultApply 0 resultMotive okArm errArm subject;
+resultTypeAt = \ (subject : Term) -> Term = resultApply 1
+    (lam resultCarrier (Term.Sort 0))
+    (lam nat nat) (lam resultBool resultBool) subject;
+resultDependentMotive = lam resultCarrier (resultTypeAt (Term.Var 0));
+resultDependentFold = \ (okArm : Term) (errArm : Term)
+    (subject : Term) -> Term = resultApply 0 resultDependentMotive
+        okArm errArm subject;
+checkResult = \ (work : Nat) -> Result Bytes Bytes =
+    ^ infer work resultFamilies definitions context
+        (resultFold resultOkArm resultErrArm resultOk) work {
+    Err code => error code;
+    Ok inferred => ^ conv inferred.work resultFamilies definitions
+        inferred.value nat inferred.work {
+        Err code => error code;
+        Ok typeOk => ^ typeOk.value {
+            False => error 1;
+            True => ^ conv typeOk.work resultFamilies definitions
+                (resultFold resultOkArm resultErrArm resultOk)
+                (number 3) typeOk.work {
+                Err code => error code;
+                Ok okReduced => ^ okReduced.value {
+                    False => error 1;
+                    True => ^ infer okReduced.work resultFamilies definitions
+                        context (resultFold resultOkArm resultErrArm
+                            resultErr) okReduced.work {
+                        Err code => error code;
+                        Ok errInferred => ^ conv errInferred.work
+                            resultFamilies definitions errInferred.value nat
+                            errInferred.work {
+                            Err code => error code;
+                            Ok errType => ^ errType.value {
+                                False => error 1;
+                                True => ^ conv errType.work resultFamilies
+                                    definitions
+                                    (resultFold resultOkArm resultErrArm
+                                        resultErr)
+                                    (number 7) errType.work {
+                                    Err code => error code;
+                                    Ok errReduced => ^ errReduced.value {
+                                        False => error 1;
+                                        True => ^ infer errReduced.work
+                                            resultFamilies definitions
+                                            context
+                                            (resultFold resultErrArm
+                                                resultOkArm resultOk)
+                                            errReduced.work {
+                                            Ok _ => error 1;
+                                            Err wrongOk => ^ eqWord8 wrongOk
+                                                1 {
+                                                False => error wrongOk;
+                                                True => ^ infer
+                                                    errReduced.work
+                                                    resultFamilies
+                                                    definitions context
+                                                    (resultFold resultOkArm
+                                                        (lam nat (number 7))
+                                                        resultErr)
+                                                    errReduced.work {
+                                                    Ok _ => error 1;
+                                                    Err wrongErr =>
+                                                        ^ eqWord8 wrongErr 1 {
+                                                        False => error
+                                                            wrongErr;
+                                                        True => Result.Ok
+                                                            Bytes Bytes
+                                                            (cons 1 nil);
+                                                    };
+                                                };
+                                            };
+                                        };
+                                    };
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    };
+};
+checkedResultValue = \ (term : Term) (ty : Term) (value : Term)
+    (work : Nat) -> Result Nat U8 =
+    ^ infer work resultFamilies definitions context term work {
+    Err code => Result.Err Nat U8 code;
+    Ok inferred => ^ conv inferred.work resultFamilies definitions
+        inferred.value ty inferred.work {
+        Err code => Result.Err Nat U8 code;
+        Ok typeOk => ^ typeOk.value {
+            False => Result.Err Nat U8 1;
+            True => ^ conv typeOk.work resultFamilies definitions
+                term value typeOk.work {
+                Err code => Result.Err Nat U8 code;
+                Ok reduced => ^ reduced.value {
+                    False => Result.Err Nat U8 1;
+                    True => Result.Ok Nat U8 reduced.work;
+                };
+            };
+        };
+    };
+};
+checkResultDependent = \ (work : Nat) -> Result Bytes Bytes = {
+    errArm = lam resultBool (Term.Var 0);
+    okValue = resultDependentFold resultOkArm errArm resultOk;
+    errValue = resultDependentFold resultOkArm errArm resultErr;
+    stuck = resultDependentFold resultOkArm errArm (Term.Var 0);
+    contextOne = List.Cons Term resultCarrier context;
+    ^ checkedResultValue okValue nat (number 3) work {
+        Err code => error code;
+        Ok first => ^ checkedResultValue errValue resultBool
+            resultTrue first {
+            Err code => error code;
+            Ok second => ^ infer second resultFamilies definitions
+                contextOne stuck second {
+                Err code => error code;
+                Ok inferred => ^ conv inferred.work resultFamilies
+                    definitions inferred.value (resultTypeAt (Term.Var 0))
+                    inferred.work {
+                    Err code => error code;
+                    Ok sameType => ^ sameType.value {
+                        False => error 1;
+                        True => ^ conv sameType.work resultFamilies
+                            definitions stuck stuck sameType.work {
+                            Err code => error code;
+                            Ok sameTerm => ^ sameTerm.value {
+                                False => error 1;
+                                True => Result.Ok Bytes Bytes (cons 1 nil);
+                            };
+                        };
+                    };
+                };
+            };
+        };
+    }
+};
 \ (input : Bytes) (allowance : U32)
     -> Result Bytes Bytes = {
     work = .std.low.convert.u32.nat allowance;
     ^ input {
-    Cons tag rest => ^ eqWord8 tag 18 {
+    Cons tag rest => ^ eqWord8 tag 20 {
+        True => checkResultDependent work;
+        False => ^ eqWord8 tag 19 {
+        True => checkResult work;
+        False => ^ eqWord8 tag 18 {
         True => checkNestedSelfField work;
         False => ^ eqWord8 tag 16 {
         True => readByteFold rest work;
@@ -957,6 +1119,8 @@ checkNestedSelfField = \ (work : Nat) -> Result Bytes Bytes =
         };
     };
         };
+    };
+    };
     Nil => ^ put (Term.Var 0) 0 (Term.Sort 0) work {
         Err code => error code;
         Ok substituted => ^ infer substituted.work standardFamilies
