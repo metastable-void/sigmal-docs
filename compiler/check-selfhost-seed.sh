@@ -36,8 +36,7 @@ cc=${CC:-cc}
 "$cc" -O2 -std=c11 -Wall -Wextra -Werror \
     compiler/tests/program-full-token-seed-source-caller.c \
     "$work/root.o" -o "$work/source-caller"
-# DECISION(2027-01-02): Check the resolver through validExternal with an ordinary U64 converter. Why: the seed root omits that standard function; a separate proof compares the adapted result with unmodified production source. Rejected: a constant converter stub (it would hide behavior).
-for boundary in Bytes validExternals; do
+for boundary in Bytes sameExternal; do
     if ! grep -q "^$boundary = " book/src/examples/program-unit-resolve-core.sigmal; then
         printf '%s\n' "resolver prefix boundary $boundary is missing" >&2
         exit 1
@@ -66,14 +65,14 @@ wordNat64 = \ (w : U64) -> Nat = {
 };
 SIGMAL
 converter_sites=$(sed -n \
-    '/^Bytes =/,/^validExternals =/{ /^validExternals =/d; p; }' \
+    '/^Bytes =/,/^sameExternal =/{ /^sameExternal =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal |
     grep -Fc '.std.low.convert.u64.nat' || :)
 if [ "$converter_sites" -ne 1 ]; then
     printf '%s\n' 'resolver prefix needs exactly one U64 converter call' >&2
     exit 1
 fi
-sed -n '/^Bytes =/,/^validExternals =/{ /^validExternals =/d; p; }' \
+sed -n '/^Bytes =/,/^sameExternal =/{ /^sameExternal =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal |
     sed 's/\.std\.low\.convert\.u64\.nat/wordNat64/' \
     >> "$work/resolver-prefix.sigmal"
@@ -84,7 +83,7 @@ if ! grep -Fq 'drop (wordNat64 entry.size) entry.text' \
     exit 1
 fi
 printf '%s\n' \
-    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; wordNat64 = wordNat64; validExternal = validExternal; }' \
+    '&{ append = append; flatten = flatten; read64 = read64; token = token; octet = octet; u64 = u64; record = record; encode = encode; reverse = reverse; error = error; sourceLength = sourceLength; length = length; drop = drop; skip = skip; sameBytes = sameBytes; wordNat64 = wordNat64; validExternal = validExternal; validExternals = validExternals; }' \
     >> "$work/resolver-prefix.sigmal"
 "$work/source-caller" < "$work/resolver-prefix.sigmal" \
     > "$work/resolver-prefix.cbor"
@@ -218,7 +217,7 @@ if ! grep -Fq "<stdin>:$proof_line:" \
     printf '%s\n' 'wrong resolver prefix failed for another reason' >&2
     exit 1
 fi
-sed -n '1,/^validExternals =/{ /^validExternals =/d; p; }' \
+sed -n '1,/^sameExternal =/{ /^sameExternal =/d; p; }' \
     book/src/examples/program-unit-resolve-core.sigmal \
     > "$work/resolver-valid-conversion.sigmal"
 cat >> "$work/resolver-valid-conversion.sigmal" <<'SIGMAL'
@@ -231,6 +230,35 @@ wordProof : Same (U64 -> Nat) checked.wordNat64
     Same.Refl (U64 -> Nat) checked.wordNat64;
 validProof : Same (External -> Bool) checked.validExternal validExternal =
     Same.Refl (External -> Bool) checked.validExternal;
+validExternalsProof : Same (Externals -> Bool -> Bool)
+    checked.validExternals validExternals =
+    Same.Refl (Externals -> Bool -> Bool) checked.validExternals;
+noKeysFalse : Same Bool
+    (checked.validExternals noExternals Bool.False) Bool.False =
+    Same.Refl Bool Bool.False;
+noKeysTrue : Same Bool
+    (checked.validExternals noExternals Bool.True) Bool.False =
+    Same.Refl Bool Bool.False;
+emptyKey = &{ text = nil; size = 0 : U64; };
+oneEmpty : Same Bool
+    (checked.validExternals (withExternal emptyKey noExternals) Bool.True)
+    Bool.True = Same.Refl Bool Bool.True;
+oneEmptyFalse : Same Bool
+    (checked.validExternals (withExternal emptyKey noExternals) Bool.False)
+    Bool.False = Same.Refl Bool Bool.False;
+twoEmpty : Same Bool
+    (checked.validExternals
+        (withExternal emptyKey (withExternal emptyKey noExternals)) Bool.True)
+    Bool.False = Same.Refl Bool Bool.False;
+tooLarge = &{ text = nil; size = 256 : U64; };
+largeRejected : Same Bool
+    (checked.validExternals (withExternal tooLarge noExternals) Bool.True)
+    Bool.False = Same.Refl Bool Bool.False;
+namedKey = &{ text = cons 110 nil; size = 1 : U64; };
+validThenEmpty : Same Bool
+    (validExternals
+        (withExternal namedKey (withExternal emptyKey noExternals)) Bool.True)
+    Bool.False = Same.Refl Bool Bool.False;
 validProof
 SIGMAL
 "$cli" check --portable "p=$work/resolver-prefix.cbor" \
@@ -260,6 +288,32 @@ if ! grep -Fq "<stdin>:$proof_line:" \
         "$work/resolver-valid-wrong.err"; then
     cat "$work/resolver-valid-wrong.err" >&2
     printf '%s\n' 'wrong resolver conversion failed for another reason' >&2
+    exit 1
+fi
+sed 's/validExternals rest Bool.False/validExternals rest allowEmpty/' \
+    "$work/resolver-valid-conversion.sigmal" \
+    > "$work/resolver-list-wrong.sigmal"
+if cmp -s "$work/resolver-valid-conversion.sigmal" \
+    "$work/resolver-list-wrong.sigmal"; then
+    printf '%s\n' 'resolver external-list mutation missed its target' >&2
+    exit 1
+fi
+if "$cli" check --portable "p=$work/resolver-prefix.cbor" \
+    --check-steps 500000000 --check-nodes 10000000 \
+    < "$work/resolver-list-wrong.sigmal" \
+    > /dev/null 2> "$work/resolver-list-wrong.err"; then
+    printf '%s\n' 'wrong resolver external-list function was accepted' >&2
+    exit 1
+fi
+proof_line=$(grep -n '^validExternalsProof :' \
+    "$work/resolver-valid-conversion.sigmal" | cut -d: -f1)
+proof_line=$((proof_line + 2))
+if ! grep -Fq "<stdin>:$proof_line:" \
+    "$work/resolver-list-wrong.err" || \
+    ! grep -Fq 'expression does not have the expected type' \
+        "$work/resolver-list-wrong.err"; then
+    cat "$work/resolver-list-wrong.err" >&2
+    printf '%s\n' 'wrong resolver external-list function failed elsewhere' >&2
     exit 1
 fi
 "$work/source-caller" \

@@ -173,10 +173,11 @@ validExternal = \ (entry : External) -> Bool =
         Some _ => Bool.True;
     };
 };
-validExternals = \ (entries : Externals) (allowEmpty : Bool) -> Bool =
+:: DECISION(2027-01-02): Return allowEmpty from the entries match as a function. Why: the recursive call changes this argument, while the seed checker requires trailing recursive arguments to remain unchanged. Rejected: a direct two-argument match (its recursive spine cannot yet be checked).
+validExternals = \ (entries : Externals) -> Bool -> Bool =
     ^ entries {
-    Nil => Bool.False;
-    Cons first rest => ^ validExternal first {
+    Nil => \ (allowEmpty : Bool) -> Bool = Bool.False;
+    Cons first rest => \ (allowEmpty : Bool) -> Bool = ^ validExternal first {
         False => Bool.False;
         True => ^ eqWord64 first.size 0 {
             True => ^ rest {
